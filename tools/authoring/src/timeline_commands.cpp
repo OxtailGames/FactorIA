@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <mutex>
 
 #include "authoring_internal.h"
 #include "fa/core/fs.h"
@@ -210,6 +211,59 @@ double need_time(const Json& j, const char* what) {
     return j.get<double>();
 }
 
+// audio.beats for `music`, kept per (file, its size and time, the options): a dryRun and the snap after it, or two snaps of the
+// same song, analyse it once. Only successful answers are kept; the newest few.
+CommandResult beats_of(CommandRegistry& commands, const std::string& music, const Json& args, bool& cached) {
+    cached = false;
+    static std::mutex mutex;
+    static std::vector<std::pair<std::string, CommandResult>> cache;
+    const std::string file = fs::resolve(music).generic_string();
+    const std::string key = file + "|" + std::to_string(fs::file_size(music)) + "|" +
+                            std::to_string(fs::modified_time(music)) + "|" + args.dump();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const auto& e : cache)
+            if (e.first == key) {
+                cached = true;
+                return e.second;
+            }
+    }
+    CommandResult r = commands.call("audio.beats", args);
+    if (r.ok) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cache.size() >= 4) cache.erase(cache.begin());
+        cache.emplace_back(key, r);
+    }
+    return r;
+}
+
+// A boolean argument that may be absent or null (= false); anything else that is not a boolean is refused.
+bool bool_arg(const Json& a, const char* key) {
+    if (!a.contains(key) || a[key].is_null()) return false;
+    if (!a[key].is_boolean())
+        throw CommandError("invalid_argument",
+                           std::string("`") + key + "` must be true or false, got " + describe_json_value(a[key]) + ".",
+                           std::string("Pass ") + key + ": true, or leave it out.");
+    return a[key].get<bool>();
+}
+
+// The time of the first two keys of `track` that are closer than kTimeEps, by sorting the times and comparing neighbours
+// (n log n; a track holds up to kTimelineMaxKeys keys). false when every key has a time of its own.
+bool first_key_collision(const Json& track, double& at) {
+    std::vector<double> times;
+    if (track.contains("keys") && track["keys"].is_array()) {
+        times.reserve(track["keys"].size());
+        for (const Json& k : track["keys"]) times.push_back(k.is_object() ? k.value("t", 0.0) : 0.0);
+    }
+    std::sort(times.begin(), times.end());
+    for (std::size_t i = 1; i < times.size(); ++i)
+        if (times[i] - times[i - 1] < kTimeEps) {
+            at = times[i - 1];
+            return true;
+        }
+    return false;
+}
+
 Json& tracks_of(Json& doc) {
     if (!doc.contains("tracks")) doc["tracks"] = Json::array();
     return doc["tracks"];
@@ -226,6 +280,20 @@ std::vector<std::string> track_names(const Json& doc) {
     if (doc.contains("tracks") && doc["tracks"].is_array())
         for (std::size_t i = 0; i < doc["tracks"].size(); ++i) out.push_back(track_name(doc["tracks"][i], i));
     return out;
+}
+
+// A track without a `name` is called kind + its index, so a track put in front of it or removed before it would rename it and a
+// caller that holds "card2" would lose the track. This writes the implicit name of every unnamed track from `from` on into the
+// file first (call it BEFORE the insert or erase); returns the names it wrote.
+Json pin_implicit_names(Json& tracks, std::size_t from) {
+    Json pinned = Json::array();
+    for (std::size_t i = from; i < tracks.size(); ++i) {
+        Json& tr = tracks[i];
+        if (!tr.is_object() || (tr.contains("name") && tr["name"].is_string())) continue;
+        tr["name"] = track_name(tr, i);
+        pinned.push_back(tr["name"]);
+    }
+    return pinned;
 }
 
 std::string track_list(const Json& doc) {
@@ -501,7 +569,10 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
          "of each kind) "
          "and an `entity` only for animation tracks. `name` must be unique (default: the kind and its index, "
          "\"card2\"). The track "
-         "goes at the end, or at `index`. Result: {path, track (index), name, undo}. Example: timeline.add_track "
+         "goes at the end, or at `index`; the unnamed tracks that move up keep the name they had (it is written into "
+         "the file and listed in `pinnedNames`), and an unnamed new track whose kind + index is such a name gets the "
+         "first free kind + number. Result: {path, track (index), name, pinnedNames, undo}. Example: "
+         "timeline.add_track "
          "{\"path\":\"assets/timelines/"
          "trailer.timeline.json\",\"kind\":\"card\",\"name\":\"titles\",\"items\":[{\"at\":2,"
          "\"duration\":4,\"text\":\"Coming 2027\",\"fadeIn\":1,\"fadeOut\":1}]}",
@@ -551,6 +622,9 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                     if (it.is_object() && it.contains("at") && it["at"].is_number())
                         fit_duration(doc, item_end(it), extend, "An item");
             Json& tracks = tracks_of(doc);
+            if (!tracks.is_array())
+                throw CommandError("invalid_argument", "The file's `tracks` is not an array.",
+                                   "Rewrite it with timeline.create {overwrite: true}.");
             std::size_t index = tracks.size();
             if (a.contains("index")) {
                 if (!a["index"].is_number_integer() || a["index"].get<std::int64_t>() < 0 ||
@@ -561,24 +635,39 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                         "The track goes before the one now at that index; the number of tracks puts it last.");
                 index = std::size_t(a["index"].get<std::int64_t>());
             }
+            // The tracks that move up keep their names (written into the file); the new one takes the name of the index it
+            // lands on, or, when a kept name is already that, the first free kind + number.
+            Json pinned = pin_implicit_names(tracks, index);
+            if (!tr.contains("name") || !tr["name"].is_string()) {
+                const std::vector<std::string> used = track_names(doc);
+                std::string name = track_name(tr, index);
+                for (std::size_t n = tracks.size(); std::find(used.begin(), used.end(), name) != used.end(); ++n)
+                    name = kindName + std::to_string(n);
+                if (name != track_name(tr, index)) tr["name"] = name;
+            }
             tracks.insert(tracks.begin() + std::ptrdiff_t(index), tr);
-            return commit(path, doc, before, Json::object({{"track", index}, {"name", track_name(tr, index)}}));
+            return commit(path, doc, before,
+                          Json::object({{"track", index}, {"name", track_name(tr, index)}, {"pinnedNames", pinned}}));
         });
 
-    I.commands.add(
-        {"timeline.remove_track", "Remove a whole track (all its keys or items) from a timeline.",
-         "`track` is the track's name or index. Result: {path, removed (the track as it was), undo}. Example: "
-         "timeline.remove_track {\"path\":\"assets/timelines/trailer.timeline.json\",\"track\":\"titles\"}",
-         with_track(schema("", R"("path","track")")), false, "anim"},
-        [](const Json& a) {
-            const std::string path = need_timeline_path(a, "timeline.remove_track");
-            Json before = read_doc(path);
-            Json doc = before;
-            const std::size_t i = resolve_track(doc, a);
-            Json removed = doc["tracks"][i];
-            doc["tracks"].erase(doc["tracks"].begin() + std::ptrdiff_t(i));
-            return commit(path, doc, before, Json::object({{"removed", removed}}));
-        });
+    I.commands.add({"timeline.remove_track", "Remove a whole track (all its keys or items) from a timeline.",
+                    "`track` is the track's name or index. The unnamed tracks after it keep the name they had (kind + "
+                    "old index): it is "
+                    "written into the file and listed in `pinnedNames`. Result: {path, removed (the track as it was), "
+                    "pinnedNames, undo}. Example: "
+                    "timeline.remove_track {\"path\":\"assets/timelines/trailer.timeline.json\",\"track\":\"titles\"}",
+                    with_track(schema("", R"("path","track")")), false, "anim"},
+                   [](const Json& a) {
+                       const std::string path = need_timeline_path(a, "timeline.remove_track");
+                       Json before = read_doc(path);
+                       Json doc = before;
+                       const std::size_t i = resolve_track(doc, a);
+                       Json removed = doc["tracks"][i];
+                       Json pinned =
+                           pin_implicit_names(doc["tracks"], i + 1);  // the tracks after it keep the names they had
+                       doc["tracks"].erase(doc["tracks"].begin() + std::ptrdiff_t(i));
+                       return commit(path, doc, before, Json::object({{"removed", removed}, {"pinnedNames", pinned}}));
+                   });
 
     I.commands.add(
         {"timeline.set_track", "Rename, mute, unmute or re-aim a track.",
@@ -771,12 +860,9 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                 moves.push_back(Json::object({{"from", from}, {"to", to}}));
             }
             for (std::size_t n = 0; n < picked.size(); ++n) tr["keys"][picked[n]]["t"] = landed[n];
-            for (std::size_t x = 0; x < tr["keys"].size(); ++x)
-                for (std::size_t y = x + 1; y < tr["keys"].size(); ++y)
-                    if (std::fabs(tr["keys"][x].value("t", 0.0) - tr["keys"][y].value("t", 0.0)) < kTimeEps)
-                        throw CommandError("invalid_argument",
-                                           std::format("Two keys would land on t={}.", tr["keys"][x].value("t", 0.0)),
-                                           "Move by another offset, or move the keys they would meet first.");
+            if (double meet = 0; first_key_collision(tr, meet))
+                throw CommandError("invalid_argument", std::format("Two keys would land on t={}.", meet),
+                                   "Move by another offset, or move the keys they would meet first.");
             return commit(path, doc, before, Json::object({{"track", i}, {"moved", picked.size()}, {"keys", moves}}));
         });
 
@@ -837,7 +923,7 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
         [](const Json& a) {
             const std::string path = need_timeline_path(a, "timeline.set_item");
             Json before = read_doc(path);
-            Json doc = before;
+            Json doc = canonical(before);  // `item` indexes the SORTED items, whatever order a hand-written file has
             const std::size_t i = resolve_track(doc, a);
             Json& tr = track_ref(doc, i);
             const std::string name = track_name(tr, i);
@@ -886,7 +972,7 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
         [](const Json& a) {
             const std::string path = need_timeline_path(a, "timeline.remove_item");
             Json before = read_doc(path);
-            Json doc = before;
+            Json doc = canonical(before);  // `item` indexes the SORTED items, whatever order a hand-written file has
             const std::size_t i = resolve_track(doc, a);
             Json& tr = track_ref(doc, i);
             const std::string name = track_name(tr, i);
@@ -957,7 +1043,10 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
          "from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing "
          "written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the "
          "same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). "
-         "`grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt}.",
+         "`grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt, cached} for beat, bar and half, "
+         "and "
+         "{markers, points} (the number of markers) for \"marker\". The beats of one music file are analysed once and "
+         "kept while the file and the options stay the same, so a `dryRun` followed by the real snap decodes once.",
          schema(
              R"("to":{"type":"string","enum":["beat","bar","half","marker"],"description":"What to snap to."},
                "music":{"type":"string","description":"Project path of the music (.song.json or a sound). Default: the file of the timeline's first music item."},
@@ -965,11 +1054,11 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                "minBpm":{"type":"number","description":"Sounds only: the slowest tempo to look for (audio.beats)."},
                "maxBpm":{"type":"number","description":"Sounds only: the fastest tempo to look for (audio.beats)."},
                "meter":{"type":"integer","description":"Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses)."},
-               "tracks":{"type":"array","items":{"type":["string","integer"]},"description":"Tracks to snap, by name or index (default: every track except music tracks)."},
+               "tracks":{"type":["array","null"],"items":{"type":["string","integer"]},"description":"Tracks to snap, by name or index (default: every track except music tracks)."},
                "what":{"type":"array","items":{"type":"string","enum":["items","keys","markers"]},"description":"What to move (default: items, keys and markers)."},
                "tolerance":{"type":"number","minimum":0,"description":"Seconds: what is farther than this from the grid stays where it is."},
-               "dryRun":{"type":"boolean","default":false,"description":"Report what would move and write nothing."},
-               "extendDuration":{"type":"boolean","default":false,"description":"Raise the duration when something ends past it."})",
+               "dryRun":{"type":["boolean","null"],"default":false,"description":"Report what would move and write nothing."},
+               "extendDuration":{"type":["boolean","null"],"default":false,"description":"Raise the duration when something ends past it."})",
              R"("path","to")"),
          false, "anim"},
         [&I](const Json& a) {
@@ -1055,7 +1144,8 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                 if (!I.commands.has("audio.beats"))
                     throw CommandError("failed", "audio.beats is not available in this program.",
                                        "Snap from the factoria CLI, the editor or an MCP client (they have it).");
-                CommandResult beats = I.commands.call("audio.beats", args);
+                bool cached = false;
+                CommandResult beats = beats_of(I.commands, music, args, cached);
                 if (!beats.ok)
                     throw CommandError(beats.error.value("code", std::string("failed")),
                                        "timeline.snap /music: " + beats.error.value("message", std::string()),
@@ -1087,6 +1177,7 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                                          {"barCount", beats.result.value("barCount", 0)},
                                          {"points", points.size()},
                                          {"musicAt", round_time(musicAt)}});
+                gridInfo["cached"] = cached;  // true: the analysis of an earlier call, the file being the same
                 if (beats.result.contains("message")) gridInfo["message"] = beats.result["message"];
             }
             std::sort(points.begin(), points.end());
@@ -1107,7 +1198,7 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                 return std::fabs(out - t) < 1e-9 ? Near::Exact : Near::Moves;
             };
 
-            const bool extend = a.value("extendDuration", false);
+            const bool extend = bool_arg(a, "extendDuration");
             Json snapped = Json::array();
             std::size_t unchanged = 0, farther = 0;
             double neededEnd = 0.0;
@@ -1132,7 +1223,8 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
             };
 
             std::vector<std::size_t> chosen;
-            if (a.contains("tracks") && !a["tracks"].is_null()) {
+            const bool tracksGiven = a.contains("tracks") && !a["tracks"].is_null();  // null = not given
+            if (tracksGiven) {
                 if (!a["tracks"].is_array() || a["tracks"].empty())
                     throw CommandError("invalid_argument", "`tracks` must be a non-empty array of names or indexes.",
                                        track_list(doc));
@@ -1148,15 +1240,12 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                 if (is_property(tr)) {
                     if (!doKeys || !tr.contains("keys") || !tr["keys"].is_array()) continue;
                     for (std::size_t k = 0; k < tr["keys"].size(); ++k) visit(tr["keys"][k], "t", name, "key", k, 0.0);
-                    for (std::size_t x = 0; x < tr["keys"].size(); ++x)
-                        for (std::size_t y = x + 1; y < tr["keys"].size(); ++y)
-                            if (std::fabs(tr["keys"][x].value("t", 0.0) - tr["keys"][y].value("t", 0.0)) < kTimeEps)
-                                throw CommandError(
-                                    "invalid_argument",
-                                    std::format("/tracks/{}/keys: two keys of '{}' would land on t={}.", i, name,
-                                                tr["keys"][x].value("t", 0.0)),
-                                    "Snap to a finer grid (\"half\"), or give a `tolerance` smaller than the gap "
-                                    "between those keys.");
+                    if (double meet = 0; first_key_collision(tr, meet))
+                        throw CommandError(
+                            "invalid_argument",
+                            std::format("/tracks/{}/keys: two keys of '{}' would land on t={}.", i, name, meet),
+                            "Snap to a finer grid (\"half\"), or give a `tolerance` smaller than the gap "
+                            "between those keys.");
                 } else {
                     if (!doItems || !tr.contains("items") || !tr["items"].is_array()) continue;
                     for (std::size_t k = 0; k < tr["items"].size(); ++k) {
@@ -1168,12 +1257,12 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                     }
                 }
             }
-            if (doMarkers && !a.contains("tracks") && doc.contains("markers") && doc["markers"].is_array())
+            if (doMarkers && !tracksGiven && doc.contains("markers") && doc["markers"].is_array())
                 for (std::size_t k = 0; k < doc["markers"].size(); ++k)
                     if (doc["markers"][k].is_object()) visit(doc["markers"][k], "t", "(markers)", "marker", k, 0.0);
             if (neededEnd > 0.0) fit_duration(doc, neededEnd, extend, "A snapped item or key");
 
-            const bool dryRun = a.value("dryRun", false);
+            const bool dryRun = bool_arg(a, "dryRun");
             Json extra = Json::object({{"to", to},
                                        {"dryRun", dryRun},
                                        {"grid", gridInfo},
@@ -1214,7 +1303,9 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
          "default the "
          "scene that is loaded) and the entity that plays the file: `root` (an entity id), else the first entity whose "
          "Timeline.path "
-         "is this file (compared as project paths: ./ and backslashes ignored). `ok` says whether the FILE is valid; "
+         "is this file (compared as project paths, ./ and backslashes ignored, or as the same file on disk). A file "
+         "that does "
+         "not exist is refused with a did-you-mean. `ok` says whether the FILE is valid; "
          "`entities.checked` says whether "
          "the entities were checked at all: with no scene loaded and no `scene`, or no entity that plays the file, "
          "`entities` is "
@@ -1223,12 +1314,29 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
          "Example: timeline.check "
          "{\"path\":\"assets/timelines/trailer.timeline.json\",\"scene\":\"scenes/main.scene.json\"}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["path"],"properties":{
-               "path":{"type":"string","description":"Project path of the timeline, e.g. \"assets/timelines/trailer.timeline.json\"."},
-               "scene":{"type":"string","description":"Project path of the scene to check the entities against (default: the loaded scene)."},
+               "path":{"type":"string","x-fa-path":"read","description":"Project path of the timeline, e.g. \"assets/timelines/trailer.timeline.json\"."},
+               "scene":{"type":"string","x-fa-path":"read","description":"Project path of the scene to check the entities against (default: the loaded scene)."},
                "root":{"type":"string","description":"Id of the entity that has the Timeline (default: the first Timeline whose path is this file)."}}})"),
          true, "anim"},
         [&I](const Json& a) {
-            const std::string path = a.value("path", std::string());
+            if (!a.contains("path") || !a["path"].is_string() || a["path"].get<std::string>().empty())
+                throw CommandError("invalid_argument", "Missing 'path'.",
+                                   "Pass the timeline file, e.g. \"assets/timelines/trailer.timeline.json\". " +
+                                       timeline_files_hint());
+            // The path as the project's file API spells it (backslashes and ./ gone); one that leaves the project is refused here
+            // and the sandbox of the caller (x-fa-path read) judges absolute ones.
+            std::string path = a["path"].get<std::string>();
+            if (!fs::is_absolute(path)) {
+                auto norm = fs::normalize_checked(path);
+                if (!norm.ok() || norm->empty())
+                    throw CommandError("invalid_argument", "'" + path + "' is outside the project.",
+                                       "Use a project-relative path such as assets/timelines/trailer.timeline.json.");
+                path = *norm;
+            }
+            if (!fs::exists(path))
+                throw CommandError(
+                    "not_found", "Timeline file '" + path + "' does not exist. " + did_you_mean(path, timeline_files()),
+                    timeline_files_hint());
             std::vector<TimelineIssue> issues;
             auto doc = load_timeline(path, &issues);
             Json out = Json::object({{"path", path}});
@@ -1257,7 +1365,15 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
 #endif
                     return p;
                 };
-                const std::string want = normal(path);
+                // The same file: the same project path, or (both exist) the same file on disk, which also covers a case-insensitive
+                // disk (Windows, the default macOS volume).
+                auto same_file = [&](const std::string& other) {
+                    if (normal(other) == normal(path)) return true;
+                    std::error_code ec;
+                    const std::string a1 = normal(other), b1 = normal(path);
+                    if (a1.empty() || !fs::exists(a1) || !fs::exists(b1)) return false;
+                    return std::filesystem::equivalent(fs::resolve(a1), fs::resolve(b1), ec) && !ec;
+                };
                 World scratch;
                 World* world = &I.world;
                 std::string sceneName = I.currentScene;
@@ -1273,7 +1389,12 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                     world = &scratch;
                 }
                 Entity root;
-                const bool noScene = world == &I.world && (I.currentScene.empty() || I.world.entity_count() == 0);
+                // No scene: none was ever loaded, or the one that is named is not on disk (a project without its main scene).
+                const bool noLoadedScene =
+                    world == &I.world &&
+                    (I.currentScene.empty() || (I.world.entity_count() == 0 && !fs::exists(I.currentScene)));
+                const bool emptyScene = world == &I.world && !noLoadedScene && I.world.entity_count() == 0;
+                const bool noScene = noLoadedScene || emptyScene;
                 if (noScene) {
                     // nothing to look in
                 } else if (a.contains("root") && a["root"].is_string()) {
@@ -1284,16 +1405,20 @@ void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
                                            "`root` is the id of the entity that has the Timeline.");
                 } else {
                     world->each<Timeline>([&](Entity e, Timeline& tl) {
-                        if (root.is_null() && normal(tl.path) == want) root = e;
+                        if (root.is_null() && same_file(tl.path)) root = e;
                     });
                 }
                 if (!root.is_null()) {
                     const auto bad = timeline_check_entities(*world, root, d);
                     issues.insert(issues.end(), bad.begin(), bad.end());
                     entities = Json::object({{"checked", true}, {"root", world->id_of(root)}, {"scene", sceneName}});
-                } else if (noScene) {
+                } else if (noLoadedScene) {
                     entities["reason"] = "No scene is loaded, so the entities were not checked. Pass `scene` (a "
                                          "project path) or load one.";
+                } else if (emptyScene) {
+                    entities["reason"] = "The loaded scene '" + I.currentScene +
+                                         "' has no entities, so there is nothing to check them in. Pass `scene` (a "
+                                         "project path) or add the entity that plays the file.";
                 } else {
                     entities["reason"] = "No entity of the scene has a Timeline with path '" + path +
                                          "'. Add one, or pass `root` (the id of the entity that plays it).";

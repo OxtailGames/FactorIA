@@ -476,7 +476,8 @@ stdfs::path make_stub(Project& p) {
     const stdfs::path script = p.dir.path / "factoria_stub.cmd";
     std::ofstream f(script, std::ios::binary);
     f << "@echo off\r\necho %* > args.txt\r\necho stub said hello 1>&2\r\n:loop\r\nif \"%~1\"==\"\" goto done\r\n"
-         "if \"%~1\"==\"--record-video\" if not \"%FA_TEST_AVI%\"==\"\" copy /Y \"%FA_TEST_AVI%\" \"%~2\" >nul\r\n"
+         "if \"%~1\"==\"--record-video\" if not \"%FA_TEST_AVI%\"==\"\" for %%I in (\"%~2\") do copy /Y "
+         "\"%FA_TEST_AVI%\" \"%%~fI\" >nul\r\n"
          "shift\r\ngoto loop\r\n:done\r\nexit /b %FA_TEST_EXIT%\r\n";
 #else
     const stdfs::path script = p.dir.path / "factoria";
@@ -490,6 +491,11 @@ stdfs::path make_stub(Project& p) {
     stdfs::permissions(script, stdfs::perms::owner_all, stdfs::perm_options::add);
 #endif
     return script;
+}
+
+// The path as the Windows `copy` of the .cmd stub wants it: backslashes (it reads "/" as the start of a switch).
+std::string native_path(const std::string& p) {
+    return fs::path_to_utf8(stdfs::path(fs::path_from_utf8(p)).make_preferred());
 }
 
 std::string read_args(Project& p) {
@@ -520,7 +526,7 @@ TEST_CASE("play.check: replay runs the session's input headless with its frames,
                                      [](int i) { return i >= 10 && i < 25 ? flat(kW, kH, 0, 0, 0) : moving(i); });
     const stdfs::path script = make_stub(p);
     ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
-    ScopedEnv recording("FA_TEST_AVI", avi);
+    ScopedEnv recording("FA_TEST_AVI", native_path(avi));
     ScopedEnv code("FA_TEST_EXIT", "0");
     CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
@@ -547,6 +553,33 @@ TEST_CASE("play.check: replay runs the session's input headless with its frames,
     check_tmp_empty(p);
 }
 
+TEST_CASE(
+    "play.check: a session with an absurd frame count is replayed up to the cap, and the note names the size of the "
+    "recording") {
+    Project p;
+    make_session(p, "20260101-120000-auto", true);
+    const std::string file = ".factoria/sessions/20260101-120000-auto/session.json";
+    std::ifstream in(p.dir.path / file, std::ios::binary);
+    Json session = Json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    in.close();
+    session["frames"] = 1e300;  // casting this to int64 is undefined behaviour
+    p.write(file, session.dump());
+    const std::string avi = make_avi(p.dir.path / "stand_in.avi", 120, [](int i) { return moving(i); });
+    const stdfs::path script = make_stub(p);
+    ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
+    ScopedEnv recording("FA_TEST_AVI", native_path(avi));
+    ScopedEnv code("FA_TEST_EXIT", "0");
+    CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    INFO(r.result.dump(2));
+    const Json& replay = r.result["replay"];
+    REQUIRE_FALSE(replay.contains("error"));
+    CHECK(contains(read_args(p), "--frames 36000"));
+    CHECK(any_note_has(replay["notes"], "only the first 36000 are replayed"));
+    CHECK(any_note_has(replay["notes"], "The recording is " + std::to_string(kW) + "x" + std::to_string(kH)));
+    check_tmp_empty(p);
+}
+
 TEST_CASE("play.check: a replay that exits with a code but wrote its recording is checked, with the code and what it "
           "printed in the notes") {
     Project p;
@@ -555,7 +588,7 @@ TEST_CASE("play.check: a replay that exits with a code but wrote its recording i
                                      [](int i) { return i >= 10 && i < 25 ? flat(kW, kH, 0, 0, 0) : moving(i); });
     const stdfs::path script = make_stub(p);
     ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
-    ScopedEnv recording("FA_TEST_AVI", avi);
+    ScopedEnv recording("FA_TEST_AVI", native_path(avi));
     for (const char* exitCode : {"1", "2"}) {
         ScopedEnv code("FA_TEST_EXIT", exitCode);
         CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
@@ -608,7 +641,7 @@ TEST_CASE("play.check: a wide design is drawn at 1280 px, a long session is cut 
     const std::string avi = make_avi(p.dir.path / "stand_in.avi", 20, [](int i) { return moving(i); });
     const stdfs::path script = make_stub(p);
     ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
-    ScopedEnv recording("FA_TEST_AVI", avi);
+    ScopedEnv recording("FA_TEST_AVI", native_path(avi));
     ScopedEnv code("FA_TEST_EXIT", "0");
     CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());

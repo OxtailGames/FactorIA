@@ -20,7 +20,8 @@ constexpr const char* kTl = "assets/t.timeline.json";
 constexpr int kRate = 44100;
 
 // 120 BPM in 4/4: a beat every 0.5 s, a bar every 2 s, for far longer than the timelines below.
-constexpr const char* kSong = R"({"format": "factoria.song/1", "tempo": 120, "meter": "4/4", "key": "C", "mode": "major",
+constexpr const char* kSong =
+    R"({"format": "factoria.song/1", "tempo": 120, "meter": "4/4", "key": "C", "mode": "major",
     "tracks": {"lead": {"instrument": "keys", "patterns": {"a": "C4:4 E4 G4 r"}}},
     "sections": [{"name": "main", "play": {"lead": "a*8"}}]})";
 
@@ -67,8 +68,9 @@ struct Fixture {
     Engine e;
     explicit Fixture(const std::string& music, double musicAt = 0.0, double duration = 10.0) {
         authoring::install();
-        write_all(tmp.path / "factoria.json",
-                  R"({"format":"factoria.project/1","name":"Snap","id":"com.example.snap","mainScene":"scenes/main.scene.json"})");
+        write_all(
+            tmp.path / "factoria.json",
+            R"({"format":"factoria.project/1","name":"Snap","id":"com.example.snap","mainScene":"scenes/main.scene.json"})");
         write_all(tmp.path / "scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[]})");
         write_all(tmp.path / "assets/music/t.song.json", kSong);
         EngineConfig cfg;
@@ -79,11 +81,10 @@ struct Fixture {
         REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
         register_audio_beats_commands(e.commands(), tmp.str());
         ok("timeline.create", {{"path", kTl}, {"duration", duration}, {"markers", Json::array({marker(4.6, "m")})}});
-        ok("timeline.add_track",
-           {{"path", kTl},
-            {"kind", "card"},
-            {"name", "titles"},
-            {"items", Json::array({card(0.7, "A"), card(2.9, "B"), card(5.2, "C")})}});
+        ok("timeline.add_track", {{"path", kTl},
+                                  {"kind", "card"},
+                                  {"name", "titles"},
+                                  {"items", Json::array({card(0.7, "A"), card(2.9, "B"), card(5.2, "C")})}});
         ok("timeline.add_track", {{"path", kTl},
                                   {"kind", "property"},
                                   {"name", "cam"},
@@ -91,11 +92,10 @@ struct Fixture {
                                   {"component", "Transform"},
                                   {"field", "position"},
                                   {"keys", Json::array({key(0.1), key(3.3)})}});
-        ok("timeline.add_track",
-           {{"path", kTl},
-            {"kind", "music"},
-            {"name", "music"},
-            {"items", Json::array({Json::object({{"at", musicAt}, {"music", music}})})}});
+        ok("timeline.add_track", {{"path", kTl},
+                                  {"kind", "music"},
+                                  {"name", "music"},
+                                  {"items", Json::array({Json::object({{"at", musicAt}, {"music", music}})})}});
     }
     static Json marker(double t, const char* name) { return Json::object({{"t", t}, {"name", name}}); }
     static Json card(double at, const char* text) {
@@ -176,7 +176,8 @@ TEST_CASE("timeline.snap: to bar and to half, and music that starts later on the
 
 TEST_CASE("timeline.snap: to marker, what and tracks limit the edit") {
     Fixture f("assets/music/t.song.json");
-    f.ok("timeline.set", {{"path", kTl}, {"markers", Json::array({Fixture::marker(4.0, "a"), Fixture::marker(8.0, "b")})}});
+    f.ok("timeline.set",
+         {{"path", kTl}, {"markers", Json::array({Fixture::marker(4.0, "a"), Fixture::marker(8.0, "b")})}});
     const Json r = f.snap({{"to", "marker"}, {"what", Json::array({"items"})}});
     CHECK(r["moved"] == 3);
     CHECK(r["grid"]["markers"] == 2);
@@ -216,7 +217,9 @@ TEST_CASE("timeline.snap: tolerance leaves what is far alone; dryRun writes noth
 
 TEST_CASE("timeline.snap: refuses what would end past the duration, and extendDuration allows it") {
     Fixture f("assets/music/t.song.json");
-    f.ok("timeline.add_item", {{"path", kTl}, {"track", "titles"}, {"item", Json::object({{"at", 9.2}, {"duration", 0.7}, {"text", "Late"}})}});
+    f.ok("timeline.add_item", {{"path", kTl},
+                               {"track", "titles"},
+                               {"item", Json::object({{"at", 9.2}, {"duration", 0.7}, {"text", "Late"}})}});
     const std::string before = f.text();
     auto r = f.try_snap({{"to", "bar"}});  // 9.2 -> 10, ending at 10.7
     CHECK_FALSE(r.ok);
@@ -238,7 +241,9 @@ TEST_CASE("timeline.snap: refuses two keys on the same time, a missing music and
     CHECK(f.text() == before);
 
     // Two fades that snap onto the same time overlap, which the parser refuses.
-    f.ok("timeline.add_track", {{"path", kTl}, {"kind", "fade"}, {"name", "fades"},
+    f.ok("timeline.add_track", {{"path", kTl},
+                                {"kind", "fade"},
+                                {"name", "fades"},
                                 {"items", Json::array({Json::object({{"at", 5.1}, {"duration", 0.1}}),
                                                        Json::object({{"at", 5.3}, {"duration", 0.1}})})}});
     const std::string withFades = f.text();
@@ -252,7 +257,8 @@ TEST_CASE("timeline.snap: refuses two keys on the same time, a missing music and
     auto none = f.try_snap({{"to", "beat"}});
     CHECK_FALSE(none.ok);
     CHECK(none.error.dump().find("music") != std::string::npos);
-    const Json given = f.snap({{"to", "beat"}, {"music", "assets/music/t.song.json"}, {"tracks", Json::array({"titles"})}});
+    const Json given =
+        f.snap({{"to", "beat"}, {"music", "assets/music/t.song.json"}, {"tracks", Json::array({"titles"})}});
     CHECK(given["moved"] == 3);
 }
 
@@ -266,4 +272,65 @@ TEST_CASE("timeline.snap: a sound's beats come from detect_beats") {
     CHECK(std::fabs(f.card_at(0) - 0.7) < 0.02);
     CHECK(std::fabs(f.card_at(1) - 2.7) < 0.02);
     CHECK(std::fabs(f.card_at(2) - 5.2) < 0.02);
+}
+
+TEST_CASE("timeline.snap: a point halfway between two beats goes to the earlier one, keys either side go apart") {
+    Fixture f("assets/music/t.song.json");
+    f.ok("timeline.add_item", {{"path", kTl}, {"track", "titles"}, {"item", Fixture::card(0.25, "Tie")}});
+    f.ok("timeline.add_item", {{"path", kTl}, {"track", "titles"}, {"item", Fixture::card(0.75, "Tie2")}});
+    f.ok("timeline.set_keys",
+         {{"path", kTl}, {"track", "cam"}, {"keys", Json::array({Fixture::key(0.24), Fixture::key(0.26)})}});
+    f.ok("timeline.remove_keys", {{"path", kTl}, {"track", "cam"}, {"times", Json::array({0.1, 3.3})}});
+    const Json r = f.snap({{"to", "beat"}, {"tracks", Json::array({"titles", "cam"})}});
+    CHECK(r["moved"] == 7);                                     // 5 cards (3 + the 2 added), 2 keys
+    CHECK(f.card_at(0) == doctest::Approx(0.0).epsilon(1e-9));  // 0.25: halfway between 0 and 0.5
+    CHECK(f.card_at(1) == doctest::Approx(0.5).epsilon(1e-9));  // 0.7
+    CHECK(f.card_at(2) == doctest::Approx(0.5).epsilon(1e-9));  // 0.75: halfway between 0.5 and 1
+    const Json keys = f.doc()["tracks"][1]["keys"];
+    CHECK(keys[0]["t"].get<double>() ==
+          doctest::Approx(0.0).epsilon(1e-9));  // 0.24 -> 0 and 0.26 -> 0.5: either side of 0.25
+    CHECK(keys[1]["t"].get<double>() == doctest::Approx(0.5).epsilon(1e-9));
+}
+
+TEST_CASE("timeline.snap: items that land on one time keep the order they had") {
+    Fixture f("assets/music/t.song.json");
+    f.ok("timeline.add_item", {{"path", kTl}, {"track", "titles"}, {"item", Fixture::card(0.6, "First")}});
+    const Json r = f.snap({{"to", "beat"}, {"tracks", Json::array({"titles"})}});
+    CHECK(r["moved"] == 4);
+    const Json items = f.doc()["tracks"][0]["items"];
+    CHECK(items[0]["text"] == "First");  // 0.6 -> 0.5, before "A" (0.7 -> 0.5)
+    CHECK(items[1]["text"] == "A");
+    CHECK(items[0]["at"] == items[1]["at"]);
+}
+
+TEST_CASE("timeline.snap: to marker with tracks, and null for tracks, dryRun and extendDuration") {
+    Fixture f("assets/music/t.song.json");
+    f.ok("timeline.set",
+         {{"path", kTl}, {"markers", Json::array({Fixture::marker(0.0, "a"), Fixture::marker(4.0, "b")})}});
+    const Json r = f.snap({{"to", "marker"}, {"tracks", Json::array({"cam"})}});
+    CHECK(r["grid"]["markers"] == 2);
+    CHECK(r["grid"]["points"] == 2);
+    CHECK(f.key_t(0) == doctest::Approx(0.0));  // 0.1 -> 0
+    CHECK(f.key_t(1) == doctest::Approx(4.0));  // 3.3 -> 4
+
+    // `tracks: null` is "not given": the markers move like they do without it, and null flags are false.
+    Fixture g("assets/music/t.song.json");
+    const Json n = g.snap({{"to", "beat"}, {"tracks", nullptr}, {"dryRun", nullptr}, {"extendDuration", nullptr}});
+    CHECK(n["dryRun"] == false);
+    CHECK(n["moved"] == 6);  // the same as to beat without `tracks`, markers included
+    CHECK(g.doc()["markers"][0]["t"].get<double>() == doctest::Approx(4.5));
+    auto bad = g.try_snap({{"to", "beat"}, {"dryRun", "yes"}});
+    CHECK_FALSE(bad.ok);
+}
+
+TEST_CASE("timeline.snap: the beats of one file are analysed once for a dryRun and the snap after it") {
+    Fixture f("assets/music/t.song.json");
+    const Json dry = f.snap({{"to", "beat"}, {"dryRun", true}});
+    CHECK(dry["grid"]["cached"] == false);
+    const Json real = f.snap({{"to", "beat"}});
+    CHECK(real["grid"]["cached"] == true);
+    CHECK(real["moved"] == dry["moved"]);
+    // Another option, or another file content, is analysed again.
+    write_all(f.tmp.path / "assets/music/t.song.json", std::string(kSong) + "\n\n");
+    CHECK(f.snap({{"to", "beat"}})["grid"]["cached"] == false);
 }

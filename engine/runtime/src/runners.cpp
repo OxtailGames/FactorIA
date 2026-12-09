@@ -877,9 +877,20 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                     if (auto b = avi.begin(aviPath, frameImg.width, frameImg.height, 1.0 / engine.fixed_dt()); !b.ok())
                         video_fail(b.error().to_string());
                 if (!videoFailed)
-                    if (auto a = avi.add_frame(encode_jpeg(frameImg, 85)); !a.ok())
-                        video_fail(a.error().to_string() + " The video stops here (" +
-                                   std::to_string(avi.frame_count()) + " frames); the run goes on.");
+                    if (auto a = avi.add_frame(encode_jpeg(frameImg, 85)); !a.ok()) {
+                        if (avi.hit_size_limit() && avi.frame_count() > 0) {
+                            // The size cap of an AVI is not a failure of the recording: the file is closed with the frames it
+                            // has, and the report says where it was cut.
+                            replayProblems.push_back(
+                                "video: " + a.error().to_string() + " The video was cut at frame " + std::to_string(f) +
+                                " and keeps its " + std::to_string(avi.frame_count()) + " frames; the run goes on.");
+                            report["videoCutAtFrame"] = f;
+                            videoStopped = true;
+                        } else {
+                            video_fail(a.error().to_string() + " The video stops here (" +
+                                       std::to_string(avi.frame_count()) + " frames); the run goes on.");
+                        }
+                    }
                 if (!videoFailed && options.videoProgress) options.videoProgress(avi.frame_count(), frameLimit);
             }
         }

@@ -122,6 +122,26 @@ TEST_CASE("avi reader: a file AviWriter wrote reads back with its frames, rate a
     CHECK(std::equal(half->samples.begin(), half->samples.end(), pcm.begin()));
 }
 
+TEST_CASE("avi writer: at its size limit it refuses the frame, and finish keeps the frames before") {
+    TempDir t;
+    const std::string path = (t.dir / "cut.avi").generic_string();
+    AviWriter w;
+    REQUIRE(w.begin(path, 64, 48, 25.0).ok());
+    const auto jpeg = encode_jpeg(flat(64, 48, 200, 30, 30), 95);
+    // Room for three frames, not four: each frame needs its chunk, its index entry and 1/25 s of the audio reserve (7680 bytes).
+    w.set_size_limit(3 * (8 + jpeg.size() + 1) + 3 * 32 + 3 * 7680 + 4096 + 100);
+    int added = 0;
+    while (added < 10 && w.add_frame(jpeg).ok()) ++added;
+    CHECK(added == 3);
+    CHECK(w.hit_size_limit());
+    CHECK(w.frame_count() == 3);
+    REQUIRE(w.finish(nullptr, 0, 0).ok());
+    auto r = AviReader::open(path);
+    REQUIRE(r.ok());
+    CHECK(r->info().frameCount == 3);
+    CHECK(r->read_frame(2).ok());
+}
+
 TEST_CASE("avi reader: a video without audio, and the same file read from memory") {
     TempDir t;
     const std::string path = t.file("v.avi");

@@ -53,7 +53,12 @@ Json beats_command(const std::string& projectDir, const Json& args) {
                            std::format("audio.beats /maxBpm: {} is not at least 1.2 times /minBpm ({}).",
                                        options.maxBpm, options.minBpm),
                            "Leave room for a tempo between them: the default range is 60 to 200 BPM.");
-    options.meter = int(number_arg(args, "meter", 4.0, 0.0, 12.0));
+    const double meterAsked = number_arg(args, "meter", 4.0, 0.0, 12.0);
+    if (meterAsked != std::floor(meterAsked))
+        throw CommandError("invalid_argument",
+                           std::format("audio.beats /meter: {} is not a whole number of beats per bar.", meterAsked),
+                           "Use 2 to 12 beats per bar (3 for waltz time), or 0 to let the analysis guess 2, 3 or 4.");
+    options.meter = int(meterAsked);
     if (options.meter == 1)
         throw CommandError("invalid_argument", "audio.beats /meter: 1 is not a bar length.",
                            "Use 2 to 12 beats per bar, or 0 to let the analysis guess 2, 3 or 4.");

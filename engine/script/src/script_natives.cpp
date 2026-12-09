@@ -43,6 +43,7 @@
 #include "fa/scene/localize.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/text_fit.h"
+#include "fa/scene/timeline.h"
 #include "fa/scene/ui_rect.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/autotile.h"
@@ -3995,9 +3996,12 @@ static void set_caption_words(CaptionLine& line, const Json& words, double now) 
     if (!words.is_array() || words.empty()) return;
     std::string all;
     for (const Json& w : words) {
+        // The script API refuses more than kTimelineMaxWords words and kTimelineMaxTextBytes of text with a message; this is
+        // the same cap for a caller that skipped it.
+        if (line.words.size() >= std::size_t(kTimelineMaxWords)) break;
         if (!w.is_object() || !w.contains("t") || !w["t"].is_number() || !w.contains("text") || !w["text"].is_string())
             continue;
-        if (line.words.size() >= 1000) break;
+        if (all.size() + 1 + w["text"].get<std::string>().size() > std::size_t(kTimelineMaxTextBytes)) break;
         CaptionWord word;
         word.t = std::max(0.0, w["t"].get<double>());
         word.text = w["text"].get<std::string>();

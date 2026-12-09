@@ -216,7 +216,8 @@ void prepare_folder(const OutFolder& out, std::vector<std::string>& notes) {
 
 struct Finished {
     Json report;
-    std::string firstPicture;  // absolute, UTF-8: the first finding's picture
+    std::string firstPicture;   // absolute, UTF-8: the first finding's picture
+    int width = 0, height = 0;  // the size of the .avi that was checked (check_avi_file)
 };
 
 // The report as JSON, with the picture of each finding written into the folder (`picture`), `counts`, the verdict and the notes.
@@ -440,7 +441,10 @@ Finished check_avi_file(const std::string& projectDir, const stdfs::path& avi, c
     auto report = vc::check(*source, options);
     if (!report) throw CommandError("failed", report.error().message, report.error().hint);
     for (const std::string& w : reader->warnings()) report->notes.push_back(w);
-    return finish_report(*source, *report, out, std::move(notes));
+    Finished done = finish_report(*source, *report, out, std::move(notes));
+    done.width = reader->info().width;
+    done.height = reader->info().height;
+    return done;
 }
 
 bool is_video_extension(const std::string& ext) {
@@ -614,14 +618,18 @@ Json replay_and_check(const std::string& projectDir, const Json& session, const 
                       const std::string& store, const OutFolder& out, std::string& firstPicture) {
     Json answer = Json::object();
     std::vector<std::string> notes;
-    const std::int64_t asked = std::int64_t(session_number(session, "frames"));
+    // A hand-edited session.json can hold any number (1e300): clamp before the cast, which is undefined past int64.
+    const double recorded = session_number(session, "frames");
+    const std::int64_t asked = std::int64_t(std::clamp(recorded, 0.0, double(kMaxReplayFrames)));
     const ReplayPlan plan = replay_plan(projectDir, session);
     const std::int64_t frames = std::min(asked, plan.maxFrames);
     notes.push_back(
-        std::format("The replay is drawn at {}x{} (render scale {:.3f}); an .avi holds about {} frames at that size.",
+        std::format("The replay is asked to draw at {}x{} (render scale {:.3f}); an .avi holds about {} frames at that "
+                    "size.",
                     plan.width, plan.height, plan.scale, plan.maxFrames));
-    if (asked > frames)
-        notes.push_back(std::format("The session has {} frames; only the first {} are replayed.", asked, frames));
+    if (recorded > double(frames))
+        notes.push_back(
+            std::format("The session has {:.0f} frames; only the first {} are replayed.", recorded, frames));
     const std::string exe = factoria_executable();
     if (exe.empty()) {
         answer["error"] = Json::object(
@@ -700,6 +708,13 @@ Json replay_and_check(const std::string& projectDir, const Json& session, const 
         Finished done = check_avi_file(projectDir, temp.path, options, out, notes);
         answer = std::move(done.report);
         answer["replayedFrames"] = answer.value("frames", std::int64_t(0));  // the frames the recording really holds
+        // The size the AVI really has: the game's lowRes or screen can change it at scale 1, so the planned size is not enough.
+        answer["notes"].push_back(std::format("The recording is {}x{}{}.", done.width, done.height,
+                                              done.width != plan.width || done.height != plan.height
+                                                  ? std::format(", not the {}x{} asked (the game's window.lowRes or "
+                                                                "window.screen sets the picture size)",
+                                                                plan.width, plan.height)
+                                                  : std::string()));
         if (answer["replayedFrames"].get<std::int64_t>() < frames)
             answer["notes"].push_back(std::format("The recording holds {} of the {} frames asked: it stopped early.",
                                                   answer["replayedFrames"].get<std::int64_t>(), frames));
@@ -757,7 +772,7 @@ Json run_play_check(const std::string& projectDir, const Json& argsIn) {
                                    "' has a \"frames\" that is not a number (" +
                                    fs::path_to_utf8(sessionDir / "session.json") + ", /frames).",
                                "Check its pictures (replay false), or play again to record a new session.");
-        replayFrames = std::int64_t(session_number(session, "frames"));
+        replayFrames = std::int64_t(std::clamp(session_number(session, "frames"), 0.0, double(kMaxReplayFrames)));
         std::error_code ec;
         if (replayFrames < 1)
             throw CommandError("invalid_argument",

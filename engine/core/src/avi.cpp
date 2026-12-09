@@ -66,6 +66,7 @@ Result<void> AviWriter::begin(const std::string& path, int width, int height, do
     open_ = true;
     sizes_.clear();
     spooled_ = 0;
+    hitLimit_ = false;
     return {};
 }
 
@@ -76,11 +77,13 @@ Result<void> AviWriter::add_frame(const std::vector<std::uint8_t>& jpeg) {
     // audio of 48 kHz stereo 16-bit those frames last), not after the whole run.
     const std::uint64_t frames = sizes_.size() + 1;
     const std::uint64_t audioReserve = std::uint64_t(double(frames) / fps_ * 192000.0);
-    if (spooled_ + 8 + jpeg.size() + 1 + 32 * frames + audioReserve + 4096 > kMaxFileBytes)
+    if (spooled_ + 8 + jpeg.size() + 1 + 32 * frames + audioReserve + 4096 > (limit_ ? limit_ : kMaxFileBytes)) {
+        hitLimit_ = true;
         return make_error(
             "The video reached the 2 GB limit of an AVI file after " + std::to_string(sizes_.size()) + " frames (" +
                 std::to_string(std::uint64_t(double(sizes_.size()) / fps_)) + " s).",
             "Record fewer frames or use a smaller --render-scale; about 3 minutes of 1080p at 60 fps fit.");
+    }
     spooled_ += 8 + jpeg.size() + (jpeg.size() & 1);
     spool_.write(reinterpret_cast<const char*>(jpeg.data()), std::streamsize(jpeg.size()));
     if (!spool_) return make_error("Cannot write " + spoolPath_ + ": the disk may be full.");
@@ -120,7 +123,7 @@ Result<void> AviWriter::finish(const std::int16_t* pcm, std::size_t sampleFrames
             slice(i, from, to);
             total += 8 + (to - from) * 4;  // 4 bytes a sample frame: always even
         }
-    if (total + 32ull * n + 4096 > kMaxFileBytes)
+    if (total + 32ull * n + 4096 > (limit_ ? limit_ : kMaxFileBytes))
         return make_error("The video would be larger than 2 GB, the limit of an AVI file.",
                           "Record fewer frames or use a smaller --render-scale.");
 

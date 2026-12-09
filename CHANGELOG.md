@@ -6,6 +6,12 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- **Timeline polish (M86).** `timeline.add_track {index}` and `timeline.remove_track` keep the names of the unnamed tracks they move
+  (`pinnedNames`); `timeline.check` refuses a missing file with a did-you-mean and matches the scene's `Timeline.path` as the same
+  file; `timeline.set_item`/`remove_item` index the sorted items of a hand-written file; `timeline.snap` finds key collisions by
+  sorting, accepts null for `tracks`, `dryRun` and `extendDuration`, and caches the beat grid. Caption `words` are capped at 400 words
+  and 4000 bytes. `audio.beats` refuses a `meter` that is not whole. A replay that reaches the 2 GB AVI limit keeps its frames and
+  reports `videoCutAtFrame`; `video.check` clamps absurd session frame counts.
 - **Timeline documents (M86).** A `*.timeline.json` (`factoria.timeline/1`, `schemas/timeline.schema.json`, asset type `timeline`) puts
   property tracks (entity and camera moves), animation starts, text cards with per-word timing, fades, sounds, music, events for scripts and
   a few allowed commands on one clock, parsed with errors that name the JSON pointer and the fix. A new `Timeline` component names the file.

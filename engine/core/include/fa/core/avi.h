@@ -45,6 +45,11 @@ public:
     // Writes the file. `pcm` is `sampleFrames` stereo frames (2 int16 each) at `sampleRate`; nullptr or 0 = video only.
     Result<void> finish(const std::int16_t* pcm, std::size_t sampleFrames, int sampleRate);
     int frame_count() const { return int(sizes_.size()); }
+    // True once add_frame refused a frame because the file would pass its size limit (not for any other failure): the frames
+    // already added are intact, and finish() writes a valid file with them.
+    bool hit_size_limit() const { return hitLimit_; }
+    // Lowers the size limit (bytes of the whole file; the default is just under 2 GB). For tests, which cannot write 2 GB.
+    void set_size_limit(std::uint64_t bytes) { limit_ = bytes; }
 
 private:
     std::string path_, spoolPath_;
@@ -54,6 +59,8 @@ private:
     std::vector<std::uint32_t> sizes_;  // JPEG byte count of each frame, in the spool
     std::uint64_t spooled_ = 0;  // bytes the chunks of the frames will take in the file (headers and padding included)
     bool open_ = false;
+    bool hitLimit_ = false;
+    std::uint64_t limit_ = 0;  // 0 = the default, kMaxFileBytes (avi.cpp)
 };
 
 // What the headers of an AVI say about its streams, completed with what the file really holds.
