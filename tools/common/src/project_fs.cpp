@@ -476,6 +476,12 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
                 fail("failed", "Cannot read '" + rel + "' to check its revision.",
                      "Close the program that has it open (a locked file on Windows) or check its permissions, then "
                      "retry.");
+            // factoria.json holds the storage secret that fs.read hides: replacing a file that exists but cannot be read would
+            // drop the real secret (there is nothing to put it back from), so it is an error like fs.edit's, not a fresh write.
+            if (existed && !old && is_project_file_path(r))
+                fail("failed", "Cannot read '" + rel + "' to keep its hidden storage secret before replacing it.",
+                     "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                     "retry.");
             check_expected_revision(args, r, old ? &*old : nullptr, /*allowNull=*/true, is_project_file_path(r));
             if (is_project_file_path(r) && content.find(kHiddenSecret) != std::string::npos)
                 content = keep_hidden_secret(content, old ? *old : std::string());
