@@ -57,6 +57,7 @@ logged. A green run means a script can finish the game, not that a person finds 
 | `data/*.json` | tuning data, imported with `import levels from "../data/levels.json";` (optional) |
 | `assets/` | textures, audio, fonts, models (add only what you really need) |
 | `types/factoria.d.ts` | script API typings (generated: `factoria validate --fix-types`) |
+| `DESIGN.md` | the look of the game; its `## UI` section (fonts, type scale, spacing, palette) is what `ui.lint` checks menus against (skill `menus-and-finishing`) |
 | `REVIEW.md` | the note the art critics and game reviewers read first (never exported, skill `review-ready`) |
 | `skills/<name>/SKILL.md` | this game's own topic guides (optional, see Skills below) |
 | `ENGINE_FEEDBACK.json` | engine gaps you found (below) |

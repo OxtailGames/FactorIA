@@ -1797,6 +1797,7 @@
     "ui.check_layout": "0.2.0",
     "ui.clear_captions": "0.2.0",
     "ui.force_touch": "0.23.0",
+    "ui.lint": "unreleased",
     "ui.reset_layout_positions": "0.30.0",
     "ui.set_mirror_rtl": "0.3.0",
     "ui.set_scale": "0.3.0",
