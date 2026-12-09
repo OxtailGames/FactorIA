@@ -650,6 +650,8 @@ bool Editor::boot(const std::string& dirIn) {
     // Tear down: the panels' pictures, then the UI (its painter made them and owns the device they live on), then the
     // engine (owns the graphics context).
     if (engine_) {
+        timeline_close();  // a preview of the old project puts its values back and goes quiet before the world goes
+        anim_unpose();     // (the Animation panel's pose too: both remember entities and fields of the old world)
         for (auto& [path, t] : textures_) {
             (void)path;
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
@@ -693,6 +695,8 @@ bool Editor::boot(const std::string& dirIn) {
     gfxUp_ = false;
     textures_.clear();
     imageSizes_.clear();
+    timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
+    anim_ = AnimUi{};
     undo_.clear();
     redo_.clear();
     selection_.clear();
@@ -1294,6 +1298,9 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
         return false;  // files only
     if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip")
         return false;  // clip files only
+    if (name.rfind("timeline.", 0) == 0 && name != "timeline.play" && name != "timeline.seek" &&
+        name != "timeline.stop" && name != "timeline.state")
+        return false;  // timeline files only (create, set, add_*, set_*, remove_*, move_keys, restore, check): the Timeline panel keeps its own undo steps
     if (name.rfind("image.", 0) == 0)
         return false;  // image documents are files; the Image panel keeps its own undo steps
     if (name.rfind("vector.", 0) == 0) return false;  // drawings are files; the Vector panel keeps its own undo steps
@@ -1460,6 +1467,7 @@ void Editor::play() {
     if (!engine_ || play_ == PlayState::Playing) return;
     if (ai_blocks_play()) return;
     if (play_ == PlayState::Edit) {
+        timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
         cells_.update(world(), false);
         playSnapshot_ = snapshot_state();
         engine_->begin_load_trace();  // the session's loading section and first-use order start with the scene's load
@@ -1490,6 +1498,7 @@ void Editor::step_once() {
     if (!engine_) return;
     if (ai_blocks_play()) return;
     if (play_ == PlayState::Edit) {
+        timeline_unpose();
         cells_.update(world(), false);
         playSnapshot_ = snapshot_state();
         engine_->begin_load_trace();
@@ -2063,8 +2072,8 @@ void Editor::build_ui() {
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
         if (showTimeline_)
             draw_timeline_panel();
-        else if (timeline_.posed)
-            timeline_unpose();  // the panel was closed: the entities go back to their rest values
+        else if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running)
+            timeline_close();  // the panel was closed: no preview, the entities go back to their rest values, no sound
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();

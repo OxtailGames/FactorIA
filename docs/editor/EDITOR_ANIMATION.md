@@ -217,7 +217,7 @@ Nothing runs in the engine here: the panel reads the file and writes it only thr
   diamond with its name. Click selects (Shift adds keys), a drag moves the selected keys or the item (snapped to frames when Snap is
   on, never past 0 or the duration), the **M** at the left of a row mutes the track, and a right click on a row offers Mute and
   Remove track. A double click on an empty part of a property row adds a key there.
-- **Toolbar.** Play / Pause and Stop (preview only), Loop (`Timeline.loop` of the entity that plays this file; with none it only
+- **Toolbar.** (it wraps onto more rows when the panel is narrow) Play / Pause and Stop (preview only), Loop (`Timeline.loop` of the entity that plays this file; with none it only
   loops the preview), Snap, the duration box (`timeline.set`; refused when a key or an item would end after it), **Add track**
   (`timeline.add_track`: kind, name and, for a property track, the entity, component and field; the first key takes the value the
   field has now), **Add key** or **Add item** at the playhead on the selected track, **Delete** (also the Delete key) and **Check**.
@@ -235,12 +235,23 @@ Every edit is a `timeline.*` command, so the Console and the AI see the same cal
 **Scrub preview.** Moving the playhead, or Play, poses the scene: the sampled value of each property track is written straight
 into the entity's field, without marking the scene changed and without an undo step. The values the entities had are kept and given
 back by Stop, when the panel closes, before a save, before any scene edit or undo of the scene, and when Play starts the game. While
-the preview is on, the cards and fades at the playhead are drawn over the Viewport picture. Sounds, music, events and commands are not
-played by the panel. The panel is read-only while the game runs.
+the preview is on, the cards and fades at the playhead are drawn over the Viewport picture. The pose also lifts before the cells are
+saved and before Step, and it is dropped when another project opens (the panel starts over there). Closing the panel stops the
+preview. A track with no entity follows the selection: selecting another entity poses that one. The panel is read-only while the game
+runs.
+
+**Preview sound.** Play (not a scrub) plays the sound items it passes and the music item at the playhead through the engine's mixer,
+the music with its fade in and out; Pause, Stop, a scrub, closing the panel and opening another file silence them. The mixer cannot
+start a music file in the middle: pressing Play inside a music item plays the file from its beginning, not from the playhead.
+A song (`.song.json`), events, commands and animation items are NOT played by the preview (a note under the toolbar says so for a
+song): the game plays them, `timeline.play` runs the whole timeline. A sound that cannot be played (a missing file) is named under
+the toolbar.
 
 **Autotest.** Section U2 of `fa_editor_autotest` makes a timeline with the panel, adds a camera track and a card track, drags a key
 (one undo step, undone and redone), scrubs the ruler (the camera moves, the scene stays unchanged, no undo step, Stop and closing the
-panel restore it) and runs Check on a track whose entity does not exist. It is in the fifth shard.
+panel restore it), saves, edits and undoes the scene and starts the game while posed (the rest values stay), runs Check in a panel
+narrower than its toolbar on a track whose entity does not exist, plays a sound track, and opens the project again with the preview
+posed (the panel starts over). It is in the fifth shard.
 
 ## Bone tools
 

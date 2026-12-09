@@ -100,7 +100,8 @@ void Editor::at_section_U2(AtScript& at) {
     step(2, [this, u, rel, project_file] {
         at_check(timeline_.path == rel, "New opens " + rel + " (it is " + timeline_.path + ")");
         at_check(std::filesystem::exists(std::filesystem::path(project_file(rel))), "...and writes the file");
-        at_check(timeline_.doc && std::fabs(timeline_.doc->duration - 5.0) < 1e-6, "...with the duration the popup says (5 seconds)");
+        at_check(timeline_.doc && std::fabs(timeline_.doc->duration - 5.0) < 1e-6,
+                 "...with the duration the popup says (5 seconds)");
         at_check(undo_depth() == u->undo + 1, "...as one undo step");
         dirty_ = false;  // from here on the checks ask whether the panel touches the scene
         u->undo = undo_depth();
@@ -127,16 +128,21 @@ void Editor::at_section_U2(AtScript& at) {
     });
     // a second key at 2 s with the value 300 (Add key at the playhead, then its value)
     click_ruler(2.0);
-    step(3, [this] { at_check(std::fabs(timeline_.playhead - 2.0) < 1e-6, "a click on the ruler puts the playhead there (it is " + std::to_string(timeline_.playhead) + ")"); });
+    step(3, [this] {
+        at_check(std::fabs(timeline_.playhead - 2.0) < 1e-6,
+                 "a click on the ruler puts the playhead there (it is " + std::to_string(timeline_.playhead) + ")");
+    });
     click_widget("tl:add");
     step(4, [this, key_near] {
         at_check(key_near(2.0) != nullptr, "Add key puts a key at the playhead");
         std::string err;
-        const bool ok = timeline_edit("at:value", {{"timeline.set_keys",
-                                                    Json::object({{"path", timeline_.path},
-                                                                  {"track", 0},
-                                                                  {"keys", Json::array({Json::object({{"t", 2.0}, {"value", 300.0}})})}})}},
-                                      &err);
+        const bool ok =
+            timeline_edit("at:value",
+                          {{"timeline.set_keys",
+                            Json::object({{"path", timeline_.path},
+                                          {"track", 0},
+                                          {"keys", Json::array({Json::object({{"t", 2.0}, {"value", 300.0}})})}})}},
+                          &err);
         at_check(ok, "the key at 2 s took the value 300: " + err);
     });
     // ---- a card track with one card at 1 s
@@ -157,7 +163,8 @@ void Editor::at_section_U2(AtScript& at) {
     wait_until([this] { return at_visible("tl:additem:add"); });
     click_widget("tl:additem:add");
     step(4, [this, u] {
-        const bool ok = timeline_.doc && timeline_.doc->tracks.size() == 2 && timeline_.doc->tracks[1].items.size() == 1 &&
+        const bool ok = timeline_.doc && timeline_.doc->tracks.size() == 2 &&
+                        timeline_.doc->tracks[1].items.size() == 1 &&
                         std::fabs(timeline_.doc->tracks[1].items[0].at - 1.0) < 1e-3 &&
                         std::fabs(timeline_.doc->tracks[1].items[0].duration - 2.0) < 1e-3;
         at_check(ok, "Add item put a 2 second card at the playhead (1 s)");
@@ -186,21 +193,27 @@ void Editor::at_section_U2(AtScript& at) {
         at_check(key_near(2.0) != nullptr && key_near(4.0) == nullptr, "undo puts the key back at 2 s");
         redo();
     });
-    step(4, [this, key_near] { at_check(key_near(4.0) != nullptr && key_near(2.0) == nullptr, "redo moves it to 4 s again"); });
+    step(4, [this, key_near] {
+        at_check(key_near(4.0) != nullptr && key_near(2.0) == nullptr, "redo moves it to 4 s again");
+    });
 
     // ---- scrub: 3.5 s is 7/8 of the way from 100 to 300
     click_ruler(3.5);
-    wait_until([this] { return timeline_.posed && !timeline_.dirtyPose && std::fabs(timeline_.playhead - 3.5) < 1e-6; });
+    wait_until(
+        [this] { return timeline_.posed && !timeline_.dirtyPose && std::fabs(timeline_.playhead - 3.5) < 1e-6; });
     step(3, [this, u, ortho] {
-        at_check(std::fabs(ortho() - 275.0f) < 0.5f, "scrubbing to 3.5 s poses the camera (orthoSize " + std::to_string(ortho()) + ")");
+        at_check(std::fabs(ortho() - 275.0f) < 0.5f,
+                 "scrubbing to 3.5 s poses the camera (orthoSize " + std::to_string(ortho()) + ")");
         at_check(!dirty_, "...the scene is not marked changed");
         at_check(undo_depth() == u->undo + 1, "...and the scrub adds no undo step");
         at_check(timeline_.overlayCards == 0, "...no card is on screen at 3.5 s");
     });
     click_ruler(1.5);
-    wait_until([this] { return timeline_.posed && !timeline_.dirtyPose && std::fabs(timeline_.playhead - 1.5) < 1e-6; });
+    wait_until(
+        [this] { return timeline_.posed && !timeline_.dirtyPose && std::fabs(timeline_.playhead - 1.5) < 1e-6; });
     step(3, [this, ortho] {
-        at_check(std::fabs(ortho() - 175.0f) < 0.5f, "scrubbing to 1.5 s gives orthoSize 175 (it is " + std::to_string(ortho()) + ")");
+        at_check(std::fabs(ortho() - 175.0f) < 0.5f,
+                 "scrubbing to 1.5 s gives orthoSize 175 (it is " + std::to_string(ortho()) + ")");
         at_check(timeline_.overlayCards == 1, "...and the card shows over the viewport");
         at_check(!dirty_, "...the scene is still unchanged");
     });
@@ -213,24 +226,91 @@ void Editor::at_section_U2(AtScript& at) {
     wait_until([this] { return timeline_.posed && std::fabs(timeline_.playhead - 3.5) < 1e-6; });
     step(3, [this] { showTimeline_ = false; });
     step(4, [this, ortho] {
-        at_check(!timeline_.posed && std::fabs(ortho() - 100.0f) < 1e-3f, "closing the panel gives the camera its own value back");
+        at_check(!timeline_.posed && std::fabs(ortho() - 100.0f) < 1e-3f,
+                 "closing the panel gives the camera its own value back");
         showTimeline_ = true;
         focus_window("Timeline");
     });
 
-    // ---- Check: a track on an entity that does not exist
+    // ---- save, undo and Play while posed leave the rest values (the pose is never part of the scene)
+    step(3, [this] {
+        at_check(!command_edits_scene("timeline.set_keys", Json::object()) &&
+                     !command_edits_scene("timeline.restore", Json::object()) &&
+                     !command_edits_scene("timeline.check", Json::object()) &&
+                     command_edits_scene("timeline.play", Json::object()) &&
+                     command_edits_scene("timeline.seek", Json::object()),
+                 "the file-only timeline commands do not edit the scene; timeline.play and seek act on the world");
+        timeline_set_playhead(3.5);
+    });
+    wait_until(
+        [this] { return timeline_.posed && !timeline_.dirtyPose && std::fabs(timeline_.playhead - 3.5) < 1e-6; });
+    step(3, [this, ortho, project_file] {
+        at_check(std::fabs(ortho() - 275.0f) < 0.5f,
+                 "posed at 3.5 s again (orthoSize " + std::to_string(ortho()) + ")");
+        at_check(save_scene_now(), "the scene saves while the preview is posed");
+        at_check(read_file(project_file(scenePath_)).find("275") == std::string::npos,
+                 "...and the saved scene holds the rest value, not the pose");
+        at_check(!timeline_.posed, "...the pose was lifted for the save");
+    });
+    wait_until([this] { return timeline_.posed && !timeline_.dirtyPose; });
+    step(3, [this, ortho] {
+        std::string err;
+        const CommandResult r = edit_command("at:ortho2", "scene.set_component",
+                                             field_edit_args("camera", "Camera", "orthoSize", Json(120.0)), &err);
+        at_check(r.ok, "a scene edit while posed: " + err);
+        timeline_unpose();
+        at_check(std::fabs(ortho() - 120.0f) < 1e-3f,
+                 "...changes the rest value (120), not the pose (it is " + std::to_string(ortho()) + ")");
+    });
+    wait_until([this] { return timeline_.posed && !timeline_.dirtyPose; });
+    step(3, [this] { undo(); });
+    step(3, [this, ortho] {
+        timeline_unpose();
+        at_check(std::fabs(ortho() - 100.0f) < 1e-3f,
+                 "undo while posed gives back the value before the edit (100; it is " + std::to_string(ortho()) + ")");
+    });
+    wait_until([this] { return timeline_.posed && !timeline_.dirtyPose; });
+    step(3, [this] { play(); });
+    step(5, [this, ortho] {
+        at_check(!timeline_.posed, "Play lifts the pose");
+        at_check(std::fabs(ortho() - 100.0f) < 1e-3f,
+                 "...and the game starts from the rest values (it is " + std::to_string(ortho()) + ")");
+        stop();
+    });
+    wait_until([this] { return timeline_.posed && !timeline_.dirtyPose; });
+    step(3, [this, ortho] {
+        timeline_unpose();
+        at_check(std::fabs(ortho() - 100.0f) < 1e-3f, "Stop brings the scene back with its rest values");
+        dirty_ = false;  // the edit above and its undo are the test's own: from here on the checks ask again
+    });
+
+    // ---- Check: a track on an entity that does not exist. The panel is narrower than its toolbar: Check and Delete still show.
+    step(2, [] { ImGui::SetWindowSize("Timeline", ImVec2(420, 560)); });
+    wait_until([this] {
+        ImGuiWindow* w = panel_window("Timeline");
+        return w && w->Size.x < 430 && at_visible("tl:check");
+    });
+    step(3, [this] {
+        ImGuiWindow* w = panel_window("Timeline");
+        for (const char* name : {"tl:check", "tl:delete", "tl:add", "tl:addtrack"}) {
+            const Vec2 p = at_widget(name);
+            at_check(w && p.x > w->Pos.x && p.x < w->Pos.x + w->Size.x && p.y > w->Pos.y && p.y < w->Pos.y + w->Size.y,
+                     std::string("in a narrow panel the toolbar wraps: ") + name + " is inside the window");
+        }
+    });
     step(3, [this] {
         std::string err;
-        const bool ok = timeline_edit("at:ghost",
-                                      {{"timeline.add_track",
-                                        Json::object({{"path", timeline_.path},
-                                                      {"kind", "property"},
-                                                      {"name", "ghost"},
-                                                      {"entity", "nobody"},
-                                                      {"component", "Transform"},
-                                                      {"field", "position"},
-                                                      {"keys", Json::array({Json::object({{"t", 0.0}, {"value", Json::array({0, 0, 0})}})})}})}},
-                                      &err);
+        const bool ok = timeline_edit(
+            "at:ghost",
+            {{"timeline.add_track",
+              Json::object({{"path", timeline_.path},
+                            {"kind", "property"},
+                            {"name", "ghost"},
+                            {"entity", "nobody"},
+                            {"component", "Transform"},
+                            {"field", "position"},
+                            {"keys", Json::array({Json::object({{"t", 0.0}, {"value", Json::array({0, 0, 0})}})})}})}},
+            &err);
         at_check(ok, "a track on the entity 'nobody' was added: " + err);
     });
     wait_until([this] { return at_visible("tl:check"); });
@@ -244,11 +324,69 @@ void Editor::at_section_U2(AtScript& at) {
     });
     click_widget("tl:issue:0");
     step(4, [this] {
-        at_check(timeline_.track == 2, "a click on the issue selects its track (it is " + std::to_string(timeline_.track) + ")");
+        at_check(timeline_.track == 2,
+                 "a click on the issue selects its track (it is " + std::to_string(timeline_.track) + ")");
         at_check(!dirty_, "...the scene never changed in this section");
         showTimeline_ = false;
     });
-    step(3, [this] { timeline_unpose(); });
+    step(3, [] { ImGui::SetWindowSize("Timeline", ImVec2(980, 560)); });
+    step(3, [this] {
+        timeline_unpose();
+        showTimeline_ = true;
+        focus_window("Timeline");
+    });
+
+    // ---- the sound of the preview: a sound item at 0.2 s starts when Play passes it, and Stop silences the preview
+    wait_until([this] { return at_visible("tl:play") && timeline_.doc != nullptr; });
+    step(3, [this] {
+        std::string err;
+        const bool ok = timeline_edit(
+            "at:sound",
+            {{"timeline.add_track",
+              Json::object(
+                  {{"path", timeline_.path},
+                   {"kind", "sound"},
+                   {"name", "sfx"},
+                   {"items", Json::array({Json::object({{"at", 0.2}, {"sound", "assets/sounds/none.wav"}})})}})}},
+            &err);
+        at_check(ok, "a sound track with one sound at 0.2 s was added: " + err);
+        timeline_set_playhead(0.0);
+        timeline_.preview = false;
+        timeline_.soundFires = 0;
+    });
+    click_widget("tl:play");
+    wait_until([this] { return timeline_.soundFires >= 1; });
+    step(3, [this] {
+        at_check(timeline_.playing && timeline_.audio.running, "Play runs the preview's sound");
+        at_check(timeline_.soundFires == 1,
+                 "...the sound item started once (" + std::to_string(timeline_.soundFires) + ")");
+    });
+    click_widget("tl:stop");
+    step(3, [this] {
+        at_check(!timeline_.playing && !timeline_.audio.running, "Stop silences the preview");
+        at_check(timeline_.soundFires == 1, "...and the sound item did not start again");
+        timeline_unpose();
+    });
+
+    // ---- a project switch with the preview posed: the pose goes back first, the panel starts over in the new project
+    step(3, [this] {
+        timeline_set_playhead(3.5);
+        showTimeline_ = true;
+    });
+    wait_until([this] { return timeline_.posed && !timeline_.dirtyPose && !timeline_.saved.empty(); });
+    step(3, [this, ortho] {
+        at_check(std::fabs(ortho() - 275.0f) < 0.5f, "the preview is posed before the project is opened again");
+        open_project(projectDir_);
+    });
+    wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });
+    step(4, [this, ortho] {
+        at_check(!timeline_.posed && timeline_.saved.empty() && timeline_.path.empty() && timeline_.doc == nullptr,
+                 "opening a project starts the Timeline panel over (nothing of the old world is kept)");
+        at_check(!timeline_.preview && !timeline_.playing && !timeline_.audio.running, "...with no preview running");
+        at_check(std::fabs(ortho() - 275.0f) > 1.0f,
+                 "...and the new world has no pose in it (orthoSize " + std::to_string(ortho()) + ")");
+        showTimeline_ = false;
+    });
 }
 
 }  // namespace fa::editor

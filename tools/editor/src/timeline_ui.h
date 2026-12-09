@@ -18,15 +18,17 @@ namespace fa::editor {
 
 struct TimelineUi {
     // ---- what the panel edits
-    std::string path;     // project path of the *.timeline.json ("" = none)
-    bool pinned = false;  // opened by hand (New, the file list, the Project panel): the selection no longer picks the file
+    std::string path;  // project path of the *.timeline.json ("" = none)
+    bool pinned =
+        false;  // opened by hand (New, the file list, the Project panel): the selection no longer picks the file
     std::shared_ptr<const TimelineDoc> doc;
-    Json raw;                   // the file as written (the inspector shows and edits the keys of an item as they are in it)
-    bool reload = true;         // read the file again (after an edit, an undo, a file change)
+    Json raw;            // the file as written (the inspector shows and edits the keys of an item as they are in it)
+    bool reload = true;  // read the file again (after an edit, an undo, a file change)
     double checkedAt = -100.0;  // Editor time of the last look at the file on disk
     std::string error;          // the last problem, shown under the toolbar
-    std::string seenSelection;  // the entity selected when the panel last chose its file (a new selection may pick another)
-    Json lastResult;            // the result of the last command timeline_edit ran
+    std::string
+        seenSelection;  // the entity selected when the panel last chose its file (a new selection may pick another)
+    Json lastResult;    // the result of the last command timeline_edit ran
     // ---- transport (the preview advances the playhead; nothing runs in the engine)
     double playhead = 0.0;
     bool playing = false;
@@ -56,13 +58,13 @@ struct TimelineUi {
     float newDuration = 10.0f;
     int addKind = 0;  // TimelineTrackKind of the track to add
     std::string addName, addEntity, addComponent = "Transform", addField = "position";
-    std::string addText;  // the item's file / clip / event / command that the Add item popup asks for
+    std::string addText;           // the item's file / clip / event / command that the Add item popup asks for
     std::string editId, editText;  // the inspector field being edited (committed when it loses the focus)
     std::array<float, 4> editF{};
     bool durActive = false;  // the Duration box is being dragged
     float durEdit = 0.0f;
-    bool focusInspector = false;  // a Check issue was clicked: show the Inspector tab
-    bool focusCheck = false;      // the Check button was pressed: show the Check tab
+    bool focusInspector = false;    // a Check issue was clicked: show the Inspector tab
+    bool focusCheck = false;        // the Check button was pressed: show the Check tab
     int ctxTrack = -1, ctxHit = 0;  // the row the context menu was opened on
     // ---- the values the preview wrote into the scene
     struct Saved {
@@ -75,7 +77,7 @@ struct TimelineUi {
         Json restJson;
     };
     bool posed = false;
-    bool dirtyPose = true;  // the playhead or the document changed: pose again
+    bool dirtyPose = true;              // the playhead or the document changed: pose again
     std::uint64_t posedGeneration = 0;  // World::scene_generation() when it posed: a reload makes the pose moot
     std::vector<Saved> saved;
     // ---- Check
@@ -87,9 +89,21 @@ struct TimelineUi {
     std::vector<Issue> issues;
     bool checked = false;
     std::string checkNote;  // what Check could not do (entities need a scene), or that the file is fine
+    // ---- the sound of the preview (Play only: a scrub or a stop is silent). Sounds and music go through the engine's mixer;
+    // events, commands and animation items are not played.
+    struct Audio {
+        bool running = false;  // a Play step ran and nothing stopped it since: the next step starts after the playhead
+        std::vector<std::uint32_t> voices;  // the sounds started (Audio::VoiceId), stopped with the preview
+        std::string musicFile;              // the music file the preview started ("" = none)
+        int musicTrack = -1, musicItem = -1;
+        float musicGain = -1.0f;
+        std::string note;  // what the preview could not play (a missing file, a song), shown under the toolbar
+    } audio;
     // ---- counters the autotest reads
     int overlayCards = 0, overlayFades = 0;  // what the viewport overlay drew in the last frame
     int posedFields = 0;                     // fields the last pose wrote
+    int soundFires = 0;                      // sound items the preview started (or tried to) since the panel was reset
+    int musicStarts = 0;                     // music files the preview started (or tried to)
 };
 
 }  // namespace fa::editor

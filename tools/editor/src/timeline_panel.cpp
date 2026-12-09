@@ -16,6 +16,7 @@
 
 #include "anim_model.h"
 #include "editor_internal.h"
+#include "fa/audio/audio.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
@@ -26,7 +27,7 @@ namespace fa::editor {
 
 namespace {
 
-constexpr float kLeft = 190.0f;    // width of the track names
+constexpr float kLeft = 190.0f;  // width of the track names
 constexpr float kRow = 24.0f;
 constexpr float kRuler = 24.0f;
 constexpr float kPick = 7.0f;      // pixels around a key that still hit it
@@ -86,9 +87,9 @@ std::string item_label(const TimelineTrack& tr, const TimelineItem& it) {
 }
 
 ImU32 to_u32(const Color& c, float alphaScale = 1.0f) {
-    return ImGui::ColorConvertFloat4ToU32(
-        ImVec4(std::clamp(c.r, 0.0f, 1.0f), std::clamp(c.g, 0.0f, 1.0f), std::clamp(c.b, 0.0f, 1.0f),
-               std::clamp(c.a * alphaScale, 0.0f, 1.0f)));
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(std::clamp(c.r, 0.0f, 1.0f), std::clamp(c.g, 0.0f, 1.0f),
+                                                 std::clamp(c.b, 0.0f, 1.0f),
+                                                 std::clamp(c.a * alphaScale, 0.0f, 1.0f)));
 }
 
 // The channel a spelled field names ("rotation.z" -> "rotation", 2), -1 when it names the whole field.
@@ -144,7 +145,9 @@ struct Hit {
 };
 
 // ---- the inspector's field widgets: a value lives in the box until it loses the focus, then it is ONE edit
-std::string field_id(const TimelineUi& u, const char* name) { return std::format("{}@{}:{}:{}", name, u.path, u.track, u.item); }
+std::string field_id(const TimelineUi& u, const char* name) {
+    return std::format("{}@{}:{}:{}", name, u.path, u.track, u.item);
+}
 
 void label_column(const char* text) {
     ImGui::AlignTextToFramePadding();
@@ -233,7 +236,8 @@ std::optional<Json> field_position(TimelineUi& u, const char* name, const char* 
 }
 
 // A JSON value the inspector shows as text (event data, command arguments).
-std::optional<Json> field_json(TimelineUi& u, const char* name, const char* label, const Json& value, std::string& problem) {
+std::optional<Json> field_json(TimelineUi& u, const char* name, const char* label, const Json& value,
+                               std::string& problem) {
     const std::string id = field_id(u, name);
     label_column(label);
     if (u.editId != id) u.editText = value.is_null() ? std::string("{}") : value.dump();
@@ -267,6 +271,7 @@ bool Editor::open_timeline_document(const std::string& rel) {
 void Editor::timeline_switch(const std::string& rel, bool pinned) {
     TimelineUi& u = timeline_;
     timeline_unpose();
+    timeline_stop_audio();
     u.path = normal_path(rel);
     u.pinned = pinned;
     u.doc.reset();
@@ -295,6 +300,7 @@ void Editor::timeline_refresh_file() {
     const std::string sel = selected_id();
     if (sel == u.seenSelection) return;
     u.seenSelection = sel;
+    u.dirtyPose = u.preview;  // the tracks of "" follow the selection: pose the entity that is selected now
     World& w = world();
     for (Entity e = selected(); !e.is_null() && w.alive(e); e = w.parent(e)) {
         const Timeline* t = static_cast<const World&>(w).get<Timeline>(e);
@@ -375,18 +381,20 @@ bool Editor::timeline_edit(const std::string& key, const std::vector<ModelCall>&
         u.lastResult = r.result;
         if (undoArgs.is_null() && r.result.is_object() && r.result.contains("undo") &&
             r.result["undo"].contains("args"))
-            undoArgs = r.result["undo"]["args"];  // the first call's undo holds the file as it was before the whole edit
+            undoArgs =
+                r.result["undo"]["args"];  // the first call's undo holds the file as it was before the whole edit
     }
     if (!undoArgs.is_null()) {
-        const bool coalesce =
-            edit_coalesces(key, lastEditKey_, time_, lastEditTime_) && !undo_.empty() && undo_.back().is_special("$timeline");
+        const bool coalesce = edit_coalesces(key, lastEditKey_, time_, lastEditTime_) && !undo_.empty() &&
+                              undo_.back().is_special("$timeline");
         if (!coalesce) {
             undo_.push_back(Json::object({{"$timeline", undoArgs}}));
             redo_.clear();
         }
         lastEditKey_ = key;
         lastEditTime_ = time_;
-        lastEditKind_ = UndoEntry::Kind::Special;  // a timeline entry: neither a snapshot nor a command edit merges into it
+        lastEditKind_ =
+            UndoEntry::Kind::Special;  // a timeline entry: neither a snapshot nor a command edit merges into it
         u.dirtyPose = u.posed;
         timeline_reload();
     }
@@ -399,7 +407,8 @@ void Editor::timeline_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$timeline"];
     const CommandResult r = engine_->commands().call("timeline.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the timeline edit: " + command_error_text(r.error),
+        notify("Could not " + std::string(forward ? "redo" : "undo") +
+                   " the timeline edit: " + command_error_text(r.error),
                2);
         return;
     }
@@ -497,6 +506,87 @@ void Editor::timeline_unpose() {
     u.posedFields = 0;
 }
 
+// ------------------------------------------------------------------------------------------------------------ sound --
+// The preview of a timeline sounds like the game for sounds and music files: each sound item the step crosses starts on the
+// mixer, and the music item at the playhead plays with its fade gain. The mixer cannot start a music file in the middle, so
+// pressing Play inside a music item plays the file from its beginning. Song files, events, commands and animation items
+// are not played.
+void Editor::timeline_audio_step(double from, double dt, bool loop) {
+    TimelineUi& u = timeline_;
+    if (!engine_ || !u.doc || play_ != PlayState::Edit) return;
+    Audio& audio = engine_->audio();
+    if (!u.audio.running) u.audio.note.clear();
+    const TimelineStep st = step_timeline(*u.doc, from, dt, loop, !u.audio.running);
+    u.audio.running = true;
+    for (const TimelineFire& f : st.fires) {
+        if (f.track < 0 || std::size_t(f.track) >= u.doc->tracks.size()) continue;
+        const TimelineTrack& tr = u.doc->tracks[std::size_t(f.track)];
+        if (tr.kind != TimelineTrackKind::Sound || f.item < 0 || std::size_t(f.item) >= tr.items.size()) continue;
+        const TimelineItem& it = tr.items[std::size_t(f.item)];
+        PlayParams pp;
+        pp.volume = it.volume;
+        pp.bus = it.bus;
+        ++u.soundFires;
+        const VoiceId v = audio.play(it.file, pp);
+        if (v != 0)
+            u.audio.voices.push_back(v);
+        else
+            u.audio.note = "The preview could not play the sound '" + it.file + "'.";
+    }
+    if (st.wraps > 0 && !u.audio.musicFile.empty()) {  // a lap: the music item starts over
+        audio.stop_music(0.0f);
+        u.audio.musicFile.clear();
+        u.audio.musicTrack = u.audio.musicItem = -1;
+    }
+    const TimelineSample sample = sample_timeline(*u.doc, st.time);
+    if (!sample.music.empty()) {
+        const TimelineMusicState& m = sample.music.front();
+        if (m.track >= 0 && std::size_t(m.track) < u.doc->tracks.size() && m.item >= 0 &&
+            std::size_t(m.item) < u.doc->tracks[std::size_t(m.track)].items.size()) {
+            const TimelineItem& it = u.doc->tracks[std::size_t(m.track)].items[std::size_t(m.item)];
+            const float gain = std::clamp(float(m.gain), 0.0f, 1.0f);
+            if (ends_with(it.file, ".song.json")) {
+                u.audio.note = "The preview does not play songs ('" + it.file + "'): the game does.";
+            } else if (u.audio.musicTrack != m.track || u.audio.musicItem != m.item) {
+                audio.play_music(it.file, gain, 0.0f, false);
+                u.audio.musicFile = it.file;
+                u.audio.musicTrack = m.track;
+                u.audio.musicItem = m.item;
+                u.audio.musicGain = gain;
+                ++u.musicStarts;
+            } else if (std::fabs(gain - u.audio.musicGain) > 0.002f) {  // the same file again only retunes its volume
+                audio.play_music(it.file, gain, 0.0f, false);
+                u.audio.musicGain = gain;
+            }
+        }
+    } else if (!u.audio.musicFile.empty()) {
+        audio.stop_music(0.0f);
+        u.audio.musicFile.clear();
+        u.audio.musicTrack = u.audio.musicItem = -1;
+    }
+}
+
+void Editor::timeline_stop_audio() {
+    TimelineUi& u = timeline_;
+    if (engine_) {
+        Audio& audio = engine_->audio();
+        for (const VoiceId v : u.audio.voices)
+            if (audio.is_playing(v)) audio.stop(v);
+        if (!u.audio.musicFile.empty()) audio.stop_music(0.0f);
+    }
+    const std::string note = u.audio.note;  // what could not play stays on screen until the next Play
+    u.audio = TimelineUi::Audio{};
+    u.audio.note = note;
+}
+
+void Editor::timeline_close() {
+    TimelineUi& u = timeline_;
+    timeline_stop_audio();
+    u.playing = false;
+    u.preview = false;
+    timeline_unpose();
+}
+
 // ------------------------------------------------------------------------------------------------------------ check --
 void Editor::timeline_run_check() {
     TimelineUi& u = timeline_;
@@ -505,7 +595,8 @@ void Editor::timeline_run_check() {
     u.checkNote.clear();
     if (!engine_ || u.path.empty()) return;
     Json args = Json::object({{"path", u.path}});
-    if (const Entity root = timeline_root(); !root.is_null()) args["root"] = world().id_of(root);  // the entity the panel reads
+    if (const Entity root = timeline_root(); !root.is_null())
+        args["root"] = world().id_of(root);  // the entity the panel reads
     const CommandResult r = engine_->commands().call("timeline.check", args);
     if (!r.ok) {
         u.checkNote = "timeline.check failed: " + command_error_text(r.error);
@@ -522,7 +613,9 @@ void Editor::timeline_run_check() {
             from = slash + 1;
         }
         auto number = [](const std::string& s) {
-            return !s.empty() && s.size() < 6 && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; })
+            return !s.empty() && s.size() < 6 &&
+                           std::all_of(
+                               s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; })
                        ? std::stoi(s)
                        : -1;
         };
@@ -546,7 +639,8 @@ void Editor::timeline_run_check() {
     }
     if (r.result.contains("entities") && r.result["entities"].is_object() &&
         !r.result["entities"].value("checked", false))
-        u.checkNote = "The entities were not checked: " + r.result["entities"].value("reason", std::string("no scene")) + ".";
+        u.checkNote =
+            "The entities were not checked: " + r.result["entities"].value("reason", std::string("no scene")) + ".";
     else if (u.issues.empty())
         u.checkNote = "No problems found.";
 }
@@ -585,20 +679,24 @@ void Editor::draw_timeline_panel() {
     }
     if (play_ != PlayState::Edit) {
         timeline_unpose();
-        ImGui::TextDisabled("The game is running. Stop it to edit timelines (a timeline file is not part of the running scene).");
+        timeline_stop_audio();
+        ImGui::TextDisabled(
+            "The game is running. Stop it to edit timelines (a timeline file is not part of the running scene).");
         ImGui::End();
         return;
     }
     timeline_refresh_file();
     if (u.reload || time_ - u.checkedAt > 0.5) timeline_reload();
 
-    // The preview plays by moving the playhead; nothing runs in the engine.
+    // The preview plays by moving the playhead; nothing runs in the engine (the sounds and music go through the mixer).
     if (u.playing && u.doc) {
-        double t = u.playhead + double(ImGui::GetIO().DeltaTime);
+        const double before = u.playhead;
+        const double dt = double(ImGui::GetIO().DeltaTime);
+        const Entity root = timeline_root();
+        const Timeline* tl = root.is_null() ? nullptr : static_cast<const World&>(world()).get<Timeline>(root);
+        const bool loops = tl ? tl->loop : u.loopPreview;
+        double t = before + dt;
         if (t >= u.doc->duration) {
-            const Entity root = timeline_root();
-            const Timeline* tl = root.is_null() ? nullptr : static_cast<const World&>(world()).get<Timeline>(root);
-            const bool loops = tl ? tl->loop : u.loopPreview;
             if (loops && u.doc->duration > 0)
                 t = std::fmod(t, u.doc->duration);
             else {
@@ -606,10 +704,12 @@ void Editor::draw_timeline_panel() {
                 u.playing = false;
             }
         }
+        timeline_audio_step(before, dt, loops);
         u.preview = true;
         u.playhead = round_t(t);
         u.dirtyPose = true;
     }
+    if (!u.playing && u.audio.running) timeline_stop_audio();  // paused, stopped, scrubbed or ended: silence
 
     draw_timeline_toolbar();
     if (u.doc) {
@@ -632,6 +732,7 @@ void Editor::draw_timeline_panel() {
             "(assets/timelines/<name>.timeline.json).");
     }
     if (!u.error.empty() && u.doc) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
+    if (!u.audio.note.empty()) ImGui::TextDisabled("%s", u.audio.note.c_str());
 
     if (u.preview && u.doc && (u.dirtyPose || !u.posed || u.posedGeneration != world().scene_generation()))
         timeline_pose();
@@ -644,6 +745,9 @@ static void tl_flow(float width) {
 }
 static float tl_button_width(const char* label) {
     return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+}
+static float tl_check_width(const char* label) {
+    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
 }
 
 void Editor::draw_timeline_toolbar() {
@@ -666,8 +770,9 @@ void Editor::draw_timeline_toolbar() {
         ImGui::EndCombo();
     }
     at_track("tl:open");
-    ImGui::SetItemTooltip("The timelines (*.timeline.json) of the project. Selecting an entity with a Timeline component shows its file; "
-                          "a double click in the Project panel opens one too.");
+    ImGui::SetItemTooltip(
+        "The timelines (*.timeline.json) of the project. Selecting an entity with a Timeline component shows its file; "
+        "a double click in the Project panel opens one too.");
     tl_flow(tl_button_width("New"));
     if (ImGui::Button("New")) ImGui::OpenPopup("##tlnew");
     at_track("tl:new");
@@ -688,8 +793,9 @@ void Editor::draw_timeline_toolbar() {
             } else {
                 const std::string rel = "assets/timelines/" + name + ".timeline.json";
                 if (timeline_edit("tl:new:" + std::to_string(uiFrame_),
-                                  {{"timeline.create", Json::object({{"path", rel},
-                                                                     {"duration", double(std::clamp(u.newDuration, 0.1f, 3600.0f))}})}},
+                                  {{"timeline.create",
+                                    Json::object({{"path", rel},
+                                                  {"duration", double(std::clamp(u.newDuration, 0.1f, 3600.0f))}})}},
                                   &err)) {
                     project_files_changed();
                     timeline_switch(rel, true);
@@ -704,7 +810,10 @@ void Editor::draw_timeline_toolbar() {
     }
     if (!u.doc) return;
 
-    const double duration = u.doc->duration;
+    // An edit reloads u.doc and frees the document it replaced: this frame keeps its own copy, so the track and the
+    // keys the rest of the toolbar points into stay valid after one (the next frame reads the new document).
+    const std::shared_ptr<const TimelineDoc> hold = u.doc;
+    const double duration = hold->duration;
     // ---- transport
     if (ImGui::Button(u.playing ? "Pause" : "Play")) {
         if (!u.playing && u.playhead >= duration - 1e-6) timeline_set_playhead(0);
@@ -713,8 +822,9 @@ void Editor::draw_timeline_toolbar() {
         u.dirtyPose = true;
     }
     at_track("tl:play");
-    ImGui::SetItemTooltip("Preview: the playhead advances and the scene is posed at it (nothing is written to the scene)");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip(
+        "Preview: the playhead advances and the scene is posed at it (nothing is written to the scene)");
+    tl_flow(tl_button_width("Stop"));  // every control below wraps to the next row when the panel is narrow
     if (ImGui::Button("Stop")) {
         u.playing = false;
         u.preview = false;
@@ -723,10 +833,10 @@ void Editor::draw_timeline_toolbar() {
     }
     at_track("tl:stop");
     ImGui::SetItemTooltip("Stop the preview: the playhead goes to 0 and every entity gets its own values back");
-    ImGui::SameLine();
+    tl_flow(ImGui::CalcTextSize("0000.00 / 0000.00 s").x);
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%.2f / %.2f s", u.playhead, duration);
-    ImGui::SameLine();
+    tl_flow(tl_check_width("Loop"));
     {
         const Entity root = timeline_root();
         const Timeline* tl = root.is_null() ? nullptr : static_cast<const World&>(world()).get<Timeline>(root);
@@ -739,14 +849,15 @@ void Editor::draw_timeline_toolbar() {
                 u.loopPreview = loop;
         }
         at_track("tl:loop");
-        ImGui::SetItemTooltip(tl ? "Timeline.loop of the entity that plays this file: start again when the timeline ends"
-                                 : "No entity has a Timeline that plays this file: this only makes the preview loop");
+        ImGui::SetItemTooltip(
+            tl ? "Timeline.loop of the entity that plays this file: start again when the timeline ends"
+               : "No entity has a Timeline that plays this file: this only makes the preview loop");
     }
-    ImGui::SameLine();
+    tl_flow(tl_check_width("Snap"));
     ImGui::Checkbox("Snap", &u.snap);
     at_track("tl:snap");
     ImGui::SetItemTooltip("Snap the playhead, keys and items to frames of %d per second", u.fps);
-    ImGui::SameLine();
+    tl_flow(110.0f);
     ImGui::SetNextItemWidth(110);
     float dur = u.durActive ? u.durEdit : float(duration);
     if (ImGui::DragFloat("##tldur", &dur, 0.1f, 0.1f, float(kTimelineMaxDuration), "%.2f s")) {
@@ -755,17 +866,20 @@ void Editor::draw_timeline_toolbar() {
     }
     if (ImGui::IsItemDeactivatedAfterEdit() && u.durActive) {
         u.durActive = false;
-        (void)timeline_edit("tl:duration",
-                            {{"timeline.set", Json::object({{"path", u.path}, {"duration", round_t(double(u.durEdit))}})}});
+        (void)timeline_edit(
+            "tl:duration:" + u.path,
+            {{"timeline.set", Json::object({{"path", u.path}, {"duration", round_t(double(u.durEdit))}})}});
     }
     at_track("tl:duration");
     ImGui::SetItemTooltip("Duration of the timeline (timeline.set). Refused when a key or an item would end after it");
 
     // ---- add and delete
+    tl_flow(tl_button_width("Add track"));
     if (ImGui::Button("Add track")) ImGui::OpenPopup("##tladdtrack");
     at_track("tl:addtrack");
-    ImGui::SetItemTooltip("timeline.add_track: a property track (keys on one field of one entity: a camera move is one) or a track "
-                          "of cards, fades, sounds, music, events, commands or animations");
+    ImGui::SetItemTooltip(
+        "timeline.add_track: a property track (keys on one field of one entity: a camera move is one) or a track "
+        "of cards, fades, sounds, music, events, commands or animations");
     if (ImGui::BeginPopup("##tladdtrack")) {
         ImGui::TextDisabled("New track");
         ImGui::SetNextItemWidth(160);
@@ -779,7 +893,8 @@ void Editor::draw_timeline_toolbar() {
             ImGui::SetNextItemWidth(160);
             ImGui::InputText("entity", &u.addEntity);
             at_track("tl:addtrack:entity");
-            ImGui::SetItemTooltip("An entity id, or names below the entity with the Timeline joined with '/'; empty = the Timeline's own entity");
+            ImGui::SetItemTooltip("An entity id, or names below the entity with the Timeline joined with '/'; empty = "
+                                  "the Timeline's own entity");
         }
         if (property) {
             ImGui::SetNextItemWidth(160);
@@ -788,7 +903,8 @@ void Editor::draw_timeline_toolbar() {
             ImGui::SetNextItemWidth(160);
             ImGui::InputText("field", &u.addField);
             at_track("tl:addtrack:field");
-            ImGui::SetItemTooltip("\"position\", \"rotation.z\", \"orthoSize\" (Camera) ...: the first key takes the value the field has now");
+            ImGui::SetItemTooltip("\"position\", \"rotation.z\", \"orthoSize\" (Camera) ...: the first key takes the "
+                                  "value the field has now");
         }
         if (ImGui::Button("Add")) {
             Json args = Json::object({{"path", u.path}, {"kind", kKinds[std::clamp(u.addKind, 0, 7)]}});
@@ -811,8 +927,8 @@ void Editor::draw_timeline_toolbar() {
                     u.error = ent.ok() ? "The entity has no field " + u.addComponent + "." + u.addField + "."
                                        : ent.error().to_string();
                 } else {
-                    args["keys"] = Json::array({Json::object({{"t", u.snap ? snap_to_frames(u.playhead, u.fps) : u.playhead},
-                                                              {"value", *value}})});
+                    args["keys"] = Json::array({Json::object(
+                        {{"t", u.snap ? snap_to_frames(u.playhead, u.fps) : u.playhead}, {"value", *value}})});
                 }
             } else {
                 args["items"] = Json::array();
@@ -830,9 +946,9 @@ void Editor::draw_timeline_toolbar() {
         if (!u.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
         ImGui::EndPopup();
     }
-    const bool trackSel = u.track >= 0 && u.track < int(u.doc->tracks.size());
-    const TimelineTrack* tr = trackSel ? &u.doc->tracks[std::size_t(u.track)] : nullptr;
-    ImGui::SameLine();
+    const bool trackSel = u.track >= 0 && u.track < int(hold->tracks.size());
+    const TimelineTrack* tr = trackSel ? &hold->tracks[std::size_t(u.track)] : nullptr;
+    tl_flow(tl_button_width("Add item"));
     ImGui::BeginDisabled(!tr);
     if (ImGui::Button(tr && has_items(tr->kind) ? "Add item" : "Add key")) {
         if (tr && has_items(tr->kind)) {
@@ -841,18 +957,23 @@ void Editor::draw_timeline_toolbar() {
         } else if (tr) {
             const double t = std::clamp(u.snap ? snap_to_frames(u.playhead, u.fps) : u.playhead, 0.0, duration);
             const Json value = value_at(tr->property, t);
-            if (timeline_edit("tl:addkey:" + std::to_string(uiFrame_),
-                              {{"timeline.set_keys", Json::object({{"path", u.path}, {"track", u.track},
-                                                                   {"keys", Json::array({Json::object({{"t", round_t(t)}, {"value", value}})})}})}}))
+            if (timeline_edit(
+                    "tl:addkey:" + std::to_string(uiFrame_),
+                    {{"timeline.set_keys",
+                      Json::object({{"path", u.path},
+                                    {"track", u.track},
+                                    {"keys", Json::array({Json::object({{"t", round_t(t)}, {"value", value}})})}})}}))
                 u.keys = {tick_of(round_t(t))};
         }
     }
     at_track("tl:add");
-    ImGui::SetItemTooltip("A key at the playhead on the selected property track (it takes the value the curve has there), or an item "
-                          "of the selected track at the playhead");
+    ImGui::SetItemTooltip(
+        "A key at the playhead on the selected property track (it takes the value the curve has there), or an item "
+        "of the selected track at the playhead");
     ImGui::EndDisabled();
     if (ImGui::BeginPopup("##tladditem")) {
-        const TimelineTrack* t2 = u.track >= 0 && u.track < int(u.doc->tracks.size()) ? &u.doc->tracks[std::size_t(u.track)] : nullptr;
+        const TimelineTrack* t2 =
+            u.track >= 0 && u.track < int(hold->tracks.size()) ? &hold->tracks[std::size_t(u.track)] : nullptr;
         const double at = std::clamp(u.snap ? snap_to_frames(u.playhead, u.fps) : u.playhead, 0.0, duration);
         if (t2) {
             ImGui::TextDisabled("New %s item at %.2f s", timeline_track_kind_name(t2->kind), at);
@@ -860,17 +981,37 @@ void Editor::draw_timeline_toolbar() {
             bool ready = true;
             const char* what = nullptr;
             switch (t2->kind) {
-                case TimelineTrackKind::Card: item["duration"] = 2.0; what = "text"; item["text"] = u.addText.empty() ? "Text" : u.addText; break;
+                case TimelineTrackKind::Card:
+                    item["duration"] = 2.0;
+                    what = "text";
+                    item["text"] = u.addText.empty() ? "Text" : u.addText;
+                    break;
                 case TimelineTrackKind::Fade:
                     item["duration"] = 1.0;
                     item["color"] = "#000000";
                     item["from"] = 0.0;
                     item["to"] = 1.0;
                     break;
-                case TimelineTrackKind::Sound: what = "sound file"; item["sound"] = u.addText; ready = !u.addText.empty(); break;
-                case TimelineTrackKind::Music: what = "music file"; item["music"] = u.addText; ready = !u.addText.empty(); break;
-                case TimelineTrackKind::Event: what = "event name"; item["name"] = u.addText; ready = !u.addText.empty(); break;
-                case TimelineTrackKind::Animation: what = "clip"; item["clip"] = u.addText; ready = !u.addText.empty(); break;
+                case TimelineTrackKind::Sound:
+                    what = "sound file";
+                    item["sound"] = u.addText;
+                    ready = !u.addText.empty();
+                    break;
+                case TimelineTrackKind::Music:
+                    what = "music file";
+                    item["music"] = u.addText;
+                    ready = !u.addText.empty();
+                    break;
+                case TimelineTrackKind::Event:
+                    what = "event name";
+                    item["name"] = u.addText;
+                    ready = !u.addText.empty();
+                    break;
+                case TimelineTrackKind::Animation:
+                    what = "clip";
+                    item["clip"] = u.addText;
+                    ready = !u.addText.empty();
+                    break;
                 case TimelineTrackKind::Command:
                     item["command"] = u.addText;
                     ready = !u.addText.empty();
@@ -891,9 +1032,11 @@ void Editor::draw_timeline_toolbar() {
             }
             if (!ready) ImGui::BeginDisabled();
             if (ImGui::Button("Add")) {
-                if (timeline_edit("tl:additem:" + std::to_string(uiFrame_),
-                                  {{"timeline.add_item", Json::object({{"path", u.path}, {"track", u.track}, {"item", item},
-                                                                       {"extendDuration", true}})}})) {
+                if (timeline_edit(
+                        "tl:additem:" + std::to_string(uiFrame_),
+                        {{"timeline.add_item",
+                          Json::object(
+                              {{"path", u.path}, {"track", u.track}, {"item", item}, {"extendDuration", true}})}})) {
                     u.item = u.lastResult.value("item", -1);
                     u.keys.clear();
                     ImGui::CloseCurrentPopup();
@@ -905,7 +1048,7 @@ void Editor::draw_timeline_toolbar() {
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    tl_flow(tl_button_width("Delete"));
     const bool anySel = tr && (!u.keys.empty() || u.item >= 0);
     ImGui::BeginDisabled(!anySel);
     auto delete_selection = [&]() {
@@ -916,14 +1059,16 @@ void Editor::draw_timeline_toolbar() {
                 if (u.keys.count(tick_of(double(k.t)))) times.push_back(round_t(double(k.t)));
             if (!times.empty() && times.size() < tr->property.keys.size()) {
                 if (timeline_edit("tl:delkeys:" + std::to_string(uiFrame_),
-                                  {{"timeline.remove_keys", Json::object({{"path", u.path}, {"track", u.track}, {"times", times}})}}))
+                                  {{"timeline.remove_keys",
+                                    Json::object({{"path", u.path}, {"track", u.track}, {"times", times}})}}))
                     u.keys.clear();
             } else if (!times.empty()) {
                 u.error = "A property track keeps at least one key: remove the track instead (right-click it).";
             }
         } else if (u.item >= 0 && has_items(tr->kind)) {
-            if (timeline_edit("tl:delitem:" + std::to_string(uiFrame_),
-                              {{"timeline.remove_item", Json::object({{"path", u.path}, {"track", u.track}, {"item", u.item}})}}))
+            if (timeline_edit(
+                    "tl:delitem:" + std::to_string(uiFrame_),
+                    {{"timeline.remove_item", Json::object({{"path", u.path}, {"track", u.track}, {"item", u.item}})}}))
                 u.item = -1;
         }
     };
@@ -931,13 +1076,14 @@ void Editor::draw_timeline_toolbar() {
     at_track("tl:delete");
     ImGui::SetItemTooltip("Delete the selected keys or item (the Delete key does the same)");
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    tl_flow(tl_button_width("Check"));
     if (ImGui::Button("Check")) {
         timeline_run_check();
         u.focusCheck = true;
     }
     at_track("tl:check");
-    ImGui::SetItemTooltip("timeline.check: lists every problem of the file with its JSON pointer and the fix; click one to select it");
+    ImGui::SetItemTooltip(
+        "timeline.check: lists every problem of the file with its JSON pointer and the fix; click one to select it");
 
     // The Delete key, Space, Home and the arrows work while the panel has the focus and nobody is typing.
     const ImGuiIO& io = ImGui::GetIO();
@@ -965,7 +1111,10 @@ void Editor::draw_timeline_toolbar() {
 // ------------------------------------------------------------------------------------------------------ time area --
 void Editor::draw_timeline_tracks() {
     TimelineUi& u = timeline_;
-    const TimelineDoc& doc = *u.doc;
+    // An edit reloads u.doc and frees the document it replaced: this frame keeps its own copy, so every track, key
+    // and item referenced below stays valid after one (the next frame reads the new document).
+    const std::shared_ptr<const TimelineDoc> hold = u.doc;
+    const TimelineDoc& doc = *hold;
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -985,10 +1134,12 @@ void Editor::draw_timeline_tracks() {
     const ImVec2 mouse = io.MousePos;
     const double mouseT = timeline_x_to_time(mouse.x);
     auto snapped = [&](double t) { return u.snap ? snap_to_frames(t, u.fps) : t; };
-    const TimelineTrack* sel = u.track >= 0 && u.track < int(doc.tracks.size()) ? &doc.tracks[std::size_t(u.track)] : nullptr;
+    const TimelineTrack* sel =
+        u.track >= 0 && u.track < int(doc.tracks.size()) ? &doc.tracks[std::size_t(u.track)] : nullptr;
 
     // ---- a drag in progress
-    if (u.drag != TimelineUi::Drag::None && std::fabs(mouse.x - u.dragStartX) + std::fabs(mouse.y - u.dragStartY) > 3.0f)
+    if (u.drag != TimelineUi::Drag::None &&
+        std::fabs(mouse.x - u.dragStartX) + std::fabs(mouse.y - u.dragStartY) > 3.0f)
         u.dragMoved = true;
     switch (u.drag) {
         case TimelineUi::Drag::Scrub:
@@ -1017,15 +1168,18 @@ void Editor::draw_timeline_tracks() {
             const double len = sel && u.dragItem >= 0 && u.dragItem < int(sel->items.size())
                                    ? item_end(*sel, sel->items[std::size_t(u.dragItem)], doc.duration) - u.dragAnchor
                                    : 0.0;
-            u.dragOffset = u.dragMoved ? std::clamp(snapped(u.dragAnchor + (mouseT - u.dragPressT)), 0.0, std::max(0.0, doc.duration - len)) -
+            u.dragOffset = u.dragMoved ? std::clamp(snapped(u.dragAnchor + (mouseT - u.dragPressT)), 0.0,
+                                                    std::max(0.0, doc.duration - len)) -
                                              u.dragAnchor
                                        : 0.0;
             break;
         }
         case TimelineUi::Drag::ItemEnd: {
             double at = 0;
-            if (sel && u.dragItem >= 0 && u.dragItem < int(sel->items.size())) at = sel->items[std::size_t(u.dragItem)].at;
-            const double end = std::clamp(snapped(u.dragAnchor + (mouseT - u.dragPressT)), at + 0.05, std::max(at + 0.05, doc.duration));
+            if (sel && u.dragItem >= 0 && u.dragItem < int(sel->items.size()))
+                at = sel->items[std::size_t(u.dragItem)].at;
+            const double end = std::clamp(snapped(u.dragAnchor + (mouseT - u.dragPressT)), at + 0.05,
+                                          std::max(at + 0.05, doc.duration));
             u.dragOffset = u.dragMoved ? end - u.dragAnchor : 0.0;
             break;
         }
@@ -1058,7 +1212,8 @@ void Editor::draw_timeline_tracks() {
     wdl->PushClipRect(ImVec2(x0, yRuler), ImVec2(x1, yRows), true);
     for (const TimelineMarker& m : doc.markers) {
         const float x = timeline_time_to_x(m.t);
-        wdl->AddTriangleFilled(ImVec2(x - 4, yRows - 8), ImVec2(x + 4, yRows - 8), ImVec2(x, yRows - 1), IM_COL32(120, 200, 255, 255));
+        wdl->AddTriangleFilled(ImVec2(x - 4, yRows - 8), ImVec2(x + 4, yRows - 8), ImVec2(x, yRows - 1),
+                               IM_COL32(120, 200, 255, 255));
         wdl->AddText(ImVec2(x + 6, yRows - 14), IM_COL32(120, 200, 255, 255), m.name.c_str());
     }
     wdl->PopClipRect();
@@ -1077,14 +1232,16 @@ void Editor::draw_timeline_tracks() {
 
     // ---- the rows
     ImGui::SetCursorScreenPos(ImVec2(origin.x, yRows));
-    ImGui::BeginChild("##tlrows", ImVec2(std::max(1.0f, x1 + 4.0f - origin.x), areaH - kRuler), false, ImGuiWindowFlags_NoMove);
+    ImGui::BeginChild("##tlrows", ImVec2(std::max(1.0f, x1 + 4.0f - origin.x), areaH - kRuler), false,
+                      ImGuiWindowFlags_NoMove);
     std::vector<Hit> hits;
     int clickRow = -1;
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 c0 = ImGui::GetCursorScreenPos();
         const float totalH = std::max(float(doc.tracks.size()) * kRow, 1.0f);
-        ImGui::InvisibleButton("##tlarea", ImVec2(std::max(1.0f, x1 + 4.0f - origin.x), std::max(totalH, areaH - kRuler - 2.0f)),
+        ImGui::InvisibleButton("##tlarea",
+                               ImVec2(std::max(1.0f, x1 + 4.0f - origin.x), std::max(totalH, areaH - kRuler - 2.0f)),
                                ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         const bool areaHover = ImGui::IsItemHovered();
         const bool leftClick = areaHover && ImGui::IsMouseClicked(0);
@@ -1098,15 +1255,19 @@ void Editor::draw_timeline_tracks() {
             const float y = c0.y + float(i) * kRow;
             if (y + kRow < clipMin.y || y > clipMax.y) continue;
             const bool trackSel = int(i) == u.track;
-            const ImU32 bg = trackSel ? IM_COL32(52, 56, 70, 255) : ((i & 1) ? IM_COL32(33, 35, 40, 255) : IM_COL32(37, 39, 45, 255));
+            const ImU32 bg = trackSel ? IM_COL32(52, 56, 70, 255)
+                                      : ((i & 1) ? IM_COL32(33, 35, 40, 255) : IM_COL32(37, 39, 45, 255));
             dl->AddRectFilled(ImVec2(c0.x, y), ImVec2(x1, y + kRow), bg);
             // names
             dl->PushClipRect(ImVec2(c0.x, y), ImVec2(x0 - 22, y + kRow), true);
-            dl->AddRectFilled(ImVec2(c0.x, y + 4), ImVec2(c0.x + 4, y + kRow - 4), kind_color(tr.kind, tr.muted ? 80 : 255));
-            dl->AddText(ImVec2(c0.x + 10, y + 4), tr.muted ? IM_COL32(120, 120, 130, 255) : IM_COL32(220, 220, 230, 255), tr.name.c_str());
+            dl->AddRectFilled(ImVec2(c0.x, y + 4), ImVec2(c0.x + 4, y + kRow - 4),
+                              kind_color(tr.kind, tr.muted ? 80 : 255));
+            dl->AddText(ImVec2(c0.x + 10, y + 4),
+                        tr.muted ? IM_COL32(120, 120, 130, 255) : IM_COL32(220, 220, 230, 255), tr.name.c_str());
             dl->PopClipRect();
             const ImVec2 mCentre(x0 - 12, y + kRow * 0.5f);
-            dl->AddText(ImVec2(mCentre.x - 4, y + 4), tr.muted ? IM_COL32(255, 120, 100, 255) : IM_COL32(110, 110, 120, 255), "M");
+            dl->AddText(ImVec2(mCentre.x - 4, y + 4),
+                        tr.muted ? IM_COL32(255, 120, 100, 255) : IM_COL32(110, 110, 120, 255), "M");
             at_track_at("tl:track:" + std::to_string(i), Vec2{c0.x + 60, y + kRow * 0.5f});
             at_track_at("tl:mute:" + std::to_string(i), Vec2{mCentre.x, mCentre.y});
             // time grid
@@ -1115,7 +1276,9 @@ void Editor::draw_timeline_tracks() {
                 const long long f0 = std::max(0LL, (long long)std::floor(timeline_x_to_time(x0) / frame));
                 for (long long f = f0; double(f) * frame <= timeline_x_to_time(x1); ++f) {
                     const float x = timeline_time_to_x(double(f) * frame);
-                    dl->AddLine(ImVec2(x, y), ImVec2(x, y + kRow), (f % std::max(1, u.fps) == 0) ? IM_COL32(255, 255, 255, 22) : IM_COL32(255, 255, 255, 7));
+                    dl->AddLine(ImVec2(x, y), ImVec2(x, y + kRow),
+                                (f % std::max(1, u.fps) == 0) ? IM_COL32(255, 255, 255, 22)
+                                                              : IM_COL32(255, 255, 255, 7));
                 }
             }
             const float cy = y + kRow * 0.5f;
@@ -1134,13 +1297,15 @@ void Editor::draw_timeline_tracks() {
                     } else if (k.interp == ClipInterp::Bezier) {
                         dl->AddCircleFilled(ImVec2(x, cy), r, fill);
                     } else {
-                        dl->AddQuadFilled(ImVec2(x, cy - r), ImVec2(x + r, cy), ImVec2(x, cy + r), ImVec2(x - r, cy), fill);
+                        dl->AddQuadFilled(ImVec2(x, cy - r), ImVec2(x + r, cy), ImVec2(x, cy + r), ImVec2(x - r, cy),
+                                          fill);
                     }
                     hits.push_back({Hit::Key, int(i), tick, 0, ImVec2(x, cy), ImVec2(x, cy)});
                     at_track_at(std::format("tl:key:{}:{}", i, tick), Vec2{x, cy});
                     if (dragging && keySel) {
                         const float gx = timeline_time_to_x(double(k.t) + u.dragOffset);
-                        dl->AddQuadFilled(ImVec2(gx, cy - r), ImVec2(gx + r, cy), ImVec2(gx, cy + r), ImVec2(gx - r, cy), IM_COL32(255, 190, 60, 110));
+                        dl->AddQuadFilled(ImVec2(gx, cy - r), ImVec2(gx + r, cy), ImVec2(gx, cy + r),
+                                          ImVec2(gx - r, cy), IM_COL32(255, 190, 60, 110));
                     }
                 }
             } else {
@@ -1152,14 +1317,17 @@ void Editor::draw_timeline_tracks() {
                         if (xa < x0 - 8 || xa > x1 + 8) continue;
                         const float r = 5.0f;
                         const ImU32 fill = itemSel ? kSelected : kind_color(tr.kind, tr.muted ? 90 : 255);
-                        dl->AddQuadFilled(ImVec2(xa, cy - r), ImVec2(xa + r, cy), ImVec2(xa, cy + r), ImVec2(xa - r, cy), fill);
+                        dl->AddQuadFilled(ImVec2(xa, cy - r), ImVec2(xa + r, cy), ImVec2(xa, cy + r),
+                                          ImVec2(xa - r, cy), fill);
                         const std::string label = item_label(tr, it);
                         dl->AddText(ImVec2(xa + 8, y + 4), IM_COL32(200, 200, 210, 200), label.c_str());
-                        hits.push_back({Hit::Item, int(i), 0, int(n), ImVec2(xa - 6, y + 2), ImVec2(xa + 6, y + kRow - 2)});
+                        hits.push_back(
+                            {Hit::Item, int(i), 0, int(n), ImVec2(xa - 6, y + 2), ImVec2(xa + 6, y + kRow - 2)});
                         at_track_at(std::format("tl:item:{}:{}", i, n), Vec2{xa, cy});
                         if (u.drag == TimelineUi::Drag::Item && u.dragMoved && itemSel) {
                             const float gx = timeline_time_to_x(it.at + u.dragOffset);
-                            dl->AddQuadFilled(ImVec2(gx, cy - r), ImVec2(gx + r, cy), ImVec2(gx, cy + r), ImVec2(gx - r, cy), IM_COL32(255, 190, 60, 110));
+                            dl->AddQuadFilled(ImVec2(gx, cy - r), ImVec2(gx + r, cy), ImVec2(gx, cy + r),
+                                              ImVec2(gx - r, cy), IM_COL32(255, 190, 60, 110));
                         }
                         continue;
                     }
@@ -1167,7 +1335,8 @@ void Editor::draw_timeline_tracks() {
                     if (xb < x0 - 8 || xa > x1 + 8) continue;
                     const ImU32 fill = kind_color(tr.kind, tr.muted ? 70 : (itemSel ? 230 : 150));
                     dl->AddRectFilled(ImVec2(xa, y + 3), ImVec2(xb, y + kRow - 3), fill, 3.0f);
-                    dl->AddRect(ImVec2(xa, y + 3), ImVec2(xb, y + kRow - 3), itemSel ? kSelected : IM_COL32(20, 20, 24, 255), 3.0f, 0, itemSel ? 2.0f : 1.0f);
+                    dl->AddRect(ImVec2(xa, y + 3), ImVec2(xb, y + kRow - 3),
+                                itemSel ? kSelected : IM_COL32(20, 20, 24, 255), 3.0f, 0, itemSel ? 2.0f : 1.0f);
                     dl->PushClipRect(ImVec2(xa + 2, y), ImVec2(std::max(xa + 3, xb - 2), y + kRow), true);
                     dl->AddText(ImVec2(xa + 5, y + 4), IM_COL32(20, 20, 24, 255), item_label(tr, it).c_str());
                     dl->PopClipRect();
@@ -1176,16 +1345,20 @@ void Editor::draw_timeline_tracks() {
                     at_track_at(std::format("tl:itemend:{}:{}", i, n), Vec2{xb - 2, cy});
                     if (u.drag == TimelineUi::Drag::Item && u.dragMoved && itemSel)
                         dl->AddRect(ImVec2(timeline_time_to_x(it.at + u.dragOffset), y + 3),
-                                    ImVec2(timeline_time_to_x(it.at + u.dragOffset) + (xb - xa), y + kRow - 3), IM_COL32(255, 190, 60, 220));
+                                    ImVec2(timeline_time_to_x(it.at + u.dragOffset) + (xb - xa), y + kRow - 3),
+                                    IM_COL32(255, 190, 60, 220));
                     if (u.drag == TimelineUi::Drag::ItemEnd && u.dragMoved && itemSel)
-                        dl->AddRect(ImVec2(xa, y + 3), ImVec2(timeline_time_to_x(u.dragAnchor + u.dragOffset), y + kRow - 3), IM_COL32(255, 190, 60, 220));
+                        dl->AddRect(ImVec2(xa, y + 3),
+                                    ImVec2(timeline_time_to_x(u.dragAnchor + u.dragOffset), y + kRow - 3),
+                                    IM_COL32(255, 190, 60, 220));
                 }
             }
             dl->PopClipRect();
         }
         // the playhead
         const float px = timeline_time_to_x(u.playhead);
-        if (px >= x0 && px <= x1) dl->AddLine(ImVec2(px, clipMin.y), ImVec2(px, clipMax.y), IM_COL32(255, 80, 70, 230), 1.5f);
+        if (px >= x0 && px <= x1)
+            dl->AddLine(ImVec2(px, clipMin.y), ImVec2(px, clipMax.y), IM_COL32(255, 80, 70, 230), 1.5f);
         dl->PopClipRect();
 
         // ---- clicks
@@ -1196,8 +1369,10 @@ void Editor::draw_timeline_tracks() {
                 if (clickRow >= 0) {
                     if (leftClick && mouse.x >= x0 - 22) {  // the M of the row
                         const TimelineTrack& tr = doc.tracks[std::size_t(clickRow)];
-                        (void)timeline_edit("tl:mute:" + std::to_string(uiFrame_),
-                                            {{"timeline.set_track", Json::object({{"path", u.path}, {"track", clickRow}, {"muted", !tr.muted}})}});
+                        (void)timeline_edit(
+                            "tl:mute:" + std::to_string(uiFrame_),
+                            {{"timeline.set_track",
+                              Json::object({{"path", u.path}, {"track", clickRow}, {"muted", !tr.muted}})}});
                     } else {
                         u.track = clickRow;
                         u.keys.clear();
@@ -1208,7 +1383,8 @@ void Editor::draw_timeline_tracks() {
                 const Hit* hit = nullptr;
                 for (auto it = hits.rbegin(); it != hits.rend() && !hit; ++it) {
                     if (it->kind == Hit::Key) {
-                        if (std::fabs(it->a.x - mouse.x) <= kPick && std::fabs(it->a.y - mouse.y) <= kRow * 0.5f) hit = &*it;
+                        if (std::fabs(it->a.x - mouse.x) <= kPick && std::fabs(it->a.y - mouse.y) <= kRow * 0.5f)
+                            hit = &*it;
                     } else if (mouse.x >= it->a.x && mouse.x <= it->b.x && mouse.y >= it->a.y && mouse.y <= it->b.y) {
                         hit = &*it;
                     }
@@ -1262,10 +1438,14 @@ void Editor::draw_timeline_tracks() {
                     const TimelineTrack& tr = doc.tracks[std::size_t(clickRow)];
                     if (leftClick && ImGui::IsMouseDoubleClicked(0) && tr.kind == TimelineTrackKind::Property) {
                         const double t = std::clamp(snapped(mouseT), 0.0, doc.duration);
-                        if (timeline_edit("tl:addkey:" + std::to_string(uiFrame_),
-                                          {{"timeline.set_keys",
-                                            Json::object({{"path", u.path}, {"track", clickRow},
-                                                          {"keys", Json::array({Json::object({{"t", round_t(t)}, {"value", value_at(tr.property, t)}})})}})}}))
+                        if (timeline_edit(
+                                "tl:addkey:" + std::to_string(uiFrame_),
+                                {{"timeline.set_keys",
+                                  Json::object(
+                                      {{"path", u.path},
+                                       {"track", clickRow},
+                                       {"keys", Json::array({Json::object(
+                                                    {{"t", round_t(t)}, {"value", value_at(tr.property, t)}})})}})}}))
                             u.keys = {tick_of(round_t(t))};
                     }
                 }
@@ -1285,20 +1465,24 @@ void Editor::draw_timeline_tracks() {
                 const TimelineTrack& tr = doc.tracks[std::size_t(u.ctxTrack)];
                 ImGui::TextDisabled("%s", tr.name.c_str());
                 if (ImGui::MenuItem(tr.muted ? "Unmute" : "Mute")) {
-                    (void)timeline_edit("tl:mute:" + std::to_string(uiFrame_),
-                                        {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.ctxTrack}, {"muted", !tr.muted}})}});
+                    (void)timeline_edit(
+                        "tl:mute:" + std::to_string(uiFrame_),
+                        {{"timeline.set_track",
+                          Json::object({{"path", u.path}, {"track", u.ctxTrack}, {"muted", !tr.muted}})}});
                 }
                 at_track("tl:ctx:mute");
                 if (ImGui::MenuItem("Remove track")) {
-                    if (timeline_edit("tl:rmtrack:" + std::to_string(uiFrame_),
-                                      {{"timeline.remove_track", Json::object({{"path", u.path}, {"track", u.ctxTrack}})}})) {
+                    if (timeline_edit(
+                            "tl:rmtrack:" + std::to_string(uiFrame_),
+                            {{"timeline.remove_track", Json::object({{"path", u.path}, {"track", u.ctxTrack}})}})) {
                         u.track = -1;
                         u.keys.clear();
                         u.item = -1;
                     }
                 }
                 at_track("tl:ctx:remove");
-                ImGui::SetItemTooltip("timeline.remove_track: the track with all its keys or items (undo brings it back)");
+                ImGui::SetItemTooltip(
+                    "timeline.remove_track: the track with all its keys or items (undo brings it back)");
             }
             ImGui::EndPopup();
         }
@@ -1322,13 +1506,19 @@ void Editor::draw_timeline_tracks() {
                 }
             const double offset = round_t(u.dragOffset);
             if (!times.empty() &&
-                timeline_edit(key, {{"timeline.move_keys", Json::object({{"path", u.path}, {"track", u.track}, {"times", times}, {"offset", offset}})}}))
+                timeline_edit(
+                    key,
+                    {{"timeline.move_keys",
+                      Json::object({{"path", u.path}, {"track", u.track}, {"times", times}, {"offset", offset}})}}))
                 u.keys = after;
         } else if (d == TimelineUi::Drag::Item && u.dragMoved && std::fabs(u.dragOffset) > 1e-9 && track_ok) {
             const TimelineTrack& tr = doc.tracks[std::size_t(u.track)];
             if (u.dragItem >= 0 && u.dragItem < int(tr.items.size())) {
                 const double at = round_t(tr.items[std::size_t(u.dragItem)].at + u.dragOffset);
-                if (timeline_edit(key, {{"timeline.set_item", Json::object({{"path", u.path}, {"track", u.track}, {"item", u.dragItem}, {"set", Json::object({{"at", at}})}})}}))
+                if (timeline_edit(key, {{"timeline.set_item", Json::object({{"path", u.path},
+                                                                            {"track", u.track},
+                                                                            {"item", u.dragItem},
+                                                                            {"set", Json::object({{"at", at}})}})}}))
                     u.item = u.lastResult.value("item", u.dragItem);
             }
         } else if (d == TimelineUi::Drag::ItemEnd && u.dragMoved && std::fabs(u.dragOffset) > 1e-9 && track_ok) {
@@ -1336,7 +1526,11 @@ void Editor::draw_timeline_tracks() {
             if (u.dragItem >= 0 && u.dragItem < int(tr.items.size())) {
                 const double at = tr.items[std::size_t(u.dragItem)].at;
                 const double length = round_t(std::max(0.05, u.dragAnchor + u.dragOffset - at));
-                (void)timeline_edit(key, {{"timeline.set_item", Json::object({{"path", u.path}, {"track", u.track}, {"item", u.dragItem}, {"set", Json::object({{"duration", length}})}})}});
+                (void)timeline_edit(
+                    key, {{"timeline.set_item", Json::object({{"path", u.path},
+                                                              {"track", u.track},
+                                                              {"item", u.dragItem},
+                                                              {"set", Json::object({{"duration", length}})}})}});
             }
         }
     }
@@ -1345,7 +1539,8 @@ void Editor::draw_timeline_tracks() {
         const float px = timeline_time_to_x(u.playhead);
         if (px >= x0 && px <= x1) {
             wdl->AddLine(ImVec2(px, yRuler), ImVec2(px, yRows), IM_COL32(255, 80, 70, 230), 1.5f);
-            wdl->AddTriangleFilled(ImVec2(px - 5, yRuler), ImVec2(px + 5, yRuler), ImVec2(px, yRuler + 9), IM_COL32(255, 80, 70, 255));
+            wdl->AddTriangleFilled(ImVec2(px - 5, yRuler), ImVec2(px + 5, yRuler), ImVec2(px, yRuler + 9),
+                                   IM_COL32(255, 80, 70, 255));
         }
     }
 }
@@ -1362,7 +1557,8 @@ void Editor::draw_timeline_bottom() {
             ImGui::EndTabItem();
         }
         at_track("tl:tab:inspector");
-        const std::string checkLabel = u.checked ? std::format("Check ({})##tlcheck", u.issues.size()) : std::string("Check##tlcheck");
+        const std::string checkLabel =
+            u.checked ? std::format("Check ({})##tlcheck", u.issues.size()) : std::string("Check##tlcheck");
         const ImGuiTabItemFlags checkFlags = u.focusCheck ? ImGuiTabItemFlags_SetSelected : 0;
         u.focusCheck = false;
         if (ImGui::BeginTabItem(checkLabel.c_str(), nullptr, checkFlags)) {
@@ -1378,7 +1574,8 @@ void Editor::draw_timeline_bottom() {
 void Editor::draw_timeline_check() {
     TimelineUi& u = timeline_;
     if (!u.checked) {
-        ImGui::TextDisabled("Press Check to look for problems: a click on one selects the track, key or item it names.");
+        ImGui::TextDisabled(
+            "Press Check to look for problems: a click on one selects the track, key or item it names.");
         return;
     }
     if (!u.checkNote.empty()) ImGui::TextWrapped("%s", u.checkNote.c_str());
@@ -1401,9 +1598,14 @@ void Editor::draw_timeline_check() {
 
 void Editor::draw_timeline_inspector() {
     TimelineUi& u = timeline_;
-    const TimelineDoc& doc = *u.doc;
+    // An edit reloads u.doc and frees the document it replaced: this frame keeps its own copy, so every track, key
+    // and item referenced below stays valid after one (the next frame reads the new document).
+    const std::shared_ptr<const TimelineDoc> hold = u.doc;
+    if (!hold) return;  // an edit of the track area can leave the panel without a document (the file went away)
+    const TimelineDoc& doc = *hold;
     if (u.track < 0 || u.track >= int(doc.tracks.size())) {
-        ImGui::TextDisabled("Click a track, a key or an item. Drag keys and items to move them; the right end of a card, fade or music item "
+        ImGui::TextDisabled("Click a track, a key or an item. Drag keys and items to move them; the right end of a "
+                            "card, fade or music item "
                             "resizes it. Double click a property row to add a key.");
         return;
     }
@@ -1418,19 +1620,26 @@ void Editor::draw_timeline_inspector() {
         if (auto v = field_number(u, "at", "at (s)", it.at, 0.01f, 0.0, doc.duration, "%.3f")) put("at", *v);
         switch (tr.kind) {
             case TimelineTrackKind::Card: {
-                if (auto v = field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.05, doc.duration, "%.3f")) put("duration", *v);
+                if (auto v =
+                        field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.05, doc.duration, "%.3f"))
+                    put("duration", *v);
                 if (auto v = field_text(u, "text", "text", it.text)) put("text", Json(*v));
-                if (auto v = field_number(u, "fadeIn", "fade in (s)", it.fadeIn, 0.01f, 0.0, 60.0, "%.2f")) put("fadeIn", *v);
-                if (auto v = field_number(u, "fadeOut", "fade out (s)", it.fadeOut, 0.01f, 0.0, 60.0, "%.2f")) put("fadeOut", *v);
+                if (auto v = field_number(u, "fadeIn", "fade in (s)", it.fadeIn, 0.01f, 0.0, 60.0, "%.2f"))
+                    put("fadeIn", *v);
+                if (auto v = field_number(u, "fadeOut", "fade out (s)", it.fadeOut, 0.01f, 0.0, 60.0, "%.2f"))
+                    put("fadeOut", *v);
                 if (auto v = field_position(u, "position", "position", it.position)) put("position", *v);
                 // the style is one object of the file: change one key of it, keep the rest
                 const Json* raw = nullptr;
                 if (u.raw.is_object() && u.raw.contains("tracks") && std::size_t(u.track) < u.raw["tracks"].size()) {
                     const Json& rt = u.raw["tracks"][std::size_t(u.track)];
-                    if (rt.contains("items") && std::size_t(it.source) < rt["items"].size()) raw = &rt["items"][std::size_t(it.source)];
+                    if (rt.contains("items") && std::size_t(it.source) < rt["items"].size())
+                        raw = &rt["items"][std::size_t(it.source)];
                 }
-                Json style = raw && raw->contains("style") && (*raw)["style"].is_object() ? (*raw)["style"] : Json::object();
-                if (auto v = field_number(u, "style.size", "text size", double(it.style.size), 0.001f, 0.01, 0.5, "%.3f")) {
+                Json style =
+                    raw && raw->contains("style") && (*raw)["style"].is_object() ? (*raw)["style"] : Json::object();
+                if (auto v =
+                        field_number(u, "style.size", "text size", double(it.style.size), 0.001f, 0.01, 0.5, "%.3f")) {
                     style["size"] = *v;
                     put("style", style);
                 }
@@ -1438,26 +1647,36 @@ void Editor::draw_timeline_inspector() {
                     style["color"] = *v;
                     put("style", style);
                 }
-                if (!it.words.empty()) ImGui::TextDisabled("%zu words with their own timing (edit them in the file or with timeline.set_item)", it.words.size());
+                if (!it.words.empty())
+                    ImGui::TextDisabled(
+                        "%zu words with their own timing (edit them in the file or with timeline.set_item)",
+                        it.words.size());
                 break;
             }
             case TimelineTrackKind::Fade:
-                if (auto v = field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.05, doc.duration, "%.3f")) put("duration", *v);
+                if (auto v =
+                        field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.05, doc.duration, "%.3f"))
+                    put("duration", *v);
                 if (auto v = field_color(u, "color", "colour", it.color)) put("color", *v);
                 if (auto v = field_number(u, "from", "from", double(it.from), 0.01f, 0.0, 1.0, "%.2f")) put("from", *v);
                 if (auto v = field_number(u, "to", "to", double(it.to), 0.01f, 0.0, 1.0, "%.2f")) put("to", *v);
                 break;
             case TimelineTrackKind::Sound:
                 if (auto v = field_text(u, "sound", "sound file", it.file)) put("sound", Json(*v));
-                if (auto v = field_number(u, "volume", "volume", double(it.volume), 0.01f, 0.0, 4.0, "%.2f")) put("volume", *v);
+                if (auto v = field_number(u, "volume", "volume", double(it.volume), 0.01f, 0.0, 4.0, "%.2f"))
+                    put("volume", *v);
                 if (auto v = field_text(u, "bus", "bus", it.bus)) put("bus", Json(*v));
                 break;
             case TimelineTrackKind::Music:
                 if (auto v = field_text(u, "music", "music file", it.file)) put("music", Json(*v));
-                if (auto v = field_number(u, "volume", "volume", double(it.volume), 0.01f, 0.0, 4.0, "%.2f")) put("volume", *v);
-                if (auto v = field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.0, doc.duration, "%.3f")) put("duration", *v);
-                if (auto v = field_number(u, "fadeIn", "fade in (s)", it.fadeIn, 0.01f, 0.0, 60.0, "%.2f")) put("fadeIn", *v);
-                if (auto v = field_number(u, "fadeOut", "fade out (s)", it.fadeOut, 0.01f, 0.0, 60.0, "%.2f")) put("fadeOut", *v);
+                if (auto v = field_number(u, "volume", "volume", double(it.volume), 0.01f, 0.0, 4.0, "%.2f"))
+                    put("volume", *v);
+                if (auto v = field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.0, doc.duration, "%.3f"))
+                    put("duration", *v);
+                if (auto v = field_number(u, "fadeIn", "fade in (s)", it.fadeIn, 0.01f, 0.0, 60.0, "%.2f"))
+                    put("fadeIn", *v);
+                if (auto v = field_number(u, "fadeOut", "fade out (s)", it.fadeOut, 0.01f, 0.0, 60.0, "%.2f"))
+                    put("fadeOut", *v);
                 break;
             case TimelineTrackKind::Event:
                 if (auto v = field_text(u, "name", "event name", it.name)) put("name", Json(*v));
@@ -1470,15 +1689,17 @@ void Editor::draw_timeline_inspector() {
             case TimelineTrackKind::Animation:
                 if (auto v = field_text(u, "clip", "clip", it.clip)) put("clip", Json(*v));
                 if (auto v = field_text(u, "entity", "entity", it.entity)) put("entity", Json(*v));
-                if (auto v = field_number(u, "speed", "speed", double(it.speed), 0.01f, 0.01, 16.0, "%.2f")) put("speed", *v);
+                if (auto v = field_number(u, "speed", "speed", double(it.speed), 0.01f, 0.01, 16.0, "%.2f"))
+                    put("speed", *v);
                 if (auto v = field_bool(u, "loop", "loop", it.loop)) put("loop", Json(*v));
                 break;
             default: break;
         }
         if (!problem.empty()) u.error = problem;
         if (!set.empty()) {
-            if (timeline_edit("tl:item:" + set.begin().key() + ":" + std::to_string(u.track),
-                              {{"timeline.set_item", Json::object({{"path", u.path}, {"track", u.track}, {"item", u.item}, {"set", set}})}}))
+            if (timeline_edit("tl:item:" + set.begin().key() + ":" + u.path + ":" + std::to_string(u.track),
+                              {{"timeline.set_item",
+                                Json::object({{"path", u.path}, {"track", u.track}, {"item", u.item}, {"set", set}})}}))
                 u.item = u.lastResult.value("item", u.item);
         }
         return;
@@ -1486,7 +1707,8 @@ void Editor::draw_timeline_inspector() {
     // ---- keys of a property track
     if (tr.kind == TimelineTrackKind::Property && !u.keys.empty()) {
         if (u.keys.size() > 1) {
-            ImGui::TextDisabled("%zu keys of '%s' selected: drag one to move them all, Delete removes them.", u.keys.size(), tr.name.c_str());
+            ImGui::TextDisabled("%zu keys of '%s' selected: drag one to move them all, Delete removes them.",
+                                u.keys.size(), tr.name.c_str());
             return;
         }
         const ClipKey* key = nullptr;
@@ -1494,12 +1716,16 @@ void Editor::draw_timeline_inspector() {
             if (u.keys.count(tick_of(double(k.t)))) key = &k;
         if (!key) return;
         const ClipTrack& ct = tr.property;
-        ImGui::TextDisabled("key at %.3f s of '%s' (%s.%s)", double(key->t), tr.name.c_str(), ct.component.c_str(), ct.spelled.c_str());
+        ImGui::TextDisabled("key at %.3f s of '%s' (%s.%s)", double(key->t), tr.name.c_str(), ct.component.c_str(),
+                            ct.spelled.c_str());
         if (auto v = field_number(u, "t", "time (s)", double(key->t), 0.01f, 0.0, doc.duration, "%.3f")) {
             const double offset = round_t(*v - double(key->t));
             if (std::fabs(offset) > 1e-9 &&
-                timeline_edit("tl:keytime:" + std::to_string(u.track),
-                              {{"timeline.move_keys", Json::object({{"path", u.path}, {"track", u.track}, {"times", Json::array({round_t(double(key->t))})}, {"offset", offset}})}}))
+                timeline_edit("tl:keytime:" + u.path + ":" + std::to_string(u.track),
+                              {{"timeline.move_keys", Json::object({{"path", u.path},
+                                                                    {"track", u.track},
+                                                                    {"times", Json::array({round_t(double(key->t))})},
+                                                                    {"offset", offset}})}}))
                 u.keys = {tick_of(round_t(*v))};
         }
         Json kj = key_json(ct, *key, double(key->t));
@@ -1517,7 +1743,8 @@ void Editor::draw_timeline_inspector() {
             if (n == 1) {
                 changed = ImGui::DragFloat(("##" + id).c_str(), v, 0.01f, 0.0f, 0.0f, "%.3f");
             } else {
-                changed = ImGui::DragScalarN(("##" + id).c_str(), ImGuiDataType_Float, v, n, 0.01f, nullptr, nullptr, "%.3f");
+                changed =
+                    ImGui::DragScalarN(("##" + id).c_str(), ImGuiDataType_Float, v, n, 0.01f, nullptr, nullptr, "%.3f");
             }
             (void)chan;
             if (changed) {
@@ -1535,13 +1762,16 @@ void Editor::draw_timeline_inspector() {
                     for (int k = 0; k < n; ++k) arr.push_back(r(v[k]));
                     kj["value"] = arr;
                 }
-                (void)timeline_edit("tl:keyvalue:" + std::to_string(u.track),
-                                    {{"timeline.set_keys", Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({kj})}})}});
+                (void)timeline_edit(
+                    "tl:keyvalue:" + u.path + ":" + std::to_string(u.track),
+                    {{"timeline.set_keys",
+                      Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({kj})}})}});
             }
         } else if (auto j = field_json(u, "value", "value (JSON)", key->raw, problem)) {
             kj["value"] = *j;
-            (void)timeline_edit("tl:keyvalue:" + std::to_string(u.track),
-                                {{"timeline.set_keys", Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({kj})}})}});
+            (void)timeline_edit("tl:keyvalue:" + u.path + ":" + std::to_string(u.track),
+                                {{"timeline.set_keys",
+                                  Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({kj})}})}});
         }
         if (!problem.empty()) u.error = problem;
         if (!ct.stepped) {
@@ -1555,8 +1785,10 @@ void Editor::draw_timeline_inspector() {
                     if (ImGui::Selectable(n.c_str(), n == current)) {
                         Json k2 = kj;
                         k2["interp"] = n;
-                        (void)timeline_edit("tl:interp:" + std::to_string(uiFrame_),
-                                            {{"timeline.set_keys", Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({k2})}})}});
+                        (void)timeline_edit(
+                            "tl:interp:" + std::to_string(uiFrame_),
+                            {{"timeline.set_keys",
+                              Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({k2})}})}});
                     }
                 ImGui::EndCombo();
             }
@@ -1568,21 +1800,25 @@ void Editor::draw_timeline_inspector() {
     // ---- the track itself
     ImGui::TextDisabled("%s track '%s'", timeline_track_kind_name(tr.kind), tr.name.c_str());
     if (auto v = field_text(u, "trackname", "name", tr.name))
-        (void)timeline_edit("tl:rename:" + std::to_string(u.track),
-                            {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"name", *v}})}});
+        (void)timeline_edit(
+            "tl:rename:" + u.path + ":" + std::to_string(u.track),
+            {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"name", *v}})}});
     if (tr.kind == TimelineTrackKind::Property || tr.kind == TimelineTrackKind::Animation) {
         if (auto v = field_text(u, "trackentity", "entity", tr.entity))
-            (void)timeline_edit("tl:aim:" + std::to_string(u.track),
-                                {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"entity", *v}})}});
+            (void)timeline_edit(
+                "tl:aim:" + u.path + ":" + std::to_string(u.track),
+                {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"entity", *v}})}});
         ImGui::TextDisabled("empty = the entity that has the Timeline");
     }
     if (tr.kind == TimelineTrackKind::Property)
-        ImGui::TextDisabled("%s.%s, %zu keys", tr.property.component.c_str(), tr.property.spelled.c_str(), tr.property.keys.size());
+        ImGui::TextDisabled("%s.%s, %zu keys", tr.property.component.c_str(), tr.property.spelled.c_str(),
+                            tr.property.keys.size());
     else
         ImGui::TextDisabled("%zu items", tr.items.size());
     if (auto v = field_bool(u, "muted", "muted", tr.muted))
-        (void)timeline_edit("tl:mute:" + std::to_string(uiFrame_),
-                            {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"muted", *v}})}});
+        (void)timeline_edit(
+            "tl:mute:" + std::to_string(uiFrame_),
+            {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"muted", *v}})}});
 }
 
 // --------------------------------------------------------------------------------------------------------- overlay --
@@ -1612,7 +1848,8 @@ void Editor::timeline_draw_overlay(ImDrawList* dl, ImVec2 imgMin, ImVec2 size) {
         if (it.style.align == TimelineAlign::Right) x -= ts.x;
         const float a = float(c.alpha);
         if (it.style.background.a > 0.0f)
-            dl->AddRectFilled(ImVec2(x - px * 0.3f, y - px * 0.15f), ImVec2(x + ts.x + px * 0.3f, y + ts.y + px * 0.15f), to_u32(it.style.background, a));
+            dl->AddRectFilled(ImVec2(x - px * 0.3f, y - px * 0.15f),
+                              ImVec2(x + ts.x + px * 0.3f, y + ts.y + px * 0.15f), to_u32(it.style.background, a));
         dl->AddText(font, px, ImVec2(x, y), to_u32(it.style.color, a), c.text.c_str());
         ++u.overlayCards;
     }

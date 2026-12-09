@@ -397,7 +397,7 @@ const char* kTrackArg =
 
 }  // namespace
 
-void register_timeline_commands(Engine& engine, Engine::Impl& I) {
+void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     const char* kPathArg =
         R"({"type":"string","x-fa-path":"write","description":"The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere)."})";
