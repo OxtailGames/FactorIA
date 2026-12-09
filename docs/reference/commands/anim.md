@@ -418,6 +418,39 @@ Capabilities: read, writeProject
 | `dt` | number | yes | Seconds to move by (negative = earlier). |
 | `extendDuration` | boolean | no | Lengthen the clip when a key moves past its end. |
 
+## `anim3d.pose` (modifies state)
+
+Not released yet (on main after 0.47.0).
+
+Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time.
+
+Capabilities: read, writeProject
+
+Makes the pose from the rig's own proportions and keys the bones it touches at `at` (rotations, and the root's translation for a crouch); other bones and other times are left alone. `side` (l default, or r) picks the arm of the one-sided poses. `amount` (0..1, default 1) blends from the pose the clip has at `at` towards the named one. The pose `rest` puts back every channel the clip animates. `rig` defaults to the clip's own. An unknown pose or one the rig's template cannot do is refused with the poses it can; anim3d.poses lists them. Result: the clip summary plus {pose, at, amount, keys, bones, undo}. Example: {"path":"anim/hero_wave.anim.json","pose":"arm_up","at":0.4,"side":"r"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was, which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `rig` | string | no | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+| `pose` | string | yes | The pose name: see anim3d.poses. |
+| `at` | number | yes | Seconds into the clip where the pose is keyed. |
+| `side` | string ["l","r"] | no | Which arm the one-sided poses use (default l). |
+| `amount` | number | no | Blend from the clip's current pose, 0 to 1 (default 1). |
+
+## `anim3d.poses`
+
+Not released yet (on main after 0.47.0).
+
+List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given.
+
+Capabilities: read
+
+For each pose of the catalog: its doc, the rig templates it is made for, whether it takes a `side`, and for this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, another template). Nothing is written. Key one into a clip with anim3d.pose. Example: {"rig":"assets/models/hero.rig.glb"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+
 ## `anim3d.preview` (modifies state)
 
 Since 0.16.0.
