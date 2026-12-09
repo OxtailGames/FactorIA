@@ -105,6 +105,40 @@ A workflow that needs no eyes on the screen: `model.create` or `model.edit`, the
 unexpected, then `model.preview` with `mode: "shaded_wireframe"` to see the triangles, and `model.bake`. A model whose check is
 clean can still look wrong: the picture is the check for how it looks.
 
+## Compare with a reference picture: `model.compare_reference`
+
+When a model is meant to look like a picture (a concept drawing, a photo, a sprite sheet cell), `model.compare_reference` draws the
+model from the side the picture shows and measures how the two silhouettes match. It is read-only: the reference is read from
+the project, never imported, and nothing is written unless you pass `out`.
+
+```bash
+factoria call model.compare_reference '{"path":"assets/models/door.model.json","image":"references/door.png","view":"front"}'
+```
+
+- **`view`** says from where the REFERENCE was drawn: `front` (the default), `back`, `left`, `right`, `three_quarter`, `top`, or
+  `{yaw, pitch, orthographic?}` (yaw 0 looks at the model's +Z side, 90 at its +X side; pitch -89 to 89; orthographic unless
+  you say `false`). The command does not estimate a camera: the model is drawn exactly from that side, so a reference seen from
+  another angle, or with strong perspective, will not match however good the model is.
+- **The reference's silhouette** is its alpha channel when the picture has any transparent pixel (alpha 128 or more is shape).
+  Otherwise it is every pixel that differs by more than 32 levels from the background colour, taken as the per-channel median of
+  the border pixels. A border that is not a flat colour is reported, not guessed. Only the largest connected shape is kept
+  (`reference.otherShapesIgnored` counts the rest, so a head that does not touch the body in the picture is not measured).
+- **Both silhouettes are cut to their bounding box and scaled to the same height** (the width follows the aspect, so a model that
+  is too wide or too thin still shows) and centred, so the size of the picture does not matter, its proportions do.
+
+The result gives several numbers, never one score:
+
+| Field | What it says |
+|---|---|
+| `silhouette.overlap`, `modelOnly`, `referenceOnly` | Shares of the union of the two silhouettes: where both cover, where only the model covers, where only the reference covers. They add up to 1. |
+| `contour.meanDistance`, `maxDistance` | How far one outline is from the other (each outline pixel to the nearest one of the other, in both directions), as a fraction of the silhouette's height. |
+| `regions[]` | The same two measures per horizontal band of the height (default `head` 0 to 0.2, `upper` 0.2 to 0.55, `lower` 0.55 to 0.85, `feet` 0.85 to 1; or your own `regions: [{name, from, to}]`, 0 is the top, at most 16): `overlap` inside the band and `contourAngleDeg`, the mean angle between the two outlines' directions (0 = they run the same way, 90 = across). |
+| `picture`, `$image` | The difference picture: orange where only the model is, blue where only the reference is, light grey where both are, with the legend drawn on it. It comes back in a temporary file; `out` (a `.png` inside the project, `overwrite` to replace one) keeps it. |
+| `complete`, `reason` | `false` when nothing could be measured: a blank reference, a border that is not a flat colour, or a model that renders nothing from that side. The sections then say `measured: false` with the reason; that is never a pass. |
+
+`nextSteps` names the band that differs most and says when the model is clearly wider or narrower than the reference at the same
+height. Read the picture too: the numbers say how much, the colours say where.
+
 ## The Model panel in the editor
 
 View > Model (or a double click on a `*.model.json` in the Project panel) opens a document. The panel has three parts and

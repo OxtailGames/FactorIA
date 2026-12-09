@@ -9,7 +9,8 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 - A style reference says what it rules (M84): `style.references` entries are a path or `{path, authority, note}`, with
   `authority` a list of `look`, `palette`, `ui`, `motion` and `camera`; a video (`.mpg`) is a valid reference.
   `style.add_reference` adds or updates one. `assets.review` and the image generators send only the references that rule
-  `look` or `palette` and say which they left out.
+  `look` or `palette`; `assets.review` says which it left out.
+- **`model.compare_reference` (M84).** `model.compare_reference {path, image, view?, regions?, knobs?, out?, overwrite?}` draws a model document from the side a reference picture was drawn from (`front`, `back`, `left`, `right`, `three_quarter`, `top` or `{yaw, pitch, orthographic}`; no camera estimation), reads the reference's silhouette (its alpha channel, or the colour of its border) and measures how they match, never as one score: the overlap of the silhouettes (`overlap`, `modelOnly`, `referenceOnly`), the distance between the two outlines as a fraction of the height (`meanDistance`, `maxDistance`) and, per band of the height (head, upper, lower, feet, or your own `regions`), the overlap and the angle between the outlines. A blank reference or a model that renders nothing is `complete: false` with the reason. The difference picture shows model-only, reference-only and shared pixels in three colours. docs/modeling/MODELING_GAME.md, "Compare with a reference picture".
 
 ## 0.49.0
 

@@ -195,6 +195,21 @@ struct ModelThumbnail {
 };
 ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
                                       int side);
+// The mesh the game gets from the document of `a.path` (or `a.document`, with `a.knobs`), as model.preview draws it: the evaluated
+// document with its gameReady origin and merge applied. `command` names the caller in errors. A CommandError when the document cannot
+// be built (invalid_argument, invalid_document, failed, not_found).
+struct LoadedModelMesh {
+    std::string label;  // the path, or "document"
+    MeshData mesh;
+    Json knobs;            // {name: value} of every knob of the document, as drawn (null when it has none)
+    bool shipped = false;  // the mesh is the one the document's gameReady settings give
+};
+LoadedModelMesh load_model_mesh(const char* command, const std::string& projectDir, const Json& a);
+// model.compare_reference itself (`a` as the command's arguments), for a command that measures a model as part of its work.
+Json model_compare_reference_json(const std::string& projectDir, const Json& a);
+void register_model_compare_command(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // model.compare_reference (assets_model_compare.cpp)
 void register_model_hair_commands(CommandRegistry& registry,
                                   const std::string& projectDir);  // model.hair_cards (assets_model_hair.cpp)
 void register_model_variants_command(CommandRegistry& registry,

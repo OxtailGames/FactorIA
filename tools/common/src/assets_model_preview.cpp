@@ -635,4 +635,14 @@ ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::
     return t;
 }
 
+LoadedModelMesh load_model_mesh(const char* command, const std::string& projectDir, const Json& a) {
+    Subject s = load_subject(command, projectDir, a, false);
+    LoadedModelMesh out;
+    out.label = s.label;
+    out.mesh = std::move(s.mesh);
+    out.shipped = s.shipped;
+    if (!s.doc.knobs.empty()) out.knobs = model_knobs_json(s.doc);
+    return out;
+}
+
 }  // namespace fa::assets_detail

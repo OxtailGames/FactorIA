@@ -189,9 +189,9 @@ bool is_read_only_tool(const CommandInfo& info) {
         // because each can also keep its picture at a caller-given path. By default they write only an
         // engine-chosen temporary picture; a path of the caller (`out`, `path`, `pictureOut`) needs
         // writeProject, which these roles lack (the registry refuses it with capability_denied).
-        "model.preview", "assets.contact_sheet", "assets.preview_sheet", "assets.preview_in_scene", "assets.check_art",
-        "audio.render", "assets.spectrogram", "assets.check_mix", "music.info", "music.check", "music.mix",
-        "anim3d.preview", "skin3d.preview"};
+        "model.preview", "model.compare_reference", "assets.contact_sheet", "assets.preview_sheet",
+        "assets.preview_in_scene", "assets.check_art", "audio.render", "assets.spectrogram", "assets.check_mix",
+        "music.info", "music.check", "music.mix", "anim3d.preview", "skin3d.preview"};
     for (const char* name : kPlay) {
         // The play commands also have to fit the critics' capability set (role_capabilities): one that declares more (a process,
         // the network) is not a play command, whatever its name.

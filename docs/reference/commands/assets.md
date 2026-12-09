@@ -2286,6 +2286,29 @@ Every finding has `message` (what is wrong, with the parts and bounds), `hint` (
 | `ignore` | array | no | Check codes not to report, e.g. ["open_edges"] for a surface that is meant to be open. |
 | `samples` | number | no | Sample positions listed per finding. Default 6.0. |
 
+## `model.compare_reference` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ.
+
+Capabilities: read, state
+
+Draws the model document from `view` (the side the REFERENCE `image` was drawn from; no camera is estimated), takes the reference's silhouette (its alpha, or else every pixel unlike the border's background colour; the largest shape), scales both to one height and measures. It never gives one score: `silhouette` (overlap, modelOnly, referenceOnly), `contour` (outline distance as a fraction of the height), `regions` (overlap and outline direction per band of the height) and a difference picture (orange model only, blue reference only, light grey both). `complete` is false, with a `reason`, when nothing could be measured: never a pass. Nothing in the project changes unless `out` keeps the picture. Example: {"path":"assets/models/door.model.json","image":"references/door.png","view":"front"} Details: docs/modeling/MODELING_GAME.md, "Compare with a reference picture".
+
+`view` is a name ("front" (the default), "back", "left", "right", "three_quarter", "top") or {yaw, pitch, orthographic?}: the model is drawn exactly from that side (orthographic by default; yaw 0 looks at the model's +Z side, 90 at its +X side, which is the model's left; "right" is yaw -90), so a reference seen from another angle or with strong perspective will not match however good the model is. The model is the mesh the game gets (the `gameReady` origin and merge applied). The reference's silhouette comes from its alpha channel when the picture has one (pixels at alpha 128 or more); otherwise from the background colour, the per-channel median of the border pixels (every pixel within 32 levels of it is background; a border that is not a flat colour is reported, not guessed). Only the largest connected shape is kept (`reference.otherShapesIgnored` counts the rest). The bounding boxes are scaled to one height and centred (`alignment` lists the scales). `silhouette.overlap` is the intersection over the union of the two silhouettes; `modelOnly` and `referenceOnly` are the shares of the union only one covers (the three add up to 1). `contour.meanDistance` and `maxDistance` are the distance between the outlines (each outline pixel to the nearest pixel of the other, in both directions; the mean of the two means, and the largest) as a fraction of the silhouette height. `regions` are horizontal bands of the height (default head 0-0.2, upper 0.2-0.55, lower 0.55-0.85, feet 0.85-1, or your own `regions` [{name, from, to}], 0 the top), each with `overlap` (intersection over union inside the band) and `contourAngleDeg` (the mean angle between the two outlines' directions in the band: 0 = they run the same way, 90 = across). The picture comes back as $image in a temporary file; `out` (a project .png, `overwrite` to replace one) keeps it. The reference is read, never imported. `knobs` ({name: value}) compares the document with other values of its knobs; the result lists the knobs used.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
+| `document` | object | no | The document itself, as JSON, instead of a file (format is filled in). |
+| `image` | string | yes | The reference picture, project-relative (PNG, JPG, BMP or TGA): a transparent background (alpha) or a flat-coloured one, with one shape. It is read and measured, never imported. Path the command reads. |
+| `view` | any | no | From where the reference was drawn: a name (front, back, left, right, three_quarter, top) or {yaw, pitch, orthographic}: yaw in degrees (0 looks at the model's +Z side, 90 at its +X side), pitch degrees above the horizon (-89 to 89), orthographic true by default. Default "front". There is no camera estimation. |
+| `regions` | array | no | Bands of the silhouette's height to measure, each {name, from, to} with from and to 0 (top) to 1 (bottom). Default: head 0-0.2, upper 0.2-0.55, lower 0.55-0.85, feet 0.85-1. At most 16. |
+| `knobs` | object | no | Values for the document's knobs, {name: value}, replacing their defaults for this comparison. Nothing is written. |
+| `out` | string | no | Keep the difference picture as a PNG at this project-relative path (ending in .png; needs the writeProject capability, never inside .git or .factoria). Left out, it is a temporary file. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace the file at `out` if it exists. Default false. |
+
 ## `model.create` (modifies state)
 
 Since 0.16.0.
