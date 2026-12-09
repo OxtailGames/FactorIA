@@ -2132,6 +2132,9 @@ Json Engine::state(const Json& query) {
     out["entities"] = ents;
     if (ents.size() < list.size()) out["truncated"] = true;
     if (!missing.empty()) out["missingEntities"] = missing;
+    // false when the list of entities is cut by maxEntities or names an entity that does not exist (what the recent
+    // logs and script errors show is a window by design, not part of this).
+    out["complete"] = ents.size() >= list.size() && missing.empty();
     out["physics"] = I.physics.debug_state(w);
     Json errs = Json::array();
     for (const ScriptError& e : I.scripts.errors()) errs.push_back(script_error_json(e));
