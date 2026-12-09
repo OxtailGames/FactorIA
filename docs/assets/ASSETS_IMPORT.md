@@ -340,8 +340,9 @@ animations are not used by the engine yet. Check scale and orientation with `gam
 the importer would refuse it: accessors that leave their buffer, indices past the last vertex, NaN positions, normals
 that are not unit, joints and weights that do not fit the skin, a missing `TEXCOORD`, degenerate or mirrored triangles, a
 model in millimetres or Z-up, and data nothing uses. Each finding has a `code`, a `severity` (`error`, `warning`,
-`info`), the places (JSON pointers in `samples`) and a `hint` with the fix. Views compressed with
-`EXT_meshopt_compression` are not decoded: they are an `info` finding and the checks that need their data skip them.
+`info`), the places (JSON pointers in `samples`) and a `hint` with the fix. Data compressed with
+`EXT_meshopt_compression` or `KHR_draco_mesh_compression` is not decoded: it is an `info` finding and the checks that need it
+skip it. The element checks share a budget of 8 x `importLimits.maxVertices` elements; `truncated` says it ran out.
 `assets.import` of a model runs it too: errors and warnings become warnings of the result, and `details.validate` has all
 the findings.
 

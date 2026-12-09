@@ -18,10 +18,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     (void)fa::parse_skeleton(bytes, "fuzz.glb");
     (void)fa::read_gltf_mesh_bytes(bytes, "fuzz.glb");
     fa::GltfValidateOptions options;
-    options.readSidecar = [](const std::string&, std::vector<std::uint8_t>& out) {
-        out.assign(64, 0);  // an external buffer that is shorter than most files say
-        return true;
-    };
+    static const std::vector<std::uint8_t> shortBuffer(64,
+                                                       0);  // an external buffer that is shorter than most files say
+    options.readSidecar = [](const std::string&, std::string&) { return &shortBuffer; };
     (void)fa::validate_gltf(bytes, "fuzz.glb", options);
     return 0;
 }

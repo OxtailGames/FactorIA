@@ -2,6 +2,7 @@
 // The validator itself is tested in fa_scene (engine/scene/tests/test_gltf_validate.cpp).
 #include <doctest.h>
 
+#include <cstring>
 #include <string>
 
 #include "asset_test_helpers.h"
@@ -16,11 +17,13 @@ std::string triangle(bool goodIndices, const std::string& extra = "") {
     const std::string data = goodIndices ? "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA="
                                          : "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAcAAAA=";
     return R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
-      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],)" + extra +
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],)" +
+           extra +
            R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],
       "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
                    {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],
-      "buffers":[{"byteLength":44,"uri":"data:application/octet-stream;base64,)" + data + R"("}]})";
+      "buffers":[{"byteLength":44,"uri":"data:application/octet-stream;base64,)" +
+           data + R"("}]})";
 }
 
 bool has_finding(const Json& result, const std::string& code) {
@@ -88,14 +91,82 @@ TEST_CASE("assets.import: the findings of a model come as warnings and in detail
     REQUIRE(info["details"].contains("validate"));
     CHECK(info["details"]["validate"]["infos"] >= 1);
 
-    // a broken one: the import either refuses it (and says why) or brings it with the findings as warnings
+    // a broken one is brought in, with the findings as warnings and in details.validate
     write_all(p.tmp.path / "src/bad.gltf", triangle(false));
-    CommandResult bad = p.call("assets.import", {{"source", (p.tmp.path / "src/bad.gltf").string()}});
-    if (bad.ok) {
-        CHECK(has_warning(bad.result, "assets.validate_model index_out_of_range"));
-        CHECK(has_warning(bad.result, "Fix:"));
-        CHECK(bad.result["details"]["validate"]["errors"] >= 1);
-    } else {
-        CHECK_FALSE(bad.error["message"].get<std::string>().empty());
-    }
+    const Json bad = p.ok("assets.import", {{"source", (p.tmp.path / "src/bad.gltf").string()}});
+    CHECK(has_warning(bad, "assets.validate_model index_out_of_range"));
+    CHECK(has_warning(bad, "Fix:"));
+    CHECK(bad["details"]["validate"]["errors"] >= 1);
+}
+
+namespace {
+
+// The triangle with its buffer in an external file: 36 bytes of positions then 3 indices (plus padding to 44).
+std::string external_triangle(const std::string& uri, std::size_t declared = 44) {
+    std::string j = triangle(true);
+    const std::size_t a = j.find("\"uri\":\"");
+    const std::size_t b = j.find('"', a + 7) + 0;
+    (void)b;
+    const std::size_t end = j.find('"', a + 7);
+    j.replace(a, end - a + 1, "\"uri\":\"" + uri + "\"");
+    const std::size_t n = j.find("\"byteLength\":44");
+    j.replace(n, 15, "\"byteLength\":" + std::to_string(declared));
+    return j;
+}
+
+std::string triangle_bin(std::uint16_t lastIndex) {
+    std::string b(44, '\0');
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    std::memcpy(b.data(), pos, 36);
+    const std::uint16_t idx[3] = {0, 1, lastIndex};
+    std::memcpy(b.data() + 36, idx, 6);
+    return b;
+}
+
+}  // namespace
+
+TEST_CASE("assets.validate_model: an external .bin is read, and a short, missing or too big one says which") {
+    AssetsProject p;
+    write_all(p.file("assets/models/ext.gltf"), external_triangle("ext.bin"));
+    // no .bin yet
+    const Json missing = p.ok("assets.validate_model", {{"path", "assets/models/ext.gltf"}});
+    CHECK(has_finding(missing, "buffer_missing"));
+    CHECK(missing["findings"][0]["message"].get<std::string>().find("Missing: 'ext.bin'") != std::string::npos);
+
+    // a good one, then one with an index past the vertices, found through the .bin
+    write_all(p.file("assets/models/ext.bin"), triangle_bin(2));
+    const Json good = p.ok("assets.validate_model", {{"path", "assets/models/ext.gltf"}});
+    CHECK(good["ok"] == true);
+    write_all(p.file("assets/models/ext.bin"), triangle_bin(9));
+    CHECK(has_finding(p.ok("assets.validate_model", {{"path", "assets/models/ext.gltf"}}), "index_out_of_range"));
+
+    // a .bin shorter than the file says
+    write_all(p.file("assets/models/ext.bin"), std::string(20, '\0'));
+    const Json shortBin = p.ok("assets.validate_model", {{"path", "assets/models/ext.gltf"}});
+    REQUIRE(has_finding(shortBin, "buffer_missing"));
+    CHECK(shortBin["findings"][0]["message"].get<std::string>().find("holds 20 bytes") != std::string::npos);
+
+    // a .bin over the project's file limit is named as too big, not as missing
+    write_all(p.file("factoria.json"), R"({"name":"t","importLimits":{"maxFileBytes":3000}})");
+    write_all(p.file("assets/models/ext.gltf"), external_triangle("big.bin"));
+    write_all(p.file("assets/models/big.bin"), std::string(5000, '\0'));
+    const Json big = p.ok("assets.validate_model", {{"path", "assets/models/ext.gltf"}});
+    REQUIRE(has_finding(big, "buffer_missing"));
+    const std::string message = big["findings"][0]["message"].get<std::string>();
+    CHECK(message.find("maxFileBytes") != std::string::npos);
+    CHECK(message.find("Missing") == std::string::npos);
+}
+
+TEST_CASE("assets.import: the .bin next to a model is checked too, from the files the import writes") {
+    AssetsProject p;
+    write_all(p.tmp.path / "src/ext.gltf", external_triangle("ext.bin"));
+    write_all(p.tmp.path / "src/ext.bin", triangle_bin(9));
+    const Json r = p.ok("assets.import", {{"source", (p.tmp.path / "src/ext.gltf").string()}});
+    CHECK(has_warning(r, "assets.validate_model index_out_of_range"));
+    CHECK(r["details"]["validate"]["errors"] >= 1);
+
+    write_all(p.tmp.path / "src/ok.gltf", external_triangle("ok.bin"));
+    write_all(p.tmp.path / "src/ok.bin", triangle_bin(2));
+    const Json clean = p.ok("assets.import", {{"source", (p.tmp.path / "src/ok.gltf").string()}});
+    CHECK_FALSE(clean.contains("warnings"));
 }

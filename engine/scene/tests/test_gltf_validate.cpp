@@ -40,6 +40,42 @@ struct Model {
 
     std::vector<std::uint8_t> bytes(const std::function<void(Json&)>& tweak = {}) const {
         std::vector<std::uint8_t> bin;
+        Json j = document(bin);
+        j["buffers"] = Json::array({Json::object(
+            {{"byteLength", bin.size()}, {"uri", "data:application/octet-stream;base64," + base64(bin)}})});
+        if (tweak) tweak(j);
+        const std::string text = j.dump();
+        return std::vector<std::uint8_t>(text.begin(), text.end());
+    }
+
+    // A real binary glTF: the JSON chunk (padded with spaces to `jsonPad` bytes more than a multiple of 4, to misalign the BIN data)
+    // and the BIN chunk, buffer 0 with no uri.
+    std::vector<std::uint8_t> glb(const std::function<void(Json&)>& tweak = {}, std::size_t misalign = 0) const {
+        std::vector<std::uint8_t> bin;
+        Json j = document(bin);
+        j["buffers"] = Json::array({Json::object({{"byteLength", bin.size()}})});
+        if (tweak) tweak(j);
+        std::string text = j.dump();
+        while (text.size() % 4 != misalign) text += ' ';
+        std::vector<std::uint8_t> out;
+        auto u32 = [&](std::uint32_t v) {
+            for (int i = 0; i < 4; ++i) out.push_back(std::uint8_t(v >> (8 * i)));
+        };
+        auto tag = [&](const char* t) { out.insert(out.end(), t, t + 4); };
+        tag("glTF");
+        u32(2);
+        u32(std::uint32_t(12 + 8 + text.size() + 8 + bin.size()));
+        u32(std::uint32_t(text.size()));
+        tag("JSON");
+        out.insert(out.end(), text.begin(), text.end());
+        u32(std::uint32_t(bin.size()));
+        tag("BIN\0");
+        out.insert(out.end(), bin.begin(), bin.end());
+        return out;
+    }
+
+    // The document without its buffers entry; `bin` gets the data.
+    Json document(std::vector<std::uint8_t>& bin) const {
         auto put = [&](const void* p, std::size_t n) {
             while (bin.size() % 4) bin.push_back(0);
             const std::size_t at = bin.size();
@@ -60,23 +96,23 @@ struct Model {
                                {"scenes", Json::array({Json::object({{"nodes", Json::array({0})}})})},
                                {"nodes", Json::array({Json::object({{"mesh", 0}})})}});
         j["meshes"] = Json::array({Json::object(
-            {{"primitives",
-              Json::array({Json::object({{"attributes", Json::object({{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}})},
-                                         {"indices", 3}})})}})});
-        j["bufferViews"] = Json::array({view(oPos, pos.size() * 4), view(oNrm, nrm.size() * 4), view(oUv, uv.size() * 4),
-                                        view(oIdx, idx.size() * 2)});
+            {{"primitives", Json::array({Json::object(
+                                {{"attributes", Json::object({{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}})},
+                                 {"indices", 3}})})}})});
+        j["bufferViews"] = Json::array({view(oPos, pos.size() * 4), view(oNrm, nrm.size() * 4),
+                                        view(oUv, uv.size() * 4), view(oIdx, idx.size() * 2)});
         if (!extraBin.empty()) j["bufferViews"].push_back(view(oExtra, bin.size() - oExtra));
         j["accessors"] = Json::array(
-            {Json::object({{"bufferView", 0}, {"componentType", 5126}, {"count", pos.size() / 3}, {"type", "VEC3"},
-                           {"min", posMin}, {"max", posMax}}),
+            {Json::object({{"bufferView", 0},
+                           {"componentType", 5126},
+                           {"count", pos.size() / 3},
+                           {"type", "VEC3"},
+                           {"min", posMin},
+                           {"max", posMax}}),
              Json::object({{"bufferView", 1}, {"componentType", 5126}, {"count", nrm.size() / 3}, {"type", "VEC3"}}),
              Json::object({{"bufferView", 2}, {"componentType", 5126}, {"count", uv.size() / 2}, {"type", "VEC2"}}),
              Json::object({{"bufferView", 3}, {"componentType", 5123}, {"count", idx.size()}, {"type", "SCALAR"}})});
-        j["buffers"] = Json::array({Json::object(
-            {{"byteLength", bin.size()}, {"uri", "data:application/octet-stream;base64," + base64(bin)}})});
-        if (tweak) tweak(j);
-        const std::string text = j.dump();
-        return std::vector<std::uint8_t>(text.begin(), text.end());
+        return j;
     }
 };
 
@@ -171,7 +207,10 @@ TEST_CASE("gltf validate: an accessor past its buffer is reported, never read") 
     // a stride smaller than the element, a view past its buffer, a misaligned offset
     CHECK(find(validate(m.bytes([](Json& j) { j["bufferViews"][1]["byteStride"] = 4; })), "accessor_bounds"));
     CHECK(find(validate(m.bytes([](Json& j) { j["bufferViews"][2]["byteOffset"] = 100000; })), "accessor_bounds"));
-    CHECK(find(validate(m.bytes([](Json& j) { j["bufferViews"][1]["byteOffset"] = j["bufferViews"][1]["byteOffset"].get<int>() + 2; })), "accessor_alignment"));
+    CHECK(find(validate(m.bytes([](Json& j) {
+                   j["bufferViews"][1]["byteOffset"] = j["bufferViews"][1]["byteOffset"].get<int>() + 2;
+               })),
+               "accessor_alignment"));
 }
 
 TEST_CASE("gltf validate: skins, weights, joints and UVs") {
@@ -189,9 +228,12 @@ TEST_CASE("gltf validate: skins, weights, joints and UVs") {
         j["nodes"].push_back(Json::object({{"name", "bone"}}));
         j["skins"] = Json::array({Json::object({{"joints", Json::array({1})}})});
         j["bufferViews"][4]["byteLength"] = 12;
-        j["bufferViews"].push_back(Json::object({{"buffer", 0}, {"byteOffset", j["bufferViews"][4]["byteOffset"].get<int>() + 12}, {"byteLength", 48}}));
-        j["accessors"].push_back(Json::object({{"bufferView", 4}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}));
-        j["accessors"].push_back(Json::object({{"bufferView", 5}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}}));
+        j["bufferViews"].push_back(Json::object(
+            {{"buffer", 0}, {"byteOffset", j["bufferViews"][4]["byteOffset"].get<int>() + 12}, {"byteLength", 48}}));
+        j["accessors"].push_back(
+            Json::object({{"bufferView", 4}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}));
+        j["accessors"].push_back(
+            Json::object({{"bufferView", 5}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}}));
         j["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = 4;
         j["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"] = 5;
     };
@@ -223,10 +265,11 @@ TEST_CASE("gltf validate: materials without UVs or tangents") {
     Model m;
     const auto bytes = m.bytes([](Json& j) {
         j["meshes"][0]["primitives"][0]["material"] = 0;
-        j["materials"] = Json::array({Json::object({{"normalTexture", Json::object({{"index", 0}})},
-                                                    {"pbrMetallicRoughness",
-                                                     Json::object({{"baseColorTexture", Json::object({{"index", 0}, {"texCoord", 1}})}})}}),
-                                      Json::object({{"name", "never used"}})});
+        j["materials"] = Json::array(
+            {Json::object({{"normalTexture", Json::object({{"index", 0}})},
+                           {"pbrMetallicRoughness",
+                            Json::object({{"baseColorTexture", Json::object({{"index", 0}, {"texCoord", 1}})}})}}),
+             Json::object({{"name", "never used"}})});
         j["textures"] = Json::array({Json::object({{"source", 0}})});
         j["images"] = Json::array({Json::object({{"uri", "a.png"}}), Json::object({{"uri", "b.png"}})});
     });
@@ -279,7 +322,8 @@ TEST_CASE("gltf validate: compressed and quantised files are not broken") {
     const auto r = validate(m.bytes([](Json& j) {
         const int off = j["bufferViews"][4]["byteOffset"].get<int>();
         j["bufferViews"][4]["byteLength"] = 18;
-        j["accessors"][0] = Json::object({{"bufferView", 4}, {"componentType", 5122}, {"normalized", true}, {"count", 3}, {"type", "VEC3"}});
+        j["accessors"][0] = Json::object(
+            {{"bufferView", 4}, {"componentType", 5122}, {"normalized", true}, {"count", 3}, {"type", "VEC3"}});
         (void)off;
         j["extensionsUsed"] = Json::array({"KHR_mesh_quantization"});
     }));
@@ -294,11 +338,15 @@ TEST_CASE("gltf validate: compressed and quantised files are not broken") {
     const auto z = validate(c.bytes([](Json& j) {
         j["extensionsUsed"] = Json::array({"EXT_meshopt_compression"});
         j["extensionsRequired"] = Json::array({"EXT_meshopt_compression"});
-        j["bufferViews"][0] = Json::object(
-            {{"buffer", 0}, {"byteLength", 36},
-             {"extensions", Json::object({{"EXT_meshopt_compression",
-                                           Json::object({{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 12}, {"byteStride", 12},
-                                                         {"mode", "ATTRIBUTES"}, {"count", 3}})}})}});
+        j["bufferViews"][0] =
+            Json::object({{"buffer", 0},
+                          {"byteLength", 36},
+                          {"extensions", Json::object({{"EXT_meshopt_compression", Json::object({{"buffer", 0},
+                                                                                                 {"byteOffset", 0},
+                                                                                                 {"byteLength", 12},
+                                                                                                 {"byteStride", 12},
+                                                                                                 {"mode", "ATTRIBUTES"},
+                                                                                                 {"count", 3}})}})}});
     }));
     for (const GltfFinding& f : z.findings) MESSAGE(f.code << ": " << f.message);
     CHECK(z.ok());
@@ -326,10 +374,9 @@ TEST_CASE("gltf validate: external buffers, limits and unreadable files") {
         // decode is not needed: the callback returns zeros of the declared size, the checks must cope with any content
         GltfValidateOptions o;
         const std::size_t size = j["buffers"][0]["byteLength"].get<std::size_t>();
-        o.readSidecar = [&](const std::string& uri, std::vector<std::uint8_t>& out) {
-            if (uri != "m.bin") return false;
-            out.assign(size, 0);
-            return true;
+        const std::vector<std::uint8_t> zeros(size, 0);
+        o.readSidecar = [&](const std::string& uri, std::string&) -> const std::vector<std::uint8_t>* {
+            return uri == "m.bin" ? &zeros : nullptr;
         };
         const auto r = validate(external, o);
         CHECK(find(r, "buffer_missing") == nullptr);
@@ -337,9 +384,10 @@ TEST_CASE("gltf validate: external buffers, limits and unreadable files") {
     SUBCASE("a uri that leaves the folder is never asked for") {
         bool asked = false;
         GltfValidateOptions o;
-        o.readSidecar = [&](const std::string&, std::vector<std::uint8_t>&) {
+        const std::vector<std::uint8_t> none;
+        o.readSidecar = [&](const std::string&, std::string&) -> const std::vector<std::uint8_t>* {
             asked = true;
-            return true;
+            return &none;
         };
         const auto r = validate(m.bytes([](Json& j) { j["buffers"][0]["uri"] = "../secret.bin"; }), o);
         CHECK_FALSE(asked);
@@ -413,4 +461,203 @@ TEST_CASE("gltf validate: damaged files never crash and never read outside the b
             });
             (void)validate(bytes);
         }
+}
+
+TEST_CASE("gltf validate: a real .glb is read through its BIN chunk") {
+    const auto good = validate(Model{}.glb());
+    for (const GltfFinding& f : good.findings) MESSAGE(f.code << ": " << f.message);
+    CHECK(good.findings.empty());
+    CHECK(good.stats.triangles == 1);
+    CHECK(good.stats.hasBounds);
+
+    Model bad;
+    bad.idx = {0, 1, 7};
+    const auto r = validate(bad.glb());
+    CHECK(find(r, "index_out_of_range"));
+    CHECK(find(r, "buffer_missing") == nullptr);
+
+    // NaN and a broken accessor in the BIN chunk are found too
+    Model nan;
+    nan.pos[1] = std::nanf("");
+    CHECK(find(validate(nan.glb()), "non_finite"));
+    CHECK(find(validate(Model{}.glb([](Json& j) { j["accessors"][1]["count"] = 4000; })), "accessor_bounds"));
+
+    // a JSON chunk that is not a multiple of 4 puts the BIN data at an odd address: floats cannot be read from there
+    const auto odd = validate(Model{}.glb({}, 2));
+    CHECK(find(odd, "accessor_alignment"));
+    CHECK_FALSE(odd.ok());
+
+    // a BIN chunk shorter than the buffer says, and a buffer with no uri in a file that has no BIN chunk
+    const auto shortBin = validate(Model{}.glb([](Json& j) { j["buffers"][0]["byteLength"] = 4000; }));
+    const GltfFinding* f = find(shortBin, "buffer_missing");
+    REQUIRE(f);
+    CHECK(f->message.find("BIN chunk") != std::string::npos);
+    const auto none = validate(Model{}.bytes([](Json& j) { j["buffers"][0].erase("uri"); }));
+    const GltfFinding* g = find(none, "buffer_missing");
+    REQUIRE(g);
+    CHECK(g->message.find("no uri and no BIN chunk") != std::string::npos);
+}
+
+TEST_CASE("gltf validate: a very long node chain is walked once, and a loop is reported") {
+    constexpr int kNodes = 100000;
+    Model m;
+    // a chain 0 -> 1 -> ... -> n-1 with the mesh on the last node and a scale on the root
+    const auto chain = m.bytes([](Json& j) {
+        Json nodes = Json::array();
+        for (int i = 0; i < kNodes; ++i) {
+            Json n = Json::object();
+            if (i + 1 < kNodes)
+                n["children"] = Json::array({i + 1});
+            else
+                n["mesh"] = 0;
+            if (i == 0) n["scale"] = Json::array({1, 1, 1});
+            nodes.push_back(std::move(n));
+        }
+        j["nodes"] = std::move(nodes);
+    });
+    const auto r = validate(chain);
+    CHECK(r.stats.parsed);
+    CHECK(find(r, "node_cycle") == nullptr);
+    CHECK(r.stats.nodes == kNodes);
+    CHECK(r.stats.hasBounds);
+    CHECK(r.stats.bmax[0] == doctest::Approx(1.0));
+
+    // the same chain closed into a loop: every node is on it
+    const auto loop = m.bytes([](Json& j) {
+        Json nodes = Json::array();
+        for (int i = 0; i < kNodes; ++i) {
+            Json n = Json::object({{"children", Json::array({(i + 1) % kNodes})}});
+            if (i == kNodes - 1) n["mesh"] = 0;
+            nodes.push_back(std::move(n));
+        }
+        j["nodes"] = std::move(nodes);
+    });
+    const auto l = validate(loop);
+    if (l.stats.parsed) {
+        const GltfFinding* f = find(l, "node_cycle");
+        REQUIRE(f);
+        CHECK(f->count == kNodes);
+    } else {
+        CHECK(find(l, "unreadable"));
+    }
+}
+
+TEST_CASE("gltf validate: Draco and other accessors with no buffer view are never read") {
+    Model m;
+    m.pos[4] = std::nanf("");  // the bytes exist but the accessor does not point at them
+    const auto r = validate(m.bytes([](Json& j) {
+        j["accessors"][0].erase("bufferView");
+        j["accessors"][0].erase("min");
+        j["accessors"][0].erase("max");
+    }));
+    CHECK(find(r, "non_finite") == nullptr);
+    CHECK(find(r, "bounds_mismatch") == nullptr);
+    CHECK(r.ok());
+
+    const auto draco = validate(m.bytes([](Json& j) {
+        j["accessors"][0].erase("bufferView");
+        j["accessors"][1].erase("bufferView");
+        j["extensionsUsed"] = Json::array({"KHR_draco_mesh_compression"});
+        j["meshes"][0]["primitives"][0]["extensions"] = Json::object(
+            {{"KHR_draco_mesh_compression",
+              Json::object({{"bufferView", 3}, {"attributes", Json::object({{"POSITION", 0}, {"NORMAL", 1}})}})}});
+    }));
+    for (const GltfFinding& f : draco.findings) MESSAGE(f.code << ": " << f.message);
+    CHECK(draco.ok());
+    CHECK(find(draco, "non_finite") == nullptr);
+    CHECK(find(draco, "normals_not_unit") == nullptr);
+    CHECK(find(draco, "compressed_data"));
+}
+
+TEST_CASE("gltf validate: the element scans stop at a budget and say so") {
+    // six more primitives, each with its own index accessor (30 indices) over the same data
+    auto many = [](Json& j) {
+        for (int k = 0; k < 6; ++k) {
+            j["accessors"].push_back(j["accessors"][3]);
+            Json prim = j["meshes"][0]["primitives"][0];
+            prim["indices"] = 4 + k;
+            j["meshes"][0]["primitives"].push_back(prim);
+        }
+    };
+    Model m;
+    m.idx.clear();
+    for (int i = 0; i < 30; ++i) m.idx.push_back(std::uint16_t(i % 3));
+    GltfValidateOptions o;
+    o.limits.maxVertices = 30;  // 7 primitives x 3 vertices are within it; the budget is 8 x 30 = 240 elements read
+    const auto r = validate(m.bytes(many), o);
+    for (const GltfFinding& x : r.findings) MESSAGE(x.code << ": " << x.message);
+    const GltfFinding* f = find(r, "truncated");
+    REQUIRE(f);
+    CHECK(f->severity == "info");
+    CHECK(r.ok());
+
+    // the same file with the default limits is read whole
+    CHECK(find(validate(m.bytes(many)), "truncated") == nullptr);
+    // a fault in what was read before the budget ran out is still reported
+    Model bad;
+    bad.pos[4] = std::nanf("");
+    CHECK(find(validate(bad.bytes(many), o), "non_finite"));
+}
+
+TEST_CASE("gltf validate: sparse accessors are skipped with a note, and min/max need three numbers") {
+    Model m;
+    const auto sparse = validate(m.bytes([](Json& j) {
+        j["accessors"][0]["sparse"] =
+            Json::object({{"count", 1},
+                          {"indices", Json::object({{"bufferView", 3}, {"componentType", 5123}})},
+                          {"values", Json::object({{"bufferView", 0}})}});
+    }));
+    for (const GltfFinding& f : sparse.findings) MESSAGE(f.code << ": " << f.message);
+    CHECK(find(sparse, "sparse_skipped"));
+    CHECK(sparse.ok());
+
+    Model two;
+    two.posMin = Json::array({0, 0});
+    const auto r = validate(two.bytes());
+    const GltfFinding* f = find(r, "bounds_mismatch");
+    REQUIRE(f);
+    CHECK(f->message.find("3 numbers") != std::string::npos);
+}
+
+TEST_CASE("gltf validate: a non-finite finding does not claim which attribute the first hit was") {
+    Model m;
+    m.pos[0] = std::nanf("");
+    m.nrm[0] = std::nanf("");
+    const auto r = validate(m.bytes());
+    const GltfFinding* f = find(r, "non_finite");
+    REQUIRE(f);
+    CHECK(f->count == 2);
+    CHECK(f->samples == std::vector<std::string>{"/accessors/0", "/accessors/1"});
+    CHECK(f->message.find("POSITION data") == std::string::npos);
+    CHECK(f->message.find("NORMAL data") == std::string::npos);
+}
+
+TEST_CASE("gltf validate: one skin on one mesh is scanned once, however many nodes use it") {
+    Model m;
+    std::vector<std::uint8_t> extra(12, 0);
+    extra[4] = 3;  // vertex 1 uses joint 3 of a skin with one joint
+    const float w[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    extra.resize(12 + sizeof(w));
+    std::memcpy(extra.data() + 12, w, sizeof(w));
+    m.extraBin = extra;
+    const auto r = validate(m.bytes([](Json& j) {
+        j["nodes"][0]["skin"] = 0;
+        j["nodes"].push_back(Json::object({{"name", "bone"}}));
+        j["nodes"].push_back(Json::object({{"mesh", 0}, {"skin", 0}}));
+        j["nodes"].push_back(Json::object({{"mesh", 0}, {"skin", 0}}));
+        j["scenes"][0]["nodes"] = Json::array({0, 2, 3});
+        j["skins"] = Json::array({Json::object({{"joints", Json::array({1})}})});
+        const int off = j["bufferViews"][4]["byteOffset"].get<int>();
+        j["bufferViews"][4]["byteLength"] = 12;
+        j["bufferViews"].push_back(Json::object({{"buffer", 0}, {"byteOffset", off + 12}, {"byteLength", 48}}));
+        j["accessors"].push_back(
+            Json::object({{"bufferView", 4}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}));
+        j["accessors"].push_back(
+            Json::object({{"bufferView", 5}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}}));
+        j["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = 4;
+        j["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"] = 5;
+    }));
+    const GltfFinding* f = find(r, "joint_out_of_range");
+    REQUIRE(f);
+    CHECK(f->count == 1);
 }

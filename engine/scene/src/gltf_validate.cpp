@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 
+#include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
 
@@ -25,22 +26,31 @@ struct KindInfo {
 };
 
 constexpr KindInfo kKinds[] = {
-    {"unreadable", "error", "The file does not parse as glTF, exceeds a limit of the project, or a base64 buffer is shorter than it says.",
+    {"unreadable", "error",
+     "The file does not parse as glTF, exceeds a limit of the project, or a base64 buffer is shorter than it says.",
      "'{path}' cannot be read as glTF 2.0.",
-     "Export it again as glTF 2.0 (.glb or .gltf) from the tool that made it. A project limit (importLimits in factoria.json) is raised "
+     "Export it again as glTF 2.0 (.glb or .gltf) from the tool that made it. A project limit (importLimits in "
+     "factoria.json) is raised "
      "there."},
-    {"buffer_missing", "error", "A .bin buffer is not next to the model, or its uri is not a file inside the model's folder.",
-     "A buffer of '{path}' is not available: its .bin file is not next to the model, or its uri points outside the model's folder.",
-     "Copy the .bin next to the model under the name the file uses (assets.import brings it along), or export a .glb, which embeds it."},
+    {"buffer_missing", "error",
+     "A .bin buffer is not next to the model, or its uri is not a file inside the model's folder.",
+     "A buffer of '{path}' is not available: its .bin file is not next to the model, or its uri points outside the "
+     "model's folder.",
+     "Copy the .bin next to the model under the name the file uses (assets.import brings it along), or export a .glb, "
+     "which embeds it."},
     {"accessor_bounds", "error",
      "An accessor or its buffer view reaches past the end of its buffer, or its stride is smaller than one element.",
-     "Accessors read past the end of their buffer view or buffer, or have a stride smaller than one element: the game refuses to "
+     "Accessors read past the end of their buffer view or buffer, or have a stride smaller than one element: the game "
+     "refuses to "
      "load this file.",
-     "Export the model again from the tool that made it, or re-save it in a glTF viewer that validates (the Khronos glTF Validator "
+     "Export the model again from the tool that made it, or re-save it in a glTF viewer that validates (the Khronos "
+     "glTF Validator "
      "names the accessor)."},
     {"accessor_alignment", "error", "An accessor starts or strides at a byte its components cannot be read from.",
-     "Accessors start or stride at a byte that is not a multiple of their component size: the game refuses to load this file.",
-     "Export the model again. In a .glb whose JSON chunk is not a multiple of 4 bytes long, pad the JSON chunk with spaces."},
+     "Accessors start or stride at a byte that is not a multiple of their component size: the game refuses to load "
+     "this file.",
+     "Export the model again. In a .glb whose JSON chunk is not a multiple of 4 bytes long, pad the JSON chunk with "
+     "spaces."},
     {"attribute_count", "error", "The attributes of one primitive do not have the same number of elements.",
      "Primitives whose attributes (POSITION, NORMAL, TEXCOORD ...) have different element counts.",
      "Export the model again: every attribute of a primitive has one element per vertex."},
@@ -49,20 +59,24 @@ constexpr KindInfo kKinds[] = {
      "Export the model again from the tool that made it; the index accessor and the POSITION count must agree."},
     {"non_finite", "error", "NaN or infinity in POSITION, NORMAL or TEXCOORD data.",
      "Vertex data with NaN or infinite values: the mesh disappears or stretches to infinity.",
-     "Fix it at the source: delete loose or collapsed vertices, apply the transforms (Blender: Ctrl+A) and export again."},
+     "Fix it at the source: delete loose or collapsed vertices, apply the transforms (Blender: Ctrl+A) and export "
+     "again."},
     {"joint_out_of_range", "error", "A vertex is bound, with a weight above 0, to a joint its skin does not have.",
      "Vertices bound to a joint their skin does not have; the loader drops that influence.",
      "Skin the mesh again in the 3D tool (Blender: Weights > Clean) and export again."},
     {"node_cycle", "error", "The node hierarchy contains a loop.", "Nodes whose parent chain loops back to itself.",
      "Export the model again: glTF nodes form a forest."},
     {"bounds_mismatch", "warning", "A POSITION accessor's min/max are not the bounds of its data.",
-     "POSITION accessors whose min/max differ from the bounds of their data: culling and framing in viewers that trust them go wrong.",
-     "Export the model again (most tools write the right bounds); model.import_clean recomputes them from the vertices."},
+     "POSITION accessors whose min/max differ from the bounds of their data: culling and framing in viewers that trust "
+     "them go wrong.",
+     "Export the model again (most tools write the right bounds); model.import_clean recomputes them from the "
+     "vertices."},
     {"normals_not_unit", "warning", "Normals that are zero or not of length 1.",
      "Normals that are not unit length: lighting gets too dark or too bright there.",
      "Normalise them on export or recalculate them in the 3D tool (Blender: Mesh > Normals > Recalculate Outside)."},
     {"weights_not_normalised", "warning", "Joint weights that do not sum to 1.",
-     "Vertices whose joint weights do not sum to 1. The loader renormalises them, so the game looks right; other viewers may not.",
+     "Vertices whose joint weights do not sum to 1. The loader renormalises them, so the game looks right; other "
+     "viewers may not.",
      "Normalise the weights in the 3D tool (Blender: Weights > Normalize All) and export again."},
     {"texcoord_missing", "warning", "A textured material is used by a primitive without the TEXCOORD_n it reads.",
      "Primitives with a textured material but no texture coordinates for it: the texture shows as one colour.",
@@ -72,11 +86,13 @@ constexpr KindInfo kKinds[] = {
      "model.import_clean {\"source\":\"{path}\"} drops them (and welds, recentres and scales the mesh)."},
     {"mirrored_node", "warning", "A node with a negative scale.",
      "Nodes with a negative scale: the mesh is mirrored and its triangles wind the other way.",
-     "Apply the scale in the 3D tool (Blender: Ctrl+A > Scale) so no node is mirrored; model.import_clean bakes node transforms into "
+     "Apply the scale in the 3D tool (Blender: Ctrl+A > Scale) so no node is mirrored; model.import_clean bakes node "
+     "transforms into "
      "the mesh."},
     {"units", "warning", "The whole model is smaller than 2 cm or larger than 100 m.",
      "The model is a size games rarely use: probably exported in the wrong unit.",
-     "Scale it to metres: model.import_clean {\"source\":\"{path}\",\"height\":1.8} (or \"scale\": 0.01 for centimetres), or export "
+     "Scale it to metres: model.import_clean {\"source\":\"{path}\",\"height\":1.8} (or \"scale\": 0.01 for "
+     "centimetres), or export "
      "with metres as the unit."},
     {"skin_joints", "warning", "A skin with more than 128 joints.",
      "Skins with more than 128 joints: the renderer cannot skin them and draws the mesh in bind pose.",
@@ -89,26 +105,37 @@ constexpr KindInfo kKinds[] = {
      "Fewer joints cost less; remove joints that carry no weight when targeting mobile."},
     {"root_scale", "info", "A root node that scales its model.",
      "A root node scales the model, which usually means it was exported in other units.",
-     "The game bakes node transforms, so it looks right; apply the scale in the 3D tool if the file is used elsewhere too."},
+     "The game bakes node transforms, so it looks right; apply the scale in the 3D tool if the file is used elsewhere "
+     "too."},
     {"up_axis", "info", "The model is longest along Z and flat in Y: probably Z-up.",
      "The model's longest side is Z and it is flat in Y: it may be Z-up (CAD and some exports) instead of Y-up.",
-     "If it lies on its back in the game: model.import_clean {\"source\":\"{path}\",\"upAxis\":\"z\"} turns it upright."},
+     "If it lies on its back in the game: model.import_clean {\"source\":\"{path}\",\"upAxis\":\"z\"} turns it "
+     "upright."},
     {"unused_meshes", "info", "Meshes no node uses.", "Meshes that no node uses.",
      "Delete unused data when exporting (Blender: untick the export of unused data); it only makes the file bigger."},
     {"unused_materials", "info", "Materials no primitive uses.", "Materials that no primitive uses.",
      "Delete unused materials in the 3D tool before exporting."},
     {"unused_textures", "info", "Textures no material uses.", "Textures that no material uses.",
      "Delete unused textures in the 3D tool before exporting."},
-    {"unused_images", "info", "Images no texture uses.", "Images that no texture uses: they are copied with the model and never drawn.",
+    {"unused_images", "info", "Images no texture uses.",
+     "Images that no texture uses: they are copied with the model and never drawn.",
      "Delete the unused images in the 3D tool before exporting."},
     {"unused_accessors", "info", "Accessors nothing uses.", "Accessors that nothing refers to.",
      "Export again without unused data; it only makes the file bigger."},
     {"unused_buffer_views", "info", "Buffer views nothing uses.", "Buffer views that nothing refers to.",
      "Export again without unused data; it only makes the file bigger."},
-    {"compressed_data", "info", "Buffer views compressed with EXT_meshopt_compression were not looked into.",
-     "The file uses EXT_meshopt_compression: its compressed buffer views are opaque here, so the checks that read vertex data "
-     "skipped the accessors on them. This is not a fault.",
+    {"compressed_data", "info",
+     "Data compressed with EXT_meshopt_compression or KHR_draco_mesh_compression was not looked into.",
+     "The file uses EXT_meshopt_compression or KHR_draco_mesh_compression: that data is opaque here, so the checks "
+     "that read vertex "
+     "data skipped the accessors on it. This is not a fault.",
      "Nothing to fix. Validate the uncompressed source to run those checks."},
+    {"truncated", "info", "The element checks stopped at their work limit.",
+     "The file has more vertex and index data than the validator reads in one run (a multiple of "
+     "importLimits.maxVertices): the "
+     "checks that read elements stopped there, so later faults of that kind may not be listed.",
+     "Nothing to fix in the file. Raise \"importLimits.maxVertices\" in factoria.json to read more, or split the "
+     "model."},
     {"sparse_skipped", "info", "Sparse accessors were not looked into.",
      "The file has sparse accessors (morph targets and the like): their element data was not checked.",
      "Nothing to fix."},
@@ -152,7 +179,7 @@ cgltf_result sidecar_read(const cgltf_memory_options*, const cgltf_file_options*
     return cgltf_result_file_not_found;  // cgltf_load_buffers is never called
 }
 
-void sidecar_release(const cgltf_memory_options*, const cgltf_file_options*, void* data, cgltf_size) { std::free(data); }
+void sidecar_release(const cgltf_memory_options*, const cgltf_file_options*, void*, cgltf_size) {}
 
 // A uri the validator hands to readSidecar: relative, inside the folder, no scheme.
 bool safe_relative_uri(const std::string& uri) {
@@ -185,24 +212,61 @@ Mat mul(const Mat& a, const Mat& b) {
     return r;
 }
 
-// The world matrix of `node`, or false when its parent chain loops (never walks more than `limit` parents).
-bool world_matrix(const cgltf_node* node, std::size_t limit, Mat& out) {
-    Mat m;
-    cgltf_node_transform_local(node, m.m);
-    std::size_t steps = 0;
-    for (const cgltf_node* p = node->parent; p; p = p->parent) {
-        if (++steps > limit) return false;
-        Mat l;
-        cgltf_node_transform_local(p, l.m);
-        m = mul(l, m);
+// The world matrices of every node in O(n): each is computed once from its parent's (a chain is walked up to the first node that is
+// done, then unwound). A node whose parent chain loops, or reaches a node that does, has `cyclic` set and no matrix.
+struct WorldMatrices {
+    std::vector<Mat> world;
+    std::vector<char> cyclic;
+};
+
+WorldMatrices world_matrices(const cgltf_data* d) {
+    const std::size_t n = d->nodes_count;
+    WorldMatrices out;
+    out.world.resize(n);
+    out.cyclic.assign(n, 0);
+    enum : char { Todo = 0, Walking = 1, Done = 2 };
+    std::vector<char> state(n, Todo);
+    std::vector<std::size_t> chain;
+    for (std::size_t start = 0; start < n; ++start) {
+        if (state[start] == Done) continue;
+        chain.clear();
+        bool loops = false;
+        const cgltf_node* cur = &d->nodes[start];
+        while (cur) {
+            const std::size_t i = std::size_t(cur - d->nodes);
+            if (state[i] == Done) {
+                loops = out.cyclic[i] != 0;
+                break;
+            }
+            if (state[i] == Walking) {
+                loops = true;
+                break;
+            }
+            state[i] = Walking;
+            chain.push_back(i);
+            cur = cur->parent;
+        }
+        // unwind from the top: the parent of chain.back() is done (or there is none)
+        for (std::size_t k = chain.size(); k-- > 0;) {
+            const std::size_t i = chain[k];
+            state[i] = Done;
+            if (loops) {
+                out.cyclic[i] = 1;
+                continue;
+            }
+            Mat local;
+            cgltf_node_transform_local(&d->nodes[i], local.m);
+            const cgltf_node* parent = d->nodes[i].parent;
+            out.world[i] = parent ? mul(out.world[std::size_t(parent - d->nodes)], local) : local;
+        }
     }
-    out = m;
-    return true;
+    return out;
 }
 
 double determinant3(const Mat& a) {
     auto at = [&](int row, int col) { return double(a.m[col * 4 + row]); };
-    return at(0, 0) * (at(1, 1) * at(2, 2) - at(1, 2) * at(2, 1)) - at(0, 1) * (at(1, 0) * at(2, 2) - at(1, 2) * at(2, 0)) +
+    return at(0, 0) * (at(1, 1) * at(2, 2) - at(1, 2) * at(2, 1)) -
+           at(0, 1) * (at(1, 0) * at(2, 2) - at(1, 2) * at(2, 0)) +
            at(0, 2) * (at(1, 0) * at(2, 1) - at(1, 1) * at(2, 0));
 }
 
@@ -237,12 +301,15 @@ public:
         : d_(data), path_(path), f_{opt}, report_(report) {}
 
     void run() {
+        budget_ = std::size_t(std::min<std::uint64_t>(sat_mul(std::size_t(f_.opt.limits.maxVertices), 8),
+                                                      std::numeric_limits<std::size_t>::max()));
         classify_all();
         count_stats();
         check_skin_sizes();
         check_primitives();
         check_nodes();
         check_unused();
+        if (truncated_) f_.hit("truncated", "");
     }
 
     Finder& finder() { return f_; }
@@ -256,6 +323,38 @@ private:
     std::map<const cgltf_accessor*, PositionScan> positions_;
     std::set<const cgltf_accessor*> normalsDone_, weightsDone_, uvDone_;
     std::map<const cgltf_mesh*, Bounds> meshBounds_;
+    std::set<std::pair<const cgltf_skin*, const cgltf_mesh*>> skinScanDone_;
+    std::size_t budget_ = 0;  // elements the scans may still read; a deterministic count, not a time
+    bool truncated_ = false;
+    bool minMaxParsed_ = false;
+    Json doc_;
+
+    // Takes `n` elements from the budget; false (and a `truncated` finding at the end) when they are not there.
+    bool spend(std::size_t n) {
+        if (n > budget_) {
+            truncated_ = true;
+            return false;
+        }
+        budget_ -= n;
+        return true;
+    }
+
+    // The raw JSON says how many numbers min/max have (cgltf does not keep it): a POSITION accessor needs 3 of each.
+    bool minmax_has_three(const cgltf_accessor* a) {
+        if (!minMaxParsed_) {
+            minMaxParsed_ = true;
+            auto parsed =
+                parse_json(std::string(d_->json ? d_->json : "", d_->json ? std::size_t(d_->json_size) : 0), path_);
+            if (parsed.ok()) doc_ = std::move(*parsed);
+        }
+        if (!doc_.is_object() || !doc_.contains("accessors") || !doc_["accessors"].is_array()) return true;
+        const Json& list = doc_["accessors"];
+        const std::size_t i = index_of(a);
+        if (i >= list.size() || !list[i].is_object()) return true;
+        for (const char* key : {"min", "max"})
+            if (list[i].contains(key) && !(list[i][key].is_array() && list[i][key].size() == 3)) return false;
+        return true;
+    }
 
     std::size_t index_of(const cgltf_accessor* a) const { return std::size_t(a - d_->accessors); }
 
@@ -270,7 +369,11 @@ private:
                 f_.hit("sparse_skipped", ptr("accessors", i));
                 continue;
             }
-            if (!a.buffer_view) continue;  // all zeros: nothing to read
+            if (!a.buffer_view) {
+                acc_[i] =
+                    Acc::Opaque;  // no data in the file (zeros, or KHR_draco_mesh_compression decodes it): never read
+                continue;
+            }
             const cgltf_buffer_view& v = *a.buffer_view;
             if (v.has_meshopt_compression) {
                 acc_[i] = Acc::Opaque;
@@ -309,6 +412,12 @@ private:
                 f_.hit("accessor_alignment", ptr("accessors", i));
             }
         }
+        for (std::size_t mi = 0; mi < d_->meshes_count; ++mi)
+            for (cgltf_size pi = 0; pi < d_->meshes[mi].primitives_count; ++pi)
+                if (d_->meshes[mi].primitives[pi].has_draco_mesh_compression) {
+                    report_.stats.compressed = true;
+                    f_.hit("compressed_data", std::format("/meshes/{}/primitives/{}", mi, pi));
+                }
         for (std::size_t i = 0; i < d_->buffer_views_count; ++i)
             if (d_->buffer_views[i].has_meshopt_compression) {
                 report_.stats.compressed = true;
@@ -336,10 +445,11 @@ private:
 
     void check_skin_sizes() {
         for (std::size_t i = 0; i < d_->skins_count; ++i) {
-            if (d_->skins[i].joints_count > 128) f_.hit("skin_joints", ptr("skins", i), 1,
-                                                       std::format("It has {} joints.", d_->skins[i].joints_count));
+            if (d_->skins[i].joints_count > 128)
+                f_.hit("skin_joints", ptr("skins", i), 1, std::format("It has {} joints.", d_->skins[i].joints_count));
             else if (d_->skins[i].joints_count > 64)
-                f_.hit("skin_joints_heavy", ptr("skins", i), 1, std::format("It has {} joints.", d_->skins[i].joints_count));
+                f_.hit("skin_joints_heavy", ptr("skins", i), 1,
+                       std::format("It has {} joints.", d_->skins[i].joints_count));
         }
     }
 
@@ -349,6 +459,7 @@ private:
         auto [it, fresh] = positions_.try_emplace(a);
         if (!fresh) return it->second;
         PositionScan& s = it->second;
+        if (!spend(a->count)) return s;
         for (cgltf_size i = 0; i < a->count; ++i) {
             cgltf_float v[4] = {0, 0, 0, 0};
             if (!cgltf_accessor_read_float(a, i, v, 3)) continue;
@@ -359,9 +470,13 @@ private:
             const double p[3] = {v[0], v[1], v[2]};
             s.bounds.add(p);
         }
-        if (s.nonFinite) f_.hit("non_finite", ptr("accessors", index_of(a)), s.nonFinite, "POSITION data.");
+        if (s.nonFinite)
+            f_.hit("non_finite", ptr("accessors", index_of(a)), s.nonFinite);
         else if (!a->normalized && a->component_type == cgltf_component_type_r_32f && a->has_min && a->has_max &&
-                 s.bounds.any) {
+                 s.bounds.any && !minmax_has_three(a)) {
+            f_.hit("bounds_mismatch", ptr("accessors", index_of(a)), 1, "Its min and max must have 3 numbers each.");
+        } else if (!a->normalized && a->component_type == cgltf_component_type_r_32f && a->has_min && a->has_max &&
+                   s.bounds.any) {
             const double tol = 1e-4 * std::max(1.0, s.bounds.extent());
             for (int k = 0; k < 3; ++k)
                 if (std::abs(a->min[k] - s.bounds.mn[k]) > tol || std::abs(a->max[k] - s.bounds.mx[k]) > tol) {
@@ -373,7 +488,7 @@ private:
     }
 
     void scan_normals(const cgltf_accessor* a) {
-        if (!normalsDone_.insert(a).second) return;
+        if (!normalsDone_.insert(a).second || !spend(a->count)) return;
         std::size_t bad = 0, nonFinite = 0;
         for (cgltf_size i = 0; i < a->count; ++i) {
             cgltf_float v[4] = {0, 0, 0, 0};
@@ -385,19 +500,19 @@ private:
             const double len = std::sqrt(double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]);
             if (std::abs(len - 1.0) > 0.05) ++bad;
         }
-        f_.hit("non_finite", ptr("accessors", index_of(a)), nonFinite, "NORMAL data.");
+        f_.hit("non_finite", ptr("accessors", index_of(a)), nonFinite);
         f_.hit("normals_not_unit", ptr("accessors", index_of(a)), bad);
     }
 
     void scan_uvs(const cgltf_accessor* a) {
-        if (!uvDone_.insert(a).second) return;
+        if (!uvDone_.insert(a).second || !spend(a->count)) return;
         std::size_t nonFinite = 0;
         for (cgltf_size i = 0; i < a->count; ++i) {
             cgltf_float v[4] = {0, 0, 0, 0};
             if (!cgltf_accessor_read_float(a, i, v, 2)) continue;
             if (!std::isfinite(v[0]) || !std::isfinite(v[1])) ++nonFinite;
         }
-        f_.hit("non_finite", ptr("accessors", index_of(a)), nonFinite, "TEXCOORD data.");
+        f_.hit("non_finite", ptr("accessors", index_of(a)), nonFinite);
     }
 
     // The textures a material points at (every texture slot, the extensions' included).
@@ -477,7 +592,8 @@ private:
                     mb.add(posScan.bounds);
                 } else if (pos && pos->has_min && pos->has_max && pos->type == cgltf_type_vec3 && !pos->normalized &&
                            pos->component_type == cgltf_component_type_r_32f) {
-                    const double lo[3] = {pos->min[0], pos->min[1], pos->min[2]}, hi[3] = {pos->max[0], pos->max[1], pos->max[2]};
+                    const double lo[3] = {pos->min[0], pos->min[1], pos->min[2]},
+                                 hi[3] = {pos->max[0], pos->max[1], pos->max[2]};
                     if (std::isfinite(lo[0] + lo[1] + lo[2] + hi[0] + hi[1] + hi[2])) {
                         mb.add(lo);
                         mb.add(hi);
@@ -502,6 +618,7 @@ private:
         if (!pos) return;
         const cgltf_accessor* idx = prim.indices;
         if (idx && (idx->type != cgltf_type_scalar || !readable(idx))) idx = nullptr;
+        if (idx && !spend(idx->count)) return;
         std::size_t outOfRange = 0;
         if (idx)
             for (cgltf_size i = 0; i < idx->count; ++i)
@@ -509,13 +626,15 @@ private:
         f_.hit("index_out_of_range", where, outOfRange);
         if (!triangles || !posScan || outOfRange || (prim.indices && !idx)) return;
         const std::size_t n = (idx ? idx->count : pos->count) / 3;
+        if (!spend(sat_mul(n, 3))) return;
         const double ext = posScan->bounds.extent();
         const double minArea2 = std::max(1e-7 * ext * ext, 1e-14);  // twice the area
         std::size_t degenerate = 0;
         std::string first;
         for (std::size_t t = 0; t < n; ++t) {
             std::size_t v[3];
-            for (int c = 0; c < 3; ++c) v[c] = idx ? cgltf_accessor_read_index(idx, t * 3 + std::size_t(c)) : t * 3 + std::size_t(c);
+            for (int c = 0; c < 3; ++c)
+                v[c] = idx ? cgltf_accessor_read_index(idx, t * 3 + std::size_t(c)) : t * 3 + std::size_t(c);
             bool bad = v[0] == v[1] || v[1] == v[2] || v[2] == v[0];
             if (!bad) {
                 double p[3][3];
@@ -525,7 +644,9 @@ private:
                     ok = ok && cgltf_accessor_read_float(pos, v[c], q, 3);
                     for (int k = 0; k < 3; ++k) p[c][k] = q[k];
                 }
-                if (!ok || !std::isfinite(p[0][0] + p[0][1] + p[0][2] + p[1][0] + p[1][1] + p[1][2] + p[2][0] + p[2][1] + p[2][2])) continue;
+                if (!ok || !std::isfinite(p[0][0] + p[0][1] + p[0][2] + p[1][0] + p[1][1] + p[1][2] + p[2][0] +
+                                          p[2][1] + p[2][2]))
+                    continue;
                 const double e1[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]},
                              e2[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
                 const double cx = e1[1] * e2[2] - e1[2] * e2[1], cy = e1[2] * e2[0] - e1[0] * e2[2],
@@ -541,8 +662,7 @@ private:
     void check_material(const cgltf_primitive& prim, const std::string& where) {
         if (!prim.material) return;
         bool normalMapped = prim.material->normal_texture.texture != nullptr;
-        if (normalMapped && !attribute(prim, cgltf_attribute_type_tangent, 0))
-            f_.hit("tangents_missing", where);
+        if (normalMapped && !attribute(prim, cgltf_attribute_type_tangent, 0)) f_.hit("tangents_missing", where);
         for (const cgltf_texture_view* v : texture_views(*prim.material)) {
             if (!v->texture) continue;
             if (!attribute(prim, cgltf_attribute_type_texcoord, std::max(0, int(v->texcoord)))) {
@@ -555,6 +675,7 @@ private:
     // ---- nodes: skins, transforms, bounds ----
 
     void check_skin_weights(const cgltf_node& node, std::size_t nodeIndex) {
+        if (!skinScanDone_.insert({node.skin, node.mesh}).second) return;
         const std::size_t joints = node.skin->joints_count;
         for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prim = node.mesh->primitives[pi];
@@ -563,6 +684,7 @@ private:
                 const cgltf_accessor* w = attribute(prim, cgltf_attribute_type_weights, set);
                 if (!j || j->type != cgltf_type_vec4 || !readable(j)) continue;
                 const bool haveW = w && w->type == cgltf_type_vec4 && w->count == j->count && readable(w);
+                if (!spend(sat_mul(j->count, haveW ? 2 : 1))) return;
                 std::size_t outOfRange = 0, notNormal = 0;
                 for (cgltf_size v = 0; v < j->count; ++v) {
                     cgltf_uint ji[4] = {0, 0, 0, 0};
@@ -588,18 +710,20 @@ private:
     }
 
     void check_nodes() {
-        const std::size_t limit = d_->nodes_count;
+        const WorldMatrices matrices = world_matrices(d_);
+        const std::vector<char> showsMesh = subtrees_with_mesh();
         Bounds world;
         for (std::size_t ni = 0; ni < d_->nodes_count; ++ni) {
             const cgltf_node& node = d_->nodes[ni];
-            Mat w;
-            if (!world_matrix(&node, limit, w)) {
+            if (matrices.cyclic[ni]) {
                 f_.hit("node_cycle", ptr("nodes", ni));
                 continue;
             }
+            const Mat& w = matrices.world[ni];
             if (determinant3(w) < 0) f_.hit("mirrored_node", ptr("nodes", ni));
-            if (!node.parent && (node.has_scale || node.has_matrix) && hierarchy_shows_mesh(node, limit)) {
-                const double sx = std::sqrt(double(w.m[0]) * w.m[0] + double(w.m[1]) * w.m[1] + double(w.m[2]) * w.m[2]);
+            if (!node.parent && (node.has_scale || node.has_matrix) && showsMesh[ni]) {
+                const double sx =
+                    std::sqrt(double(w.m[0]) * w.m[0] + double(w.m[1]) * w.m[1] + double(w.m[2]) * w.m[2]);
                 if (std::isfinite(sx) && (sx > 2.0 || sx < 0.5) && sx > 0)
                     f_.hit("root_scale", ptr("nodes", ni), 1, std::format("It scales by {:.4g}.", sx));
             }
@@ -631,16 +755,19 @@ private:
         }
     }
 
-    bool hierarchy_shows_mesh(const cgltf_node& root, std::size_t limit) const {
-        std::vector<const cgltf_node*> stack{&root};
-        std::size_t visited = 0;
-        while (!stack.empty() && visited++ <= limit) {
-            const cgltf_node* n = stack.back();
-            stack.pop_back();
-            if (n->mesh) return true;
-            for (cgltf_size i = 0; i < n->children_count; ++i) stack.push_back(n->children[i]);
+    // For each node: does it or a node below it show a mesh. Walks up from each mesh node and stops at a node already marked, so each
+    // node is visited once, loops included.
+    std::vector<char> subtrees_with_mesh() const {
+        std::vector<char> shows(d_->nodes_count, 0);
+        for (std::size_t i = 0; i < d_->nodes_count; ++i) {
+            if (!d_->nodes[i].mesh) continue;
+            for (const cgltf_node* n = &d_->nodes[i]; n; n = n->parent) {
+                char& mark = shows[std::size_t(n - d_->nodes)];
+                if (mark) break;
+                mark = 1;
+            }
         }
-        return false;
+        return shows;
     }
 
     // ---- unused data ----
@@ -660,7 +787,8 @@ private:
         for (std::size_t i = 0; i < d_->nodes_count; ++i) {
             const cgltf_node& n = d_->nodes[i];
             mark(mesh, n.mesh, d_->meshes, sizeof(cgltf_mesh));
-            if (n.has_mesh_gpu_instancing) markAttributes(n.mesh_gpu_instancing.attributes, n.mesh_gpu_instancing.attributes_count);
+            if (n.has_mesh_gpu_instancing)
+                markAttributes(n.mesh_gpu_instancing.attributes, n.mesh_gpu_instancing.attributes_count);
         }
         for (std::size_t mi = 0; mi < d_->meshes_count; ++mi)
             for (cgltf_size pi = 0; pi < d_->meshes[mi].primitives_count; ++pi) {
@@ -670,7 +798,8 @@ private:
                     mark(material, p.mappings[k].material, d_->materials, sizeof(cgltf_material));
                 markAccessor(p.indices);
                 markAttributes(p.attributes, p.attributes_count);
-                for (cgltf_size t = 0; t < p.targets_count; ++t) markAttributes(p.targets[t].attributes, p.targets[t].attributes_count);
+                for (cgltf_size t = 0; t < p.targets_count; ++t)
+                    markAttributes(p.targets[t].attributes, p.targets[t].attributes_count);
                 if (p.has_draco_mesh_compression) {
                     mark(view, p.draco_mesh_compression.buffer_view, d_->buffer_views, sizeof(cgltf_buffer_view));
                     markAttributes(p.draco_mesh_compression.attributes, p.draco_mesh_compression.attributes_count);
@@ -732,13 +861,17 @@ void finish(Finder& f, std::string_view path, GltfValidateReport& report) {
             if (!b.detail.empty()) out.message += " " + b.detail;
             if (!b.samples.empty()) {
                 out.message += " Where: " + join(b.samples, ", ");
-                if (b.count > b.samples.size()) out.message += std::format(" (and {} more)", b.count - b.samples.size());
+                if (b.count > b.samples.size())
+                    out.message += std::format(" (and {} more)", b.count - b.samples.size());
                 out.message += ".";
             }
             out.hint = replace_path(k.hint, path);
-            if (out.severity == "error") ++report.errors;
-            else if (out.severity == "warning") ++report.warnings;
-            else ++report.infos;
+            if (out.severity == "error")
+                ++report.errors;
+            else if (out.severity == "warning")
+                ++report.warnings;
+            else
+                ++report.infos;
             report.findings.push_back(std::move(out));
         }
 }
@@ -781,11 +914,29 @@ GltfValidateReport validate_gltf(const std::vector<std::uint8_t>& bytes, std::st
     if (auto sizes = gltf_check_buffer_sizes(data, path); !sizes) return unreadable(sizes.error().message);
     report.stats.parsed = true;
 
-    // the buffers, one by one (cgltf_load_buffers stops at the first it cannot read)
+    // the buffers, one by one (cgltf_load_buffers stops at the first it cannot read). Nothing is copied: the data of a buffer
+    // points into `bytes` (a GLB's BIN chunk) or into what readSidecar returned, and cgltf never frees it.
     Finder missing{options};
     for (cgltf_size i = 0; i < data->buffers_count; ++i) {
         cgltf_buffer& b = data->buffers[i];
-        if (b.data || !b.uri) continue;
+        if (b.data) continue;
+        if (!b.uri) {
+            // the BIN chunk of a .glb is buffer 0 and has no uri (the rule of cgltf_load_buffers)
+            if (i == 0 && data->bin) {
+                if (data->bin_size < b.size) {
+                    missing.hit("buffer_missing", ptr("buffers", i), 1,
+                                std::format("The BIN chunk holds {} bytes, the file declares {}.",
+                                            std::size_t(data->bin_size), std::size_t(b.size)));
+                    continue;
+                }
+                b.data = const_cast<void*>(data->bin);
+                b.data_free_method = cgltf_data_free_method_none;
+            } else {
+                missing.hit("buffer_missing", ptr("buffers", i), 1,
+                            std::format("Buffer {} has no uri and no BIN chunk.", std::size_t(i)));
+            }
+            continue;
+        }
         if (std::strncmp(b.uri, "data:", 5) == 0) {
             // a base64 data URI: decoded here (its declared size was checked against the payload by gltf_check_buffer_sizes)
             const char* comma = std::strchr(b.uri, ',');
@@ -804,23 +955,26 @@ GltfValidateReport validate_gltf(const std::vector<std::uint8_t>& bytes, std::st
         decoded.push_back('\0');
         cgltf_decode_uri(decoded.data());
         const std::string rel(decoded.data());
-        std::vector<std::uint8_t> content;
-        if (!safe_relative_uri(rel) || !options.readSidecar || !options.readSidecar(rel, content) ||
-            content.size() < b.size) {
-            missing.hit("buffer_missing", ptr("buffers", i), 1,
-                        content.size() < b.size && !content.empty()
-                            ? std::format("'{}' holds {} bytes, the file declares {}.", rel, content.size(), std::size_t(b.size))
-                            : std::format("Missing: '{}'.", rel));
+        std::string why;
+        const std::vector<std::uint8_t>* content = nullptr;
+        if (!safe_relative_uri(rel))
+            why = std::format("'{}' is not a file inside the model's folder.", rel);
+        else if (!options.readSidecar)
+            why = std::format("Missing: '{}'.", rel);
+        else {
+            content = options.readSidecar(rel, why);
+            if (!content && why.empty()) why = std::format("Missing: '{}'.", rel);
+        }
+        if (content && content->size() < b.size) {
+            why = std::format("'{}' holds {} bytes, the file declares {}.", rel, content->size(), std::size_t(b.size));
+            content = nullptr;
+        }
+        if (!content) {
+            missing.hit("buffer_missing", ptr("buffers", i), 1, why);
             continue;
         }
-        void* mem = std::malloc(content.empty() ? 1 : content.size());
-        if (!mem) {
-            missing.hit("buffer_missing", ptr("buffers", i), 1, "Out of memory.");
-            continue;
-        }
-        if (!content.empty()) std::memcpy(mem, content.data(), content.size());
-        b.data = mem;
-        b.data_free_method = cgltf_data_free_method_file_release;
+        b.data = const_cast<std::uint8_t*>(content->data());
+        b.data_free_method = cgltf_data_free_method_none;
     }
 
     Validator v(data, path, options, report);

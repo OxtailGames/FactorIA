@@ -427,14 +427,11 @@ Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<
     {
         GltfValidateOptions vopts;
         vopts.limits = request.limits;
-        vopts.readSidecar = [&](const std::string& uri, std::vector<std::uint8_t>& bin) {
+        vopts.readSidecar = [&](const std::string& uri, std::string&) -> const std::vector<std::uint8_t>* {
             const std::string want = toDir + "/" + fs::normalize(uri);
             for (std::size_t i = 1; i < out.files.size(); ++i)
-                if (out.files[i].path == want) {
-                    bin = out.files[i].bytes;
-                    return true;
-                }
-            return false;
+                if (out.files[i].path == want) return &out.files[i].bytes;  // no copy: out.files stays as it is
+            return nullptr;
         };
         const GltfValidateReport report = validate_gltf(out.files[0].bytes, request.dest, vopts);
         for (const GltfFinding& f : report.findings)
