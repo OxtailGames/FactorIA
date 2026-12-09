@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.47](chang
 
 ## Unreleased
 
+- `ui.state {within}` lists only one widget and the widgets under it; `ui.state` and `game.state` results gain `complete` (false when something was cut or could not be listed, so a test never reads it as "not there").
+
 ## 0.48.0
 
 Secondary motion and more generated animation (M82): chains in the rig document (`rig.add_chain`) are skinned and driven by `SpringBones` (3D) and `SpringBones2D` (2D) with gravity, wind, stiffness, damping and colliders, previewed live in the Animation 3D panel and in `anim3d.preview`; the standard material gains hair shading and cutouts (alpha clip and alpha to coverage) and `hair_cards` grows card hair from guide curves (`model.hair_cards` in one call); `anim3d.generate` makes jump, attack, crouch, death, fall, wave, climb, sit, turn and push, `anim3d.pose` keys named poses, `anim3d.clean` cleans imported clips (jitter, foot locking, root over feet) and `anim.check` checks 3D clips; skins take up to 128 joints.

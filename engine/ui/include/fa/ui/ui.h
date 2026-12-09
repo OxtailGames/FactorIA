@@ -314,7 +314,11 @@ public:
     // interactable, visible, value?, text?, overflowed?}]} in reading order (top, then left). `visible` is false when a ScrollList
     // clips the widget away entirely, or for a TouchStick / TouchButton that is not shown.
     // Screen-space Text entities follow the widgets, as {id, kind: "Text", rect, text, ...}; `measure` sizes their rect.
-    Json state(const World& world, Vec2 designSize, const VisualMeasure& measure = {}) const;
+    // `within` (not kNullEntity): only that entity and the ones under it in the scene hierarchy are listed, in the same order.
+    // The result also has `complete`: false, with `missing` (how many) and a `hint`, when a screen-space Text could not be
+    // listed because it has no rectangle yet (no layout has run for it).
+    Json state(const World& world, Vec2 designSize, const VisualMeasure& measure = {},
+               Entity within = kNullEntity) const;
 
     // ---- tooltips. The Engine sets the I18n; update() decides what shows (World::ui_tooltip()).
     void set_i18n(const I18n* i18n) { i18n_ = i18n; }
