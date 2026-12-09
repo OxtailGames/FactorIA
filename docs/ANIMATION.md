@@ -10,7 +10,7 @@ Tools, from "a character walks" to "a menu panel slides in":
 | `tween()` / `ease` | Move any number, vector or color over time (UI, cameras, pickups, 2D and 3D) | `import { tween, ease } from "factoria"` |
 | `SpriteAnimator` | Frame-by-frame 2D sprite sheets, played by clip name | [Sprite sheets](animation/ANIMATION_2D.md#sprite-sheets-spriteanimator) |
 | `Bone2D`, `SpriteSkin`, `IK2D` | 2D bones: a sprite bent by the bones it is bound to, and chains that reach for a target | [Bones and IK](animation/ANIMATION_2D.md#bones-and-ik) |
-| `Animator` + `*.anim.json` (`factoria.anim3d/1`) | Keyframed clips for the bones of a skinned `.rig.glb`, made by hand or by the generators (walk, run, idle, swing, hit, jump, attack, crouch, death, fall), retargeted between rigs | [3D bone clips](animation/ANIMATION_3D.md#3d-bone-clips) |
+| `Animator` + `*.anim.json` (`factoria.anim3d/1`) | Keyframed clips for the bones of a skinned `.rig.glb`, made by hand or by the generators (17 kinds: walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death, fall, wave, climb, sit, turn, push), retargeted between rigs | [3D bone clips](animation/ANIMATION_3D.md#3d-bone-clips) |
 | `IK3D` | 3D inverse kinematics on a skinned model: two-bone limbs with a pole, look-at with limits, foot placement | [3D IK](animation/ANIMATION_3D.md#3d-ik) |
 
 The tools run on the game clock: the fixed step and `time.scale` (a paused game pauses them), never the wall clock, so

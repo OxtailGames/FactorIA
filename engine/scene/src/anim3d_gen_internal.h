@@ -65,6 +65,20 @@ struct Params {
         resolved[name] = double(std::stod(std::format("{:.7g}", v)));
         return v;
     }
+    bool flag(const std::string& name, bool def) {
+        names.push_back(name);
+        bool v = def;
+        auto it = in.find(name);
+        if (it != in.end()) {
+            if (!it->is_boolean())
+                fail(std::format("parameter '{}' must be true or false, got {}", name, describe_json_value(*it)),
+                     "Write true or false.");
+            else
+                v = it->get<bool>();
+        }
+        resolved[name] = v;
+        return v;
+    }
     std::string str(const std::string& name, const std::string& def, const std::vector<std::string>& allowed = {}) {
         names.push_back(name);
         std::string v = def;

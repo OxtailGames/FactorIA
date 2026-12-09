@@ -70,7 +70,7 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
         CHECK(g["params"].size() >= 2);
     }
     CHECK(kinds == std::set<std::string>{"walk", "run", "trot", "gallop", "idle", "swing", "hit", "jump", "attack",
-                                         "crouch", "death", "fall"});
+                                         "crouch", "death", "fall", "wave", "climb", "sit", "turn", "push"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :
@@ -104,6 +104,29 @@ TEST_CASE("anim3d.generate writes the whole-body action kinds: jump, attack, cro
                                                                 {"params", Json::object({{"direction", "sideways"}})}});
     INFO(badDir);
     CHECK(contains(badDir, "direction"));
+}
+
+TEST_CASE("anim3d.generate writes the kinds wave, climb, sit, turn and push, and records what the game needs") {
+    RigProject p;
+    for (const char* kind : {"wave", "climb", "sit", "turn", "push"}) {
+        const std::string out = std::string("anim/hero_") + kind + ".anim.json";
+        const Json r = p.ok("anim3d.generate", {{"rig", kHero}, {"kind", kind}, {"out", out}});
+        INFO(kind);
+        CHECK(r["kind"] == kind);
+        CHECK(r["tracks"].get<int>() > 3);
+        const Json info = p.ok("anim3d.info", {{"path", out}, {"rig", kHero}});
+        CHECK(info["rigCheck"]["ok"] == true);
+    }
+    CHECK(p.clip("anim/hero_climb.anim.json")["generated"]["climbSpeed"].get<double>() > 0.1);
+    CHECK(p.clip("anim/hero_turn.anim.json")["generated"]["yaw"].get<double>() == doctest::Approx(90.0));
+    CHECK(p.clip("anim/hero_push.anim.json")["groundSpeed"].get<double>() > 0.05);
+    CHECK(p.clip("anim/hero_sit.anim.json")["events"].size() == 1);
+    CHECK_FALSE(p.clip("anim/hero_wave.anim.json")["loop"].get<bool>());
+    const std::string bad = p.error_text(
+        "anim3d.generate",
+        {{"rig", kHero}, {"kind", "turn"}, {"overwrite", true}, {"params", Json::object({{"angle", 400}})}});
+    INFO(bad);
+    CHECK(contains(bad, "angle"));
 }
 
 TEST_CASE("anim3d.generate writes a walk clip that anim3d.info reads back, the same call writes the same bytes, and "
