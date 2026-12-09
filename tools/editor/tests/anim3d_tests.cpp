@@ -516,10 +516,10 @@ TEST_CASE("springs: the caps run 6 steps for a long frame of a still playhead an
         for (int i = 0; i < calls; ++i) last = p.model->springs_step(0.3, seconds, &held);
         return last;
     };
-    const Pose one_long = after_calls(1, 5.0);        // 300 steps are due, the cap lets 6 run
-    const Pose six = after_calls(6, one);             // 6 calls of 1 step
-    const Pose five = after_calls(5, one);            // not enough
-    const Pose twenty = after_calls(20, one);         // more than the cap
+    const Pose one_long = after_calls(1, 5.0);  // 300 steps are due, the cap lets 6 run
+    const Pose six = after_calls(6, one);       // 6 calls of 1 step
+    const Pose five = after_calls(5, one);      // not enough
+    const Pose twenty = after_calls(20, one);   // more than the cap
     CHECK(same_pose(one_long, six));
     CHECK_FALSE(same_pose(one_long, five));
     CHECK_FALSE(same_pose(one_long, twenty));
@@ -547,8 +547,10 @@ TEST_CASE("springs: the caps run 6 steps for a long frame of a still playhead an
         const Quat& a = jump.rotation[std::size_t(n)];
         const Quat& b = frames.rotation[std::size_t(n)];
         const Quat& c = start.rotation[std::size_t(n)];
-        near = std::max(near, double(std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) + std::fabs(a.w - b.w)));
-        far = std::max(far, double(std::fabs(a.x - c.x) + std::fabs(a.y - c.y) + std::fabs(a.z - c.z) + std::fabs(a.w - c.w)));
+        near = std::max(
+            near, double(std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) + std::fabs(a.w - b.w)));
+        far = std::max(
+            far, double(std::fabs(a.x - c.x) + std::fabs(a.y - c.y) + std::fabs(a.z - c.z) + std::fabs(a.w - c.w)));
     }
     CHECK(near < 0.05);
     CHECK(far > near * 2.0);

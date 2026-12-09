@@ -362,7 +362,8 @@ TEST_CASE("a crouch of the quadruped keeps the four feet where they were") {
 TEST_CASE("wings of a bird whose wings are open at rest: folded folds them, open keeps them out") {
     const Baked& bd = *bird();
     const PoseFrame rest = pose_frame(*bd.sk, bd.rig.rest);
-    const std::vector<int> wing = bd.rig.chain("hand", "l").empty() ? bd.rig.chain("arm_lower", "l") : bd.rig.chain("hand", "l");
+    const std::vector<int> wing =
+        bd.rig.chain("hand", "l").empty() ? bd.rig.chain("arm_lower", "l") : bd.rig.chain("hand", "l");
     REQUIRE_FALSE(wing.empty());
     const std::size_t tip = std::size_t(wing.back());
     auto open = keys_of(bd, "wings_open");
@@ -386,7 +387,8 @@ TEST_CASE("strength above 1 goes on for the angle poses and stops at 1 for the a
     const PoseFrame a1 = posed(hu, *keys_of(hu, "arms_up", 1.0f)), a15 = posed(hu, *keys_of(hu, "arms_up", 1.5f));
     for (const char* hand : {"hand_l", "hand_r"}) CHECK(length(head_of(hu, a15, hand) - head_of(hu, a1, hand)) < 1e-3f);
     const Baked& bd = *bird();
-    const PoseFrame w1 = posed(bd, *keys_of(bd, "wings_folded", 1.0f)), w15 = posed(bd, *keys_of(bd, "wings_folded", 1.5f));
+    const PoseFrame w1 = posed(bd, *keys_of(bd, "wings_folded", 1.0f)),
+                    w15 = posed(bd, *keys_of(bd, "wings_folded", 1.5f));
     for (const char* wing : {"hand_l", "arm_lower_l"})
         if (bd.rig.find(wing) >= 0) CHECK(length(head_of(bd, w15, wing) - head_of(bd, w1, wing)) < 1e-3f);
 }

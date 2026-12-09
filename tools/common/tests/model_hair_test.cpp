@@ -240,3 +240,18 @@ TEST_CASE("model.hair_cards: a rig .glb that no rig document baked is refused be
     p.ok("model.hair_cards", a);
     CHECK(read_all(p.file(rigGlb)).substr(0, 4) == "glTF");
 }
+
+TEST_CASE("model.info lists hair_cards in its catalog and its description") {
+    AssetsProject p;
+    const Json catalog = p.ok("model.info", Json::object());
+    bool listed = false;
+    for (const Json& op : catalog["operations"])
+        if (op.value("op", std::string()) == "hair_cards") {
+            listed = true;
+            CHECK_FALSE(op.value("doc", std::string()).empty());
+        }
+    CHECK(listed);
+    const CommandInfo* info = p.registry.info("model.info");
+    REQUIRE(info != nullptr);
+    CHECK(info->description.find("hair_cards") != std::string::npos);
+}

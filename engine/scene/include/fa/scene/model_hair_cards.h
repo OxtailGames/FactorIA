@@ -37,6 +37,10 @@ struct ModelHairCardsParams {
     float clump = 0.3f;       // 0..1: towards the nearest guide
     float jitter = 0.3f;      // 0..1: per-card variation
     std::uint32_t seed = 0;
+    // The scalp mesh's space to the model's. `density` is cards per square metre of the MODEL: the area of the region is
+    // measured through this matrix, so a scalp scaled by its node's `scale` grows cards at the density the user sees. The
+    // cards themselves (guides, `width`) stay in the scalp mesh's space and are scaled with it afterwards.
+    Mat4 toModel = Mat4::identity();
 };
 
 struct ModelHairCardsResult {

@@ -182,7 +182,8 @@ Result<Anim3DClip> make_climb(const Rig3D& rig, const Json& paramsIn) {
             const Vec3 sh = rig.rest_head(b.arm[s][0]);
             float y = handMid[s] + along(st);
             float z = 0.3f * armLen[s] - (st.stance ? 0.0f : 0.05f * armLen[s] * sin_t(0.5f * st.s));
-            const float reachLen = std::sqrt(y * y + z * z);  // a safety net: the hand never needs more than 95% of the arm
+            const float reachLen =
+                std::sqrt(y * y + z * z);  // a safety net: the hand never needs more than 95% of the arm
             if (reachLen > 0.95f * armLen[s]) {
                 y *= 0.95f * armLen[s] / reachLen;
                 z *= 0.95f * armLen[s] / reachLen;

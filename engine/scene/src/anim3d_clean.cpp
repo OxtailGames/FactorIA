@@ -190,7 +190,8 @@ FootSkateReport skate_impl(const Anim3DClip& clip, const Rig3D& rig, float groun
                 }
             }
         std::sort(times.begin(), times.end());
-        times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return b - a < 1e-5f; }), times.end());
+        times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return b - a < 1e-5f; }),
+                    times.end());
         float path = 0.0f;
         Vec3 first{}, prev{};
         for (std::size_t k = 0; k < times.size(); ++k) {
@@ -541,7 +542,8 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             const Foot& f = feet[fi];
             legs[fi] = length(restFrame.pos[std::size_t(f.thigh)] - restFrame.pos[std::size_t(f.shin)]) +
                        length(restFrame.pos[std::size_t(f.shin)] - restFrame.pos[std::size_t(f.foot)]);
-            above[fi] = lowest(f.foot) - restFrame.pos[std::size_t(f.foot)].y;  // how far above its rest height it comes
+            above[fi] =
+                lowest(f.foot) - restFrame.pos[std::size_t(f.foot)].y;  // how far above its rest height it comes
             lift = std::min(lift, above[fi]);
             longest = std::max(longest, legs[fi]);
         }
@@ -550,10 +552,11 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             const bool flying = lift > longest + opt.contactHeight;
             if (flying || above[fi] > lift + 0.1f * legs[fi] + opt.contactHeight) {
                 onGround[fi] = 0;
-                rep.notes.push_back(std::format(
-                    "no contact for '{}': it never comes down to the ground (lowest {:.3f} above its rest height, {:.3f} "
-                    "for the lowest foot of the clip{}); a flying or held-up foot is not planted",
-                    f.name, above[fi], lift, flying ? ", more than a leg above the ground" : ""));
+                rep.notes.push_back(
+                    std::format("no contact for '{}': it never comes down to the ground (lowest {:.3f} above its rest "
+                                "height, {:.3f} "
+                                "for the lowest foot of the clip{}); a flying or held-up foot is not planted",
+                                f.name, above[fi], lift, flying ? ", more than a leg above the ground" : ""));
             }
         }
         // The ground speed the feet show when they are low, if the clip does not say.

@@ -467,8 +467,9 @@ TEST_CASE("rig.add_chain: a flat part is a row of strands side by side, a tiny p
         {"op":"box","size":[0.001,0.001,0.001],"position":[0,1.3,-0.2],"part":"dot"},
         {"op":"box","size":[0.1,0.4,0.1],"position":[-0.6,1.8,0],"part":"ear"})"));
     p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "humanoid"}, {"bake", false}});
-    const Json row = p.ok("rig.add_chain", {{"path", kRig}, {"part", "cape"}, {"from", "spine_3"}, {"segments", 2},
-                                            {"count", 3}, {"bake", false}});
+    const Json row =
+        p.ok("rig.add_chain",
+             {{"path", kRig}, {"part", "cape"}, {"from", "spine_3"}, {"segments", 2}, {"count", 3}, {"bake", false}});
     CHECK(row["chain"]["bones"].size() == 6);
     CHECK(row["bake"]["state"] != "baked");  // bake:false writes the document only
     CHECK_FALSE(std::filesystem::exists(p.file(kGlb)));
@@ -483,21 +484,23 @@ TEST_CASE("rig.add_chain: a flat part is a row of strands side by side, a tiny p
     std::sort(xs.begin(), xs.end());
     CHECK(xs[1] - xs[0] > 0.15);  // spread across the width...
     CHECK(xs[2] - xs[1] > 0.15);
-    CHECK(xs[2] - xs[0] < 0.8);  // ...inside the cape
+    CHECK(xs[2] - xs[0] < 0.8);              // ...inside the cape
     CHECK(std::fabs(ys[0] - ys[1]) < 1e-4);  // and all at the same height and depth
     CHECK(std::fabs(zs[0] - zs[2]) < 1e-4);
 
     // the smallest part a model can have (a 1 mm box; the fit's "no length" guard, 0.1 mm, is out of reach of the model
     // ops): a chain along it is accepted and every bone is a finite number, not a NaN
-    const Json dot = p.ok("rig.add_chain", {{"path", kRig}, {"part", "dot"}, {"from", "head"}, {"segments", 3}, {"bake", false}});
+    const Json dot =
+        p.ok("rig.add_chain", {{"path", kRig}, {"part", "dot"}, {"from", "head"}, {"segments", 3}, {"bake", false}});
     for (const Json& b : dot["fit"]["bones"])
         if (b.value("chain", std::string()) == "dot")
             for (const char* end : {"head", "tail"})
                 for (int k = 0; k < 3; ++k) CHECK(std::isfinite(b[end][std::size_t(k)].get<double>()));
 
     // every part on the right (-X): the chain with `mirror` still has a strand on each side, the left one at +X
-    const Json both = p.ok("rig.add_chain", {{"path", kRig}, {"part", "ear"}, {"from", "head"}, {"segments", 2},
-                                             {"mirror", true}, {"bake", false}});
+    const Json both =
+        p.ok("rig.add_chain",
+             {{"path", kRig}, {"part", "ear"}, {"from", "head"}, {"segments", 2}, {"mirror", true}, {"bake", false}});
     const double plane = both["fit"]["symmetryX"].get<double>();
     int left = 0, right = 0;
     for (const Json& b : both["fit"]["bones"])
@@ -516,7 +519,8 @@ TEST_CASE("rig.add_chain: a flat part is a row of strands side by side, a tiny p
 
 TEST_CASE("rig.add_chain: a .glb that no rig document baked is not replaced unless overwrite is true") {
     AssetsProject p;
-    write_all(p.file(kModel), person_with(R"({"op":"box","size":[0.26,0.4,0.1],"position":[0,1.85,-0.12],"part":"hair"})"));
+    write_all(p.file(kModel),
+              person_with(R"({"op":"box","size":[0.26,0.4,0.1],"position":[0,1.85,-0.12],"part":"hair"})"));
     p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "humanoid"}, {"bake", false}});
     write_all(p.file(kGlb), "not mine");
     const Json r = p.ok("rig.add_chain", {{"path", kRig}, {"part", "hair"}, {"from", "head"}});

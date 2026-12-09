@@ -276,7 +276,8 @@ TEST_CASE("spring bones 2d: a mirrored (negative scale) chain hangs down and kee
     }
 }
 
-TEST_CASE("spring bones 2d: the status is the same Json while it does not change, and a settled chain writes no angle") {
+TEST_CASE(
+    "spring bones 2d: the status is the same Json while it does not change, and a settled chain writes no angle") {
     Tail t;
     t.sb().gravity = {0, 0};
     t.run(5);

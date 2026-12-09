@@ -540,7 +540,8 @@ TEST_CASE("rig skin: mirror counts the vertices of strands with no partner (an o
     const Skinned odd = skinned(kPersonWithChains, rig3(3));
     CHECK(odd.skin.report.mirrorUnmatched > 0);
     bool warned = false;
-    for (const std::string& w : odd.skin.report.warnings) warned = warned || w.find("no mirror partner") != std::string::npos;
+    for (const std::string& w : odd.skin.report.warnings)
+        warned = warned || w.find("no mirror partner") != std::string::npos;
     CHECK(warned);
     check_valid(odd);
 }

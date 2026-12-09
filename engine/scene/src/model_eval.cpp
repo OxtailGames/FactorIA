@@ -335,6 +335,7 @@ bool eval_hair_cards(Eval& eval, const ModelNode& n, const Inherited& in, const 
     q.clump = f(p, "clump");
     q.jitter = f(p, "jitter");
     q.seed = std::uint32_t(std::max(0, i(p, "seed")));
+    q.toModel = in.world;  // density is per square metre of the model, whatever scale the nodes above give the scalp
     auto made = model_hair_cards(m, model_select_triangles(m, p["region"], ctx), q);
     if (!made) {
         fail(eval, n, made.error().message, made.error().hint);

@@ -353,20 +353,29 @@ added as their own part (`newPart`, default `hair`, so `rig.add_chain` can weigh
 query on the merged children; the cards grow only on those faces.
 
 - **Where.** `round(area x density)` roots are spread over the region's area (a bigger face gets more) with `seed`; the same
-  seed gives the same bytes. A count that would not fit the triangle and vertex limits of a model fails and says how low
+  seed gives the same bytes. The area is measured in the model's space, so `density` is cards per square metre of the finished
+  model: the same scalp under a node with `scale` 2 has four times the area and gets four times the cards (`width` and the guides stay in the
+  scalp's space and are scaled with it). A count that would not fit the triangle and vertex limits of a model fails and says how low
   `density` can go; a region with no faces gives a warning and no cards.
 - **Shape.** `guides` are curves from the root to the tip, in the space of the children. A card bends like the blend of its
   three nearest guides; the shape of a guide is measured from its first point and turned from the surface normal under
   that point to the normal at the card's root. `clump` pulls the card towards the nearest guide alone (more at the tip),
   `jitter` varies its length (up to 25 %), lean and twist.
 - **Strip.** `segments` quads from the root to the tip, `width` to `widthTip` wide, facing away from the surface (a strand
-  that leaves the surface straight up takes a seeded facing). uv u runs across the card and v from the root (0) to the tip (1).
+  that leaves the surface straight up takes a seeded facing). The normal a guide is turned from is the surface normal at the point
+  of the region nearest the guide's root (the vertex normals blended there), so a root on a big face next to a wall takes the face's normal. uv u runs across the card and v from the root (0) to the tip (1).
   The tangent the mesh computes from the uvs runs across the card, not along the strand: use `hairFlowMap` with the generated texture, or `anisotropyRotation` 90 without a flow
   map. A card has one side, so its material needs `doubleSided: true`.
 - **Texture.** `make_hair_strand_texture` (fa/scene/hair_strand_texture.h) draws a matching picture: A = strand alpha (strands
   thin and fade towards the tip), RG = the flow direction as `0.5 + 0.5 d` in the shader's frame (x = along the mesh tangent, across the card; y = along the
   bitangent, which points to the root, so towards the tip is y < 0), B = a tone per strand and per clump. Use it as the normal map with
   `hairFlowMap`; `make_hair_strand_color_texture` gives the base colour (grey tone, same alpha), since the strand picture itself would tint the hair.
+
+**What the picture costs.** A strand picture is `textureSize` x `textureSize` x 4 bytes in memory: 256 (the command's default) is
+256 KB, 1024 is 4 MB, 2048 (the command's limit) is 16 MB. The command holds two of them at once (the strand picture and the
+colour one drawn from it) besides the encoded `.png` files, and the game loads each `.png` as a texture of the same size. The C++
+`make_hair_strand_texture` allows 4096 (64 MB a picture). The strands of a card are thin: if they show at a few hundred pixels on
+screen, 256 to 512 is enough.
 
 ### The command: `model.hair_cards`
 

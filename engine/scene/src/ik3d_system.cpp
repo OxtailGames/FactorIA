@@ -382,7 +382,7 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         if (an->rt.pose.rotation.size() != sk.nodes.size() || sk.nodes.empty()) continue;
         const bool wanted = ik->enabled && ik->weight > 0.0f && ik->solvers.is_array() && !ik->solvers.empty();
         if (!wanted) {
-            if (ik->rt.started) {  // the last step drew a solved pose: draw the animated one again
+            if (ik->rt.started) {                 // the last step drew a solved pose: draw the animated one again
                 an->rt.solvedPose = an->rt.pose;  // (a SpringBones of the entity starts from it; one more copy, once)
                 animator_apply_pose(*an, an->rt.pose);
                 ik->rt = {};

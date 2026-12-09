@@ -424,7 +424,8 @@ TEST_CASE("anim3d_clean: a root that drifted out of the support comes back over 
     CHECK(r->report.worstSlideAfter < 0.05f);
 }
 
-TEST_CASE("anim3d_clean: rootOverFeet at the default supportMargin leaves a small drift alone and pulls back a large one") {
+TEST_CASE(
+    "anim3d_clean: rootOverFeet at the default supportMargin leaves a small drift alone and pulls back a large one") {
     const Baked& p = *person();
     const Anim3DClip walk = dense_copy(generate(p, "walk"), 30.0f);
     auto pulled_back = [&](float dx) {
@@ -630,7 +631,8 @@ TEST_CASE("anim3d_clean: a clip whose work memory is over the budget is refused 
     }
     const Rig3D rig = make_rig3d(big);
     Anim3DClip clip = generate(p, "idle");
-    clip.duration = 300.0f;  // 9000 frames at 30 fps: inside the frame limit, so the memory limit is the one that speaks
+    clip.duration =
+        300.0f;  // 9000 frames at 30 fps: inside the frame limit, so the memory limit is the one that speaks
     auto r = clean_anim3d(clip, rig, CleanOptions{});
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("/options/fps") != std::string::npos);
@@ -700,7 +702,8 @@ TEST_CASE("anim3d_clean: foot_skate measures at the clip's own key times, so a s
     Anim3DTrack& rt = track_of(clip, "root", Anim3DChannel::Translation);
     rt.keys.clear();
     // The root leaps one unit sideways for a thousandth of a second between the samples of 60 per second (0.1 and 0.1167).
-    const std::array<std::pair<float, float>, 5> spike{{{0.0f, 0.0f}, {0.1f, 0.0f}, {0.1005f, 1.0f}, {0.101f, 0.0f}, {clip.duration, 0.0f}}};
+    const std::array<std::pair<float, float>, 5> spike{
+        {{0.0f, 0.0f}, {0.1f, 0.0f}, {0.1005f, 1.0f}, {0.101f, 0.0f}, {clip.duration, 0.0f}}};
     for (const auto& [t, x] : spike) {
         ClipKey k;
         k.t = t;

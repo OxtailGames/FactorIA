@@ -311,7 +311,8 @@ Result<std::vector<NamedPoseKey>> named_pose_keys(const Rig3D& rig, std::string_
         return make_error("the rig has no bones to pose", "Bake the model with rig.create and pass the .rig.glb.");
     if (!std::isfinite(options.strength) || options.strength < 0.0f || options.strength > 1.5f)
         return make_error(std::format("pose strength {} is outside 0 to 1.5", options.strength),
-                          "0 is the rest pose, 1 the pose in full, up to 1.5 an exaggerated one (the arm and wing poses are in full at 1: "
+                          "0 is the rest pose, 1 the pose in full, up to 1.5 an exaggerated one (the arm and wing "
+                          "poses are in full at 1: "
                           "they point at a direction, so more strength does not turn them further).");
     const PoseDef* def = nullptr;
     for (const PoseDef& d : pose_defs())

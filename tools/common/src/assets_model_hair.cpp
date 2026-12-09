@@ -445,9 +445,10 @@ Json model_hair_cards_command(const CommandRegistry& registry, const std::string
         steps.push_back("No cards grew: `region` matched no face of the scalp. model.select {\"path\":\"" + rel +
                         "\",\"select\":\"faces\",\"where\":...} shows what a region matches.");
     if (leftFlow)
-        steps.push_back("The material no longer uses the strand direction picture '" + flowRel +
-                        "'. It was left in place (a MeshRenderer's normalMap or another material may use it): delete it "
-                        "yourself when nothing does (assets.delete or remove the file).");
+        steps.push_back(
+            "The material no longer uses the strand direction picture '" + flowRel +
+            "'. It was left in place (a MeshRenderer's normalMap or another material may use it): delete it "
+            "yourself when nothing does (assets.delete or remove the file).");
     if (withFlow) {
         result["flowMap"] = flowRel;
         steps.push_back("The strand direction picture is '" + flowRel +
@@ -604,10 +605,12 @@ void register_model_hair_commands(CommandRegistry& registry, const std::string& 
                {"textureSize", int_prop("Pixels per side of the strand pictures, 8 to 2048. Default 256.",
                                         kHairTextureMinSize, kHairTextureMaxCommandSize)},
                {"flowMap",
-                prop("boolean", "Also write the strand direction picture (<model>.<name>_flow.png) and use it as the "
-                                "material's flow map. Until you set it as the MeshRenderer's normalMap the highlight "
-                                "runs across the strands. Left out: what the material has now (false for new hair); "
-                                "false stops using the command's old flow picture and leaves the file (nothing else is deleted).")},
+                prop(
+                    "boolean",
+                    "Also write the strand direction picture (<model>.<name>_flow.png) and use it as the "
+                    "material's flow map. Until you set it as the MeshRenderer's normalMap the highlight "
+                    "runs across the strands. Left out: what the material has now (false for new hair); "
+                    "false stops using the command's old flow picture and leaves the file (nothing else is deleted).")},
                {"rig", prop("string", "The rig document (.rig.json) of this model: adds the chain of bones the cards "
                                       "follow when SpringBones runs.")},
                {"from", prop("string", "The rig bone the chain starts at. Default \"head\". Needs `rig`.")},

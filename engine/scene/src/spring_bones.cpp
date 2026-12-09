@@ -57,7 +57,8 @@ void warn_once(World& world, Entity e, SpringBones2D& sb, const std::string& wha
 // The Json is built again only when what it says changed (a chain that keeps swinging says the same every step).
 void set_status(SpringBones2D& sb, std::size_t bones, bool active) {
     SpringBones2DRuntime& rt = sb.rt;
-    if (rt.statusActive == int(active) && rt.statusBones == bones && sb.status.is_object() && !sb.status.empty()) return;
+    if (rt.statusActive == int(active) && rt.statusBones == bones && sb.status.is_object() && !sb.status.empty())
+        return;
     rt.statusBones = bones;
     rt.statusActive = int(active);
     sb.status = Json::object({{"bones", bones}, {"active", active}});

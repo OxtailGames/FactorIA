@@ -49,7 +49,8 @@ Json anim3d_poses_command(const std::string& projectDir, const Json& a) {
 
 // Turns each euler angle of a rotation key by whole turns so it is the nearest to the same angle of the clip's closest key of the
 // track (another time): a key at 350 degrees next to one at -10 would make the bone spin the long way round between them.
-void unwrap_euler_to_neighbour(const Anim3DClip& clip, const std::string& bone, double at, std::array<float, 4>& value) {
+void unwrap_euler_to_neighbour(const Anim3DClip& clip, const std::string& bone, double at,
+                               std::array<float, 4>& value) {
     if (clip.quat) return;
     const Anim3DTrack* track = nullptr;
     for (const Anim3DTrack& t : clip.tracks)
@@ -61,7 +62,8 @@ void unwrap_euler_to_neighbour(const Anim3DClip& clip, const std::string& bone, 
         if (!near || std::fabs(double(k.t) - at) < std::fabs(double(near->t) - at)) near = &k;
     }
     if (!near) return;
-    for (int i = 0; i < 3; ++i) value[std::size_t(i)] += 360.0f * std::round((near->value[std::size_t(i)] - value[std::size_t(i)]) / 360.0f);
+    for (int i = 0; i < 3; ++i)
+        value[std::size_t(i)] += 360.0f * std::round((near->value[std::size_t(i)] - value[std::size_t(i)]) / 360.0f);
 }
 
 Json anim3d_pose_command(const std::string& projectDir, const Json& a) {

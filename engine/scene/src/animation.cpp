@@ -547,7 +547,8 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
             out.push_back(globals[std::size_t(s.joints[j])] * s.inverseBind[j]);
     }
     a.palette = a.skinPalettes.empty() ? std::vector<Mat4>{} : a.skinPalettes[0];
-    static std::atomic<std::uint64_t> counter{0};  // shared: a reset runtime or a re-added Animator never repeats a number
+    static std::atomic<std::uint64_t> counter{
+        0};  // shared: a reset runtime or a re-added Animator never repeats a number
     rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 

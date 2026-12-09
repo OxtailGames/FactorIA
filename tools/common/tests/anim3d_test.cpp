@@ -787,7 +787,8 @@ TEST_CASE(
     CHECK(wingsOff);
 }
 
-TEST_CASE("anim3d.pose: a key turned by whole turns to sit next to its neighbour, amount on a quaternion clip, the hint of a pose "
+TEST_CASE("anim3d.pose: a key turned by whole turns to sit next to its neighbour, amount on a quaternion clip, the "
+          "hint of a pose "
           "the rig cannot do") {
     RigProject p;
     p.ok("anim3d.create", {{"path", "anim/e.anim.json"}, {"duration", 1.0}, {"rig", kHero}});
@@ -798,8 +799,9 @@ TEST_CASE("anim3d.pose: a key turned by whole turns to sit next to its neighbour
          {{"path", "anim/e.anim.json"},
           {"bone", "arm_upper_r"},
           {"keys", Json::array({{{"t", 0.0},
-                                 {"value", {natural[0].get<double>() + 360.0, natural[1].get<double>() - 360.0,
-                                            natural[2].get<double>() + 360.0}}}})}});
+                                 {"value",
+                                  {natural[0].get<double>() + 360.0, natural[1].get<double>() - 360.0,
+                                   natural[2].get<double>() + 360.0}}}})}});
     p.ok("anim3d.pose", {{"path", "anim/e.anim.json"}, {"pose", "arm_up"}, {"at", 0.1}, {"side", "r"}});
     const Json keys = keys_of(p.clip("anim/e.anim.json"), "arm_upper_r");
     REQUIRE(keys.size() == 3);  // 0.0, 0.1, 0.5
@@ -1085,8 +1087,10 @@ TEST_CASE(
     CHECK(contains(bad.error.dump(), "is not a baked rig"));
 }
 
-TEST_CASE("anim.check foot_skate: a toe contact is judged by its leg, a contact across the loop end says so, the hint asks to "
-          "overwrite a cleaned file that exists, a .RIG.JSON resolves through its output path and a rig that fails to load is "
+TEST_CASE("anim.check foot_skate: a toe contact is judged by its leg, a contact across the loop end says so, the hint "
+          "asks to "
+          "overwrite a cleaned file that exists, a .RIG.JSON resolves through its output path and a rig that fails to "
+          "load is "
           "named") {
     RigProject p;
     p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});
@@ -1120,7 +1124,8 @@ TEST_CASE("anim.check foot_skate: a toe contact is judged by its leg, a contact 
     auto sk = parse_skeleton(std::vector<std::uint8_t>(bytesText.begin(), bytesText.end()), kHero);
     REQUIRE(sk.ok());
     const Rig3D rig = make_rig3d(*sk);
-    const int toe = rig.find("toe_l"), foot = rig.find("foot_l"), shin = rig.find("shin_l"), thigh = rig.find("thigh_l");
+    const int toe = rig.find("toe_l"), foot = rig.find("foot_l"), shin = rig.find("shin_l"),
+              thigh = rig.find("thigh_l");
     REQUIRE((toe >= 0 && foot >= 0 && shin >= 0 && thigh >= 0));
     auto dist = [&](int a, int b) { return length(rig.rest_head(a) - rig.rest_head(b)); };
     const double leg = double(dist(foot, shin) + dist(shin, thigh));
