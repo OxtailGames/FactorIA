@@ -431,6 +431,8 @@ void Editor::timeline_set_playhead(double t) {
     t = std::clamp(round_t(t), 0.0, hi);
     u.preview = true;
     if (t == u.playhead && u.posed && !u.dirtyPose) return;
+    if (t != u.playhead && u.audio.running)
+        timeline_stop_audio();  // a jump is silent; a Play going on restarts the music at the new time
     u.playhead = t;
     u.dirtyPose = true;
 }
@@ -528,9 +530,11 @@ void Editor::timeline_audio_step(double from, double dt, bool loop) {
         pp.bus = it.bus;
         ++u.soundFires;
         const VoiceId v = audio.play(it.file, pp);
-        if (v != 0)
+        if (v != 0) {
+            std::erase_if(u.audio.voices,
+                          [&](VoiceId old) { return !audio.is_playing(old); });  // only what still sounds is kept
             u.audio.voices.push_back(v);
-        else
+        } else
             u.audio.note = "The preview could not play the sound '" + it.file + "'.";
     }
     if (st.wraps > 0 && !u.audio.musicFile.empty()) {  // a lap: the music item starts over
@@ -566,12 +570,13 @@ void Editor::timeline_audio_step(double from, double dt, bool loop) {
     }
 }
 
-void Editor::timeline_stop_audio() {
+void Editor::timeline_stop_audio(bool letSoundsFinish) {
     TimelineUi& u = timeline_;
     if (engine_) {
         Audio& audio = engine_->audio();
-        for (const VoiceId v : u.audio.voices)
-            if (audio.is_playing(v)) audio.stop(v);
+        if (!letSoundsFinish)
+            for (const VoiceId v : u.audio.voices)
+                if (audio.is_playing(v)) audio.stop(v);
         if (!u.audio.musicFile.empty()) audio.stop_music(0.0f);
     }
     const std::string note = u.audio.note;  // what could not play stays on screen until the next Play
@@ -668,7 +673,9 @@ void Editor::draw_timeline_panel() {
         ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(980, 420), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Timeline", &showTimeline_)) {
+        // Hidden behind another tab or collapsed: nothing here advances, so the preview must not go on (music loops).
         ImGui::End();
+        if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running) timeline_close();
         return;
     }
     TimelineUi& u = timeline_;
@@ -689,9 +696,11 @@ void Editor::draw_timeline_panel() {
     if (u.reload || time_ - u.checkedAt > 0.5) timeline_reload();
 
     // The preview plays by moving the playhead; nothing runs in the engine (the sounds and music go through the mixer).
+    bool endedNow = false;  // the timeline reached its end this frame: the sounds it started finish, the music stops
     if (u.playing && u.doc) {
         const double before = u.playhead;
         const double dt = double(ImGui::GetIO().DeltaTime);
+        endedNow = false;
         const Entity root = timeline_root();
         const Timeline* tl = root.is_null() ? nullptr : static_cast<const World&>(world()).get<Timeline>(root);
         const bool loops = tl ? tl->loop : u.loopPreview;
@@ -702,6 +711,7 @@ void Editor::draw_timeline_panel() {
             else {
                 t = u.doc->duration;
                 u.playing = false;
+                endedNow = true;
             }
         }
         timeline_audio_step(before, dt, loops);
@@ -709,7 +719,7 @@ void Editor::draw_timeline_panel() {
         u.playhead = round_t(t);
         u.dirtyPose = true;
     }
-    if (!u.playing && u.audio.running) timeline_stop_audio();  // paused, stopped, scrubbed or ended: silence
+    if (!u.playing && u.audio.running) timeline_stop_audio(endedNow);  // paused, stopped, scrubbed or ended: silence
 
     draw_timeline_toolbar();
     if (u.doc) {

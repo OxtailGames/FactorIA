@@ -241,7 +241,9 @@ preview. A track with no entity follows the selection: selecting another entity 
 runs.
 
 **Preview sound.** Play (not a scrub) plays the sound items it passes and the music item at the playhead through the engine's mixer,
-the music with its fade in and out; Pause, Stop, a scrub, closing the panel and opening another file silence them. The mixer cannot
+the music with its fade in and out; Pause, Stop, a scrub (also one during Play: the music then starts again at the new time), closing
+the panel, hiding it behind another tab, collapsing it and opening another file silence them. When Play reaches the end of the
+timeline (Loop off) the music stops and the sounds already started finish. The mixer cannot
 start a music file in the middle: pressing Play inside a music item plays the file from its beginning, not from the playhead.
 A song (`.song.json`), events, commands and animation items are NOT played by the preview (a note under the toolbar says so for a
 song): the game plays them, `timeline.play` runs the whole timeline. A sound that cannot be played (a missing file) is named under

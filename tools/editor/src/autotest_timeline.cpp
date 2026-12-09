@@ -315,7 +315,13 @@ void Editor::at_section_U2(AtScript& at) {
     });
     wait_until([this] { return at_visible("tl:check"); });
     click_widget("tl:check");
-    wait_until([this] { return timeline_.checked && at_visible("tl:issue:0"); });
+    wait_until([this] { return timeline_.checked; });
+    // The issue list of a 420 px panel may sit below its visible part: widen the panel again before the click on an issue.
+    step(3, [] { ImGui::SetWindowSize("Timeline", ImVec2(980, 560)); });
+    wait_until([this] {
+        ImGuiWindow* w = panel_window("Timeline");
+        return w && w->Size.x > 900 && at_visible("tl:issue:0");
+    });
     step(3, [this] {
         bool named = false;
         for (const TimelineUi::Issue& is : timeline_.issues)
@@ -329,7 +335,6 @@ void Editor::at_section_U2(AtScript& at) {
         at_check(!dirty_, "...the scene never changed in this section");
         showTimeline_ = false;
     });
-    step(3, [] { ImGui::SetWindowSize("Timeline", ImVec2(980, 560)); });
     step(3, [this] {
         timeline_unpose();
         showTimeline_ = true;
@@ -367,6 +372,46 @@ void Editor::at_section_U2(AtScript& at) {
         at_check(timeline_.soundFires == 1, "...and the sound item did not start again");
         timeline_unpose();
     });
+
+    // ---- music: a jump of the playhead during Play silences it and the music restarts at the new time; a panel that is
+    // collapsed (or hidden behind another tab) cannot be stopped by the user, so it stops the preview itself
+    step(3, [this] {
+        std::string err;
+        const bool ok = timeline_edit(
+            "at:music",
+            {{"timeline.add_track",
+              Json::object({{"path", timeline_.path},
+                            {"kind", "music"},
+                            {"name", "theme"},
+                            {"items", Json::array({Json::object(
+                                          {{"at", 0.0}, {"duration", 4.0}, {"music", "assets/blip.wav"}})})}})}},
+            &err);
+        at_check(ok, "a music track was added: " + err);
+        timeline_set_playhead(0.0);
+        timeline_.musicStarts = 0;
+    });
+    click_widget("tl:play");
+    wait_until([this] { return timeline_.musicStarts >= 1 && timeline_.playhead > 0.3; });
+    step(3, [this] {
+        at_check(timeline_.playing && !timeline_.audio.musicFile.empty(), "Play starts the music item");
+        timeline_set_playhead(0.1);
+        at_check(!timeline_.audio.running && timeline_.audio.musicFile.empty(),
+                 "a jump of the playhead silences the music");
+    });
+    wait_until(
+        [this] { return timeline_.audio.running && !timeline_.audio.musicFile.empty() && timeline_.musicStarts >= 2; });
+    step(3, [this] {
+        at_check(timeline_.playing, "...and Play goes on, starting the music again");
+        if (ImGuiWindow* w = panel_window("Timeline")) ImGui::SetWindowCollapsed(w, true);
+    });
+    wait_until([this] { return !timeline_.playing && !timeline_.audio.running; });
+    step(3, [this] {
+        at_check(timeline_.audio.musicFile.empty() && !timeline_.preview,
+                 "a collapsed Timeline panel stops the preview and its music");
+        if (ImGuiWindow* w = panel_window("Timeline")) ImGui::SetWindowCollapsed(w, false);
+        timeline_unpose();
+    });
+    wait_until([this] { return at_visible("tl:play"); });
 
     // ---- a project switch with the preview posed: the pose goes back first, the panel starts over in the new project
     step(3, [this] {

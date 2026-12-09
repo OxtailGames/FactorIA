@@ -554,9 +554,9 @@ public:
     void timeline_pose();    // writes the sampled values into the world (edit mode, no dirty mark)
     void timeline_unpose();  // puts the rest values back
     void timeline_audio_step(double from, double dt,
-                             bool loop);  // the sounds and music of one Play step of the preview
-    void timeline_stop_audio();           // silences the preview (Stop, a scrub, closing the panel)
-    void timeline_close();                // the panel was closed: no preview, no pose, no sound
+                             bool loop);                     // the sounds and music of one Play step of the preview
+    void timeline_stop_audio(bool letSoundsFinish = false);  // silences the preview (Stop, a scrub, closing the panel)
+    void timeline_close();                                   // the panel was closed: no preview, no pose, no sound
     void timeline_run_check();
     void timeline_select_issue(const TimelineUi::Issue& issue);
     void timeline_draw_overlay(ImDrawList* dl, ImVec2 imgMin,
