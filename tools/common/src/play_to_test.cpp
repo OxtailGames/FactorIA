@@ -29,7 +29,22 @@ namespace {
 // ------------------------------------------------------------------------------------------------ text helpers
 
 // A JSON value as JavaScript source (JSON is JavaScript); invalid UTF-8 never throws.
-std::string js_value(const Json& v) { return v.dump(-1, ' ', false, Json::error_handler_t::replace); }
+// U+2028 and U+2029 are line breaks to some JavaScript readers: they are written as escapes.
+std::string js_value(const Json& v) {
+    const std::string raw = v.dump(-1, ' ', false, Json::error_handler_t::replace);
+    std::string out;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (static_cast<unsigned char>(raw[i]) == 0xE2 && i + 2 < raw.size() &&
+            static_cast<unsigned char>(raw[i + 1]) == 0x80 &&
+            (static_cast<unsigned char>(raw[i + 2]) == 0xA8 || static_cast<unsigned char>(raw[i + 2]) == 0xA9)) {
+            out += static_cast<unsigned char>(raw[i + 2]) == 0xA8 ? "\\u2028" : "\\u2029";
+            i += 2;
+        } else {
+            out += raw[i];
+        }
+    }
+    return out;
+}
 std::string js_string(const std::string& s) { return js_value(Json(s)); }
 
 // A coordinate: whole numbers without a decimal point, else at most 3 decimals.
@@ -40,7 +55,29 @@ std::string number_js(double v) {
     return js_value(Json(d));
 }
 
+// A coordinate as number_js writes it, so the click that runs is the click the test makes.
+float round_coord(float v) { return static_cast<float>(std::round(static_cast<double>(v) * 1000.0) / 1000.0); }
+
 std::string position_js(Vec2 p) { return "{ x: " + number_js(p.x) + ", y: " + number_js(p.y) + " }"; }
+
+// Text that goes into a `//` comment: a line break would end the comment and let what follows run as code (a widget id, a game.state
+// key or a game error message comes from the project), so every line break becomes a space.
+std::string comment_text(const std::string& s) {
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == '\r' || c == '\n') {
+            out += ' ';
+        } else if (c == 0xE2 && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0x80 &&
+                   (static_cast<unsigned char>(s[i + 2]) == 0xA8 || static_cast<unsigned char>(s[i + 2]) == 0xA9)) {
+            out += ' ';  // U+2028, U+2029
+            i += 2;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
 
 std::string frames_text(int n) { return std::to_string(n) + (n == 1 ? " frame" : " frames"); }
 
@@ -375,13 +412,14 @@ std::vector<Op> ops_for(const Input& in, const std::string& widgetId, Vec2 widge
     switch (in.kind) {
         case Input::Kind::Click: {
             Op* op = add(widgetId.empty() ? Op::Kind::ClickAt : Op::Kind::ClickWidget, widgetId);
-            op->position = in.position;
+            op->position = Vec2(round_coord(in.position.x), round_coord(in.position.y));
             op->button = in.button;
             break;
         }
         case Input::Kind::Touch: {
             Op* op = add(widgetId.empty() ? Op::Kind::TouchAt : Op::Kind::TouchWidget, widgetId, in.hold);
-            op->position = widgetId.empty() ? in.position : widgetCentre;
+            op->position =
+                widgetId.empty() ? Vec2(round_coord(in.position.x), round_coord(in.position.y)) : widgetCentre;
             break;
         }
         case Input::Kind::Key: {
@@ -488,7 +526,7 @@ Json changed_widgets(const Json& before, const Json& now) {
 
 std::string emit_play_test(const TestSpec& spec) {
     std::string out;
-    out += "// Written by play.to_test from " + spec.source + ".\n";
+    out += "// Written by play.to_test from " + comment_text(spec.source) + ".\n";
     out += "// Every step plays one recorded input, waits until the game is still (game.settle) and checks what a "
            "player\n";
     out += "// sees (game.expectSeen). The expectations are what the game showed when this file was written, not what "
@@ -497,6 +535,13 @@ std::string emit_play_test(const TestSpec& spec) {
            "the game.\n";
     out += "import { test, game } from \"factoria:test\";\n\n";
     out += "test(" + js_string(spec.name) + ", () => {\n";
+    if (!spec.expectedErrors.empty()) {
+        out += "  // The game logged these errors while this file was written, and a test fails on an error it does "
+               "not expect: they\n";
+        out += "  // are expected here. Delete the line when you fix the game (an expected error that never comes "
+               "fails the test too).\n";
+        for (const std::string& e : spec.expectedErrors) out += "  game.expectErrors(" + js_string(e) + ");\n";
+    }
     out += "  game.load(" + js_string(spec.scene) + ");\n";
     out += "  " + settle_js(spec.keys) + "\n";
     Json before;  // null: the first step lists every widget
@@ -504,14 +549,14 @@ std::string emit_play_test(const TestSpec& spec) {
         const Step& s = spec.steps[i];
         const std::string label = std::to_string(i) + ": " + s.label + (s.incomplete.empty() ? "" : " (incomplete)");
         if (i > 0) {
-            out += "\n  // " + label + "\n";
+            out += "\n  // " + comment_text(label) + "\n";
             for (const Op& op : s.ops) out += "  " + op_js(op) + "\n";
             out += "  " + settle_js(spec.keys) + "\n";
         }
         if (!s.incomplete.empty()) {
             // An incomplete observation is never a pass and never an "expected X, seen Y" mismatch that would mislead: the test
             // stops here and says what to do.
-            out += "  // INCOMPLETE: " + s.incomplete + "\n";
+            out += "  // INCOMPLETE: " + comment_text(s.incomplete) + "\n";
             out += "  throw new Error(" +
                    js_string(
                        "play.to_test: step '" + label +
@@ -586,8 +631,16 @@ public:
             if (!w.contains("rect") || !w["rect"].is_array() || w["rect"].size() != 4) return {};
             for (const Json& n : w["rect"])
                 if (!n.is_number()) return {};
-            centre = Vec2(w["rect"][0].get<float>() + w["rect"][2].get<float>() / 2.0f,
-                          w["rect"][1].get<float>() + w["rect"][3].get<float>() / 2.0f);
+            const float rw = w["rect"][2].get<float>(), rh = w["rect"][3].get<float>();
+            centre = Vec2(w["rect"][0].get<float>() + rw / 2.0f, w["rect"][1].get<float>() + rh / 2.0f);
+            // A slider's value depends on where it is clicked, and game.click("id") clicks the centre: a click that was not near
+            // the centre (along the slider's long side) is written by position, or the test would set another value.
+            std::string kind = w.value("kind", std::string()) + " " + w.value("interactableKind", std::string());
+            for (char& ch : kind) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (kind.find("slider") != std::string::npos) {
+                const float off = rw >= rh ? std::fabs(p.x - centre.x) : std::fabs(p.y - centre.y);
+                if (off > 0.1f * std::max(rw, rh)) return {};
+            }
             return hit(centre) == id ? id : std::string();
         }
         return {};
@@ -661,6 +714,9 @@ public:
         std::map<std::string, int> lastChange;
         int still = 0;
         for (int frame = 1; frame <= maxFrames; ++frame) {
+            if (command_cancelled())
+                throw CommandError("cancelled", "play.to_test was cancelled; nothing was written.",
+                                   "Run it again when you want the test.");
             engine_.step(1);
             std::map<std::string, std::string> cur = snapshot();
             bool moved = false;
@@ -808,7 +864,7 @@ private:
         // of tweens of each kind is watched like a widget field.
         CommandResult tw = engine_.commands().call(
             "script.eval",
-            Json::object({{"code", "typeof fa === 'object' && fa.tweenActivity ? fa.tweenActivity() : null"}}));
+            Json::object({{"code", "typeof fa === 'object' && fa.$tweenActivity ? fa.$tweenActivity() : null"}}));
         if (tw.ok && tw.result.is_object() && tw.result.contains("value") && tw.result["value"].is_object()) {
             const Json& act = tw.result["value"];
             if (act.value("blocking", 0) > 0) things["tween running"] = std::to_string(++tweenTicks_);
@@ -832,6 +888,9 @@ private:
 struct Generated {
     TestSpec spec;
     int byId = 0, byPosition = 0, incomplete = 0;
+    int errorsLogged = 0;  // errors the replay logged
+    int stoppedAt =
+        -1;  // the step where the run stopped because it was incomplete (later inputs are not played); -1 = none
 };
 
 std::string joined(const std::vector<std::string>& v) {
@@ -873,7 +932,14 @@ Generated generate(const std::string& projectDir, const std::string& scene, cons
         std::vector<std::string> reasons;
         finish(first, reasons);
     }
-    for (const Input& in : rec.inputs) {
+    // The emitted test throws at the first incomplete step, so what follows could never run: the run stops there instead of
+    // spending up to 200 settles on a game that never gets still.
+    if (g.incomplete > 0) g.stoppedAt = 0;
+    for (std::size_t i = 0; i < rec.inputs.size() && g.stoppedAt < 0; ++i) {
+        if (command_cancelled())
+            throw CommandError("cancelled", "play.to_test was cancelled; nothing was written.",
+                               "Run it again when you want the test.");
+        const Input& in = rec.inputs[i];
         Step step;
         std::string id;
         Vec2 centre;
@@ -884,6 +950,23 @@ Generated generate(const std::string& projectDir, const std::string& scene, cons
         std::vector<std::string> reasons;
         for (const Op& op : step.ops) live.run(op, reasons);
         finish(step, reasons);
+        if (g.incomplete > 0) g.stoppedAt = static_cast<int>(i) + 1;
+    }
+    // The errors the replay logged: the test fails on any error it does not expect, so it must say it expects these.
+    const std::size_t errorsSeen = error_count() >= errorsBefore ? error_count() - errorsBefore : 0;
+    if (errorsSeen > 0) {
+        const auto logs = recent_logs(200, LogLevel::Error, 0);
+        const std::size_t take = std::min(errorsSeen, logs.size());
+        for (std::size_t i = logs.size() - take; i < logs.size(); ++i) {
+            std::string line = logs[i].message.substr(0, logs[i].message.find_first_of("\r\n"));
+            if (line.size() > 160) line.resize(160);  // may cut a UTF-8 sequence: js_string replaces it
+            if (!line.empty() &&
+                std::find(g.spec.expectedErrors.begin(), g.spec.expectedErrors.end(), line) ==
+                    g.spec.expectedErrors.end() &&
+                g.spec.expectedErrors.size() < 8)
+                g.spec.expectedErrors.push_back(line);
+        }
+        g.errorsLogged = static_cast<int>(std::min<std::size_t>(errorsSeen, 1000000));
     }
     engine.shutdown();
     return g;
@@ -1041,7 +1124,10 @@ Json run_play_to_test(const Json& a, const std::string& projectDir) {
     const std::string shown = assets_detail::output_spelling(out);
     Json result = Json::object();
     result["path"] = shown;
-    result["steps"] = static_cast<int>(rec.inputs.size());
+    result["steps"] =
+        static_cast<int>(g.spec.steps.size()) - 1;  // the inputs played: fewer than recorded when it stopped
+    result["recordedInputs"] = static_cast<int>(rec.inputs.size());
+    result["stoppedAt"] = g.stoppedAt < 0 ? Json(nullptr) : Json(g.stoppedAt);
     result["byId"] = g.byId;
     result["byPosition"] = g.byPosition;
     result["incomplete"] = g.incomplete;
@@ -1063,12 +1149,24 @@ Json run_play_to_test(const Json& a, const std::string& projectDir) {
         next.push_back(std::to_string(g.incomplete) +
                        " step(s) could not be observed completely, so the test throws at the first of them (first: " +
                        first + "). Fix that and write the test again with \"overwrite\": true.");
+        next.push_back(
+            "The run stopped at step " + std::to_string(g.stoppedAt) + " of " + std::to_string(rec.inputs.size()) +
+            " recorded inputs and wrote the steps so far plus that throw: " + "the test could not go past it, so the " +
+            std::to_string(rec.inputs.size() - static_cast<std::size_t>(g.stoppedAt)) +
+            " input(s) after it are not in the file.");
     }
     if (g.byPosition > 0)
+        next.push_back(std::to_string(g.byPosition) + " click(s) or touch(es) replay by position (they hit no "
+                                                      "interactable widget, or a slider away from its centre): "
+                                                      "they break when the layout moves. Make the target a Button or "
+                                                      "give it an Interactable so it replays by id.");
+    if (!g.spec.expectedErrors.empty())
         next.push_back(
-            std::to_string(g.byPosition) +
-            " click(s) or touch(es) hit no interactable widget and replay by position: they break "
-            "when the layout moves. Make the target a Button or give it an Interactable so it replays by id.");
+            "The game logged " + std::to_string(g.errorsLogged) +
+            " error(s) while the recording was replayed, and a test fails on an error it does not expect, so the "
+            "file has game.expectErrors(...) for them (the first line of each message). Fix the game and delete "
+            "those lines, or keep them if the errors are the point of the test; an expected error that never comes "
+            "fails the test too.");
     if (!rec.skipped.empty()) next.push_back("Left out of the test: " + joined(rec.skipped) + ".");
     if (keys.empty())
         next.push_back("The test checks the scene, the widgets and the error count only; pass keys (game.state keys "
@@ -1112,11 +1210,20 @@ void register_play_to_test_commands(CommandRegistry& registry, const std::string
         "longer than 2 frames "
         "keep the key down for as many frames; two inputs held at the same time are played one after the other; "
         "gamepad "
-        "input, text typing, the clipboard and http answers are not turned into steps (`skipped` and nextSteps say "
+        "input, the clipboard and http answers are not turned into steps (`skipped` and nextSteps say "
         "so). "
+        "The recorded inputs are played one after another, each followed by game.settle: the time between two inputs "
+        "is NOT reproduced, so a bug that depends on how long the player waited may not reproduce. The first "
+        "incomplete "
+        "step stops the run (the steps so far and that throw are written; `stoppedAt` says where). A click on a Slider "
+        "that is not near its centre is written by position, since game.click(\"id\") clicks the centre. Scene props "
+        "the "
+        "player changed are not kept. The errors the game logged during the replay become game.expectErrors lines. "
         "A recording of more than 200 inputs is refused. Refuses to overwrite an existing file unless overwrite is "
         "true. "
-        "Example: {\"session\":\"20260131-142500\",\"keys\":[\"score\"]}. Returns {path, steps, byId, byPosition, "
+        "Example: {\"session\":\"20260131-142500\",\"keys\":[\"score\"]}. Returns {path, steps (the inputs played), "
+        "recordedInputs, "
+        "stoppedAt (null, or the step where an incomplete one stopped the run), byId, byPosition, "
         "incomplete, nextSteps, scene, skipped}." FA_COMMAND_DETAILS;
     c.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"properties":{
         "session":{"type":"string","description":"Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists). Give exactly one of session and input."},

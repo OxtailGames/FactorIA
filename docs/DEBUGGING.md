@@ -257,11 +257,14 @@ factoria call --project games/x play.to_test '{"session":"20260301-101500"}'
 factoria call --project games/x play.to_test '{"input":"replays/bug.json","out":"tests/bug.test.js","keys":["score","lives"]}'
 ```
 
-It replays the recording in a headless engine and writes one step for each click, tap, key or action press (a key or an action held
+It replays the recording in a headless engine, one input after another, each followed by `game.settle`: the time between two inputs
+is not reproduced, so a bug that depends on how long the player waited between them may not reproduce (add the wait by hand with
+`game.step`). Scene props the player changed (the editor's play session) are not kept. It writes one step for each click, tap, key or action press (a key or an action held
 for several frames keeps its length; a modifier held with a key is part of that key's step; a recording of more than 200 steps is
 refused, cut it first). A click that hit an interactable widget is written as `game.click("<id>")`, the topmost widget under the
 pointer, so the test survives a layout change; any other click is `game.click({ x, y })` and counts in `byPosition`, the part of
-the test that breaks when the layout moves. After each step the test calls `game.settle` (waits until the game is still) and
+the test that breaks when the layout moves. `game.click("<id>")` lands on the widget's centre, so a click on a Slider that was not
+near its centre is written by position too (it keeps the value the player chose). After each step the test calls `game.settle` (waits until the game is still) and
 `game.expectSeen`, which compares what a player sees: the scene, the number of errors logged, the widgets (text, value, visible,
 interactable) that changed since the step before, and the `game.state` keys named in `keys`. The first expectation lists every
 widget, later ones only what changed.
@@ -269,13 +272,17 @@ widget, later ones only what changed.
 The result is `{ path, steps, byId, byPosition, incomplete, scene, skipped, nextSteps }`. `out` defaults to `tests/<session>.test.js`,
 must end in `.test.js`, stays inside the project and is never replaced unless `overwrite` is true. `skipped` names what a test cannot
 replay (a pointer dragged while a button is held becomes a click where it began, gamepads, the clipboard and `http.fetch` answers);
+`steps` is the number of inputs played, `recordedInputs` how many the recording had and `stoppedAt` the step where the run stopped (`null` when it did not);
 `scene` is the scene the session started in (`session.json`, else the project's main scene).
 
 A step that could not be observed completely (a `keys` name `game.state` does not have, a UI that `ui.state` cannot list in full, a
 game that never became still) is never dropped and never passes: it stays in the file with a `// INCOMPLETE:` comment saying why,
 it is counted in `incomplete`, and in its place the test has a `throw new Error(...)` that names the step, what could not be
 observed and how to write the test again (narrower `keys`, or the cause removed), so the test fails there and never passes by accident.
-Fix the cause and write the test again with `overwrite`.
+The run stops at the first such step: the file has the steps so far and that throw, never the inputs after it (a game that never
+settles would otherwise spend the whole wait on each of up to 200 steps), and `stoppedAt` and `nextSteps` say where. Fix the cause and
+write the test again with `overwrite`. When the game logged errors during the replay, the file starts with `game.expectErrors(...)` lines
+for them (the first line of each message), because a test fails on an error it does not expect.
 
 The expectations are what the game showed when the file was written, not what it should show. Read them, delete the widgets that do
 not matter, run `factoria test`, then change the game: the failing step is named by its number and label (`3: click "play"`).

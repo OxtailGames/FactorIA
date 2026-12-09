@@ -195,6 +195,19 @@ test("a finite tween under a game pause does not hold settle back: nothing is go
   expect(o.x).toBe(0);
   game.paused = false;
 });
+test("the tween tool sees the same tweens as settle, and none of them blocks under a game pause", () => {
+  fa.call("fake.mode", {});
+  expect(Object.keys(fa).includes("$tweenActivity")).toBe(false);  // internal: not listed with the API a game uses
+  const o = { x: 0 };
+  const t = tween(o, { x: 1 }, { duration: 1 });
+  expect(fa.$tweenActivity().blocking).toBe(1);
+  game.paused = true;
+  expect(fa.$tweenActivity().blocking).toBe(0);  // nothing is going to move it
+  expect(Object.values(fa.$tweenActivity().counts)).toEqual([1]);
+  game.paused = false;
+  expect(fa.$tweenActivity().blocking).toBe(1);
+  t.cancel();
+});
 test("within reaches ui.state", () => {
   fa.call("fake.mode", { uiFrames: -1 });
   expect(message(() => game.settle({ timeoutMs: 200, quietMs: 100, within: "menu_panel" }))).toContain("widget 'menu_panel' rect");
@@ -223,7 +236,7 @@ test("bad arguments teach", () => {
 });
 )JS");
     CHECK(rep.ok());
-    CHECK(rep.passed == 8);
+    CHECK(rep.passed == 9);
 }
 
 TEST_CASE("game.observe: the scene, the widgets, the chosen keys, the errors and what could not be seen") {

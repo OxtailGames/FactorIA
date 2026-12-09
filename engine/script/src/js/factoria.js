@@ -3147,20 +3147,6 @@
       return r.result;
     },
     commands() { return N.commands(); },
-    // The tweens as game.settle sees them, for a tool that waits for the game from outside (play.to_test's recording run):
-    // { blocking: finite tweens still running (the game is not still while one runs), counts: { label: active tweens } }.
-    tweenActivity() {
-      const running = !tweens.allPaused && tweens.timeScale > 0;
-      let blocking = 0;
-      const counts = {};
-      for (const t of tweens.list) {
-        if (!t.active) continue;
-        const label = tweenLabel(t);
-        counts[label] = (counts[label] || 0) + 1;
-        if (Number.isFinite(t.o.repeat) && running && !t.paused) blocking++;
-      }
-      return { blocking, counts };
-    },
   };
 
   // vfx.play(effect, { position, entity, rotation, scale, speed, loop }) -> the entity that plays the effect (null when 64 effects already
@@ -5251,6 +5237,29 @@
     } catch (e) { who = "a destroyed entity"; }
     return `${who} (${props})`;
   }
+  // The active tweens as game.settle sees them: the labels of the finite ones still running (the game is not still while one runs),
+  // the labels of the endless ones, and how many tweens each label has. A game pause (time.scale 0) stops tween updates too (the
+  // timers do not tick), so no tween is going to move then. settleSnapshot and the play.to_test tool ($tweenActivity) both use it.
+  function tweenScan() {
+    const running = !tweens.allPaused && tweens.timeScale > 0 && N.timeInfo()[4] > 0;
+    const blocking = [], endless = [], counts = new Map();
+    for (const t of tweens.list) {
+      if (!t.active) continue;
+      const label = tweenLabel(t);
+      counts.set(label, (counts.get(label) || 0) + 1);
+      if (!Number.isFinite(t.o.repeat)) endless.push(label);
+      else if (running && !t.paused) blocking.push(label);
+    }
+    return { blocking, endless, counts };
+  }
+  // For a tool that waits for the game from outside (play.to_test's recording run): { blocking: finite tweens still running, counts:
+  // { label: active tweens } }. Not enumerable and `$`-named: it is no part of the API a game uses.
+  Object.defineProperty(fa, "$tweenActivity", {
+    value() {
+      const { blocking, counts } = tweenScan();
+      return { blocking: blocking.length, counts: Object.fromEntries(counts) };
+    },
+  });
   // Everything settle watches, as name -> text (equal text = nothing moved), plus the finite tweens that are still running: those
   // are going to move something, so the game is not still while one runs. A tween that repeats forever is idle motion: it is
   // watched only through what it changes (the UI, a key) and named in the error when something keeps moving.
@@ -5262,16 +5271,7 @@
       const id = String(w.id);
       for (const f of ["rect", "text", "value", "visible", "interactable"]) things.set(`widget '${id}' ${f}`, JSON.stringify(roundJson(w[f])) ?? "undefined");
     }
-    // A game pause (time.scale 0) stops tween updates too (the timers do not tick), so no tween is going to move then.
-    const running = !tweens.allPaused && tweens.timeScale > 0 && N.timeInfo()[4] > 0;
-    const blocking = [], endless = [], counts = new Map();
-    for (const t of tweens.list) {
-      if (!t.active) continue;
-      const label = tweenLabel(t);
-      counts.set(label, (counts.get(label) || 0) + 1);
-      if (!Number.isFinite(t.o.repeat)) endless.push(label);
-      else if (running && !t.paused) blocking.push(label);
-    }
+    const { blocking, endless, counts } = tweenScan();
     for (const [label, n] of counts) things.set(`tween ${label}`, String(n));
     return { things, blocking, endless };
   }

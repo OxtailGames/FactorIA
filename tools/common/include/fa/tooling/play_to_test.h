@@ -96,7 +96,9 @@ struct TestSpec {
     std::string source;             // "session <name>" or the input file
     std::string scene;              // game.load(...)
     std::vector<std::string> keys;  // game.state keys settle watches and expectSeen compares
-    std::vector<Step> steps;        // steps[0] is the load
+    std::vector<std::string>
+        expectedErrors;       // texts of game.expectErrors(...): the errors the game logged while it was replayed
+    std::vector<Step> steps;  // steps[0] is the load
 };
 
 // The test file. Step 0 lists every widget; each later step lists the widgets that are new or changed since the step before (id,
