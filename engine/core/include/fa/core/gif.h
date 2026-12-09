@@ -22,7 +22,7 @@ namespace fa {
 inline constexpr std::size_t kMaxGifFrames = 4096;
 
 struct GifAnimation {
-    int width = 0;   // the canvas ("logical screen"), 1..65535
+    int width = 0;  // the canvas ("logical screen"), 1..65535
     int height = 0;
     std::vector<Image> frames;  // every frame is width x height RGBA8 (straight alpha, row 0 = top): the whole canvas
     std::vector<int> delaysMs;  // how long each frame shows, in milliseconds (a GIF counts hundredths of a second, so a

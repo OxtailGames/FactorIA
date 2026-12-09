@@ -700,6 +700,7 @@ const std::map<std::string, Route>& routes() {
     static const std::map<std::string, Route> r = {{".aseprite", {"aseprite", ".png", import_aseprite}},
                                                    {".ase", {"aseprite", ".png", import_aseprite}},
                                                    {".psd", {"psd", ".png", import_psd}},
+                                                   {".gif", {"gif", ".png", import_gif}},
                                                    {".obj", {"obj", ".gltf", import_obj}},
                                                    {".fbx", {"fbx", ".glb", import_fbx}},
                                                    {".gltf", {"gltf", ".gltf", import_gltf}},
@@ -795,9 +796,9 @@ Json import_asset(const std::string& projectDir, const Json& a) {
             hint = "Rasterize it with assets.rasterize_svg {\"source\": <the .svg in the project>, \"path\": "
                    "\"assets/<name>.png\"} (copy the file into the project first). " +
                    hint;
-        else if (ext == ".webp" || ext == ".gif" || ext == ".psb")
+        else if (ext == ".webp" || ext == ".psb")
             hint = "Convert it to PNG first. " + hint;
-        else if (ext == ".gif" || ext == ".flv" || ext == ".wmv")
+        else if (ext == ".flv" || ext == ".wmv")
             hint = "Convert it to .mp4 with ffmpeg first (factoria setup ffmpeg). " + hint;
         else if (ext == ".flac" || ext == ".m4a" || ext == ".aac")
             hint = "Convert it to OGG or WAV first. " + hint;
@@ -812,6 +813,8 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         request.dest);  // refused before the importer (ffmpeg, a converter) runs: managed folders, links out
     request.columns = int(tooling_detail::arg_int(a, "columns", 0));
     request.flat = arg_bool(a, "flat", false);
+    request.clipName = arg_string(a, "name", false);
+    request.timing = arg_string(a, "timing", false);
     const bool overwrite = arg_bool(a, "overwrite", false);
     auto exists = [&](const std::string& rel) {
         std::error_code ec;
@@ -934,6 +937,7 @@ Json import_asset(const std::string& projectDir, const Json& a) {
 }  // namespace
 
 namespace assets_detail {
+Json import_asset_file(const std::string& projectDir, const Json& a) { return import_asset(projectDir, a); }
 void check_model_files(const std::string& projectDir, std::vector<ValidationIssue>& errors) {
     check_model_files_impl(projectDir, errors);
 }
@@ -971,6 +975,9 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "whose texture or buffer is missing.\n"
         "\n"
         "Example: {\"source\":\"C:/art/hero.aseprite\",\"license\":\"CC0\",\"author\":\"Ana\"}." FA_COMMAND_DETAILS
+        "- .gif: an animated GIF becomes ONE PNG sprite sheet with a `sheet` entry and one clip (its frames in a "
+        "grid, the frame delays kept as repeated frames or as the average speed; `name` names the clip, `timing` "
+        "\"exact\" or \"average\"; assets.import_gif is the same importer; assets.export_gif goes the other way).\n"
         "- .aseprite .ase: becomes an image document (<name>.image.json, one PNG per layer and changing cel "
         "in <name>.layers/) and the sprite sheet is baked from it: layers (hidden ones kept hidden; groups "
         "are flattened, their visibility and opacity kept), cels (a cel the file links to an earlier frame "
@@ -1032,6 +1039,8 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "ai":{"type":"boolean","description":"Set true when AI made the content elsewhere (Steam's AI disclosure reads it). Leave out when unknown."},
         "columns":{"type":"integer","minimum":1,"description":"Aseprite only: frames per row of the baked sprite sheet (default ceil(sqrt(frames))); recorded as `sheet.columns` of the document."},
         "flat":{"type":"boolean","default":false,"description":"Aseprite only: skip the image document and write ONE PNG sprite sheet with its `sheet` entry (the layers are flattened, a ping-pong or reverse tag becomes a forward clip)."},
+        "name":{"type":"string","description":".gif only: the name of the clip in the sheet entry. Default: the file's name."},
+        "timing":{"type":"string","enum":["exact","average"],"default":"exact","description":".gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed."},
         "overwrite":{"type":"boolean","default":false,"description":"Replace files that already exist."}
       }})");
     mark_paths(info.inputSchema, "read", {"source"});
@@ -1059,6 +1068,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_svg_command(registry, projectDir);
     register_animate_svg_command(registry, projectDir);
     register_preview_sheet_command(registry, projectDir);
+    register_gif_commands(registry, projectDir);
     register_check_art_command(registry, projectDir);
     register_style_commands(registry, projectDir);
     register_reference_brief_command(registry, projectDir);

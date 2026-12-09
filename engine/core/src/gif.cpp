@@ -27,9 +27,10 @@ public:
     Failure(std::string_view file) : name_(file.empty() ? "the GIF" : std::string(file)) {}
     Error at(std::size_t offset, const std::string& what, const std::string& hint = {}) const {
         return make_error(std::format("{}: {} (at byte {}).", name_, what, offset),
-                          hint.empty() ? "The file is damaged or not a GIF: save it again from the program that made it, or "
-                                         "convert it to PNG frames."
-                                       : hint);
+                          hint.empty()
+                              ? "The file is damaged or not a GIF: save it again from the program that made it, or "
+                                "convert it to PNG frames."
+                              : hint);
     }
     const std::string& name() const { return name_; }
 
@@ -85,7 +86,8 @@ bool lzw_decode(const std::vector<std::uint8_t>& in, int minCode, std::size_t co
         if (code == eoi) break;
         if (prev < 0) {
             if (code >= clear) {
-                why = std::format("the first code after a clear is {}, but only colours 0..{} exist there", code, clear - 1);
+                why = std::format("the first code after a clear is {}, but only colours 0..{} exist there", code,
+                                  clear - 1);
                 return false;
             }
             out.push_back(std::uint8_t(code));
@@ -131,7 +133,8 @@ bool lzw_decode(const std::vector<std::uint8_t>& in, int minCode, std::size_t co
 
 }  // namespace
 
-Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const ImportLimits& limits, std::string_view file) {
+Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const ImportLimits& limits,
+                                std::string_view file) {
     const Failure fail(file);
     if (!d || n < 6) return fail.at(0, "the file is too short to be a GIF");
     if (std::memcmp(d, "GIF87a", 6) != 0 && std::memcmp(d, "GIF89a", 6) != 0)
@@ -188,7 +191,8 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
                 }
                 ++pos;
                 pos += len;
-                if (!read_sub_blocks(d, n, pos, nullptr)) return fail.at(blockAt, "the file ends inside a graphic control extension");
+                if (!read_sub_blocks(d, n, pos, nullptr))
+                    return fail.at(blockAt, "the file ends inside a graphic control extension");
             } else if (label == 0xFF) {  // application: NETSCAPE2.0 holds the loop count
                 std::vector<std::uint8_t> body;
                 if (pos >= n || n - pos < 1 + std::size_t(d[pos]))
@@ -196,7 +200,8 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
                 const std::size_t idLen = d[pos];
                 const bool netscape = idLen == 11 && std::memcmp(d + pos + 1, "NETSCAPE2.0", 11) == 0;
                 pos += 1 + idLen;
-                if (!read_sub_blocks(d, n, pos, &body)) return fail.at(blockAt, "the file ends inside an application extension");
+                if (!read_sub_blocks(d, n, pos, &body))
+                    return fail.at(blockAt, "the file ends inside an application extension");
                 if (netscape && body.size() >= 3 && body[0] == 1) anim.loopCount = int(le16(body.data() + 1));
             } else if (!read_sub_blocks(d, n, pos, nullptr)) {  // comment, plain text, anything else: skipped
                 return fail.at(blockAt, "the file ends inside an extension");
@@ -204,24 +209,26 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
             continue;
         }
         if (kind != 0x2C)
-            return fail.at(blockAt, std::format("unknown block type 0x{:02X}", int(kind)),
-                           "Only extensions (0x21), pictures (0x2C) and the trailer (0x3B) can follow the colour table: the file "
-                           "is damaged.");
+            return fail.at(
+                blockAt, std::format("unknown block type 0x{:02X}", int(kind)),
+                "Only extensions (0x21), pictures (0x2C) and the trailer (0x3B) can follow the colour table: the file "
+                "is damaged.");
         // ---- a picture ----
         if (n - pos < 9) return fail.at(blockAt, "the file ends inside a picture descriptor");
         PicRect r{int(le16(d + pos)), int(le16(d + pos + 2)), int(le16(d + pos + 4)), int(le16(d + pos + 6))};
         const int ipacked = d[pos + 8];
         pos += 9;
         if (r.w < 1 || r.h < 1 || r.x + r.w > width || r.y + r.h > height)
-            return fail.at(blockAt, std::format("a picture of {} x {} pixels at ({}, {}) does not fit the {} x {} canvas", r.w,
-                                                r.h, r.x, r.y, width, height),
+            return fail.at(blockAt,
+                           std::format("a picture of {} x {} pixels at ({}, {}) does not fit the {} x {} canvas", r.w,
+                                       r.h, r.x, r.y, width, height),
                            "The file is damaged: its picture lies outside the canvas.");
         if (anim.frames.size() >= kMaxGifFrames)
             return fail.at(blockAt, std::format("more than {} pictures", kMaxGifFrames),
                            "Cut the animation to fewer frames (it becomes one sprite sheet).");
-        if (auto ok = check_import_limit(limits, ImportLimit::ImagePixels,
-                                         std::uint64_t(canvasPixels) * (anim.frames.size() + 1), fail.name(),
-                                         std::format("{} frames of {} x {} pixels", anim.frames.size() + 1, width, height));
+        if (auto ok = check_import_limit(
+                limits, ImportLimit::ImagePixels, std::uint64_t(canvasPixels) * (anim.frames.size() + 1), fail.name(),
+                std::format("{} frames of {} x {} pixels", anim.frames.size() + 1, width, height));
             !ok.ok())
             return ok.error();
         std::vector<std::array<std::uint8_t, 3>> localTable;
@@ -233,8 +240,7 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
             pos += count * 3;
         }
         const auto& table = (ipacked & 0x80) ? localTable : globalTable;
-        if (table.empty())
-            return fail.at(blockAt, "a picture has no colour table (neither a local nor a global one)");
+        if (table.empty()) return fail.at(blockAt, "a picture has no colour table (neither a local nor a global one)");
         if (pos >= n) return fail.at(pos, "the file ends before the picture data");
         const int minCode = d[pos++];
         if (minCode < 2 || minCode > 8)
@@ -452,27 +458,30 @@ private:
 Result<std::vector<std::uint8_t>> encode_gif(const GifAnimation& anim, const GifEncodeOptions& opt) {
     const std::size_t n = anim.frames.size();
     if (n == 0)
-        return make_error("encode_gif: the animation has no frames.", "Give it at least one frame (GifAnimation::frames).");
+        return make_error("encode_gif: the animation has no frames.",
+                          "Give it at least one frame (GifAnimation::frames).");
     if (n > kMaxGifFrames)
-        return make_error(std::format("encode_gif: {} frames is more than the {} a GIF is written with.", n, kMaxGifFrames),
-                          "Use fewer frames (drop every other one, or cut the clip).");
+        return make_error(
+            std::format("encode_gif: {} frames is more than the {} a GIF is written with.", n, kMaxGifFrames),
+            "Use fewer frames (drop every other one, or cut the clip).");
     if (anim.width < 1 || anim.height < 1 || anim.width > 65535 || anim.height > 65535)
-        return make_error(std::format("encode_gif: the canvas is {} x {} pixels; a GIF is 1..65535 on each side.", anim.width,
-                                      anim.height),
+        return make_error(std::format("encode_gif: the canvas is {} x {} pixels; a GIF is 1..65535 on each side.",
+                                      anim.width, anim.height),
                           "Scale the frames down (a GIF is a small picture format).");
     if (anim.delaysMs.size() != n)
         return make_error(std::format("encode_gif: {} delays for {} frames.", anim.delaysMs.size(), n),
                           "Give one delay in milliseconds per frame (GifAnimation::delaysMs).");
     const std::size_t w = std::size_t(anim.width), h = std::size_t(anim.height), pixels = w * h;
     if (pixels * n > kMaxImagePixels)
-        return make_error(std::format("encode_gif: {} frames of {} x {} pixels are more than the {} pixels one animation may hold.",
-                                      n, anim.width, anim.height, kMaxImagePixels),
-                          "Use fewer or smaller frames.");
+        return make_error(
+            std::format("encode_gif: {} frames of {} x {} pixels are more than the {} pixels one animation may hold.",
+                        n, anim.width, anim.height, kMaxImagePixels),
+            "Use fewer or smaller frames.");
     for (std::size_t i = 0; i < n; ++i) {
         const Image& f = anim.frames[i];
         if (f.width != anim.width || f.height != anim.height || f.rgba.size() != pixels * 4)
-            return make_error(std::format("encode_gif: frame {} is {} x {} pixels, the canvas is {} x {}.", i, f.width, f.height,
-                                          anim.width, anim.height),
+            return make_error(std::format("encode_gif: frame {} is {} x {} pixels, the canvas is {} x {}.", i, f.width,
+                                          f.height, anim.width, anim.height),
                               "Every frame must have the size of the canvas: pad or crop the frames first.");
     }
 
@@ -571,8 +580,10 @@ Result<std::vector<std::uint8_t>> encode_gif(const GifAnimation& anim, const Gif
                 const std::size_t p = std::size_t(y0 + y) * w + std::size_t(x0 + x);
                 const bool wr = tgt[i][p] != 0 && tgt[i][p] != old_at(p);
                 written[std::size_t(y) * std::size_t(rw) + std::size_t(x)] = wr ? 1 : 0;
-                if (!wr) anyUnwritten = true;
-                else if (opt.palette == GifPalette::PerFrame) sample.push_back(tgt[i][p]);
+                if (!wr)
+                    anyUnwritten = true;
+                else if (opt.palette == GifPalette::PerFrame)
+                    sample.push_back(tgt[i][p]);
             }
 
         Palette localPal;
@@ -602,7 +613,8 @@ Result<std::vector<std::uint8_t>> encode_gif(const GifAnimation& anim, const Gif
         for (int y = 0; y < rh; ++y)
             for (int x = 0; x < rw; ++x) {
                 const std::size_t q = std::size_t(y) * std::size_t(rw) + std::size_t(x);
-                if (written[q]) indices[q] = std::uint8_t(lookup->at(tgt[i][std::size_t(y0 + y) * w + std::size_t(x0 + x)]));
+                if (written[q])
+                    indices[q] = std::uint8_t(lookup->at(tgt[i][std::size_t(y0 + y) * w + std::size_t(x0 + x)]));
             }
 
         const int disposal = (i + 1 == n || disposeNext) ? 2 : 1;

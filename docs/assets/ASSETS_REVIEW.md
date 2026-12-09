@@ -17,6 +17,25 @@ centre of its ink moves by more than 30% of the frame) and a looping clip whose 
 The result also has `frames` (for each shown frame: `empty` and the `bbox` of its ink in frame pixels) and `nextSteps`.
 The Project panel plays the same clips (see [EDITOR.md](../EDITOR.md)).
 
+### Playing a clip out as a GIF: assets.export_gif
+
+`assets.export_gif {"sheet":"assets/hero.png","clip":"walk","scale":4,"align":"baseline"}` cuts the frames of a clip out of the
+sheet with the grid of its `sheet` entry (the same grid and clip rules as `assets.preview_sheet`; no `clip` takes the only clip of
+the sheet, or all its frames when it has none, and several clips need one named: a misspelled name lists them with the closest)
+and writes an animated GIF, by default next to the sheet (`assets/hero_walk.gif`; `out` names another `.gif`, an existing file
+is replaced; `assets.json` is not changed). A GIF colour table holds 256 colours: `palette` `"global"` (default) makes one for the
+whole animation so the colours do not flicker, `"perFrame"` one per frame. Colours are merged without dithering; a pixel under
+50% alpha is transparent (`transparent: false` makes everything opaque), and each frame is stored as the rectangle that
+changed. `scale` enlarges every pixel by a whole number (1 to 16, nearest-neighbour). `align` `"baseline"` lines every frame up on
+one baseline and one column first (the `"feet"` pivot of `image.sheet_fix`, keeping a walk's real motion), so a sprite that
+jitters in the sheet stands still in the GIF; the default `"none"` writes the frames as the sheet has them. `loop` is the repeat
+count stored in the file (0 for ever, -1 none = plays once; default 0 for a looping clip, -1 for a clip with `loop: false`).
+A GIF counts hundredths of a second, so delays are rounded on the running total (the clip keeps its length); above 50 fps the
+result warns, since browsers draw a delay under 20 ms at 100 ms. `warnings` also carry the loop-seam check of
+`assets.preview_sheet` for a looping clip and a note when the frames use more than 255 colours. The result has the path, the
+frame count, the size, the bytes, the duration and `alignment` when `align` was `"baseline"`. `assets.import_gif` brings a GIF
+back as a sheet ([ASSETS_IMPORT.md](ASSETS_IMPORT.md), "GIF").
+
 ### Judging a set of assets: assets.contact_sheet
 
 `assets.contact_sheet {"paths":["assets/hero.png","assets/slime.png"],"sizes":[32,64]}` draws the pictures side by side at the

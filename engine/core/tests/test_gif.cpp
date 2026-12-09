@@ -51,7 +51,8 @@ GifAnimation walking_square(int frames) {
     for (int f = 0; f < frames; ++f) {
         Image img = blank(a.width, a.height);
         for (int y = 0; y < 3; ++y)
-            for (int x = 0; x < 4; ++x) put(img, 2 + f * 3 + x, 4 + y, std::uint8_t(60 * f + 20), 200, std::uint8_t(255 - 40 * f));
+            for (int x = 0; x < 4; ++x)
+                put(img, 2 + f * 3 + x, 4 + y, std::uint8_t(60 * f + 20), 200, std::uint8_t(255 - 40 * f));
         put(img, 0, 11, 255, 0, 0);  // a pixel that stays
         a.frames.push_back(std::move(img));
         a.delaysMs.push_back(40 + 10 * f);
@@ -228,8 +229,8 @@ TEST_CASE("gif: transparency, below 50% alpha is transparent") {
     a.height = 1;
     Image img = blank(3, 1);
     put(img, 0, 0, 255, 0, 0, 255);
-    put(img, 1, 0, 0, 255, 0, 100);   // under 50%: transparent
-    put(img, 2, 0, 0, 0, 255, 200);   // over: opaque
+    put(img, 1, 0, 0, 255, 0, 100);  // under 50%: transparent
+    put(img, 2, 0, 0, 0, 255, 200);  // over: opaque
     a.frames.push_back(img);
     a.delaysMs.push_back(100);
     auto bytes = encode_gif(a);
@@ -298,7 +299,8 @@ TEST_CASE("gif: more than 256 colours are cut to a palette that stays close") {
     a.height = 30;
     Image img = blank(40, 30);
     for (int y = 0; y < 30; ++y)
-        for (int x = 0; x < 40; ++x) put(img, x, y, std::uint8_t(x * 6), std::uint8_t(y * 8), std::uint8_t(x * y % 256));
+        for (int x = 0; x < 40; ++x)
+            put(img, x, y, std::uint8_t(x * 6), std::uint8_t(y * 8), std::uint8_t(x * y % 256));
     std::set<std::uint32_t> distinct;
     for (std::size_t i = 0; i < 1200; ++i)
         distinct.insert(std::uint32_t(img.rgba[i * 4]) | (std::uint32_t(img.rgba[i * 4 + 1]) << 8) |
@@ -350,7 +352,8 @@ TEST_CASE("gif: busy pictures (the LZW table fills and restarts) round-trip exac
 
     int* delays = nullptr;
     int w = 0, h = 0, frames = 0, comp = 0;
-    unsigned char* theirs = stbi_load_gif_from_memory(bytes->data(), int(bytes->size()), &delays, &w, &h, &frames, &comp, 4);
+    unsigned char* theirs =
+        stbi_load_gif_from_memory(bytes->data(), int(bytes->size()), &delays, &w, &h, &frames, &comp, 4);
     REQUIRE(theirs != nullptr);
     CHECK(w == 96);
     CHECK(h == 80);

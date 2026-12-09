@@ -118,6 +118,9 @@ const std::vector<Writer>& project_writers() {
         {"assets.rasterize_svg", "path", [](const std::string& p) { return Json{{"path", p}, {"svg", kSvg}}; }},
         {"music.create", "path",
          [](const std::string& p) { return Json{{"path", p}, {"picture", false}, {"arpeggio", false}}; }},
+        // `out` must end in .gif to get as far as the confinement check
+        {"assets.export_gif", "out",
+         [](const std::string& p) { return Json{{"sheet", "assets/walk.png"}, {"out", p + ".gif"}}; }},
         // `out` must end in .anim.json to get as far as the confinement check
         {"anim3d.clean", "out",
          [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"out", p + ".anim.json"}}; }},
@@ -334,6 +337,8 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "assets.draw_icon",
                              "assets.draw_capsules",
                              "assets.import",
+                             "assets.import_gif",
+                             "assets.export_gif",
                              "assets.bake_sheet",
                              "assets.regenerate",
                              "assets.analyze_audio",
