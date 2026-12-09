@@ -174,8 +174,8 @@ UiDesignParse parse_ui_design(std::string_view markdown) {
             if (isSection) {
                 inSection = true;
                 out.design.present = true;
-            } else {
-                inSection = false;
+            } else if (firstText == std::string::npos || firstText < 3) {
+                inSection = false;  // a `#` or `##` heading ends the section; a `### sub` heading inside it does not
             }
             continue;
         }
@@ -644,20 +644,17 @@ Json ui_lint_project(const std::string& projectDir, const std::string& scene, co
         } else {
             designFound = true;
             UiDesignParse parsed = parse_ui_design(*text);
-            if (!parsed.issues.empty()) {
-                std::string msg = designName + " has " + std::to_string(parsed.issues.size()) + " problem" +
-                                  (parsed.issues.size() == 1 ? "" : "s") + " in its `## UI` section:";
-                for (const UiDesignIssue& i : parsed.issues)
-                    msg += "\n" + designName + ":" + std::to_string(i.line) + ": " + i.message + " " + i.hint;
-                throw CommandError("invalid_design", msg, "Fix the lines named above, then run ui.lint again.");
-            }
+            // A line that cannot be read does not stop the lint: it is a note, and the lines that read fine still count.
+            for (const UiDesignIssue& i : parsed.issues)
+                notes.push_back(designName + ":" + std::to_string(i.line) + ": " + i.message + " " + i.hint +
+                                " The line was ignored.");
             design = parsed.design;
             if (!design.present)
                 notes.push_back(designName +
                                 " has no `## UI` section: the rules that compare against it did not run. " + howTo);
-            else if (design.headingFont.empty() && design.bodyFont.empty() && design.typeScale.empty() &&
-                     design.spacingUnit <= 0 && design.buttonVariants.empty() && design.palette.empty() &&
-                     design.minContrast <= 0)
+            else if (parsed.issues.empty() && design.headingFont.empty() && design.bodyFont.empty() &&
+                     design.typeScale.empty() && design.spacingUnit <= 0 && design.buttonVariants.empty() &&
+                     design.palette.empty() && design.minContrast <= 0)
                 notes.push_back("The `## UI` section of " + designName +
                                 " has no settings yet (the template keeps them in a comment): the rules that compare "
                                 "against it did not run. " +
@@ -779,7 +776,9 @@ void register_ui_lint_commands(CommandRegistry& registry, const std::string& pro
         "`spacing-unit` (gaps off a multiple of the spacing unit, info) and `palette` (a fill or text colour more than "
         "2/255 per channel from every palette colour). Without DESIGN.md (or with no `## UI` section) the rules that "
         "need it do not run, `notes` says so once and `howToWriteDesign` shows the section; the others use the engine "
-        "defaults (contrast 4.5:1). A malformed section fails with the line numbers (code invalid_design). The layout "
+        "defaults (contrast 4.5:1). A line of the section that cannot be read is skipped and listed in `notes` with "
+        "its line number (the rest of the "
+        "section still counts); a `### sub` heading keeps the section going. The layout "
         "is "
         "the one project.validate uses, with the approximate text measure of a run without a renderer, so a text that "
         "wraps differently in the player can shift a gap. Findings are sorted by scene, entity path and rule. Returns "

@@ -1259,6 +1259,11 @@ public:
     void ai_note_command(const std::string& chatId, const std::string& name, const Json& args,
                          const CommandResult& result);
     void ai_note_files(const std::string& chatId, const std::vector<std::string>& files);
+    // The same for the files of the command `name`: a folder it changes counts as the folder itself (ai_lock_entries).
+    void ai_note_files(const std::string& chatId, const std::string& name, const Json& args,
+                       const std::vector<std::string>& files);
+    std::vector<std::string> ai_lock_entries(const std::string& name, const Json& args,
+                                             std::vector<std::string> files) const;
     // The project files a command writes (as ai_note_command sees them; `result` may be null before the call).
     std::vector<std::string> ai_command_files(const std::string& name, const Json& args, const Json& result);
     // limits.folderLocks (ai_runs.h, FolderLocks): before a command of an AI run (`chatId`) runs on the main thread, takes the lock of
@@ -1865,7 +1870,10 @@ public:
     RunTouchTracker
         aiTouch_;          // main thread: which files each running chat changed (the same-file warning, Revert's scope)
     FolderLocks aiLocks_;  // main thread: which running chat holds which folder (limits.folderLocks)
-    AiChats chat_;         // the conversations (tabs); the active one is chat_.current()
+    std::vector<std::string>
+        aiLockTaken_;            // the folders the lock check of the command now running took (given back if it fails)
+    std::string aiLockTakenBy_;  // ... and the chat that took them
+    AiChats chat_;               // the conversations (tabs); the active one is chat_.current()
     // The world as it was when a checkpoint was taken (before a run) or replaced (before a revert), by checkpoint id: restoring
     // that checkpoint puts the world back as ONE undo step. Memory only; after a restart the scene is read from disk instead.
     struct SceneAtCheckpoint {

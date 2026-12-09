@@ -26,24 +26,25 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   whole words only; the stale-fact check is skipped when the folder has no `factoria.json` or most cited files are missing. The five
   newest old files are kept (`memory.json.bak`, `.bak.1` ...). It runs by itself after the answer, every `memory.consolidateEveryRuns`
   finished AI runs (20; 0 = never), with the rules only unless `memory.consolidateWithModel` is true.
-- **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere. The Project panel's delete question lists those references first.
+- **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere (a script's own relative imports and `./x` literals too, when a rename moves it to another folder; glTF uris, `.obj` `mtllib` and `.mtl` `map_*` lines count as references). The Project panel's delete question lists those references first, notes in `assets.json` under their own heading, and its scan runs in the background: closing the editor or switching project does not wait for it.
 - **Menu look check (M87).** `ui.lint` loads each scene with UI and finds the generic look: a label with no `font`, a font or size outside
   the project's, three labels of one size and weight, a centred stack of identical buttons with no primary, text under the minimum
   contrast, uneven or off-unit spacing and colours outside the palette. Each finding has the entity, its rectangle, what was measured,
   what was expected and a fix. The project's `DESIGN.md` gets a `## UI` section the engine reads (fonts, type scale, spacing unit,
-  button variants, palette, minimum contrast); new projects get a commented one, and a malformed line fails with its line number.
+  button variants, palette, minimum contrast); new projects get a commented one, and a line of that section that does not parse (prose, a misspelt key) is a note with its line number and the key it looks like, not an error.
   `docs.read menus --heading "Checking a menu's look"` has the rules.
 - **File revisions (M87).** `fs.read` returns a `revision` (the first 16 hex characters of the sha256 of the file's bytes as stored),
   and `fs.write`, `fs.edit` and `fs.delete` take an optional `expectedRevision`: when the file changed since, the call fails with
   `stale_revision` and the hint carries the file's current first 2 KB, so two chats do not overwrite each other. On `fs.write`,
-  `expectedRevision: null` means create-only. Every `fs.write` and `fs.edit` returns the new `revision`.
+  `expectedRevision: null` means create-only. Every `fs.write` and `fs.edit` returns the new `revision`. A file that exists but cannot be read fails with "Cannot read" instead of passing as missing, and the stale hint of a binary file gives its size and revision, not its bytes.
 - **Entity revisions (M87).** `scene.get_entity` and `scene.list_entities` return a `revision` per entity, and `scene.set_component`, `scene.remove_component`, `scene.set_parent` and `scene.destroy` take an optional `expectedRevision`: when somebody else (another chat, the Inspector, a script) changed the entity since it was read, the call changes nothing and fails with `stale_revision`, whose hint carries the current component or entity. Without it nothing changes.
+
+- **A lock per folder for chats that write there (M87).** A chat's run that writes a project file takes the lock of the file's folder until the run ends, is stopped or fails. Another chat's run that writes into a folder a live run holds is refused with an error (`folder_locked`) that names the chat, the folder and what to do; the holding chat's status line lists its folders, each with a Release button. What the person does in the editor never takes or hits a lock. `limits.folderLocks` (default `true`) in `ai.json` or the project's AI settings turns it off.
 
 ## 0.52.0
 
 Timelines (M86): a `*.timeline.json` document that puts camera and entity moves, animations, text cards with per-word timing, fades, sounds, music, script events and allowed commands on one clock; it plays in the game and records to video, and the editor's Timeline panel edits it with undo. `audio.beats` finds the beats and bars of any music, `timeline.snap` moves cuts onto them, and `video.check` and `play.check` find black or frozen stretches, unreadable text, unsafe margins and bad sound levels in a recording without anyone watching.
 
-- **A lock per folder for chats that write there (M87).** A chat's run that writes a project file takes the lock of the file's folder until the run ends, is stopped or fails. Another chat's run that writes into a folder a live run holds is refused with an error (`folder_locked`) that names the chat, the folder and what to do; the holding chat's status line lists its folders, each with a Release button. What the person does in the editor never takes or hits a lock. `limits.folderLocks` (default `true`) in `ai.json` or the project's AI settings turns it off.
 - **Timeline documents (M86).** A `*.timeline.json` (`factoria.timeline/1`, `schemas/timeline.schema.json`, asset type `timeline`) puts
   property tracks (entity and camera moves), animation starts, text cards with per-word timing, fades, sounds, music, events for scripts and
   a few allowed commands on one clock, parsed with errors that name the JSON pointer and the fix. A new `Timeline` component names the file.
