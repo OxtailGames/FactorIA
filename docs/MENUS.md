@@ -51,7 +51,9 @@ minimum contrast: 4.5
 Each finding has the scene, the entity, its path, its rectangle, the rule, `warning` or `info`, what it measured, what it
 expected and a concrete fix; they come sorted by scene, path and rule, with a count per rule. Without a `DESIGN.md`, or
 without its `## UI` section, the rules that need it do not run, `notes` says so once and `howToWriteDesign` shows the
-section. A line that does not parse fails the call with its line number and the valid keys. The layout is the one
+section. A line of the section that does not parse (prose, a misspelt key) does not fail the call: it becomes an entry of
+`notes` with its line number, what is wrong and the key it looks like (did you mean), and the lines that do parse still
+apply. Prose is fine under `## UI`; only a `#` or `##` heading ends the section, a `###` heading inside it does not. The layout is the one
 `project.validate` uses (text measured without a renderer), so run `ui.check_layout` for the exact fit.
 
 ## Add the kit with a command

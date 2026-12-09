@@ -563,23 +563,24 @@ static void report_packed_sizes(const Project& p, const std::vector<std::string>
 bool excluded_top_level(const std::string& name, const std::string& feedbackFile) {
     // steam_appid.txt makes a game run as the app it names, whoever starts it (the Steam plugin reads it in development):
     // a shipped game gets its app id from the Steam client.
-    static const std::set<std::string> names = {"build",
-                                                "types",
-                                                "node_modules",
-                                                "AGENTS.md",
-                                                "CLAUDE.md",
+    static const std::set<std::string> folders = {"build", "types", "node_modules"};
+    // The development files, compared ignoring case: Windows and macOS open design.md and Agents.md as DESIGN.md and AGENTS.md.
+    static const std::set<std::string> files = {"agents.md",
+                                                "claude.md",
                                                 "jsconfig.json",
-                                                "ENGINE_FEEDBACK.json",
-                                                "ENGINE_FEEDBACK.archive.json",
+                                                "engine_feedback.json",
+                                                "engine_feedback.archive.json",
                                                 "steam_appid.txt",
-                                                "REVIEW.md",
-                                                "DESIGN.md"};
+                                                "review.md",
+                                                "design.md",
+                                                "readme.md"};
     // DESIGN.md is the look of the game, read by ui.lint and the AI agents, never by the game.
     // REVIEW.md is the note the art critics and game reviewers read first (docs/AI_PROVIDERS.md, "Reviews").
-    // The project's own README is documentation for whoever works on the game, and no game reads it (any capitalization).
-    return names.count(name) > 0 || tooling_detail::dev_only_path(name) || name == feedbackFile ||
-           name == stdfs::path(feedback_archive_path(feedbackFile)).filename().string() ||
-           to_lower(name) == "readme.md";
+    // The project's own README is documentation for whoever works on the game, and no game reads it.
+    const std::string lower = to_lower(name);
+    return folders.count(name) > 0 || files.count(lower) > 0 || tooling_detail::dev_only_path(name) ||
+           lower == to_lower(feedbackFile) ||
+           lower == to_lower(stdfs::path(feedback_archive_path(feedbackFile)).filename().string());
 }
 
 // true for a file or folder (project-relative `rel`, `name` its last part) the export leaves out by its name alone: dot

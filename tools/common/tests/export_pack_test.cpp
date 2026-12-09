@@ -273,6 +273,18 @@ TEST_CASE("export: DESIGN.md (the look of the game, read by ui.lint) is not part
     CHECK_FALSE(stdfs::exists(tmp.sub("out/pack-test-windows/game") + "/DESIGN.md"));
 }
 
+TEST_CASE("export: the development files are left out whatever their case (Windows and macOS open them as one file)") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    for (const char* name : {"Design.MD", "readme.md", "Agents.md", "Claude.MD", "Review.md", "JSConfig.json"})
+        testing::write_all(stdfs::path(proj) / name, "x\n");
+    auto r = export_project(options_for(tmp, proj, "windows", false));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const std::string game = tmp.sub("out/pack-test-windows/game");
+    for (const char* name : {"Design.MD", "readme.md", "Agents.md", "Claude.MD", "Review.md", "JSConfig.json"})
+        CHECK_MESSAGE(!stdfs::exists(stdfs::path(game) / name), name);
+}
+
 TEST_CASE("export: a shipped script that calls a command of a tool module is warned about, one that does not is not") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);

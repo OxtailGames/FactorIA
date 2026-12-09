@@ -106,17 +106,38 @@ TEST_CASE("ui.lint: the DESIGN.md of a new project is scaffolded, commented out,
     CHECK(r.contains("howToWriteDesign"));
 }
 
-TEST_CASE("ui.lint: a malformed DESIGN.md fails with the line") {
+TEST_CASE("ui.lint: lines of DESIGN.md that cannot be read are notes with their line, the rest still lints") {
     Project p;
-    p.write("DESIGN.md", "## UI\nspacing unit: lots\n");
-    p.scene(panel({}));
-    try {
-        p.lint();
-        FAIL("expected a CommandError");
-    } catch (const CommandError& e) {
-        CHECK(std::string(e.what()).find("DESIGN.md:2:") != std::string::npos);
-    }
+    p.write(
+        "DESIGN.md",
+        "## UI\nSome prose about the look.\n- bodyfont: x.ttf\n### Type\ntype scale: 16, 24, 48\nspacing unit: lots\n"
+        "# Next\nnot read: at all\n");
+    p.scene(
+        panel({child("t1", "Text", R"({"text":"Hi","space":"screen","fontSize":30,"font":"assets/fonts/x.ttf"})")}));
+    const Json r = p.lint();  // no throw
+    CHECK(r["ok"] == true);
+    CHECK(r["design"]["hasUiSection"] == true);
+    CHECK(r["notes"].size() == 3);
+    std::string all;
+    for (const Json& n : r["notes"]) all += n.get<std::string>() + "\n";
+    CHECK(all.find("DESIGN.md:2: Expected `key: value`") != std::string::npos);
+    CHECK(all.find("DESIGN.md:3:") != std::string::npos);
+    CHECK(all.find("Did you mean 'body font'?") != std::string::npos);
+    CHECK(all.find("DESIGN.md:6:") != std::string::npos);
+    CHECK(all.find("DESIGN.md:8") == std::string::npos);  // after `# Next`: not the section
+    CHECK(has_rule(r, "type-scale"));  // the `### Type` heading did not end the section: the scale after it counts
     CHECK_THROWS_AS(p.lint("scenes/nope.scene.json"), CommandError);
+    // A design file that is not there is still an error.
+    CHECK_THROWS_AS(ui_lint_project(p.dir.string(), "", "nope.md"), CommandError);
+}
+
+TEST_CASE("ui.lint: a font the design lists gives no font-not-in-design finding") {
+    Project p;
+    p.write("DESIGN.md", kDesign);
+    p.scene(
+        panel({child("a", "Text", R"({"text":"A","space":"screen","fontSize":24,"font":"assets/fonts/Head.ttf"})"),
+               child("b", "Text", R"({"text":"B","space":"screen","fontSize":24,"font":"assets/fonts/Body.ttf"})")}));
+    CHECK_FALSE(has_rule(p.lint(), "font-not-in-design"));
 }
 
 TEST_CASE("ui.lint: without DESIGN.md the rules that need it say so once and the others run") {
