@@ -38,9 +38,11 @@ Json image_member(const stdfs::path& file, bool temporary);
 
 // A process has one graphics device. When this one already has it (the editor, a session with graphics) the command runs again
 // in a child `factoria call` process, which has its own; its result (or its error, rethrown) comes back. Throws CommandError.
-// `cancel` set to true kills the child and the command fails with the code "cancelled". Stops at 900 seconds ("timeout").
+// `cancel` set to true kills the child and the command fails with the code "cancelled". Stops at 900 seconds ("timeout"), and the
+// error's hint then says to ask for less: `lessAdvice` names how, in the command's own arguments (a command whose `seconds` is not
+// its length says what is).
 Json call_in_child(const std::string& projectDir, const char* command, const Json& args,
-                   const CancelFlag* cancel = nullptr);
+                   const CancelFlag* cancel = nullptr, const char* lessAdvice = "fewer seconds");
 
 // A precise "no graphics device" error when `message` (from Engine::init or capture) says there is no renderer.
 [[noreturn]] void no_gpu_error(const char* command, const std::string& message, const char* alternative);

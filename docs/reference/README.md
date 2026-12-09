@@ -613,7 +613,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 ### [review](commands/review.md)
 
 - [`review.build_to`](commands/review.md#reviewbuild_to-modifies-state): Build or change a scene towards a reference picture or video: a loop of review.fix_step, each step kept only if it wins a blind A/B, under a budget, until the differences stop falling. _Not released yet._
-- [`review.cleanup`](commands/review.md#reviewcleanup-modifies-state): Delete the candidate files a review pick moved away long ago, and the folders of sheets that were never finished. _Since 0.18.0._
+- [`review.cleanup`](commands/review.md#reviewcleanup-modifies-state): Delete the candidate files a review pick moved away long ago, the folders of sheets that were never finished and the old fix-step and build folders. _Since 0.18.0._
 - [`review.compare`](commands/review.md#reviewcompare-modifies-state): Capture the game next to a reference picture or video and list the biggest differences: palette, value, saturation, silhouette and UI scale. _Not released yet._
 - [`review.fix_step`](commands/review.md#reviewfix_step-modifies-state): One round of making the game closer to a reference: the art critic words a fix for the biggest measured difference, the artist applies it, and the change stays only if it wins a blind A/B. _Not released yet._
 - [`review.info`](commands/review.md#reviewinfo): The manifest of one review sheet (items, facts, the choice) and its picture. _Since 0.18.0._

@@ -273,14 +273,18 @@ Json style_add_reference(const std::string& projectDir, const Json& a) {
         if (!style.contains("references") || !style["references"].is_array()) style["references"] = Json::array();
         Json& list = style["references"];
         std::size_t at = list.size();
+        const std::string wanted = style_reference_key(path);
         for (std::size_t i = 0; i < list.size(); ++i) {
             const Json& e = list[i];
             const std::string p = e.is_string() ? e.get<std::string>()
                                   : e.is_object() && e.contains("path") && e["path"].is_string()
                                       ? e["path"].get<std::string>()
                                       : std::string();
-            // paths are case-insensitive on Windows and macOS: `Assets/A.png` updates `assets/a.png`
-            if (!p.empty() && to_lower(fs::normalize(p)) == to_lower(path)) at = i;
+            // paths are case-insensitive on Windows and macOS (not on Linux): there `Assets/A.png` updates `assets/a.png`
+            if (!p.empty() && style_reference_key(fs::normalize(p)) == wanted) {
+                at = i;
+                break;  // the first match: a later duplicate (a hand-edited file) is the parser's to report
+            }
         }
         if (at == list.size()) {
             list.push_back(entry);

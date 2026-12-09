@@ -157,7 +157,7 @@ std::string write_sheet(const std::string& dir, const std::string& sheetRel, con
     std::vector<std::string> labels;
     int tileHeight = 0;
     auto add = [&](const std::string& rel, const std::string& label) -> std::string {
-        auto img = load_image(project_path(dir, rel).string());
+        auto img = load_image(fs::path_to_utf8(project_path(dir, rel)));
         if (!img.ok()) return "cannot read " + rel + ": " + img.error().message;
         if (tileHeight == 0)
             tileHeight =
@@ -171,7 +171,7 @@ std::string write_sheet(const std::string& dir, const std::string& sheetRel, con
         if (const std::string why = add(pictures[i], std::to_string(i)); !why.empty()) return why;
     const Image sheet = contact_sheet(tiles, labels, kSheetColumns);
     if (sheet.width <= 0) return "the sheet is empty";
-    auto saved = save_png(sheet, project_path(dir, sheetRel).string());
+    auto saved = save_png(sheet, fs::path_to_utf8(project_path(dir, sheetRel)));
     return saved.ok() ? std::string() : saved.error().message;
 }
 
@@ -219,7 +219,9 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
         "(ONE "
         "moment in engine seconds, default 0), maxSteps (1..14, default 6), maxCostUsd (the most the whole run may "
         "spend; "
-        "each step gets what is left, the two judge answers of the last step may pass it a little; 0 or none: the "
+        "each step gets what is left; the two judge answers of every step are NOT counted against it and the artist's "
+        "last "
+        "call can pass it, so the run can cost a little more; 0 or none: the "
         "project's limit, else only maxSteps bounds the run; a model whose price is not known counts as 0, so then "
         "only "
         "maxSteps does), maxTurns (the artist's per step, default 12), approved. Result: {steps:[{i, dimension, "
@@ -243,7 +245,7 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
         "scene":{"type":"string","description":"Project path of the scene to build or change. Default: the project's mainScene."},
         "at":{"type":"number","minimum":0,"maximum":600,"description":"The moment compared at every step, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0."},
         "maxSteps":{"type":"integer","minimum":1,"maximum":14,"description":"Most review.fix_step rounds. Default 6. At most 14: a run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30."},
-        "maxCostUsd":{"type":"number","minimum":0,"description":"Most US dollars the whole run may spend (critic, artist and judge). Default: the project's limits.maxCostUsd, and without one only maxSteps bounds the run."},
+        "maxCostUsd":{"type":"number","minimum":0,"description":"Most US dollars the critic and the artist may spend in the whole run; the judge answers (two vision calls per step) are not counted and the artist's last call can pass it, so the run can cost a little more. Default: the project's limits.maxCostUsd, and without one only maxSteps bounds the run."},
         "maxTurns":{"type":"integer","minimum":1,"maximum":200,"description":"Most turns of the artist's run in each step. Default 12."},
         "approved":{"type":"boolean","default":false,"description":"The USER said yes to this run, after a needsApproval answer showed them the plan and the estimate. Never set it unless the user approved this run in this conversation. In the editor the user answers a card and this is ignored."}},
         "required":["reference"],"additionalProperties":false})");
@@ -628,7 +630,7 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
         out["nextSteps"] = next;
         if (out.contains("dir")) {
             auto written =
-                fs::write_text(project_path(dir, str(out, "dir") + "/build.json").string(), dump_pretty(out));
+                fs::write_text(fs::path_to_utf8(project_path(dir, str(out, "dir") + "/build.json")), dump_pretty(out));
             if (!written.ok()) {
                 add_warning("Could not write " + str(out, "dir") + "/build.json: " + written.error().message);
                 out["warnings"] = warnings;
