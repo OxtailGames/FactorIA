@@ -9,7 +9,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 - `play.best_window {session, seconds?, frames?}` (M84) finds the most eventful stretch of a recorded play session: it
   replays the session headless, scores every second (inputs, entities spawned, destroyed and moved, state and widget
   changes, screen change, marks) with weights named in the result, and returns the best window as a grid of frames saved
-  in the session folder. Without a graphics device the picture is left out and the result says so.
+  in the session folder. Without a graphics device the picture is left out and the result says so. Each part counts at most
+  20 a second, what the world holds after the first frame is the baseline and a scene change resets it, `maxSeconds`
+  (default 1800, at most 7200) bounds the replay at exactly that many fixed steps, and the command reports progress and
+  stops when cancelled (also `play.auto` and `review.sheet` when they run in a child process).
 - A style reference says what it rules (M84): `style.references` entries are a path or `{path, authority, note}`, with
   `authority` a list of `look`, `palette`, `ui`, `motion` and `camera`; a video (`.mpg`) is a valid reference.
   `style.add_reference` adds or updates one (paths are compared without regard to case; a path listed twice in

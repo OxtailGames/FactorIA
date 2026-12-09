@@ -1285,7 +1285,7 @@ Json sheet_command(const std::string& projectDir, const Json& a) {
                                         : "Fewer items, or make two sheets.");
     }
     const bool needGpu = std::any_of(req.items.begin(), req.items.end(), [](const Item& i) { return i.gpu(); });
-    if (needGpu && gfx_device_active()) return call_in_child(projectDir, kCommand, a);
+    if (needGpu && gfx_device_active()) return call_in_child(projectDir, kCommand, a, command_cancel_flag());
 
     ProjectRootGuard root(projectDir);
     ReviewOutcome reserved = review_reserve(projectDir);
