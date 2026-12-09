@@ -75,7 +75,7 @@ TEST_CASE("anim3d_from_gltf: values come from the source rest; steps, scales, ke
     REQUIRE(rot);
     REQUIRE(rot->keys.size() == 3);
     CHECK(rot->keys[0].interp == ClipInterp::Step);
-    CHECK(std::fabs(rot->keys[0].value[3]) == doctest::Approx(1.0f).epsilon(1e-4));  // at rest: identity
+    CHECK(std::fabs(rot->keys[0].value[3]) == doctest::Approx(1.0f).epsilon(1e-4));       // at rest: identity
     CHECK(rot->keys[1].value[2] == doctest::Approx(std::sin(0.2617994f)).epsilon(1e-3));  // 30 degrees about Z
     const Anim3DTrack* tr = find_track(c, "root", Anim3DChannel::Translation);
     REQUIRE(tr);

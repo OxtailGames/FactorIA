@@ -266,6 +266,7 @@ Json anim3d_clean_command(const std::string& projectDir, const Json& a) {
     if (isGltf) {
         recipeSet["rig"] =
             rig.path;  // a glb is its own rig unless `rig` says otherwise; fixed here so the recipe is explicit
+        if (rig.path != rel) inputs.push_back(rig.path);  // another rig: a change to it remakes the clip too
     } else if (rig.path != rel) {
         recipeSet["rig"] = rig.path;
         inputs.push_back(rig.path);

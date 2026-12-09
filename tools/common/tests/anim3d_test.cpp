@@ -1087,7 +1087,13 @@ TEST_CASE(
     CHECK(clip["rig"] == kGiant);
     CHECK(clip["rotation"] == "quat");
     CHECK(r["report"]["keysBefore"].get<int>() >= 3 * 31);
-    CHECK(p.manifest().dump().find("hero_anim.glb") != std::string::npos);  // the .glb is an input of the recipe
+    {
+        const Json m = p.manifest();  // kept alive: a range-for over a part of a temporary would dangle
+        std::set<std::string> inputs;
+        for (const Json& in : m["assets"]["anim/giant_walk.anim.json"]["provenance"]["recipe"]["inputs"])
+            inputs.insert(in["path"].get<std::string>());
+        CHECK(inputs == std::set<std::string>{glb, kGiant});  // the .glb and the target rig are both inputs
+    }
     CHECK(p.manifest().dump().find("previewOut") == std::string::npos);
     CHECK(p.manifest().dump().find("\"frames\"") == std::string::npos);
     const std::string first = read_all(p.file("anim/giant_walk.anim.json"));
