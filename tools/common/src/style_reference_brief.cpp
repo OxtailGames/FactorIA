@@ -494,7 +494,8 @@ void register_reference_brief_command(CommandRegistry& registry, const std::stri
         "medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at "
         "`frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is "
         "measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared "
-        "every n-th frame). A cut is a jump of the mean colour difference between consecutive frames that is at least "
+        "every n-th frame)." FA_COMMAND_DETAILS
+        "A cut is a jump of the mean colour difference between consecutive frames that is at least "
         "0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one "
         "frame with the same palette and no cuts. The `summary` is plain text written from the numbers (palette in "
         "words and hex, "

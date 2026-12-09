@@ -2045,7 +2045,7 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
             "review.list shows these as `orphans`) is removed once nothing in it changed for `orphanMinutes` minutes. "
             "(3) the folders .factoria/review/fix-NNNN (review.fix_step) and build-NNNN (review.build_to), with their "
             "before/after pictures and fix.json, are removed once nothing in them changed for `runFolderDays` days (30 "
-            "by default; only a plain folder with exactly that name is taken). "
+            "by default; only a plain folder with exactly that name is taken)." FA_COMMAND_DETAILS
             "A sheet nobody has answered, the files of the picked item and every chosen file are never touched. At "
             "most " +
             std::to_string(kReviewCleanupMax) +
