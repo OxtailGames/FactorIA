@@ -37,6 +37,13 @@ struct RigBoneFit {
     Vec3 head{};           // the joint, in the model's space
     Vec3 tail{};           // where the bone ends: its main child's head, or for a leaf the landmark "<name>.tail"
     bool leaf = true;
+    std::string
+        chain;  // the name of the chain this bone belongs to (RigChain::name, or the template's own `tail` / `chain`); "" = a body bone
+    int chainIndex =
+        0;  // which strand of the chain this bone is on (0-based, unique among the chain's strands: a mirrored chain numbers the `_r` ones after the `_l`); 0 for a bone with no chain
+    int segment = 0;  // 1-based position along its chain, 0 for a bone with no chain
+    bool secondary =
+        false;  // a bone of a chain of the document (rig.add_chain), not of the template: the skin keeps it on its part
     RigSource headSource = RigSource::Proportion;
     RigSource tailSource = RigSource::Proportion;
     std::vector<std::string>
@@ -62,15 +69,17 @@ struct RigBoneInfo {
     std::string name, role, side, parent;
     int index = 0;
     bool leaf = true;
+    std::string
+        chain;  // the chain name a bone of the template takes (`tail` for a tail, `chain` for the chain template); "" for the others
 };
 std::vector<RigBoneInfo> rig_template_bones(const RigDoc& doc);
 
 // Checks what needs the template: the names in `parts` and `landmarks` (did you mean...), "<bone>.tail" only on leaf bones, the bones of a
-// generic rig (parents, names, at most 64 bones in all).
+// generic rig (parents, names, at most kRigMaxBones bones in all).
 std::vector<RigIssue> rig_check_doc(const RigDoc& doc);
 
 // Fits the template. Fails, with a message that says what to add, when the document is wrong for the template, a part named in `parts` is not in
-// the model, the rig needs more than 64 bones, or `strict` is set and a landmark could only be estimated.
+// the model, the rig needs more than kRigMaxBones bones, or `strict` is set and a landmark could only be estimated.
 Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& model);
 
 // The rest skeleton as JSON, for the commands and the editor: bones with role, index, side, parent, head, tail, sources and parts.

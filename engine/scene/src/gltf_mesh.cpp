@@ -150,10 +150,12 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         mm.emissive = Color{m->emissive_factor[0], m->emissive_factor[1], m->emissive_factor[2], 1};
         mm.doubleSided = m->double_sided;
         mm.blend = m->alpha_mode == cgltf_alpha_mode_blend;
+        mm.clip = m->alpha_mode == cgltf_alpha_mode_mask;
+        if (mm.clip) mm.alphaCutoff = std::isfinite(m->alpha_cutoff) ? std::clamp(m->alpha_cutoff, 0.0f, 1.0f) : 0.5f;
         // The layer extensions (M73.6): the factors are kept. An editable mesh has one texture per material (the base colour), so
         // the textures of the layers are not carried: the factors alone are used, and the report names each texture.
         const std::string what = std::format("{}: material '{}'", path, name);
-        read_material_layers(*m, what, mm.layers, out.warnings);
+        read_material_layers(*m, what, mm.layers, out.warnings, data);
         auto lost = [&](const cgltf_texture_view& v, const char* texture) {
             if (v.texture && v.texture->image)
                 out.warnings.push_back(std::format(

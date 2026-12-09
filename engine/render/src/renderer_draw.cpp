@@ -49,6 +49,7 @@ struct Renderer::Impl::PartDraw {
     gpu::View
         lightmap{};  // the lightmap page of the entity (view 26 of the engine's program); id 0 = none, a white texel is bound
     bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
+    bool clip = false;     // `mat` is the engine's clip material (renderer_clip.h): the part's own alphaMode "clip"
 };
 
 // The packed params and textures of a custom material for one batch (its overrides are the same for every item).
@@ -175,6 +176,12 @@ struct Renderer::Impl::DrawContext {
     // DrawContext is made again every frame, so a vector here would not keep its capacity).
     gpu::View prevPalView{};
     std::unordered_map<std::uint64_t, int> prevPalBase;
+    // upload_skin_palettes: the CURRENT joint palettes of the skinned items of the job in one RGBA32F image (`skinPalView`, empty = none) that every
+    // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`.
+    gpu::View skinPalView{};
+    std::unordered_map<std::uint64_t, int> skinPalBase;
+    // The first texel of the palette of skin `skin` of `a` in the image, -1 when it has none (the draw is in bind pose).
+    int skin_base(const Animator& a, int skin) const;
     // fill_prev_models: whether the entities' histories count this frame (false after a cut: no motion of their own), and the game time of
     // the frame before in seconds, what a material's vertex() reads as fa_time.x in the prepass's second run (the time now after a cut).
     bool prevHistory = false;
@@ -415,16 +422,37 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     u.fa_shadow_fwd[3] = ctx.splits[0];
 }
 
-// The joint palette as the shaders read it: kMaxSkinJoints skinning matrices of 3 rows (a vec4 each); unused joints are the
-// identity (fa_skin of mesh_common.glsl, shared by the mesh and shadow programs).
-mesh_fa_skin_t pack_palette(const std::vector<Mat4>& palette) {
+// The index of the palette `palette_of` answers for skin `skin` of `a` (skin 0 when the animator has no such skin), and the key of that palette in
+// DrawContext::skinPalBase.
+int skin_slot(const Animator& a, int skin) { return skin > 0 && std::size_t(skin) < a.skinPalettes.size() ? skin : 0; }
+std::uint64_t skin_palette_key(const Animator& a, int skin) {
+    return (std::uint64_t(std::uintptr_t(&a)) << 16) | std::uint64_t(std::min(skin_slot(a, skin), 65535));
+}
+
+// The uniform block fa_skin of a skinned draw (mesh_common.glsl): the first texel of its palette in the image of upload_skin_palettes, -1 for none.
+mesh_fa_skin_t pack_skin(const Renderer::Impl::DrawContext& ctx, const Animator& a, int skin) {
     mesh_fa_skin_t u{};
+    u.fa_skin_info[0] = float(ctx.skin_base(a, skin));
+    return u;
+}
+
+// Binds the palette image to a skinned program (vertex view 30, nearest sampler 11) when it declares them. `prog` null is the engine's own
+// skinned shadow program, which always does. Without an image the white one stands in (never read: the block says -1).
+void bind_skin_palette(const Renderer::Impl::DrawContext& ctx, Gpu& gpu, gpu::Bindings& b,
+                       const MaterialProgram* prog) {
+    if (prog && !((prog->viewMask >> VIEW_mesh_fa_pal_tex) & 1u)) return;
+    b.views[VIEW_mesh_fa_pal_tex] = ctx.skinPalView.id ? ctx.skinPalView : ctx.white->view;
+    b.samplers[SMP_mesh_fa_pal_smp] = gpu.sampler(SamplerKind::Nearest);
+}
+
+// One palette as the image holds it (kPrevPaletteTexels RGBA32F texels from `out`): joint j is texels 3j .. 3j+2, texel r of its 3x4 matrix holds
+// m.at(c, r) in component c; the joints the palette does not have are the identity.
+void pack_palette_texels(const std::vector<Mat4>& palette, float* out) {
     for (int j = 0; j < kMaxSkinJoints; ++j) {
         const Mat4 m = std::size_t(j) < palette.size() ? palette[std::size_t(j)] : Mat4::identity();
         for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 4; ++c) u.fa_joint_rows[j * 3 + r][c] = m.at(c, r);
+            for (int c = 0; c < 4; ++c) *out++ = m.at(c, r);
     }
-    return u;
 }
 
 // The key of the previous palette of skin `skin` of the item at `item` (an index into DrawContext::opaque) in DrawContext::prevPalBase.
@@ -2461,12 +2489,7 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
             }
             const std::vector<Mat4>& pal = prev_palette(ctx, mi, part.skin);
             texels.resize(texels.size() + std::size_t(kPrevPaletteTexels) * 4);
-            float* out = texels.data() + first * 4;
-            for (int j = 0; j < kMaxSkinJoints; ++j) {
-                const Mat4 m = std::size_t(j) < pal.size() ? pal[std::size_t(j)] : Mat4::identity();
-                for (int r = 0; r < 3; ++r)
-                    for (int c = 0; c < 4; ++c) *out++ = m.at(c, r);
-            }
+            pack_palette_texels(pal, texels.data() + first * 4);
             ctx.prevPalBase[key] = int(first);
         }
     }
@@ -2494,6 +2517,71 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
                     16 * 16));
     texels.resize(std::size_t(rows) * std::size_t(kPrevPaletteWidth) * 4, 0.0f);
     ctx.prevPalView = gpu.write_palette_image(rows, texels.data()).view;
+}
+
+int Renderer::Impl::DrawContext::skin_base(const Animator& a, int skin) const {
+    const auto it = skinPalBase.find(skin_palette_key(a, skin));
+    return it == skinPalBase.end() ? -1 : it->second;
+}
+
+// The CURRENT joint palettes of every skinned item the job draws (opaque and blended, which the shadow passes read too), in one RGBA32F image:
+// one palette of kPrevPaletteTexels texels per skin of each animator, from `ctx.skinPalBase`, joints past the skin's the identity. Every pass
+// of the job reads it (block fa_skin_common: view 30, sampler 11), so a skin of up to kMaxSkinJoints joints needs no vertex uniforms. Done
+// before the first pass of the frame, next to the instance buffers: an image cannot be written inside a pass. A GPU that cannot sample RGBA32F
+// in the vertex stage, and the palettes past kPrevPaletteMaxRows rows, get none: their draws are in bind pose (one warning). Reads: ctx.opaque,
+// ctx.blended, the animators. Writes: ctx.skinPalView, ctx.skinPalBase, Impl::skinPalTexels, warnedSkinPalette.
+void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
+    ctx.skinPalView = {};
+    ctx.skinPalBase.clear();
+    const bool canSample = !noPaletteSampling && gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
+    const int rowCap = std::clamp(paletteRowCap, 1, kPrevPaletteMaxRows);
+    const std::size_t maxTexels = std::size_t(kPrevPaletteWidth) * std::size_t(rowCap);
+    std::vector<float>& texels = skinPalTexels;
+    texels.clear();
+    bool clipped = false, any = false;
+    for (const std::vector<MeshItem>* items : {&ctx.opaque, &ctx.blended}) {
+        for (const MeshItem& mi : *items) {
+            if (!mi.anim) continue;
+            bool skinned = false;
+            for (const SubMesh& part : mi.mesh->parts) skinned = skinned || part.skinVb.id;
+            if (mi.lm.mesh)
+                for (const SubMesh& part : mi.lm.mesh->parts) skinned = skinned || part.skinVb.id;
+            if (!skinned) continue;
+            any = true;
+            const int skins = int(std::max<std::size_t>(1, mi.anim->skinPalettes.size()));
+            for (int skin = 0; skin < skins; ++skin) {
+                const std::uint64_t key = skin_palette_key(*mi.anim, skin);
+                if (ctx.skinPalBase.count(key)) continue;
+                const std::size_t first = texels.size() / 4;
+                if (!canSample || first + std::size_t(kPrevPaletteTexels) > maxTexels) {
+                    clipped = true;
+                    continue;
+                }
+                texels.resize(texels.size() + std::size_t(kPrevPaletteTexels) * 4);
+                pack_palette_texels(palette_of(*mi.anim, skin), texels.data() + first * 4);
+                ctx.skinPalBase[key] = int(first);
+            }
+        }
+    }
+    if (clipped && !warnedSkinPalette) {
+        warnedSkinPalette = true;
+        if (canSample)
+            FA_WARN("render",
+                    "More than {} skinned animators in one camera's frame: the ones past that count are drawn in their "
+                    "bind pose. Hint: draw fewer skinned meshes per camera, or use a model with fewer skins.",
+                    rowCap * kPrevPaletteWidth / kPrevPaletteTexels);
+        else
+            FA_WARN("render",
+                    "This GPU cannot sample 32-bit float textures in the vertex stage, which skinned meshes need: they "
+                    "are drawn in their bind pose. Hint: nothing to fix in the project; update the graphics driver.");
+    }
+    if (!any || texels.empty()) return;
+    // Whole rows, rounded up to 16 of them so that the pooled image is not made again for every skinned draw that comes or goes.
+    const int rows = std::min(
+        rowCap, int(((texels.size() / 4 + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) /
+                    16 * 16));
+    texels.resize(std::size_t(rows) * std::size_t(kPrevPaletteWidth) * 4, 0.0f);
+    ctx.skinPalView = gpu.write_palette_image(rows, texels.data()).view;
 }
 
 // ---- flatten quads into one vertex stream ----
@@ -2580,6 +2668,7 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
     ctx.mainInst = upload(ctx.mainMats.data(), ctx.mainMats.size() * kMeshInstanceBytes);
     ctx.prevInst = upload(ctx.prevMats.data(), ctx.prevMats.size() * kPrevModelBytes);
     upload_prev_palettes(ctx);
+    upload_skin_palettes(ctx);
     ctx.shadowInst = upload(ctx.shadowMats.data(), ctx.shadowMats.size() * kMeshInstanceBytes);
     ctx.mainExtra = upload(ctx.mainExtraData.data(), ctx.mainExtraData.size() * sizeof(float));
     ctx.shadowExtra = upload(ctx.shadowExtraData.data(), ctx.shadowExtraData.size() * sizeof(float));
@@ -3138,6 +3227,12 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     if (lacks) note_missing_channel(mi, part, lacks);
     d.error = mi.material && (!mi.material->ok || lacks);
     d.mat = mi.material && mi.material->ok && !lacks ? mi.material : nullptr;
+    // A part whose standard material has alphaMode "clip" (glTF MASK) is drawn with the engine's clip programs; a material of the
+    // MeshRenderer takes precedence (its own alphaMode decides). null when the GPU rejected them: the part is drawn opaque.
+    if (!d.mat && !d.error && part.alphaClip) {
+        d.mat = clipMaterial.get(gpu.device());
+        d.clip = d.mat != nullptr;
+    }
     d.tex = d.error ? white : mi.tex ? mi.tex : (part.texture ? part.texture : white);
     d.normal = d.error ? nullptr : (mi.normalTex ? mi.normalTex : part.normalTex);
     d.mr = d.error || !part.mrTex ? white : part.mrTex;
@@ -3193,6 +3288,11 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
     float coat = 0, coatRough = 0, sheenRough = 0, aniso = 0, rotation = 0, spec = 1, ior = 1.5f;
     float sheen[3] = {0, 0, 0}, specColor[3] = {1, 1, 1};
     float transmission = 0, thickness = 0, attDistance = 0, attColor[3] = {1, 1, 1};
+    // The hair shading (M82): its factors, clamped like the shader does; off (hair 0) on a material in error.
+    float hair = 0, hairShift = defaults.hairShift, hairShift2 = defaults.hairSecondaryShift,
+          hairWrap = defaults.hairWrap;
+    float hairColor[3] = {1, 1, 1};
+    bool hairFlow = false;
     if (!error) {
         auto pick = [&](float m, float def, float fromModel) { return (num(m, def) != def) ? num(m, def) : fromModel; };
         coat = std::clamp(pick(mr.clearcoat, defaults.clearcoat, g.clearcoat), 0.0f, 1.0f);
@@ -3213,6 +3313,20 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
                                                             : g.anisotropyRotation;
         spec = std::clamp(pick(mr.specular, 1.0f, g.specular), 0.0f, 1.0f);
         for (int i = 0; i < 3; ++i) specColor[i] = g.specularColor[std::size_t(i)];
+        hair = std::clamp(pick(mr.hair, defaults.hair, g.hair), 0.0f, 1.0f);
+        hairShift = std::clamp(pick(mr.hairShift, defaults.hairShift, g.hairShift), -1.0f, 1.0f);
+        hairShift2 =
+            std::clamp(pick(mr.hairSecondaryShift, defaults.hairSecondaryShift, g.hairSecondaryShift), -1.0f, 1.0f);
+        hairWrap = std::clamp(pick(mr.hairWrap, defaults.hairWrap, g.hairWrap), 0.0f, 1.0f);
+        const bool mrHairColor = mr.hairSecondaryColor.r != defaults.hairSecondaryColor.r ||
+                                 mr.hairSecondaryColor.g != defaults.hairSecondaryColor.g ||
+                                 mr.hairSecondaryColor.b != defaults.hairSecondaryColor.b;
+        const Color hc = to_scene(mr.hairSecondaryColor, linear);
+        hairColor[0] = mrHairColor ? hc.r : g.hairSecondaryColor[0];
+        hairColor[1] = mrHairColor ? hc.g : g.hairSecondaryColor[1];
+        hairColor[2] = mrHairColor ? hc.b : g.hairSecondaryColor[2];
+        for (float& c : hairColor) c = std::isfinite(c) ? std::clamp(c, 0.0f, 4.0f) : 1.0f;
+        hairFlow = mr.hairFlowMap || g.hairFlowMap;
         // Transmission and volume (M73.6b): a MeshRenderer field that is not at its default replaces the model's value, as above.
         const PartTransmission pt = resolve_part_transmission(mr, part, linear);
         ior = pt.ior;
@@ -3232,13 +3346,21 @@ static void fill_layers(mesh_fa_mesh_fs_params_t& fu, const MeshRenderer& mr, co
     fu.fa_layers_c[0] = spec;
     fu.fa_layers_c[1] = ior;
     fu.fa_layers_c[2] = error ? 0.0f : float(part.layersPacked);
-    fu.fa_layers_c[3] = 0.0f;
+    fu.fa_layers_c[3] = 0.0f;  // 1 = alpha to coverage on (the main pass sets it, see draw_meshes)
     for (int i = 0; i < 3; ++i) fu.fa_layers_d[i] = specColor[i];
-    fu.fa_layers_d[3] = 0.0f;
+    // The alphaCutoff of a part with alphaMode "clip" (read by the clip programs of mesh_clip.glsl only).
+    fu.fa_layers_d[3] =
+        !error && part.alphaClip && std::isfinite(part.alphaCutoff) ? std::clamp(part.alphaCutoff, 0.0f, 1.0f) : 0.0f;
     fu.fa_tr_a[0] = transmission;
     fu.fa_tr_a[1] = thickness;
     fu.fa_tr_a[2] = attDistance;
     for (int i = 0; i < 3; ++i) fu.fa_tr_b[i] = attColor[i];
+    fu.fa_layers_e[0] = hair;
+    fu.fa_layers_e[1] = hairShift;
+    fu.fa_layers_e[2] = hairShift2;
+    fu.fa_layers_e[3] = hairWrap;
+    for (int i = 0; i < 3; ++i) fu.fa_layers_f[i] = hairColor[i];
+    fu.fa_layers_f[3] = hairFlow ? 1.0f : 0.0f;
 }
 
 // The reflection part of the fragment parameters (mesh_common.glsl fa_atlas, fa_rpa_*, fa_rpb_*; docs/design/ARCHITECTURE_PROBES.md,
@@ -3905,27 +4027,28 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                     const bool skinned = rep.anim && p.skinVb.id;
                     const PartDraw pd = part_draw(ctx, rep, p);
                     const MaterialProgram* prog =
-                        pd.mat ? &mat->programs[skinned ? kProgShadowSkin : kProgShadow] : nullptr;
+                        pd.mat ? &pd.mat->programs[skinned ? kProgShadowSkin : kProgShadow] : nullptr;
                     if (prog && !prog->shader.id) prog = nullptr;
                     if (mbu.active && !prog)
                         continue;  // the engine's shadow program cannot place what the buffers place
-                    cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, mat->extras())
+                    cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, pd.mat->extras())
                                          : gpu.shadow_pipeline(skinned));
                     gpu::Bindings b;
                     b.vertexBuffers[0] = p.vb;
                     b.vertexBuffers[1] = shadowInst;
                     b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
                     if (skinned) b.vertexBuffers[2] = p.skinVb;
-                    if (prog) bind_extras(b, *mat, p, ctx.shadowExtra, run.extra);
+                    if (prog) bind_extras(b, *pd.mat, p, ctx.shadowExtra, run.extra);
                     b.indexBuffer = p.ib;
                     b.indexBufferOffset = p.ibOffset;
+                    if (skinned) bind_skin_palette(ctx, gpu, b, prog);
                     if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
                     if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
                     cl.set_bindings(b);
                     if (mbu.active) apply_mesh_base_model(cl, *prog, rep.model);
                     if (declares(prog, UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
                     if (skinned && declares(prog, UB_mesh_fa_skin))
-                        apply_uniforms(cl, UB_mesh_fa_skin, pack_palette(palette_of(*rep.anim, p.skin)));
+                        apply_uniforms(cl, UB_mesh_fa_skin, pack_skin(ctx, *rep.anim, p.skin));
                     if (prog) {
                         if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
                             mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
@@ -4295,24 +4418,24 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             // such a part is off, gi_pixel_receiver_for asks the same question).
             if (!prepass_draws_part(mi, part, pd0, mbu)) continue;
             const MaterialProgram* custom =
-                pd0.mat ? &mat->programs[skinned ? kProgPrepassSkin : kProgPrepass] : nullptr;
+                pd0.mat ? &pd0.mat->programs[skinned ? kProgPrepassSkin : kProgPrepass] : nullptr;
             if (custom && !custom->shader.id) custom = nullptr;  // a twin made before the prepass: the engine's program
             const MaterialProgram* prog = custom ? custom : &gpu.prepass_program(skinned);
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
             cl.set_pipeline(gpu.prepass_pipeline(
                 pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
-                custom ? custom->shader : gpu::Shader{}, custom ? mat->extras() : MeshExtras{}, backFaces,
+                custom ? custom->shader : gpu::Shader{}, custom ? pd0.mat->extras() : MeshExtras{}, backFaces,
                 mi.lodFade != 0.0f));  // the engine's program of a fading draw: with the dither
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
             b.vertexBuffers[1] = ctx.mainInst;
             b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
-            if (custom) bind_extras(b, *mat, part, ctx.mainExtra, batch.mainExtra);
+            if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
             // The previous model of each instance (vertex buffer 6) when the program reads it; with no velocity image the pipeline still
             // has the attributes, so the instance buffer stands in for it (never read: fa_vel_on is 0).
-            if (prepass_prev_attr(skinned, custom != nullptr, custom ? mat->extras() : MeshExtras{}) >= 0) {
+            if (prepass_prev_attr(skinned, custom != nullptr, custom ? pd0.mat->extras() : MeshExtras{}) >= 0) {
                 b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
                 b.vertexBufferOffsets[kPrevModelBuffer] =
                     int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
@@ -4325,8 +4448,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             if (skinned) {
                 if ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u)
                     b.views[VIEW_mesh_fa_prev_pal_tex] = vel && ctx.prevPalView.id ? ctx.prevPalView : ctx.white->view;
-                if ((prog->samplerMask >> SMP_mesh_fa_prev_pal_smp) & 1u)
-                    b.samplers[SMP_mesh_fa_prev_pal_smp] = gpu.sampler(SamplerKind::Nearest);
+                bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of both images
             }
             if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
             cl.set_bindings(b);
@@ -4336,7 +4458,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             // program has the previous model and the palette got a place in the image; otherwise its fragments write the sentinel.
             int palBase = -1;
             if (skinned && vel &&
-                prepass_prev_attr(true, custom != nullptr, custom ? mat->extras() : MeshExtras{}) >= 0) {
+                prepass_prev_attr(true, custom != nullptr, custom ? pd0.mat->extras() : MeshExtras{}) >= 0) {
                 const auto at = ctx.prevPalBase.find(prev_palette_key(batch.rep, part.skin));
                 if (at != ctx.prevPalBase.end()) palBase = at->second;
             }
@@ -4344,7 +4466,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             velU.fa_vel_on[3] = palBase >= 0 ? float(palBase) : 0.0f;
             if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
             if (skinned && prog->has_ub(UB_mesh_fa_skin))
-                apply_uniforms(cl, UB_mesh_fa_skin, pack_palette(palette_of(*mi.anim, part.skin)));
+                apply_uniforms(cl, UB_mesh_fa_skin, pack_skin(ctx, *mi.anim, part.skin));
             if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -4431,14 +4553,13 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             if (skinned) {
                 if ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u)
                     b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
-                if ((prog->samplerMask >> SMP_mesh_fa_prev_pal_smp) & 1u)
-                    b.samplers[SMP_mesh_fa_prev_pal_smp] = gpu.sampler(SamplerKind::Nearest);
+                bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of both images
             }
             cl.set_bindings(b);
             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
             if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
             if (skinned && prog->has_ub(UB_mesh_fa_skin))
-                apply_uniforms(cl, UB_mesh_fa_skin, pack_palette(palette_of(*mi.anim, part.skin)));
+                apply_uniforms(cl, UB_mesh_fa_skin, pack_skin(ctx, *mi.anim, part.skin));
             if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -4505,12 +4626,13 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             bind.indexBuffer = part.ib;
             bind.indexBufferOffset = part.ibOffset;
             bind_textures(ctx, bind, d, &prog, MaterialInputs{}, false, true);
+            if (skinned) bind_skin_palette(ctx, gpu, bind, &prog);
             bind.views[VIEW_mesh_fa_screen_tex] =
                 pre.texView;  // the shader's visibility test, always (contact shadows read it too)
             cl.set_bindings(bind);
             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
             if (skinned && prog.has_ub(UB_mesh_fa_skin))
-                apply_uniforms(cl, UB_mesh_fa_skin, pack_palette(palette_of(*mi.anim, part.skin)));
+                apply_uniforms(cl, UB_mesh_fa_skin, pack_skin(ctx, *mi.anim, part.skin));
             if (prog.has_ub(UB_mesh_fa_mesh_fs_params))
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, d, mbu));
             if (prog.has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -5205,7 +5327,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         pd.mat && pd.mat->full ? int(pd.mat->passes.size()) : (mbu.active && !pd.mat ? 0 : 1);
                     if (passCount == 0) continue;  // nothing is drawn for this part: it is not in the stats either
                     anyDrawn = true;
-                    // The palette and the fragment parameters belong to the part, not to the pass: made by the first
+                    // The palette block and the fragment parameters belong to the part, not to the pass: made by the first
                     // pass that declares the block, reused by the others.
                     bool paletteMade = false, fragmentMade = false;
                     mesh_fa_skin_t palette{};
@@ -5220,8 +5342,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             cl.set_pipeline(gpu.mesh_pipeline(
                                 isBlend, part.doubleSided || (pd.mat && pd.mat->doubleSided), skinned,
                                 prog ? prog->shader : gpu::Shader{}, pd.mat ? pd.mat->extras() : MeshExtras{},
-                                isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material),
-                                mi.lodFade != 0.0f));  // the engine's program of a fading draw: the one with the dither
+                                isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
+                                // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
+                                // multisampled target
+                                pd.clip && gpu.scene_a2c(isBlend)));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBuffers[1] = mainInst;
@@ -5236,6 +5360,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         b.indexBuffer = part.ib;
                         b.indexBufferOffset = part.ibOffset;
                         bind_textures(ctx, b, pd, prog, inputs, false, !isBlend);
+                        if (skinned) bind_skin_palette(ctx, gpu, b, prog);
                         if (mbu.active && prog) bind_mesh_buffers(b, mbu, *prog);
                         cl.set_bindings(b);
                         if (mbu.active && prog) apply_mesh_base_model(cl, *prog, mi.model);
@@ -5244,7 +5369,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
                         if (skinned && declares(prog, UB_mesh_fa_skin)) {
                             if (!paletteMade) {
-                                palette = pack_palette(palette_of(*mi.anim, part.skin));
+                                palette = pack_skin(ctx, *mi.anim, part.skin);
                                 paletteMade = true;
                             }
                             apply_uniforms(cl, UB_mesh_fa_skin, palette);
@@ -5252,6 +5377,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         if (declares(prog, UB_mesh_fa_mesh_fs_params)) {
                             if (!fragmentMade) {
                                 fragmentParams = fill_fs(ctx, mi, part, pd, mbu, isBlend);
+                                // The clip programs read it: the pipeline has alpha to coverage on (mesh_pipeline), they write the coverage.
+                                if (pd.clip && gpu.scene_a2c(isBlend)) fragmentParams.fa_layers_c[3] = 1.0f;
                                 fragmentMade = true;
                             }
                             apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fragmentParams);

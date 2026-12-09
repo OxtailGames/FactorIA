@@ -101,7 +101,7 @@ m.update({ positions: newPositions });            // the rest is kept
   image (v grows downwards). Meshes of a saved file and meshes made here therefore look the same.
 - **Materials and submeshes.** `submeshes: [{ material, start, count }]` splits the index list into runs drawn with their own
   material; `start` and `count` count indices (multiples of 3), `start` defaults to where the previous run ended and `count`
-  to the rest. A material is a name or `{ name, color, texture, metallic, roughness, emissive, doubleSided, blend }` (the fields of a
+  to the rest. A material is a name or `{ name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff }` (the fields of a
   glTF material the renderer reads); `texture` is a project image path or a `render.captureTexture` texture. Without `submeshes`
   there is one submesh with a default material over all the indices; indices outside every submesh are not drawn.
   `MeshRenderer.color` tints the base color, `materialColors` is keyed by the submesh's material `name`, and a material that gives

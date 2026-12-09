@@ -221,7 +221,7 @@ cannot call them (a game plays clips with the `Animator` component and `entity.a
 | `anim.list {entity \| path, full?}` | The Animator's clips with their tracks (the `index` the commands take), events and problems; `full` adds the whole file. |
 | `anim.pose {entity, clip, t}` | Poses the entity (parts, bones, skins, IK) as the clip is at `t` and leaves it there; the Animator pauses. |
 | `anim.filmstrip {entity, clip, frames?, onionSkin?, region?, zoom?, path?}` | One labelled picture with a grid of poses (the game is not stepped, the entity is put back). `onionSkin` draws faint neighbours under each pose. Needs graphics. |
-| `anim.check {entity \| path, clip?, samples?}` | Findings `{kind, severity, clip, track?, part?, message, hint}`: `no_change`, `loop_jump`, `unknown_part`, `leaves_view`, `ik_out_of_reach`, `invalid_clip`. |
+| `anim.check {entity \| path, clip?, rig?, samples?}` | Findings `{kind, severity, clip, track?, part?, message, hint}`: `no_change`, `loop_jump`, `unknown_part`, `leaves_view`, `ik_out_of_reach`, `foot_skate` (3D clips only, docs/animation/ANIMATION_3D.md), `invalid_clip`. |
 | `bones.create {parent, points, names?}` | A chain of `Bone2D` entities along joint positions. |
 | `skin.bind {entity, root \| bones, mesh?}`, `skin.auto_weights`, `skin.set_weights {entity, vertices, bone, weight, mode}` | Skin a Sprite to bones, write the automatic weights out, and paint them (`set`, `add`, `smooth`). |
 
@@ -318,8 +318,9 @@ the first fixed step there is no palette yet and the model shows in its bind pos
 
 - **Several skins:** each mesh is drawn with the palette of its own skin (a file with two skins over the same joints, one
   per hand, draws both right). The skins of a file are numbered as in the glTF; the importer's rigid skins come after.
-- **At most 64 joints per skin** (3x4 matrices, 192 vec4 uniforms: fits the 256 vec4 minimum of WebGL2/GLES3). Over
-  the limit the model is drawn in bind pose and a warning says so.
+- **At most 128 joints per skin** (3x4 matrices in an RGBA32F image the vertex stage reads with `texelFetch`, 384 texels per
+  skin, so no vertex uniform limit of WebGL2/GLES3 applies). Over the limit the model is drawn in bind pose and a warning says
+  so; so is a GPU that cannot sample RGBA32F in the vertex stage.
 - Shadows follow the animation (the shadow pass uses the same palette).
 - Each animated model is its own draw (a palette per entity): skinned entities never join an instanced batch, even with
   the same model. Many static copies of a model (no Animator) still instance.
@@ -443,6 +444,36 @@ replaced by the solution (use `weight` to keep part of it); the other bones keep
   the bones above it) changes nothing and logs one warning for that component that says how to fix it.
 - The solvers use `fa::det` trigonometry and the skin only `+ - * /`, so the same scene gives the same bits on every
   platform and in a replay.
+
+### Spring bones
+
+`SpringBones2D` makes a chain of `Bone2D` entities (a tail, a scarf, hair, an antenna) swing after the character without a clip.
+Put it on the entity of the chain's first bone; the chain is that bone, the first `Bone2D` child of it, the first `Bone2D` child of
+that one and so on (at most 64 bones). `root` names the first bone instead (an entity name or id), so the component can sit on any
+ancestor.
+
+```json
+{ "SpringBones2D": { "stiffness": 0.3, "damping": 0.15, "gravity": [0, -980],
+                     "colliders": [{ "entity": "head", "offset": [0, 4], "radius": 12 }] } }
+```
+
+- Every fixed step, after the clips and `IK2D`, each bone's tip is a particle pulled back to where the animated pose puts it
+  (`stiffness`, 0 hangs loose, 1 is rigid), loses speed (`damping`), falls (`gravity`, world units per second squared: pixels,
+  default (0, -980)), keeps the bone's length and stays out of the circles of `colliders` (an entity, an `offset` in its frame
+  and a `radius`). The result is written to each bone's `Transform.rotation.z`, kept inside the bone's `minAngle` and `maxAngle`.
+- The chain lags and swings when the character moves because it is simulated in world space; a root that jumps further than ten
+  chain lengths in one step puts the chain back on the animated pose instead of whipping it.
+- What a clip or `IK2D` gives a bone is the pose the spring returns to: a bone whose angle was not changed since the spring wrote it
+  keeps the animated angle it had. With `enabled: false` (or when `root` or the bones change) the
+  bones get the animated angle back. A `root` that is not a `Bone2D` changes nothing and logs one warning.
+- `status` reports `{bones, active}` (`active` is false once the chain hangs still). The editor's bone tools solve `IK2D` alone and
+  never run the spring, so the pose you edit is the animated one. Deterministic: `fa::det` trigonometry, the fixed step, no wall
+  clock, the same scene gives the same bits.
+- Things to know: the rest pose is the angle each bone has when the chain starts (after a reload, a bone that nothing animates and
+  that was saved swung becomes its rest, so animate the bones or save the scene before they swing); bone k+1 is assumed to start
+  at the tip of bone k (put its `Transform.position` at `(length, 0)` of bone k); `IK2D` on the same bones reads the sprung angle,
+  because the spring runs after it in the same step. Deactivating the entity of the component gives the animated angles back;
+  removing the component leaves the last written angles until a clip or IK2D sets them (set `enabled` to false first).
 
 ### Scripts, debugging and cost
 

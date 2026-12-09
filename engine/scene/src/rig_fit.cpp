@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 
+#include "fa/core/det_math.h"
 #include "fa/core/strings.h"
 #include "rig_templates.h"
 
@@ -132,6 +133,8 @@ std::vector<RigBoneInfo> rig_template_bones(const RigDoc& doc) {
         i.parent = b.parent;
         i.index = b.index;
         i.leaf = !parents.count(b.name);
+        i.chain =
+            b.chain.empty() && b.role == "tail" ? std::string("tail") : b.chain;  // the tail of a body is a chain too
         out.push_back(std::move(i));
     }
     return out;
@@ -172,10 +175,61 @@ std::vector<RigIssue> rig_check_doc(const RigDoc& doc) {
             }
         }
     }
-    if (bones.size() > kRigMaxBones)
-        issues.push_back({"",
-                          std::format("the rig has {} bones; a skin may have at most {}", bones.size(), kRigMaxBones),
-                          "Lower the spine, neck or tail options, or list fewer bones."});
+    std::size_t chainBones = 0;
+    std::set<std::string> takenNames(names.begin(), names.end()), chainNames, templateChains;
+    for (const RigBoneInfo& b : bones)
+        if (!b.chain.empty()) templateChains.insert(b.chain);
+    for (const RigChain& c : doc.chains) {
+        chainBones += std::size_t(rig_chain_bone_count(c));
+        if (!c.from.empty() && std::find(names.begin(), names.end(), c.from) == names.end())
+            issues.push_back({c.pointer + "/from",
+                              "the chain '" + rig_chain_name(c) + "' starts at '" + c.from +
+                                  "', which is not a bone of the " + doc.templateName + " rig",
+                              did_you_mean(c.from, names)});
+        const std::string cname = rig_chain_name(c);
+        if (templateChains.count(cname)) {
+            issues.push_back({c.pointer + (c.name.empty() ? "/part" : "/name"),
+                              "the chain name '" + cname + "' is the name of the " + doc.templateName +
+                                  " template's own chain, so the bones of both would share it",
+                              "Choose another `name` for this chain (taken: " +
+                                  join(std::vector<std::string>(templateChains.begin(), templateChains.end()), ", ") +
+                                  ")."});
+            continue;
+        }
+        if (!chainNames.insert(cname).second)
+            issues.push_back({c.pointer + (c.name.empty() ? "/part" : "/name"), "two chains are called '" + cname + "'",
+                              "Give each chain its own `name` (the second one of a part needs one): it starts its "
+                              "bones' names."});
+        else if (takenNames.count(cname + "_0_1") || takenNames.count(rig_chain_bone_name(c, 0, 1, 'l')))
+            issues.push_back(
+                {c.pointer + (c.name.empty() ? "/part" : "/name"),
+                 "the bones of the chain '" + cname + "' would take names the " + doc.templateName + " rig already has",
+                 "Choose another chain `name`."});
+    }
+    if (bones.size() + chainBones > kRigMaxBones) {
+        if (doc.chains.empty())
+            issues.push_back(
+                {"", std::format("the rig has {} bones; a skin may have at most {}", bones.size(), kRigMaxBones),
+                 "Lower the spine, neck or tail options, or list fewer bones."});
+        else {
+            std::string used;
+            for (const RigChain& c : doc.chains)
+                used += std::format("{}'{}' {} ({} segment{} x {} chain{}{})", used.empty() ? "" : ", ",
+                                    rig_chain_name(c), rig_chain_bone_count(c), c.segments, c.segments == 1 ? "" : "s",
+                                    c.count, c.count == 1 ? "" : "s", c.mirror ? " x 2 sides" : "");
+            issues.push_back(
+                {"/chains",
+                 std::format(
+                     "the {} template has {} bones and the chains add {} ({}): {} in all, but a skin may have at "
+                     "most {} bones",
+                     doc.templateName, bones.size(), chainBones, used, bones.size() + chainBones, kRigMaxBones),
+                 std::format(
+                     "Lower `segments` or `count` of a chain, drop `mirror`, remove a chain (rig.remove_chain), or "
+                     "lower the spine, neck or tail options: {} more bone{} fit.",
+                     kRigMaxBones - std::min(bones.size(), kRigMaxBones),
+                     kRigMaxBones - std::min(bones.size(), kRigMaxBones) == 1 ? "" : "s")});
+        }
+    }
     for (std::size_t i = 0; i < doc.parts.size(); ++i)
         if (std::find(names.begin(), names.end(), doc.parts[i].first) == names.end())
             issues.push_back({"/parts/" + doc.parts[i].first,
@@ -271,6 +325,8 @@ struct Work {
     Vec3 head{}, tail{};
     RigSource headSource = RigSource::Proportion, tailSource = RigSource::Proportion;
     bool headDone = false, tailDone = false;
+    int chainIndex = 0, segment = 0;  // a bone of a chain of the document: which strand, which segment (1-based)
+    bool chainBone = false;
 };
 
 }  // namespace
@@ -639,7 +695,107 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
         w.tailDone = true;
     }
 
+    // ---- chains of the document (rig.add_chain): bones along a part, from the `from` bone to the far end of the part
+    for (const RigChain& c : doc.chains) {
+        const int pi = find_part(c.part);
+        if (pi < 0)
+            return make_error(c.pointer + "/part: the model has no part '" + c.part + "'",
+                              partNames.empty()
+                                  ? "The model has no named parts: give the nodes of the model document a "
+                                    "`part` (model.info lists them)."
+                                  : did_you_mean(c.part, partNames));
+        const int fromIdx = c.from.empty() ? 0 : indexOf[c.from];
+        const std::string fromName = W[std::size_t(fromIdx)].t.name;
+        Vec3 attach = (W[std::size_t(fromIdx)].head + W[std::size_t(fromIdx)].tail) * 0.5f;
+        Vec3 lo = parts[std::size_t(pi)].bmin, hi = parts[std::size_t(pi)].bmax;
+        if (c.mirror) {  // the left side (+X of the symmetry plane); the right side is its mirror image
+            if (hi.x <= f.x0 + 1e-5f) {
+                const float l = 2.0f * f.x0 - hi.x, h = 2.0f * f.x0 - lo.x;
+                lo.x = l;
+                hi.x = h;
+            }
+            lo.x = std::max(lo.x, f.x0);
+            attach.x = f.x0 + std::fabs(attach.x - f.x0);
+        }
+        const Vec3 ext = hi - lo;
+        const float longest = std::max({ext.x, ext.y, ext.z});
+        const int a =
+            ext.y >= 0.6f * longest ? 1 : (ext.z >= ext.x ? 2 : 0);  // the principal axis; hanging things prefer y
+        const float la = axis_of(lo, a), ha = axis_of(hi, a), aa = axis_of(attach, a);
+        const bool nearIsLow = (a == 1 && aa >= la && aa <= ha) ? false : std::fabs(aa - la) <= std::fabs(aa - ha);
+        const float length = ha - la;
+        if (length < 1e-4f)
+            return make_error(c.pointer + "/part: the part '" + c.part + "' has no length for a chain to follow",
+                              "Choose a part with some extent (model.info shows each part's bounds), or give the "
+                              "chain another part.");
+        const int b1 = a == 0 ? 1 : 0, b2 = a == 2 ? 1 : 2;
+        const float mid1 = (axis_of(lo, b1) + axis_of(hi, b1)) * 0.5f,
+                    mid2 = (axis_of(lo, b2) + axis_of(hi, b2)) * 0.5f;
+        const float h1 = (axis_of(hi, b1) - axis_of(lo, b1)) * 0.5f, h2 = (axis_of(hi, b2) - axis_of(lo, b2)) * 0.5f;
+        const bool line = std::min(h1, h2) < 0.25f * std::max(h1, h2);  // a flat part (a cape): a row; otherwise a ring
+        std::vector<Vec3> starts;
+        for (int i = 0; i < c.count; ++i) {
+            float o1 = 0, o2 = 0;
+            if (c.count > 1) {
+                if (line) {
+                    const float t = ((float(i) + 0.5f) / float(c.count) - 0.5f) * 1.8f;
+                    (h1 >= h2 ? o1 : o2) = t * (h1 >= h2 ? h1 : h2);
+                } else {
+                    float sn = 0, cs = 1;
+                    det::sin_cos(6.2831853f * float(i) / float(c.count), sn, cs);
+                    o1 = cs * h1 * 0.8f;
+                    o2 = sn * h2 * 0.8f;
+                }
+            }
+            Vec3 st{};
+            set_axis(st, a, nearIsLow ? la : ha);
+            set_axis(st, b1, mid1 + o1);
+            set_axis(st, b2, mid2 + o2);
+            starts.push_back(st);
+        }
+        Vec3 dir{};
+        set_axis(dir, a, nearIsLow ? 1.0f : -1.0f);
+        for (int sd = 0; sd < (c.mirror ? 2 : 1); ++sd) {
+            const char side = c.mirror ? (sd == 0 ? 'l' : 'r') : char(0);
+            for (int i = 0; i < c.count; ++i) {
+                Vec3 st = starts[std::size_t(i)];
+                if (sd == 1) st.x = 2.0f * f.x0 - st.x;
+                Vec3 d = dir;
+                if (sd == 1) d.x = -d.x;
+                std::string parent = fromName;
+                int parentIdx = fromIdx;
+                for (int k = 1; k <= c.segments; ++k) {
+                    Work w;
+                    w.chainBone = true;
+                    w.t.name = rig_chain_bone_name(c, i, k, side);
+                    w.t.role = "chain";
+                    w.t.index =
+                        k;  // with the side, what Rig3D::find_role looks a bone up by (strands share it: see chainIndex)
+                    w.t.side = side ? std::string(1, side) : std::string();
+                    w.t.chain = rig_chain_name(c);
+                    w.t.parent = parent;
+                    w.parentIdx = parentIdx;
+                    w.leaf = k == c.segments;
+                    w.chainIndex = i + sd * c.count;
+                    w.segment = k;
+                    w.head = st + d * (length * float(k - 1) / float(c.segments));
+                    w.tail = st + d * (length * float(k) / float(c.segments));
+                    w.headSource = w.tailSource = RigSource::Part;
+                    w.parts = {pi};
+                    parent = w.t.name;
+                    parentIdx = int(W.size());
+                    W.push_back(std::move(w));
+                }
+            }
+        }
+    }
+
+    for (const RigChain& c : doc.chains)  // the bone a chain hangs from has a child now
+        if (const auto it = indexOf.find(c.from.empty() ? std::string("root") : c.from); it != indexOf.end())
+            W[std::size_t(it->second)].leaf = false;
+
     // ---- the result
+    std::map<std::string, int> chainSegments;
     for (std::size_t i = 0; i < W.size(); ++i) {
         const Work& w = W[i];
         RigBoneFit b;
@@ -647,6 +803,10 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
         b.role = w.t.role;
         b.index = w.t.index;
         b.side = w.t.side;
+        b.chain = w.t.chain;
+        b.chainIndex = w.chainIndex;
+        b.secondary = w.chainBone;
+        b.segment = w.chainBone ? w.segment : (w.t.chain.empty() ? 0 : ++chainSegments[w.t.chain]);
         b.parent = w.t.parent;
         b.parentIndex = w.parentIdx;
         b.head = w.head;
@@ -756,6 +916,11 @@ Json rig_fit_to_json(const RigFit& fit) {
         o["tail"] = to_json(b.tail);
         o["headSource"] = rig_source_name(b.headSource);
         if (b.leaf) o["tailSource"] = rig_source_name(b.tailSource);
+        if (!b.chain.empty()) {
+            o["chain"] = b.chain;
+            o["chainIndex"] = b.chainIndex;
+            o["segment"] = b.segment;
+        }
         if (!b.parts.empty()) o["parts"] = b.parts;
         bones.push_back(o);
     }

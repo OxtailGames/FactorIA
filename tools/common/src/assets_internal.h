@@ -170,6 +170,11 @@ void register_skin3d_commands(
 void register_anim3d_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // anim3d.* and ik3d.* (assets_anim3d.cpp, docs/ANIMATION.md)
+void register_anim3d_extra_commands(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // more anim3d.* commands (assets_anim3d_extra.cpp, docs/ANIMATION.md)
+void register_anim3d_clean_command(CommandRegistry& registry,
+                                   const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
 void register_model_uv_command(CommandRegistry& registry,
                                const std::string& projectDir);  // model.uv (assets_model_uv.cpp)
 void register_model_texture_commands(
@@ -190,6 +195,8 @@ struct ModelThumbnail {
 };
 ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
                                       int side);
+void register_model_hair_commands(CommandRegistry& registry,
+                                  const std::string& projectDir);  // model.hair_cards (assets_model_hair.cpp)
 void register_model_variants_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.variants (assets_model_variants.cpp)
 void register_model_import_clean_command(

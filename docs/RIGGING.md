@@ -42,6 +42,8 @@ vertex carries up to four bones with normalised weights, computed from the docum
 | `rig.create {path, model, template, options?, parts?, landmarks?, strict?, output?, skin?, doc?, overwrite?, bake?}` | Writes a document, fits the template to the model, bakes the `.glb`. A `generic` rig gets one bone per part of the model. |
 | `rig.fit {path, parts?, landmarks?, options?, symmetryX?, strict?, skin?, dryRun?, bake?, overwrite?}` | Changes what the fit is told (merged key by key; null removes a key), checks the whole document, writes it, answers with the fit and bakes again. With nothing to change it only shows the fit. `dryRun` shows the fit the changes would give without writing. |
 | `rig.info {path, fit?}` | Validity with ALL issues (JSON pointer, what is wrong, fix, "did you mean"), the output, whether the `.glb` is fresh, and the fit. Read-only. |
+| `rig.add_chain {path, part, from?, segments?, count?, name?, mirror?, bake?, overwrite?}` | Records a chain of swinging bones along a model part (hair, a cape, a skirt, ears), fits and bakes again; see "Secondary chains". Writes nothing when a name is wrong or the fit fails. |
+| `rig.remove_chain {path, name, bake?, overwrite?}` | Takes a chain out of the document, fits and bakes again. |
 | `rig.bake {path?, force?, dryRun?, overwrite?, mergeParts?}` | Bakes the documents whose `.glb` is missing or stale (one with `path`; `force` also the fresh ones), with provenance and a recipe in `assets.json`. `mergeParts` welds the parts that share a material into one submesh (see "The `.glb`"). |
 
 The `skin3d.*` commands (below) change the document's `skin` section and look at the weights.
@@ -99,7 +101,7 @@ lists each template's options and exact words; `rig.templates {name}` lists its 
   bottom), and a leaf's tail defaults to the opposite side of the part. `rig.create` with the generic template writes one bone per
   model part; edit the file to give them a hierarchy.
 
-A rig has at most **64 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
+A rig has at most **128 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
 
 ## How the fit works
 
@@ -200,7 +202,8 @@ follows or is centred on; a part name the model does not have is an error with a
 | `auto` (default) | `heat`, except in a `generic` rig, where the bones were placed on parts and every part is `rigid`. | Most models. |
 
 A vertex may follow only the bones that claim its part in the fit and their neighbours in the hierarchy (a part no bone claims may
-follow all of them). A blend never reaches further than `maxHops` bones from the strongest bone of the vertex. Then the weights are
+follow all of the template's bones; the bones of a document chain, see "Secondary chains", are never anyone's neighbour or choice but
+their own part's). A blend never reaches further than `maxHops` bones from the strongest bone of the vertex. Then the weights are
 smoothed `smooth` passes over the surface, limited to `maxInfluences` and normalised, and the edits are applied in order. `locality`
 (0.05 to 20) shapes the heat solve: higher keeps each bone's weights close to it (short blends at the joints), lower spreads them.
 
@@ -223,7 +226,7 @@ weights are recomputed with the edit before anything is written, so an unknown b
 | `smooth` | `iterations` (1 to 50), `strength` (0 to 1, default 0.5) | Moves each selected vertex's weights towards the average of its neighbours on the surface (welded by position); neighbours outside the selection take part, so the border blends in. |
 | `normalize` | `threshold` (0 to 0.5, default 0.01) | Drops the influences under the threshold (a vertex keeps at least its strongest) and rescales to sum 1. |
 | `limit` | `max` (1 to 4) | Keeps the `max` strongest influences of each vertex. |
-| `mirror` | `from` (`l` = +X, `r` = -X) | Copies the weights of one side to the other: each vertex is paired with the vertex nearest to its mirror image across `symmetryX` (preferring a vertex of the mirrored part, `arm_l` <-> `arm_r`), and takes its weights with every bone swapped for its opposite (`arm_upper_l` <-> `arm_upper_r`; bones on the centre line keep themselves). A vertex with no partner within 2% of the model's size keeps its weights and is counted in `mirrorUnmatched`. |
+| `mirror` | `from` (`l` = +X, `r` = -X) | Copies the weights of one side to the other: each vertex is paired with the vertex nearest to its mirror image across `symmetryX` (preferring a vertex of the mirrored part, `arm_l` <-> `arm_r`), and takes its weights with every bone swapped for its opposite (`arm_upper_l` <-> `arm_upper_r`; bones on the centre line keep themselves). A vertex with no partner within 2% of the model's size keeps its weights and is counted in `mirrorUnmatched`. Strands with no side (a skirt, a cape) pair with the strand whose head is their reflection, within the same 2%: with an odd count the strands with no partner are not copied onto another strand, and the vertices that follow them are counted in `mirrorUnmatched` too. |
 
 ### Rig commands
 
@@ -264,13 +267,59 @@ The bones of the `.rig.glb` are animated with `*.anim.json` 3D clips (`format` `
 bent by the `IK3D` component; all of it is described in [ANIMATION.md](ANIMATION.md) ("3D bone clips", "3D IK", "Generators",
 "Retargeting", "Previewing a clip"). In short:
 
-- `anim3d.generate {rig, kind}` writes a walk, run, trot, gallop, idle, swing or hit clip from the skeleton's proportions.
+- `anim3d.generate {rig, kind}` writes a walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death, fall, wave, climb, sit, turn or push clip from the skeleton's proportions.
 - `anim3d.retarget {path, to, out}` carries a clip to another rig by the (role, index, side) of its bones, keeping planted feet.
 - `anim3d.preview {path, rig}` draws a filmstrip of the clip on the model without a window (`yaws` for several angles).
 - The editor's Animation panel edits these clips on the posed model: pick a bone, turn it with a gizmo or drag an IK handle, and the result is
   keyed with `anim3d.set_keys` / `ik3d.key` (see [EDITOR.md](EDITOR.md), "3D bone clips"). Its Weights button is `skin3d.preview`.
 - Keep the same bone names in a rig that a clip names: re-fitting a rig (`rig.fit`) keeps them, but a different `options` (spine
   count, tail segments) changes which bones exist, and a clip that names one that is gone says so (`anim3d.info {path, rig}`).
+
+## Secondary chains
+
+A chain is a row of bones along one model part that a SpringBones component can swing: hair, a cape, a skirt, ears, a scarf. It is
+part of the document (`chains`), so `rig.fit` and `rig.bake` place the bones again whenever the model changes:
+
+```json
+"chains": [
+  {"part": "hair", "from": "head", "segments": 4},
+  {"part": "skirt", "from": "root", "segments": 3, "count": 8},
+  {"name": "ear", "part": "ear_l", "from": "head", "segments": 2, "mirror": true}
+]
+```
+
+`rig.add_chain {path, part, from?, segments?, count?, name?, mirror?}` writes one (and `rig.remove_chain {path, name}` takes it
+out); `rig.info` lists the chains with their bones and length.
+
+`model.hair_cards {path, region, guides, rig, ...}` (MODELING_EDITING.md, "Hair cards") grows the hair cards of a model and adds their chain through this command in one call.
+
+- `part` is the model part the chain hangs from; a part the model does not have is an error that lists the parts. `from` is the bone of
+  the template the first chain bone hangs from (default `root`; `head` for hair); a bone the template does not have is an error
+  with "did you mean".
+- The bones run along the part's longest axis (the vertical one when it is at least 0.6 of the longest, so hair, capes and skirts hang
+  down), from the end of the part nearest the `from` bone to the far end, in `segments` equal bones (1 to 16). The first one is a child of
+  `from`, each next one a child of the one before.
+- `count` (1 to 32) puts that many chains side by side across the part's section: a ring for a skirt, a row for a flat part such as a
+  cape. `mirror` makes a left and a right set (the left is the +X side of the symmetry plane), `count` per side: it is how ears are made
+  from one part.
+- The bones are named `<name>_<strand>_<segment>` (`hair_0_2`, `ear_0_1_l`), `name` being the chain's `name` or the part's name.
+  Their role is `chain`, `chain` carries the chain's name and `chainIndex` the strand (unique in the chain: the `_r` strands of a
+  mirrored chain follow the `_l` ones), both in `rig.info`'s fit and in the baked `.glb`'s node extras (`chain`, `chainIndex`), where
+  SpringBones finds them. The part follows only its chain's bones (see the skin paragraph below). A chain bone's `index` is its
+  segment and its `side` is `l` or `r` on a mirrored chain, but several strands share them: find a chain bone by `chain` + `chainIndex` +
+  `segment`, not by role. A chain cannot be called like the template's own chain (`tail` on a quadruped, a bird, a generic or a `tail` rig;
+  `chain` on a `chain` rig): `rig.add_chain` names a chain of the part `tail` `tail_2` there, and a `name` that is taken is an error.
+- The skin has at most 128 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
+  and how many are left: lower `segments` or `count`, drop `mirror`, or lower the template's options.
+
+- The skin of a part with chains does not use `heat`: its report says `method: "chain"`. Each vertex of the part follows only that
+  part's chain bones and the `from` bone, never a limb or any other bone. It picks the strand (one chain of `count`) whose segments are
+  nearest, and blends along that strand: each bone has full weight in the middle of its segment and fades into the next one over
+  one segment, and the `from` bone fades out over the first segment, so the root of the chain is all `from` and the hair stays with the head. No other part ever
+  follows a chain bone. `parts.<part>.bone` still binds the part to the bone you name instead, and `skin3d.*` edits (set, add,
+  smooth, normalize, limit, mirror, which pairs `_l` and `_r` chain bones and maps a strand with no side, such as one of a skirt, to the strand of the same chain and segment on the other side of the symmetry plane) work on chain bones like any other. A `method` asked for such a part is not used, and the skin report's warnings say so.
+
+The result of `rig.add_chain` ends with the SpringBones component to add to the entity.
 
 ## Limits and known gaps
 
@@ -284,4 +333,4 @@ bent by the `IK3D` component; all of it is described in [ANIMATION.md](ANIMATION
   bake the rig again (`rig.bake {"force": true}`): the rig only learns of the picture once it exists. `rig.bake` warns when a
   textured model has not been baked.
 - A model document is the only thing a rig fits (not a `.glb` you imported); merged and LOD results are not used.
-- At most 64 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.
+- At most 128 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.

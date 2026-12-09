@@ -64,6 +64,7 @@ that way.
 | `bevel_edges` | Rounds or chamfers only the chosen edges (like `bevel`, which does every sharp edge). | `edges`, `width` (0.05), `segments` (2), `roundness` (1) |
 | `delete_faces` | Removes the chosen faces; the hole is left open. | `faces` |
 | `assign_faces` | Moves the chosen faces to another part and/or material without changing the shape. | `faces`, `toPart`, `toMaterial` (at least one) |
+| `hair_cards` | Grows hair cards over the chosen faces (see "Hair cards" below); the children stay. | `region` (a face query), `guides`, `density` (200), `width` (0.02), `widthTip` (0.005), `segments` (4), `clump` (0.3), `jitter` (0.3), `seed`, `newPart` (`hair`), `newMaterial` |
 
 **Parts are kept.** Every face keeps the part of the face it came from. The walls of an extrusion and the ring of an inset
 are new faces: they take `newPart` / `newMaterial` (a part name of your choice, or a key of `materials`) or, left out, the
@@ -344,3 +345,62 @@ The pixels you painted are stored at the atlas positions of the moment you paint
 **Staleness.** The recipe of the model records the image document (its hash and the layers it reads), the decal images and the textures of the materials, and the style palette for `vertexColors.palette: "style"`. A change to any of them, or an image document whose picture is not current, makes the model stale for `model.info`, `project.validate` and `assets.regenerate`; the bake then renews the texture and the `.glb`.
 
 **Cost and limits.** The occlusion and thickness maps trace `samples` rays per texel of the atlas, so the time grows with `size` squared times `samples`. Use `model.bake_maps` with a small `size` to try values, and bake at the final size once (a model is baked again whenever anything it depends on changes). The atlas holds the whole model in one picture: a model with several textures per part, or a texture per instance, is not possible. Texels that two triangles share (the `overlap` of the report, from projected parts such as `planar`) show what is painted on both. Rays see the model as built: nothing else of the scene occludes it.
+
+## Hair cards
+
+`hair_cards` wraps the scalp (or the fur skin) like the other edits: its `children` are kept as they are and the cards are
+added as their own part (`newPart`, default `hair`, so `rig.add_chain` can weight it to a chain of bones). `region` is a face
+query on the merged children; the cards grow only on those faces.
+
+- **Where.** `round(area x density)` roots are spread over the region's area (a bigger face gets more) with `seed`; the same
+  seed gives the same bytes. The area is measured in the model's space, so `density` is cards per square metre of the finished
+  model: the same scalp under a node with `scale` 2 has four times the area and gets four times the cards (`width` and the guides stay in the
+  scalp's space and are scaled with it). A count that would not fit the triangle and vertex limits of a model fails and says how low
+  `density` can go; a region with no faces gives a warning and no cards.
+- **Shape.** `guides` are curves from the root to the tip, in the space of the children. A card bends like the blend of its
+  three nearest guides; the shape of a guide is measured from its first point and turned from the surface normal under
+  that point to the normal at the card's root. `clump` pulls the card towards the nearest guide alone (more at the tip),
+  `jitter` varies its length (up to 25 %), lean and twist.
+- **Strip.** `segments` quads from the root to the tip, `width` to `widthTip` wide, facing away from the surface (a strand
+  that leaves the surface straight up takes a seeded facing). The normal a guide is turned from is the surface normal at the point
+  of the region nearest the guide's root (the vertex normals blended there), so a root on a big face next to a wall takes the face's normal. uv u runs across the card and v from the root (0) to the tip (1).
+  The tangent the mesh computes from the uvs runs across the card, not along the strand: use `hairFlowMap` with the generated texture, or `anisotropyRotation` 90 without a flow
+  map. A card has one side, so its material needs `doubleSided: true`.
+- **Texture.** `make_hair_strand_texture` (fa/scene/hair_strand_texture.h) draws a matching picture: A = strand alpha (strands
+  thin and fade towards the tip), RG = the flow direction as `0.5 + 0.5 d` in the shader's frame (x = along the mesh tangent, across the card; y = along the
+  bitangent, which points to the root, so towards the tip is y < 0), B = a tone per strand and per clump. Use it as the normal map with
+  `hairFlowMap`; `make_hair_strand_color_texture` gives the base colour (grey tone, same alpha), since the strand picture itself would tint the hair.
+
+**What the picture costs.** A strand picture is `textureSize` x `textureSize` x 4 bytes in memory: 256 (the command's default) is
+256 KB, 1024 is 4 MB, 2048 (the command's limit) is 16 MB. The command holds two of them at once (the strand picture and the
+colour one drawn from it) besides the encoded `.png` files, and the game loads each `.png` as a texture of the same size. The C++
+`make_hair_strand_texture` allows 4096 (64 MB a picture). The strands of a card are thin: if they show at a few hundred pixels on
+screen, 256 to 512 is enough.
+
+### The command: `model.hair_cards`
+
+`model.hair_cards {path, region, guides, ...}` does the whole recipe in one call, with the same node and fields as above:
+
+On a node that exists, what the call does not give stays as it was: the part, the material name, the material's colour, roughness and
+hair factors.
+
+1. It adds the `hair_cards` node (the `scalp` node's id, or everything in the document, becomes its children) or, when a node
+   with the id `name` (default `hair`) is already there, changes its fields; `region` and `guides` are required for a new one.
+2. It draws the strand pictures with `make_hair_strand_texture` (`strands`, `clumps`, `wobble`, `textureSize`, `seed`) and
+   writes the base-colour one as `<model>.<name>.png`, tinted by `color`. The same arguments give the same bytes. A picture
+   that exists is replaced only when the material `material` already uses it as its texture (an earlier call made it); any
+   other file there, and a `.glb` no model document baked, needs `overwrite: true`.
+3. It adds the material `material` (default `name`) to the document: the texture as base colour and alpha, `alphaMode` clip,
+   `doubleSided`, and `hair: {strength: 1, rotation: 90}` (the strands of a card run along v). With `flowMap: true` it also
+   writes `<model>.<name>_flow.png` and the material says `hair: {flowMap: true}`; the glb carries no normal map, so set the
+   MeshRenderer's `normalMap` to that picture; until then the highlight runs across the strands. A later call without `flowMap` keeps
+   the mode the material has, and with `flowMap: false` the material stops using the old flow picture and the file stays (a MeshRenderer's `normalMap` or another material may use it; `nextSteps` says it can be deleted). The document is checked and evaluated as
+   a whole (a one-point or degenerate guide, `segments` out of range, a region the evaluator refuses, `chains`, `chainSegments`,
+   a `from` that is not a bone of the rig) before any file is written.
+4. It bakes the model and returns the number of cards, the material and a picture of the cards (`picture: false` skips it).
+5. With `rig` (the rig document of this model) it adds a chain of bones for the part with `rig.add_chain` (`chains`, default one per guide
+   up to 6, `chainSegments` bones each, from the bone `from`, default `head`), so the part is weighted to those bones and
+   the cards follow the guides when a `SpringBones` component runs. A chain of that name the rig already has is kept and baked again.
+
+A material's `hair` object takes `strength`, `shift`, `secondaryShift`, `secondaryColor`, `wrap`, `flowMap` (true: the strand
+direction picture is the MeshRenderer's normal map) and `rotation` (degrees, turns the highlight direction).

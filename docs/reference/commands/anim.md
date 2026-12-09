@@ -47,13 +47,14 @@ Find what is wrong with a clip, and with how it fits its character.
 
 Capabilities: read, state
 
-Checks clips and returns {checked, findings, ok, samples, notes}. Each finding is {kind, severity, clip, track?, part?, message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys all hold one value), `loop_jump` (a looping clip whose last pose differs from its first, so it snaps every cycle; angles take the short way round), `unknown_part` (a track that names no part of the entity, or a part without the component), `leaves_view` (a part that is in the camera view in some poses and completely outside it in others), `ik_out_of_reach` (an IK2D whose target cannot be reached in some poses) and `invalid_clip` (the file does not load). With `path` alone only the first two run (the clip file alone); with `entity` the clip is also posed `samples` times along its length (the entity is put back as it was) for the rest, and all of the Animator's clips are checked unless `clip` names one. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
+Checks clips and returns {checked, findings, ok, samples, notes}. Each finding is {kind, severity, clip, track?, part?, message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys all hold one value), `loop_jump` (a looping clip whose last pose differs from its first), `unknown_part` (a track that names no part of the entity, or a part without the component), `leaves_view` (a part that is in the camera view in some poses and completely outside it in others), `ik_out_of_reach` (an IK2D whose target cannot be reached in some poses), `foot_skate` (3D clips: a planted foot slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call) and `invalid_clip` (the file does not load). A 3D bone clip is checked for no_change, loop_jump, bones the rig lacks (unknown_part) and foot_skate; the rig is `rig`, else the clip's own, else the entity's Animator `model` or mesh (without one a note says so); it is never posed. A 2D clip with `path` alone gets only the first two; with `entity` it is also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless `clip` names one. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `entity` | string | no | Entity with the Animator whose clips to check (id or name). |
 | `path` | string | no | One clip file to check (with `entity`: checked against that entity). |
 | `clip` | string | no | With `entity`: check only this clip of Animator.clips. |
+| `rig` | string | no | For a 3D clip: the baked rig (.rig.glb) it is for; default the clip's own `rig`, then the entity's Animator model or mesh. |
 | `samples` | integer | no | Poses to check along the clip. Default 24. |
 
 ## `anim.create_clip` (modifies state)
@@ -317,6 +318,43 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 | `feel` | any | no | Game feel action(s) to run, each {action: shake\|hitStop\|flash\|knockback\|push\|squash\|spawn\|sound, ...options}; on set_event they replace the old ones, null or [] removes them. |
 | `extendDuration` | boolean | no | Lengthen the clip when t is past its end. |
 
+## `anim3d.clean` (modifies state)
+
+Since 0.48.0.
+
+Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip.
+
+Capabilities: read, writeProject
+
+Writes a new `factoria.anim3d/1` clip and leaves the source alone. `path` is a 3D .anim.json, or a skinned .glb with `clip` naming one of its glTF animations; `rig` defaults to the clip's own rig, or the .glb itself. Result: `report` (keys before and after, rotation error, foot skate before and after, contacts) and `$image`, a before/after sheet (source above, cleaned below; `previewOut` keeps it as a PNG). Refuses to replace a file unless `overwrite`. Deterministic. Steps, options and example: docs/animation/ANIMATION_3D.md, "Cleaning an imported clip".
+
+Steps, in order: `jitter` smooths every track; `detectContacts` finds when each foot stands (`contactHeight`, `contactSpeed`, `minContactTime`) and writes the contacts; `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`; `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet (`supportMargin`); then keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units. A glTF animation has no contacts, so `lockFeet` needs `detectContacts` there. `out` defaults to `<stem>_clean.anim.json` beside the clip, or `anim/<glb name>_<clip>.anim.json` for a .glb; the recipe is recorded, so assets.regenerate makes it again. Example: {"path":"assets/models/hero.glb","clip":"Walk","jitter":0.4,"detectContacts":true,"lockFeet":true} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A 3D clip (.anim.json) or a skinned .glb with `clip`. Project-relative. Path the command reads. |
+| `clip` | string | no | The name of the glTF animation to clean (only with a .glb as `path`). |
+| `rig` | string | no | The baked rig or skinned .glb whose bones the clip drives (default: the rig recorded in the clip, or the .glb itself). Path the command reads. |
+| `out` | string | no | Where to write the cleaned clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `jitter` | number | no | Smoothing strength from 0 (none, default) to 1 (a Gaussian of 3 frames). |
+| `lockFeet` | boolean | no | Hold each foot still on the ground while its contact lasts (needs contacts). |
+| `rootOverFeet` | boolean | no | Keep the root over the planted feet (needs lockFeet). |
+| `detectContacts` | boolean | no | Find the foot contacts from the motion and write them into the clip. |
+| `mergeContacts` | boolean | no | With detectContacts: keep the contacts the clip already has too (default true). |
+| `errorBudget` | number | no | Degrees a rotation may differ after key reduction (default 0.5). |
+| `translationBudget` | number | no | Model units a translation or scale may differ after key reduction (default 0.002). |
+| `fps` | number | no | Frames per second of the work grid (default 30). |
+| `contactHeight` | number | no | Model units from its lowest height within which a foot is on the ground (default 0.03). |
+| `contactSpeed` | number | no | Fastest a planted foot may move relative to the ground, units per second (default 0.3). |
+| `minContactTime` | number | no | Seconds a foot must stay down to count as a contact (default 0.1). |
+| `blendFrames` | number | no | Frames a foot lock takes to blend in and out (default 3). |
+| `supportMargin` | number | no | Units the root may stray from the box around the planted feet (default 0.4). |
+| `frames` | number | no | Poses per row of the before/after sheet, 2 to 12 (default 6). |
+| `cell` | number | no | Pixels per side of each pose (default 128). |
+| `yaw` | number | no | The side to look from in degrees: 0 the front, 90 the character's left, -90 its right (default -70). |
+| `previewOut` | string | no | Keep the before/after sheet as a PNG at this project-relative path. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace the files at `out` and `previewOut` if they exist. |
+
 ## `anim3d.create` (modifies state)
 
 Since 0.16.0.
@@ -341,18 +379,18 @@ Creates the file with `duration` seconds and `loop`, no tracks. `rotation` is "e
 
 Since 0.16.0.
 
-Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions. Planted feet do not slide.
+Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.
 
 Capabilities: read, writeProject
 
-Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
+Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the whole-body actions (anim3d.generators lists them all). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
 
 Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.2,"cadence":1.0},"out":"anim/hero_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
-| `kind` | string ["walk","run","trot","gallop","idle","swing","hit"] | yes | What to generate. |
+| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push"] | yes | What to generate. |
 | `params` | object | no | The kind's parameters (anim3d.generators lists them): strideLength, cadence, bounce, armSwing, fps... |
 | `out` | string | no | Where to write the clip (ending in .anim.json). Default anim/<rig name>_<kind>.anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file if it exists. |
@@ -361,7 +399,7 @@ Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLeng
 
 Since 0.16.0.
 
-List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit) with their parameters, ranges and defaults.
+List the clip generators of anim3d.generate with their parameters, ranges and defaults.
 
 Capabilities: read
 
@@ -418,6 +456,39 @@ Capabilities: read, writeProject
 | `dt` | number | yes | Seconds to move by (negative = earlier). |
 | `extendDuration` | boolean | no | Lengthen the clip when a key moves past its end. |
 
+## `anim3d.pose` (modifies state)
+
+Since 0.48.0.
+
+Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time.
+
+Capabilities: read, writeProject
+
+Makes the pose from the rig's own proportions and keys the bones it touches at `at` (rotations, and the root's translation for a crouch); other bones and other times are left alone. `side` (l default, or r) picks the arm of the one-sided poses. `amount` (0..1, default 1) blends from the pose the clip has at `at` towards the named one. The pose `rest` puts back every channel the clip animates. `rig` defaults to the clip's own. An unknown pose or one the rig's template cannot do is refused with the poses it can; anim3d.poses lists them. Result: the clip summary plus {pose, at, amount, keys, bones, undo}. Example: {"path":"anim/hero_wave.anim.json","pose":"arm_up","at":0.4,"side":"r"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was, which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `rig` | string | no | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+| `pose` | string | yes | The pose name: see anim3d.poses. |
+| `at` | number | yes | Seconds into the clip where the pose is keyed. |
+| `side` | string ["l","r"] | no | Which arm the one-sided poses use (default l). |
+| `amount` | number | no | Blend from the clip's current pose, 0 to 1 (default 1). |
+
+## `anim3d.poses`
+
+Since 0.48.0.
+
+List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given.
+
+Capabilities: read
+
+For each pose of the catalog: its doc, the rig templates it is made for, whether it takes a `side`, and for this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, another template) and a `hint` with the poses it can be given. Nothing is written. Key one into a clip with anim3d.pose. Example: {"rig":"assets/models/hero.rig.glb"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+
 ## `anim3d.preview` (modifies state)
 
 Since 0.16.0.
@@ -426,7 +497,7 @@ Draw a 3D bone clip as a filmstrip: the baked rig posed at evenly spaced times, 
 
 Capabilities: read, state
 
-The way to SEE a clip without a window. It poses the rig's skin with the clip at `frames` times (a looping clip does not repeat its first pose at the end) and draws each with the software renderer of model.preview (no graphics device, the same pixels on every machine), all framed the same way so the motion reads across the strip. Under each pose: its time and the bones the clip's contacts say are on the ground. The mesh is skinned with the vertex weights stored in the .glb (rigid per bone as rig.bake writes them). `yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to keep it. Nothing in the project changes otherwise. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb","frames":8}
+The way to SEE a clip without a window. It poses the rig's skin with the clip at `frames` times (a looping clip does not repeat its first pose at the end) and draws each with the software renderer of model.preview (no graphics device, the same pixels on every machine), all framed the same way so the motion reads across the strip. Under each pose: its time and the bones the clip's contacts say are on the ground. The mesh is skinned with the vertex weights stored in the .glb (rigid per bone as rig.bake writes them). `yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to keep it. Nothing in the project changes otherwise. `springs` draws the chains the rig marks (rig.add_chain, the tail and chain templates) swung by the spring simulation of the SpringBones component instead of straight, so hair, a tail or a cape can be judged without a game. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb","frames":8}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -437,6 +508,7 @@ The way to SEE a clip without a window. It poses the rig's skin with the clip at
 | `yaw` | number | no | The side to look from in degrees: 0 the front (+Z), 90 the character's left (+X), -90 its right (default -70). |
 | `yaws` | array | no | Several sides in one sheet: one row of `frames` poses per angle (instead of `yaw`), at most 6 angles and 48 poses. Example [-70, 0, 90]. |
 | `pitch` | number | no | Degrees above the horizon (default 10). |
+| `springs` | any | no | true, or an object with the values of a SpringBones component, draws the spring chains of the model (hair, a tail, a cape) swung by the engine's own simulation instead of straight: it runs at 1/60 s from time 0 through the last pose (at most 7200 steps) and each pose shows the chains at that moment. Left out or false: the animated poses only. |
 | `out` | string | no | Keep the picture as a PNG at this project-relative path (needs the writeProject capability). Left out, it is a temporary file under .factoria/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. |
 

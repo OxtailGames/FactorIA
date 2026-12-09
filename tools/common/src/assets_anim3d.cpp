@@ -7,8 +7,10 @@
 #include <array>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 
+#include "assets_anim3d_internal.h"
 #include "assets_internal.h"
 #include "assets_shots.h"
 #include "fa/core/asset_manifest.h"
@@ -22,6 +24,7 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/tooling/anim3d_tools.h"
 #include "fa/tooling/model_view.h"
 #include "fa/tooling/project_fs.h"
@@ -32,296 +35,6 @@
 namespace fa::assets_detail {
 
 namespace {
-
-using picture::Canvas;
-
-Json obj(std::initializer_list<std::pair<const char*, Json>> props) {
-    Json p = Json::object();
-    for (const auto& [k, v] : props) p[k] = v;
-    return p;
-}
-Json str_prop(const char* what) { return Json::object({{"type", "string"}, {"description", what}}); }
-Json bool_prop(const char* what) { return Json::object({{"type", "boolean"}, {"description", what}}); }
-Json num_prop(const char* what, double lo, double hi) {
-    return Json::object({{"type", "number"}, {"minimum", lo}, {"maximum", hi}, {"description", what}});
-}
-Json obj_prop(const char* what) { return Json::object({{"type", "object"}, {"description", what}}); }
-
-double round_to(double v, int decimals) {
-    const double k = std::pow(10.0, decimals);
-    return std::round(v * k) / k;
-}
-
-double number_arg(const char* command, const Json& a, const char* key, double def, double lo, double hi,
-                  const char* hint) {
-    if (!a.contains(key) || a[key].is_null()) return def;
-    if (!a[key].is_number())
-        fail("invalid_argument",
-             std::string(command) + ": `" + key + "` must be a number, got " + describe_json_value(a[key]) + ".", hint);
-    const double v = a[key].get<double>();
-    if (!(v >= lo && v <= hi))
-        fail("invalid_argument", std::format("{}: `{}` must be from {} to {}, got {}.", command, key, lo, hi, v), hint);
-    return v;
-}
-
-// ---- files --------------------------------------------------------------------------------------------------------------------------------
-
-constexpr const char* kClipSuffix = ".anim.json";
-
-const char* const kClipHint =
-    "Clip files end in .anim.json and live in the project, e.g. \"anim/hero_walk.anim.json\".";
-
-Json issues_json(const std::vector<ClipIssue>& issues) {
-    Json list = Json::array();
-    for (const ClipIssue& i : issues)
-        list.push_back(obj({{"pointer", i.pointer}, {"message", i.message}, {"hint", i.hint}}));
-    return list;
-}
-
-std::string clip_path_arg(const char* command, const Json& a, const char* key) {
-    if (!a.contains(key) || !a[key].is_string() || a[key].get<std::string>().empty())
-        fail("invalid_argument", std::string(command) + ": give `" + key + "`, the clip file.", kClipHint);
-    auto norm = fs::normalize_checked(a[key].get<std::string>());
-    if (!norm.ok() || norm->empty())
-        fail("invalid_argument",
-             std::string(command) + ": `" + key + "` '" + a[key].get<std::string>() +
-                 "' is not a path inside the project.",
-             kClipHint);
-    if (!ends_with(to_lower(*norm), kClipSuffix))
-        fail("invalid_argument", std::string(command) + ": `" + key + "` '" + *norm + "' does not end in .anim.json.",
-             kClipHint);
-    return *norm;
-}
-
-std::vector<std::string> clip3d_files(const std::string& projectDir) {
-    ProjectRootGuard root(projectDir);
-    std::vector<std::string> out;
-    for (const std::string& f : fs::list(".", true, ".json")) {
-        if (!ends_with(to_lower(f), kClipSuffix)) continue;
-        auto text = fs::read_text(f);
-        if (!text.ok()) continue;
-        auto json = parse_json(*text, f);
-        if (json.ok() && is_anim3d_json(*json)) out.push_back(f);
-    }
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
-// The clip file as JSON.
-Json read_clip_json(const std::string& projectDir, const std::string& rel) {
-    auto text = tooling_detail::read_file(project_file(projectDir, rel));
-    if (!text) {
-        const std::vector<std::string> all = clip3d_files(projectDir);
-        fail("not_found", "'" + rel + "' does not exist.",
-             all.empty() ? "anim3d.generate makes a clip from a rig; anim3d.create writes an empty one."
-                         : did_you_mean(rel, all) + " 3D clips: " + join(all, ", ") + ".");
-    }
-    auto json = parse_json(*text, rel);
-    if (!json.ok())
-        fail("invalid_document", json.error().message,
-             json.error().hint.empty() ? "Fix the JSON syntax; schemas/anim3d.schema.json describes the format."
-                                       : json.error().hint);
-    if (!is_anim3d_json(*json))
-        fail("invalid_argument",
-             "'" + rel + "' is not a 3D bone clip (its `format` is not \"" + std::string(kAnim3DFormat) + "\").",
-             "A 2D clip (\"factoria.anim/1\") is edited with the anim.* commands; anim3d.create writes a 3D one.");
-    return std::move(*json);
-}
-
-std::shared_ptr<const Anim3DClip> parse_clip_or_fail(const Json& json, const std::string& rel) {
-    std::vector<ClipIssue> issues;
-    auto clip = parse_anim3d(json, rel, &issues);
-    if (!clip.ok())
-        throw CommandError("invalid_document", clip.error().message,
-                           clip.error().hint.empty() ? "schemas/anim3d.schema.json describes the format."
-                                                     : clip.error().hint,
-                           obj({{"path", rel}, {"issues", issues_json(issues)}}));
-    return *clip;
-}
-
-std::shared_ptr<const Anim3DClip> read_clip(const std::string& projectDir, const std::string& rel) {
-    return parse_clip_or_fail(read_clip_json(projectDir, rel), rel);
-}
-
-void check_can_write(const char* command, const std::string& projectDir, const std::string& rel, bool overwrite) {
-    std::error_code ec;
-    (void)project_write_file(projectDir, rel);  // refused before any work: managed folders, links out of the project
-    if (!overwrite && stdfs::exists(project_file(projectDir, rel), ec))
-        fail("exists", std::string(command) + ": '" + rel + "' already exists.",
-             "Pass overwrite: true to replace it, or choose another path.");
-}
-
-// Writes the clip and its record in assets.json. `made` is the provenance of a clip a command made again from a recipe (anim3d.generate,
-// anim3d.retarget); null for every edit: the clip then keeps its record, minus the recipe (a stale hand edit must not be overwritten by
-// assets.regenerate), and a clip without a record gets "original" (made by hand with the anim3d commands).
-// Returns the provenance the clip had before (null when it had none): the undo puts it back. `exact` (anim3d.restore) sets the provenance to `made`
-// as it is, null removing it, instead of the rules above.
-Json write_clip_json(const std::string& projectDir, const std::string& rel, const Json& json,
-                     const Json& made = nullptr, bool exact = false) {
-    require_usable_manifest(
-        projectDir);  // before any file changes: a broken assets.json must not leave a written clip and an error
-    std::string err;
-    if (!tooling_detail::write_file(project_write_file(projectDir, rel), dump_json(json), &err))
-        fail("failed", "Cannot write '" + rel + "': " + err, "Check that the folder is writable.");
-    clear_anim3d_cache();  // the next load reads the file again, whatever its modification time says
-    ProjectRootGuard root(projectDir);
-    Json previous = nullptr;
-    auto r = assets::update_entry(rel, [&](Json& e) {
-        if (e.contains("provenance") && e["provenance"].is_object()) previous = e["provenance"];
-        if (exact) {
-            if (made.is_object())
-                e["provenance"] = made;
-            else
-                e.erase("provenance");
-            return;
-        }
-        if (made.is_object()) {
-            e["provenance"] = made;
-            return;
-        }
-        if (e.contains("provenance") && e["provenance"].is_object()) {
-            Json& p = e["provenance"];
-            if (p.contains("recipe")) {
-                p.erase("recipe");
-                const std::string note = "Edited by hand with the anim3d commands after it was made; the recipe was "
-                                         "removed so assets.regenerate does not overwrite the edit.";
-                p["notes"] =
-                    p.contains("notes") && p["notes"].is_string() ? p["notes"].get<std::string>() + " " + note : note;
-            }
-            return;
-        }
-        e["provenance"] = obj({{"origin", "original"},
-                               {"ai", false},
-                               {"kind", "anim3d"},
-                               {"provider", "factoria anim3d"},
-                               {"license", "CC0-1.0"},
-                               {"author", "factoria"},
-                               {"notes", "Keyed with the anim3d commands."},
-                               {"date", assets::today()}});
-    });
-    if (!r.ok())
-        fail("failed", "The clip '" + rel + "' was written, but assets.json was not updated: " + r.error().message,
-             r.error().hint);
-    return previous;
-}
-
-// The provenance of a clip anim3d.generate or anim3d.retarget made: the recipe holds the call and the SHA-256 of the rigs and the source clip.
-Json made_clip_provenance(const std::string& projectDir, const char* command, Json recipeArgs,
-                          const std::vector<std::string>& inputs, const std::string& notes) {
-    return obj({{"origin", "original"},
-                {"ai", false},
-                {"kind", "anim3d"},
-                {"provider", std::string("factoria ") + command},
-                {"license", "CC0-1.0"},
-                {"author", "factoria"},
-                {"notes", notes},
-                {"date", assets::today()},
-                {"recipe", make_recipe(projectDir, command, std::move(recipeArgs), inputs)}});
-}
-
-// The clip file as it is now, or null when it does not exist or is not readable JSON: what anim3d.restore puts back.
-Json clip_before(const std::string& projectDir, const std::string& rel) {
-    auto text = tooling_detail::read_file(project_file(projectDir, rel));
-    if (!text) return nullptr;
-    auto json = parse_json(*text, rel);
-    return json.ok() ? *json : Json(nullptr);
-}
-
-// {command, args} that puts the clip back to `before` (null = the file did not exist: delete it). Every writing anim3d.* command returns it
-// as `undo`, so an editor or an AI can step back; the result of calling it carries the undo that goes forward again.
-// `provenance` is the record the clip had in assets.json (null = none), so the undo puts the recipe back too.
-Json undo_restore(const std::string& rel, const Json& before, const Json& provenance) {
-    return obj(
-        {{"command", "anim3d.restore"}, {"args", obj({{"path", rel}, {"clip", before}, {"provenance", provenance}})}});
-}
-
-// ---- rigs ---------------------------------------------------------------------------------------------------------------------------------
-
-// A baked rig loaded for a command: the skeleton is shared (cached by path), the Rig3D points into it.
-struct RigHold {
-    std::string path;  // the project-relative .glb
-    std::shared_ptr<const SkeletonAsset> skeleton;
-    Rig3D rig;
-};
-
-RigHold load_rig_arg(const char* command, const std::string& projectDir, const std::string& arg, const char* key) {
-    auto norm = fs::normalize_checked(arg);
-    if (!norm.ok() || norm->empty())
-        fail("invalid_argument",
-             std::string(command) + ": `" + key + "` '" + arg + "' is not a path inside the project.",
-             "A baked rig, e.g. \"assets/models/hero.rig.glb\", or its rig document \"assets/models/hero.rig.json\".");
-    std::string glb = *norm;
-    if (ends_with(to_lower(glb), kRigDocSuffix)) {
-        std::vector<RigIssue> issues;
-        auto doc = load_rig_document(projectDir, glb, &issues);
-        if (!doc.ok()) fail("invalid_document", std::string(command) + ": " + doc.error().message, doc.error().hint);
-        glb = rig_document_output(*doc, glb);
-    }
-    const std::string lower = to_lower(glb);
-    if (!ends_with(lower, ".glb") && !ends_with(lower, ".gltf"))
-        fail("invalid_argument", std::string(command) + ": `" + key + "` '" + glb + "' is not a skinned model.",
-             "Give the .glb that rig.bake wrote (<name>.rig.glb), or the .rig.json that bakes it.");
-    std::error_code ec;
-    if (!stdfs::exists(project_file(projectDir, glb), ec)) {
-        std::vector<std::string> all;
-        {
-            ProjectRootGuard root(projectDir);
-            for (const std::string& f : fs::list(".", true, ".glb"))
-                if (ends_with(to_lower(f), ".rig.glb")) all.push_back(f);
-        }
-        std::sort(all.begin(), all.end());
-        fail("not_found", std::string(command) + ": '" + glb + "' does not exist.",
-             all.empty() ? "rig.bake writes it from a rig document (rig.create makes both)."
-                         : did_you_mean(glb, all) + " Baked rigs: " + join(all, ", ") + ".");
-    }
-    RigHold hold;
-    hold.path = glb;
-    {
-        ProjectRootGuard root(projectDir);
-        auto sk = load_skeleton(glb, assets_detail::project_import_limits_or_default(projectDir));
-        if (!sk.ok()) fail("invalid_document", std::string(command) + ": " + sk.error().message, sk.error().hint);
-        hold.skeleton = *sk;
-    }
-    if (hold.skeleton->skins.empty())
-        fail("invalid_argument", std::string(command) + ": '" + glb + "' has no skin, so it has no bones to animate.",
-             "Use the .glb that rig.bake wrote from a rig document.");
-    hold.rig = make_rig3d(*hold.skeleton, 0);
-    return hold;
-}
-
-RigHold rig_from_args(const char* command, const std::string& projectDir, const Json& a, const char* key = "rig") {
-    if (!a.contains(key) || !a[key].is_string() || a[key].get<std::string>().empty())
-        fail("invalid_argument",
-             std::string(command) + ": give `" + key + "`, the baked rig (a .rig.glb or the .rig.json that bakes it).",
-             "Example: {\"" + std::string(key) + "\":\"assets/models/hero.rig.glb\"}.");
-    return load_rig_arg(command, projectDir, a[key].get<std::string>(), key);
-}
-
-std::string stem_of(const std::string& path) {
-    const std::size_t slash = path.find_last_of('/');
-    const std::string name = path.substr(slash == std::string::npos ? 0 : slash + 1);
-    for (const char* suffix : {".rig.glb", ".rig.json", ".glb", ".gltf", ".anim.json"})
-        if (ends_with(to_lower(name), suffix)) return name.substr(0, name.size() - std::string_view(suffix).size());
-    return name;
-}
-
-Json bone_list(const Rig3D& rig) {
-    Json list = Json::array();
-    for (const std::string& n : rig.bone_names()) list.push_back(n);
-    return list;
-}
-
-Json string_list(const std::vector<std::string>& v) {
-    Json j = Json::array();
-    for (const std::string& s : v) j.push_back(s);
-    return j;
-}
-
-std::string join_numbers(const std::vector<double>& v) {
-    std::string out;
-    for (double d : v) out += (out.empty() ? "" : ", ") + std::format("{:.0f}", d);
-    return out;
-}
 
 // ---- anim3d.generators / create / info ----------------------------------------------------------------------------------------------------
 
@@ -335,24 +48,6 @@ Json anim3d_generators_command(const Json& a) {
                                   "cadence, bounce... (the same call with the same params writes the same clip).",
                                   "anim3d.preview draws the result as a filmstrip."});
     return r;
-}
-
-Json clip_summary(const Anim3DClip& c) {
-    std::set<std::string> bones;
-    std::size_t keys = 0;
-    for (const Anim3DTrack& t : c.tracks) {
-        bones.insert(t.bone);
-        keys += t.keys.size();
-    }
-    return obj({{"duration", round_to(c.duration, 4)},
-                {"loop", c.loop},
-                {"rotation", c.quat ? "quat" : "euler"},
-                {"groundSpeed", round_to(c.groundSpeed, 4)},
-                {"tracks", c.tracks.size()},
-                {"bones", bones.size()},
-                {"keys", keys},
-                {"events", c.events.size()},
-                {"contacts", c.contacts.size()}});
 }
 
 Json contact_list(const Anim3DClip& c) {
@@ -463,8 +158,6 @@ Json anim3d_info_command(const std::string& projectDir, const Json& a) {
 
 // ---- anim3d.set_keys / remove_track -------------------------------------------------------------------------------------------------------
 
-constexpr double kTimeEps = 1e-4;
-
 Anim3DChannel channel_arg(const char* command, const Json& a) {
     if (!a.contains("channel") || a["channel"].is_null()) return Anim3DChannel::Rotation;
     const std::vector<std::string> names = {"rotation", "translation", "scale"};
@@ -480,18 +173,6 @@ Anim3DChannel channel_arg(const char* command, const Json& a) {
     return c == "rotation"      ? Anim3DChannel::Rotation
            : c == "translation" ? Anim3DChannel::Translation
                                 : Anim3DChannel::Scale;
-}
-
-// The index in doc["tracks"] of the track for (bone, channel), or -1.
-int find_track_json(const Json& doc, const std::string& bone, Anim3DChannel channel) {
-    if (!doc.contains("tracks") || !doc["tracks"].is_array()) return -1;
-    for (std::size_t i = 0; i < doc["tracks"].size(); ++i) {
-        const Json& t = doc["tracks"][i];
-        const std::string c =
-            t.contains("channel") && t["channel"].is_string() ? t["channel"].get<std::string>() : "rotation";
-        if (t.contains("bone") && t["bone"] == bone && c == anim3d_channel_name(channel)) return int(i);
-    }
-    return -1;
 }
 
 Json anim3d_set_keys_command(const std::string& projectDir, const Json& a) {
@@ -615,57 +296,6 @@ Json anim3d_remove_track_command(const std::string& projectDir, const Json& a) {
 }
 
 // ---- undo, key references, the edit commands of the Animation panel ---------------------------------------------------------------------
-
-Json round_floats(const std::array<float, 4>& v, int comps) {
-    Json out = Json::array();
-    for (int i = 0; i < comps; ++i) out.push_back(round_to(double(v[std::size_t(i)]), 5));
-    return out;
-}
-
-// Checks the edited document with the loader's rules (a refused edit leaves the file as it was), writes it canonical and builds the result.
-// `exactProvenance` (anim3d.restore only) sets the clip's record to that object, or removes it when null, instead of the usual rules.
-Json commit_clip(const std::string& projectDir, const std::string& rel, const Json& before, const Json& edited,
-                 Json extra = Json::object(), const Json* exactProvenance = nullptr) {
-    const auto clip = parse_clip_or_fail(edited, rel);
-    const Json prevProv =
-        write_clip_json(projectDir, rel, anim3d_to_json(*clip), exactProvenance ? *exactProvenance : Json(nullptr),
-                        exactProvenance != nullptr);
-    Json r = clip_summary(*clip);
-    r["path"] = rel;
-    for (auto it = extra.begin(); it != extra.end(); ++it) r[it.key()] = *it;
-    r["undo"] = undo_restore(rel, before, prevProv);
-    return r;
-}
-
-// Sets (or adds) the key at time `t` of the (bone, channel) track in `doc`; interp "" keeps what an existing key has.
-void put_key(Json& doc, const std::string& bone, Anim3DChannel channel, double t, const Json& value,
-             const std::string& interp) {
-    if (!doc.contains("tracks") || !doc["tracks"].is_array()) doc["tracks"] = Json::array();
-    int index = find_track_json(doc, bone, channel);
-    if (index < 0) {
-        doc["tracks"].push_back(
-            obj({{"bone", bone}, {"channel", anim3d_channel_name(channel)}, {"keys", Json::array()}}));
-        index = int(doc["tracks"].size()) - 1;
-    }
-    Json& keys = doc["tracks"][std::size_t(index)]["keys"];
-    bool done = false;
-    for (Json& old : keys)
-        if (std::fabs(old["t"].get<double>() - t) < kTimeEps) {
-            old["value"] = value;
-            old.erase("in");
-            old.erase("out");
-            if (!interp.empty()) old["interp"] = interp;
-            done = true;
-            break;
-        }
-    if (!done) {
-        Json key = obj({{"t", t}, {"value", value}});
-        if (!interp.empty()) key["interp"] = interp;
-        keys.push_back(key);
-    }
-    std::stable_sort(keys.begin(), keys.end(),
-                     [](const Json& x, const Json& y) { return x["t"].get<double>() < y["t"].get<double>(); });
-}
 
 std::string interp_arg(const char* command, const Json& a, const char* key, bool required) {
     if (!a.contains(key) || a[key].is_null()) {
@@ -1116,24 +746,6 @@ Json anim3d_remove_event_command(const std::string& projectDir, const Json& a) {
     return commit_clip(projectDir, rel, before, doc, obj({{"removed", removed}}));
 }
 
-// The baked rig a command works with: `rig`, else the one the clip records.
-RigHold rig_for_clip(const char* command, const std::string& projectDir, const Json& a, const Anim3DClip& clip) {
-    if (a.contains("rig") && a["rig"].is_string() && !a["rig"].get<std::string>().empty())
-        return load_rig_arg(command, projectDir, a["rig"].get<std::string>(), "rig");
-    if (!clip.rig.empty()) return load_rig_arg(command, projectDir, clip.rig, "rig");
-    fail("invalid_argument", std::string(command) + ": give `rig`, the baked rig of the clip.",
-         "The clip names no rig of its own. Example: {\"rig\":\"assets/models/hero.rig.glb\"}.");
-}
-
-double time_arg(const char* command, const Json& a, const Anim3DClip& clip) {
-    if (!a.contains("time") || !a["time"].is_number())
-        fail("invalid_argument", std::string(command) + ": give `time`, the second of the clip to key.",
-             "Example: \"time\":0.5.");
-    return round_to(number_arg(command, a, "time", 0.0, 0.0, double(clip.duration),
-                               "Seconds into the clip, from 0 to its duration."),
-                    4);
-}
-
 Json anim3d_mirror_pose_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("anim3d.mirror_pose", a, "", {"path", "rig", "time", "from", "to", "interp"});
     const std::string rel = clip_path_arg("anim3d.mirror_pose", a, "path");
@@ -1350,42 +962,58 @@ Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
 
 // ---- anim3d.preview ---------------------------------------------------------------------------------------------------------------------
 
-constexpr int kHeader = 46, kPad = 8, kLabel = 34;
-
-bool in_contact(const Anim3DContact& c, float t) {
-    if (c.from <= c.to) return t >= c.from && t <= c.to;
-    return t >= c.from || t <= c.to;  // wraps through the end of a looping clip
-}
-
-// A baked rig with its bind mesh, or a CommandError that says what is wrong with it.
-std::shared_ptr<Anim3DRigModel> rig_model_arg(const char* command, const std::string& projectDir,
-                                              const std::string& arg, const char* key) {
-    const RigHold hold = load_rig_arg(command, projectDir, arg, key);
-    auto model = std::make_shared<Anim3DRigModel>();
-    model->path = hold.path;
-    model->skeleton = hold.skeleton;
-    model->rig = make_rig3d(*model->skeleton, hold.rig.skin);
-    GltfMesh glb;
-    {
-        ProjectRootGuard root(projectDir);
-        auto mesh = read_gltf_mesh(model->path, assets_detail::project_import_limits_or_default(projectDir));
-        if (!mesh.ok()) fail("failed", std::string(command) + ": " + mesh.error().message, mesh.error().hint);
-        glb = std::move(*mesh);
+// `springs` of anim3d.preview: true (every chain the rig marks, default settings) or an object with the values of a SpringBones
+// component and `settle`. Empty when the argument is absent or false. A problem in `chains` or `colliders` is an error with the
+// JSON pointer under /springs.
+std::optional<Anim3DSpringPreview> spring_preview_arg(const Json& a, const SkeletonAsset& skeleton) {
+    constexpr const char* kCmd = "anim3d.preview";
+    if (!a.contains("springs") || a["springs"].is_null()) return std::nullopt;
+    const Json& sp = a["springs"];
+    Anim3DSpringPreview out;
+    if (sp.is_boolean()) {
+        if (!sp.get<bool>()) return std::nullopt;
+    } else if (sp.is_object()) {
+        check_arg_keys(kCmd, sp, "/springs", {"stiffness", "damping", "gravity", "chains", "colliders", "settle"});
+        out.settings.stiffness = float(
+            number_arg(kCmd, sp, "stiffness", 0.5, 0.0, 1.0, "How hard a chain returns to the animated pose, 0 to 1."));
+        out.settings.damping = float(
+            number_arg(kCmd, sp, "damping", 0.2, 0.0, 1.0, "The share of its speed a bone loses in 1/60 s, 0 to 1."));
+        out.settle = float(number_arg(kCmd, sp, "settle", 0.0, 0.0, 10.0,
+                                      "Seconds the pose at time 0 is held before the clip runs, 0 to 10."));
+        if (sp.contains("gravity")) {
+            const Json& g = sp["gravity"];
+            bool ok = g.is_array() && g.size() == 3;
+            for (std::size_t i = 0; ok && i < 3; ++i) ok = g[i].is_number() && std::isfinite(g[i].get<double>());
+            if (!ok)
+                fail("invalid_argument",
+                     std::string(kCmd) + ": /springs/gravity must be an [x, y, z] array of numbers, got " +
+                         describe_json_value(g) + ".",
+                     "Example: [0, -9.8, 0], the pull of the earth; [0, 0, 0] makes chains that do not sag.");
+            out.settings.gravity = {float(std::clamp(g[0].get<double>(), -1e6, 1e6)),
+                                    float(std::clamp(g[1].get<double>(), -1e6, 1e6)),
+                                    float(std::clamp(g[2].get<double>(), -1e6, 1e6))};
+        }
+        if (sp.contains("chains")) out.settings.chains = sp["chains"];
+        if (sp.contains("colliders")) out.settings.colliders = sp["colliders"];
+    } else {
+        fail("invalid_argument",
+             std::string(kCmd) +
+                 ": /springs must be true or an object {stiffness, damping, gravity, chains, colliders, "
+                 "settle}, got " +
+                 describe_json_value(sp) + ".",
+             "Example: \"springs\": true.");
     }
-    std::size_t skinned = 0;
-    for (const SkinVertices& sv : model->skeleton->skinVertices) skinned += sv.joints.size();
-    if (skinned != glb.data.vertex_count())
-        fail("failed",
-             std::format("{}: '{}' has {} skinned vertices but {} in its mesh, so the skin cannot be applied.", command,
-                         model->path, skinned, glb.data.vertex_count()),
-             "Bake the rig again (rig.bake); the .glb must hold one skin and its mesh.");
-    model->bind = std::move(glb.data);
-    return model;
+    const std::vector<SpringIssue> issues = spring_bones_check(out.settings.chains, out.settings.colliders, &skeleton);
+    if (!issues.empty())
+        fail("invalid_argument",
+             std::string(kCmd) + ": /springs" + issues.front().pointer + ": " + issues.front().message + ".",
+             issues.front().hint);
+    return out;
 }
 
 Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("anim3d.preview", a, "",
-                   {"path", "rig", "frames", "cell", "yaw", "yaws", "pitch", "out", "overwrite"});
+                   {"path", "rig", "frames", "cell", "yaw", "yaws", "pitch", "springs", "out", "overwrite"});
     const std::string rel = clip_path_arg("anim3d.preview", a, "path");
     const int frames = int(number_arg("anim3d.preview", a, "frames", 8, 2, 12,
                                       "How many poses to draw, 2 to 12, evenly spaced over the clip."));
@@ -1449,80 +1077,21 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
         fail("invalid_argument", "anim3d.preview: give `rig`, the baked rig to pose.",
              "The clip names no rig of its own. Example: {\"rig\":\"assets/models/hero.rig.glb\"}.");
     const std::shared_ptr<Anim3DRigModel> model = rig_model_arg("anim3d.preview", projectDir, rigArg, "rig");
-    const SkeletonAsset& sk = *model->skeleton;
-
-    const Anim3DBinding binding = bind_anim3d(*clip, sk);
-    std::vector<MeshData> posed;
-    std::vector<float> times;
-    for (int i = 0; i < frames; ++i) {
-        const float t =
-            clip->loop ? clip->duration * float(i) / float(frames) : clip->duration * float(i) / float(frames - 1);
-        Pose pose = model->rig.rest;
-        sample_anim3d(*clip, binding, sk, t, pose);
-        posed.push_back(skin_rig_mesh(*model, pose));
-        times.push_back(t);
+    std::optional<Anim3DSpringPreview> springs = spring_preview_arg(a, *model->skeleton);
+    if (springs) {
+        const int steps = anim3d_spring_steps(*clip, *springs);
+        if (steps > kMaxSpringPreviewSteps)
+            fail("invalid_argument",
+                 std::format("anim3d.preview: /springs would simulate {} steps of 1/60 s (the clip lasts {:.1f} s, "
+                             "settling {:.1f} s); a sheet simulates at most {}.",
+                             steps, clip->duration, springs->settle, kMaxSpringPreviewSteps),
+                 "Preview a shorter clip (anim3d.set_clip changes its duration), or lower `settle`.");
     }
-    // One framing for every pose, so the motion reads across the strip: centred on the first pose horizontally, the sphere that holds them all.
-    ModelViewFrame frame;
-    {
-        Vec3 lo = posed.front().bmin, hi = posed.front().bmax;
-        for (const MeshData& m : posed) {
-            lo = min(lo, m.bmin);
-            hi = max(hi, m.bmax);
-        }
-        frame.center = {(posed.front().bmin.x + posed.front().bmax.x) * 0.5f, (lo.y + hi.y) * 0.5f,
-                        (posed.front().bmin.z + posed.front().bmax.z) * 0.5f};
-        double radius = 0.05;
-        for (const MeshData& m : posed)
-            for (std::size_t v = 0; v + 2 < m.positions.size(); v += 3) {
-                const double dx = m.positions[v] - frame.center.x, dy = m.positions[v + 1] - frame.center.y,
-                             dz = m.positions[v + 2] - frame.center.z;
-                radius = std::max(radius, std::sqrt(dx * dx + dy * dy + dz * dz));
-            }
-        frame.radius = radius;
-    }
-
-    // One angle: the poses fill a grid (4 across at most). Several angles: one row of `frames` poses per angle.
+    const Anim3DFilmstrip strip =
+        draw_anim3d_filmstrip(*model, *clip, rel, frames, yaws, cell, pitch, springs ? &*springs : nullptr);
+    const std::vector<float>& times = strip.times;
+    const int columns = strip.columns, rows = strip.rows;
     const bool several = yaws.size() > 1;
-    const int columns = several ? frames : frames <= 4 ? frames : frames <= 6 ? 3 : 4;
-    const int rows = several ? int(yaws.size()) : (frames + columns - 1) / columns;
-    const int width = columns * cell + (columns + 1) * kPad,
-              height = kHeader + rows * (cell + kLabel) + (rows + 1) * kPad;
-    Canvas canvas(width, height, {22, 24, 28});
-    ModelViewOptions vo;
-    vo.width = vo.height = cell;
-    vo.pitchDeg = pitch;
-    vo.shaded = true;
-    vo.ground = true;
-    vo.center = frame.center;
-    vo.radius = frame.radius;
-    vo.supersample = cell > 320 ? 1 : 2;
-    const int cells = several ? rows * frames : frames;
-    for (int n = 0; n < cells; ++n) {
-        const int i = several ? n % frames : n;
-        const double cellYaw = several ? yaws[std::size_t(n / frames)] : yaws.front();
-        vo.yawDeg = cellYaw;
-        ModelViewItem item;
-        item.mesh = &posed[std::size_t(i)];
-        const Image cellImage = render_model_view({item}, vo);
-        const int col = several ? i : n % columns, row = several ? n / frames : n / columns;
-        const int x = kPad + col * (cell + kPad), y = kHeader + kPad + row * (cell + kLabel + kPad);
-        draw_over(canvas.img, cellImage, x, y);
-        canvas.rect(x, y + cell, x + cell - 1, y + cell + kLabel - 1, {30, 33, 39});
-        canvas.text(std::format("{} / {}   t {:.2f} s", i + 1, frames, times[std::size_t(i)]), x + 6, y + cell + 4, 12,
-                    {170, 178, 190});
-        if (several) canvas.text(std::format("yaw {:.0f}", cellYaw), x + cell - 62, y + cell + 4, 12, {150, 170, 210});
-        std::vector<std::string> planted;
-        for (const Anim3DContact& c : clip->contacts)
-            if (in_contact(c, times[std::size_t(i)])) planted.push_back(c.bone);
-        if (!planted.empty())
-            canvas.text("on ground: " + join(planted, ", "), x + 6, y + cell + 19, 12, {120, 200, 140});
-    }
-    canvas.text(rel, kPad + 2, 6, 17, {235, 238, 245});
-    canvas.text(std::format("{:.2f} s  {}   {} track{}   ground speed {:.2f} per s   rig {}", clip->duration,
-                            clip->loop ? "loops" : "plays once", clip->tracks.size(),
-                            clip->tracks.size() == 1 ? "" : "s", clip->groundSpeed, model->path),
-                kPad + 2, 28, 13, {185, 192, 204});
 
     Json result = obj({{"path", rel}, {"rig", model->path}});
     result["clip"] = clip_summary(*clip);
@@ -1533,14 +1102,18 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
     Json yawList = Json::array();
     for (double y : yaws) yawList.push_back(y);
     result["yaws"] = yawList;
-    result["picture"] = obj({{"width", canvas.img.width},
-                             {"height", canvas.img.height},
+    result["picture"] = obj({{"width", strip.image.width},
+                             {"height", strip.image.height},
                              {"cell", cell},
                              {"columns", columns},
                              {"rows", rows}});
-    if (!binding.missing.empty()) result["missingBones"] = string_list(binding.missing);
+    if (!strip.missing.empty()) result["missingBones"] = string_list(strip.missing);
+    if (springs)
+        result["springs"] = obj({{"chains", strip.springs},
+                                 {"settle", round_to(springs->settle, 3)},
+                                 {"steps", anim3d_spring_steps(*clip, *springs)}});
     if (!outRel.empty()) {
-        const std::vector<std::uint8_t> png = encode_png(canvas.img);
+        const std::vector<std::uint8_t> png = encode_png(strip.image);
         std::string err;
         const stdfs::path& out = outFile;
         if (!tooling_detail::write_file(out, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
@@ -1549,7 +1122,7 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
         result["written"] = outRel;
         result["$image"] = image_member(out, false);
     } else {
-        result["$image"] = image_member(write_temporary_picture(projectDir, canvas.img, "anim3d"), true);
+        result["$image"] = image_member(write_temporary_picture(projectDir, strip.image, "anim3d"), true);
     }
     Json steps = Json::array();
     if (several)
@@ -1562,8 +1135,17 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
             "Read the strip left to right, top to bottom: the rig posed at {} times of the clip, seen from yaw {:.0f} "
             "on the ground grid y = 0. The mesh is skinned with the rig's weights as the .glb stores them.",
             frames, yaws.front()));
+    if (springs)
+        steps.push_back(
+            std::format("The poses are swung by the spring simulation of the chains ({} chains, the engine's "
+                        "own step from time 0): put the same values in a SpringBones component to see them "
+                        "in the game.",
+                        strip.springs.is_array() ? strip.springs.size() : std::size_t(0)));
+    else
+        steps.push_back("`springs: true` (or {stiffness, damping, gravity, chains, colliders, settle}) draws the "
+                        "model's spring chains (hair, a tail, a cape) swung instead of straight.");
     steps.push_back("A green line under a pose names the bones the clip's contacts say are on the ground then.");
-    if (!binding.missing.empty())
+    if (!strip.missing.empty())
         steps.push_back("The clip has tracks for bones this rig lacks (`missingBones`); anim3d.retarget carries a clip "
                         "to another rig.");
     if (!several) steps.push_back("`yaws` (e.g. [-70, 0, 90]) draws one row per side in one sheet.");
@@ -1634,6 +1216,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
     const std::string kUndoNote =
         " The result carries `undo`: {command: \"anim3d.restore\", args} puts the whole clip file back as it was (or "
         "deletes a file this call created), which is how the editor undoes it.";
+    Json kind_names = Json::array();  // the generator table is the one list of kinds
+    for (const std::string& k : anim3d_generator_kinds()) kind_names.push_back(k);
     const Json rigProp = path_property(
         "read", "The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative.");
     const Json pathProp = path_property("write", "The 3D clip file, project-relative, ending in .anim.json.");
@@ -1647,8 +1231,7 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.generators";
         info.category = "anim";
         info.readOnly = true;
-        info.summary = "List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit) with "
-                       "their parameters, ranges and defaults.";
+        info.summary = "List the clip generators of anim3d.generate with their parameters, ranges and defaults.";
         info.description = "The catalog behind anim3d.generate: for each kind what it makes, the rig templates it fits "
                            "and every parameter with its meaning, default and range. Defaults that scale with the leg "
                            "are written as 'N x leg' (the leg is hip to ankle "
@@ -1782,14 +1365,16 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.generate";
         info.category = "anim";
         info.readOnly = false;  // it writes a clip, and assets.regenerate only runs commands that write
-        info.summary = "Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, "
-                       "bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit "
-                       "reactions. Planted feet do not slide.";
+        info.summary =
+            "Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, "
+            "bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit "
+            "reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.";
         info.description =
             "Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key "
             "by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, "
             "gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a "
-            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles). `params` "
+            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the "
+            "whole-body actions (anim3d.generators lists them all). `params` "
             "are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with "
             "'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that "
             "stands still on the ground in stance (the clip's `contacts` say when) and the clip's "
@@ -1807,9 +1392,7 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
              {"properties",
               obj({{"rig", rigProp},
                    {"kind",
-                    Json::object({{"type", "string"},
-                                  {"enum", Json::array({"walk", "run", "trot", "gallop", "idle", "swing", "hit"})},
-                                  {"description", "What to generate."}})},
+                    Json::object({{"type", "string"}, {"enum", kind_names}, {"description", "What to generate."}})},
                    {"params", obj_prop("The kind's parameters (anim3d.generators lists them): strideLength, cadence, "
                                        "bounce, armSwing, fps...")},
                    {"out",
@@ -1881,7 +1464,10 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "`yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, "
             "e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from "
             "several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to "
-            "keep it. Nothing in the project changes otherwise. "
+            "keep it. Nothing in the project changes otherwise. `springs` draws the chains the rig marks "
+            "(rig.add_chain, "
+            "the tail and chain templates) swung by the spring simulation of the SpringBones component instead of "
+            "straight, so hair, a tail or a cape can be judged without a game. "
             "Example: {\"path\":\"anim/hero_walk.anim.json\",\"rig\":\"assets/models/hero.rig.glb\",\"frames\":8}";
         info.inputSchema = Json::object(
             {{"type", "object"},
@@ -1904,6 +1490,39 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                          {"description", "Several sides in one sheet: one row of `frames` poses per angle (instead of "
                                          "`yaw`), at most 6 angles and 48 poses. Example [-70, 0, 90]."}})},
                    {"pitch", num_prop("Degrees above the horizon (default 10).", -80, 80)},
+                   {"springs",
+                    Json::object(
+                        {{"type", Json::array({"boolean", "object"})},
+                         {"description",
+                          "true, or an object with the values of a SpringBones component, draws the spring chains of "
+                          "the model (hair, a tail, a cape) swung by the engine's own simulation instead of straight: "
+                          "it runs at 1/60 s from time 0 through the last pose (at most 7200 steps) and each pose "
+                          "shows "
+                          "the chains at that moment. Left out or false: the animated poses only."},
+                         {"properties",
+                          obj({{"stiffness",
+                                num_prop("0 to 1, how hard a chain returns to the animated pose (default 0.5).", 0, 1)},
+                               {"damping",
+                                num_prop("0 to 1, the share of its speed a bone loses in 1/60 s (default 0.2).", 0, 1)},
+                               {"gravity", Json::object({{"type", "array"},
+                                                         {"minItems", 3},
+                                                         {"maxItems", 3},
+                                                         {"items", Json::object({{"type", "number"}})},
+                                                         {"description", "World acceleration [x, y, z], units per "
+                                                                         "second squared (default [0, -9.8, 0])."}})},
+                               {"chains",
+                                Json::object(
+                                    {{"type", "array"},
+                                     {"description",
+                                      "The `chains` of a SpringBones component: [{root, stiffness?, damping?, "
+                                      "gravity?, radius?}]; empty or left out = every chain the rig marks."}})},
+                               {"colliders",
+                                Json::object({{"type", "array"},
+                                              {"description", "The `colliders` of a SpringBones component: [{bone, "
+                                                              "offset?, radius}] spheres the chains stay out of."}})},
+                               {"settle", num_prop("Seconds the pose at time 0 is held before the clip runs, so the "
+                                                   "chains hang first (default 0, at most 10).",
+                                                   0, 10)}})}})},
                    {"out",
                     path_property("write",
                                   "Keep the picture as a PNG at this project-relative path (needs the writeProject "

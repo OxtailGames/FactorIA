@@ -259,6 +259,302 @@ TEST_CASE("rig skin: bending a bone moves its limb and nothing else, and the joi
     CHECK(rig_bone_hops(s.fit, s.fit.find("hand_l"), s.fit.find("hand_r")) > 2);
 }
 
+namespace {
+
+// kPerson with a hanging lock of hair behind the head and a skirt around the hips
+const char* kPersonWithChains = R"({"format":"factoria.model/1","nodes":[
+  {"op":"box","size":[0.36,0.2,0.2],"position":[0,0.95,0],"part":"pelvis","segments":[3,2,2]},
+  {"op":"box","size":[0.4,0.5,0.22],"position":[0,1.3,0],"part":"torso","segments":[4,6,2]},
+  {"op":"box","size":[0.1,0.1,0.1],"position":[0,1.6,0],"part":"neck","segments":[2,2,2]},
+  {"op":"box","size":[0.22,0.25,0.22],"position":[0,1.77,0.02],"part":"head","segments":[3,3,3]},
+  {"op":"box","size":[0.7,0.1,0.1],"position":[0.55,1.5,0],"part":"arm_l","segments":[10,2,2]},
+  {"op":"box","size":[0.7,0.1,0.1],"position":[-0.55,1.5,0],"part":"arm_r","segments":[10,2,2]},
+  {"op":"box","size":[0.14,0.9,0.14],"position":[0.11,0.45,0],"part":"leg_l","segments":[2,10,2]},
+  {"op":"box","size":[0.14,0.9,0.14],"position":[-0.11,0.45,0],"part":"leg_r","segments":[2,10,2]},
+  {"op":"box","size":[0.2,0.6,0.04],"position":[0,1.7,-0.15],"part":"hair","segments":[2,6,2]},
+  {"op":"box","size":[0.6,0.4,0.6],"position":[0,0.8,0],"part":"skirt","segments":[4,5,4]}]})";
+
+std::string chains_rig(const std::string& skin = "") {
+    return R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid","chains":[
+        {"part":"hair","from":"head","segments":3},
+        {"part":"skirt","from":"root","segments":2,"count":4}])" +
+           (skin.empty() ? std::string() : ",\"skin\":" + skin) + "}";
+}
+
+bool is_chain_bone(const Skinned& s, int b) { return s.fit.bones[std::size_t(b)].secondary; }
+
+}  // namespace
+
+TEST_CASE("rig skin: a part with chains follows only its chain bones and the bone they hang from") {
+    const Skinned s = skinned(kPersonWithChains, chains_rig());
+    check_valid(s);
+    std::size_t hairVerts = 0, skirtVerts = 0;
+    for (const MeshSubmesh& sm : s.mesh().submeshes) {
+        for (std::size_t i = sm.start; i < std::size_t(sm.start) + sm.count; ++i) {
+            const std::uint32_t v = s.mesh().indices[i];
+            for (int k = 0; k < 4; ++k) {
+                const float w = s.skin.weights.weights[std::size_t(v) * 4 + std::size_t(k)];
+                if (w <= 0) continue;
+                const int b = s.skin.weights.joints[std::size_t(v) * 4 + std::size_t(k)];
+                const RigBoneFit& bone = s.fit.bones[std::size_t(b)];
+                if (sm.part == "hair") {
+                    CHECK((bone.chain == "hair" || bone.name == "head"));
+                } else if (sm.part == "skirt") {
+                    CHECK((bone.chain == "skirt" || bone.name == "root"));
+                } else {
+                    CHECK_FALSE(is_chain_bone(s, b));  // no other part sees a chain bone
+                }
+            }
+            if (sm.part == "hair") ++hairVerts;
+            if (sm.part == "skirt") ++skirtVerts;
+        }
+    }
+    CHECK(hairVerts > 0);
+    CHECK(skirtVerts > 0);
+    bool sawChain = false;
+    for (const RigSkinPartReport& p : s.skin.report.parts)
+        if (p.part == "hair") {
+            sawChain = true;
+            CHECK(p.method == "chain");
+            CHECK(p.bones.size() == 4);  // three segments and the head
+        }
+    CHECK(sawChain);
+}
+
+TEST_CASE("rig skin: bending a hair chain bone moves hair vertices and nothing else") {
+    const Skinned s = skinned(kPersonWithChains, chains_rig());
+    const int bone = s.fit.find("hair_0_2");
+    REQUIRE(bone >= 0);
+    const std::vector<float> posed =
+        rig_skin_pose(s.fit, s.skin.weights, s.mesh().positions, {{bone, {1, 0, 0}, 40.0f}});
+    std::set<std::uint32_t> hair;
+    for (const MeshSubmesh& sm : s.mesh().submeshes)
+        if (sm.part == "hair")
+            for (std::size_t i = sm.start; i < std::size_t(sm.start) + sm.count; ++i) hair.insert(s.mesh().indices[i]);
+    REQUIRE(!hair.empty());
+    float moved = 0;
+    for (std::size_t v = 0; v < s.mesh().vertex_count(); ++v) {
+        const Vec3 q{posed[v * 3], posed[v * 3 + 1], posed[v * 3 + 2]};
+        const float d = length(q - s.pos(v));
+        if (hair.count(std::uint32_t(v))) {
+            moved = std::max(moved, d);
+        } else {
+            CHECK(d == 0.0f);
+        }
+    }
+    CHECK(moved > 0.05f);
+    // the root of the hair stays with the head: its first vertices barely move when only the second bone turns
+    for (std::uint32_t v : hair)
+        if (s.pos(v).y > 1.99f) CHECK(s.weight_on(v, "hair_0_3") < 0.2f);
+    // and the topmost ring (the root of the chain) is all `head`
+    const RigBoneFit& first = s.fit.bones[std::size_t(s.fit.find("hair_0_1"))];
+    std::size_t atRoot = 0;
+    for (std::uint32_t v : hair)
+        if (std::fabs(s.pos(v).y - first.head.y) < 1e-3f) {
+            CHECK(s.weight_on(v, "head") > 0.99f);
+            ++atRoot;
+        }
+    CHECK(atRoot > 0);
+}
+
+TEST_CASE("rig skin: a skirt's vertices follow their nearest chain and a leg does not move them") {
+    const Skinned s = skinned(kPersonWithChains, chains_rig());
+    const int thigh = s.fit.find("thigh_l");
+    REQUIRE(thigh >= 0);
+    const std::vector<float> posed =
+        rig_skin_pose(s.fit, s.skin.weights, s.mesh().positions, {{thigh, {1, 0, 0}, 50.0f}});
+    std::set<std::uint32_t> skirt;
+    for (const MeshSubmesh& sm : s.mesh().submeshes)
+        if (sm.part == "skirt")
+            for (std::size_t i = sm.start; i < std::size_t(sm.start) + sm.count; ++i) skirt.insert(s.mesh().indices[i]);
+    REQUIRE(!skirt.empty());
+    for (std::uint32_t v : skirt) {
+        // only the hips would move it (`root`), and a leg is not the hips
+        const Vec3 q{posed[v * 3], posed[v * 3 + 1], posed[v * 3 + 2]};
+        CHECK(length(q - s.pos(v)) == 0.0f);
+        // the strongest chain bone is on the strand whose first bone starts nearest to the vertex (a ring of four)
+        int bestStrand = -1;
+        float bestD = 1e30f, secondD = 1e30f;
+        for (const RigBoneFit& b : s.fit.bones)
+            if (b.secondary && b.chain == "skirt" && b.segment == 1) {
+                const float dx = b.head.x - s.pos(v).x, dz = b.head.z - s.pos(v).z;
+                const float d = dx * dx + dz * dz;
+                if (d < bestD) {
+                    secondD = bestD;
+                    bestD = d;
+                    bestStrand = b.chainIndex;
+                } else if (d < secondD) {
+                    secondD = d;
+                }
+            }
+        // a vertex on a diagonal is as near to two strands: which one wins is float noise, so it is not checked
+        if (secondD - bestD < 1e-3f * secondD) continue;
+        for (int k = 0; k < 4; ++k) {
+            const float w = s.skin.weights.weights[std::size_t(v) * 4 + std::size_t(k)];
+            const RigBoneFit& b = s.fit.bones[s.skin.weights.joints[std::size_t(v) * 4 + std::size_t(k)]];
+            if (w > 0 && b.secondary) CHECK(b.chainIndex == bestStrand);
+        }
+    }
+    // four strands are all used
+    std::set<int> used;
+    for (std::uint32_t v : skirt)
+        if (is_chain_bone(s, s.strongest(v))) used.insert(s.fit.bones[std::size_t(s.strongest(v))].chainIndex);
+    CHECK(used.size() == 4);
+}
+
+TEST_CASE("rig skin: a method asked for a part with chains is reported as not used") {
+    const Skinned s = skinned(kPersonWithChains, chains_rig(R"({"method":"voxel"})"));
+    bool warned = false;
+    for (const std::string& w : s.skin.report.warnings)
+        warned = warned || (w.find("'hair'") != std::string::npos && w.find("has chain bones") != std::string::npos);
+    CHECK(warned);
+    const Skinned plain = skinned(kPersonWithChains, chains_rig());
+    for (const std::string& w : plain.skin.report.warnings) CHECK(w.find("has chain bones") == std::string::npos);
+}
+
+TEST_CASE("rig skin: mirror maps the strands of a skirt to the strand on the other side, and ears by their sides") {
+    // a skirt of four strands: the one at +X is copied to the one at -X, not to itself
+    const Skinned base = skinned(kPersonWithChains, chains_rig());
+    std::string right, left;
+    float maxX = -1e30f, minX = 1e30f;
+    for (const RigBoneFit& b : base.fit.bones)
+        if (b.secondary && b.chain == "skirt" && b.segment == 1) {
+            if (b.head.x > maxX) maxX = b.head.x, right = b.name;
+            if (b.head.x < minX) minX = b.head.x, left = b.name;
+        }
+    REQUIRE(right != left);
+    const std::string edits = R"({"edits":[{"op":"set","bone":")" + right +
+                              R"(","weight":1,"part":"skirt","select":{"by":"box","min":[0.1,-5,-5],"max":[5,5,5]}},
+        {"op":"mirror","from":"l"}]})";
+    const Skinned s = skinned(kPersonWithChains, chains_rig(edits));
+    CHECK(s.skin.report.mirrorUnmatched == 0);
+    std::size_t checked = 0;
+    for (const MeshSubmesh& sm : s.mesh().submeshes)
+        if (sm.part == "skirt")
+            for (std::size_t i = sm.start; i < std::size_t(sm.start) + sm.count; ++i) {
+                const std::uint32_t v = s.mesh().indices[i];
+                if (s.pos(v).x < -0.1f) {
+                    CHECK(s.weight_on(v, left.c_str()) > 0.9f);
+                    ++checked;
+                }
+            }
+    CHECK(checked > 0);
+
+    // ears: a chain with `mirror` has `_l` and `_r` strands, and the left ear's weights go to the right one
+    const char* withEars = R"({"format":"factoria.model/1","nodes":[
+      {"op":"box","size":[0.36,0.2,0.2],"position":[0,0.95,0],"part":"pelvis","segments":[3,2,2]},
+      {"op":"box","size":[0.4,0.5,0.22],"position":[0,1.3,0],"part":"torso","segments":[4,6,2]},
+      {"op":"box","size":[0.1,0.1,0.1],"position":[0,1.6,0],"part":"neck","segments":[2,2,2]},
+      {"op":"box","size":[0.22,0.25,0.22],"position":[0,1.77,0.02],"part":"head","segments":[3,3,3]},
+      {"op":"box","size":[0.1,0.3,0.1],"position":[0.25,1.9,0],"part":"ear_l","segments":[2,4,2]},
+      {"op":"box","size":[0.1,0.3,0.1],"position":[-0.25,1.9,0],"part":"ear_r","segments":[2,4,2]}]})";
+    const std::string earsRig = R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid","chains":[
+        {"name":"ear","part":"ear_l","from":"head","segments":2,"mirror":true}],
+        "skin":{"edits":[{"op":"set","bone":"ear_0_1_l","weight":1,"part":"ear_l"},{"op":"mirror","from":"l"}]}})";
+    const Skinned e = skinned(withEars, earsRig);
+    std::size_t rightEar = 0;
+    for (const MeshSubmesh& sm : e.mesh().submeshes)
+        if (sm.part == "ear_r")
+            for (std::size_t i = sm.start; i < std::size_t(sm.start) + sm.count; ++i) {
+                CHECK(e.weight_on(e.mesh().indices[i], "ear_0_1_r") > 0.9f);
+                ++rightEar;
+            }
+    CHECK(rightEar > 0);
+}
+
+namespace {
+
+std::set<std::uint32_t> part_vertices(const Skinned& s, const char* part) {
+    std::set<std::uint32_t> out;
+    for (const MeshSubmesh& sm : s.mesh().submeshes)
+        if (sm.part == part)
+            for (std::size_t i = sm.start; i < std::size_t(sm.start) + sm.count; ++i) out.insert(s.mesh().indices[i]);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("rig skin: a chain of one segment is its own first and last bone: head at the root, the bone at the tip") {
+    const Skinned s = skinned(kPersonWithChains, R"({"format":"factoria.rig/1","model":"p.model.json",
+        "template":"humanoid","chains":[{"part":"hair","from":"head","segments":1}]})");
+    check_valid(s);
+    const int bone = s.fit.find("hair_0_1");
+    REQUIRE(bone >= 0);
+    const RigBoneFit& b = s.fit.bones[std::size_t(bone)];
+    CHECK(b.secondary);
+    CHECK(b.leaf);
+    CHECK(b.segment == 1);  // 1-based, for the head and for the tail of the only segment
+    CHECK(b.parent == "head");
+    CHECK(b.head.y > b.tail.y);  // hangs down from the head: the two ends are apart
+    const std::set<std::uint32_t> hair = part_vertices(s, "hair");
+    REQUIRE(!hair.empty());
+    bool root = false, tip = false;
+    for (std::uint32_t v : hair) {
+        // only the bone and the one it hangs from
+        CHECK(s.weight_on(v, "hair_0_1") + s.weight_on(v, "head") == doctest::Approx(1.0f).epsilon(1e-4));
+        if (std::fabs(s.pos(v).y - b.head.y) < 1e-3f) {
+            CHECK(s.weight_on(v, "head") > 0.99f);
+            root = true;
+        }
+        if (std::fabs(s.pos(v).y - b.tail.y) < 1e-3f) {
+            CHECK(s.weight_on(v, "hair_0_1") > 0.99f);
+            tip = true;
+        }
+    }
+    CHECK(root);
+    CHECK(tip);
+    CHECK(s.skin.report.unweighted == 0);
+}
+
+TEST_CASE("rig skin: a strand with nothing to hang from keeps its first bone on every vertex, never an empty weight") {
+    Skinned s = skinned(kPersonWithChains, chains_rig());
+    const int first = s.fit.find("hair_0_1");
+    REQUIRE(first >= 0);
+    // a strand whose parent is not a bone (or is another strand's bone): at its root there is nothing to fade into
+    s.fit.bones[std::size_t(first)].parentIndex = -1;
+    auto r = compute_rig_skin(s.doc.skin, s.fit, s.build.data);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    s.skin = std::move(*r);
+    check_valid(s);
+    CHECK(s.skin.report.unweighted == 0);  // no vertex needed the nearest-bone fallback
+    const std::set<std::uint32_t> hair = part_vertices(s, "hair");
+    REQUIRE(!hair.empty());
+    bool root = false;
+    for (std::uint32_t v : hair)
+        if (std::fabs(s.pos(v).y - s.fit.bones[std::size_t(first)].head.y) < 1e-3f) {
+            CHECK(s.weight_on(v, "hair_0_1") > 0.99f);  // all of it on the first bone, not on a bone it never saw
+            root = true;
+        }
+    CHECK(root);
+}
+
+TEST_CASE("rig skin: mirror counts the vertices of strands with no partner (an odd ring) as unmatched") {
+    const std::string edits = R"({"edits":[{"op":"mirror","from":"l"}]})";
+    const auto rig3 = [&](int count) {
+        return R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid","chains":[
+            {"part":"skirt","from":"root","segments":2,"count":)" +
+               std::to_string(count) + R"(}],"skin":)" + edits + "}";
+    };
+    const Skinned even = skinned(kPersonWithChains, rig3(4));
+    CHECK(even.skin.report.mirrorUnmatched == 0);
+    const Skinned odd = skinned(kPersonWithChains, rig3(3));
+    CHECK(odd.skin.report.mirrorUnmatched > 0);
+    bool warned = false;
+    for (const std::string& w : odd.skin.report.warnings)
+        warned = warned || w.find("no mirror partner") != std::string::npos;
+    CHECK(warned);
+    check_valid(odd);
+}
+
+TEST_CASE("rig skin: chain weights are deterministic") {
+    const Skinned a = skinned(kPersonWithChains, chains_rig());
+    const Skinned b = skinned(kPersonWithChains, chains_rig());
+    REQUIRE(a.skin.weights.joints == b.skin.weights.joints);
+    REQUIRE(a.skin.weights.weights.size() == b.skin.weights.weights.size());
+    CHECK(std::memcmp(a.skin.weights.weights.data(), b.skin.weights.weights.data(),
+                      a.skin.weights.weights.size() * 4) == 0);
+}
+
 TEST_CASE("rig skin: the voxel method gives local weights too") {
     const Skinned s = skinned(kPerson, humanoid_rig(R"({"method":"voxel"})"));
     check_valid(s);

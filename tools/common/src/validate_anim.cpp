@@ -16,6 +16,7 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/scene/sprite_animator.h"
 
 namespace fa::validate_detail {
@@ -347,6 +348,42 @@ void check_ik3d(const std::string& file, const World& world, const Json& source,
                 {file, base + "/weight",
                  "IK3D on " + who + ": weight is " + std::to_string(ik->weight) + ", expected 0..1.",
                  "Use 0 for the animated pose and 1 for the solved one."});
+    }
+}
+
+void check_spring_bones(const std::string& file, const World& world, const Json& source, ValidationReport& report,
+                        const ImportLimits& limits) {
+    std::map<std::string, std::string> pointers;
+    if (source.is_object()) {
+        if (source.contains("entities") && source["entities"].is_array()) {
+            int i = 0;
+            for (const Json& e : source["entities"]) collect_pointers(e, "/entities/" + std::to_string(i++), pointers);
+        }
+        if (source.contains("entity")) collect_pointers(source["entity"], "/entity", pointers);
+    }
+    for (Entity e : world.entities_with(TypeRegistry::global().of<SpringBones>())) {
+        const SpringBones* sb = world.get<SpringBones>(e);
+        if (!sb) continue;
+        auto at = pointers.find(world.id_of(e));
+        const std::string base = (at == pointers.end() ? std::string() : at->second) + "/components/SpringBones";
+        const std::string who = "'" + world.id_of(e) + "'";
+        const Animator* an = world.get<Animator>(e);
+        const std::string model = an ? animator_model(world, e, *an) : std::string();
+        if (!an || model.empty()) {
+            report.errors.push_back(
+                {file, base,
+                 "SpringBones on " + who +
+                     " needs an Animator on the same entity that plays a skinned model (a .rig.glb).",
+                 "Add an Animator and a MeshRenderer whose mesh is the rig.bake output, or remove the SpringBones."});
+            continue;
+        }
+        std::shared_ptr<const SkeletonAsset> skeleton;
+        if (fs::exists(model)) {
+            auto sk = load_skeleton(model, limits);
+            if (sk.ok()) skeleton = *sk;
+        }
+        for (const SpringIssue& i : spring_bones_check(sb->chains, sb->colliders, skeleton.get()))
+            report.errors.push_back({file, base + i.pointer, "SpringBones on " + who + ": " + i.message, i.hint});
     }
 }
 

@@ -206,6 +206,10 @@ std::vector<FeatureDef> build_table() {
     t.push_back({"anisotropy", FeatureKind::Engine, kEveryGpu, "", nullptr,
                  "Anisotropic highlights: brushed metal, hair (MeshRenderer.anisotropy, glTF "
                  "KHR_materials_anisotropy), stretched along the mesh's tangent."});
+    t.push_back({"hair", FeatureKind::Engine, kEveryGpu, "", nullptr,
+                 "The hair shading model of the standard material (MeshRenderer.hair, glTF extras.factoriaHair): two "
+                 "shifted highlights along the strands, a tinted second one and a wrap of the diffuse light "
+                 "(docs/rendering/RENDERING_LIGHTING.md, \"Hair\")."});
     t.push_back({"transmission", FeatureKind::Engine, kEveryGpu, "", nullptr,
                  "Transmission and volume: glass and liquids that refract what is behind them "
                  "(MeshRenderer.transmission, thickness, "
@@ -430,7 +434,7 @@ std::vector<FeatureDef> build_table() {
          "rebuilt from the depth. Needs the depth prepass and an RG16F render target (Gpu::velocity_ready; without "
          "it the temporal passes read the camera alone, with one log line). Written in the prepass as a second "
          "attachment only when something reads it (temporal antialiasing, the debug view render.debug_view "
-         "\"motionVectors\"); skinned meshes of up to 64 joints (the engine's maximum) and the vertex() of a material "
+         "\"motionVectors\"); skinned meshes of up to 128 joints (the engine's maximum) and the vertex() of a material "
          "move their pixels "
          "too, and the 2D sprites, shapes, tiles and quads write their own per-corner motion; particles write none "
          "(they mark the reactive mask instead).",

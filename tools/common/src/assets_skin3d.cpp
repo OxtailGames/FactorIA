@@ -583,8 +583,8 @@ Json skin3d_preview_command(const std::string& projectDir, const Json& a) {
     }
     const std::size_t vc = colored.vertex_count();
     colored.colors.assign(vc * 4, 1.0f);
-    float boneRgb[64][3];
-    for (std::size_t b = 0; b < fit.bones.size() && b < 64; ++b) bone_color(b, boneRgb[b]);
+    float boneRgb[kRigMaxBones][3];
+    for (std::size_t b = 0; b < fit.bones.size() && b < kRigMaxBones; ++b) bone_color(b, boneRgb[b]);
     std::size_t covered = 0, strong = 0;
     double sum = 0;
     float peak = 0;
@@ -652,7 +652,7 @@ Json skin3d_preview_command(const std::string& projectDir, const Json& a) {
         }
     for (std::size_t i = 0; i < legend.size(); ++i) {
         const int x = kPad + int(i % std::size_t(perRow)) * 150, y = kHeader + int(i / std::size_t(perRow)) * 16;
-        const float* c = boneRgb[std::min<std::size_t>(legend[i], 63)];
+        const float* c = boneRgb[std::min<std::size_t>(legend[i], kRigMaxBones - 1)];
         canvas.rect(x, y, x + 11, y + 11,
                     {std::uint8_t(c[0] * 255), std::uint8_t(c[1] * 255), std::uint8_t(c[2] * 255)});
         canvas.text(boneNames[legend[i]], x + 16, y + 6, 11, {200, 206, 216}, 0, true);

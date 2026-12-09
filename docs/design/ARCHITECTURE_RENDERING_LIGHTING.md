@@ -194,6 +194,41 @@ the roughness and the strength, the tangent turned by the rotation. Specular: `f
 a dielectric. Defaults are bit-identical because the branches compare the exact defaults (`specular != 1 || ior != 1.5 || ...`),
 and ior 1.5 with specular 1 is F0 0.04 exactly.
 
+**Hair (M82).** The same machinery with one more lobe set. `Surface` gained `hair`, `hair_shift`, `hair_secondary_shift`,
+`hair_secondary_color`, `hair_wrap` and `hair_flow`; two more vec4 follow `fa_retro_b` in `fa_mesh_fs_params` (and its copy):
+`fa_layers_e` = hair, shift, secondary shift, wrap; `fa_layers_f` = secondary colour rgb, flow-map flag. `fill_layers` writes them (a
+MeshRenderer value not at its default replaces the model's, `MaterialLayers::hair*`, read from the material's `extras.factoriaHair` by
+`read_material_layers`, which takes the `cgltf_data` for it). `fa_layers_setup` turns on `L.on` and computes `L.ht`, the strand tangent
+made orthogonal to the normal, from `s.hair_flow` (the normal map's RG; with the flag on the normal map does not bend the normal) or from
+the mesh tangent turned by the rotation. `fa_hair_spec` is the lobe pair: for each of the two tangents `T' = normalize(T + N * shift)`
+the Kajiya-Kay term `sin = sqrt(1 - (T'.H)^2)` raised to an exponent from the roughness (`2/a2 - 2`, secondary a quarter of it, so
+broader), times Fresnel; the secondary is multiplied by `hair_secondary_color`. `fa_layers_light` mixes it with the GGX lobe by `hair`
+and wraps `n.l` by `hair_wrap * hair`; with `hair` 0 the expression of the other layers is untouched, so a mesh without hair is
+bit-identical. The sky reflection is bent along `L.ht` like the anisotropy. No new texture unit and no new shader variant: the flow map
+is read from the normal map, because the standard mesh has no free unit (GLES3 and D3D11 budgets). Tests: `material_layers_tests.cpp`
+("hair": off is bit-identical, on changes the picture, golden `3d_hair_shading`), `test_material_layers.cpp` (the extras round trip),
+`sort_key_tests.cpp` (the fields are part of the batch and sort keys).
+
+**Cutouts of the standard material (M82, `alphaMode` "clip").** `MeshMaterial::clip` / `alphaCutoff` (glTF `MASK` / `alphaCutoff`,
+`mesh_material_from_json`, `gltf_mesh.cpp`, the .glb writer, the model documents) become `SubMesh::alphaClip` / `alphaCutoff`. The
+standard programs have no `discard` (early depth test kept); a second compiled set, `shaders/mesh_clip.glsl` (`FA_ALPHA_CLIP` +
+`FA_CLIP_BAND`, an empty `surface()`, programs `mesh`, `mesh_skin`, `shadow`, `shadow_skin`, `prepass`, `prepass_skin`; same uniform
+blocks and slots as `mesh.glsl`), has it. `ClipMaterial` (`renderer_clip.cpp`, one per renderer, modelled on `ImpostorRenderer::material`)
+builds the six shaders into a built-in in-memory `MaterialAsset`, and `part_draw` gives it to a part with `alphaClip` that has no custom
+material (`PartDraw::mat`, `PartDraw::clip`), so the shadow, prepass and main passes reuse the custom-material path (programs, extras,
+`bind_extras`) unchanged. The cutoff is `fa_layers_d.w` (the specular colour uses xyz), the alpha-to-coverage flag `fa_layers_c.w`
+(set by the main pass only; both written by `fill_layers` / the pass). `fa_alpha_clip(alpha)` in `mesh_common.glsl`: with the flag, the
+coverage `clamp((alpha - cutoff) / max(fwidth(alpha), 1e-3) + 0.5, 0, 1)` is discarded at 0 and returned as the output alpha (the
+pipeline has `alphaToCoverageEnabled`: `Gpu::mesh_pipeline(..., a2c)` is on when the format has more than one sample and the draw is
+not blended, key bit `0x20`); without it, `alpha < cutoff` is discarded and the band `(alpha - cutoff) / clamp(fwidth, 0.02, 0.25)`
+below 1 keeps the pixels whose `fa_dither_noise()` (the ordered pattern `fa_lod_dither` uses) is below it. The prepass has no MSAA of
+its own, so it uses the band; the shadow stage cuts at the cutoff alone. A custom material and the impostors keep the hard cutoff
+(no `FA_CLIP_BAND`). Clip parts sort with the opaques (`isBlend` is false for them). Limits: no baked lightmap for a clip part, the
+subsurface pass skips it, a blended mesh draws it cut but with no alpha to coverage, and `rt_scene.cpp` marks it `kRtFlagCutout` (the
+kernel does not test alpha). Also: a glTF material with `extras` is read for its layers even without an extension (`factoriaHair`).
+Tests: `clip_render_tests.cpp` (the cut in colour, shadow and prepass; the band without MSAA, alpha to coverage with 4 samples; opaque and
+blended pixels unchanged), `test_mesh_store.cpp` (the .glb round trip, the JSON fields and their errors).
+
 **Image-based light (approximations).** Coat: the environment along the geometric normal at the coat's roughness, with F0 0.04 and
 `fa_env_brdf`. Sheen: the environment along the normal at the sheen roughness times `sheenColor` times `E`. Anisotropy: the reflection
 vector is bent toward the stretch direction (the bent normal of McAuley 2015) before the lookup, by `smoothstep(0, 0.25, roughness)`, so it follows the stretch only as the roughness grows. `occlusion` multiplies the base layer and the sheen, not the coat. None of them is energy-conserving beyond what the formulas

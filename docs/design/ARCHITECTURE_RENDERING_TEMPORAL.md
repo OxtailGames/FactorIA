@@ -150,19 +150,21 @@ The readers of the image: the temporal antialiasing and the temporal upscaler (r
   motion. Instances of one batch keep each their own previous model: the rows are uploaded next to the instance matrices, in the same order.
 - **Skinned meshes (M76-P1b, M76-P1c).** `prepass_vs_skin` skins the vertex twice. The previous palette is kept per skinned entity
   (`Impl::prevPalettes`: one per skin of its Animator, the palette of the last frame it was drawn in, swapped with the current one each
-  frame so the vectors keep their capacity; the same keying and lifetime as `prevModels`, pruned with it). The **current** palette stays in
-  the `fa_skin` uniform block (rows 0..191 hold the 64 joints of `kMaxSkinJoints`, read with `fa_skin_matrix`); the **previous** one is an
-  RGBA32F image read in the vertex stage with `texelFetch` (view slot 29, nearest sampler 11, block `fa_prev_palette`): 3 texels per joint, all
-  `kPrevPaletteTexels` (192) of a palette padded with identity, one palette after the other as a stream of texels, texel `t` at
+  frame so the vectors keep their capacity; the same keying and lifetime as `prevModels`, pruned with it). The **current** palette is an
+  RGBA32F image too (M82: it was a 192-vec4 vertex uniform array; block `fa_skin_common`, view slot 30, `fa_skin_matrix`; the `fa_skin` uniform block
+  holds one `vec4`, `fa_skin_info.x` = the first texel of the skin's palette, -1 = bind pose, which is also what a skin that did not fit the image
+  draws, with one warning, `warnedSkinPalette`); the **previous** one is an
+  RGBA32F image read in the vertex stage with `texelFetch` (view slot 29, nearest sampler 11 shared with the current one, block `fa_prev_palette`): 3 texels per joint, all
+  `kPrevPaletteTexels` (384, the 128 joints of `kMaxSkinJoints`) of a palette padded with identity, one palette after the other as a stream of texels, texel `t` at
   `(t & 1023, t >> 10)`. `upload_prev_palettes` (called by `upload_instances`) writes the stream of every skinned batch of the frame with
   `Gpu::write_palette_image` (one image per camera job and frame, from a pool of its own that restarts with the transient buffers: the frame graph runs after every job has uploaded, so a second camera must not overwrite the first one's texels; the format and width of the light data, rows rounded up to 16 so the images are not made again for every skinned draw that comes or goes) before the frame graph runs, and the draw passes
-  the first texel of its palette in `fa_vel_on.w`. So there is no joint limit beyond the skin's own 64: the 40-joint and 64-joint fixtures of
+  the first texel of its palette in `fa_vel_on.w`. So there is no joint limit beyond the skin's own 128: the 40-joint and 64-joint fixtures of
   the tests have real vectors. The program reads the texture only in the previous-model run (`fa_prev_model()` is called inside
   `if (want_prev)`, so a draw with no velocity never fetches). A frame that asks for no velocity does not upload any of this: the
   prepass is the same as before (tested bit for bit). The image needs RGBA32F **sampling** (`sg_query_pixelformat`; every GPU backend of the
   engine has it: GLES3 and WebGL2 vertex texture fetch of an unfilterable float texture is core, D3D11 and Metal sample it in the vertex stage,
   and it is the format of the light data image the engine already reads that way). Where it cannot be sampled, and for the more than
-  `kPrevPaletteMaxRows` rows a frame of 5461 skinned palettes would need, the skinned draw writes the sentinel (`fa_vel_on.z` = 0) and one warning is
+  `kPrevPaletteMaxRows` rows a frame of 2730 skinned palettes would need, the skinned draw writes the sentinel (`fa_vel_on.z` = 0) and one warning is
   logged (`warnedPrevPalette`). Palettes are in model space, so the origin shift does not touch them; a cut, an entity not drawn in the frame
   before or a change of the joint count uses the current palette as the previous one (no motion of its own). The prepass's `prepass_prev_attr` for
   a skinned program starts after the joints and weights (`kExtraAttrBaseSkinned`, 11).
@@ -250,9 +252,9 @@ The readers of the image: the temporal antialiasing and the temporal upscaler (r
 - **The probe.** `velocity_probe_pass` (tests and the debug view) reads the image with the debug view `prepass_view` mode 4, which is
   **test-only**: it returns the raw RG16F values; the GL row flip of the read-back is the one of `Device::read_image_rgba8` (reasoned, not measured on GL).
 - **Cost.** With the image: 4 bytes per pixel of the prepass (RG16F) plus 48 bytes per drawn opaque instance per frame, one
-  `unordered_map` entry per visible entity (a lookup per item per frame) and, per skinned entity, 192 texels x 16 bytes = 3 KB of previous
-  palette uploaded each frame (a skin of 2 joints costs the same as one of 64: the palette is padded to 64), plus a copy of the current one kept
-  for the next frame. Without it: the prepass programs read three more vertex attributes (a dummy buffer is bound, nothing is fetched from a
+  `unordered_map` entry per visible entity (a lookup per item per frame) and, per skinned entity, 384 texels x 16 bytes = 6 KB of previous
+  palette (and as much of the current one) written into the palette image each frame (a skin of 2 joints costs the same as one of 128: the palette is padded to 128), plus a copy of the current one kept
+  for the next frame. The whole image is uploaded, not only the palettes: its rows are rounded up to 16 (a floor of 256 KB for each of the two images of a camera that draws skinned meshes with motion vectors) and a pool slot keeps the most rows it was asked for, so the image is made again only when a frame needs more rows than any before. Without it: the prepass programs read three more vertex attributes (a dummy buffer is bound, nothing is fetched from a
   real one), the vertex shader tests a uniform (`fa_vel_on`) and a skinned program binds a 1 x 1 white texture it never reads; the fragment shader
   has a second output that a pipeline without `color1` drops.
 - **Seeing it.** `render.debug_view {"view":"motionVectors"}` paints the image over the picture: the hue is the direction of the

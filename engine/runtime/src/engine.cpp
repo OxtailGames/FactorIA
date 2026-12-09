@@ -36,6 +36,7 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/vfx.h"
 #include "fa/scene/video.h"
@@ -949,6 +950,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                 if (!hit) return std::nullopt;
                 return Vec2{hit->point.x, hit->point.y};
             });
+            // SpringBones2D swing the Bone2D chains on top of what the clips and IK2D posed (docs/animation/ANIMATION_2D.md,
+            // "Spring bones"); the editor's bone tools call update_ik2d alone and never run it.
+            update_spring_bones2d(world, float(fixedDt * scale));
             // IK3D rewrites the palettes of the skinned models after their clips (docs/ANIMATION.md, "3D IK"); its foot rays
             // ask the physics world, which has just stepped.
             update_ik3d(world, float(fixedDt * scale),
@@ -961,6 +965,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                             if (!hit) return std::nullopt;
                             return GroundHit{hit->point, hit->normal};
                         });
+            // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
+            // "Spring bones"): the last writer of the 3D palettes.
+            update_spring_bones(world, float(fixedDt * scale));
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.

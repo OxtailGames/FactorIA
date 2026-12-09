@@ -782,6 +782,21 @@ void Editor::at_section_O3(AtScript& at) {
                      "the Weights button drew skin3d.preview's picture: " + anim3d_.weights.error);
         });
 
+        // ---- Springs: the toggle plays the viewport through the simulation (whatever chains the rig has swing; the pose stays one per bone)
+        step(2, [this] { anim3d_.showSheets = false; });  // the weights sheet floats over the toolbar
+        // The toggle sits on the viewport's toolbar row: it is on screen as it is, with no scrolling (1024x642 included).
+        step(2, [this] { at_check(at_shown("a3:springs"), "the Springs toggle is on screen without scrolling"); });
+        click("a3:springs");
+        wait_until([this] { return anim3d_.springs && anim3d_.model->springs_serial() > 0; });
+        step(3, [this] {
+            at_check(anim3d_.springs && anim3d_.model->springs_serial() > 0,
+                     "the Springs toggle runs the simulation (on " + std::to_string(int(anim3d_.springs)) +
+                         ", serial " + std::to_string(anim3d_.model->springs_serial()) + ")");
+            at_check(at_visible("a3:addchain"), "the inspector has the Add chain... action");
+        });
+        click("a3:springs");
+        step(2, [this] { at_check(!anim3d_.springs, "the Springs toggle goes off again"); });
+
         // ---- Generate from the panel: a new clip, opened, with Undo and Redo
         step(2, [this, os] {
             os->undo = undo_depth();

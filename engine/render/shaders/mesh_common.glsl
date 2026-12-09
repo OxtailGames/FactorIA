@@ -28,7 +28,7 @@
 // holds the VIEW matrix (the shadow matrix is not used), fa_view_proj the camera's.
 //
 // Every engine identifier starts with fa_ (FA_ for constants), so "names starting with fa_ are the engine's" is the one
-// rule a snippet follows. Uniform block bindings: vertex 0 fa_mesh_vs_params, 3 fa_skin (4 is left for the material's
+// rule a snippet follows. Uniform block bindings: vertex 0 fa_mesh_vs_params, 3 fa_skin (the first texel of the joint palette; 4 is left for the material's
 // vertex-stage block); fragment 1 fa_mesh_fs_params (5 for the material). Views 0-5 and samplers 0-1 are
 // the engine's, and so are views 14-15 and sampler 10 (the baked sky, fa_fs_head). A material texture is bound twice, so both stages can sample it (a sokol view slot belongs to one stage and
 // sokol-shdc refuses one name in both): the fragment stage reads it at view 6.. and sampler 2.., the vertex stage at view 10..
@@ -88,6 +88,14 @@ struct Surface {                // what the lighting reads
     float thickness;            // metres of the volume behind the surface: how far the light travels inside, bending it and tinting it
     vec3 attenuation_color;     // the colour the light has after travelling attenuation_distance inside the volume
     float attenuation_distance; // metres; 0 = the volume does not tint the light
+    // Hair (M82; brdf_layers.glsl): two shifted highlights along the strand and a wrapped diffuse. The strand is the tangent turned by
+    // anisotropy_rotation, or hair_flow in the tangent frame when that is not zero. 0 = off: the surface is shaded as before.
+    float hair;                 // 0..1: how much the hair model replaces the GGX specular
+    float hair_shift;           // -1..1: where the primary (white) highlight sits along the strand (negative = toward the root)
+    float hair_secondary_shift; // -1..1: the same for the secondary highlight
+    vec3 hair_secondary_color;  // linear colour of the secondary highlight
+    float hair_wrap;            // 0..1: how far the diffuse light wraps past the terminator
+    vec2 hair_flow;             // the strand direction (x along the tangent, y along the bitangent); (0, 0) = along the tangent
 };
 struct LightSample {            // light(): one light as the engine's light loop selected it (lighting "custom")
     vec3 direction;             // surface -> light, normalized (a directional light: the direction its light comes from)
@@ -285,43 +293,55 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
 }
 @end
 
-// The palette is 64 joints of 3 rows (a 3x4 matrix as three vec4 rows).
+// The joint palette of a skinned draw is read from an RGBA32F image with texelFetch in the vertex stage (view 30, sampler 11): a joint is
+// three texels (the three rows of its 3x4 skinning matrix) and a palette is 128 joints (384 texels), unused joints the identity. The image holds
+// the palettes of the frame one after the other as a stream of texels in rows of 1024; fa_skin_info.x is the first texel of this draw's palette
+// (texel t is at (t & 1023, t >> 10)), or -1 when the draw has none (the part is drawn in its bind pose). The uniform is a single vec4, so the
+// number of joints is not limited by the vertex uniforms of GLES3 / WebGL2. Sampler 11 is shared with fa_prev_palette (the previous palette
+// of the motion vectors, view 29).
 @block fa_skin_common
 layout(binding=3) uniform fa_skin {
-    vec4 fa_joint_rows[192];    // joint j: rows 3j .. 3j+2 of its skinning matrix
+    vec4 fa_skin_info;          // x = the first texel of the palette in fa_pal_tex (-1: none)
 };
+layout(binding=30) uniform texture2D fa_pal_tex;
+layout(binding=11) uniform sampler fa_pal_smp;
+@image_sample_type fa_pal_tex unfilterable_float
+@sampler_type fa_pal_smp nonfiltering
+vec4 fa_pal_texel(int t) {
+    return texelFetch(sampler2D(fa_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
+}
 
-// The blend of up to four joint matrices (joint indices are bytes, normalized: x255).
+// The blend of up to four joint matrices (joint indices are bytes, normalized: x255; a byte past the last joint reads the last one).
 mat4 fa_skin_matrix(vec4 joints, vec4 weights) {
+    int base = int(fa_skin_info.x);
+    if (base < 0) return mat4(1.0);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int j = int(joints[i] * 255.0 + 0.5) * 3;
+        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
         float w = weights[i];
-        r0 += fa_joint_rows[j] * w;
-        r1 += fa_joint_rows[j + 1] * w;
-        r2 += fa_joint_rows[j + 2] * w;
+        r0 += fa_pal_texel(t) * w;
+        r1 += fa_pal_texel(t + 1) * w;
+        r2 += fa_pal_texel(t + 2) * w;
     }
     return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0),
                 vec4(r0.w, r1.w, r2.w, 1.0));
 }
 @end
 
-// The palette of the frame before for the motion vectors (M76-P1c), read by prepass_vs_skin only (vertex stage, view 29, sampler 11,
-// read with texelFetch through a nearest sampler). One RGBA32F image of 1024-texel rows that holds a stream of texels: a joint is three
-// texels (the three rows of its 3x4 matrix, as fa_skin), a palette is 64 joints (192 texels) and starts at texel `base` of the stream
-// (fa_vel_on.w), so a skin of any joint count up to 64 fits and no uniform is used. `base` -> texel t is at (t & 1023, t >> 10).
+// The palette of the frame before for the motion vectors (M76-P1c), read by prepass_vs_skin only (vertex stage, view 29, sampler 11 of
+// fa_skin_common, read with texelFetch through a nearest sampler). One RGBA32F image of 1024-texel rows that holds a stream of texels: a joint
+// is three texels (the three rows of its 3x4 matrix, as fa_skin), a palette is 128 joints (384 texels) and starts at texel `base` of the stream
+// (fa_vel_on.w), so no uniform is used. `base` -> texel t is at (t & 1023, t >> 10). Included after fa_skin_common (it declares the sampler).
 @block fa_prev_palette
 layout(binding=29) uniform texture2D fa_prev_pal_tex;
-layout(binding=11) uniform sampler fa_prev_pal_smp;
 @image_sample_type fa_prev_pal_tex unfilterable_float
-@sampler_type fa_prev_pal_smp nonfiltering
 vec4 fa_prev_pal_texel(int t) {
-    return texelFetch(sampler2D(fa_prev_pal_tex, fa_prev_pal_smp), ivec2(t & 1023, t >> 10), 0);
+    return texelFetch(sampler2D(fa_prev_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
 }
 mat4 fa_prev_skin_matrix(vec4 joints, vec4 weights, int base) {
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int t = base + int(joints[i] * 255.0 + 0.5) * 3;
+        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
         float w = weights[i];
         r0 += fa_prev_pal_texel(t) * w;
         r1 += fa_prev_pal_texel(t + 1) * w;
@@ -498,8 +518,10 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_layers_b;           // rgb sheen colour, w sheen roughness
     vec4 fa_layers_c;           // x specular, y ior, z = the layer data packed in the maps: 1 = the occlusion map holds the clear coat
                                 // in g, its roughness in b and the sheen roughness in a; 2 = the metallic-roughness map holds the
-                                // anisotropy strength in r and the specular in a (the importer packs them, see brdf_layers.glsl)
-    vec4 fa_layers_d;           // rgb specular colour (KHR_materials_specular)
+                                // anisotropy strength in r and the specular in a (the importer packs them, see brdf_layers.glsl);
+                                // w = 1 when the pipeline has alpha to coverage on (mesh_clip.glsl, fa_alpha_clip), else 0
+    vec4 fa_layers_d;           // rgb specular colour (KHR_materials_specular), w = alphaCutoff (mesh_clip.glsl: the alpha below which a
+                                // fragment of a material with alphaMode "clip" is cut away)
     // Contact shadows (M73.2c; light_loop.glsl, block fa_contact). A draw that takes none has fa_ct_a.x = 0 and the rest is not read.
     vec4 fa_ct_a;               // x = 1 when this draw takes contact shadows (an opaque mesh that receives shadows, view 28 holds the prepass),
                                 // y = 1 when images are bottom-up (OpenGL), zw = the prepass's size in pixels
@@ -543,6 +565,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
                                 // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)
     vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
+    vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
+    vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
 };
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
@@ -571,10 +595,16 @@ in vec4 fa_vertex_color;
 // others (every draw that does not fade) have no discard at all, so a tile-based GPU keeps its early depth test and hidden surface
 // removal for them.
 #if defined(FA_LOD_DITHER) || defined(FA_ALPHA_CLIP)
+// The ordered pattern (interleaved gradient noise of the pixel, 0..1): stable in screen space, so a temporal resolve keeps it.
+float fa_dither_noise() {
+    highp float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    return n;
+}
+
 void fa_lod_dither() {
     float a = fa_gi.w;
     if (a != 0.0) {
-        highp float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float n = fa_dither_noise();
         if (a > 0.0 ? n >= a : n < -a) { discard; }
     }
 }
@@ -582,6 +612,32 @@ void fa_lod_dither() {
 @end
 
 @block fa_fs_rest
+#ifdef FA_ALPHA_CLIP
+// The cutout of the main and the prepass fragment stages (the shadow stage cuts at alphaCutoff alone, so its holes do not shimmer).
+// A material of its own and the impostors cut hard: a fragment below alphaCutoff is discarded. The engine's clip program
+// (FA_CLIP_BAND, mesh_clip.glsl: a MeshRenderer whose material has alphaMode "clip") also softens the edge: where the camera has
+// multisampling (fa_layers_c.w = 1) the coverage of the pixel is the sharpened alpha (the pipeline has alpha to coverage on, and
+// reads the returned value); otherwise the band of alpha just above alphaCutoff (as wide as the alpha changes over one pixel, at
+// least 0.02) keeps a share of its pixels, picked by the ordered pattern of fa_lod_dither. Returns the alpha to write.
+float fa_alpha_clip(float alpha) {
+#ifdef FA_CLIP_BAND
+    float w = fwidth(alpha);  // before any discard: it takes a derivative
+    if (fa_layers_c.w > 0.5) {
+        float cover = clamp((alpha - alphaCutoff) / max(w, 1e-3) + 0.5, 0.0, 1.0);
+        if (cover <= 0.0) { discard; }
+        return cover;
+    }
+    if (alpha < alphaCutoff) { discard; }
+    float band = (alpha - alphaCutoff) / clamp(w, 0.02, 0.25);
+    if (band < 1.0 && fa_dither_noise() >= band) { discard; }
+    return alpha;
+#else
+    if (alpha < alphaCutoff) { discard; }
+    return alpha;
+#endif
+}
+#endif
+
 // Loads the instanced params the vertex stage passed on into the globals the generator declared (surface() reads them).
 void fa_inst_load() {
 #if FA_NINST == 1
@@ -648,10 +704,15 @@ Surface fa_standard_surface(in SurfaceInput i) {
     s.albedo = albedo4.rgb;
     s.alpha = albedo4.a;
     s.normal = i.world_normal;
+    s.hair_flow = vec2(0.0);
     if (fa_maps.z > 0.5) {
         vec3 m = fa_tex_fix(texture(sampler2D(fa_normal_tex, fa_smp), i.uv, fa_mip_bias).xyz, fa_fix_of(fa_maps.w, 16.0)) * 2.0 - 1.0;
-        m.xy *= fa_maps.x;
-        s.normal = fa_tangent_normal(i, m);
+        if (fa_layers_f.w > 0.5 && fa_layers_e.x > 0.0) {
+            s.hair_flow = m.xy;  // hair with a flow map: the normal map's RG is the strand direction, not a bump
+        } else {
+            m.xy *= fa_maps.x;
+            s.normal = fa_tangent_normal(i, m);
+        }
     }
     vec4 mrt = texture(sampler2D(fa_mr_tex, fa_smp), i.uv, fa_mip_bias);
     mrt.rgb = fa_tex_fix(mrt.rgb, fa_fix_of(fa_maps.w, 64.0));
@@ -675,6 +736,11 @@ Surface fa_standard_surface(in SurfaceInput i) {
     s.thickness = fa_tr_a.y;
     s.attenuation_distance = fa_tr_a.z;
     s.attenuation_color = fa_tr_b.rgb;
+    s.hair = fa_layers_e.x;
+    s.hair_shift = fa_layers_e.y;
+    s.hair_secondary_shift = fa_layers_e.z;
+    s.hair_wrap = fa_layers_e.w;
+    s.hair_secondary_color = fa_layers_f.rgb;
     float packed_maps = fa_layers_c.z;
     if (packed_maps > 0.5) {
         if (mod(packed_maps, 2.0) > 0.5) {
@@ -1240,7 +1306,7 @@ void main() {
     // The projected decals of the cluster paint the surface before the lights see it (before the discard: it takes derivatives).
     fa_apply_decals(i.world_pos, i.world_normal, s.albedo, s.normal);
 #ifdef FA_ALPHA_CLIP
-    if (s.alpha < alphaCutoff) { discard; }
+    s.alpha = fa_alpha_clip(s.alpha);
 #endif
 #if defined(FA_LOD_DITHER) || defined(FA_ALPHA_CLIP)
     fa_lod_dither();
@@ -1728,7 +1794,7 @@ void main() {
     Surface s = fa_standard_surface(i);
     surface(i, s);
 #ifdef FA_ALPHA_CLIP
-    if (s.alpha < alphaCutoff) { discard; }
+    s.alpha = fa_alpha_clip(s.alpha);
 #endif
 #if defined(FA_LOD_DITHER) || defined(FA_ALPHA_CLIP)
     fa_lod_dither();

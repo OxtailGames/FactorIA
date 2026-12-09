@@ -295,7 +295,7 @@ Limitations of the motion vectors it reads: the quads write the movement of thei
 change of `size`, `region` or of the vertices themselves is not followed; a `Shape2D` counts as its whole box; instanced sprites, quads with a
 screen effect and batches with a clip rectangle or a material of their own write none; a material batch still writes the reactive mask),
 particles write none (they are in the reactive mask), a teleporting sprite gets a long vector that the resolve rejects, and neither do a mesh whose material needs more vertex attributes than the previous position leaves room for (without a skin, more
-than 4 extra `vec4`s; with one, 3 or more) or draws from storage buffers. Everything else, skinned meshes of up to 64 joints and a material's
+than 4 extra `vec4`s; with one, 3 or more) or draws from storage buffers. Everything else, skinned meshes of up to 128 joints and a material's
 `vertex()` included, has a vector. A custom `vertex()` is run twice and only `fa_time.x` differs in the second run, so motion that depends on the
 instance data, a material parameter or the distance to the camera is not seen. A GPU with no RG16F render target has no vectors at all: one
 warning in the log, and the effect reprojects from the depth and the camera alone, which smears a moving object.
@@ -573,7 +573,7 @@ upscaler is not put back by itself: applying the preset again does.
 (the effect's row). `temporalAA`, `spatialUpscaler`, `temporalUpscaler` and `dynamicResolution` are `supported` on every GPU
 backend; `metalfx` is `supported` on Metal where the OS and the GPU have MetalFX (else false, with the reason: the OS version, the
 iOS simulator, the GPU, or the OpenGL/D3D11 backend of this build); `motionVectors` answers
-true where the GPU can make the image (the depth prepass writes the motion of the meshes, skinned ones of up to 64 joints and
+true where the GPU can make the image (the depth prepass writes the motion of the meshes, skinned ones of up to 128 joints and
 materials with a `vertex()` included, instances, terrain, foliage and impostors, the cutout sprites, shapes, tiles and glyphs of
 the world, and `render.debug_view {"view":"motionVectors"}` shows it).
 

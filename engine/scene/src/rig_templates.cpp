@@ -194,6 +194,7 @@ void add_chain_bones(Builder& B, const RigDoc& doc, const char* role, const char
     B.add("root", 1, 1, 0, "", Vec3{0, 0, 0.5f});
     for (int k = 1; k <= n; ++k) {
         TBone& b = B.add(role, k, n, 0, k == 1 ? "root" : bone_name(role, k - 1, n, 0), Vec3{0, 0.5f, 0.5f});
+        b.chain = role;  // SpringBones finds the bones of the whole-model chain by this name (the template's name)
         Builder::hint(
             b, words, 'L',
             0.0f);  // the chain's region is decided by the fit; these only record that a part of that name is used

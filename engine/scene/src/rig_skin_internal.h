@@ -18,6 +18,13 @@ namespace fa::rig_skin_detail {
 
 // The weights of one vertex: (bone, weight) with weight > 0, sorted by bone.
 using Infl = std::vector<std::pair<std::uint16_t, float>>;
+
+// The set of the first `n` bones (n above kRigBoneCapacity is cut to it).
+inline RigBoneSet all_bones(std::size_t n) {
+    RigBoneSet set;
+    for (std::size_t b = 0; b < n && b < kRigBoneCapacity; ++b) set.set(b);
+    return set;
+}
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
 struct Seg {
@@ -49,10 +56,10 @@ struct HeatStats {
     std::uint32_t maxIterations = 0;
     double worstResidual = 0;
 };
-// Bone heat on the welded mesh. `mask[node]` is the bones the node may follow (bit i = bone i, at most 64 bones). `out` gets the weights (normalised) of
+// Bone heat on the welded mesh. `mask[node]` is the bones the node may follow (bit i = bone i, at most kRigBoneCapacity bones; an empty set = every bone). `out` gets the weights (normalised) of
 // each node; a node of a component that failed is left empty. `locality` scales the heat: higher = weights hug their bone.
-void solve_heat(const Weld& weld, const std::vector<std::uint64_t>& mask, const std::vector<Seg>& bones,
-                double locality, std::vector<Infl>& out, HeatStats& stats);
+void solve_heat(const Weld& weld, const std::vector<RigBoneSet>& mask, const std::vector<Seg>& bones, double locality,
+                std::vector<Infl>& out, HeatStats& stats);
 
 struct VoxelStats {
     std::uint32_t voxels = 0;
@@ -60,8 +67,8 @@ struct VoxelStats {
 };
 // Voxel (geodesic) binding of the nodes: the surface is rasterised into a grid, the distance along it from each bone is measured, and a node follows
 // the bones that are about as close as the closest. A node that no bone reaches is left empty.
-void solve_voxel(const Weld& weld, const std::vector<std::uint64_t>& mask, const std::vector<Seg>& bones,
-                 double locality, std::vector<Infl>& out, VoxelStats& stats);
+void solve_voxel(const Weld& weld, const std::vector<RigBoneSet>& mask, const std::vector<Seg>& bones, double locality,
+                 std::vector<Infl>& out, VoxelStats& stats);
 
 // ---- helpers on sparse weights ------------------------------------------------------------------------------------------------
 

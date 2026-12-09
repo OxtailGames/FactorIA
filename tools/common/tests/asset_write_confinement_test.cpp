@@ -81,6 +81,8 @@ const std::vector<Writer>& caller_path_writers() {
         // Both judge `out` before they open the clip or the rig, so the files need not exist.
         {"anim3d.preview", "out",
          [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"out", p}}; }},
+        {"anim3d.clean", "previewOut",
+         [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"previewOut", p}}; }},
         {"skin3d.preview", "out",
          [](const std::string& p) { return Json{{"path", "assets/models/hero.rig.json"}, {"out", p}}; }},
     };
@@ -112,6 +114,9 @@ const std::vector<Writer>& project_writers() {
         {"assets.rasterize_svg", "path", [](const std::string& p) { return Json{{"path", p}, {"svg", kSvg}}; }},
         {"music.create", "path",
          [](const std::string& p) { return Json{{"path", p}, {"picture", false}, {"arpeggio", false}}; }},
+        // `out` must end in .anim.json to get as far as the confinement check
+        {"anim3d.clean", "out",
+         [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"out", p + ".anim.json"}}; }},
     };
     return list;
 }
@@ -303,13 +308,17 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "audio.edit",
                              "model.bake",
                              "model.edit",
+                             "model.hair_cards",
                              "model.texture",
                              "model.uv",
                              "rig.fit",
+                             "rig.add_chain",
+                             "rig.remove_chain",
                              "rig.bake",
                              "skin3d.auto",
                              "anim3d.set_keys",
                              "anim3d.generate",
+                             "anim3d.clean",
                              "vfx.edit",
                              "music.edit",
                              "music.render",

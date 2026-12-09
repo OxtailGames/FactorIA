@@ -26,7 +26,7 @@ struct PoseFrame {
 };
 
 PoseFrame pose_frame(const SkeletonAsset& skeleton, const Pose& pose);
-// Recomputes `frame` (all of it: a rig has at most 64 bones).
+// Recomputes `frame` (all of it: a rig has at most kRigMaxBones bones).
 void refresh_frame(const SkeletonAsset& skeleton, const Pose& pose, PoseFrame& frame);
 // Turns the local rotation of `node` so its GLOBAL rotation becomes `global`; `frame` is refreshed.
 void set_global_rotation(const SkeletonAsset& skeleton, Pose& pose, PoseFrame& frame, int node, Quat global);

@@ -1169,8 +1169,15 @@ struct MeshRenderer {
     float sheenRoughness = 0.5f;
     float anisotropy = 0.0f;          // M73.6: stretch of the highlight along the tangent (KHR_materials_anisotropy)
     float anisotropyRotation = 0.0f;  // degrees, turns the stretch direction around the normal
-    float specular = 1.0f;            // M73.6: strength of the dielectric specular (KHR_materials_specular)
-    float ior = 1.5f;                 // M73.6: index of refraction (KHR_materials_ior)
+    float hair =
+        0.0f;  // M82: how much the hair shading (two shifted highlights along the strand, a wrapped diffuse) replaces the GGX specular; 0 = off
+    float hairShift = -0.1f;  // M82: where the primary highlight sits along the strand (negative toward the root)
+    float hairSecondaryShift = 0.2f;       // M82: where the coloured secondary highlight sits (positive toward the tip)
+    Color hairSecondaryColor{1, 1, 1, 1};  // M82: the colour of the secondary highlight
+    float hairWrap = 0.3f;                 // M82: how far the diffuse light wraps past the terminator
+    bool hairFlowMap = false;              // M82: the RG of the normal map is the strand direction instead of a bump
+    float specular = 1.0f;                 // M73.6: strength of the dielectric specular (KHR_materials_specular)
+    float ior = 1.5f;                      // M73.6: index of refraction (KHR_materials_ior)
     float transmission =
         0.0f;                // M73.6: how much light passes through instead of reflecting (KHR_materials_transmission)
     float thickness = 0.0f;  // M73.6: metres the light travels inside (KHR_materials_volume)
@@ -1354,6 +1361,16 @@ struct AnimatorRuntime {
     std::vector<std::string>
         clipWarnings;  // what the last build of extraClips dropped (bones the model lacks...), once logged
     Pose pose;         // the animated pose the palettes were built from, before IK3D (empty until the first build)
+    // The pose after the clip and IK3D, before SpringBones (spring_bones.h) moves the chains: the springs start from it every step
+    // and the palettes are rewritten from it plus the swinging chains. Empty until a component that solves on top of the clip has run.
+    Pose solvedPose;
+    // Set by update_animators every step: the entity has a SpringBones, which starts from `solvedPose`. Without one the copy of the
+    // pose into `solvedPose` is skipped (it is empty then and a reader falls back to `pose`).
+    bool needsSolvedPose = false;
+    // Which write of the palettes animator_apply_pose made last: a number taken from one counter shared by every Animator, so it
+    // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
+    // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
+    std::uint64_t poseSerial = 0;
 };
 
 // Skeletal animation of a skinned glTF model, played by the animation system every fixed step (headless runs too).

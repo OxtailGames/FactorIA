@@ -322,9 +322,10 @@ void Editor::draw_modeler_tree(ModelerModel& m) {
         for (const Json& o : cat["operations"]) {
             const std::string op = o.value("op", std::string());
             const std::string kind = o.value("kind", std::string());
-            if (kind == "modifier" && (op == "extrude_faces" || op == "inset_faces" || op == "loop_cut" ||
-                                       op == "bevel_edges" || op == "delete_faces" || op == "assign_faces"))
-                continue;  // they need a query
+            if (kind == "modifier" &&
+                (op == "extrude_faces" || op == "inset_faces" || op == "loop_cut" || op == "bevel_edges" ||
+                 op == "delete_faces" || op == "assign_faces" || op == "hair_cards"))
+                continue;  // they need a query (hair_cards also its guides: model.hair_cards adds one with the whole recipe)
             if (kind != "primitive" && kind != "modifier" && kind != "group") continue;
             if (ImGui::Selectable(op.c_str(), op == u.newOp)) u.newOp = op;
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", o.value("doc", std::string()).c_str());

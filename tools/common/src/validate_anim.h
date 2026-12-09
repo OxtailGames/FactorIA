@@ -23,6 +23,12 @@ void check_animator_clips(const std::string& file, const World& world, const Jso
 void check_ik3d(const std::string& file, const World& world, const Json& source, ValidationReport& report,
                 const ImportLimits& limits);
 
+// Each SpringBones component of `world`: like IK3D it needs an Animator that plays a skinned model; its `chains` and `colliders`
+// must pass spring_bones_check against that model's bones and chains (pointers inside the component). The model is read under
+// `limits`.
+void check_spring_bones(const std::string& file, const World& world, const Json& source, ValidationReport& report,
+                        const ImportLimits& limits);
+
 // Every *.anim.json under the project (hidden folders, node_modules and a top-level build/ skipped) and every file in
 // `named`: valid JSON and a valid clip (parse_anim_clip's own messages, with the JSON pointer inside the file).
 void check_clip_files(const std::set<std::string>& named, ValidationReport& report);

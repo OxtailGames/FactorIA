@@ -2294,13 +2294,13 @@ Write a new model document (a tree of primitives, modifiers, groups and transfor
 
 Capabilities: read, writeProject
 
-Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
+Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `nodes` | array | no | The tree, in order. Each node is {"op": ..., fields}; groups and modifiers hold `children`. |
-| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}. |
+| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}. |
 | `knobs` | object | no | Named settings of the model: {name: {default, doc, min?, max?, step?, choices?}}. A node param written {"$knob": "name"} (numbers also "scale" and "offset") takes the knob's value; docs/MODELING.md, "Knobs". |
 | `uv` | object | no | The uv section: how the model gets its UVs ({method, layout, texelsPerUnit, ...}; docs/MODELING.md, "UVs"). model.uv changes it field by field. |
 | `texturing` | object | no | The texturing section: bake a texture for the model ({size, ao, maps, wear, decals, ...}; docs/MODELING.md, "Texturing"). Needs a uv section with the atlas layout. model.texture changes it field by field. |
@@ -2419,6 +2419,48 @@ Turns on the `gameReady.lodChain` of a model document (docs/BIG_WORLDS_LOD.md, "
 | `bake` | boolean | no | Bake the .glb, the LOD files and the prefab after writing the settings. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no model document baked. Default false. |
 
+## `model.hair_cards` (modifies state)
+
+Since 0.48.0.
+
+Grow hair cards on a model document: the hair_cards node, a strand texture, a hair material (alpha clip, double sided), a bake, and with a rig the chain of bones that makes them swing. Returns counts and a picture.
+
+Capabilities: read, writeProject
+
+Adds the `hair_cards` node of the model document at `path` (or, when a node with the id `name` is already there, changes its fields): flat strips grown on the faces `region` chooses, bent like the `guides` (curves from the root to the tip, in model space, metres). The scalp is the `scalp` node (an id) or, left out, everything in the document, which becomes the node's children. The cards are their own part `part` (default `name`). Draws the strand pictures with the engine's own generator (no image file needed, the same bytes for the same arguments), writes the base-colour one as <model>.<name>.png (grey strands tinted by `color`, their alpha cuts the cards' shape), and adds the material `material` (default `name`) to the document: `color`, that texture, the hair shading, alphaMode clip and doubleSided. Then it bakes the model. Details: MODELING_EDITING.md, "Hair cards".
+
+The strands run along v, so the highlight direction is turned 90 degrees (`hair.rotation`). With `rig` (the .rig.json of this model, rig.create makes one) it also adds a chain of bones for the part with rig.add_chain: `chains` of them (default one per guide, at most 6 by default, 16 at most) of `chainSegments` bones each, starting at the bone `from` (default head), so the cards are weighted to those bones and to that bone only and follow the guides when SpringBones runs; a chain with that name that the rig already has is kept. With `flowMap` the strand direction picture is also written (<model>.<name>_flow.png) and the material uses it: set the MeshRenderer's normalMap to it. The result has the number of cards, the material, the chain's bones and a picture of the cards; the whole document is checked before anything is written. Example: {"path":"assets/models/hero.model.json","scalp":"head","region":{"by":"normal","direction":"top"},"guides":[[[0,1.9,0],[0,1.95,-0.1],[0,1.7,-0.2]]],"density":300,"rig":"assets/models/hero.rig.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `region` | object | no | The faces of the scalp the cards grow from: a face selection (model.select tries one), e.g. {"by":"normal","direction":"top"}. Required for new hair. |
+| `guides` | array | no | The guide curves, each a list of [x, y, z] points from the root (on the scalp) to the tip, in the space of the scalp, metres. Cards bend like the guides nearest to them; with `rig` there is one chain per guide up to `chains`. Required for new hair. |
+| `density` | number | no | Cards per square metre of the region (the node's default 200). |
+| `width` | number | no | Width of a card at its root, metres (the node's default 0.02). |
+| `widthTip` | number | no | Width at the tip, metres; 0 ends in a point (the node's default 0.005). |
+| `segments` | integer | no | Quads from the root to the tip of a card (the node's default 4). |
+| `clump` | number | no | 0..1: how much a card follows the nearest guide alone (the node's default 0.3). |
+| `jitter` | number | no | 0..1: per-card variation of length, lean and twist (the node's default 0.3). |
+| `seed` | integer | no | Chooses where the cards grow and, for the strand pictures, how the strands look; the same seed gives the same hair. Default 0. |
+| `name` | string | no | The id of the hair_cards node, a new one or the one to update; lowercase letters, digits and underscores. Default "hair". |
+| `part` | string | no | The part the cards become (the rig weights a part to its chain). Default: `name`. |
+| `material` | string | no | The key the hair material gets in the document's `materials`; replaced when it exists. Default: `name`. |
+| `scalp` | string | no | The id of the node the cards grow on (the head). Default: everything the document has. Used when the node is created. |
+| `color` | array | no | The hair colour [r, g, b] (0..1) that tints the grey strand picture. Default dark brown [0.28, 0.17, 0.09]. |
+| `strands` | integer | no | Strands across one card in the texture, 1 to 512 and at most half of `textureSize`. Default 24. |
+| `clumps` | integer | no | Groups of neighbouring strands that share a bend and a tone, at most `strands`. Default 6. |
+| `wobble` | number | no | 0..1: how much the strands in the texture bend. Default 0.35. |
+| `textureSize` | integer | no | Pixels per side of the strand pictures, 8 to 2048. Default 256. |
+| `flowMap` | boolean | no | Also write the strand direction picture (<model>.<name>_flow.png) and use it as the material's flow map. Until you set it as the MeshRenderer's normalMap the highlight runs across the strands. Left out: what the material has now (false for new hair); false stops using the command's old flow picture and leaves the file (nothing else is deleted). |
+| `rig` | string | no | The rig document (.rig.json) of this model: adds the chain of bones the cards follow when SpringBones runs. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | string | no | The rig bone the chain starts at. Default "head". Needs `rig`. |
+| `chains` | integer | no | Chains to add for the guides, 1 to 16. Default: one per guide, at most 6. Needs `rig`. |
+| `chainSegments` | integer | no | Bones along one chain, 1 to 16. Default 4. Needs `rig`. |
+| `chainName` | string | no | The chain's name (its bones are <name>_<n>_<segment> and SpringBones' `root`). Default: `part`. Needs `rig`. |
+| `picture` | boolean | no | Return a picture of the cards. Default true. |
+| `overwrite` | boolean | no | Replace a picture or .glb that exists and is not this command's own (a picture is its own when the material `material` already uses it as its texture; a .glb is when a model document baked it). Default false. |
+
 ## `model.import_clean` (modifies state)
 
 Since 0.16.0.
@@ -2462,7 +2504,7 @@ Check a model document and measure what it builds; with no arguments, list the o
 
 Capabilities: read
 
-A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend, twist and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog: every operation and field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
+A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces, hair_cards: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog: every operation and field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
 
 A document with `knobs` (named, documented settings that node params refer to with {"$knob": "name"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and a knob nothing uses is listed in `knobWarnings` (docs/MODELING.md, "Knobs").
 
@@ -2531,7 +2573,7 @@ Try a selection of faces or edges chosen by meaning (normal direction, part, reg
 
 Capabilities: read
 
-The edit operations extrude_faces, inset_faces, bevel_edges, delete_faces and assign_faces take a selection written as a query, never as indices: {"by": "normal", "direction": "top"}, {"by": "part", "part": "lid"}, {"by": "box", "min": [...], "max": [...]}, combined with and / or / not / grow / shrink; edges: border (of a face selection), sharp (over an angle), between_parts, loop (round an axis at a height or ratio). This evaluates the document up to `node` and runs the query on the mesh that node receives (its merged children, or the mesh a primitive made; in the node's own space, before its transform), then answers: how many faces (or edges) matched out of how many, their total area (or length), their bounds and how many belong to each part. An empty selection returns a warning that says why (what the mesh spans, the parts that exist, how close the nearest face was). Without `faces` / `edges` the node's own selection is used, so model.select on an edit node tells what it will edit. Because a query is evaluated on every build, it keeps meaning the same faces when the model below changes. Example: {"path":"assets/models/crate.model.json","node":"body","faces":{"by":"normal","direction":"top"}}
+The edit operations extrude_faces, inset_faces, bevel_edges, delete_faces and assign_faces (and `region` of hair_cards) take a selection written as a query, never as indices: {"by": "normal", "direction": "top"}, {"by": "part", "part": "lid"}, {"by": "box", "min": [...], "max": [...]}, combined with and / or / not / grow / shrink; edges: border (of a face selection), sharp (over an angle), between_parts, loop (round an axis at a height or ratio). This evaluates the document up to `node` and runs the query on the mesh that node receives (its merged children, or the mesh a primitive made; in the node's own space, before its transform), then answers: how many faces (or edges) matched out of how many, their total area (or length), their bounds and how many belong to each part. An empty selection returns a warning that says why (what the mesh spans, the parts that exist, how close the nearest face was). Without `faces` / `edges` the node's own selection is used, so model.select on an edit node tells what it will edit. Because a query is evaluated on every build, it keeps meaning the same faces when the model below changes. Example: {"path":"assets/models/crate.model.json","node":"body","faces":{"by":"normal","direction":"top"}}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2989,6 +3031,28 @@ The captured scene is the 3D scene as a camera at the probe's position would dra
 | `path` | string | no | The manifest to write, inside the project, ending in .probe.json (the page goes next to it). Default: next to the open scene, scenes/main.scene.json -> scenes/main.<entity id>.probe.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `apply` | boolean | no | Set ReflectionProbe.bakedMap to the manifest when it is done (the scene is not saved: scene.save does). Default true. |
 
+## `rig.add_chain` (modifies state)
+
+Since 0.48.0.
+
+Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part of a rig document, fit and bake again.
+
+Capabilities: read, writeProject
+
+Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far end (the part's longest axis, hanging things go down), each child of the one before, the first a child of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane (ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the part's vertices follow only those bones. The skin has at most 128 bones: a rig whose template bones plus chains are over it fails with how many each chain uses. The answer lists the bones made, the chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. Example: {"path":"assets/models/hero.rig.json","part":"hair","from":"head","segments":4}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `part` | string | yes | The model part the chain hangs from (model.info lists the parts). |
+| `from` | string | no | The bone of the template the chain starts at (head for hair, spine_2 for a cape). Default root. |
+| `segments` | integer | no | Bones along one chain, 1 to 16. Default 4. |
+| `count` | integer | no | Chains spread around the part (a skirt, a cape's width), 1 to 32; per side with mirror. Default 1. |
+| `name` | string | no | What the chain is called: it starts its bones' names and names the SpringBones chain. Default: the part's name. |
+| `mirror` | boolean | no | Make a _l and a _r set mirrored across the symmetry plane (ears). Default false. |
+| `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
+
 ## `rig.bake` (modifies state)
 
 Since 0.16.0.
@@ -3073,6 +3137,23 @@ Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL 
 |---|---|---|---|
 | `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command reads. |
 | `fit` | boolean | no | Fit the template to the model for the report (evaluates the model). Default true. |
+
+## `rig.remove_chain` (modifies state)
+
+Since 0.48.0.
+
+Remove a chain that rig.add_chain added to a rig document, fit and bake again.
+
+Capabilities: read, writeProject
+
+Takes the chain called `name` out of the document's `chains` (rig.info lists them), fits the rig again and bakes it. A wrong name lists the chains the rig has. Example: {"path":"assets/models/hero.rig.json","name":"hair"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The chain's name (rig.info lists the chains). |
+| `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 
 ## `rig.templates`
 

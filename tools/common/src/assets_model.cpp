@@ -1148,9 +1148,9 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, "
             "lathe, sweep, loft), groups, "
             "modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, "
-            "subdivide, solidify, bend, twist and more: the catalog lists them), "
+            "subdivide, solidify, bend and more: the catalog lists them), "
             "edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, "
-            "assign_faces: model.select), "
+            "assign_faces, hair_cards: model.select), "
             "and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline "
             "`document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with "
             "the JSON pointer, "
@@ -1191,7 +1191,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
         info.summary = "Try a selection of faces or edges chosen by meaning (normal direction, part, region, "
                        "top/bottom, border, sharp, seam) on the mesh a node receives, and report what it matched.";
         info.description = "The edit operations extrude_faces, inset_faces, bevel_edges, delete_faces and assign_faces "
-                           "take a selection written as a query, never as indices: {\"by\": \"normal\", \"direction\": "
+                           "(and `region` of hair_cards) take a selection written as a query, never as indices: "
+                           "{\"by\": \"normal\", \"direction\": "
                            "\"top\"}, {\"by\": \"part\", \"part\": \"lid\"}, "
                            "{\"by\": \"box\", \"min\": [...], \"max\": [...]}, combined with and / or / not / grow / "
                            "shrink; edges: border (of a face selection), sharp (over an angle), between_parts, loop "
@@ -1279,7 +1280,8 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
         info.description =
             "Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; "
             "model.info {} lists the operations and fields; left out: one box named box_1 to start from), "
-            "the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), "
+            "the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, "
+            "alphaMode, alphaCutoff, hair}}), "
             "`knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with "
             "{\"$knob\": \"name\"}), "
             "`output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, "
@@ -1303,8 +1305,10 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
                                            {"items", Json::object({{"type", "object"}})},
                                            {"description", "The tree, in order. Each node is {\"op\": ..., fields}; "
                                                            "groups and modifiers hold `children`."}})},
-                   {"materials", object_arg("Named materials the nodes refer to with `material`: {name: {color, "
-                                            "texture, metallic, roughness, emissive, doubleSided, blend}}.")},
+                   {"materials",
+                    object_arg(
+                        "Named materials the nodes refer to with `material`: {name: {color, "
+                        "texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}.")},
                    {"knobs",
                     object_arg("Named settings of the model: {name: {default, doc, min?, max?, step?, "
                                "choices?}}. A node param written {\"$knob\": \"name\"} (numbers also "
@@ -1481,6 +1485,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_model_texture_commands(registry, projectDir);
     register_model_eyes_commands(registry, projectDir);
     register_model_variants_command(registry, projectDir);
+    register_model_hair_commands(registry, projectDir);
     register_model_import_clean_command(registry, projectDir);
     register_model_impostor_command(registry, projectDir);
     {

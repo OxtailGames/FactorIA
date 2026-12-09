@@ -492,6 +492,65 @@ Result<std::vector<float>> numbers_from_json(const Json& j, const char* field, s
 
 }  // namespace
 
+// The `hair` object of a material: the hair shading of the standard material (MaterialLayers::hair...). Every number outside its range is an
+// error before anything is built; `rotation` (degrees) turns the strand direction round the normal, so a hair card whose strands run along
+// v gets 90, and writes the anisotropy layer the hair shader reads it from.
+static std::optional<Error> hair_from_json(const Json& h, const std::string& where, MaterialLayers& layers) {
+    static const std::vector<std::string> keys = {"strength", "shift",   "secondaryShift", "secondaryColor",
+                                                  "wrap",     "flowMap", "rotation"};
+    const std::string hint =
+        "hair: {strength 0..1, shift -1..1, secondaryShift -1..1, secondaryColor [r, g, b] 0..4, wrap "
+        "0..1, flowMap, rotation degrees}; strength 0 is off.";
+    if (!h.is_object())
+        return Error{where + ": material `hair` must be an object, got " + describe_json_value(h), hint};
+    for (auto it = h.begin(); it != h.end(); ++it)
+        if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+            return Error{std::format("{}: unknown material field 'hair.{}'", where, it.key()),
+                         did_you_mean(it.key(), keys) + " " + hint};
+    auto number = [&](const char* key, float lo, float hi, float& out) -> std::optional<Error> {
+        auto it = h.find(key);
+        if (it == h.end() || it->is_null()) return std::nullopt;
+        if (!it->is_number())
+            return Error{
+                std::format("{}: material `hair.{}` must be a number, got {}", where, key, describe_json_value(*it)),
+                hint};
+        const double d = it->get<double>();
+        if (!(d >= lo && d <= hi))
+            return Error{std::format("{}: material `hair.{}` must be from {} to {}, got {}", where, key, lo, hi, d),
+                         hint};
+        out = float(d);
+        return std::nullopt;
+    };
+    if (auto e = number("strength", 0.0f, 1.0f, layers.hair)) return e;
+    if (auto e = number("shift", -1.0f, 1.0f, layers.hairShift)) return e;
+    if (auto e = number("secondaryShift", -1.0f, 1.0f, layers.hairSecondaryShift)) return e;
+    if (auto e = number("wrap", 0.0f, 1.0f, layers.hairWrap)) return e;
+    if (auto it = h.find("secondaryColor"); it != h.end() && !it->is_null()) {
+        bool ok = it->is_array() && it->size() == 3;
+        for (std::size_t i = 0; ok && i < 3; ++i)
+            ok = (*it)[i].is_number() && (*it)[i].get<double>() >= 0.0 && (*it)[i].get<double>() <= 4.0;
+        if (!ok)
+            return Error{where +
+                             ": material `hair.secondaryColor` must be [r, g, b] with each number from 0 to 4, got " +
+                             describe_json_value(*it),
+                         hint};
+        for (std::size_t i = 0; i < 3; ++i) layers.hairSecondaryColor[i] = (*it)[i].get<float>();
+    }
+    if (auto it = h.find("flowMap"); it != h.end() && !it->is_null()) {
+        if (!it->is_boolean())
+            return Error{where + ": material `hair.flowMap` must be true or false, got " + describe_json_value(*it),
+                         hint};
+        layers.hairFlowMap = it->get<bool>();
+    }
+    float rotation = 0;
+    if (auto e = number("rotation", -360.0f, 360.0f, rotation)) return e;
+    if (rotation != 0.0f) {
+        layers.anisotropy = 1.0f;
+        layers.anisotropyRotation = rotation * (3.14159265f / 180.0f);
+    }
+    return std::nullopt;
+}
+
 Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& where) {
     MeshMaterial m;
     if (j.is_null()) return m;
@@ -502,16 +561,18 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
     if (!j.is_object())
         return make_error(where +
                               ": material must be a name (a string) or an object { name, color, texture, metallic, "
-                              "roughness, emissive, doubleSided, blend }, but got " +
+                              "roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair }, but got " +
                               describe_json_value(j),
                           "Example: { name: \"skin\", color: [0.9, 0.7, 0.5, 1], roughness: 0.8 }.");
-    static const std::vector<std::string> known = {"name",      "color",    "texture",     "metallic",
-                                                   "roughness", "emissive", "doubleSided", "blend"};
+    static const std::vector<std::string> known = {"name",      "color",       "texture",     "metallic",
+                                                   "roughness", "emissive",    "doubleSided", "blend",
+                                                   "alphaMode", "alphaCutoff", "hair"};
     for (auto it = j.begin(); it != j.end(); ++it)
         if (std::find(known.begin(), known.end(), it.key()) == known.end())
             return make_error(std::format("{}: unknown material field '{}'", where, it.key()),
                               did_you_mean(it.key(), known) +
-                                  " Fields: name, color, texture, metallic, roughness, emissive, doubleSided, blend.");
+                                  " Fields: name, color, texture, metallic, roughness, "
+                                  "emissive, doubleSided, blend, alphaMode, alphaCutoff, hair.");
     std::string err;
     auto get = [&](const char* k, auto& out) -> std::optional<Error> {
         auto it = j.find(k);
@@ -536,6 +597,41 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
     if (auto e = get("emissive", m.emissive)) return *e;
     if (auto e = get("doubleSided", m.doubleSided)) return *e;
     if (auto e = get("blend", m.blend)) return *e;
+    // alphaMode: "opaque" (the default), "blend" (the same as blend: true) or "clip" (glTF MASK: cut the pixels whose alpha is below
+    // alphaCutoff). A contradiction with `blend` is an error before anything is built.
+    std::string alphaMode;
+    if (auto e = get("alphaMode", alphaMode)) return *e;
+    if (j.contains("alphaMode") && !j["alphaMode"].is_null()) {
+        static const std::vector<std::string> modes = {"opaque", "blend", "clip"};
+        if (std::find(modes.begin(), modes.end(), alphaMode) == modes.end())
+            return make_error(
+                std::format("{}: material `alphaMode` must be \"opaque\", \"blend\" or \"clip\", got \"{}\"", where,
+                            alphaMode),
+                did_you_mean(alphaMode, modes) + " \"clip\" cuts the pixels whose alpha is below "
+                                                 "alphaCutoff (leaves, hair cards, fences).");
+        if (m.blend && alphaMode != "blend")
+            return make_error(
+                std::format("{}: material has `blend: true` and `alphaMode: \"{}\"`, which contradict each other",
+                            where, alphaMode),
+                "Keep only `alphaMode`: \"blend\", \"clip\" or \"opaque\".");
+        m.blend = alphaMode == "blend";
+        m.clip = alphaMode == "clip";
+    }
+    if (j.contains("alphaCutoff") && !j["alphaCutoff"].is_null()) {
+        float cutoff = 0.5f;
+        if (auto e = get("alphaCutoff", cutoff)) return *e;
+        if (!std::isfinite(cutoff) || cutoff < 0.0f || cutoff > 1.0f)
+            return make_error(
+                std::format("{}: material `alphaCutoff` must be from 0 to 1, got {}", where, j["alphaCutoff"].dump()),
+                "0 keeps every pixel, 1 keeps only fully opaque ones; 0.5 is the usual cutoff.");
+        if (!m.clip)
+            return make_error(std::format("{}: material has `alphaCutoff` but its alphaMode is not \"clip\"", where),
+                              "Add `alphaMode: \"clip\"`, or remove `alphaCutoff` (only a clip material has one).");
+        m.alphaCutoff = cutoff;
+    }
+    if (j.contains("hair") && !j["hair"].is_null()) {
+        if (auto e = hair_from_json(j["hair"], where, m.layers)) return *e;
+    }
     return m;
 }
 
@@ -638,6 +734,10 @@ Json mesh_info_json(const MeshStore::Entry& e) {
             m["emissive"] = to_json(s.material.emissive);
         if (s.material.doubleSided) m["doubleSided"] = true;
         if (s.material.blend) m["blend"] = true;
+        if (s.material.clip) {
+            m["alphaMode"] = "clip";
+            m["alphaCutoff"] = s.material.alphaCutoff;
+        }
         Json sub = Json::object({{"material", m}, {"start", s.start}, {"count", s.count}});
         if (!s.part.empty()) sub["part"] = s.part;
         subs.push_back(sub);
@@ -689,7 +789,7 @@ std::string relative_uri(const std::string& fromDir, const std::string& target) 
 bool same_material(const MeshMaterial& a, const MeshMaterial& b) {
     return a.name == b.name && a.color == b.color && a.texture == b.texture && a.metallic == b.metallic &&
            a.roughness == b.roughness && a.emissive == b.emissive && a.doubleSided == b.doubleSided &&
-           a.blend == b.blend && a.layers == b.layers;
+           a.blend == b.blend && a.clip == b.clip && a.alphaCutoff == b.alphaCutoff && a.layers == b.layers;
 }
 
 }  // namespace
@@ -778,6 +878,10 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
             if (m.emissive.r != 0 || m.emissive.g != 0 || m.emissive.b != 0)
                 jm["emissiveFactor"] = Json::array({m.emissive.r, m.emissive.g, m.emissive.b});
             if (m.blend) jm["alphaMode"] = "BLEND";
+            if (m.clip) {
+                jm["alphaMode"] = "MASK";
+                jm["alphaCutoff"] = m.alphaCutoff;
+            }
             if (m.doubleSided) jm["doubleSided"] = true;
             // The layer extensions (M73.6), only those the material uses.
             const MaterialLayers& L = m.layers;
@@ -810,6 +914,16 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
                 for (auto it = ext.begin(); it != ext.end(); ++it) extensionsUsed.insert(it.key());
                 jm["extensions"] = ext;
             }
+            // The hair shading (M82) is not a glTF extension: its factors go in the material's extras, only when the hair is on.
+            if (L.hair > 0.0f)
+                jm["extras"] = {{"factoriaHair",
+                                 {{"strength", L.hair},
+                                  {"shift", L.hairShift},
+                                  {"secondaryShift", L.hairSecondaryShift},
+                                  {"secondaryColor", Json::array({L.hairSecondaryColor[0], L.hairSecondaryColor[1],
+                                                                  L.hairSecondaryColor[2]})},
+                                  {"wrap", L.hairWrap},
+                                  {"flowMap", L.hairFlowMap}}}};
             materials.push_back(jm);
             mat = int(materials.size() - 1);
             seen.push_back(&sm.material);

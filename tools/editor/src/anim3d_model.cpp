@@ -246,6 +246,122 @@ std::vector<Anim3DBoneRow> Anim3DModel::rows() const {
     return out;
 }
 
+// -------------------------------------------------------------------------------------------------------------- springs --
+std::string Anim3DModel::chain_of(int node) const {
+    if (!rig_ || !rig_->skeleton || node < 0 || std::size_t(node) >= rig_->skeleton->nodes.size()) return {};
+    return rig_->skeleton->nodes[std::size_t(node)].chain;
+}
+
+std::vector<std::string> Anim3DModel::chain_names() const {
+    std::vector<std::string> names;
+    for (const Anim3DBoneRow& r : rows()) {
+        const std::string c = chain_of(r.node);
+        if (!c.empty() && std::find(names.begin(), names.end(), c) == names.end()) names.push_back(c);
+    }
+    return names;
+}
+
+int Anim3DModel::chain_bone_count(const std::string& chain) const {
+    int n = 0;
+    for (const Anim3DBoneRow& r : rows())
+        if (chain_of(r.node) == chain) ++n;
+    return n;
+}
+
+void Anim3DModel::set_spring_settings(const SpringBones& settings) {
+    spring_.enabled = true;
+    spring_.stiffness = settings.stiffness;
+    spring_.damping = settings.damping;
+    spring_.gravity = settings.gravity;
+    spring_.chains = settings.chains;
+    spring_.colliders = settings.colliders;
+}
+
+void Anim3DModel::springs_reset() { springStarted_ = false; }
+
+bool Anim3DModel::springs_settled() const {
+    if (!springStarted_ || spring_.rt.chains.empty()) return springStarted_;
+    for (const SpringChainState& c : spring_.rt.chains)
+        if (!spring_chain_settled(c)) return false;
+    return true;
+}
+
+const Pose& Anim3DModel::springs_step(double t, double seconds, const Pose* held) {
+    constexpr float kStep = 1.0f / 60.0f;
+    constexpr int kMaxFollowSteps = 15, kMaxStillSteps = 6;
+    if (!rig_ || !rig_->skeleton) {
+        springPose_ = held ? *held : pose_at(t);
+        return springPose_;
+    }
+    if (springRevision_ != revision_ || springRig_ != rigRel_) {
+        springRevision_ = revision_;
+        springRig_ = rigRel_;
+        springStarted_ = false;
+    }
+    const double duration = clip_ ? double(clip_->duration) : 0.0;
+    // The simulation runs at the fixed 1/60 s: `springAcc_` collects the time that passed in steps (the real time when the playhead is
+    // still or a pose is held, the clip's time when it plays) and keeps what is left of a step for the next call, so the speed does not
+    // depend on the frame rate. What a cap drops is dropped, not carried.
+    int steps = 0, cap = kMaxStillSteps;
+    double from = t;  // the clip time the steps start from
+    if (!springStarted_) {
+        steps = 1;
+        springAcc_ = 0;
+    } else if (held || std::fabs(t - springT_) <= 1e-9) {
+        springAcc_ += std::max(seconds, 0.0) * 60.0;
+        if (!held && springs_settled()) springAcc_ = 0;
+    } else {
+        double delta = t - springT_;
+        if (delta < 0.0 && clip_ && clip_->loop && duration > 0.0) delta += duration;  // the loop wrapped
+        if (delta > 0.0 && delta <= 0.25) {
+            springAcc_ += delta * 60.0;
+            from = springT_;
+            cap = kMaxFollowSteps;
+        } else {
+            springStarted_ = false;  // a scrub or a jump: the chains start from the pose again
+            steps = 1;
+            springAcc_ = 0;
+        }
+    }
+    if (springStarted_) {
+        steps = int(std::min(std::floor(springAcc_), double(cap)));
+        springAcc_ = std::max(springAcc_ - std::floor(springAcc_), 0.0);
+    }
+    if (steps > 0) {
+        if (!springStarted_) {
+            const bool warned = spring_.rt.warned;  // an invalid SpringBones warns once, not at every scrub
+            spring_.rt = {};
+            spring_.rt.warned = warned;
+        }
+        const double span = (from == t) ? 0.0 : (t - from + (t < from ? duration : 0.0));
+        for (int i = 0; i < steps; ++i) {
+            Pose solved;
+            if (held) {
+                solved = *held;
+            } else {
+                double at = from + span * double(i + 1) / double(steps);
+                if (duration > 0.0 && at > duration) at -= duration;
+                solved = pose_at(at);
+            }
+            springPose_ = spring_bones_step_pose(spring_, rig_->skeleton, solved, Mat4::identity(), kStep);
+        }
+        springStarted_ = true;
+        ++springSerial_;
+    } else if (springPose_.rotation.size() == rig_->skeleton->nodes.size()) {
+        // No step is due: the bones outside the chains follow the pose now (a drag, the playhead), the chains keep their swing.
+        const Pose anim = held ? *held : pose_at(t);
+        for (std::size_t n = 0; n < springPose_.rotation.size(); ++n) {
+            if (!chain_of(int(n)).empty()) continue;
+            springPose_.rotation[n] = anim.rotation[n];
+            springPose_.translation[n] = anim.translation[n];
+            springPose_.scale[n] = anim.scale[n];
+        }
+    }
+    springT_ = t;
+    if (springPose_.rotation.size() != rig_->skeleton->nodes.size()) springPose_ = held ? *held : pose_at(t);
+    return springPose_;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- edits --
 Anim3DEdit Anim3DModel::run(const std::string& command, Json args) {
     Anim3DEdit out;

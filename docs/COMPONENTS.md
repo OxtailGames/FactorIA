@@ -490,6 +490,12 @@ Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal map
 | `sheenRoughness` | float | `0.5` | Roughness 0..1 of the sheen layer (the engine keeps it at 0.1 or more). The default 0.5 leaves the model's own value. Range 0.0..1.0. (since 0.33.0) |
 | `anisotropy` | float | `0.0` | Stretch -1..1 of the highlight along the tangent direction (brushed metal, hair; glTF KHR_materials_anisotropy); 0 = round highlights; negative stretches across the tangent. A value here replaces the model's own. Range -1.0..1.0. (since 0.33.0) |
 | `anisotropyRotation` | float | `0.0` | Degrees that turn the direction of the anisotropic stretch around the normal. 0 leaves the model's own rotation. Range -360.0..360.0. (since 0.33.0) |
+| `hair` | float | `0.0` | Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material. Range 0.0..1.0. (since 0.48.0) |
+| `hairShift` | float | `-0.1` | Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted toward the normal by this much, so a negative value moves the highlight toward the root and a positive one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (since 0.48.0) |
+| `hairSecondaryShift` | float | `0.2` | Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (since 0.48.0) |
+| `hairSecondaryColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0. (since 0.48.0) |
+| `hairWrap` | float | `0.3` | How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0. Range 0.0..1.0. (since 0.48.0) |
+| `hairFlowMap` | bool | `false` | true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh shader has no spare texture unit for a map of its own. Has an effect only when hair is above 0. (since 0.48.0) |
 | `specular` | float | `1.0` | Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x specular. Another value replaces the model's own. Range 0.0..1.0. (since 0.33.0) |
 | `ior` | float | `1.5` | Index of refraction, 1..3 (glTF KHR_materials_ior): 1.5 is glass and plastic, 1.33 water, 2.4 diamond. It sets the reflectance of a non-metal at normal incidence, ((ior - 1) / (ior + 1))^2 (1.5 = 4%). Another value replaces the model's own. Range 1.0..3.0. (since 0.33.0) |
 | `transmission` | float | `0.0` | How much light 0..1 passes through the surface instead of reflecting, as glass does (glTF KHR_materials_transmission). 0 = opaque. The mesh is drawn after the opaque ones (like a blended mesh) and shows the opaque picture behind it, refracted and blurred by roughness (docs/rendering/RENDERING_TRANSMISSION.md). Range 0.0..1.0. (since 0.33.0) |
@@ -1741,6 +1747,40 @@ The recipe `foliage.scatter` follows to fill the Foliage of this entity (or of t
 | `seed` | int | `1` | The random seed: the same rule and seed give the same instances. Default 1. |
 | `terrain` | entity |  | The entity with the Terrain to scatter on. Empty (default) = this entity's Terrain, or its parent's. |
 
+### SpringBones
+
+Since 0.48.0.
+
+Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. Every fixed step, after the Animator and IK3D have posed the bones, each chain is simulated as a string of particles: a bone's tail is pulled back to where the animated pose puts it (stiffness), loses speed (damping), falls (gravity), keeps the bone's length and stays out of the colliders; the bones are turned to follow and the model is drawn with the result, also while the clip is still. The entity's own motion makes the chains lag and swing. Deterministic; the animated pose is never changed, the springs start from it every step.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | false: the animated pose is drawn untouched. |
+| `stiffness` | float | `0.5` | 0 to 1. How hard a chain returns to the pose the animation gives it: 0 hangs loose, 1 is rigid. A chain of `chains` can set its own. Range 0.0..1.0. |
+| `damping` | float | `0.2` | 0 to 1. The share of its speed a bone loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. A chain of `chains` can set its own. Range 0.0..1.0. |
+| `gravity` | vec3 | `[0.0,-9.8,0.0]` | World acceleration of the chains, units per second squared. The default is the pull of the earth (0, -9.8, 0); a stiff chain barely sags under it, a loose one hangs. (0, 0, 0) = chains that do not sag. A chain of `chains` can set its own. |
+| `chains` | json | `[]` | Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` is the chain's name (the "chain" of the skeleton's bones, e.g. "hair", "tail") or the name of its first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; `radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = every chain the skeleton marks, with the component's values. A chain not listed does not spring when the array has entries. |
+| `colliders` | json | `[]` | Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in model units (default 0.05). |
+| `status` | json | `[]` | Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned model or the skeleton marks no chain. Read-only. Runtime-only (not saved). |
+
+## 2D
+
+### SpringBones2D
+
+Since 0.48.0.
+
+Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. Put it on the entity of the chain's first bone; the bones below it (the first Bone2D child of each) follow the same rules as SpringBones: pulled back to the pose the clips and IK2D gave them (stiffness), losing speed (damping), falling (gravity), keeping their length. The result is written to each bone's Transform.rotation.z within its Bone2D minAngle and maxAngle, every fixed step after IK2D. The editor's bone tools do not run it. Deterministic.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | false: the bones keep the pose the clips and IK2D gave them. |
+| `root` | string | `""` | The first bone of the chain: the name or id of a Bone2D entity. Empty = the entity this component is on. |
+| `stiffness` | float | `0.5` | 0 to 1. How hard the chain returns to the animated pose: 0 hangs loose, 1 is rigid. Range 0.0..1.0. |
+| `damping` | float | `0.2` | 0 to 1. The share of its speed a bone tip loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. Range 0.0..1.0. |
+| `gravity` | vec2 | `[0.0,-980.0]` | World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is the scene's own gravity2D). (0, 0) = a chain that does not sag. |
+| `colliders` | json | `[]` | Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). |
+| `status` | json | `{}` | Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Runtime-only (not saved). |
+
 ## Scene
 
 ### SceneSettings
@@ -2187,13 +2227,14 @@ Find what is wrong with a clip, and with how it fits its character.
 
 Capabilities: read, state
 
-Checks clips and returns {checked, findings, ok, samples, notes}. Each finding is {kind, severity, clip, track?, part?, message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys all hold one value), `loop_jump` (a looping clip whose last pose differs from its first, so it snaps every cycle; angles take the short way round), `unknown_part` (a track that names no part of the entity, or a part without the component), `leaves_view` (a part that is in the camera view in some poses and completely outside it in others), `ik_out_of_reach` (an IK2D whose target cannot be reached in some poses) and `invalid_clip` (the file does not load). With `path` alone only the first two run (the clip file alone); with `entity` the clip is also posed `samples` times along its length (the entity is put back as it was) for the rest, and all of the Animator's clips are checked unless `clip` names one. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
+Checks clips and returns {checked, findings, ok, samples, notes}. Each finding is {kind, severity, clip, track?, part?, message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys all hold one value), `loop_jump` (a looping clip whose last pose differs from its first), `unknown_part` (a track that names no part of the entity, or a part without the component), `leaves_view` (a part that is in the camera view in some poses and completely outside it in others), `ik_out_of_reach` (an IK2D whose target cannot be reached in some poses), `foot_skate` (3D clips: a planted foot slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call) and `invalid_clip` (the file does not load). A 3D bone clip is checked for no_change, loop_jump, bones the rig lacks (unknown_part) and foot_skate; the rig is `rig`, else the clip's own, else the entity's Animator `model` or mesh (without one a note says so); it is never posed. A 2D clip with `path` alone gets only the first two; with `entity` it is also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless `clip` names one. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `entity` | string | no | Entity with the Animator whose clips to check (id or name). |
 | `path` | string | no | One clip file to check (with `entity`: checked against that entity). |
 | `clip` | string | no | With `entity`: check only this clip of Animator.clips. |
+| `rig` | string | no | For a 3D clip: the baked rig (.rig.glb) it is for; default the clip's own `rig`, then the entity's Animator model or mesh. |
 | `samples` | integer | no | Poses to check along the clip. Default 24. |
 
 ### `anim.create_clip` (modifies state)
@@ -2457,6 +2498,43 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 | `feel` | any | no | Game feel action(s) to run, each {action: shake\|hitStop\|flash\|knockback\|push\|squash\|spawn\|sound, ...options}; on set_event they replace the old ones, null or [] removes them. |
 | `extendDuration` | boolean | no | Lengthen the clip when t is past its end. |
 
+### `anim3d.clean` (modifies state)
+
+Since 0.48.0.
+
+Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip.
+
+Capabilities: read, writeProject
+
+Writes a new `factoria.anim3d/1` clip and leaves the source alone. `path` is a 3D .anim.json, or a skinned .glb with `clip` naming one of its glTF animations; `rig` defaults to the clip's own rig, or the .glb itself. Result: `report` (keys before and after, rotation error, foot skate before and after, contacts) and `$image`, a before/after sheet (source above, cleaned below; `previewOut` keeps it as a PNG). Refuses to replace a file unless `overwrite`. Deterministic. Steps, options and example: docs/animation/ANIMATION_3D.md, "Cleaning an imported clip".
+
+Steps, in order: `jitter` smooths every track; `detectContacts` finds when each foot stands (`contactHeight`, `contactSpeed`, `minContactTime`) and writes the contacts; `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`; `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet (`supportMargin`); then keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units. A glTF animation has no contacts, so `lockFeet` needs `detectContacts` there. `out` defaults to `<stem>_clean.anim.json` beside the clip, or `anim/<glb name>_<clip>.anim.json` for a .glb; the recipe is recorded, so assets.regenerate makes it again. Example: {"path":"assets/models/hero.glb","clip":"Walk","jitter":0.4,"detectContacts":true,"lockFeet":true} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A 3D clip (.anim.json) or a skinned .glb with `clip`. Project-relative. Path the command reads. |
+| `clip` | string | no | The name of the glTF animation to clean (only with a .glb as `path`). |
+| `rig` | string | no | The baked rig or skinned .glb whose bones the clip drives (default: the rig recorded in the clip, or the .glb itself). Path the command reads. |
+| `out` | string | no | Where to write the cleaned clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `jitter` | number | no | Smoothing strength from 0 (none, default) to 1 (a Gaussian of 3 frames). |
+| `lockFeet` | boolean | no | Hold each foot still on the ground while its contact lasts (needs contacts). |
+| `rootOverFeet` | boolean | no | Keep the root over the planted feet (needs lockFeet). |
+| `detectContacts` | boolean | no | Find the foot contacts from the motion and write them into the clip. |
+| `mergeContacts` | boolean | no | With detectContacts: keep the contacts the clip already has too (default true). |
+| `errorBudget` | number | no | Degrees a rotation may differ after key reduction (default 0.5). |
+| `translationBudget` | number | no | Model units a translation or scale may differ after key reduction (default 0.002). |
+| `fps` | number | no | Frames per second of the work grid (default 30). |
+| `contactHeight` | number | no | Model units from its lowest height within which a foot is on the ground (default 0.03). |
+| `contactSpeed` | number | no | Fastest a planted foot may move relative to the ground, units per second (default 0.3). |
+| `minContactTime` | number | no | Seconds a foot must stay down to count as a contact (default 0.1). |
+| `blendFrames` | number | no | Frames a foot lock takes to blend in and out (default 3). |
+| `supportMargin` | number | no | Units the root may stray from the box around the planted feet (default 0.4). |
+| `frames` | number | no | Poses per row of the before/after sheet, 2 to 12 (default 6). |
+| `cell` | number | no | Pixels per side of each pose (default 128). |
+| `yaw` | number | no | The side to look from in degrees: 0 the front, 90 the character's left, -90 its right (default -70). |
+| `previewOut` | string | no | Keep the before/after sheet as a PNG at this project-relative path. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace the files at `out` and `previewOut` if they exist. |
+
 ### `anim3d.create` (modifies state)
 
 Since 0.16.0.
@@ -2481,18 +2559,18 @@ Creates the file with `duration` seconds and `loop`, no tracks. `rotation` is "e
 
 Since 0.16.0.
 
-Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions. Planted feet do not slide.
+Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.
 
 Capabilities: read, writeProject
 
-Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
+Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the whole-body actions (anim3d.generators lists them all). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
 
 Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.2,"cadence":1.0},"out":"anim/hero_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
-| `kind` | string ["walk","run","trot","gallop","idle","swing","hit"] | yes | What to generate. |
+| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push"] | yes | What to generate. |
 | `params` | object | no | The kind's parameters (anim3d.generators lists them): strideLength, cadence, bounce, armSwing, fps... |
 | `out` | string | no | Where to write the clip (ending in .anim.json). Default anim/<rig name>_<kind>.anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file if it exists. |
@@ -2501,7 +2579,7 @@ Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLeng
 
 Since 0.16.0.
 
-List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit) with their parameters, ranges and defaults.
+List the clip generators of anim3d.generate with their parameters, ranges and defaults.
 
 Capabilities: read
 
@@ -2558,6 +2636,39 @@ Capabilities: read, writeProject
 | `dt` | number | yes | Seconds to move by (negative = earlier). |
 | `extendDuration` | boolean | no | Lengthen the clip when a key moves past its end. |
 
+### `anim3d.pose` (modifies state)
+
+Since 0.48.0.
+
+Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time.
+
+Capabilities: read, writeProject
+
+Makes the pose from the rig's own proportions and keys the bones it touches at `at` (rotations, and the root's translation for a crouch); other bones and other times are left alone. `side` (l default, or r) picks the arm of the one-sided poses. `amount` (0..1, default 1) blends from the pose the clip has at `at` towards the named one. The pose `rest` puts back every channel the clip animates. `rig` defaults to the clip's own. An unknown pose or one the rig's template cannot do is refused with the poses it can; anim3d.poses lists them. Result: the clip summary plus {pose, at, amount, keys, bones, undo}. Example: {"path":"anim/hero_wave.anim.json","pose":"arm_up","at":0.4,"side":"r"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was, which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `rig` | string | no | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+| `pose` | string | yes | The pose name: see anim3d.poses. |
+| `at` | number | yes | Seconds into the clip where the pose is keyed. |
+| `side` | string ["l","r"] | no | Which arm the one-sided poses use (default l). |
+| `amount` | number | no | Blend from the clip's current pose, 0 to 1 (default 1). |
+
+### `anim3d.poses`
+
+Since 0.48.0.
+
+List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given.
+
+Capabilities: read
+
+For each pose of the catalog: its doc, the rig templates it is made for, whether it takes a `side`, and for this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, another template) and a `hint` with the poses it can be given. Nothing is written. Key one into a clip with anim3d.pose. Example: {"rig":"assets/models/hero.rig.glb"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+
 ### `anim3d.preview` (modifies state)
 
 Since 0.16.0.
@@ -2566,7 +2677,7 @@ Draw a 3D bone clip as a filmstrip: the baked rig posed at evenly spaced times, 
 
 Capabilities: read, state
 
-The way to SEE a clip without a window. It poses the rig's skin with the clip at `frames` times (a looping clip does not repeat its first pose at the end) and draws each with the software renderer of model.preview (no graphics device, the same pixels on every machine), all framed the same way so the motion reads across the strip. Under each pose: its time and the bones the clip's contacts say are on the ground. The mesh is skinned with the vertex weights stored in the .glb (rigid per bone as rig.bake writes them). `yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to keep it. Nothing in the project changes otherwise. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb","frames":8}
+The way to SEE a clip without a window. It poses the rig's skin with the clip at `frames` times (a looping clip does not repeat its first pose at the end) and draws each with the software renderer of model.preview (no graphics device, the same pixels on every machine), all framed the same way so the motion reads across the strip. Under each pose: its time and the bones the clip's contacts say are on the ground. The mesh is skinned with the vertex weights stored in the .glb (rigid per bone as rig.bake writes them). `yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to keep it. Nothing in the project changes otherwise. `springs` draws the chains the rig marks (rig.add_chain, the tail and chain templates) swung by the spring simulation of the SpringBones component instead of straight, so hair, a tail or a cape can be judged without a game. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb","frames":8}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2577,6 +2688,7 @@ The way to SEE a clip without a window. It poses the rig's skin with the clip at
 | `yaw` | number | no | The side to look from in degrees: 0 the front (+Z), 90 the character's left (+X), -90 its right (default -70). |
 | `yaws` | array | no | Several sides in one sheet: one row of `frames` poses per angle (instead of `yaw`), at most 6 angles and 48 poses. Example [-70, 0, 90]. |
 | `pitch` | number | no | Degrees above the horizon (default 10). |
+| `springs` | any | no | true, or an object with the values of a SpringBones component, draws the spring chains of the model (hair, a tail, a cape) swung by the engine's own simulation instead of straight: it runs at 1/60 s from time 0 through the last pose (at most 7200 steps) and each pose shows the chains at that moment. Left out or false: the animated poses only. |
 | `out` | string | no | Keep the picture as a PNG at this project-relative path (needs the writeProject capability). Left out, it is a temporary file under .factoria/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. |
 
@@ -6751,8 +6863,8 @@ Builds geometry at run time, without writing a file: `positions` (three numbers 
 | `normals` | any | no | Three numbers per vertex, normalized for you. Left out = computed (smooth, weighted by triangle area). Never kept from an earlier call. |
 | `uvs` | any | no | Two numbers per vertex ((0,0) is the top-left of the image). Left out = zeros (create) or kept (update). |
 | `tangents` | any | no | Four (xyz + handedness +1/-1) or three numbers per vertex, for normal maps. Left out = computed from the uvs. |
-| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
-| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
+| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
+| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
 
 ### `mesh.destroy` (modifies state)
 
@@ -6824,8 +6936,8 @@ Takes the same arrays as mesh.create. `positions`, `uvs`, `colors`, `indices` an
 | `normals` | any | no | Three numbers per vertex, normalized for you. Left out = computed (smooth, weighted by triangle area). Never kept from an earlier call. |
 | `uvs` | any | no | Two numbers per vertex ((0,0) is the top-left of the image). Left out = zeros (create) or kept (update). |
 | `tangents` | any | no | Four (xyz + handedness +1/-1) or three numbers per vertex, for normal maps. Left out = computed from the uvs. |
-| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
-| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
+| `colors` | any | no | Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (rgb and alpha; alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip) in every 3D draw path, clamped to 0..1 with 8 bits per channel, and are saved as COLOR_0 in a .glb. Left out = white (create) or kept (update). |
+| `submeshes` | array | no | Runs of the index list with their own material: [{material, start?, count?}]. material is a name or {name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}; start and count count indices (multiples of 3); start defaults to where the previous submesh ends, count to the end of the index list. Left out = one submesh over all indices (update: the existing ones are kept). |
 | `id` | string | yes | The mesh to change ("mesh:N"). |
 
 ## assets
@@ -6921,13 +7033,13 @@ Write a new model document (a tree of primitives, modifiers, groups and transfor
 
 Capabilities: read, writeProject
 
-Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
+Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `nodes` | array | no | The tree, in order. Each node is {"op": ..., fields}; groups and modifiers hold `children`. |
-| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend}}. |
+| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}. |
 | `knobs` | object | no | Named settings of the model: {name: {default, doc, min?, max?, step?, choices?}}. A node param written {"$knob": "name"} (numbers also "scale" and "offset") takes the knob's value; docs/MODELING.md, "Knobs". |
 | `uv` | object | no | The uv section: how the model gets its UVs ({method, layout, texelsPerUnit, ...}; docs/MODELING.md, "UVs"). model.uv changes it field by field. |
 | `texturing` | object | no | The texturing section: bake a texture for the model ({size, ao, maps, wear, decals, ...}; docs/MODELING.md, "Texturing"). Needs a uv section with the atlas layout. model.texture changes it field by field. |
@@ -7046,6 +7158,48 @@ Turns on the `gameReady.lodChain` of a model document (docs/BIG_WORLDS_LOD.md, "
 | `bake` | boolean | no | Bake the .glb, the LOD files and the prefab after writing the settings. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no model document baked. Default false. |
 
+### `model.hair_cards` (modifies state)
+
+Since 0.48.0.
+
+Grow hair cards on a model document: the hair_cards node, a strand texture, a hair material (alpha clip, double sided), a bake, and with a rig the chain of bones that makes them swing. Returns counts and a picture.
+
+Capabilities: read, writeProject
+
+Adds the `hair_cards` node of the model document at `path` (or, when a node with the id `name` is already there, changes its fields): flat strips grown on the faces `region` chooses, bent like the `guides` (curves from the root to the tip, in model space, metres). The scalp is the `scalp` node (an id) or, left out, everything in the document, which becomes the node's children. The cards are their own part `part` (default `name`). Draws the strand pictures with the engine's own generator (no image file needed, the same bytes for the same arguments), writes the base-colour one as <model>.<name>.png (grey strands tinted by `color`, their alpha cuts the cards' shape), and adds the material `material` (default `name`) to the document: `color`, that texture, the hair shading, alphaMode clip and doubleSided. Then it bakes the model. Details: MODELING_EDITING.md, "Hair cards".
+
+The strands run along v, so the highlight direction is turned 90 degrees (`hair.rotation`). With `rig` (the .rig.json of this model, rig.create makes one) it also adds a chain of bones for the part with rig.add_chain: `chains` of them (default one per guide, at most 6 by default, 16 at most) of `chainSegments` bones each, starting at the bone `from` (default head), so the cards are weighted to those bones and to that bone only and follow the guides when SpringBones runs; a chain with that name that the rig already has is kept. With `flowMap` the strand direction picture is also written (<model>.<name>_flow.png) and the material uses it: set the MeshRenderer's normalMap to it. The result has the number of cards, the material, the chain's bones and a picture of the cards; the whole document is checked before anything is written. Example: {"path":"assets/models/hero.model.json","scalp":"head","region":{"by":"normal","direction":"top"},"guides":[[[0,1.9,0],[0,1.95,-0.1],[0,1.7,-0.2]]],"density":300,"rig":"assets/models/hero.rig.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `region` | object | no | The faces of the scalp the cards grow from: a face selection (model.select tries one), e.g. {"by":"normal","direction":"top"}. Required for new hair. |
+| `guides` | array | no | The guide curves, each a list of [x, y, z] points from the root (on the scalp) to the tip, in the space of the scalp, metres. Cards bend like the guides nearest to them; with `rig` there is one chain per guide up to `chains`. Required for new hair. |
+| `density` | number | no | Cards per square metre of the region (the node's default 200). |
+| `width` | number | no | Width of a card at its root, metres (the node's default 0.02). |
+| `widthTip` | number | no | Width at the tip, metres; 0 ends in a point (the node's default 0.005). |
+| `segments` | integer | no | Quads from the root to the tip of a card (the node's default 4). |
+| `clump` | number | no | 0..1: how much a card follows the nearest guide alone (the node's default 0.3). |
+| `jitter` | number | no | 0..1: per-card variation of length, lean and twist (the node's default 0.3). |
+| `seed` | integer | no | Chooses where the cards grow and, for the strand pictures, how the strands look; the same seed gives the same hair. Default 0. |
+| `name` | string | no | The id of the hair_cards node, a new one or the one to update; lowercase letters, digits and underscores. Default "hair". |
+| `part` | string | no | The part the cards become (the rig weights a part to its chain). Default: `name`. |
+| `material` | string | no | The key the hair material gets in the document's `materials`; replaced when it exists. Default: `name`. |
+| `scalp` | string | no | The id of the node the cards grow on (the head). Default: everything the document has. Used when the node is created. |
+| `color` | array | no | The hair colour [r, g, b] (0..1) that tints the grey strand picture. Default dark brown [0.28, 0.17, 0.09]. |
+| `strands` | integer | no | Strands across one card in the texture, 1 to 512 and at most half of `textureSize`. Default 24. |
+| `clumps` | integer | no | Groups of neighbouring strands that share a bend and a tone, at most `strands`. Default 6. |
+| `wobble` | number | no | 0..1: how much the strands in the texture bend. Default 0.35. |
+| `textureSize` | integer | no | Pixels per side of the strand pictures, 8 to 2048. Default 256. |
+| `flowMap` | boolean | no | Also write the strand direction picture (<model>.<name>_flow.png) and use it as the material's flow map. Until you set it as the MeshRenderer's normalMap the highlight runs across the strands. Left out: what the material has now (false for new hair); false stops using the command's old flow picture and leaves the file (nothing else is deleted). |
+| `rig` | string | no | The rig document (.rig.json) of this model: adds the chain of bones the cards follow when SpringBones runs. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | string | no | The rig bone the chain starts at. Default "head". Needs `rig`. |
+| `chains` | integer | no | Chains to add for the guides, 1 to 16. Default: one per guide, at most 6. Needs `rig`. |
+| `chainSegments` | integer | no | Bones along one chain, 1 to 16. Default 4. Needs `rig`. |
+| `chainName` | string | no | The chain's name (its bones are <name>_<n>_<segment> and SpringBones' `root`). Default: `part`. Needs `rig`. |
+| `picture` | boolean | no | Return a picture of the cards. Default true. |
+| `overwrite` | boolean | no | Replace a picture or .glb that exists and is not this command's own (a picture is its own when the material `material` already uses it as its texture; a .glb is when a model document baked it). Default false. |
+
 ### `model.import_clean` (modifies state)
 
 Since 0.16.0.
@@ -7089,7 +7243,7 @@ Check a model document and measure what it builds; with no arguments, list the o
 
 Capabilities: read
 
-A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend, twist and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog: every operation and field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
+A model document (`*.model.json`, docs/MODELING.md) is a 3D model written as a tree of operations: primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, lathe, sweep, loft), groups, modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, subdivide, solidify, bend and more: the catalog lists them), edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, assign_faces, hair_cards: model.select), and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline `document`) this checks it: a document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix; a valid one returns the tree (pointer, op, id, part, material per node), where it bakes to and whether that .glb is fresh or stale, and (unless evaluate is false) builds it: vertices, triangles, bounds and size in metres, whether the surface is closed, volume, and the triangles and bounds of every part. With no argument it returns the catalog: every operation and field, its range, default and doc string. Example: {"path":"assets/models/door.model.json"}
 
 A document with `knobs` (named, documented settings that node params refer to with {"$knob": "name"}) also returns them under `knobs`: name, type, default, current value, range, choices, doc and the JSON pointers that use each; `knobs` here ({name: value}) shows the document with other values, and a knob nothing uses is listed in `knobWarnings` (docs/MODELING.md, "Knobs").
 
@@ -7158,7 +7312,7 @@ Try a selection of faces or edges chosen by meaning (normal direction, part, reg
 
 Capabilities: read
 
-The edit operations extrude_faces, inset_faces, bevel_edges, delete_faces and assign_faces take a selection written as a query, never as indices: {"by": "normal", "direction": "top"}, {"by": "part", "part": "lid"}, {"by": "box", "min": [...], "max": [...]}, combined with and / or / not / grow / shrink; edges: border (of a face selection), sharp (over an angle), between_parts, loop (round an axis at a height or ratio). This evaluates the document up to `node` and runs the query on the mesh that node receives (its merged children, or the mesh a primitive made; in the node's own space, before its transform), then answers: how many faces (or edges) matched out of how many, their total area (or length), their bounds and how many belong to each part. An empty selection returns a warning that says why (what the mesh spans, the parts that exist, how close the nearest face was). Without `faces` / `edges` the node's own selection is used, so model.select on an edit node tells what it will edit. Because a query is evaluated on every build, it keeps meaning the same faces when the model below changes. Example: {"path":"assets/models/crate.model.json","node":"body","faces":{"by":"normal","direction":"top"}}
+The edit operations extrude_faces, inset_faces, bevel_edges, delete_faces and assign_faces (and `region` of hair_cards) take a selection written as a query, never as indices: {"by": "normal", "direction": "top"}, {"by": "part", "part": "lid"}, {"by": "box", "min": [...], "max": [...]}, combined with and / or / not / grow / shrink; edges: border (of a face selection), sharp (over an angle), between_parts, loop (round an axis at a height or ratio). This evaluates the document up to `node` and runs the query on the mesh that node receives (its merged children, or the mesh a primitive made; in the node's own space, before its transform), then answers: how many faces (or edges) matched out of how many, their total area (or length), their bounds and how many belong to each part. An empty selection returns a warning that says why (what the mesh spans, the parts that exist, how close the nearest face was). Without `faces` / `edges` the node's own selection is used, so model.select on an edit node tells what it will edit. Because a query is evaluated on every build, it keeps meaning the same faces when the model below changes. Example: {"path":"assets/models/crate.model.json","node":"body","faces":{"by":"normal","direction":"top"}}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8700,7 +8854,7 @@ Capabilities: read, state
 
 A way to look at the data the depth-based post effects (ssao, depth of field, fog...) read: `depth` paints the prepass depth as a grey (10 / (10 + distance), white next to the camera), `normals` the view-space normal as colours (a surface that faces the camera is blue), black where no opaque mesh was drawn; `ao` paints the ambient occlusion alone as a grey (white = open or no mesh, dark = occluded) over the camera's rectangle, with the camera's own PostProcess ssao settings or, when it has none, the defaults; `cascades` tints every mesh by the cascade of the directional light's shadow it falls in (red, green, blue, yellow for the first to the fourth, grey past the last or with no shadow); `none` shows the game again. It is a look at the data for a person or an AI checking a scene, not an effect: it is not saved and a game does not set it. Without `view` it only reports the current one. Result: {view, previous}. The view shows from the next frame (game.step, then game.screenshot). Example: render.debug_view {"view":"depth"}
 
-`motionVectors` paints the per-pixel motion image the prepass writes for temporal antialiasing (the direction of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the sky, blended or additive particles and sprites, a skinned mesh of more than 64 joints); it turns that image on while it is shown. `albedo` and `material` paint the thin G-buffer (M79) the renderer draws only when something asks for it: `albedo` the albedo of what the camera sees (linear colour), `material` the roughness as red and the metalness as green; black where no opaque mesh was drawn (a mesh with a custom or layered material shows its mesh renderer's own colour, roughness and metallic); they turn the images on while they are shown. `occlusion` keeps the game picture and draws the Occluder boxes green and the boxes of the meshes the occlusion culling left out red, with a line of counts (docs/BIG_WORLDS_LOD.md, "Occlusion"; render.occlusion saves its depth buffer). The environment variable FA_RENDER_DEBUG_VIEW sets the first view at start. The picture changes only on a frame that draws the prepass (a post effect that reads the depth is on, see docs/RENDERING.md, "Depth and normals"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a `view` that is not none, depth, normals, ao, cascades, occlusion, motionVectors, albedo or material (with a did-you-mean); `unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.
+`motionVectors` paints the per-pixel motion image the prepass writes for temporal antialiasing (the direction of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the sky, blended or additive particles and sprites, a skinned mesh of more than 128 joints); it turns that image on while it is shown. `albedo` and `material` paint the thin G-buffer (M79) the renderer draws only when something asks for it: `albedo` the albedo of what the camera sees (linear colour), `material` the roughness as red and the metalness as green; black where no opaque mesh was drawn (a mesh with a custom or layered material shows its mesh renderer's own colour, roughness and metallic); they turn the images on while they are shown. `occlusion` keeps the game picture and draws the Occluder boxes green and the boxes of the meshes the occlusion culling left out red, with a line of counts (docs/BIG_WORLDS_LOD.md, "Occlusion"; render.occlusion saves its depth buffer). The environment variable FA_RENDER_DEBUG_VIEW sets the first view at start. The picture changes only on a frame that draws the prepass (a post effect that reads the depth is on, see docs/RENDERING.md, "Depth and normals"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a `view` that is not none, depth, normals, ao, cascades, occlusion, motionVectors, albedo or material (with a did-you-mean); `unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9141,6 +9295,28 @@ How each is drawn: images and vector art on the CPU as they are; a level on the 
 
 ## assets
 
+### `rig.add_chain` (modifies state)
+
+Since 0.48.0.
+
+Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part of a rig document, fit and bake again.
+
+Capabilities: read, writeProject
+
+Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far end (the part's longest axis, hanging things go down), each child of the one before, the first a child of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane (ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the part's vertices follow only those bones. The skin has at most 128 bones: a rig whose template bones plus chains are over it fails with how many each chain uses. The answer lists the bones made, the chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. Example: {"path":"assets/models/hero.rig.json","part":"hair","from":"head","segments":4}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `part` | string | yes | The model part the chain hangs from (model.info lists the parts). |
+| `from` | string | no | The bone of the template the chain starts at (head for hair, spine_2 for a cape). Default root. |
+| `segments` | integer | no | Bones along one chain, 1 to 16. Default 4. |
+| `count` | integer | no | Chains spread around the part (a skirt, a cape's width), 1 to 32; per side with mirror. Default 1. |
+| `name` | string | no | What the chain is called: it starts its bones' names and names the SpringBones chain. Default: the part's name. |
+| `mirror` | boolean | no | Make a _l and a _r set mirrored across the symmetry plane (ears). Default false. |
+| `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
+
 ### `rig.bake` (modifies state)
 
 Since 0.16.0.
@@ -9225,6 +9401,23 @@ Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL 
 |---|---|---|---|
 | `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command reads. |
 | `fit` | boolean | no | Fit the template to the model for the report (evaluates the model). Default true. |
+
+### `rig.remove_chain` (modifies state)
+
+Since 0.48.0.
+
+Remove a chain that rig.add_chain added to a rig document, fit and bake again.
+
+Capabilities: read, writeProject
+
+Takes the chain called `name` out of the document's `chains` (rig.info lists them), fits the rig again and bakes it. A wrong name lists the chains the rig has. Example: {"path":"assets/models/hero.rig.json","name":"hair"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The rig document, project-relative, under assets/, ending in .rig.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The chain's name (rig.info lists the chains). |
+| `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 
 ### `rig.templates`
 
@@ -15236,6 +15429,16 @@ declare module "factoria" {
      * @since 0.9.0
      */
     blend?: boolean;
+    /**
+     * "clip" cuts the pixels whose alpha (color x texture x vertex colors) is below alphaCutoff, in the picture, the shadows and the depth prepass (glTF alphaMode MASK); drawn with the opaque meshes, the edge dithered without MSAA and alpha-to-coverage with it. "blend" is blend: true; saying blend: true with another mode is an error. Default "opaque".
+     * @since 0.48.0
+     */
+    alphaMode?: "opaque" | "blend" | "clip";
+    /**
+     * 0 to 1: the alpha a clip material keeps (glTF alphaCutoff). Only with alphaMode "clip". Default 0.5.
+     * @since 0.48.0
+     */
+    alphaCutoff?: number;
   }
 
   /**
@@ -15291,7 +15494,7 @@ declare module "factoria" {
      */
     tangents?: number[] | Float32Array | number[][];
     /**
-     * Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a custom material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update.
+     * Three (rgb) or four (rgba) numbers per vertex. Drawn like glTF COLOR_0: they multiply the material's base color (and MeshRenderer.color) in every 3D draw path, rgb and alpha (the alpha shows with a material with blend: true and cuts holes with a material that has alphaMode clip), clamped to 0..1 with 8 bits per channel; they are also written to a saved .glb as COLOR_0. Left out = white in create, kept in update.
      * @since 0.9.0
      */
     colors?: number[] | Float32Array | number[][];
@@ -20164,6 +20367,37 @@ declare module "factoria" {
      */
     anisotropyRotation: number;
     /**
+     * Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material.
+     * @since 0.48.0
+     */
+    hair: number;
+    /**
+     * Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted toward the normal by this much, so a negative value moves the highlight toward the root and a positive one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is above 0.
+     * @since 0.48.0
+     */
+    hairShift: number;
+    /**
+     * Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0.
+     * @since 0.48.0
+     */
+    hairSecondaryShift: number;
+    /**
+     * Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0.
+     * @since 0.48.0
+     */
+    get hairSecondaryColor(): Color;
+    set hairSecondaryColor(value: ColorLike);
+    /**
+     * How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0.
+     * @since 0.48.0
+     */
+    hairWrap: number;
+    /**
+     * true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh shader has no spare texture unit for a map of its own. Has an effect only when hair is above 0.
+     * @since 0.48.0
+     */
+    hairFlowMap: boolean;
+    /**
      * Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x specular. Another value replaces the model's own.
      * @since 0.33.0
      */
@@ -24786,6 +25020,94 @@ declare module "factoria" {
     set terrain(value: EntityLike);
   }
   /**
+   * Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. Every fixed step, after the Animator and IK3D have posed the bones, each chain is simulated as a string of particles: a bone's tail is pulled back to where the animated pose puts it (stiffness), loses speed (damping), falls (gravity), keeps the bone's length and stays out of the colliders; the bones are turned to follow and the model is drawn with the result, also while the clip is still. The entity's own motion makes the chains lag and swing. Deterministic; the animated pose is never changed, the springs start from it every step.
+   * 
+   * Category: 3D
+   * @since 0.48.0
+   */
+  export interface SpringBonesComponent {
+    /**
+     * false: the animated pose is drawn untouched.
+     * @since 0.48.0
+     */
+    enabled: boolean;
+    /**
+     * 0 to 1. How hard a chain returns to the pose the animation gives it: 0 hangs loose, 1 is rigid. A chain of `chains` can set its own.
+     * @since 0.48.0
+     */
+    stiffness: number;
+    /**
+     * 0 to 1. The share of its speed a bone loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. A chain of `chains` can set its own.
+     * @since 0.48.0
+     */
+    damping: number;
+    /**
+     * World acceleration of the chains, units per second squared. The default is the pull of the earth (0, -9.8, 0); a stiff chain barely sags under it, a loose one hangs. (0, 0, 0) = chains that do not sag. A chain of `chains` can set its own.
+     * @since 0.48.0
+     */
+    get gravity(): Vec3;
+    set gravity(value: Vec3Like);
+    /**
+     * Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` is the chain's name (the "chain" of the skeleton's bones, e.g. "hair", "tail") or the name of its first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; `radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = every chain the skeleton marks, with the component's values. A chain not listed does not spring when the array has entries. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.48.0
+     */
+    chains: any;
+    /**
+     * Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in model units (default 0.05). Returns a plain-object COPY; assign a new value to write.
+     * @since 0.48.0
+     */
+    colliders: any;
+    /**
+     * Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned model or the skeleton marks no chain. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.48.0
+     */
+    readonly status: any;
+  }
+  /**
+   * Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. Put it on the entity of the chain's first bone; the bones below it (the first Bone2D child of each) follow the same rules as SpringBones: pulled back to the pose the clips and IK2D gave them (stiffness), losing speed (damping), falling (gravity), keeping their length. The result is written to each bone's Transform.rotation.z within its Bone2D minAngle and maxAngle, every fixed step after IK2D. The editor's bone tools do not run it. Deterministic.
+   * 
+   * Category: 2D
+   * @since 0.48.0
+   */
+  export interface SpringBones2DComponent {
+    /**
+     * false: the bones keep the pose the clips and IK2D gave them.
+     * @since 0.48.0
+     */
+    enabled: boolean;
+    /**
+     * The first bone of the chain: the name or id of a Bone2D entity. Empty = the entity this component is on.
+     * @since 0.48.0
+     */
+    root: string;
+    /**
+     * 0 to 1. How hard the chain returns to the animated pose: 0 hangs loose, 1 is rigid.
+     * @since 0.48.0
+     */
+    stiffness: number;
+    /**
+     * 0 to 1. The share of its speed a bone tip loses in 1/60 of a second: 0 swings for a long time, 1 stops at once.
+     * @since 0.48.0
+     */
+    damping: number;
+    /**
+     * World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is the scene's own gravity2D). (0, 0) = a chain that does not sag.
+     * @since 0.48.0
+     */
+    get gravity(): Vec2;
+    set gravity(value: Vec2Like);
+    /**
+     * Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). Returns a plain-object COPY; assign a new value to write.
+     * @since 0.48.0
+     */
+    colliders: any;
+    /**
+     * Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.48.0
+     */
+    readonly status: any;
+  }
+  /**
    * Scene-wide settings stored under "settings" in the scene file: lighting, fog, gravity and background music.
    * 
    * Category: Scene
@@ -25125,6 +25447,8 @@ declare module "factoria" {
     Terrain: TerrainComponent;
     Foliage: FoliageComponent;
     ScatterRule: ScatterRuleComponent;
+    SpringBones: SpringBonesComponent;
+    SpringBones2D: SpringBones2DComponent;
     SceneSettings: SceneSettingsComponent;
   }
   /** Field objects accepted by entity.add(name, fields) / entity.set(name, fields) and world.spawn. */
@@ -25149,7 +25473,7 @@ declare module "factoria" {
     Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
-    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
+    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
@@ -25196,6 +25520,8 @@ declare module "factoria" {
     Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean };
     Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
+    SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
+    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**

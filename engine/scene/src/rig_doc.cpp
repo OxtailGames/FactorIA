@@ -190,6 +190,25 @@ const RigTemplateInfo* find_rig_template(std::string_view name) {
     return nullptr;
 }
 
+std::string rig_chain_name(const RigChain& chain) {
+    if (!chain.name.empty()) return chain.name;
+    std::string n;
+    for (char c : to_lower(chain.part)) n += ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) ? c : '_';
+    if (n.empty() || !(n[0] >= 'a' && n[0] <= 'z')) n = "part_" + n;
+    if (n.size() > kRigChainNameMax) n.resize(kRigChainNameMax);
+    return n;
+}
+
+int rig_chain_bone_count(const RigChain& chain) {
+    return std::max(chain.segments, 0) * std::max(chain.count, 0) * (chain.mirror ? 2 : 1);
+}
+
+std::string rig_chain_bone_name(const RigChain& chain, int strand, int segment, char side) {
+    std::string n = std::format("{}_{}_{}", rig_chain_name(chain), strand, segment);
+    if (side) n += std::string("_") + side;
+    return n;
+}
+
 int RigDoc::optionInt(std::string_view key, int fallback) const {
     auto it = options.find(std::string(key));
     return it != options.end() && it->is_number_integer() ? it->get<int>() : fallback;
@@ -229,7 +248,7 @@ Result<RigDoc> parse_rig_doc(const Json& json, std::string_view file, std::vecto
     }
     static const std::vector<std::string> topKeys = {"$schema", "format",  "doc",       "model",     "template",
                                                      "options", "parts",   "landmarks", "symmetryX", "strict",
-                                                     "skin",    "binding", "output",    "bones"};
+                                                     "skin",    "binding", "output",    "bones",     "chains"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
             r.err("/" + it.key(), "\"" + it.key() + "\" is not a field of a rig document",
@@ -483,6 +502,85 @@ Result<RigDoc> parse_rig_doc(const Json& json, std::string_view file, std::vecto
                 doc.bones.push_back(std::move(g));
             }
     }
+    if (auto it = json.find("chains"); it != json.end()) {
+        if (!it->is_array())
+            r.err("/chains", "chains must be a list, got " + describe_json_value(*it),
+                  "Example: [{\"part\": \"hair\", \"from\": \"head\", \"segments\": 4}]; rig.add_chain writes one.");
+        else
+            for (std::size_t i = 0; i < it->size(); ++i) {
+                const Json& c = (*it)[i];
+                const std::string at = "/chains/" + std::to_string(i);
+                if (!c.is_object()) {
+                    r.err(at,
+                          "a chain must be an object like {\"part\": \"hair\", \"from\": \"head\"}, got " +
+                              describe_json_value(c),
+                          "Fields: name, part, from, segments, count, mirror.");
+                    continue;
+                }
+                static const std::vector<std::string> chainKeys = {"name",     "part",  "from",
+                                                                   "segments", "count", "mirror"};
+                for (auto k = c.begin(); k != c.end(); ++k)
+                    if (std::find(chainKeys.begin(), chainKeys.end(), k.key()) == chainKeys.end())
+                        r.err(at + "/" + k.key(), "\"" + k.key() + "\" is not a field of a chain",
+                              did_you_mean(k.key(), chainKeys));
+                RigChain ch;
+                ch.pointer = at;
+                auto text = [&](const char* key, std::string& out, bool required) {
+                    auto f = c.find(key);
+                    if (f == c.end()) {
+                        if (required)
+                            r.err(at + "/" + key, std::string("the chain has no \"") + key + "\"",
+                                  "Name the model part the chain hangs from (model.info lists the parts), e.g. "
+                                  "\"hair\".");
+                        return;
+                    }
+                    if (!f->is_string())
+                        r.err(at + "/" + key, std::string(key) + " must be text, got " + describe_json_value(*f),
+                              std::string("Write it as a string, e.g. \"") + key + "\": \"" +
+                                  (std::string(key) == "from"   ? "head"
+                                   : std::string(key) == "name" ? "ponytail"
+                                                                : "hair") +
+                                  "\".");
+                    else
+                        out = f->get<std::string>();
+                };
+                text("name", ch.name, false);
+                text("part", ch.part, true);
+                text("from", ch.from, false);
+                if (!ch.name.empty() && (!valid_bone_name(ch.name) || ch.name.size() > kRigChainNameMax))
+                    r.err(at + "/name", "'" + ch.name + "' is not a valid chain name",
+                          std::format("Use 1 to {} characters: lowercase letters, digits and underscores, starting "
+                                      "with a letter. It starts the names of the chain's bones (hair_0_1).",
+                                      kRigChainNameMax));
+                if (ch.part.empty() && c.contains("part") && c["part"].is_string())
+                    r.err(at + "/part", "the chain's part is empty",
+                          "Name a part of the model (model.info lists them).");
+                auto whole = [&](const char* key, int& out, int lo, int hi) {
+                    auto f = c.find(key);
+                    if (f == c.end()) return;
+                    if (!f->is_number_integer() || f->get<long long>() < lo || f->get<long long>() > hi)
+                        r.err(at + "/" + key,
+                              std::format("{} must be a whole number from {} to {}, got {}", key, lo, hi,
+                                          describe_json_value(*f)),
+                              std::string(key) == "segments"
+                                  ? "segments is how many bones one chain has along the part; 3 to 6 swing well."
+                                  : "count is how many chains are spread around the part (a skirt, the width of a "
+                                    "cape); with mirror it is per side.");
+                    else
+                        out = int(f->get<long long>());
+                };
+                whole("segments", ch.segments, 1, kRigChainMaxSegments);
+                whole("count", ch.count, 1, kRigChainMaxCount);
+                if (auto f = c.find("mirror"); f != c.end()) {
+                    if (!f->is_boolean())
+                        r.err(at + "/mirror", "mirror must be true or false, got " + describe_json_value(*f),
+                              "true makes a _l / _r pair of chains mirrored across the symmetry plane (ears).");
+                    else
+                        ch.mirror = f->get<bool>();
+                }
+                doc.chains.push_back(std::move(ch));
+            }
+    }
     return finish();
 }
 
@@ -537,6 +635,20 @@ Json rig_doc_to_json(const RigDoc& doc) {
             arr.push_back(o);
         }
         j["bones"] = arr;
+    }
+    if (!doc.chains.empty()) {
+        Json arr = Json::array();
+        for (const RigChain& c : doc.chains) {
+            Json o = Json::object();
+            if (!c.name.empty()) o["name"] = c.name;
+            o["part"] = c.part;
+            if (!c.from.empty()) o["from"] = c.from;
+            o["segments"] = c.segments;
+            if (c.count != 1) o["count"] = c.count;
+            if (c.mirror) o["mirror"] = true;
+            arr.push_back(o);
+        }
+        j["chains"] = arr;
     }
     return j;
 }
@@ -630,6 +742,35 @@ Json rig_doc_schema() {
                               {"maxItems", 3},
                               {"description", "The same for the end of a bone with no children. Left out: the opposite "
                                               "side of the part from `anchor`."}})}})}});
+    Json chain = Json::object(
+        {{"type", "object"},
+         {"additionalProperties", false},
+         {"required", Json::array({"part"})},
+         {"properties",
+          Json::object(
+              {{"name", Json::object({{"type", "string"},
+                                      {"pattern", "^[a-z][a-z0-9_]{0,29}$"},
+                                      {"description", "What the chain is called; it starts its bones' names "
+                                                      "(hair_0_1) and names the SpringBones chain. Left out: the "
+                                                      "part's name."}})},
+               {"part", Json::object({{"type", "string"},
+                                      {"description", "The model part the chain hangs from: its vertices follow the "
+                                                      "chain's bones and the bones run along it."}})},
+               {"from", Json::object({{"type", "string"},
+                                      {"description", "The bone of the template the chain starts at (head for hair); "
+                                                      "the first chain bone is its child. Left out: root."}})},
+               {"segments", Json::object({{"type", "integer"},
+                                          {"minimum", 1},
+                                          {"maximum", kRigChainMaxSegments},
+                                          {"description", "Bones along one chain. Default 4."}})},
+               {"count", Json::object({{"type", "integer"},
+                                       {"minimum", 1},
+                                       {"maximum", kRigChainMaxCount},
+                                       {"description", "Chains spread around the part (a skirt, the width of a "
+                                                       "cape); per side with mirror. Default 1."}})},
+               {"mirror", Json::object({{"type", "boolean"},
+                                        {"description", "Make a _l and a _r set of chains mirrored across the "
+                                                        "symmetry plane (ears). Default false."}})}})}});
     return Json::object(
         {{"$schema", "https://json-schema.org/draft/2020-12/schema"},
          {"$id", "https://factoria.dev/schemas/rig.schema.json"},
@@ -697,7 +838,16 @@ Json rig_doc_schema() {
                                                    "to the document, with .glb instead of .rig.json."}})}})}})},
                {"bones", Json::object({{"type", "array"},
                                        {"description", "generic template only: the bones, parents before children."},
-                                       {"items", bone}})}})}});
+                                       {"items", bone}})},
+               {"chains",
+                Json::object(
+                    {{"type", "array"},
+                     {"description",
+                      "Chains of swinging bones (hair, a cape, a skirt, ears) that hang off a model part; "
+                      "rig.add_chain "
+                      "writes them. The bones are named <name>_<strand>_<segment> (hair_0_2), have the role chain and "
+                      "carry the chain's name, so SpringBones finds them."},
+                     {"items", chain}})}})}});
 }
 
 }  // namespace fa

@@ -7,6 +7,7 @@
 // anim.check put everything back where it was when they are done (PoseGuard).
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <map>
 #include <set>
@@ -15,7 +16,10 @@
 #include "fa/core/fs.h"
 #include "fa/core/image_tools.h"
 #include "fa/core/strings.h"
+#include "fa/scene/anim3d.h"
+#include "fa/scene/anim3d_clean.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/rig_doc.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/bounds.h"
@@ -191,6 +195,14 @@ double wrap180(double d) {
     return d;
 }
 
+// True when the file is a 3D bone clip (format factoria.anim3d/1); a file that cannot be read or parsed is left to the 2D loader's error.
+bool is_anim3d_file(const std::string& file) {
+    auto text = fs::read_text(file);
+    if (!text.ok()) return false;
+    auto doc = parse_json(*text, file);
+    return doc.ok() && is_anim3d_json(*doc);
+}
+
 Json clip_detail(const std::string& file, bool full) {
     Json j = Json::object({{"file", file}});
     std::vector<ClipIssue> issues;
@@ -288,6 +300,172 @@ void check_clip_alone(const std::string& label, const ClipAsset& clip, std::vect
                                            clip.duration, file, trackJson, clip.duration)});
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------- 3D bone clips --
+
+// The length of the leg that ends in `bone` (the bone's head to its parent's, plus that one's to its parent's: foot - shin - thigh; a toe
+// counts from the foot it hangs from), the yardstick a slide is judged by. Falls back to the foot's height above the floor, then to 1.
+float leg_length(const Rig3D& rig, int node) {
+    float len = 0.0f;
+    int n = node;
+    // A contact on a toe stands on the foot's leg: start at the foot bone the toe hangs from.
+    if (rig.node(n).role == "toe" && rig.node(n).parent >= 0) n = rig.node(n).parent;
+    for (int i = 0; i < 2 && n >= 0; ++i) {
+        const int parent = rig.node(n).parent;
+        if (parent < 0) break;
+        const Vec3 d = rig.rest_head(n) - rig.rest_head(parent);
+        len += std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        n = parent;
+    }
+    if (len < 1e-3f) len = std::fabs(rig.rest_head(node).y);
+    return len < 1e-3f ? 1.0f : len;
+}
+
+// A foot that slides this much of its leg length while it is planted is a `warning`; this much, an `error` (the foot visibly skates).
+constexpr double kSlideWarning = 0.05, kSlideError = 0.25;
+
+std::string anim3d_track_label(const Anim3DTrack& tr) { return tr.bone + "." + anim3d_channel_name(tr.channel); }
+
+// How far apart two keys of a track are: degrees for a rotation (an euler angle the short way round, so a track crossing +-180 is
+// not far from itself; a quaternion by the angle between the two, so a flipped sign is the same rotation), model units otherwise.
+double anim3d_key_distance(const Anim3DClip& clip, const Anim3DTrack& tr, const ClipKey& a, const ClipKey& b) {
+    if (tr.channel == Anim3DChannel::Rotation && clip.quat) {
+        double dot = 0;
+        for (int c = 0; c < 4; ++c) dot += double(a.value[std::size_t(c)]) * double(b.value[std::size_t(c)]);
+        return 2.0 * std::acos(std::min(1.0, std::fabs(dot))) * 57.29577951308232;
+    }
+    double worst = 0;
+    for (int c = 0; c < 3; ++c) {
+        const double d = double(b.value[std::size_t(c)]) - double(a.value[std::size_t(c)]);
+        worst = std::max(worst, std::fabs(tr.channel == Anim3DChannel::Rotation ? wrap180(d) : d));
+    }
+    return worst;
+}
+
+// The checks of a 3D bone clip: no_change and loop_jump on its tracks, bones the rig lacks, and foot_skate (needs the rig).
+void check_anim3d_clip(const std::string& label, const std::string& file, const Anim3DClip& clip, const Rig3D* rig,
+                       std::string_view rigPath, std::vector<Finding>& out, std::vector<std::string>& notes) {
+    for (const Anim3DTrack& tr : clip.tracks) {
+        if (tr.keys.empty()) continue;
+        const std::string name = anim3d_track_label(tr);
+        const bool rotation = tr.channel == Anim3DChannel::Rotation;
+        double spread = 0;
+        for (const ClipKey& k : tr.keys) spread = std::max(spread, anim3d_key_distance(clip, tr, tr.keys.front(), k));
+        const Json trackJson =
+            Json::object({{"path", file}, {"bone", tr.bone}, {"channel", anim3d_channel_name(tr.channel)}});
+        if (tr.keys.size() >= 2 && spread <= 1e-6)
+            out.push_back({"no_change", "warning", label, name, tr.bone,
+                           std::format("The track {} has {} keys but every key holds the same value, so it changes "
+                                       "nothing.",
+                                       name, tr.keys.size()),
+                           "Give one of its keys the pose you want, or remove the track: anim3d.remove_track " +
+                               trackJson.dump() + "."});
+        if (clip.loop && tr.keys.size() >= 2) {
+            const double worst = anim3d_key_distance(clip, tr, tr.keys.front(), tr.keys.back());
+            if (worst > std::max(rotation ? 0.5 : 1e-4, 0.02 * spread))
+                out.push_back(
+                    {"loop_jump", "warning", label, name, tr.bone,
+                     std::format("The clip loops but the track {} ends {} {} away from where it starts, so "
+                                 "the loop snaps back every cycle.",
+                                 name, round3(worst), rotation ? "degrees" : "units"),
+                     std::format("Key the last pose the same as the first one at t={} (anim3d.set_keys {}, with "
+                                 "`keys`), or set loop false (anim3d.set_clip).",
+                                 clip.duration, trackJson.dump())});
+        }
+    }
+    if (!rig) return;  // the caller said why in `notes`
+    std::set<std::string> seenBones;
+    for (const ClipIssue& issue : check_anim3d_rig(clip, *rig)) {
+        if (issue.pointer.rfind("/tracks/", 0) != 0) continue;  // a contact on an unknown bone is a note, below
+        const std::size_t index = std::min(std::size_t(std::atoi(issue.pointer.c_str() + 8)), clip.tracks.size() - 1);
+        const Anim3DTrack& tr = clip.tracks[index];
+        if (!seenBones.insert(tr.bone).second) continue;
+        out.push_back({"unknown_part", "error", label, anim3d_track_label(tr), tr.bone,
+                       file + " " + issue.pointer + ": " + issue.message, issue.hint});
+    }
+    const FootSkateReport skate = foot_skate(clip, *rig);
+    std::string unknown;
+    std::set<std::string> unknownSeen;
+    for (const FootSkateReport::Foot& f : skate.feet) {
+        if (!f.known) {
+            if (unknownSeen.insert(f.bone).second) unknown += (unknown.empty() ? "'" : ", '") + f.bone + "'";
+            continue;
+        }
+        const int node = rig->find(f.bone);
+        const double ratio = node >= 0 ? double(f.worstSlide) / double(leg_length(*rig, node)) : 0.0;
+        if (ratio < kSlideWarning) continue;
+        const std::string cleaned = file.size() > 10 && file.ends_with(".anim.json")
+                                        ? file.substr(0, file.size() - 10) + "_clean.anim.json"
+                                        : file + "_clean.anim.json";
+        Json call = Json::object({{"path", file}, {"out", cleaned}, {"lockFeet", true}});
+        if (!rigPath.empty() && clip.rig != rigPath)
+            call["rig"] = std::string(rigPath);  // clean the rig that was measured
+        if (fs::exists(cleaned)) call["overwrite"] = true;
+        out.push_back({"foot_skate", ratio >= kSlideError ? "error" : "warning", label, "", f.bone,
+                       std::format("The foot '{}' slides up to {} units ({}% of its leg) while it is planted, between "
+                                   "t={} and t={}{}, so it skates over the ground.",
+                                   f.bone, round3(f.worstSlide), round3(ratio * 100.0), round3(f.from), round3(f.to),
+                                   f.from > f.to ? " (the contact runs across the loop end)" : ""),
+                       "Hold the foot where it lands: anim3d.clean " + call.dump() +
+                           " (it writes a cleaned copy; the original stays)."});
+    }
+    if (!unknown.empty())
+        notes.push_back("Clip '" + label + "' has contacts on " + unknown +
+                        ", which the rig lacks: those contacts were not measured for foot_skate.");
+}
+
+// The .rig.glb a rig document bakes to: its `output.path`, else the .rig.glb next to it. A .glb is itself. The suffix is matched
+// without regard to case.
+std::string rig_model_path(const std::string& want) {
+    if (!to_lower(want).ends_with(".rig.json")) return want;
+    auto norm = fs::normalize_checked(want);
+    if (norm.ok()) {
+        auto doc = load_rig_doc(*norm);
+        if (doc.ok() && !doc->outputPath.empty()) return doc->outputPath;
+    }
+    return want.substr(0, want.size() - 9) + ".rig.glb";
+}
+
+// The baked rig of a 3D clip, the first of these that loads: `rigArg` (an error when it does not), the clip's own `rig`, the
+// Animator's `model`, the entity's MeshRenderer mesh when it is a model file, the model the Animator already loaded. Without one
+// `notes` says so (the clip checks that need no rig still run).
+std::shared_ptr<const SkeletonAsset> rig_for_anim3d_check(Engine::Impl& I, Entity root, const std::string& label,
+                                                          const std::string& rigArg, const Anim3DClip& clip,
+                                                          const Animator* animator, std::string& rigPath,
+                                                          std::vector<std::string>& notes) {
+    std::vector<std::string> candidates;
+    if (!rigArg.empty()) candidates.push_back(rigArg);
+    if (!clip.rig.empty()) candidates.push_back(clip.rig);
+    if (animator && !animator->model.empty()) candidates.push_back(animator->model);
+    if (root != kNullEntity)
+        if (const MeshRenderer* mr = I.world.get<MeshRenderer>(root)) {
+            const std::string m = to_lower(mr->mesh);
+            if (m.ends_with(".glb") || m.ends_with(".gltf")) candidates.push_back(mr->mesh);
+        }
+    if (animator && !animator->rt.skeletonPath.empty()) candidates.push_back(animator->rt.skeletonPath);
+    std::string tried;
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const std::string want = rig_model_path(candidates[i]);
+        auto norm = fs::normalize_checked(want);
+        std::string problem = norm.ok() ? "" : norm.error().message;
+        if (norm.ok()) {
+            auto sk = load_skeleton(*norm, I.world.import_limits());
+            if (sk.ok() && !(*sk)->skins.empty()) {
+                rigPath = *norm;
+                return *sk;
+            }
+            problem = sk.ok() ? "it has no skin" : sk.error().message;
+        }
+        if (i == 0 && !rigArg.empty())
+            throw CommandError("invalid_argument", "anim.check: `rig` '" + rigArg + "' is not a baked rig: " + problem,
+                               "Pass the .rig.glb that rig.bake wrote, e.g. \"assets/models/hero.rig.glb\".");
+        tried += (tried.empty() ? "" : "; ") + want + ": " + problem;
+    }
+    notes.push_back(
+        "Clip '" + label + "': no rig found" + (tried.empty() ? "" : " (" + tried + ")") +
+        ", so the bones and foot_skate checks were skipped. Pass `rig` (the baked .rig.glb the clip is for).");
+    return nullptr;
 }
 
 // The orthographic world rectangle of the camera that draws the game, or nullopt (no camera, or a perspective one).
@@ -745,22 +923,28 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
          "track?, part?, "
          "message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys "
          "all hold one "
-         "value), `loop_jump` (a looping clip whose last pose differs from its first, so it snaps every cycle; angles "
-         "take the "
-         "short way round), `unknown_part` (a track that names no part of the entity, or a part without the "
+         "value), `loop_jump` (a looping clip whose last pose differs from its first), `unknown_part` (a track that "
+         "names no part of the entity, or a part without the "
          "component), "
          "`leaves_view` (a part that is in the camera view in some poses and completely outside it in others), "
-         "`ik_out_of_reach` (an IK2D whose target cannot be reached in some poses) and `invalid_clip` (the file does "
-         "not load). With "
-         "`path` alone only the first two run (the clip file alone); with `entity` the clip is also posed `samples` "
-         "times along its "
-         "length (the entity is put back as it was) for the rest, and all of the Animator's clips are checked unless "
-         "`clip` names "
-         "one. Example: anim.check {\"entity\":\"hero\"} or anim.check {\"path\":\"anim/hero_walk.anim.json\"}",
+         "`ik_out_of_reach` (an IK2D whose target cannot be reached in some poses), `foot_skate` (3D clips: a planted "
+         "foot "
+         "slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call) and "
+         "`invalid_clip` (the file does not load). A 3D bone clip is checked for no_change, loop_jump, bones the rig "
+         "lacks "
+         "(unknown_part) and foot_skate; the rig is `rig`, else the clip's own, else the entity's Animator `model` or "
+         "mesh "
+         "(without "
+         "one a note says so); it is never posed. A 2D clip with `path` alone gets only the first two; with `entity` "
+         "it is "
+         "also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless "
+         "`clip` "
+         "names one. Example: anim.check {\"entity\":\"hero\"} or anim.check {\"path\":\"anim/hero_walk.anim.json\"}",
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity with the Animator whose clips to check (id or name)."},
                "path":{"type":"string","description":"One clip file to check (with `entity`: checked against that entity)."},
                "clip":{"type":"string","description":"With `entity`: check only this clip of Animator.clips."},
+               "rig":{"type":"string","description":"For a 3D clip: the baked rig (.rig.glb) it is for; default the clip's own `rig`, then the entity's Animator model or mesh."},
                "samples":{"type":"integer","minimum":2,"maximum":240,"default":24,"description":"Poses to check along the clip."}}})"),
          false, "anim"},
         [&I](const Json& a) {
@@ -768,6 +952,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                 throw CommandError("invalid_argument",
                                    "Pass `entity` (its Animator's clips) and/or `path` (a clip file).",
                                    "Example: anim.check {\"entity\":\"hero\"}.");
+            const std::string rigArg = a.contains("rig") && a["rig"].is_string() ? a["rig"].get<std::string>() : "";
             const int samples = a.value("samples", 24);
             if (samples < 2 || samples > 240)
                 throw CommandError("invalid_argument", "samples must be between 2 and 240.",
@@ -809,6 +994,25 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
             for (const Item& item : items) {
                 checked.push_back(item.label);
                 std::vector<ClipIssue> issues;
+                if (is_anim3d_file(item.file)) {
+                    auto clip3 = load_anim3d(item.file, &issues);
+                    if (!clip3.ok()) {
+                        std::string detail = clip3.error().message;
+                        for (const ClipIssue& i : issues) detail += "\n  " + i.pointer + ": " + i.message;
+                        findings.push_back({"invalid_clip", "error", item.label, "", "", detail,
+                                            clip3.error().hint.empty()
+                                                ? "Fix the file; anim3d.info {path} shows what loads."
+                                                : clip3.error().hint});
+                        continue;
+                    }
+                    std::string rigPath;
+                    std::shared_ptr<const SkeletonAsset> skeleton =
+                        rig_for_anim3d_check(I, root, item.label, rigArg, **clip3, an, rigPath, notes);
+                    const Rig3D rig3 = skeleton ? make_rig3d(*skeleton) : Rig3D{};
+                    check_anim3d_clip(item.label, item.file, **clip3, skeleton ? &rig3 : nullptr, rigPath, findings,
+                                      notes);
+                    continue;
+                }
                 auto clip = load_anim_clip(item.file, &issues);
                 if (!clip.ok()) {
                     std::string detail = clip.error().message;

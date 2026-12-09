@@ -65,19 +65,21 @@ the rotation gizmo and the IK handles in a 3D viewport of the posed model are th
 | Command | What it does |
 |---|---|
 | `anim3d.generators {}` | The catalog of generators with every parameter's doc, default and range. |
-| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing` or `hit`; `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
+| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing`, `hit`, `jump`, `attack`, `crouch`, `death`, `fall`, `wave`, `climb`, `sit`, `turn` or `push` (17 kinds in all, `anim3d.generators` lists them); `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
 | `anim3d.create {path, duration, loop?, rotation?, rig?, doc?, overwrite?}` | An empty clip, to fill with `anim3d.set_keys`. |
 | `anim3d.set_keys {path, bone, channel?, keys, duration?, rig?}` | Adds or replaces keys (within 1e-4 s of an existing key replaces it) of one bone's channel; with `rig` the bone must exist. The whole clip is checked before it is written, so a refused edit leaves the file untouched. |
 | `anim3d.remove_track {path, bone, channel?}` | Removes the track of that channel, or every track of the bone without `channel`. |
 | `anim3d.info {path?, rig?}` | The clip's bones, channels, keys, events and contacts, or (no path) every 3D clip of the project; with `rig` it also lists the bones the rig lacks (`rigCheck`). |
 | `anim3d.retarget {path, to, from?, out?, plantFeet?, scale?, fps?, overwrite?}` | See "Retargeting". |
-| `anim3d.preview {path, rig, frames?, cell?, yaw?, yaws?, pitch?, out?, overwrite?}` | See "Previewing a clip". |
+| `anim3d.clean {path, clip?, rig?, out?, jitter?, lockFeet?, rootOverFeet?, detectContacts?, errorBudget?, overwrite?...}` | See "Cleaning an imported clip". |
+| `anim3d.preview {path, rig, frames?, cell?, yaw?, yaws?, pitch?, springs?, out?, overwrite?}` | See "Previewing a clip". |
 | `anim3d.move_keys {path, keys, dt, extendDuration?}` | Moves keys by `dt` seconds. `keys` is `[{bone, channel?, t}]` (channel `rotation`, `translation` or `scale`). Refused when a key would land before 0, on another key, or past the end without `extendDuration`. |
 | `anim3d.remove_keys {path, keys}` | Removes those keys (a track left with no key is removed too). |
 | `anim3d.set_interp {path, keys, interp}` | Sets how the segment after each key is interpolated: `linear`, `step`, `bezier` or an easing name of `tween()`. |
 | `anim3d.set_clip {path, duration?, loop?, groundSpeed?, doc?}` | Changes the clip's own fields (the file is parsed again before it is written, so a clip the format refuses is not saved). |
 | `anim3d.add_event {path, t, name?, data?, feel?, extendDuration?}` / `anim3d.set_event {path, event, t?, name?, data?, feel?, extendDuration?}` / `anim3d.remove_event {path, event}` | Clip events (`event` is the index in the clip's list, in time order). |
 | `anim3d.mirror_pose {path, rig, time?, from?, to?, interp?}` | Keys the pose at `time` mirrored left/right at `to` (default the same time): `from` is `swap` (the default: both sides trade places), `left` (the left pose is copied onto the right) or `right` (the other way). Bones are paired by their `_l` / `_r` names; bones on the mid plane are mirrored in place. |
+| `anim3d.pose {path, rig?, pose, at, side?, amount?}` / `anim3d.poses {rig}` | Keys a named pose at `at` (see "Named poses"); `anim3d.poses` lists the poses and which of them the rig can be given. |
 | `ik3d.key {path, rig, time?, solver, interp?, groundHeight?}` | Runs one IK solver (a `two_bone` with a pole, or a `look_at`, the objects of `ik3d.solve`) on the clip's pose at `time` and keys the bones it moved. |
 | `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo`; the editor keeps that on its undo stack. |
 | `ik3d.check {rig, solvers}` | Checks `IK3D.solvers` against a rig: every problem with its JSON pointer, what is wrong and how to fix it. |
@@ -123,6 +125,64 @@ ik.solvers = [{ type: "lookAt", bone: "head", target: "player" }];   // look at 
 this.after(2, () => { ik.weight = 0; });                              // two seconds later, stop
 ```
 
+## Spring bones
+
+`SpringBones` makes the chains of a skinned model swing after the body without a clip: hair, a tail, a cape, a skirt, ears, a scarf.
+It goes on the entity that has the `Animator`. The model marks its chains itself: the bones that `rig.add_chain` makes, and the bones
+of the whole-model `tail` and `chain` templates of `rig.create`, carry the chain's name in the glTF node extras (`"chain"`). With
+`chains` empty every chain the model marks springs; a model that marks none gives a warning (and `validate` an error) that says how
+to add one.
+
+```json
+"SpringBones": { "stiffness": 0.5, "damping": 0.2,
+  "chains": [ { "root": "hair", "stiffness": 0.3, "gravity": [0, -9.8, 0], "radius": 0.02 }, { "root": "tail" } ],
+  "colliders": [ { "bone": "head", "offset": [0, 0.05, 0], "radius": 0.11 } ] }
+```
+
+| Field | What it does |
+|---|---|
+| `enabled` | `false` draws the animated pose untouched (the very next step). |
+| `stiffness`, `damping` | 0 to 1, the defaults of every chain. Stiffness: how hard a chain returns to the pose the clip gives it (0 hangs loose, 1 follows the clip exactly). Damping: the share of its speed a bone loses in 1/60 s (0 swings for a long time, 1 stops). |
+| `gravity` | World acceleration, units per second squared; (0, 0, 0) = chains that do not sag. |
+| `chains` | `[{root, stiffness?, damping?, gravity?, radius?}]`. `root` is a chain name (all its strands spring: `rig.add_chain` with `count` makes one strand per copy) or the name of a bone: the path from that bone down, while each bone has exactly one child, springs. An entry leaves out what it does not set. A chain not listed does not spring when the array has entries. `radius` (model units) keeps the bones' tails that far from a collider. |
+| `colliders` | `[{bone, offset, radius}]`: a sphere fixed to `bone`, centred `offset` from the bone's head in its own frame, in model units. The chains stay out of it. |
+| `status` | Runtime, one object per chain `{name, bones, active}`; `active` is false while the chain hangs still and nothing moves. |
+
+**What the step does.** Every fixed step, after `update_ik3d` (the order in `engine.cpp` is clips, IK3D, spring bones, drawing), each
+strand starts from the pose the animation and IK3D solved (the Animator keeps it as `rt.solvedPose`, so the springs never change what
+the clip or IK made) and is simulated as a string of particles, one per bone tail, in world space:
+
+1. the particle keeps its speed minus `damping`, falls with `gravity`, and is pulled back to where the animated pose puts it (the
+   `stiffness` spring; at 1 it is placed there);
+2. every bone's length is kept, from the root of the chain down, and the particles are pushed out of the colliders (twice, ending
+   with the colliders);
+3. each bone is turned the shortest way from where the animated pose points it to where its tail went, so the twist the animation
+   gave it stays; the palettes are written from the result.
+
+The chain lags behind the entity because the particles keep their place in the world while the entity moves; when the entity jumps
+further than ten chain lengths in one step (a teleport) the chain is put back on the animated pose instead of whipping. The
+parameters are per second, so a different fixed step gives the same hang. The palettes are rewritten every step also while the clip
+is still; a chain that hangs still while nothing moves and nobody else rewrites the palettes (a clip playing, IK3D) goes to sleep
+and costs only a look at the entity's matrix. The same inputs give the same bits (fixed step, no random numbers).
+
+**Picking values.** Start from the defaults. A hair strand that should bounce: `stiffness` 0.2 to 0.35, `damping` 0.1 to 0.2. A heavy
+tail or cape that hangs and follows slowly: `stiffness` 0.1, `damping` 0.3. A stiff antenna: `stiffness` 0.7 and more. Put a collider
+on the head and the shoulders (`radius` about the size of the part) so hair and capes do not go through them, and give the chain a
+`radius` of its own thickness. Models are in their own units: a collider's `radius` and `offset` are model units, the sphere is scaled
+with the entity.
+A collider pushes the particles, the tails of the bones, not the whole bone: a long segment can pass through a small sphere
+between two particles. Give a collider a `radius` bigger than half the longest bone it guards, or split the chain into shorter
+bones (`segments` of `rig.add_chain`).
+
+**Cost.** A strand costs a few multiplications per bone and collider per step, plus rebuilding the skeleton's frames and palettes
+(proportional to the number of bones of the model, like an animator that plays a clip); writing the palettes allocates a list of
+matrices each step. An entity whose chains are asleep costs a look at its matrix and a comparison of the `chains` and `colliders`
+settings with the ones the layout was made for. Changing a number of the component while it runs (a slider in the editor) keeps the
+swinging chains. Deactivating the entity gives the animated pose back; removing the component does not: the model keeps the last
+swung pose until its Animator writes the palettes again (a clip that plays does it every step; to get the pose back at once set
+`enabled` to false before you remove it). Limits: a branch of the chain (a bone with two children
+that are both of the chain) starts a strand of its own, which follows the animated pose of its parent bone, not the swinging one. Give every strand of a cape or skirt its own root bone on the body.
+
 ## Generators
 
 `anim3d.generate {rig, kind, params}` makes a clip from the rig's proportions and a few numbers instead of keys typed by hand.
@@ -138,6 +198,16 @@ error with "did you mean", and the clip's `generated` records the kind and every
 | `idle` | humanoid, bird, quadruped | Breathing, a slow weight shift and a swaying tail; the feet do not move. |
 | `swing` | any rig with those bones | A tail, tentacle, antenna or chain swinging (`bones`, `period`, `amplitude`, `lag`, `growth`...). |
 | `hit` | humanoid, bird, quadruped | A hit reaction: the torso recoils from `fromAngle`, the head lags, everything settles; plays once and sends `event`. |
+| `jump` | humanoid, bird, quadruped | A jump in place: crouch (`anticipation`, `crouch`), a push, an arc of `height` and a landing with the feet planted by IK. Events `takeoff` and `land`; contacts before the take-off and after the landing. Plays once. |
+| `attack` | humanoid, bird, quadruped | `variant` `chop` (a humanoid arm rises and comes down, an overhead strike) or `lunge` (the body reaches forward and the head snaps down: a wolf's bite, a bird's peck; a humanoid thrusts an arm). `reach`, `speed`, `side`; the `event` (default `hit`) is at the strike frame. Feet planted all the way; plays once. |
+| `crouch` | humanoid, bird, quadruped | Down and hold with the feet planted (`depth`, `lean`, a slow `breath`): a loop of the held pose, or with `lowering` above 0 a descent that plays once and holds. |
+| `death` | humanoid, bird, quadruped | The knees buckle and the body tips over (`direction`: forward, backward, left or right; a quadruped and a bird fall on their side) and ends lying `lieHeight` above the ground plane (y = 0); a bird folds its wings. Plays once; the `event` (default `impact`) is when the body reaches the ground. |
+| `fall` | humanoid, bird, quadruped | An airborne loop: the limbs flail softly (`flail`), the arms go up (`armRaise`, humanoid), the wings open (bird). |
+| `wave` | humanoid, bird | One arm raises (`raise`) and the hand sways out and in `waves` times (`amplitude`, `side` l or r); a bird flaps one wing. With `loop` true the clip is the waving alone and loops; otherwise it raises, waves and lowers once. Feet planted. |
+| `climb` | humanoid | A ladder or wall climb loop, in place: hands and feet alternate on rungs `rung` apart (IK), the left hand with the right foot. Each holds a rung for 60% of the `period` and slides down the body at `generated.climbSpeed`, the speed (model units per second) the game moves the entity up. Contacts for the four limbs. |
+| `sit` | humanoid, bird, quadruped | Lowers onto a seat `height` high in `lowering` seconds and holds `hold` seconds, breathing. The feet stay where they are and the hips slide back over them (hips end 0.1 x leg above the seat); a humanoid puts its hands on its knees, a quadruped sits on its haunches, a bird folds its wings and settles. Event `seated` (`event`) when it reaches the seat; plays once. |
+| `turn` | humanoid, bird, quadruped | An in-place turn by `angle` degrees (positive to the character's left, negative to the right, 5 or more) in `duration` seconds: the body yaws while each foot steps twice, half the angle each time, with contacts while they stand. `generated.yaw` is the angle turned, so the game can turn the entity by it when the clip ends. |
+| `push` | humanoid, quadruped | Leans into a push (`lean`): a humanoid with the hands forward at chest height, a quadruped with its head down; the legs drive with a slow step (`stride`, `period`). A loop; `groundSpeed` is the speed the entity moves at. |
 
 A gait is built from foot paths, not from joint angles: each foot stands still on the ground in stance (relative to the ground it
 moves back at the walking speed), lifts, passes the body and lands one `strideLength` further; the pelvis follows a bounce curve
@@ -147,7 +217,7 @@ move at for the feet to stand still on the floor. Stride, cadence and duty (the 
 feet leave the ground, a run) default to values proportional to the leg length of the rig, so a giant and a dwarf each get a fitting
 stride. The arms swing against the legs (`armSwing`, `elbowBend`), the torso leans and twists (`lean`, `twist`), the hips sway
 (`hipSway`) and the tail follows (`tailSwing`). A `footstep` event (`footstepEvent`, empty = none) is sent when a foot lands, with
-`data.bone`. Errors say what the rig lacks (legs, spine, tail) and which template has it.
+`data.bone`. Errors say what the rig lacks (legs, spine, tail) and which template has it. `jump`, `attack`, `crouch`, `wave` and `sit` plant the feet with the same solver as a gait, so a foot named in `contacts` stays where it rests while the contact lasts; `death` writes no contacts, because the body tips over. `climb`, `turn` and `push` write contacts too: in `climb` and `push` a planted limb slides back in the clip at `generated.climbSpeed` (up the wall) or `groundSpeed` (along the ground), which is the speed the entity moves at, and in `turn` a foot stands still between its two steps while the body yaws. The kinds are made for the templates the table names; any other template gets an error that names the ones that can.
 
 Example: `factoria call anim3d.generate '{"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.6}}'`
 writes `anim/hero_walk.anim.json` (the default `out` is `anim/<rig file name without .rig.glb>_<kind>.anim.json`).
@@ -155,6 +225,10 @@ writes `anim/hero_walk.anim.json` (the default `out` is `anim/<rig file name wit
 The clip gets a provenance record in `assets.json` with a recipe whose input is the rig, so `assets.regenerate {"stale": true}`
 makes it again after the rig is fitted again. `anim3d.retarget` does the same (inputs: the source clip and both rigs). Editing
 a clip by hand (`anim3d.set_keys`...) removes the recipe.
+
+### Named poses
+
+`anim3d.pose` keys a ready-made pose (`head_down`, `head_up`, `look_left`, `look_right`, `arm_up`, `arms_up`, `arm_forward`, `reach_forward`, `crouch`, `lean_forward`, `lean_back`, `jaw_open`, `tail_up`, `tail_down`, `wings_open`, `wings_folded`, `bite_ready`, `rest`) into a clip at the time `at`. A pose is built from the rig's own proportions (leg length, bone directions), so it reads right on any fitted rig; it keys only the bones it touches (rotations, and the root's translation for `crouch`, whose feet stay planted), and other bones and times are left alone. `side` (`l` default, or `r`) picks the arm of `arm_up` and `arm_forward`; `amount` (0 to 1) blends from the pose the clip already has at `at`, so `{"pose":"arms_up","at":1,"amount":0.5}` raises the arms half way; `rest` puts every bone the clip animates back to rest. The humanoid, quadruped and bird templates can do the head, lean and crouch poses; the arm poses need a humanoid, the wings a bird, `bite_ready` a quadruped, `tail_*` any rig with a tail and `jaw_open` any rig with a joint named `jaw`. `tail_up` and `tail_down` turn the tail about its own axis (the way its bones point, so a tail built along `+z` or `+x` rises and falls too). A rotation key lands next to the clip's nearest key of the same bone by whole turns (a key at 350 degrees beside one at -10 would spin the bone the long way round), a clip with quaternion rotation takes `amount` the same way, and the strength of the C++ `PoseOptions` goes up to 1.5 for the poses made of angles (head, lean, jaw, tail, crouch) while the arm and wing poses point a bone at a direction and are in full at 1. A pose the rig cannot do is refused with the poses it can (`anim3d.poses {rig}` lists them with the bones each keys, and for a pose it cannot make, `why` and a `hint`). The result carries `undo` like the other editing commands. Key two named poses at different times and the clip blends between them, or key a pose before a generated clip's hit to shape it (the quadruped's bite is `attack` with `variant` `lunge`; `bite_ready` is the pose before it).
 
 ## Retargeting
 
@@ -178,6 +252,45 @@ humanoid with other proportions (or a bird, or the legs of a quadruped). `from` 
 The result has `scale`, `mapped`, `dropped`, `resampled`, `planted` and `notes`, and is written to `out` (required; `overwrite` replaces a file). Its
 `rig` is the target rig; a retargeted clip keeps the source's `generated`.
 
+## Cleaning an imported clip
+
+A clip from a motion-capture export, a glTF animation or a hand-keyed pass has noise in its keys, feet that slide on the ground and
+more keys than it needs. `anim3d.clean {path, clip?, rig?, out?, ...}` writes a cleaned `factoria.anim3d/1` clip and leaves the source
+alone. `path` is a 3D `.anim.json`, or a skinned `.glb` with `clip` naming one of its glTF animations (a wrong name lists the
+animations with a did-you-mean). The bones are matched to the rig by name: `rig` defaults to the clip's own `rig`, or to the `.glb`
+itself. The animation of a `.glb` is always read from that file (its own skeleton and rest pose), even when `rig` is another baked
+rig: its channels go onto the rig's bones by node name, rotations as `source rest^-1 * q` (the Animator applies them on the rig's
+own rest), translations as `t - source rest` unscaled, and the rig's bones the animation lacks stay at rest. A glTF animation
+becomes a clip of quaternion rotations from the rest pose; channels on nodes the rig has no bone for are listed in `skippedNodes`, and CUBICSPLINE channels keep their key values with linear interpolation (said in `notes`).
+
+The steps run in this order, each only when asked for:
+
+1. `jitter` (0 to 1) smooths every track; rotations are averaged as quaternions, so nothing flips.
+2. `detectContacts` finds when each foot stands (its height near its lowest, its speed relative to the ground under `contactSpeed`
+   for `minContactTime`) and writes the contacts into the clip (`mergeContacts` false replaces the clip's own). The ground is where
+   the clip's own feet come lowest, so a walk on a platform or a stair, or with the root offset up, still finds its steps; a foot
+   that stays more than a tenth of its leg (plus `contactHeight`) above the lowest foot of the clip is held up and gets none, and a
+   clip whose feet never come within one leg length of the rig's standing height is flying or swimming and gets none at all (a note
+   says so): for a clip recorded on ground higher than that (a tall stair, a ledge), lower its `root` track first, or
+   cut the clip where the feet change level and clean each part.
+3. `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`. A glTF animation has no
+   contacts, so `lockFeet` needs `detectContacts` there.
+4. `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet: it leaves the root alone while it is within
+   `supportMargin` model units (default 0.4, a large margin on a person about 1.8 tall) of the box the planted feet span, and only moves
+   it when it is further, so at the default it corrects a large drift and not a small one. Lower `supportMargin` (0.05 to 0.1) to keep a
+   root that wanders half a step over its feet.
+5. Keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units.
+
+A clip is refused before any work when its length and rig would need more than 192 MB (the dense tracks and the world pose of every
+bone at every frame, 9000 frames at most): the error points at `/options/fps` and says to lower `fps` or cut the clip.
+
+The result's `report` gives the keys before and after, the largest rotation error, the foot skate before and after (model units per
+second a planted foot slides) and the contacts per foot. `$image` is a before/after sheet: the source in the top row and the cleaned
+clip in the bottom row, at the same times and from the same side (`yaw`, `frames`, `cell`); `previewOut` keeps it as a PNG, otherwise it
+is a temporary file. A rig whose model cannot be drawn gets `pictureSkipped` with the reason. The clip goes to `out` (default
+`<stem>_clean.anim.json` beside the clip, or `anim/<glb name>_<clip>.anim.json` for a `.glb`; `overwrite` replaces it) with a recipe, so
+`assets.regenerate` makes it again; the result's `undo` puts the file back. The same call writes the same bytes.
+
 ## Previewing a clip
 
 `anim3d.preview {path, rig, frames?, cell?, yaw?, yaws?, pitch?, out?}` skins the model on the CPU at `frames` (2 to 12, default 8) evenly
@@ -188,3 +301,32 @@ walking distance is visible. `yaw` -90 shows a character that faces +Z from the 
 (`overwrite` replaces one). `yaws` is a list of 1 to 6 angles (degrees, 0 = front, 90 = the character's left; at most 48 poses in all) and makes a filmstrip: one row of cells per angle, the same times in
 every row (give `yaws` or `yaw`, not both), so a gait is seen from the side, the front and the back at once; the Animation panel's
 **Filmstrip** button calls it with `[-70, 0, 90]`. A bad rig, a clip that drives bones the rig lacks or a missing file is an error that says which.
+
+`springs` (`true`, or an object with `stiffness`, `damping`, `gravity`, `chains`, `colliders` and `settle`, the `SpringBones` fields and
+seconds of settling at the first pose, 0 to 10, default 0) draws the chains swung: one simulation runs the engine's own step at 1/60 s
+from the first pose through the clip (at most 7200 steps in all, `settle` included) and each cell shows the swung pose of the step
+nearest its time, so the result is the same on every machine. The sheet's header says "springs on", and the result's `springs` field
+reports the chains, `settle` and `steps`. Settings the `SpringBones` check refuses are an error with the pointer under `/springs`.
+
+## Checking a 3D clip
+
+`anim.check {path, rig?}` takes a 3D bone clip as well as a 2D one (`entity` and `clip` are for 2D clips: a 3D clip is never posed). Its findings
+are `{kind, severity, clip, track?, part?, message, hint}`:
+
+- `no_change`: a track (`<bone>.<channel>`) whose keys all hold one value.
+- `loop_jump`: a looping clip whose last key differs from its first (rotations by more than half a degree, translations and scales by more
+  than 2% of the track's range), so it snaps back every cycle.
+- `unknown_part`: a track that drives a bone the rig lacks (needs the rig).
+- `foot_skate`: a foot that slides while the clip's `contacts` say it is planted (the measure of `foot_skate` in fa/scene/anim3d_clean.h: the
+  ground moves under the character at the clip's `groundSpeed`). One finding per contact, naming the foot and the time range. The severity
+  is the largest slide of the foot over the contact relative to the length of its leg (foot to shin to thigh at rest): a `warning` from 5%,
+  an `error` from 25%. The hint is the call that fixes it: `anim3d.clean {path, out, lockFeet: true}` writes a cleaned copy and leaves the
+  original alone.
+
+The rig is the first of these that loads: `rig`, the clip's own `rig`, the `Animator.model` of `entity`, the `MeshRenderer.mesh` of `entity`
+when it is a model file, the model the Animator has loaded. A `.rig.json` stands for the file its `output.path` names, else for the `.rig.glb`
+next to it (the suffix in any case). A `rig` that does not load is an error; the others are skipped. Without a rig only `no_change` and
+`loop_jump` run, and `notes` always says "no rig found" with what was tried. `unknown_part` is reported once per bone. The `foot_skate` hint
+carries `rig` whenever the rig measured is not the clip's own, and `overwrite` when the cleaned file already exists.
+A contact on a bone the rig lacks cannot be measured: `notes` names
+the bone and the contact is left out of `foot_skate`.

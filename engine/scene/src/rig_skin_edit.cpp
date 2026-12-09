@@ -206,13 +206,35 @@ Result<void> apply_skin_edits(const RigSkinSettings& settings, const RigFit& fit
             std::map<Key, std::vector<std::uint32_t>> grid;
             for (std::size_t v = 0; v < nv; ++v)
                 if (model.vertSub[v] != kNone) grid[key_of(position(v))].push_back(std::uint32_t(v));
+            const float reach = std::max(diag * 0.02f, tol);
             std::vector<int> boneMirror(nb);
+            std::vector<char> noPartner(nb, 0);  // a strand with no side whose reflection is no strand's head
             for (std::size_t b = 0; b < nb; ++b) {
                 const int m = fit.find(mirror_name(fit.bones[b].name));
                 boneMirror[b] = m >= 0 ? m : int(b);
+                // a strand with no side (a skirt, a cape): the strand of the same chain and segment whose head is its reflection
+                const RigBoneFit& cb = fit.bones[b];
+                if (cb.secondary && cb.side.empty()) {
+                    const Vec3 want{2 * plane - cb.head.x, cb.head.y, cb.head.z};
+                    float bestD = 1e30f;
+                    for (std::size_t c = 0; c < nb; ++c) {
+                        const RigBoneFit& o = fit.bones[c];
+                        if (!o.secondary || o.chain != cb.chain || o.segment != cb.segment) continue;
+                        const float d = length_sq(o.head - want);
+                        if (d < bestD) {
+                            bestD = d;
+                            boneMirror[b] = int(c);
+                        }
+                    }
+                    // an odd count of strands (or a ring turned off the plane) has no partner for some strands: they
+                    // would be copied onto the nearest other strand, which is a wrong skin, so the vertex keeps its weights
+                    if (bestD > reach * reach) {
+                        boneMirror[b] = int(b);
+                        noPartner[b] = 1;
+                    }
+                }
             }
             const bool fromLeft = e.from == "l";  // character-left is +X
-            const float reach = std::max(diag * 0.02f, tol);
             std::vector<Infl> next = W;
             for (std::size_t v = 0; v < nv; ++v) {
                 if (!sel[v] || model.vertSub[v] == kNone) continue;
@@ -246,6 +268,12 @@ Result<void> apply_skin_edits(const RigSkinSettings& settings, const RigFit& fit
                             }
                         }
                 if (found == kNone) {
+                    ++report.mirrorUnmatched;
+                    continue;
+                }
+                bool hasPartner = true;
+                for (const auto& x : W[found]) hasPartner = hasPartner && !noPartner[x.first];
+                if (!hasPartner) {
                     ++report.mirrorUnmatched;
                     continue;
                 }

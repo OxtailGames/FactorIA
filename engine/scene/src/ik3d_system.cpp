@@ -10,6 +10,7 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
 #include "fa/scene/ik3d.h"
+#include "fa/scene/spring_bones.h"
 
 namespace fa {
 
@@ -381,7 +382,8 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         if (an->rt.pose.rotation.size() != sk.nodes.size() || sk.nodes.empty()) continue;
         const bool wanted = ik->enabled && ik->weight > 0.0f && ik->solvers.is_array() && !ik->solvers.empty();
         if (!wanted) {
-            if (ik->rt.started) {  // the last step drew a solved pose: draw the animated one again
+            if (ik->rt.started) {                 // the last step drew a solved pose: draw the animated one again
+                an->rt.solvedPose = an->rt.pose;  // (a SpringBones of the entity starts from it; one more copy, once)
                 animator_apply_pose(*an, an->rt.pose);
                 ik->rt = {};
                 ik->status = Json::array();
@@ -553,6 +555,13 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         }
         ik->rt.started = true;
         ik->status = status;
+        if (world.get<SpringBones>(e)) {
+            an->rt.solvedPose = pose;  // the springs start from the solved pose; without them nobody reads it
+        } else {
+            an->rt.solvedPose.translation.clear();
+            an->rt.solvedPose.rotation.clear();
+            an->rt.solvedPose.scale.clear();
+        }
         animator_apply_pose(*an, pose);
     }
 }

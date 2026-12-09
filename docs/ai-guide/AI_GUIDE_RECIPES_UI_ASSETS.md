@@ -347,7 +347,7 @@ hero.animator.on("footstep", () => audio.play("assets/sounds/step.wav"));
 Animation runs in the fixed step, so headless tests and replays match (`game.step(60)` then check
 `hero.animator.state` / `.time`). `import { tween, ease } from "factoria"` moves any number, vector or color over time
 (2D and 3D): `tween(panel.position, { x: 0 }, { duration: 0.4, ease: "backOut" })`, `await tween(...).finished`.
-The model is drawn deformed on the GPU (up to 64 joints; more joints = bind pose plus a warning), shadows included.
+The model is drawn deformed on the GPU (up to 128 joints per skin; more joints = bind pose plus a warning), shadows included.
 Each animated model is its own draw call, so keep crowds of animated characters modest.
 
 ### 9.25.2 Building a character in parts, and animating it with commands
@@ -386,6 +386,15 @@ without redrawing everything. The recipe, in order:
 ```
 
 Full reference: `docs_read {"name":"animation"}`, sections "2D clips", "Commands for clips" and "Bones and IK".
+
+### 9.25.3 Hair
+
+1. `model.create` the character with a head node that has an `id` (`head`), `rig.create {path, model, template: "humanoid"}`.
+2. `model.hair_cards {"path":"assets/models/hero.model.json","scalp":"head","region":{"by":"normal","direction":"top"},"guides":[[[0,1.9,0],[0,1.95,-0.1],[0,1.7,-0.2]]],"density":300,"rig":"assets/models/hero.rig.json"}`
+   adds the cards, their strand picture and material, bakes, and adds the chain of bones. Read the picture in the result; change
+   `density`, `width`, `clump` or the `guides` and call it again with the same `name` until it looks right.
+3. Put the rig's .glb on a MeshRenderer and an Animator on the entity, then a `SpringBones` component with `chains: [{"root": "hair"}]`
+   (the chain is named after the part); `rig.info` lists the bone names. The hair swings when the entity moves.
 
 ### 9.25.1 Analytics with consent and remote config
 

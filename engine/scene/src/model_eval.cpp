@@ -8,6 +8,7 @@
 #include "fa/core/strings.h"
 #include "fa/core/fs.h"
 #include "fa/scene/gltf_mesh.h"
+#include "fa/scene/model_hair_cards.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
@@ -310,6 +311,46 @@ bool eval_edit(Eval& eval, const ModelNode& n, const Inherited& in, const ModelM
     return true;
 }
 
+// hair_cards: the children stay, the cards of the guides grow on the faces the region chooses and become their own part.
+bool eval_hair_cards(Eval& eval, const ModelNode& n, const Inherited& in, const ModelMesh& m, ModelMesh& out) {
+    const Json& p = n.params;
+    const ModelEditContext ctx = make_context(eval, in);
+    ModelSelectionReport report = model_select_report(m, p["region"], ModelSelectKind::Faces, ctx);
+    report.pointer = n.pointer;
+    report.op = n.op;
+    for (const std::string& w : report.warnings) eval.out.warnings.push_back(n.pointer + ": " + w);
+    eval.out.edits.push_back(report);
+    out.append(m);
+    if (report.matched == 0) return true;
+    ModelHairCardsParams q;
+    for (const Json& guide : p["guides"]) {
+        std::vector<Vec3> pts;
+        for (const Json& pt : guide) pts.push_back(v3(pt));
+        q.guides.push_back(std::move(pts));
+    }
+    q.density = f(p, "density");
+    q.width = f(p, "width");
+    q.widthTip = f(p, "widthTip");
+    q.segments = i(p, "segments");
+    q.clump = f(p, "clump");
+    q.jitter = f(p, "jitter");
+    q.seed = std::uint32_t(std::max(0, i(p, "seed")));
+    q.toModel = in.world;  // density is per square metre of the model, whatever scale the nodes above give the scalp
+    auto made = model_hair_cards(m, model_select_triangles(m, p["region"], ctx), q);
+    if (!made) {
+        fail(eval, n, made.error().message, made.error().hint);
+        return false;
+    }
+    for (const std::string& w : made->warnings) eval.out.warnings.push_back(n.pointer + ": " + w);
+    if (made->cards.empty()) return true;
+    Inherited cardsIn = in;
+    cardsIn.part = p["newPart"].get<std::string>();
+    if (p.contains("newMaterial")) cardsIn.material = p["newMaterial"].get<std::string>();
+    made->cards.set_part(eval.group_of(cardsIn));
+    out.append(made->cards);
+    return true;
+}
+
 // The booleans: every enabled child that makes geometry is an operand.
 bool eval_boolean(Eval& eval, const ModelNode& n, const Inherited& in, ModelMesh& out) {
     std::vector<ModelMesh> operands;
@@ -357,6 +398,7 @@ bool eval_modifier(Eval& eval, const ModelNode& n, const Inherited& in, ModelMes
     }
     probe(eval, n, m, in);
     if (model_is_edit_op(n.op)) return eval_edit(eval, n, in, m, out);
+    if (n.op == "hair_cards") return eval_hair_cards(eval, n, in, m, out);
     const Json& p = n.params;
     const std::size_t tris = m.triangle_count();
     if (n.op == "mirror") {
