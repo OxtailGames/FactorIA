@@ -346,3 +346,49 @@ TEST_CASE("subsurface: with MSAA the sphere scatters too, and its silhouette sta
                 outside += differs(plain.pixel(x, y), waxed.pixel(x, y));
     CHECK(outside == 0);
 }
+
+TEST_CASE("subsurface: a part with alphaMode clip is not scattered (documented limit), the same part opaque is") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("subsurface")) return;
+    // A lit quad facing the camera whose one submesh is clip (alpha 1: nothing is cut) or opaque; the entity asks for scattering either way.
+    auto scene = [](World& w, bool clip) {
+        add_camera(w, {0, 0, 4});
+        w.settings().ambientLight = Color{0.04f, 0.04f, 0.05f, 1};
+        MeshMaterial material;
+        material.name = "leaf";
+        material.clip = clip;
+        material.alphaCutoff = 0.5f;
+        MeshInput in;
+        in.positions = {-1.5f, -1.5f, 0, 1.5f, -1.5f, 0, 1.5f, 1.5f, 0, -1.5f, 1.5f, 0};
+        in.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        in.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        in.tangents = {1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1};
+        in.indices = {0, 1, 2, 0, 2, 3};
+        in.hasIndices = true;
+        in.submeshes = {{material, 0, 6}};
+        auto id = w.meshes().create(in);
+        REQUIRE(id.ok());
+        Entity e = make(w, "quad", {0, 0, 0});
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = *id;
+        m.color = Color::hex(0xe8d8c0);
+        set_wax(m, 0.9f);
+        Entity sun = make(w, "sun", {0, 5, 0});
+        w.get<Transform>(sun)->rotation = {0, 90, 0};
+        auto& l = w.add<Light>(sun);
+        l.type = LightType::Directional;
+        l.intensity = 2.0f;
+        l.castShadows = false;
+    };
+    World opaque, clip;
+    scene(opaque, false);
+    scene(clip, true);
+    const Image solid = g.render(opaque);
+    CHECK(g.renderer.stats().subsurfaceDraws >= 1);
+    const Image cut = g.render(clip);
+    // The sss pass has no clip variant: it draws nothing for the part, and the part is still drawn (lit by the main pass).
+    CHECK(g.renderer.stats().subsurfaceDraws == 0);
+    CHECK(cut.pixel(cut.width / 2, cut.height / 2).r > 0.05f);
+    CHECK(solid.pixel(solid.width / 2, solid.height / 2).r > 0.05f);
+}

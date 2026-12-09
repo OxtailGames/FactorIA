@@ -289,25 +289,34 @@ TEST_CASE("alpha clip: the shadow of a clip quad has the holes of the quad") {
 TEST_CASE("alpha clip: with MSAA the edge is alpha to coverage, without it a dither") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
-    World w;
-    camera_at(w, {0, 0, 4});
-    // A cutoff of 0.45 puts the cut between two pixel centres (at 0.5 it falls on a pixel border: coverage 0 or 1, nothing in between).
-    show_mesh(w, quad_with_alpha(1.5f, 0.0f, 1.0f, clip_material(0.45f)));
-    const Image plain = g.render(w);
-    // One sample: every pixel of the ramp's edge is black or white. A quad's own border is outside the box looked at.
-    CHECK(grey_pixels(plain, 120, 50, 200, 130) == 0);
-    CHECK(white_pixels(plain, 120, 50, 200, 130) > 1000);
-
+    // The ramp crosses the cutoff on one pixel column, the same in every row, so whether that column is a partial coverage depends on where the
+    // cutoff falls inside the pixel (and on how the backend rounds a coverage to its samples: Metal, llvmpipe and WARP differ). A few cutoffs
+    // spread over about five pixels of the ramp (it changes 0.0085 per pixel) put the cut at every fraction of a pixel, so one of them always has
+    // an edge pixel, whatever the rounding; the quad's own border is outside the box looked at.
+    const float cutoffs[] = {0.40f, 0.42f, 0.44f, 0.46f, 0.48f};
     OwnRenderer msaa(g, 4);
     REQUIRE_MESSAGE(msaa.ok, msaa.error);
-    const Image smooth = msaa.draw(w);
-    // Four samples: the alpha is the coverage of the pixel, so the edge pixels have some of the four samples.
-    const int edge = grey_pixels(smooth, 120, 50, 200, 130);
-    INFO("edge pixels on the quad's top border (MSAA resolves): " << grey_pixels(smooth, 120, 25, 200, 40));
-    INFO("edge pixels with a partial coverage: " << edge);
-    CHECK(edge > 20);
-    CHECK(smooth.pixel(160 - 20, 90).r < 0.05f);
-    CHECK(smooth.pixel(160 + 20, 90).r > 0.9f);
+    int plainGrey = 0, plainWhite = 0, smoothGrey = 0, smoothHoles = 0, smoothKept = 0;
+    for (const float cutoff : cutoffs) {
+        World w;
+        camera_at(w, {0, 0, 4});
+        show_mesh(w, quad_with_alpha(1.5f, 0.0f, 1.0f, clip_material(cutoff)));
+        // One sample: every pixel of the ramp's edge is black or white.
+        const Image plain = g.render(w);
+        plainGrey += grey_pixels(plain, 120, 50, 200, 130);
+        plainWhite += white_pixels(plain, 120, 50, 200, 130);
+        // Four samples: the alpha is the coverage of the pixel, so the edge pixels have some of the four samples.
+        const Image smooth = msaa.draw(w);
+        smoothGrey += grey_pixels(smooth, 120, 50, 200, 130);
+        smoothHoles += smooth.pixel(160 - 40, 90).r < 0.05f ? 1 : 0;  // alpha 0.33: cut for every cutoff above
+        smoothKept += smooth.pixel(160 + 40, 90).r > 0.9f ? 1 : 0;    // alpha 0.67: kept
+    }
+    INFO("edge pixels with a partial coverage, summed over the cutoffs: " << smoothGrey);
+    CHECK(plainGrey == 0);
+    CHECK(plainWhite > 5 * 1000);
+    CHECK(smoothGrey > 20);
+    CHECK(smoothHoles == 5);
+    CHECK(smoothKept == 5);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

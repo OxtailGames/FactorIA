@@ -318,8 +318,9 @@ the first fixed step there is no palette yet and the model shows in its bind pos
 
 - **Several skins:** each mesh is drawn with the palette of its own skin (a file with two skins over the same joints, one
   per hand, draws both right). The skins of a file are numbered as in the glTF; the importer's rigid skins come after.
-- **At most 64 joints per skin** (3x4 matrices, 192 vec4 uniforms: fits the 256 vec4 minimum of WebGL2/GLES3). Over
-  the limit the model is drawn in bind pose and a warning says so.
+- **At most 128 joints per skin** (3x4 matrices in an RGBA32F image the vertex stage reads with `texelFetch`, 384 texels per
+  skin, so no vertex uniform limit of WebGL2/GLES3 applies). Over the limit the model is drawn in bind pose and a warning says
+  so; so is a GPU that cannot sample RGBA32F in the vertex stage.
 - Shadows follow the animation (the shadow pass uses the same palette).
 - Each animated model is its own draw (a palette per entity): skinned entities never join an instanced batch, even with
   the same model. Many static copies of a model (no Animator) still instance.

@@ -556,7 +556,8 @@ struct Renderer::Impl {
     // Tests (RendererTestAccess::force_no_velocity_target): behave as a GPU that cannot render to RG16F.
     bool noVelocityTarget = false;
     // Tests (RendererTestAccess::force_no_palette_sampling / set_palette_row_cap): behave as a GPU that cannot sample RGBA32F in the vertex stage,
-    // and as one whose palette image holds only `paletteRowCap` rows (kPrevPaletteMaxRows: the real limit, 2730 skinned draws; it limits the previous palettes only).
+    // and as one whose palette images hold only `paletteRowCap` rows (kPrevPaletteMaxRows: the real limit, 2730 skinned palettes). Both limit the
+    // current palettes (upload_skin_palettes: the draws past them are in bind pose) and the previous ones (upload_prev_palettes: sentinel vectors).
     bool noPaletteSampling = false;
     int paletteRowCap = kPrevPaletteMaxRows;
     void fill_prev_models(DrawContext& ctx);

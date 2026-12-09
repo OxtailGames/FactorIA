@@ -169,6 +169,30 @@ TEST_CASE("game ready: merging joins the submeshes of one material and welds ide
           box.data.vertex_count());  // a flat shaded box: 24 vertices that differ in their normals
 }
 
+TEST_CASE("game ready: merging keeps a clip part and an opaque part of otherwise equal fields apart") {
+    ModelBuild b = build(kLamp);
+    REQUIRE(b.data.submeshes.size() == 4);
+    // base, stem and bulb share "brass": the stem is cut out (alphaMode clip), so it stays a submesh of its own
+    b.data.submeshes[1].material.clip = true;
+    b.data.submeshes[1].material.alphaCutoff = 0.3f;
+    auto split = model_merge_by_material(b.data);
+    REQUIRE(split.ok());
+    CHECK(split->submeshes.size() == 3);
+    // two clip parts with another cutoff stay apart, with the same cutoff they join; the cutoff of an opaque part means nothing
+    b.data.submeshes[3].material.clip = true;
+    b.data.submeshes[3].material.alphaCutoff = 0.6f;
+    auto cutoffs = model_merge_by_material(b.data);
+    REQUIRE(cutoffs.ok());
+    CHECK(cutoffs->submeshes.size() == 4);
+    b.data.submeshes[3].material.alphaCutoff = 0.3f;
+    auto same = model_merge_by_material(b.data);
+    REQUIRE(same.ok());
+    CHECK(same->submeshes.size() == 3);
+    b.data.submeshes[0].material.alphaCutoff = 0.9f;  // opaque: not compared
+    b.data.submeshes[2].material.alphaCutoff = 0.1f;
+    CHECK(model_merge_by_material(b.data)->submeshes.size() == 3);
+}
+
 TEST_CASE("game ready: a LOD keeps the target, the materials, the parts and the shape") {
     const ModelBuild b = build(kLamp);
     const std::size_t full = b.data.triangle_count();

@@ -171,9 +171,13 @@ struct RendererTestAccess {
     static void force_no_velocity_target(Renderer& r, bool on);
     // M76-P1d: behave as a GPU that cannot sample RGBA32F in the vertex stage (the previous joint palettes cannot be
     // read: skinned draws write the sentinel, one warning), and as one whose palette image holds only `rows` rows of
-    // 1024 texels (a skinned draw takes 192 texels).
+    // 1024 texels (a skinned draw takes 384 texels, the palette of kMaxSkinJoints joints). The skinned draws that get no palette are drawn in
+    // their bind pose (the current palettes) and write the sentinel vector (the previous ones), with one warning each.
     static void force_no_palette_sampling(Renderer& r, bool on);
     static void set_palette_row_cap(Renderer& r, int rows);
+    // How many palette images the renderer has made (or made again, bigger) so far: a scene whose skin count changes from frame to frame makes
+    // none after its biggest frame.
+    static std::size_t palette_image_allocs(Renderer& r);
     static bool read_velocity(Renderer& r, std::vector<float>& out, int& w, int& h, std::string* error);
     // M76-P1d: the same for the reactive mask of the last camera (the first channel of each texel holds the mask,
     // 0..1).

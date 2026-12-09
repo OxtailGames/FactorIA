@@ -253,8 +253,8 @@ The readers of the image: the temporal antialiasing and the temporal upscaler (r
   **test-only**: it returns the raw RG16F values; the GL row flip of the read-back is the one of `Device::read_image_rgba8` (reasoned, not measured on GL).
 - **Cost.** With the image: 4 bytes per pixel of the prepass (RG16F) plus 48 bytes per drawn opaque instance per frame, one
   `unordered_map` entry per visible entity (a lookup per item per frame) and, per skinned entity, 384 texels x 16 bytes = 6 KB of previous
-  palette (and as much of the current one) uploaded each frame (a skin of 2 joints costs the same as one of 128: the palette is padded to 128), plus a copy of the current one kept
-  for the next frame. Without it: the prepass programs read three more vertex attributes (a dummy buffer is bound, nothing is fetched from a
+  palette (and as much of the current one) written into the palette image each frame (a skin of 2 joints costs the same as one of 128: the palette is padded to 128), plus a copy of the current one kept
+  for the next frame. The whole image is uploaded, not only the palettes: its rows are rounded up to 16 (a floor of 256 KB for each of the two images of a camera that draws skinned meshes with motion vectors) and a pool slot keeps the most rows it was asked for, so the image is made again only when a frame needs more rows than any before. Without it: the prepass programs read three more vertex attributes (a dummy buffer is bound, nothing is fetched from a
   real one), the vertex shader tests a uniform (`fa_vel_on`) and a skinned program binds a 1 x 1 white texture it never reads; the fragment shader
   has a second output that a pipeline without `color1` drops.
 - **Seeing it.** `render.debug_view {"view":"motionVectors"}` paints the image over the picture: the hue is the direction of the

@@ -1390,6 +1390,9 @@ public:
     // Called with a mesh asset just before its buffers are destroyed (the asset goes, is loaded again, or a procedural mesh leaves the
     // store): the ray tracing scene frees the BLASes it built from them. Main thread; empty = none.
     void set_mesh_release_hook(std::function<void(const MeshAsset*)> hook) { meshRelease_ = std::move(hook); }
+    // Called when a mesh is uploaded with a part whose material has alphaMode "clip" (glTF MASK, a procedural mesh's submesh): the renderer builds
+    // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. Main thread; empty = none.
+    void set_clip_part_hook(std::function<void()> hook) { clipPartHook_ = std::move(hook); }
     void reload(const std::string& path);
     // Counts every reload(): the decal atlas (renderer_decals.cpp) holds copies of texture pixels and asks whether one of its own
     // textures was reloaded since a generation (`paths` are normalised keys). True too when the log of the last reloads no longer reaches
@@ -1477,6 +1480,7 @@ private:
         lightmapSetPath_;  // the path lightmapSet_ was asked for (kept when it failed, so a bad manifest is read once)
     bool accelInput_ = false;                            // set_accel_input
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
+    std::function<void()> clipPartHook_;                 // set_clip_part_hook
     gpu::Buffer zeroUv1_{};
     std::size_t zeroUv1Vertices_ = 0;
     struct ProceduralMesh {
@@ -2062,8 +2066,12 @@ public:
     // The image of the previous joint palettes of the motion vectors (M76-P1c, kPrevPaletteWidth wide, the same format and the same rules as
     // write_light_image). One image per call (one per camera job: the frame graph runs after every job has uploaded, so a second camera must
     // not overwrite the first one's texels), from a pool of its own that restarts with the transient buffers: not a slot of the light pool,
-    // whose slots change their row counts and so are made again, where the palette rows are rounded up.
+    // whose slots change their row counts and so are made again. A slot keeps the most rows it was asked for (the shader reads texels by index,
+    // never past the palettes written), so a scene that adds and removes skins does not make an image of 256 KB or more every frame.
     LightImage write_palette_image(int rows, const float* texels);
+    // How many palette images were made (or made again, bigger) since the renderer started: a scene whose skin count changes from frame to
+    // frame makes none after the biggest frame (tests).
+    std::size_t palette_image_allocs() const { return paletteImageAllocs_; }
     // Frees the pooled light images from index `keep` on (the pool is restarted, none is in use).
     void trim_light_images(std::size_t keep);
     // The pool restarts only after an sg_commit(): sokol forbids writing a buffer once it was bound in the same
@@ -2213,7 +2221,12 @@ private:
     std::vector<LightImg>
         paletteImages_;  // the pool of write_palette_image, one image per job (camera) and frame, restarted with transient_
     std::size_t paletteImagesUsed_ = 0;
-    LightImage fill_light_image(LightImg& l, int rows, const float* texels);
+    // `keepLarger`: an image with at least `rows` rows is reused (the pool of the palettes). `allocations` counts the images made.
+    LightImage fill_light_image(LightImg& l, int rows, const float* texels, bool keepLarger = false,
+                                std::size_t* allocations = nullptr);
+    std::size_t paletteImageAllocs_ = 0;
+    std::vector<float>
+        imageScratch_;  // zero-padded copy of a write into an image bigger than the frame needs (fill_light_image)
     std::size_t lightImagesUsed_ = 0;
     std::size_t lightImagesPeak_ = 0;  // the most images one restart used since the last trim
     std::uint32_t lightImagesRestarts_ = 0;

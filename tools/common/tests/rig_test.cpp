@@ -552,4 +552,15 @@ TEST_CASE("rig.bake mergeParts: parts that share a material become one submesh, 
         return t;
     };
     CHECK(triangles(merged) == triangles(eval->mesh));
+
+    // a part with alphaMode clip does not join the opaque parts of otherwise equal fields, and a clip cutoff tells two clip parts apart
+    MeshData cut = eval->mesh;
+    REQUIRE(cut.submeshes.size() >= 3);
+    cut.submeshes[1].material.clip = true;
+    cut.submeshes[1].material.alphaCutoff = 0.3f;
+    MeshData cutAgain = cut;
+    CHECK(rig_merge_parts(cut) == 2);
+    cutAgain.submeshes[2].material.clip = true;
+    cutAgain.submeshes[2].material.alphaCutoff = 0.6f;
+    CHECK(rig_merge_parts(cutAgain) == 3);
 }

@@ -37,8 +37,21 @@ struct MaterialLayers {
         false;  // the strand direction is the RG of the normal map (0.5, 0.5 = along the tangent) instead of the mesh tangent
 
     bool operator==(const MaterialLayers&) const = default;
-    // True when the material uses any layer or a specular / ior that is not the engine's own.
-    bool any() const { return !(*this == MaterialLayers{}); }
+    // True when the material uses any layer or a specular / ior that is not the engine's own. The other hair fields mean nothing while
+    // `hair` is 0 (the hair model is off), so they do not count then.
+    bool any() const {
+        const MaterialLayers none;
+        MaterialLayers l = *this;
+        if (!(l.hair > 0.0f)) {
+            l.hair = none.hair;
+            l.hairShift = none.hairShift;
+            l.hairSecondaryShift = none.hairSecondaryShift;
+            l.hairSecondaryColor = none.hairSecondaryColor;
+            l.hairWrap = none.hairWrap;
+            l.hairFlowMap = none.hairFlowMap;
+        }
+        return !(l == none);
+    }
 };
 
 }  // namespace fa
