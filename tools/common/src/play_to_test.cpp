@@ -1081,7 +1081,8 @@ void register_play_to_test_commands(CommandRegistry& registry, const std::string
         "game.expectSeen with what the game showed: the scene, the error count, the widgets that are new or changed "
         "since "
         "the step before (id, text, value, visible, interactable) and the game.state keys you named in `keys`. Step 0 "
-        "loads the scene and lists every widget. The test is a record of what the game did when it was written, not of "
+        "loads the scene and lists every widget. docs/DEBUGGING.md, \"From a session to a test\"." FA_COMMAND_DETAILS
+        "The test is a record of what the game did when it was written, not of "
         "what it should do: read it, drop what does not matter, and write it again with overwrite after a deliberate "
         "change. A step that could not be observed completely (a widget list ui.state could not finish, a key "
         "game.state "

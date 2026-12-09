@@ -207,6 +207,7 @@ Json extra_arguments(const std::string& name) {
         {"image.pixel.shade", Json::parse(R"({"light":45})")},
         {"model.preview",
          Json::parse(R"({"document":{"format":"factoria.model/1","nodes":[{"op":"box","size":[1,1,1]}]}})")},
+        {"play.to_test", Json::parse(R"({"session":"none"})")},
         {"music.drums", Json::parse(R"({"style":"rock","picture":true})")},
         {"music.instrument", Json::parse(R"({"name":"pluck"})")},
         {"prefab.save", Json::parse(R"({"id":"camera"})")},
