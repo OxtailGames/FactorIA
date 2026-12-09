@@ -118,6 +118,9 @@ const std::vector<Writer>& project_writers() {
         {"assets.rasterize_svg", "path", [](const std::string& p) { return Json{{"path", p}, {"svg", kSvg}}; }},
         {"music.create", "path",
          [](const std::string& p) { return Json{{"path", p}, {"picture", false}, {"arpeggio", false}}; }},
+        // `out` must end in .gif to get as far as the confinement check
+        {"assets.export_gif", "out",
+         [](const std::string& p) { return Json{{"sheet", "assets/walk.png"}, {"out", p + ".gif"}}; }},
         // `out` must end in .anim.json to get as far as the confinement check
         {"anim3d.clean", "out",
          [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"out", p + ".anim.json"}}; }},
@@ -202,9 +205,10 @@ TEST_CASE("a pictureOut with the picture switched off is refused with a hint, no
 TEST_CASE(
     "the previews that keep a picture only at a caller's path are not read-only; {read,state} may look but not keep") {
     Fixture p;
-    for (const char* name : {"model.preview", "model.compare_reference", "audio.render", "assets.spectrogram",
-                             "assets.contact_sheet", "assets.preview_sheet", "assets.preview_in_scene", "music.info",
-                             "anim3d.preview", "skin3d.preview", "assets.check_art", "model.bake_maps"}) {
+    for (const char* name :
+         {"model.preview", "model.compare_reference", "audio.render", "assets.spectrogram", "assets.contact_sheet",
+          "assets.preview_sheet", "assets.preview_in_scene", "music.info", "anim3d.preview", "skin3d.preview",
+          "assets.check_art", "assets.check_set", "model.bake_maps"}) {
         CAPTURE(name);
         const CommandInfo* info = p.registry.info(name);
         REQUIRE(info != nullptr);
@@ -212,7 +216,8 @@ TEST_CASE(
         CHECK_FALSE(info->readOnly);
         CHECK(info->capabilities == capability_sets::changes_state());
     }
-    for (const char* name : {"model.info", "audio.info", "rig.info", "skin3d.info", "anim3d.info", "model.check"}) {
+    for (const char* name :
+         {"model.info", "audio.info", "rig.info", "skin3d.info", "anim3d.info", "model.check", "assets.inspect"}) {
         CAPTURE(name);
         const CommandInfo* info = p.registry.info(name);
         REQUIRE(info != nullptr);
@@ -334,7 +339,10 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "assets.draw_icon",
                              "assets.draw_capsules",
                              "assets.import",
+                             "assets.import_gif",
+                             "assets.export_gif",
                              "assets.bake_sheet",
+                             "assets.bake_directions",
                              "assets.regenerate",
                              "assets.analyze_audio",
                              "assets.subset_font",

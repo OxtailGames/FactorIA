@@ -106,14 +106,7 @@ bool project_targets_mobile(const std::string& projectDir) {
 }
 
 std::string checked_png_path(const std::string& path) {
-    auto norm = fs::normalize_checked(path);
-    if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
-        fail("invalid_argument", "The sheet goes under assets/, and '" + path + "' is not there.",
-             "Use a path such as \"assets/art/coin_spin.png\".");
-    if (to_lower(fs::extension(*norm)) != ".png")
-        fail("invalid_argument", std::string(kCommand) + " writes PNG files, and '" + *norm + "' does not end in .png.",
-             "Use a path such as \"assets/art/coin_spin.png\".");
-    return *norm;
+    return checked_assets_png(path, kCommand, "sheet", "assets/art/coin_spin.png");
 }
 
 int int_arg(const Json& obj, const char* key, const std::string& pointer, int lo, int hi, int fallback,
@@ -692,61 +685,6 @@ Json animate(const std::string& projectDir, const Json& a) {
         }
     }
     const Json sheet = sheet_entry(columns, rows, frameW, frameH, total, sheetClips, padding, pivot);
-    // Every sheet is composed and encoded before the first file is written, so a picture that cannot be encoded leaves the project as it was,
-    // and the frames of a layer are freed as soon as its sheet exists. Only a layered bake keeps the sheets (for the picture of the result).
-    std::vector<Image> sheetImages;
-    std::vector<std::vector<std::uint8_t>> pngs;
-    for (std::size_t li = 0; li < layerList.size(); ++li) {
-        Image sheetImage;
-        sheetImage.width = int(sheetW);
-        sheetImage.height = int(sheetH);
-        sheetImage.rgba.assign(std::size_t(sheetW) * std::size_t(sheetH) * 4, 0);
-        std::vector<Image>& pictures = layerPictures[li];
-        for (std::size_t i = 0; i < pictures.size(); ++i) {
-            const int col = int(i) % columns, row = int(i) / columns;
-            const int x0 = padding + col * cellW, y0 = padding + row * cellH;
-            for (int y = 0; y < frameH; ++y)
-                std::copy_n(&pictures[i].rgba[std::size_t(y) * frameW * 4], std::size_t(frameW) * 4,
-                            &sheetImage.rgba[((std::size_t(y0 + y) * sheetImage.width) + x0) * 4]);
-        }
-        std::vector<Image>().swap(pictures);
-        pngs.push_back(encode_png(sheetImage));
-        if (layered) sheetImages.push_back(std::move(sheetImage));
-    }
-    const int imageW = int(sheetW), imageH = int(sheetH);
-    std::vector<bool>
-        existed;  // whether a layer's file was already there: a file this call made is taken back if a later one fails
-    for (const std::string& lr : layerRels) existed.push_back(stdfs::exists(project_file(projectDir, lr), ec));
-    std::vector<std::string> written;
-    for (std::size_t li = 0; li < layerList.size(); ++li) {
-        std::string err;
-        if (tooling_detail::write_file(
-                project_write_file(projectDir, layerRels[li]),
-                std::string_view(reinterpret_cast<const char*>(pngs[li].data()), pngs[li].size()), &err)) {
-            written.push_back(layerRels[li]);
-            continue;
-        }
-        std::vector<std::string> replaced;  // written over an earlier file: that one is gone
-        for (std::size_t k = 0; k < written.size(); ++k) {
-            if (existed[k]) {
-                replaced.push_back(written[k]);
-                continue;
-            }
-            std::error_code rm;
-            if (!fs::remove_file(project_write_file(projectDir, written[k]), rm))
-                replaced.push_back(written[k]);  // could not be taken back either
-        }
-        fail("failed",
-             err +
-                 (replaced.empty()
-                      ? " Nothing else was changed: the sheets written before it were removed again, and assets.json "
-                        "was not touched."
-                      : " assets.json was not touched, but these sheets were already written over the earlier ones: " +
-                            join(replaced, ", ") + "."),
-             "Check that the folder is writable and the files are not open in another program, then call again with "
-             "overwrite: true.");
-    }
-
     // ---- the record: provenance and recipe ----
     const bool ai = tooling_detail::arg_bool(a, "ai", true);
     const std::string author = tooling_detail::arg_string(a, "author", false, ai ? "" : "factoria");
@@ -795,6 +733,62 @@ Json animate(const std::string& projectDir, const Json& a) {
         inputs.insert(inputs.begin(), read.begin(), read.end());
     }
     const Json recipe = make_recipe(projectDir, kCommand, recipeArgs, inputs);
+
+    // Every sheet is composed and encoded before the first file is written, so a picture that cannot be encoded leaves the project as it was,
+    // and the frames of a layer are freed as soon as its sheet exists. Only a layered bake keeps the sheets (for the picture of the result).
+    std::vector<Image> sheetImages;
+    std::vector<std::vector<std::uint8_t>> pngs;
+    for (std::size_t li = 0; li < layerList.size(); ++li) {
+        Image sheetImage;
+        sheetImage.width = int(sheetW);
+        sheetImage.height = int(sheetH);
+        sheetImage.rgba.assign(std::size_t(sheetW) * std::size_t(sheetH) * 4, 0);
+        std::vector<Image>& pictures = layerPictures[li];
+        for (std::size_t i = 0; i < pictures.size(); ++i) {
+            const int col = int(i) % columns, row = int(i) / columns;
+            const int x0 = padding + col * cellW, y0 = padding + row * cellH;
+            for (int y = 0; y < frameH; ++y)
+                std::copy_n(&pictures[i].rgba[std::size_t(y) * frameW * 4], std::size_t(frameW) * 4,
+                            &sheetImage.rgba[((std::size_t(y0 + y) * sheetImage.width) + x0) * 4]);
+        }
+        std::vector<Image>().swap(pictures);
+        pngs.push_back(
+            png_with_recipe(encode_png(sheetImage), recipe));  // the sheet carries its recipe (assets.inspect)
+        if (layered) sheetImages.push_back(std::move(sheetImage));
+    }
+    const int imageW = int(sheetW), imageH = int(sheetH);
+    std::vector<bool>
+        existed;  // whether a layer's file was already there: a file this call made is taken back if a later one fails
+    for (const std::string& lr : layerRels) existed.push_back(stdfs::exists(project_file(projectDir, lr), ec));
+    std::vector<std::string> written;
+    for (std::size_t li = 0; li < layerList.size(); ++li) {
+        std::string err;
+        if (tooling_detail::write_file(
+                project_write_file(projectDir, layerRels[li]),
+                std::string_view(reinterpret_cast<const char*>(pngs[li].data()), pngs[li].size()), &err)) {
+            written.push_back(layerRels[li]);
+            continue;
+        }
+        std::vector<std::string> replaced;  // written over an earlier file: that one is gone
+        for (std::size_t k = 0; k < written.size(); ++k) {
+            if (existed[k]) {
+                replaced.push_back(written[k]);
+                continue;
+            }
+            std::error_code rm;
+            if (!fs::remove_file(project_write_file(projectDir, written[k]), rm))
+                replaced.push_back(written[k]);  // could not be taken back either
+        }
+        fail("failed",
+             err +
+                 (replaced.empty()
+                      ? " Nothing else was changed: the sheets written before it were removed again, and assets.json "
+                        "was not touched."
+                      : " assets.json was not touched, but these sheets were already written over the earlier ones: " +
+                            join(replaced, ", ") + "."),
+             "Check that the folder is writable and the files are not open in another program, then call again with "
+             "overwrite: true.");
+    }
 
     const std::string what =
         isModule ? "module '" + sourceRel + "'"

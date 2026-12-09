@@ -1995,7 +1995,7 @@ Ask the art critics (kind art) or the game reviewers (kind game) for their opini
 
 Capabilities: read, writeProject, network, process, spend
 
-Starts `count` read-only AI reviewers (1 to 5, one after the other, each with a different persona; the first is always the all-rounder, so the score of one reviewer stays comparable over time). They play the current build (REVIEW.md first), never change the project, and write a report with a score from 0 to 10 and sub-scores. Each review is saved in <project>/.factoria/ai/reviews/ and returned: {reviews:[{id, path, persona, score, subScores, summary, text}], averageScore, costUsd, errors}. Only a person asks for reviews: the orchestrator is told not to call this. The roles artCritic and reviewer of ~/.factoria/ai.json choose the models. Example: {"kind":"game","count":3,"focus":"the first five minutes"}
+Starts `count` read-only AI reviewers (1 to 5, one after the other, each with a different persona; the first is always the all-rounder, so the score of one reviewer stays comparable over time). They play the current build (REVIEW.md first), never change the project, and write a report with a score from 0 to 10 and sub-scores. Each review is saved in <project>/.factoria/ai/reviews/ and returned: {reviews:[{id, path, persona, score, subScores, summary, text, and for a pixel-art game's art critique pixelArt: {rule: {score, note}}}], averageScore, costUsd, errors}. Only a person asks for reviews: the orchestrator is told not to call this. The roles artCritic and reviewer of ~/.factoria/ai.json choose the models. Example: {"kind":"game","count":3,"focus":"the first five minutes"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2033,7 +2033,7 @@ List the saved reviews of the art critics and the game reviewers, newest first, 
 
 Capabilities: read
 
-Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, engineVersion, gameVersion, score (0 to 10, null when none), subScores and summary; `text` (the report) only with includeText. Use it to see how the score changes between builds. Example: {"kind":"game","limit":10}
+Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, engineVersion, gameVersion, score (0 to 10, null when none), subScores, summary and, for a pixel-art game's art critique, pixelArt ({rule: {score, note}}); `text` (the report) only with includeText. Use it to see how the score changes between builds. Example: {"kind":"game","limit":10}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2932,6 +2932,38 @@ The module runs in a sandboxed QuickJS context: the language only (Math, JSON, A
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
 
+### `assets.bake_directions` (modifies state)
+
+Since 0.51.0.
+
+Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
+
+Capabilities: read, writeProject
+
+Draws the model with the engine's own renderer (its real materials, one directional light, the glTF's animation clips) from `directions` compass directions and writes one PNG sprite sheet per variant under assets/, with its `sheet` entry, provenance and recipe in assets.json. The model turns and the camera stays, so the light stays on the same side of the picture, as in a real 2D game; direction s shows the model's +Z side to the camera, e turns it to face the right of the picture, n away from the camera, w to the left. Example: {"model":"assets/models/knight.glb","out":"assets/sprites/knight.png","directions":8,"angle":30,"size":64,"pixelSize":2,"palette":"pc16","prefab":true}
+
+Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 = the 16-wind names in lower case (s, sse, se, ese, e, ene, ne, nne, n, nnw, nw, wnw, w, wsw, sw, ssw). Each (clip, direction) is a clip of the sheet entry named <clip>_<direction> (a clip with several frames starts on a new row), and the entry gains `directions` (the names) and `baked` ({from, angle, projection, knobs}). A glTF bakes every clip it has (`clips` picks some; frames = duration x `fps`); a model document, or a glTF with no clips, bakes one still frame named idle. `angle` is the camera's elevation: 0 = side view, 30 = default, 90 = straight down. One camera zoom and one look-at point are fitted to everything the variant draws (every clip, direction and frame), so the sprite keeps its size while it turns; the cell is size x size pixels and the ground point of the model is the sheet's `pivot`. With `pixelSize` the model is drawn at size x pixelSize, reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel; `palette` (a built-in name, a project file or "style") limits the colours to it. The light comes from the style guide's lightDirection (default 135, upper left). `variants` bakes a kit: one sheet per variant, <out without .png>_<name>.png, the document's knobs overridden by `knobs` and then by the variant's. Needs a GPU, like assets.bake_sheet, and runs in a child process when this one already holds the graphics device. `prefab` also writes <sheet without .png>.prefab.json (factoria.prefab/1) per sheet: a Sprite (pivot at the ground point) and a SpriteAnimator on the sheet's first clip, a Collider2D from the model's footprint (topdown: its ground rectangle as is; isometric: the depth foreshortened by sin(angle); side: the body, standing on the pivot), and a ShadowCaster2D polygon traced from the baked silhouette; the recipe records it, so assets.regenerate makes both. The result lists `sheets` ({path, clips, directions, cell, pivot, frames, variant?, prefab?}) and `warnings` (a direction that draws nothing, a model that touches the cell edge, a clip whose loop shows a seam).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `model` | string | yes | The model to bake, project-relative: a model document (.model.json) or a glTF (.glb, .gltf). Path the command reads. |
+| `out` | string | yes | Where to write the PNG sheet, under assets/ and ending in .png. With `variants` each sheet is <out without .png>_<variant name>.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `directions` | integer [1,2,4,8,16] | no | How many compass directions: 1 = s, 2 = e and w, 4 = s e n w, 8 adds the diagonals, 16 the 16 winds. Default 8. |
+| `angle` | number | no | Camera elevation in degrees: 0 = side view, 30 = a typical 2D RPG, 45 = isometric-like, 90 = straight down. Default 30. |
+| `projection` | string ["orthographic","perspective"] | no | orthographic keeps parallel lines parallel (isometric art); perspective shrinks what is far. Default "orthographic". |
+| `clips` | array | no | The clips of the glTF to bake. Absent: all of them (one still frame "idle" when it has none); [] bakes the still frame. |
+| `fps` | number | no | Frames per second of the clips (at most the project's fixed rate, 60 by default); also the clips' speed in the sheet. Default 12. |
+| `size` | integer | yes | Pixels on a side of one cell (a square), the size of the final sprite. |
+| `pixelSize` | integer | no | Pixel-art mode: the model is drawn at size x pixelSize and reduced to size by area, then given hard edges (alpha 0 or 255), so one texel is one pixel. size x pixelSize is at most 2048. |
+| `palette` | string | no | Limits the colours: a built-in palette name (pc16, grey8...), the project path of a palette file or image, or "style" for the palette of assets.json style. |
+| `knobs` | object | no | A model document's knob values {name: value}; the same for every variant unless it overrides them. |
+| `variants` | array | no | A kit: one sheet per variant of the model document. |
+| `prefab` | any | no | true or an object: also write a prefab per sheet (<sheet without .png>.prefab.json) with a Sprite and SpriteAnimator, a Collider2D from the model's footprint and a ShadowCaster2D traced from the silhouette. |
+| `overwrite` | boolean | no | Replace the sheets (and their prefabs) when they already exist. Default false. |
+| `ai` | boolean | no | Override the AI disclosure. Default: true when the model is recorded as AI-made in assets.json. |
+| `author` | string | no | Who gets the credit in the provenance record. |
+| `license` | string | no | License of the sheets for the provenance record. Default "CC0-1.0". |
+
 ### `assets.bake_sheet` (modifies state)
 
 Since 0.6.0.
@@ -3005,6 +3037,24 @@ Rules: loudness_target / loudness_spread (loudness of each sound against the tar
 | `paths` | array | no | Project-relative sound files to check. Omit for every sound of the project. |
 | `targets` | object | no | Loudness targets in LUFS per bus: {"music": -16, "sfx": {"lufs": -14, "toleranceLu": 2}, "default": -16}. A number uses a tolerance of 3 LU. Omit to use style.audio in assets.json. |
 | `includeOk` | boolean | no | Also list the checks that passed. Default false. |
+
+### `assets.check_set` (modifies state)
+
+Since 0.51.0.
+
+Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix.
+
+Capabilities: read, state
+
+Measures every picture of a kit (`folder`, every picture under it, or `paths`; 3 to 300) and returns `findings`, one line per picture and rule that breaks what the kit shares, each with `value`, `kit` (the median or the limit it is compared with), `verdict` (warn or fail), the `message` and the `hint` that fixes it. Example: {"folder":"assets/tiles"}.
+
+Palette: when assets.json style.palette is set, the share of pixels off that palette (palette.offShare, the number project.validate warns about); else the share of a picture's pixels with a colour no other picture of the kit has (palette.unshared; if most of the kit does not share a colour that is one kit-level finding, palette.kit). Density: the texture pixels per world unit the scenes draw a picture at, against the median of the pictures the scenes draw (ratio over 1.15 warns, over 1.5 fails). Scale: the longer side, in world units when a scene draws it else in texture pixels, against the median of its folder (its kind; the whole kit when the folder has fewer than 3): over 2x warns, over 4x fails. It writes no picture and no project file (the measurements are cached in .factoria/art-cache); assets.check_art shows the pictures themselves and checks up to 12 of them in depth.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `folder` | string | no | Project-relative folder of the kit: every picture under it (subfolders too) is checked. Give this or `paths`. Path the command reads. |
+| `paths` | array | no | The pictures of the kit, project-relative (3 to 300). Give this or `folder`. |
+| `style` | boolean | no | Judge the palette against assets.json style.palette when it is set. False compares the pictures with each other only. Default true. |
 
 ### `assets.contact_sheet` (modifies state)
 
@@ -3143,6 +3193,30 @@ Layer types: rect {x,y,w,h} (x,y = top-left), roundRect {x,y,w,h,radius}, circle
 | `layers` | array | yes | Drawn in order, later on top. Each has a `type` (rect, roundRect, circle, ellipse, polygon, text) and the fields listed in the command description. |
 | `path` | string | no | PNG to write the icon to. Default: factoria.json `icon`, else assets/icon.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `foreground` | any | no | PNG for the Android adaptive-icon foreground, or false to skip it. Default: export.android.adaptiveIcon.foreground, else assets/icon_fg.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `assets.export_gif` (modifies state)
+
+Since 0.51.0.
+
+Play a clip of a sprite sheet out into an animated GIF (palette, loop, integer scale, baseline alignment), with the loop-seam check.
+
+Capabilities: read, writeProject
+
+Cuts the frames of `sheet` with the grid of its `sheet` entry in assets.json (assets.slice_sheet, assets.bake_sheet, assets.animate_svg or assets.import_gif record it), takes the frames of `clip` at the clip's fps (no `clip`: the only clip of the sheet, or every frame when it has none; several clips need a name) and writes an animated GIF next to the sheet (`out` names another file; assets.json is not changed). `palette` "global" (default) is one colour table for the whole animation, "perFrame" one per frame; `scale` enlarges the pixels by a whole number; `align` "baseline" lines the frames up on one baseline. A looping clip gets the loop-seam check of assets.preview_sheet as a warning. Example: {"sheet":"assets/hero.png","clip":"walk","scale":4,"align":"baseline"}. Details: docs/assets/ASSETS_REVIEW.md, "Playing a clip out as a GIF".
+
+ Colours are merged without dithering, a pixel under 50% alpha is transparent (`transparent` false ignores alpha), and each frame is stored as the rectangle that changed. `align` "baseline" is image.sheet_fix's "feet" pivot, keeping a walk's real motion, so a sprite that jitters in the sheet stands still in the GIF; the default "none" writes the frames as the sheet has them. A GIF counts hundredths of a second: delays are rounded on the running total so the clip keeps its length, and the result warns above 50 fps (browsers draw a delay under 20 ms at 100 ms). `loop` is the repeat count stored in the file (0 for ever, -1 none). The GIF replaces a file that is there.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `sheet` | string | yes | Project-relative sprite sheet image whose `sheet` entry in assets.json says its grid and clips. Path the command reads. |
+| `clip` | string | no | The clip to export. Default: the only clip of the sheet, or all its frames when it has none; a sheet with several clips needs one named (a misspelled name lists the clips with a suggestion). |
+| `out` | string | no | Project-relative .gif to write; an existing file is replaced. Default: <sheet>.gif, or <sheet>_<clip>.gif, next to the sheet. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `palette` | string ["global","perFrame"] | no | global: one colour table for all frames (no flicker, 255 colours in all). perFrame: a table per frame (255 colours each). Default "global". |
+| `loop` | integer | no | Repeat count stored in the file: 0 plays for ever, N repeats N times, -1 stores none (plays once). Default: 0 for a looping clip, -1 for a clip with loop false. |
+| `scale` | integer | no | Whole-number enlargement of every pixel (nearest-neighbour). Default 1. |
+| `align` | string ["baseline","none"] | no | baseline: line the frames up on one baseline and column (feet) before writing. none: the frames as the sheet has them. Default "none". |
+| `fps` | number | no | Playback speed in frames per second. Default: the clip's fps, or 10 for a sheet without clips. |
+| `transparent` | boolean | no | A pixel under 50% alpha is transparent in the GIF. false: alpha is ignored and every pixel is opaque. Default true. |
 
 ### `assets.generate_image` (modifies state)
 
@@ -3405,6 +3479,7 @@ Copies or converts `source` (an absolute path on this machine, or relative to th
 
 Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 
+- .gif: an animated GIF becomes ONE PNG sprite sheet with a `sheet` entry and one clip (its frames in a grid, the frame delays kept as repeated frames or as the average speed; `name` names the clip, `timing` "exact" or "average"; assets.import_gif is the same importer; assets.export_gif goes the other way).
 - .aseprite .ase: becomes an image document (<name>.image.json, one PNG per layer and changing cel in <name>.layers/) and the sprite sheet is baked from it: layers (hidden ones kept hidden; groups are flattened, their visibility and opacity kept), cels (a cel the file links to an earlier frame is a `link`), frame durations, tags (name, range, direction, repeat count) and blend modes. An indexed file stays an INDEXED document with its palette when the colors fit (opaque, at most 81); otherwise the layers are pixels layers and the result says why. Tags become the clips of the baked sheet's `sheet` entry (frames in a grid, `columns` per row, default ceil(sqrt(cells)); a reverse, ping-pong or repeated tag gets extra cells so it plays that way), so a SpriteAnimator plays a tag by clip name. A file with one frame and no tags bakes a plain PNG. Edit the result with image.* (image.pixel, image.draw, image.edit and image.paint take a `frame`; image.frame.* and image.tag.* change the animation). Not kept: tilemap layers, reference layers, cel z-indexes, the blend mode of a group and the 'divide' blend mode (the result warns). Pass flat: true for the old result: ONE PNG sprite sheet and the `sheet` entry of assets.json (columns, rows, frameWidth, frameHeight, frames and a clip per tag, fps from the frame durations), no document and no layers; hidden layers are left out, blend modes other than normal are drawn as normal and ping-pong or reverse tags become forward clips (the result says so). The result lists the Sprite and SpriteAnimator settings that play the sheet.
 - .psd: the layers become an image document (<name>.image.json, one PNG per layer in <name>.layers/; names, opacity, visibility, blend modes, clipping, groups and layer masks are kept) and the PNG is baked from it; a file whose layers cannot be read imports its merged image as a PNG with a warning.
 - .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals give flat shading, and the result has the bounds so you can scale it.
@@ -3426,7 +3501,46 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | `ai` | boolean | no | Set true when AI made the content elsewhere (Steam's AI disclosure reads it). Leave out when unknown. |
 | `columns` | integer | no | Aseprite only: frames per row of the baked sprite sheet (default ceil(sqrt(frames))); recorded as `sheet.columns` of the document. |
 | `flat` | boolean | no | Aseprite only: skip the image document and write ONE PNG sprite sheet with its `sheet` entry (the layers are flattened, a ping-pong or reverse tag becomes a forward clip). Default false. |
+| `name` | string | no | .gif only: the name of the clip in the sheet entry. Default: the file's name. |
+| `timing` | string ["exact","average"] | no | .gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed. Default "exact". |
 | `overwrite` | boolean | no | Replace files that already exist. Default false. |
+
+### `assets.import_gif` (modifies state)
+
+Since 0.51.0.
+
+Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept.
+
+Capabilities: read, writeProject
+
+Reads the GIF at `path` (an absolute path on this machine, or relative to the project) with the engine's own decoder (disposal methods, local colour tables, transparency, interlacing) and writes the frames as ONE PNG sprite sheet in a grid (`columns` per row, default ceil(sqrt(frames))) with a `sheet` entry in assets.json: one clip named `name` (default the file's name), looping unless the GIF has no loop extension. GIF delays are per frame, a sheet clip has one fps: when the delays are all equal that is the fps; otherwise `timing` "exact" (default) repeats a frame that shows longer (its delay divided by the greatest common step, so the sheet plays the same at one fps; at most 1024 cells, else the result falls back to "average" and warns) and "average" keeps every frame once at the average speed. A delay of 10 ms or less is read as 100 ms, as browsers do. The result lists the original delays (`details.frameDurationsMs`) and the Sprite and SpriteAnimator settings that play the sheet. It is the importer of assets.import for a .gif (the same options, plus `license`, `author`, `sourceUrl`, `ai`, `overwrite`). Bring a sheet back out with assets.export_gif. Example: {"path":"C:/art/walk.gif","out":"assets/hero_walk.png","name":"walk"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The GIF to import: an absolute path on this machine, or a path relative to the project folder. Not a URL. Path the command reads. |
+| `out` | string | no | Where the sheet PNG lands, under assets/ (a path ending in / is a folder). Default: assets/<the GIF's file name>.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | no | Name of the clip in the sheet entry. Default: the GIF's file name. |
+| `columns` | integer | no | Frames per row of the sheet. Default ceil(sqrt(frames)). |
+| `timing` | string ["exact","average"] | no | exact: a frame that shows longer is repeated so one fps plays the delays as they were. average: every frame once, at the average speed. Default "exact". |
+| `overwrite` | boolean | no | Replace the PNG when it already exists. Default false. |
+| `license` | string | no | License or terms of the GIF, recorded in assets.json. |
+| `author` | string | no | Who made it. Recorded in assets.json for the credits. |
+| `sourceUrl` | string | no | Where the GIF came from (a page URL). Recorded as the provenance source instead of the local path. |
+| `ai` | boolean | no | Set true when AI made the GIF elsewhere (Steam's AI disclosure reads it). Leave out when unknown. |
+
+### `assets.inspect`
+
+Since 0.51.0.
+
+Say how a picture was made: the recipe inside a baked PNG, compared with assets.json.
+
+Capabilities: read
+
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, image.bake, image.tileset.extract or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative path of the picture (PNG for the recipe chunk; any asset path for its assets.json entry). Path the command reads. |
 
 ### `assets.list`
 
@@ -3449,7 +3563,7 @@ Pack a folder of images into one atlas PNG and write the frame table (rect and p
 
 Capabilities: read, writeProject
 
-Every image under `folder` (png, jpg, tga, bmp; subfolders too) is a frame named by its path without the extension ("ship/0.png" is "ship/0"). They are packed into the smallest square page up to maxSize (tallest first), each with `padding` pixels of its own edge repeated around it so bilinear filtering and mipmaps never bleed a neighbour (the same padding as the export's atlas groups). The page is written to `out`, and the table to `table` (default `out` with .json): {"texture":"assets/atlas.png","size":[w,h],"frames":{"ship/0":{"rect":[x,y,w,h],"pivot":[px,py]}}}. rect is in texture pixels from the top-left, exactly Sprite.region; pivot is Sprite.pivot (+Y up). Pivots come from `<folder>/pivots.json` ({"ship/0":[0.5,0.2]}); a frame without one is [0.5, 0.5]. Keys of an existing table other than texture, size and frames are kept, so your own data can live in the same file.
+Every image under `folder` (png, jpg, tga, bmp; subfolders too) is a frame named by its path without the extension ("ship/0.png" is "ship/0"). They are packed into the smallest square page up to maxSize (tallest first), each with `padding` pixels of its own edge repeated around it so bilinear filtering and mipmaps never bleed a neighbour (the same padding as the export's atlas groups). The page is written to `out`, and the table to `table` (default `out` with .json): {"texture":"assets/atlas.png","size":[w,h],"frames":{"ship/0":{"rect":[x,y,w,h],"pivot":[px,py]}}}. rect is in texture pixels from the top-left, exactly Sprite.region; pivot is Sprite.pivot (+Y up). Frames with the same size and pixels are packed once (`dedupe`, default true): every name keeps its own table entry (and pivot) pointing at the shared rect, and the result's `merged` says how many frames were left out of the page. Pivots come from `<folder>/pivots.json` ({"ship/0":[0.5,0.2]}); a frame without one is [0.5, 0.5]. Keys of an existing table other than texture, size and frames are kept, so your own data can live in the same file.
 
 Example: {"folder":"assets/src/frames","out":"assets/atlas.png","table":"data/atlas.json"}.
 
@@ -3462,6 +3576,7 @@ Packing again is stable: a frame whose size did not change keeps its rectangle (
 | `table` | string | no | Project-relative .json for the frame table. Default: out with the .json extension. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `maxSize` | integer | no | Largest side of the page in pixels. Default 2048 (what every phone samples); 4096 is fine on desktop. Frames that do not fit are an error. |
 | `padding` | integer | no | Pixels of the frame's own edge repeated around each frame. Default 2. |
+| `dedupe` | boolean | no | Pack frames with identical size and pixels once; their names share one rect in the table and `merged` counts them. Default true; false gives every frame its own place. |
 
 ### `assets.pick` (modifies state)
 
@@ -3595,7 +3710,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, image.bake or image.tileset.extract, it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5880,6 +5995,29 @@ Without `palette` and `ramps` it only reads: every colour with its index, the ch
 | `ramps` | any | no | New ramps: [[colour, colour, ...], ...] darkest first, colours by index, name or "#rrggbb"; null removes them. |
 | `bake` | boolean | no | Also draw the PNG (default true). False only writes the document. Default true. |
 
+### `image.palette.generate` (modifies state)
+
+Since 0.51.0.
+
+Build a palette of colour ramps by parameters (hues, shades per ramp, hue shift, saturation, value), check it and save it as a palette file.
+
+Capabilities: read, writeProject
+
+Makes `hues` (or `count` hues spread evenly) ramps of `steps` shades each, darkest first, the way pixel artists build a palette: the shades are evenly spaced in perceived lightness (OKLab), `hueShift` degrees turn the hue from the darkest to the lightest shade (toward yellow by default: cool shadows, warm lights), and the saturation swells toward the middle of each ramp; every colour is a valid sRGB colour. Warns when two neighbouring shades of a ramp are too close to read as two (WCAG contrast under 1.15) and when two colours of the palette, in one ramp or two, are almost the same (OKLab distance under 0.03). Saves the palette as a hex list or a GIMP .gpl at `out` (default assets/palettes/<name>.<format>), a file every palette argument and image.palette.import reads. Refuses to replace a file unless overwrite is true. Returns the colours, the ramps and the warnings. Example: {"hues":[25,140,260],"steps":5,"hueShift":20,"name":"forest"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `hues` | array | no | The hue of each ramp, 1 to 16. Give this or `count`. |
+| `count` | integer | no | How many ramps, their hues spread evenly round the wheel (default 4 when `hues` is absent). With `hues` it must equal their number. |
+| `steps` | integer | no | Shades per ramp, darkest first (default 5). |
+| `hueShift` | number | no | Degrees the hue turns from the darkest to the lightest shade: positive toward yellow (cool shadows, warm lights), negative the other way (default 20). |
+| `saturation` | any | no | How colourful, 0 to 1, as a share of the most colourful sRGB colour of that lightness. A number, or {min, max}: min at the two ends of a ramp, max in the middle (default {min 0.45, max 0.85}). |
+| `value` | object | no | OKLab lightness of the darkest and the lightest shade, 0 to 1 (default {min 0.2, max 0.92}). |
+| `name` | string | no | The palette's name: letters, digits, space, '-' and '_' (default ramps). Names the file when `out` is absent. |
+| `out` | string | no | Project-relative .hex or .gpl path to write (default assets/palettes/<name>.<format>). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `format` | string ["hex","gpl"] | no | The file format: hex (one #rrggbb per line, default) or gpl (GIMP palette). Must match the extension of `out`. |
+| `overwrite` | boolean | no | Replace the file when it exists. Default false. |
+
 ### `image.palette.import` (modifies state)
 
 Since 0.46.0.
@@ -6408,6 +6546,30 @@ Reads the tileset layer of the document at `path`, reports every part that is mi
 | `layer` | string | no | The tileset layer. Default: the only one. |
 | `tolerance` | integer | no | The largest difference between two touching pixels that still counts as matching. Default: automatic (0 for pixel art). |
 | `scale` | integer | no | Magnification of the preview. Default: fits about 768 pixels. |
+
+### `image.tileset.extract` (modifies state)
+
+Since 0.51.0.
+
+Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it.
+
+Capabilities: read, writeProject
+
+Cuts the PNG `image` into tiles of `tileSize` (from `offset`), keeps each different tile once (in order of first appearance) and writes them as a tileset sheet PNG `out` (in assets.json), and the grid that rebuilds the picture: tile values with the flip and turn flags of the Tilemap component (a cell that is an earlier tile mirrored with `flips`, or turned with `rotations`, reuses it). A fully transparent cell is -1. `tolerance` (0 to 255) is the largest difference of any channel that still makes two pixels equal, so a mock-up with noise still finds its repeats; the first match wins, so the result is the same on every machine. A size that is not a whole number of tiles is an error naming the size that fits, unless `crop`. With `tilemap` (a .json path) the grid is also written as the fields of a Tilemap component plus an `extractedBy` mark. Returns the tile count, the cells, `reusedCells`, `transformedCells`, `maxError` (`exact` when the grid rebuilds the picture) and, up to 4096 cells, the `tilemap` fields for scene.set_component. The sheet carries its recipe, so assets.regenerate rebuilds both. Example: {"image":"assets/art/mockup.png","tileSize":[16,16],"tilemap":"assets/levels/mockup.tilemap.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | yes | The picture to cut, a project-relative PNG. Path the command reads. |
+| `tileSize` | any | yes | One tile in pixels: a number (square) or [width, height]. |
+| `offset` | array | no | [x, y] of the first tile; the pixels left of and above it are ignored. Default [0, 0]. |
+| `flips` | boolean | no | A tile may be reused mirrored (flipX, flipY). Default true. |
+| `rotations` | boolean | no | A tile may be reused turned by 90, 180 or 270 degrees (square tiles only). Default false. |
+| `tolerance` | integer | no | The largest difference of any channel that still makes two pixels the same. 0 = exact copies. Default 0. |
+| `crop` | boolean | no | Drop the right and bottom remainder of a picture that is not a whole number of tiles instead of failing. Default false. |
+| `columns` | integer | no | Tiles per row of the sheet. Default: a near-square sheet. |
+| `out` | string | no | The tileset sheet PNG to write; an existing file is kept unless overwrite is true or this command made it. Default: <image>_tiles.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `tilemap` | string | no | A .json file to write the grid to, as Tilemap component fields. Default: not written (the result carries them for up to 4096 cells). An existing file is kept unless overwrite is true or this command wrote it (it carries an extractedBy key); assets.json, factoria.json, scenes, prefabs and image, animation and tileset documents are refused. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace an existing `out` or `tilemap` file that this command did not make. Default false. |
 
 ### `image.tileset.info`
 

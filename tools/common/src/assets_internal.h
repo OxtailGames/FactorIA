@@ -15,6 +15,7 @@
 #include <initializer_list>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -51,10 +52,12 @@ struct ImportOutput {
 };
 
 struct ImportRequest {
-    stdfs::path source;  // absolute path of the file to import
-    std::string dest;    // project-relative path of files[0] (the folder of the sidecars)
-    int columns = 0;     // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
-    bool flat = false;   // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
+    stdfs::path source;    // absolute path of the file to import
+    std::string dest;      // project-relative path of files[0] (the folder of the sidecars)
+    int columns = 0;       // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
+    bool flat = false;     // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
+    std::string clipName;  // gif: the name of the clip of the sheet ("" = the file's name)
+    std::string timing;    // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
 };
@@ -62,6 +65,10 @@ struct ImportRequest {
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
 // import_aseprite on the bytes of the file (request.source only names it in errors): what the fuzz target `aseprite` calls.
 Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// An animated GIF -> one PNG sprite sheet with a clip (assets_gif.cpp, docs/assets/ASSETS_IMPORT.md, "GIF").
+Result<ImportOutput> import_gif(const ImportRequest& request);
+// What assets.import does, for the commands that are an importer of one format (assets.import_gif): `a` has assets.import's keys.
+Json import_asset_file(const std::string& projectDir, const Json& a);
 Result<ImportOutput> import_obj(const ImportRequest& request);
 // The OBJ reader without the file system: `objText` is the OBJ; a `mtllib` line reads `*mtlText` (and looks for no texture)
 // when it is not null, otherwise the .mtl next to request.source. What import_obj runs; the fuzz target `obj` calls it.
@@ -140,13 +147,18 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
 void register_svg_command(CommandRegistry& registry, const std::string& projectDir);          // assets.rasterize_svg
 void register_animate_svg_command(CommandRegistry& registry, const std::string& projectDir);  // assets.animate_svg
 void register_preview_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.preview_sheet
-void register_check_art_command(CommandRegistry& registry, const std::string& projectDir);      // assets.check_art
+void register_gif_commands(CommandRegistry& registry,
+                           const std::string& projectDir);  // assets.export_gif, assets.import_gif
+void register_check_art_command(CommandRegistry& registry, const std::string& projectDir);  // assets.check_art
+void register_check_set_command(CommandRegistry& registry, const std::string& projectDir);  // assets.check_set
 void register_style_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // style.ignore, style.set_role (style_commands.cpp)
 void register_reference_brief_command(
     CommandRegistry& registry,
     const std::string& projectDir);  // style.reference_brief (style_reference_brief.cpp)
-void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);     // assets.bake_sheet
+void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.bake_sheet
+void register_bake_directions_command(CommandRegistry& registry,
+                                      const std::string& projectDir);  // assets.bake_directions
 void register_contact_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.contact_sheet
 void register_review_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // review.sheet, review.pick, review.list, review.info
@@ -316,8 +328,83 @@ void add_style_palette_context(Json& recipe, const std::vector<Vec4>& palette);
 // The recipe of an assets.json entry (`provenance.recipe`), or null when it has none or it is malformed (no command).
 Json recipe_of(const Json& entry);
 
+// ---- the recipe inside a baked PNG (assets_recipe.cpp) ----------------------------------------------------
+
+// The PNG text key under which a baked picture carries its recipe: the same JSON as `provenance.recipe` in assets.json, so the
+// picture says how it was made even when it is copied to another project (assets.inspect reads it, assets.regenerate uses it
+// when assets.json has no recipe for the file).
+inline constexpr const char* kPngRecipeKey = "factoria.recipe";
+// Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
+// written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
+// nor the files it overwrites.
+inline constexpr std::array<std::string_view, 10> kPngRecipeMakers = {
+    "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
+    "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
+    "assets.bake_directions", "image.tileset.extract"};
+// Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
+// store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
+inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
+bool is_png_recipe_maker(std::string_view command);
+// The arguments a recipe taken from a picture may carry for `command` (the rest is refused with its JSON pointer), and the ones the
+// command has but that write more files (a prefab, extra layers) and so are refused too. A test keeps both equal to the command's
+// input schema.
+struct PngRecipeKeys {
+    std::vector<std::string> allowed, refused;
+};
+PngRecipeKeys png_recipe_keys(std::string_view command);
+// The largest PNG that assets.inspect and assets.regenerate read to find its chunk.
+inline constexpr std::uintmax_t kPngRecipeMaxBytes = std::uintmax_t(1) << 30;
+// Whether the recipe taken from the PNG `wanted` is safe to run: a command of kPngRecipeMakers, with only the arguments it lists, the
+// files it writes (computed from the arguments with the maker's own defaults) include `wanted` and no other file that exists, and every
+// path stays inside the project. Empty `reason` when it is; else what is wrong, the JSON pointer into the recipe and, for a command
+// that must be run by hand, the hint.
+struct PngRecipeRefusal {
+    std::string reason;
+    std::string pointer;
+    std::string hint;
+};
+PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& recipe, const std::string& wanted);
+
+// Output paths the makers and png_recipe_refusal share, so a recipe is judged by what the maker would really write.
+// A project path under assets/ ending in .png (what a sheet, picture or texture maker writes); fails like the maker, with `what`
+// ("sheet") and an `example` in the message.
+std::string checked_assets_png(const std::string& path, const char* command, const char* what, const char* example);
+// assets.pack_atlas: the picture and the frame table (`tableArg` empty: beside the picture, with .json).
+struct AtlasPaths {
+    std::string out, table;
+};
+AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg);
+// assets.bake_directions (assets_bake_directions.cpp): every file the arguments write, as {JSON pointer into the arguments, project path}:
+// the sheet of each variant (`out`, or <out>_<variant>.png) and, with `prefab`, its prefab. Throws CommandError like the command when
+// the arguments are not valid.
+std::vector<std::pair<std::string, std::string>> directions_files_written(const Json& args);
+// image.tileset.extract (image_tile_commands.cpp): the picture it cuts, the sheet it writes and the tilemap file (empty without one),
+// with the command's defaults; throws CommandError for a path that is not valid.
+struct ExtractPaths {
+    std::string image, out, tilemap;
+};
+ExtractPaths tileset_extract_paths(const Json& args);
+// The key a tilemap file written by image.tileset.extract carries (a file without it was not made by the command).
+inline constexpr const char* kTilesetExtractMarker = "extractedBy";
+// assets.draw_icon: the icon and, unless `foreground` is false, the Android foreground (the given paths, else factoria.json's, else assets/icon.png and assets/icon_fg.png).
+std::vector<std::string> draw_icon_outputs(const std::string& projectDir, const Json& args);
+// The bytes of `png` carrying `recipe` as an iTXt chunk (fa::png_text_set). A null recipe, or one that cannot be stored, leaves the
+// bytes as they are: the picture is still good without its note.
+std::vector<std::uint8_t> png_with_recipe(std::vector<std::uint8_t> png, const Json& recipe);
+// Writes `png` with `recipe` embedded (png_with_recipe) to `file` (folders are created); false and *err when it cannot be written.
+// Every maker of a picture that records a recipe writes it through this, so the recipe in the file and in assets.json are one.
+bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> png, const Json& recipe,
+                           std::string* err = nullptr);
+// The recipe a PNG carries (see kPngRecipeKey), or null when the bytes are not a PNG, have no such chunk, or the chunk is not a recipe
+// (an object with a string `command` and an object `args`).
+Json recipe_from_png(std::span<const std::uint8_t> png);
+// recipe_from_png of the project file `rel`; null when the file is missing, not a PNG or over 1 GiB.
+Json recipe_from_png_file(const std::string& projectDir, const std::string& rel);
+
 // assets.regenerate (assets_regenerate.cpp): re-runs the recipe of a made asset through the registry, whatever the command.
 void register_regenerate_command(CommandRegistry& registry, const std::string& projectDir);
+// assets.inspect (assets_inspect.cpp): the recipe inside a baked PNG, compared with assets.json.
+void register_inspect_command(CommandRegistry& registry, const std::string& projectDir);
 // project.validate: the warnings for assets whose recipe inputs changed (stale) or went missing, with the regenerate command.
 void check_recipes(const std::string& projectDir, std::vector<ValidationIssue>& warnings);
 // project.validate: every *.image.json that does not load is an error (file, JSON pointer, fix); one never baked, or whose PNG

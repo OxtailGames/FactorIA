@@ -17,6 +17,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/world.h"
 #include "fa/tooling/art_check.h"
+#include "fa/tooling/colour_contrast.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -54,15 +55,8 @@ std::string hex(Rgb c) { return std::format("#{:02x}{:02x}{:02x}", c.r, c.g, c.b
 std::string num(double v) { return std::format("{:.3g}", v); }
 double round4(double v) { return std::round(v * 10000.0) / 10000.0; }
 
-double lin(double c) {
-    c /= 255.0;
-    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-}
-double relative_luminance(double r, double g, double b) { return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); }
-double contrast_ratio(double a, double b) {
-    const double hi = std::max(a, b), lo = std::min(a, b);
-    return (hi + 0.05) / (lo + 0.05);
-}
+using colour::contrast_ratio;
+using colour::relative_luminance;
 double rgb_distance(Rgb a, Rgb b) {
     const double dr = double(a.r) - b.r, dg = double(a.g) - b.g, db = double(a.b) - b.b;
     return std::sqrt(dr * dr + dg * dg + db * db);

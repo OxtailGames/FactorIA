@@ -67,7 +67,7 @@ TEST_CASE("assets.animate_svg: a module gives a byte-identical sheet twice, with
     }());
     CHECK(read_all(p.file("assets/art/coin.png")) == first);
     p.ok("assets.animate_svg", coin_args("assets/art/coin2.png"));
-    CHECK(read_all(p.file("assets/art/coin2.png")) == first);
+    CHECK(pixels_of(read_all(p.file("assets/art/coin2.png"))) == pixels_of(first));
 }
 
 TEST_CASE("assets.animate_svg: provenance is generated and AI by default, with a recipe that hashes the module") {
@@ -345,8 +345,8 @@ TEST_CASE("assets.animate_svg: Math.random, Date and rng are deterministic and f
         return read_all(p.file(out));
     };
     const std::string a = run("assets/a.png", 5);
-    CHECK(a == run("assets/b.png", 5));  // same seed, same bytes
-    CHECK(a != run("assets/c.png", 6));  // another seed, another sheet
+    CHECK(pixels_of(a) == pixels_of(run("assets/b.png", 5)));  // same seed, same bytes
+    CHECK(pixels_of(a) != pixels_of(run("assets/c.png", 6)));  // another seed, another sheet
     // rng differs from frame to frame: the four frames are not the same picture
     const Image img = read_png(p.file("assets/a.png"));
     bool differ = false;
@@ -498,7 +498,7 @@ TEST_CASE("assets.animate_svg: the style is the one of rasterize_svg, applied to
                                     {"frameHeight", 48},
                                     {"style", "ink"},
                                     {"seed", 9}});
-    CHECK(read_all(p.file("assets/art/oneframe.png")) == read_all(p.file("assets/art/one.png")));
+    CHECK(pixels_of(read_all(p.file("assets/art/oneframe.png"))) == pixels_of(read_all(p.file("assets/art/one.png"))));
 
     const CommandResult bad =
         p.call("assets.animate_svg",
@@ -804,6 +804,44 @@ TEST_CASE("assets.animate_svg: layers bake one sheet each with the same grid, pi
     const CommandResult regen = p.call("assets.regenerate", Json{{"path", "assets/fx/hit_back.png"}});
     REQUIRE_MESSAGE(regen.ok, regen.error.dump());
     CHECK(std::filesystem::exists(p.file("assets/fx/hit_front.png")));
+}
+
+TEST_CASE(
+    "assets.animate_svg: a bake with fewer layers removes the sheets its own earlier bake recorded, and only those") {
+    AssetsProject p;
+    write_all(p.file("art/fx.anim.js"), kLayeredFx);
+    Json three = fx_args();
+    three["layers"] = Json::array({"back", "front", "light"});
+    p.ok("assets.animate_svg", three);
+    // a hand-made file of the name of a layer, which assets.json does not record as this effect's, for another effect
+    p.ok("assets.animate_svg", [&] {
+        Json other = fx_args("assets/fx/other.png");
+        other["layers"] = Json::array({"back"});
+        return other;
+    }());
+    write_png(p.file("assets/fx/other_light.png"), make_image(4, 4, {1, 2, 3, 255}));
+    const std::string handMade = read_all(p.file("assets/fx/other_light.png"));
+
+    // the same effect with the back layer only: the front and light sheets of the earlier bake go, with their entries
+    Json one = fx_args();
+    one["layers"] = Json::array({"back"});
+    one["overwrite"] = true;
+    const Json r = p.ok("assets.animate_svg", one);
+    CHECK(has_warning(r, "Removed 'assets/fx/hit_front.png'"));
+    CHECK(has_warning(r, "Removed 'assets/fx/hit_light.png'"));
+    CHECK_FALSE(std::filesystem::exists(p.file("assets/fx/hit_front.png")));
+    CHECK_FALSE(std::filesystem::exists(p.file("assets/fx/hit_light.png")));
+    CHECK(std::filesystem::exists(p.file("assets/fx/hit_back.png")));
+    const Json manifest = p.manifest();
+    CHECK_FALSE(manifest["assets"].contains("assets/fx/hit_front.png"));
+    CHECK_FALSE(manifest["assets"].contains("assets/fx/hit_light.png"));
+
+    // a sheet the manifest does not record as made by this effect stays: another effect's light layer
+    Json again = fx_args("assets/fx/other.png");
+    again["overwrite"] = true;
+    const Json kept = p.ok("assets.animate_svg", again);
+    CHECK(read_all(p.file("assets/fx/other_light.png")) == handMade);
+    CHECK_FALSE(has_warning(kept, "Removed 'assets/fx/other_light.png'"));
 }
 
 TEST_CASE("assets.animate_svg: layers are checked, an idle layer is said, and an existing layer file needs overwrite") {

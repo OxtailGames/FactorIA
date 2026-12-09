@@ -155,8 +155,7 @@ Result<ImageBakeResult> bake_image_document(const std::string& projectDir, const
 
     bool opaque = true;
     for (std::size_t i = 3; i < render->image.rgba.size() && opaque; i += 4) opaque = render->image.rgba[i] == 255;
-    const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(render->image) : encode_png(render->image);
-    result.sha256 = sha256_hex(png.data(), png.size());
+    std::vector<std::uint8_t> png = opaque ? encode_png_rgb(render->image) : encode_png(render->image);
 
     auto outPath = resolve_document_write(projectDir, result.output);
     if (!outPath.ok()) return make_error(outPath.error().message, outPath.error().hint);
@@ -187,6 +186,11 @@ Result<ImageBakeResult> bake_image_document(const std::string& projectDir, const
 
     try {
         assets_detail::require_usable_manifest(projectDir);
+        // the picture carries its recipe (assets.inspect reads it; assets.regenerate uses it when assets.json has none), so the
+        // bytes, their hash and the same-bytes check below all include it
+        const Json recipe = assets_detail::make_recipe(projectDir, kBakeCommand, Json::object({{"path", rel}}), inputs);
+        png = assets_detail::png_with_recipe(std::move(png), recipe);
+        result.sha256 = sha256_hex(png.data(), png.size());
         const Json previous = manifest_entry(projectDir, result.output);
         const Json previousProv = previous.is_object() ? previous.value("provenance", Json()) : Json();
         std::string err;
@@ -227,7 +231,7 @@ Result<ImageBakeResult> bake_image_document(const std::string& projectDir, const
                                   {"source", rel},
                                   {"notes", notes},
                                   {"date", assets::today()}});
-        prov["recipe"] = assets_detail::make_recipe(projectDir, kBakeCommand, Json::object({{"path", rel}}), inputs);
+        prov["recipe"] = recipe;
         // a picture imported from another program's file keeps saying so (the recipe says what bakes it now)
         if (previousProv.is_object() && previousProv.value("origin", std::string()) == "imported") {
             prov["origin"] = "imported";

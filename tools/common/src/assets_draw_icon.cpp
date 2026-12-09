@@ -393,11 +393,9 @@ std::string hex_of(const Color& c) {
 void write_png_file(const std::string& projectDir, const std::string& rel, const Image& img, const Json& recipe) {
     bool opaque = true;
     for (std::size_t i = 3; i < img.rgba.size(); i += 4) opaque = opaque && img.rgba[i] == 255;
-    const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(img) : encode_png(img);
+    std::vector<std::uint8_t> png = opaque ? encode_png_rgb(img) : encode_png(img);
     std::string err;
-    if (!tooling_detail::write_file(project_write_file(projectDir, rel),
-                                    std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
-        fail("failed", err);
+    if (!write_png_with_recipe(project_write_file(projectDir, rel), std::move(png), recipe, &err)) fail("failed", err);
     ProjectRootGuard root(projectDir);
     auto r = assets::update_entry(rel, [&](Json& e) {
         e.erase("analysis");
@@ -423,7 +421,45 @@ std::string target_path(std::string p, const std::string& configured, const char
     if (p.size() < 5 || !iequals(std::string_view(p).substr(p.size() - 4), ".png"))
         fail("invalid_argument", std::format("assets.draw_icon writes PNG files, but '{}' does not end in .png.", p),
              "Use a path like \"assets/icon.png\".");
-    return p;
+    return recipe_path(
+        p);  // "./assets/icon.png" and "assets/icon.png" are one file: the recipe and the refusal check compare paths
+}
+
+// Where an icon call writes: `path` and `foreground` as given, else the paths factoria.json records, else assets/icon.png and
+// assets/icon_fg.png. draw_icon and png_recipe_refusal (the files a recipe taken from a picture would write) use this one.
+struct IconTargets {
+    std::string icon, foreground;  // foreground is empty when noForeground
+    bool noForeground = false;
+};
+
+IconTargets icon_targets(const std::string& projectDir, const Json& a, std::vector<std::string>* warnings,
+                         ProjectExportSettings* settingsOut, bool* hasProjectOut) {
+    std::string wantFg;
+    IconTargets t;
+    if (const auto f = a.find("foreground"); f != a.end()) {
+        if (f->is_boolean() && !f->get<bool>())
+            t.noForeground = true;
+        else if (f->is_string())
+            wantFg = f->get<std::string>();
+        else
+            fail("invalid_argument", "assets.draw_icon 'foreground' is a path or false.",
+                 "Example: \"foreground\":\"assets/icon_fg.png\", or false for no Android foreground.");
+    }
+    ProjectExportSettings settings;
+    const bool hasProject = std::filesystem::exists(std::filesystem::path(projectDir) / "factoria.json");
+    if (hasProject) {
+        auto loaded = load_export_settings(projectDir);
+        if (loaded.ok())
+            settings = *loaded;
+        else if (warnings)
+            warnings->push_back("factoria.json was not updated: " + loaded.error().message);
+    }
+    t.icon = target_path(tooling_detail::arg_string(a, "path", false), settings.icon, "assets/icon.png");
+    if (!t.noForeground)
+        t.foreground = target_path(wantFg, settings.android.adaptiveIcon.foreground, "assets/icon_fg.png");
+    if (settingsOut) *settingsOut = settings;
+    if (hasProjectOut) *hasProjectOut = hasProject;
+    return t;
 }
 
 Json draw_icon(const std::string& projectDir, const Json& a) {
@@ -431,31 +467,12 @@ Json draw_icon(const std::string& projectDir, const Json& a) {
         fail("invalid_argument", "assets.draw_icon expects an object.",
              "See the description of the command for the fields.");
     const Spec spec = parse_spec(a);
-    std::string wantFg;
-    bool noForeground = false;
-    if (const auto f = a.find("foreground"); f != a.end()) {
-        if (f->is_boolean() && !f->get<bool>())
-            noForeground = true;
-        else if (f->is_string())
-            wantFg = f->get<std::string>();
-        else
-            fail("invalid_argument", "assets.draw_icon 'foreground' is a path or false.",
-                 "Example: \"foreground\":\"assets/icon_fg.png\", or false for no Android foreground.");
-    }
     std::vector<std::string> warnings;
     ProjectExportSettings settings;
-    const bool hasProject = std::filesystem::exists(std::filesystem::path(projectDir) / "factoria.json");
-    if (hasProject) {
-        auto loaded = load_export_settings(projectDir);
-        if (loaded.ok())
-            settings = *loaded;
-        else
-            warnings.push_back("factoria.json was not updated: " + loaded.error().message);
-    }
-    const std::string iconPath =
-        target_path(tooling_detail::arg_string(a, "path", false), settings.icon, "assets/icon.png");
-    std::string fgPath;
-    if (!noForeground) fgPath = target_path(wantFg, settings.android.adaptiveIcon.foreground, "assets/icon_fg.png");
+    bool hasProject = false;
+    const IconTargets targets = icon_targets(projectDir, a, &warnings, &settings, &hasProject);
+    const std::string iconPath = targets.icon, fgPath = targets.foreground;
+    const bool noForeground = targets.noForeground;
     (void)project_write_file(
         projectDir,
         iconPath);  // both refused before anything is drawn: managed folders, links out, outside the project
@@ -521,6 +538,13 @@ Json draw_icon(const std::string& projectDir, const Json& a) {
 }
 
 }  // namespace
+
+std::vector<std::string> draw_icon_outputs(const std::string& projectDir, const Json& a) {
+    const IconTargets t = icon_targets(projectDir, a, nullptr, nullptr, nullptr);
+    std::vector<std::string> out{t.icon};
+    if (!t.noForeground) out.push_back(t.foreground);
+    return out;
+}
 
 // Title text as a transparent logo image, drawn with the same text rasterizer and Canvas as the icon's text layers: the
 // largest size at which the text (and its outline) fits maxW x maxH, tightly cropped.

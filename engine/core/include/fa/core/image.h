@@ -2,7 +2,9 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -97,6 +99,20 @@ std::vector<std::uint8_t> encode_png_rgb(const Image& img);
 // below 1, an `indices` of the wrong length, an index outside the palette or a palette of 0 or more than 256 colours.
 std::vector<std::uint8_t> encode_png_indexed(int width, int height, std::span<const std::uint8_t> indices,
                                              const Palette& palette);
+
+// Text in a PNG file, as the PNG spec's text chunks. The brief key "factoria.recipe" holds the recipe of a baked picture
+// (the same JSON as its assets.json `provenance.recipe`), so the picture says how it was made even when copied alone.
+//
+// png_text_set puts `value` (UTF-8) under `key` in an iTXt chunk (uncompressed, no language) right after IHDR, with its
+// CRC, and removes every tEXt, zTXt or iTXt chunk of the same key first, so a key appears once. The pixels are not touched.
+// `key` is 1..79 printable ASCII characters (no leading or trailing space); `value` must be valid UTF-8 without NUL and
+// small enough for one chunk (under 1 GiB). An error, and `png` unchanged, for bytes that are not a whole PNG (signature,
+// IHDR first, every chunk inside the bytes, IEND last), a bad key or a bad value.
+Result<void> png_text_set(std::vector<std::uint8_t>& png, std::string_view key, std::string_view value);
+// The text stored under `key` by a tEXt chunk (Latin-1, returned as UTF-8) or an uncompressed iTXt chunk, the first one with
+// a valid CRC, or nullopt: no such chunk, the bytes are not a PNG, or a chunk is cut short (nothing is read outside `png`).
+// A zTXt chunk and a compressed iTXt chunk are skipped, as the files FactorIA writes never use them.
+std::optional<std::string> png_text_get(std::span<const std::uint8_t> png, std::string_view key);
 
 // Baseline JPEG (quality 1..100) of the RGB of `img`; alpha is ignored. Empty for an empty image. Deterministic: the
 // same pixels give the same bytes (the AVI video of a replay uses it, avi.h).

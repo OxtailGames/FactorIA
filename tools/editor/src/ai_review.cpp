@@ -174,6 +174,7 @@ void Editor::ai_review_tick() {
     review.summary = parsed.summary;
     review.score = parsed.score;
     review.subScores = parsed.subScores;
+    review.pixelArt = parsed.pixelArt;
     review.costUsd = std::max(0.0, chat->costUsd - aiReview_.costBefore);
     auto saved = ai::save_review(projectDir_, review);
     if (saved) {
@@ -392,6 +393,19 @@ void Editor::draw_ai_reviews_window() {
         for (const auto& [name, value] : r.subScores)
             subs += (subs.empty() ? "" : "   ") + name + " " + score_text(value);
         ImGui::TextDisabled("%s", subs.c_str());
+    }
+    if (r.pixelArt.is_object()) {  // the pixel-art checklist: one score per rule, the notes in the tooltip
+        std::string rules, notes;
+        for (auto it = r.pixelArt.begin(); it != r.pixelArt.end(); ++it) {
+            const double value = it.value().value("score", -1.0);
+            rules += (rules.empty() ? "" : "   ") + it.key() + " " + score_text(value);
+            const std::string note = it.value().value("note", std::string());
+            if (!note.empty()) notes += (notes.empty() ? "" : "\n") + it.key() + ": " + note;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Pixel art: %s", rules.c_str());  // sixteen rules do not fit one line of a narrow window
+        ImGui::PopStyleColor();
+        if (!notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", notes.c_str());
     }
     const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
     ImGui::BeginChild("##reviewtext", ImVec2(0, -footer), ImGuiChildFlags_Borders);

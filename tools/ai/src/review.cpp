@@ -146,7 +146,30 @@ Json Review::to_json() const {
                            {"costUsd", costUsd},
                            {"text", text}});
     if (!path.empty()) j["path"] = path;
+    if (pixelArt.is_object()) j["pixelArt"] = pixelArt;
     return j;
+}
+
+// The critic's `pixelArt` object, kept to what the checklist asks: at most 16 rules, each {score 0..10, note up to 400
+// bytes}, under a rule name of at most 40 bytes (the checklist's rules are 8 to 12). Anything else (a missing object, another type, an entry that is no object) is dropped, so an old answer has none.
+static Json clean_pixel_art(const Json* px) {
+    if (!px || !px->is_object()) return Json();
+    Json out = Json::object();
+    for (auto it = px->begin(); it != px->end() && out.size() < 16; ++it) {
+        if (it.key().empty() || it.key().size() > 40) continue;
+        if (!it.value().is_object() || !it.value().contains("score") || !it.value()["score"].is_number()) continue;
+        Json entry = Json::object({{"score", std::clamp(it.value()["score"].get<double>(), 0.0, 10.0)}});
+        std::string note = str(it.value(), "note");
+        if (note.size() > 400) {
+            std::size_t cut = 400;
+            while (cut > 0 && (static_cast<unsigned char>(note[cut]) & 0xC0) == 0x80)
+                --cut;  // not inside a UTF-8 character
+            note.resize(cut);
+        }
+        entry["note"] = note;
+        out[it.key()] = std::move(entry);
+    }
+    return out.empty() ? Json() : out;
 }
 
 Review Review::from_json(const Json& j) {
@@ -170,6 +193,7 @@ Review Review::from_json(const Json& j) {
         for (auto it = sub->begin(); it != sub->end(); ++it)
             if (it.value().is_number()) r.subScores.emplace_back(it.key(), it.value().get<double>());
     }
+    r.pixelArt = clean_pixel_art(child(j, "pixelArt"));  // a file edited by hand is held to the same limits
     return r;
 }
 
@@ -196,6 +220,7 @@ ParsedReport parse_review_report(std::string_view finalText) {
                     if (it.value().is_number())
                         out.subScores.emplace_back(it.key(), std::clamp(it.value().get<double>(), 0.0, 10.0));
             }
+            out.pixelArt = clean_pixel_art(child(j, "pixelArt"));
             std::string text(finalText.substr(0, open));
             while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.pop_back();
             out.text = std::move(text);

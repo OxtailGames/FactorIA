@@ -33,6 +33,7 @@ struct Frame {
     Image image;
     R rect;  // inside the page, padding excluded
     bool kept = false;
+    int sameAs = -1;  // index of the frame with the same pixels that is packed for both (dedupe), else -1
 };
 
 // The free space of a page: rectangles that may overlap, none inside another (the MaxRects scheme).
@@ -87,12 +88,27 @@ Json read_table(const stdfs::path& file) {
     return parsed.ok() && parsed->is_object() ? *parsed : Json();
 }
 
+}  // namespace
+
+AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg) {
+    auto out = fs::normalize_checked(outArg);
+    if (!out.ok() || out->empty() || to_lower(fs::extension(*out)) != ".png")
+        fail("invalid_argument", "`out` must be a project-relative .png path.", "For example \"assets/atlas.png\".");
+    auto table = fs::normalize_checked(tableArg.empty() ? out->substr(0, out->size() - 4) + ".json" : tableArg);
+    if (!table.ok() || table->empty() || to_lower(fs::extension(*table)) != ".json")
+        fail("invalid_argument", "`table` must be a project-relative .json path.", "For example \"data/atlas.json\".");
+    return {*out, *table};
+}
+
+namespace {
+
 Json pack_atlas(const std::string& projectDir, const Json& a) {
     const ImportLimits limits = project_import_limits(projectDir);
     const std::string folderArg = tooling_detail::arg_string(a, "folder", true);
     const std::string outArg = tooling_detail::arg_string(a, "out", true);
     const int maxSize = int(tooling_detail::arg_int(a, "maxSize", 2048));
     const int pad = int(tooling_detail::arg_int(a, "padding", export_detail::kAtlasPadding));
+    const bool dedupe = tooling_detail::arg_bool(a, "dedupe", true);
     if (maxSize < kMinSide || maxSize > kMaxSideLimit)
         fail("invalid_argument", "maxSize is " + std::to_string(maxSize) + ".",
              "Use " + std::to_string(kMinSide) + ".." + std::to_string(kMaxSideLimit) +
@@ -105,15 +121,10 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     if (!folder.ok() || folder->empty())
         fail("invalid_argument", "Invalid folder '" + folderArg + "'.",
              "Use a project-relative folder such as \"assets/src/frames\".");
-    auto out = fs::normalize_checked(outArg);
-    if (!out.ok() || out->empty() || to_lower(fs::extension(*out)) != ".png")
-        fail("invalid_argument", "`out` must be a project-relative .png path.", "For example \"assets/atlas.png\".");
-    const std::string tableArg =
-        tooling_detail::arg_string(a, "table", false, out->substr(0, out->size() - 4) + ".json");
-    auto table = fs::normalize_checked(tableArg);
-    if (!table.ok() || table->empty() || to_lower(fs::extension(*table)) != ".json")
-        fail("invalid_argument", "`table` must be a project-relative .json path.", "For example \"data/atlas.json\".");
-    for (const std::string* w : {&*out, &*table})
+    const AtlasPaths paths = atlas_paths(outArg, tooling_detail::arg_string(a, "table", false));
+    const std::string* out = &paths.out;
+    const std::string* table = &paths.table;
+    for (const std::string* w : {out, table})
         (void)project_write_file(projectDir, *w);  // refused before any work: managed folders, links out
 
     const stdfs::path dir = project_file(projectDir, *folder);
@@ -154,6 +165,26 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
                              f.image.width, f.image.height, pad, maxSize, maxSize),
                  "Raise maxSize (a 4096 atlas is fine on desktop), lower padding, or scale the picture down.");
         frames.push_back(std::move(f));
+    }
+
+    // ---- identical frames (the same size and pixels) are packed once; every name keeps pointing at the shared rectangle ----
+    int merged = 0;
+    if (dedupe) {
+        std::map<std::uint64_t, std::vector<std::size_t>> byHash;  // FNV-1a of the pixels -> frames with that hash
+        for (std::size_t i = 0; i < frames.size(); ++i) {
+            std::uint64_t h = 1469598103934665603ull ^ std::uint64_t(frames[i].image.width) * 31 ^
+                              std::uint64_t(frames[i].image.height) * 1000003;
+            for (std::uint8_t byte : frames[i].image.rgba) h = (h ^ byte) * 1099511628211ull;
+            std::vector<std::size_t>& bucket = byHash[h];
+            for (std::size_t j : bucket)
+                if (frames[j].sameAs < 0 && frames[j].image.width == frames[i].image.width &&
+                    frames[j].image.height == frames[i].image.height && frames[j].image.rgba == frames[i].image.rgba) {
+                    frames[i].sameAs = int(j);
+                    ++merged;
+                    break;
+                }
+            if (frames[i].sameAs < 0) bucket.push_back(i);
+        }
     }
 
     // ---- pivots: <folder>/pivots.json, { "frame name": [px, py] } (Sprite.pivot, +Y up); every other frame is [0.5, 0.5] ----
@@ -198,6 +229,7 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
         }
     std::vector<R> occupied;  // padded rectangles of the kept frames
     for (Frame& f : frames) {
+        if (f.sameAs >= 0) continue;  // placed with the frame it repeats
         auto it = oldRects.find(f.name);
         if (it == oldRects.end() || it->second.w != f.image.width || it->second.h != f.image.height) continue;
         const R r = it->second;
@@ -212,7 +244,7 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     // ---- place the others, tallest first, in the smallest square page that holds them (kept frames never move) ----
     std::vector<Frame*> todo;
     for (Frame& f : frames)
-        if (!f.kept) todo.push_back(&f);
+        if (!f.kept && f.sameAs < 0) todo.push_back(&f);
     std::sort(todo.begin(), todo.end(), [](const Frame* l, const Frame* r) {
         return std::tie(r->image.height, r->image.width, l->name) < std::tie(l->image.height, l->image.width, r->name);
     });
@@ -242,7 +274,8 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     }
     if (!fits) {
         long area = 0;
-        for (const Frame& f : frames) area += long(f.image.width + 2 * pad) * (f.image.height + 2 * pad);
+        for (const Frame& f : frames)
+            if (f.sameAs < 0) area += long(f.image.width + 2 * pad) * (f.image.height + 2 * pad);
         fail("failed",
              std::format("The {} frames of '{}' do not fit one {}x{} page (they need about {} pixels of {}).",
                          frames.size(), *folder, maxSize, maxSize, area, long(maxSize) * maxSize),
@@ -250,6 +283,8 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
              "atlases (a subfolder each).");
     }
     for (std::size_t i = 0; i < todo.size(); ++i) todo[i]->rect = placed[i];
+    for (Frame& f : frames)
+        if (f.sameAs >= 0) f.rect = frames[std::size_t(f.sameAs)].rect;
 
     // ---- draw the page and write the table ----
     int usedW = 0, usedH = 0;
@@ -263,7 +298,7 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     page.rgba.assign(std::size_t(page.width) * page.height * 4, 0);
     Json frameTable = Json::object();
     for (const Frame& f : frames) {
-        export_detail::blit_extruded(page, f.image, f.rect.x, f.rect.y, pad);
+        if (f.sameAs < 0) export_detail::blit_extruded(page, f.image, f.rect.x, f.rect.y, pad);
         const Json pivot = pivots.contains(f.name) ? pivots[f.name] : Json::array({0.5, 0.5});
         frameTable[f.name] =
             Json::object({{"rect", Json::array({f.rect.x, f.rect.y, f.rect.w, f.rect.h})}, {"pivot", pivot}});
@@ -273,7 +308,28 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     doc["size"] = Json::array({page.width, page.height});
     doc["frames"] = frameTable;
 
-    const auto png = encode_png(page);
+    // The recipe: the frames and pivots.json it read. The previous table is not an input but it matters (frames keep their place),
+    // and regenerating over the table this call wrote gives the same bytes. The atlas counts as AI-made when a frame's record says so.
+    // It is made before the PNG is compared and written, because the picture carries it (assets.inspect reads it).
+    std::vector<std::string> inputs;
+    bool ai = false;
+    {
+        ProjectRootGuard root(projectDir);
+        for (const std::string& rel : files) {
+            inputs.push_back(*folder + "/" + rel);
+            if (assets::entry(inputs.back()).value("provenance", Json::object()).value("ai", false)) ai = true;
+        }
+    }
+    if (stdfs::is_regular_file(pivotFile, ec)) inputs.push_back(*folder + "/pivots.json");
+    const Json recipe = make_recipe(projectDir, "assets.pack_atlas",
+                                    recipe_args(a, {{"folder", *folder},
+                                                    {"out", *out},
+                                                    {"table", *table},
+                                                    {"maxSize", maxSize},
+                                                    {"padding", pad},
+                                                    {"dedupe", dedupe}}),
+                                    inputs);
+    const auto png = png_with_recipe(encode_png(page), recipe);
     const std::string pngBytes(png.begin(), png.end());
     const std::string tableText = doc.dump(1) + "\n";
     std::string err;
@@ -282,22 +338,8 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     if (pngChanged && !tooling_detail::write_file(outFile, pngBytes, &err)) fail("failed", err);
     if (tableChanged && !tooling_detail::write_file(tableFile, tableText, &err)) fail("failed", err);
 
-    // The recipe: the frames and pivots.json it read. The previous table is not an input but it matters (frames keep their place),
-    // and regenerating over the table this call wrote gives the same bytes. The atlas counts as AI-made when a frame's record says so.
     {
-        std::vector<std::string> inputs;
-        bool ai = false;
         ProjectRootGuard root(projectDir);
-        for (const std::string& rel : files) {
-            inputs.push_back(*folder + "/" + rel);
-            if (assets::entry(inputs.back()).value("provenance", Json::object()).value("ai", false)) ai = true;
-        }
-        if (stdfs::is_regular_file(pivotFile, ec)) inputs.push_back(*folder + "/pivots.json");
-        const Json recipe = make_recipe(
-            projectDir, "assets.pack_atlas",
-            recipe_args(
-                a, {{"folder", *folder}, {"out", *out}, {"table", *table}, {"maxSize", maxSize}, {"padding", pad}}),
-            inputs);
         auto r = assets::update_entry(*out, [&](Json& e) {
             e.erase("analysis");
             e["provenance"] = Json::object({{"origin", "original"},
@@ -316,7 +358,9 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     Json added = Json::array(), moved = Json::array(), removed = Json::array();
     int kept = 0;
     for (const Frame& f : frames) {
-        if (f.kept) {
+        const auto prev = oldRects.find(f.name);
+        if (f.kept || (f.sameAs >= 0 && prev != oldRects.end() && prev->second.x == f.rect.x &&
+                       prev->second.y == f.rect.y && prev->second.w == f.rect.w && prev->second.h == f.rect.h)) {
             ++kept;
         } else if (oldRects.contains(f.name)) {
             moved.push_back(f.name);
@@ -331,6 +375,7 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
                                 {"table", *table},
                                 {"size", Json::array({page.width, page.height})},
                                 {"frames", int(frames.size())},
+                                {"merged", merged},
                                 {"kept", kept},
                                 {"added", added},
                                 {"moved", moved},
@@ -365,6 +410,9 @@ void register_pack_atlas_command(CommandRegistry& registry, const std::string& p
         "{\"texture\":\"assets/atlas.png\",\"size\":[w,h],\"frames\":{\"ship/"
         "0\":{\"rect\":[x,y,w,h],\"pivot\":[px,py]}}}. "
         "rect is in texture pixels from the top-left, exactly Sprite.region; pivot is Sprite.pivot (+Y up). "
+        "Frames with the same size and pixels are packed once (`dedupe`, default true): every name keeps its "
+        "own table entry (and pivot) pointing at the shared rect, and the result's `merged` says how many frames "
+        "were left out of the page. "
         "Pivots come from `<folder>/pivots.json` ({\"ship/0\":[0.5,0.2]}); a frame without one is [0.5, "
         "0.5]. Keys of an existing table other than texture, size and frames are kept, so your own data can "
         "live in the same file.\n"
@@ -387,7 +435,8 @@ void register_pack_atlas_command(CommandRegistry& registry, const std::string& p
         "out":{"type":"string","x-fa-path":"write","description":"Project-relative .png to write, e.g. \"assets/atlas.png\". Replaced if it exists."},
         "table":{"type":"string","x-fa-path":"write","description":"Project-relative .json for the frame table. Default: out with the .json extension."},
         "maxSize":{"type":"integer","minimum":64,"maximum":16384,"description":"Largest side of the page in pixels. Default 2048 (what every phone samples); 4096 is fine on desktop. Frames that do not fit are an error."},
-        "padding":{"type":"integer","minimum":0,"maximum":32,"description":"Pixels of the frame's own edge repeated around each frame. Default 2."}
+        "padding":{"type":"integer","minimum":0,"maximum":32,"description":"Pixels of the frame's own edge repeated around each frame. Default 2."},
+        "dedupe":{"type":"boolean","description":"Pack frames with identical size and pixels once; their names share one rect in the table and `merged` counts them. Default true; false gives every frame its own place."}
       }})");
     registry.add(info, [projectDir](const Json& args) { return pack_atlas(projectDir, args); });
     // Capabilities (capability.h): the atlas PNG, its table and the assets.json entries are project files.

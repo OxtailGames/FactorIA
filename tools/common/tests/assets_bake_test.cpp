@@ -125,6 +125,16 @@ TEST_CASE("assets.bake_sheet: a Shape2D with a tween bakes the same pixels twice
     REQUIRE(e["provenance"].contains("recipe"));
     CHECK(e["provenance"]["recipe"]["command"] == "assets.bake_sheet");
     CHECK(e["provenance"]["recipe"]["args"]["prefab"] == "prefabs/orb.prefab.json");
+    // the picture carries the same recipe in a text chunk, and assets.inspect reads it from there
+    const std::optional<std::string> chunk =
+        png_text_get(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(first.data()), first.size()),
+                     "factoria.recipe");
+    REQUIRE(chunk.has_value());
+    CHECK(parse_json(*chunk, "chunk").value() == e["provenance"]["recipe"]);
+    const CommandResult inspected = p.reg.call("assets.inspect", Json{{"path", "assets/fx/orb.png"}});
+    REQUIRE_MESSAGE(inspected.ok, inspected.error.dump());
+    CHECK(inspected.result["recipeSource"] == "png");
+    CHECK(inspected.result["matchesAssetsJson"] == true);
     CHECK(e["provenance"]["recipe"]["args"]["seed"] == 1);
     bool hasPrefabInput = false, hasScriptInput = false;
     for (const Json& in : e["provenance"]["recipe"]["inputs"]) {

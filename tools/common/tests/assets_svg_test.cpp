@@ -41,7 +41,7 @@ TEST_CASE("assets.rasterize_svg: shapes land where the SVG puts them, at the ask
 
     // same SVG, same size: same bytes
     p.ok("assets.rasterize_svg", Json{{"path", "assets/art/again.png"}, {"svg", kSvg}, {"width", 200}});
-    CHECK(read_all(p.file("assets/art/again.png")) == read_all(p.file("assets/art/shapes.png")));
+    CHECK(pixels_of(read_all(p.file("assets/art/again.png"))) == pixels_of(read_all(p.file("assets/art/shapes.png"))));
 }
 
 TEST_CASE("assets.rasterize_svg: sizes, proportions, background and the declared size") {

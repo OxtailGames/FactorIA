@@ -135,10 +135,10 @@ and between scenes), readability (can the player tell what is what: the characte
 and contrast, at small sizes), animation and effects, lighting and look, the UI/HUD, and polish (aliasing, stretching,
 placeholder art, mismatched fonts, empty-looking screens).
 %READONLY%
-
+%PIXELART%
 End the report with a short numbered list "Do this next" (at most 7 actions, each doable by the artist in one task), then
 the LAST thing you write is one fenced json block, exactly this shape (scores 0 to 10, one decimal; 5 is average, 7 is
-good, 9 is exceptional):
+good, 9 is exceptional; a pixel-art game adds the `pixelArt` object described above, any other game leaves it out):
 ```json
 {"score": 7.5, "subScores": {"direction": 8, "consistency": 7, "readability": 7, "polish": 6}, "summary": "one sentence"}
 ```)";
@@ -195,6 +195,41 @@ std::string craft_guide(const PromptContext& ctx, const char* skill, const char*
                tool + " {\"name\": \"" + skill + "\"}).";
     if (ctx.skillsKnown) return intro;
     return engine_body(skill);
+}
+
+// The critic's section for a pixel-art game: the checklist to grade and the extra object of its closing json. Empty when the
+// project's style does not say `pixelArt` (assets.json style.pixelArt).
+constexpr const char* kPixelArtCritic =
+    R"(
+This game's style is PIXEL ART (assets.json style.pixelArt). Besides the general critique, grade its art against the
+pixel-art checklist, looking at the art at its on-screen size (1x), and add to the closing json block a `pixelArt` object
+with one entry per rule, each {"score": 0 to 10, "note": "what you saw, where"}: readability, outlines, clusters, ramps,
+banding, shading, dithering, antialiasing, animation (leave out a rule you could not judge, such as animation when
+nothing moves). The rules are
+)";
+
+bool style_is_pixel_art(const PromptContext& ctx) {
+    if (ctx.projectDir.empty()) return false;
+    return load_style_guide(ctx.projectDir).guide.pixelArt.value_or(false);
+}
+
+std::string pixel_art_critic_section(const PromptContext& ctx) {
+    if (!style_is_pixel_art(ctx)) return {};
+    std::string out = kPixelArtCritic;
+    if (has_skill(ctx, "pixel-art-rules")) {
+        const std::string tool = ctx.skillTool.empty() ? "skills_read" : ctx.skillTool;
+        out += "in the skill `pixel-art-rules` (" + tool +
+               " {\"name\": \"pixel-art-rules\"}; its file checklist.md has the questions).\n";
+    } else if (ctx.skillsKnown) {
+        out +=
+            "the usual ones of pixel art: a clear silhouette, selective coloured outlines, clusters without stray "
+            "pixels, "
+            "hue-shifted ramps, no banding or pillow shading, dithering only on large surfaces, hard edges, readable "
+            "animation timing.\n";
+    } else {
+        out += "these:\n" + engine_body("pixel-art-rules") + "\n";
+    }
+    return out;
 }
 
 // The review-ready convention, as the role's prompt carries it: nothing (the skill's line says when to read it) or the whole text.
@@ -462,15 +497,16 @@ std::string build_system_prompt(const PromptContext& ctx) {
         out += "# Your role: fast\nYou do small mechanical tasks quickly and report in a few lines. You cannot "
                "delegate.\n\n";
     } else if (ctx.role == kRoleArtist) {
-        out += fill(fill(kArtist, "%GUIDE%", craft_guide(ctx, "make-art", kArtistIntro)), "%REVIEWABLE%",
-                    reviewable(ctx)) +
-               "\n\n";
+        std::string guide = craft_guide(ctx, "make-art", kArtistIntro);
+        if (!ctx.skillsKnown && style_is_pixel_art(ctx)) guide += "\n\n" + engine_body("pixel-art-rules");
+        out += fill(fill(kArtist, "%GUIDE%", guide), "%REVIEWABLE%", reviewable(ctx)) + "\n\n";
     } else if (ctx.role == kRoleAudio) {
         out += fill(fill(kAudio, "%GUIDE%", craft_guide(ctx, "make-audio", kAudioIntro)), "%REVIEWABLE%",
                     reviewable(ctx)) +
                "\n\n";
     } else if (ctx.role == kRoleArtCritic) {
-        out += fill(kArtCritic, "%READONLY%", kReadOnlyRules) + "\n\n";
+        out +=
+            fill(fill(kArtCritic, "%READONLY%", kReadOnlyRules), "%PIXELART%", pixel_art_critic_section(ctx)) + "\n\n";
     } else if (ctx.role == kRoleReviewer) {
         out += fill(kReviewer, "%READONLY%", kReadOnlyRules) + "\n\n";
     }

@@ -21,7 +21,8 @@ namespace {
 
 // Recipe commands this test does not run, and why.
 const std::set<std::string> kNeedsOwnSetup = {
-    "assets.bake_sheet",  // renders a prefab: needs a GPU (assets_recipe_test.cpp skips without one)
+    "assets.bake_sheet",       // renders a prefab: needs a GPU (assets_recipe_test.cpp skips without one)
+    "assets.bake_directions",  // renders a model: needs a GPU (assets_bake_directions_test.cpp skips without one)
 };
 
 const char* kSvg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'><rect x='0' "
@@ -157,6 +158,11 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     run(p, "assets.generate_loop", {{"path", "assets/audio/wind.wav"}, {"kind", "noise"}, {"seconds", 2}});
     run(p, "assets.draw_capsules", {{"keyArt", "store/keyart.png"}, {"stores", {"itch"}}, {"name", "Demo Game"}});
     run(p, "assets.pack_atlas", {{"folder", "art"}, {"out", "assets/atlas.png"}, {"table", "data/atlas.json"}});
+    run(p, "image.tileset.extract",
+        {{"image", "art/a.png"},
+         {"tileSize", {4, 4}},
+         {"out", "assets/art/a_tiles.png"},
+         {"tilemap", "assets/art/a.tilemap.json"}});
     run(p, "assets.animate_svg",
         {{"path", "assets/art/coin.png"},
          {"source", "art/coin.anim.js"},

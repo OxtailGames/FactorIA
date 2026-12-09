@@ -45,6 +45,7 @@ The engine's own skills (topic guides that used to be part of the prompt and the
 | Skill | For | Offered to |
 |---|---|---|
 | `make-art` | the craft of the game's art and its look | orchestrator, artist |
+| `pixel-art-rules` | readable pixel art (outlines, clusters, ramps, shading, dithering, animation timing) and the check of each rule | orchestrator, artist, artCritic |
 | `make-audio` | sound effects, music, voice, mixing | orchestrator, audio |
 | `review-ready` | keeping `REVIEW.md` and one-step access to every scene so reviewers can play | orchestrator, worker, artist, audio |
 | `custom-shaders` | writing and compiling a material shader | orchestrator, worker, artist |
@@ -57,7 +58,7 @@ The engine's own skills (topic guides that used to be part of the prompt and the
 | `publishing-and-exporting` | the per-store publishing checklist | orchestrator, worker |
 
 A skill found in a skills folder or in a project file is offered to the orchestrator, worker, fast, artist and audio roles; the two
-review roles (`artCritic`, `reviewer`) get a skill only when it lists them, because they only look and play. The orchestrator
+review roles (`artCritic`, `reviewer`) get a skill only when it lists them (the engine's `pixel-art-rules` lists `artCritic`), because they only look and play. The orchestrator
 whose artist (audio) role is switched on does not get `make-art` (`make-audio`): it hands that work over.
 
 ## How each provider gets them

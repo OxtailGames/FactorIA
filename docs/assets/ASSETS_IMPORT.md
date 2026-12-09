@@ -97,6 +97,9 @@ factoria call assets.pack_atlas '{"folder":"assets/src/frames","out":"assets/atl
   scenes that copied a rect keep drawing the same frame. The page grows (existing frames never move) when the new ones do
   not fit; a frame whose picture has another size, or that no longer fits, is placed again and reported in `moved`. Nothing is
   written when the result would be the same bytes.
+- Frames with the same size and pixels are packed once (`dedupe`, default true): each name keeps its own table entry
+  and pivot, all pointing at the shared `rect`, and the result's `merged` counts the frames left out of the page. Pass
+  `"dedupe": false` to give every frame a place of its own.
 - Pack again whenever the folder changes, and commit the PNG and the table. Sprites that name the atlas ship it as it
   is; do not also put those pictures in an `atlas` group.
 
@@ -187,7 +190,8 @@ A `.mid` or `.midi` becomes a song document (`assets/music/tune.song.json`), not
 | `license`, `author` | Recorded in the provenance. Pass them for anything you did not make: the credits and the store disclosures read `assets.json`. |
 | `sourceUrl` | The page the file came from. It replaces the local path in `provenance.source`. |
 | `ai` | `true` when an AI made it. Left out when you do not know. |
-| `columns` | Aseprite only: cells per row of the sheet. |
+| `columns` | Aseprite and GIF only: cells per row of the sheet. |
+| `name`, `timing` | GIF only: the name of the clip, and how frame delays that differ are kept (see GIF below). |
 | `overwrite` | Replace files that already exist. Without it an existing file is an error that says so. |
 
 The result lists the files written, the provenance recorded, importer details, warnings (what could not be carried over)
@@ -201,6 +205,7 @@ and next steps with the component settings to use. Each written file gets an `as
 | `.ttf` `.otf` | Copied into `assets/fonts/`. A game that shows Chinese, Japanese, Korean or Arabic ships such a font (see [TEXT.md](../TEXT.md)). |
 | `.glb` `.gltf` | Copied into `assets/models/`, with the `.bin` buffers and images its `uri`s point at (the `.glb` carries its own data; only external files count), keeping their relative paths next to the model (`Textures/colormap.png` lands in `assets/models/Textures/`). Each copied file gets a provenance record. A missing buffer is an error, a missing image a warning. A file with the same name that is already there and identical is shared; a DIFFERENT image is kept, and the result warns (kits often ship different `colormap.png` files under one name), while a DIFFERENT buffer is an `exists` error (a model cannot load another one's geometry): import each kit into its own folder with `path` (`"assets/models/town/"`) or pass `overwrite`. `factoria validate` reports a model whose texture or buffer is missing. |
 | `.aseprite` `.ase` | An image document (`<name>.image.json`) with the file's layers, cels, frames and tags, a cel PNG per layer and frame in `<name>.layers/`, and the sprite sheet baked from it with its `sheet` clips; `flat: true` makes only the PNG sheet (see Aseprite below). |
+| `.gif` | An animated GIF becomes ONE PNG sprite sheet with its `sheet` entry and one clip (see GIF below). `assets.import_gif` is the same importer. |
 | `.psd` | A layered image document (`<name>.image.json`) with one PNG per layer in `<name>.layers/`, and the PNG baked from it (see PSD below). A file whose layers cannot be read imports its merged image as a PNG. |
 | `.obj` (+ `.mtl`, textures) | A `.gltf` with its data embedded, plus the textures next to it. |
 | `.fbx` | A `.glb`, converted by FBX2glTF or Blender (see below). |
@@ -210,7 +215,7 @@ and next steps with the component settings to use. Each written file gets an `as
 | `.hdr` | Copied into `assets/hdri/` (kind `hdri`) after it was checked with the code the renderer loads it with: a Radiance panorama that is equirectangular (twice as wide as tall), at most 8192 x 4096 pixels (4096 x 2048 on WebAssembly), not cut short. A cube cross, a strip of faces or a light probe is an error that names the layout and how to convert it. A picture wider than 4096 is shrunk for the GPU when it is loaded. The sizes are in `details`. Set `SceneSettings.environmentMap` to it (docs/rendering/RENDERING_LIGHTING.md, "The environment map"). |
 | `.mp4` `.m4v` `.mov` `.webm` `.mkv` `.avi` | An `.mpg` in `assets/video/`, converted by ffmpeg (see "Video" below). |
 
-Not supported (the error says what to do instead): `.blend` (export glTF from Blender), `.webp` `.gif` `.psb`
+Not supported (the error says what to do instead): `.blend` (export glTF from Blender), `.webp` `.psb`
 (convert to PNG), `.svg` (`assets.rasterize_svg` makes the PNG), `.flac` `.m4a` `.aac` (convert to OGG or WAV), and SDF/MSDF font atlases.
 
 ### Radiance HDR (`.hdr`)
@@ -234,6 +239,21 @@ channel of its pixel, which is the precision of the format.
 Models do not have to be files: a script can build a mesh at run time with `mesh.create` and keep it as a `.glb` with
 `mesh.save` (a plain `assets/models/` file after that; docs/SCRIPTING.md, "Procedural meshes"). `factoria validate` rejects a
 `mesh:N` id written in a scene or prefab, because the mesh exists only in the running game.
+
+### GIF
+
+`assets.import {"source":"C:/art/walk.gif"}` (or `assets.import_gif {"path":"C:/art/walk.gif","out":"assets/hero_walk.png","name":"walk"}`,
+the same importer) reads an animated GIF with the engine's own decoder (`fa/core/gif.h`: disposal methods, local colour tables,
+transparency, interlacing) and writes the frames as ONE PNG sprite sheet in a grid (`columns` per row, default
+ceil(sqrt(frames))), with a `sheet` entry in `assets.json`: one clip, named `name` (default the file's name), that loops unless
+the GIF has no loop extension. A GIF has a delay per frame and a sheet clip has one `fps`: when the delays are equal that is the
+fps; otherwise `timing` `"exact"` (default) repeats a frame that shows longer (its delay divided by the greatest common
+step of the delays, so one fps plays them as they were; at most 1024 cells, else it falls back to `"average"` and warns) and
+`"average"` keeps every frame once at the average speed. A delay of 10 ms or less is read as 100 ms, as browsers show it. The
+result lists the original delays in `details.frameDurationsMs`. A GIF repeated a number of times (not for ever) loops for
+ever in the clip and the result warns. The way back is `assets.export_gif` ([Checking a sheet](ASSETS_REVIEW.md), "Playing a
+clip out as a GIF"). A malformed or cut-short file is an error that names the file and the byte it fails at; the canvas and
+the pixels of all the frames together are checked against `importLimits` before they are allocated.
 
 ### Aseprite
 
@@ -400,7 +420,7 @@ assets.bake_sheet {"path":"assets/fx/boss.png","scene":"scenes/boss.scene.json",
   the entity was, set `Sprite.pivot` to `[x, 1 - y]`.
 - **From the editor or MCP.** A process has one graphics device, so when this one already uses it (the editor, an MCP session
   with graphics) the bake runs in a child `factoria call` process of the same installation; from a terminal it just runs.
-  `factoria call assets.bake_sheet` and a batch whose commands are all `perf.*` or `assets.bake_sheet` start no graphics of
+  `factoria call assets.bake_sheet` and a batch whose commands are all `perf.*`, `assets.bake_sheet` or `assets.bake_directions` start no graphics of
   their own.
 
 ### Sprite sheets: assets.slice_sheet

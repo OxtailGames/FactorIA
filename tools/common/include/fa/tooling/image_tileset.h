@@ -20,6 +20,7 @@
 // The sheet holds the tiles in slot order (fa/scene/autotile.h: slot s of variation v is tile s * variations + v), row by row.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -74,5 +75,42 @@ Json tileset_terrain_json(const TilesetSpec& spec, const std::string& fallbackNa
 inline constexpr const char* kTerrainsFormat = "factoria.terrains/1";
 // {"format": "factoria.terrains/1", "terrains": [terrain]}: the rules file image.tileset.rules writes and tilemap.set_terrains reads.
 Json tileset_rules_file_json(const TilesetSpec& spec, const std::string& fallbackName);
+
+// ---- the other way round: a picture -> its unique tiles and the tilemap (image.tileset.extract) -------------------------------
+
+struct ExtractOptions {
+    int tileWidth = 0, tileHeight = 0;  // one tile in pixels
+    int offsetX = 0, offsetY = 0;       // where the first tile starts; the pixels left of and above it are ignored
+    bool flips = true;                  // a tile may be reused mirrored (flipX, flipY, both)
+    bool rotations = false;             // a tile may be reused turned by 90, 180 or 270 degrees (square tiles only)
+    int tolerance = 0;  // the largest difference of any channel that still makes two pixels equal (0 to 255)
+    bool crop = false;  // a picture that is not a whole number of tiles loses its right and bottom remainder
+    // Safety caps, counts and never times (the result must not depend on the machine); the defaults are what the command uses,
+    // tests lower them to reach the error without a huge picture.
+    std::uint64_t maxWork = std::uint64_t(1)
+                            << 29;  // pixel comparisons of the tolerance search (tiles x orientations x pixels)
+    std::uint64_t maxBytes = std::uint64_t(1) << 30;  // bytes the unique tiles and their matching copies may take
+};
+
+struct ExtractResult {
+    std::vector<Image> tiles;  // the unique tiles, in order of first appearance, each tileWidth x tileHeight
+    int gridWidth = 0;         // cells per row
+    int gridHeight = 0;        // rows
+    std::vector<int>
+        grid;  // gridWidth * gridHeight Tilemap values (fa/scene/tilemap.h make_tile flags), row 0 on top; -1 = empty
+    int emptyCells = 0;   // cells that are fully transparent (value -1, no tile)
+    int reused = 0;       // cells that use an earlier tile, as it is or mirrored / turned
+    int transformed = 0;  // of those, the cells that needed a flip or a turn
+};
+
+// Splits `image` into tiles and the grid that rebuilds it: a cell equal to an earlier tile (within `tolerance`, under a flip or a turn
+// when allowed) reuses it, a fully transparent cell is -1, any other cell is a new tile. Fails with the size that would fit when the picture
+// is not a whole number of tiles (and `crop` is off), when the work (cells x tiles x orientations x pixels) would be more than
+// `maxWork` pixel comparisons, and when the unique tiles with their matching copies would take more than `maxBytes`: the result never
+// depends on the speed of the machine.
+Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& options);
+
+// Draws a grid from its tiles (the inverse of extract_tiles): `gridWidth` x `gridHeight` cells of tileWidth x tileHeight.
+Image compose_tiles(const std::vector<Image>& tiles, const std::vector<int>& grid, int gridWidth, int gridHeight);
 
 }  // namespace fa

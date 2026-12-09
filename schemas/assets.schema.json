@@ -395,7 +395,7 @@
     },
     "sheet": {
       "type": "object",
-      "description": "Sprite-sheet layout of an image: a grid SpriteAnimator can play (columns, rows) and its named clips. Written by assets.slice_sheet, assets.animate_svg, assets.bake_sheet and the Aseprite importer.",
+      "description": "Sprite-sheet layout of an image: a grid SpriteAnimator can play (columns, rows) and its named clips. Written by assets.slice_sheet, assets.animate_svg, assets.bake_sheet, assets.bake_directions and the Aseprite importer.",
       "additionalProperties": false,
       "required": ["columns", "rows"],
       "properties": {
@@ -406,6 +406,18 @@
         "frames": { "type": "integer", "minimum": 1, "description": "Number of frames used (row-major from the top-left); the last row may be partly empty." },
         "padding": { "type": "integer", "minimum": 0, "description": "Transparent gutter in pixels around every cell (twice this between two cells): frame i's cell starts at x = padding + column * (frameWidth + 2 * padding), the same for y. Keeps filtered frames from bleeding into each other. 0 when absent." },
         "pivot": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Pivot of every frame, [x, y] in 0..1 of the frame from its top-left: the point that stays still. Sets Sprite.pivot when the sprite does not set its own. [0.5, 0.5] when absent." },
+        "directions": { "type": "array", "items": { "type": "string" }, "description": "Written by assets.bake_directions: the compass names the model was drawn from (s, se, e, ...), in the order of the clips; every clip is named <clip>_<direction>." },
+        "baked": {
+          "type": "object",
+          "description": "Written by assets.bake_directions: what the sheet was baked from.",
+          "additionalProperties": false,
+          "properties": {
+            "from": { "type": "string", "description": "The model, project-relative (a .model.json, .glb or .gltf)." },
+            "angle": { "type": "number", "description": "The camera elevation in degrees (0 = side view, 90 = straight down)." },
+            "projection": { "type": "string", "enum": ["orthographic", "perspective"] },
+            "knobs": { "type": "object", "description": "The values {knob: value} of the model document as it was drawn (empty for a glTF)." }
+          }
+        },
         "clips": {
           "type": "array",
           "description": "Named animations for SpriteAnimator (firstFrame, lastFrame, fps).",

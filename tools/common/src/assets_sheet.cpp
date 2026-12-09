@@ -422,6 +422,7 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
 
     // Where the sheet is: the image itself, or a new PNG when the pixels changed (or `out` asks for one).
     std::string target = *path;
+    std::vector<std::uint8_t> sheetPng;
     if (changed || a.contains("out")) {
         const stdfs::path sheetPath = fs::path_from_utf8(*path);
         const std::string defaultOut = fs::path_to_utf8(
@@ -431,11 +432,7 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
             fail("invalid_argument", "`out` must be a project-relative .png path.",
                  "For example \"assets/hero_sheet.png\".");
         (void)project_write_file(projectDir, *out);  // refused before the PNG is encoded: managed folders, links out
-        const auto png = encode_png(sheetImage);
-        std::string err;
-        if (!tooling_detail::write_file(project_write_file(projectDir, *out),
-                                        std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
-            fail("failed", err);
+        sheetPng = encode_png(sheetImage);           // written below, once the recipe it carries is known
         target = *out;
     }
 
@@ -460,6 +457,12 @@ Json slice_sheet(const std::string& projectDir, const Json& a) {
             warnings.push_back(
                 "'" + *path + "' has no provenance record, so '" + target +
                 "' got none and no recipe. Record where it came from with assets.set_provenance and slice again.");
+        }
+        if (!sheetPng.empty()) {
+            // the new PNG carries its recipe too (assets.inspect reads it; assets.regenerate uses it when assets.json has none)
+            std::string err;
+            if (!write_png_with_recipe(project_write_file(projectDir, target), std::move(sheetPng), recipe, &err))
+                fail("failed", err);
         }
         const bool replaced = target == *path && (changed || a.contains("out"));
         auto r = assets::update_entry(target, [&](Json& e) {

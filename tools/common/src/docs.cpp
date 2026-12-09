@@ -201,6 +201,8 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi, kUser})},
         {"assets-animate-svg", "assets.animate_svg: animations written as SVG code, baked into sprite sheets.",
          aud({kGameAi, kUser})},
+        {"assets-bake-directions",
+         "assets.bake_directions: a 3D model drawn from 1 to 16 directions into sprite sheets.", aud({kGameAi, kUser})},
         {"assets-review", "Checking and choosing assets: sheets, candidates, art checks, the icon and store capsules.",
          aud({kGameAi, kUser})},
         {"assets-import", "Import settings, importing files and the asset checks.", aud({kGameAi, kUser})},

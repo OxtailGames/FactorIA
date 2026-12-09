@@ -122,6 +122,19 @@ colours in reading order become the palette), returns its colours and, with `out
 inside an image document has no file access, so import the palette first and give its colours (or put them in the document's
 `palette`). A document's `palette` also takes a built-in name of 81 colours at most.
 
+**Build ramps by parameters.** `image.palette.generate {hues | count, steps?, hueShift?, saturation?, value?, name?, out?, format?,
+overwrite?}` makes the palette a pixel artist would draw: `hues` (1 to 16 OKLCh degrees: 0 pink-red, 90 yellow, 180 cyan, 270 blue,
+or `count` hues spread evenly) ramps of `steps` shades (2 to 16, default 5), darkest first. The shades are evenly spaced in perceived
+lightness (`value` {min, max}, default 0.2 to 0.92 in OKLab), the hue turns `hueShift` degrees from the darkest to the lightest
+shade (default 20, toward yellow the shorter way round: cool shadows, warm lights; negative reverses it, 0 keeps the hue), and
+`saturation` (a number, or {min, max}: min at both ends of a ramp, max in the middle; default 0.45 and 0.85) is a share of the most
+colourful sRGB colour of that lightness and hue, so every colour is inside the gamut. The result lists `colors`, each ramp
+(`name`, `hue`, `colors`, `lightness`) and `warnings`: neighbouring shades of a ramp with a WCAG contrast under 1.15 ("ramp 1 steps 3
+and 4 are too close") and two colours of the palette, in one ramp or two, closer than 0.03 in OKLab; `warningDetails` has the same
+as numbers (at most 50 are listed). The palette is saved as a `.hex` list (default) or a GIMP `.gpl` at `out` (default
+`assets/palettes/<name>.<format>`; `format` must match its extension; an existing file needs `overwrite: true`), and is read back
+by `image.palette.import` and every palette argument. Example: `{"hues":[25,140,260],"steps":5,"hueShift":20,"name":"forest"}`.
+
 **Indexed export.** `image.export {path, out, indexed: true}` writes an indexed PNG (1, 2, 4 or 8 bits). With a document palette
 the entries keep the palette's order and every visible pixel must be one of them (an error lists the first pixel that is not);
 without one, `palette` (a built-in name, "style", a palette file or a colour list, with `dither` and `strength`) maps the picture,
