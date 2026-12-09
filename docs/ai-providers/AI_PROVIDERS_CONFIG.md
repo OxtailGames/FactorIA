@@ -292,15 +292,19 @@ that depth, refuses (`delegation_too_deep`) a depth above the limit and refuses 
 agents reach FactorIA over its HTTP endpoint instead, where the depth cannot travel (`ai.run` there reads the editor's own
 environment): so over that endpoint a CLI agent below depth 0 is not offered `ai_run` at all (it is in `--disallowedTools`), and
 a CLI orchestrator at depth 0 can still call `ai.run`, whose agents start at depth 0 (a worker, fast, artist or audio agent
-cannot delegate from there). The variable stops a model that loops; it does not stop a child process that sets it on purpose.
+cannot delegate from there). A value of the variable that is not a whole number of 0 or more is ignored (depth 0) and `ai.run` says so in its `warnings`. The variable stops a model that loops; it does not stop a child process that sets it on purpose.
 Only the orchestrator delegates from a chat or from
 `factoria ai run`; below it any role except the critics and reviewers may.
 
 **Escalation to a stronger model.** When a role's run fails `limits.escalateAfterFailures` times in a row on the same task
 (default 2, 0 = never), the next attempt uses the next stronger model of the same provider, at most `limits.maxEscalations` steps
 (default 1). A *failure* is a run that ends in error, runs out of turns (`max_turns`) or is refused; a cancelled run, a run
-stopped by a cost or token limit and a finished one are not (a success resets the count). The *same task* is the same role with
-the same task text inside one session, so it applies when an orchestrator hands the same task to the same role again. The order
+stopped by a cost or token limit and a finished one are not (a success resets the count), and neither is an error of the network
+or the account (no response, a dropped transfer, 401, 403, 404, 408, 429, 5xx, an overloaded provider): asking the same model
+again after those is not a model that was too weak. The *same task* is the same role with the exact same task text (character
+for character) inside one session, so it applies when an orchestrator hands the same task to the same role again; the same job
+worded differently starts a new count. The escalated attempt keeps the role's `effort` as it is (the engine does not translate it): the
+default `fast` role runs `haiku` at `max`, a level the stronger `sonnet` and `opus` models of the same line take too. The order
 of strength is in the engine (`model_strength_order`): Anthropic and Claude Code `haiku` < `sonnet` < `opus` (an alias or a full
 name, `claude-sonnet-5-5` becomes `claude-opus-5-5`), OpenAI-compatible and Codex `gpt-5-nano` < `gpt-5-mini` < `gpt-5`. It never
 crosses to another provider, and a model it does not know (or the strongest one) is not escalated: the run's log says so once.

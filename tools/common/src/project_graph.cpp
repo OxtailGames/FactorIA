@@ -210,7 +210,7 @@ struct Builder {
     // is an edge too (exists false).
     bool reference(const std::string& from, const std::string& written, const std::string& kind,
                    const std::string& pointer, int line, bool weak, bool reportMissing, std::size_t& perFile,
-                   bool relative = false) {
+                   bool relative = false, const std::string& spec = {}) {
         std::string to;
         bool caseOnly = false;
         GraphEdge e;
@@ -221,6 +221,7 @@ struct Builder {
         e.line = line;
         e.weak = weak;
         e.relative = relative;
+        if (relative) e.spec = spec;
         if (resolve(written, to, caseOnly)) {
             if (to == from) return false;
             e.to = to;
@@ -539,7 +540,7 @@ struct Builder {
             const int line = at == std::string::npos ? 0 : lines.at(at);
             const bool relative = starts_with(spec, "./") || starts_with(spec, "../");
             for (const std::string& t : targets) {
-                if (reference(rel, t, "import", "", line, false, true, perFile, relative))
+                if (reference(rel, t, "import", "", line, false, true, perFile, relative, spec))
                     importLines.insert({t, line});
             }
         }
@@ -571,6 +572,7 @@ struct Builder {
             std::string s = code.substr(start, len);
             if (s.find('.') == std::string::npos || s.find('\n') != std::string::npos) continue;
             const bool relative = starts_with(s, "./") || starts_with(s, "../");
+            const std::string spec = s;  // as written, before it is joined with the script's folder
             if (relative) {
                 auto n = fs::normalize_checked(parentDir.empty() ? s : parentDir + "/" + s);
                 if (!n) continue;
@@ -581,7 +583,7 @@ struct Builder {
             if (!resolve(s, to, caseOnly) || to == rel) continue;
             const int line = lines.at(start);  // counted once the literal is known to name a file
             if (importLines.count({to, line})) continue;
-            reference(rel, s, "literal", "", line, false, false, perFile, relative);
+            reference(rel, s, "literal", "", line, false, false, perFile, relative, spec);
         }
     }
 };
@@ -783,10 +785,20 @@ std::vector<GraphEdge> graph_breaks_if_removed(const ProjectGraph& graph, const 
 std::vector<GraphEdge> graph_breaks_if_moved(const ProjectGraph& graph, const std::string& from,
                                              const std::string& to) {
     std::vector<GraphEdge> out = graph_breaks_if_removed(graph, from);
+    const auto exists = [&](const std::string& path) {
+        return std::binary_search(graph.files.begin(), graph.files.end(), path);
+    };
     for (const GraphEdge& e : graph.edges) {
-        // A relative path of a file that moves, to a file that stays: it reaches the same file only from the same folder.
-        if (!e.exists || !e.relative || !is_under(e.from, from) || is_under(e.to, from)) continue;
-        if (fs::parent(to + e.from.substr(from.size())) == fs::parent(e.from)) continue;
+        // A relative path of a file that moves, to a file that stays: it breaks only when, read from the file's new folder, it no
+        // longer names that file (a move between two folders at the same depth keeps "../lib/x.js" working; a deeper one does not).
+        if (!e.exists || !e.relative || e.spec.empty() || !is_under(e.from, from) || is_under(e.to, from)) continue;
+        const std::string movedFrom = to + e.from.substr(from.size());
+        const std::string folder = fs::parent(movedFrom);
+        const auto joined = fs::normalize_checked(folder.empty() ? e.spec : folder + "/" + e.spec);
+        if (joined && *joined == e.to) continue;
+        const auto module =
+            resolve_module_path(movedFrom, e.spec, exists);  // an import without ".js", as the loader reads it
+        if (module && module_file_of(*module) == e.to) continue;
         GraphEdge outgoing = e;
         outgoing.kind = "outgoing";
         out.push_back(std::move(outgoing));

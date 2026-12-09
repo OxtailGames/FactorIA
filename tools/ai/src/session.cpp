@@ -397,18 +397,49 @@ bool AgentSession::may_delegate(const std::string& role, int depth) const {
 }
 
 namespace {
+// An error that says nothing about the model's strength: the network or the account, not the answer. The providers word their
+// errors in a fixed way (describe_http_error: "<Provider> API error <status> ...", "<Provider> request failed: ...", "transfer
+// interrupted", "stream error", "overloaded_error"), so the text is what tells a transport, authentication or rate-limit error
+// (no response, 401, 403, 404, 408, 429, 5xx) from the model's own failure (a 400, a broken answer). A model that is asked again
+// after a dropped connection or a 429 has not failed.
+bool is_transient_error(const std::string& message) {
+    for (const char* marker : {" request failed:", " transfer interrupted:", "overloaded_error", "rate_limit_error",
+                               " stream error", "stream ended before"})
+        if (message.find(marker) != std::string::npos) return true;
+    const std::string api = " API error ";
+    const std::size_t at = message.find(api);
+    if (at == std::string::npos) return false;
+    std::size_t i = at + api.size();
+    int status = 0, digits = 0;
+    for (; i < message.size() && message[i] >= '0' && message[i] <= '9' && digits < 4; ++i, ++digits)
+        status = status * 10 + (message[i] - '0');
+    if (digits == 0) return false;  // "API error: <message>" (an error body on a 200): the model's call went wrong
+    return status == 401 || status == 403 || status == 404 || status == 408 || status == 429 || status >= 500;
+}
+
 // What counts as a failure for escalation, in one place: the run ended in error, ran out of turns or was refused. A run the
-// user cancelled or that stopped at a cost or token limit did not fail on the model's strength, and a finished one succeeded.
+// user cancelled or that stopped at a cost or token limit did not fail on the model's strength, and a finished one succeeded;
+// an error of the network, the key or the rate limit (is_transient_error) did not either.
 bool is_escalation_failure(const SessionResult& r) {
     if (r.ok) return false;
-    return r.stopReason == "error" || r.stopReason == "max_turns" || r.stopReason == "refusal";
+    if (r.stopReason == "error") return !is_transient_error(r.error);
+    return r.stopReason == "max_turns" || r.stopReason == "refusal";
 }
 }  // namespace
 
 void AgentSession::maybe_consolidate_memory(const SessionResult& r) {
     if (!r.ok || r.stopReason == "cancelled" || opt_.projectDir.empty())
         return;  // a run that failed or was stopped does not count
-    if (!memory_note_run(opt_.projectDir, config_.memory.consolidateEveryRuns)) return;
+    std::string countProblem;
+    if (!memory_note_run(opt_.projectDir, config_.memory.consolidateEveryRuns, &countProblem)) {
+        if (!countProblem.empty()) {  // the count of this run was lost: say so, the run itself went well
+            AgentEvent info;
+            info.type = AgentEvent::Type::Info;
+            info.text = "The project memory did not count this run toward its tidy-up: " + countProblem;
+            emit(info, 0, opt_.role);
+        }
+        return;
+    }
     ConsolidateOptions co;
     co.useModel = config_.memory.consolidateWithModel;  // the automatic pass is free unless the user opted in
     if (factoryInjected_) co.text.providerFactory = factory_;

@@ -1278,6 +1278,14 @@ public:
     // the folder of each file it writes; the refusal (code folder_locked) when another live run holds one. nullopt = go ahead.
     std::optional<CommandResult> ai_folder_lock_check(const std::string& chatId, const std::string& name,
                                                       const Json& args);
+    // The folders a lock check took for a command that answers in a later frame (sliced game.step, project.test): handed to the job
+    // when it is queued, given back when it fails.
+    struct AiLockRecord {
+        std::string chat;
+        std::vector<std::string> folders;
+    };
+    AiLockRecord ai_take_lock_record();
+    void ai_give_back_locks(const AiLockRecord& record, const CommandResult& result);
     void
     ai_warn_conflicts(const std::vector<FileConflict>& conflicts);  // queues them; ai_flush_conflicts tells the chats
     void ai_flush_conflicts();
@@ -1893,7 +1901,8 @@ public:
     std::vector<std::string>
         aiLockTaken_;            // the folders the lock check of the command now running took (given back if it fails)
     std::string aiLockTakenBy_;  // ... and the chat that took them
-    AiChats chat_;               // the conversations (tabs); the active one is chat_.current()
+    std::string aiDeleteDir_;  // the project-relative folder a recursive fs.delete now running removes ("" for a file)
+    AiChats chat_;             // the conversations (tabs); the active one is chat_.current()
     // The world as it was when a checkpoint was taken (before a run) or replaced (before a revert), by checkpoint id: restoring
     // that checkpoint puts the world back as ONE undo step. Memory only; after a restart the scene is read from disk instead.
     struct SceneAtCheckpoint {

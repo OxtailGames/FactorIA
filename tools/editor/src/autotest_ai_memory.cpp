@@ -35,7 +35,7 @@ void Editor::at_section_M7(AtScript& at) {
             for (char c : text) inject_char(unsigned(static_cast<unsigned char>(c)));
         });
     };
-    auto memory_file = [this, project_file]() { return read_file(project_file(".factoria/ai/memory.json")); };
+    auto memory_file = [project_file]() { return read_file(project_file(".factoria/ai/memory.json")); };
     auto entry = [this](const std::string& id) -> const ai::MemoryEntry* { return aiMemory_ ? aiMemory_->find(id) : nullptr; };
     auto removed_has = [this](const std::string& id) {
         if (!aiMemory_) return false;
@@ -87,7 +87,7 @@ void Editor::at_section_M7(AtScript& at) {
                "the add form to take the text");
     step(2, [this] { at_check(at_visible("mem:add:text"), "the add box is drawn"); });
     click("mem:add");
-    wait_until([this, entry] { return entry("mem-5") != nullptr; }, "the new entry to appear");
+    wait_until([entry] { return entry("mem-5") != nullptr; }, "the new entry to appear");
     step(3, [this, entry, memory_file] {
         const ai::MemoryEntry* e = entry("mem-5");
         at_check(e && e->text == "Pixel font for menus" && e->kind == "fact" && e->source == "user",
@@ -110,7 +110,7 @@ void Editor::at_section_M7(AtScript& at) {
     wait_until([this] { return aiMemoryUi_.editText.find("black") != std::string::npos; }, "the typed word in the edit box");
     wait_until([this] { return at_visible("mem:edit:save:mem-1"); }, "Save");
     click("mem:edit:save:mem-1");
-    wait_until([this, entry] { return entry("mem-1") && entry("mem-1")->text.find("black") != std::string::npos; },
+    wait_until([entry] { return entry("mem-1") && entry("mem-1")->text.find("black") != std::string::npos; },
                "the edit to reach the file");
     step(3, [this, entry, memory_file] {
         at_check(entry("mem-1")->source == "user", "an edited entry is the user's (source user)");
@@ -121,13 +121,13 @@ void Editor::at_section_M7(AtScript& at) {
     // ---- undo: the edit, then the add
     wait_until([this] { return at_enabled("mem:undo"); }, "Undo");
     click("mem:undo");
-    wait_until([this, entry] { return entry("mem-1") && entry("mem-1")->text == "The player is a small cat"; },
+    wait_until([entry] { return entry("mem-1") && entry("mem-1")->text == "The player is a small cat"; },
                "Undo to put the old text back");
     step(3, [this, entry] {
         at_check(entry("mem-1")->source == "ai", "Undo puts the old text and the old source back");
     });
     click("mem:undo");
-    wait_until([this, entry] { return entry("mem-5") == nullptr; }, "the second Undo to remove the added entry");
+    wait_until([entry] { return entry("mem-5") == nullptr; }, "the second Undo to remove the added entry");
     step(3, [this, removed_has] { at_check(removed_has("mem-5"), "an undone add is under Recently removed"); });
 
     // ---- Recently removed: Restore
@@ -135,7 +135,7 @@ void Editor::at_section_M7(AtScript& at) {
     click("mem:removed");
     wait_until([this] { return at_visible("mem:restore:mem-5"); }, "the Restore button of mem-5");
     click("mem:restore:mem-5");
-    wait_until([this, entry] { return entry("mem-5") != nullptr; }, "Restore to bring mem-5 back");
+    wait_until([entry] { return entry("mem-5") != nullptr; }, "Restore to bring mem-5 back");
     step(3, [this, entry] {
         at_check(entry("mem-5") && entry("mem-5")->text == "Pixel font for menus", "Restore brings the entry back with its text");
     });
@@ -173,7 +173,7 @@ void Editor::at_section_M7(AtScript& at) {
     click("mem:delete:mem-2");
     wait_until([this] { return at_visible("mem:delete:confirm:mem-2"); }, "the question again");
     click("mem:delete:confirm:mem-2");
-    wait_until([this, entry] { return entry("mem-2") == nullptr; }, "the entry to go");
+    wait_until([entry] { return entry("mem-2") == nullptr; }, "the entry to go");
     step(3, [this, removed_has] { at_check(removed_has("mem-2"), "a deleted entry is kept under Recently removed"); });
 
     // ---- Tidy: the preview writes nothing, Apply merges the two copies of one sentence

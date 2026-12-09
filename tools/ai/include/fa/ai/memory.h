@@ -126,8 +126,10 @@ std::string memory_new_id(MemoryStore& store);
 Result<void> memory_update(std::string_view projectDir, const std::function<Result<bool>(MemoryStore&)>& edit,
                            bool backup = false);
 // Counts one finished AI run. True once `every` runs have finished since the last true (the counter starts again); `every` <= 0, no
-// project or no memory file (nothing to consolidate: the file is not made) is false and counts nothing.
-bool memory_note_run(std::string_view projectDir, int every);
+// project or no memory file (nothing to consolidate: the file is not made) is false and counts nothing. When the count cannot be saved
+// (the file is locked by another program for over a second, the disk refuses the write) the result is false, nothing is counted and
+// `problem` (when not null) gets the reason; a missing or broken file leaves it empty.
+bool memory_note_run(std::string_view projectDir, int every, std::string* problem = nullptr);
 
 Json memory_entry_json(const MemoryEntry& e);
 

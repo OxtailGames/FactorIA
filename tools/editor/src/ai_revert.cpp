@@ -154,18 +154,18 @@ std::vector<std::string> Editor::ai_command_files(const std::string& name, const
                                  info ? &info->inputSchema : nullptr);
 }
 
-// The entries FolderLocks takes for the files of a command: a path that is a folder of the project (or the folder a recursive
-// fs.delete removes, gone by the time the result is noted) ends with '/', so it locks itself and not the folder it lives in.
+// The entries FolderLocks takes for the files of a command: a path that is a folder of the project ends with '/', so it locks itself
+// and not the folder it lives in. A recursive fs.delete has removed its folder by the time the result is noted, so the folder is
+// the one the lock check saw before the call (aiDeleteDir_): a recursive fs.delete of a FILE never makes "file.json/".
 std::vector<std::string> Editor::ai_lock_entries(const std::string& name, const Json& args,
                                                  std::vector<std::string> files) const {
-    const bool removesFolder = name == "fs.delete" && args.is_object() && args.value("recursive", false);
+    const bool removedFolder = name == "fs.delete" && !aiDeleteDir_.empty();
     for (std::string& f : files) {
         std::error_code ec;
         const bool dir = std::filesystem::is_directory(fs::path_from_utf8(projectDir_ + "/" + f), ec);
-        if (dir || (removesFolder && args.contains("path") && args["path"].is_string() &&
-                    project_relative(args["path"].get<std::string>(), projectDir_) == f))
-            f += '/';
+        if (dir || (removedFolder && f == aiDeleteDir_)) f += '/';
     }
+    (void)args;
     return files;
 }
 
@@ -173,6 +173,15 @@ std::optional<CommandResult> Editor::ai_folder_lock_check(const std::string& cha
                                                           const Json& args) {
     aiLockTaken_.clear();
     aiLockTakenBy_.clear();
+    aiDeleteDir_.clear();
+    if (name == "fs.delete" && args.is_object() && args.value("recursive", false) && args.contains("path") &&
+        args["path"].is_string()) {
+        // Remember now, while it exists, whether the target is a folder: after the call nothing says what it was.
+        const std::string rel = project_relative(args["path"].get<std::string>(), projectDir_);
+        std::error_code ec;
+        if (!rel.empty() && std::filesystem::is_directory(fs::path_from_utf8(projectDir_ + "/" + rel), ec))
+            aiDeleteDir_ = rel;
+    }
     AiRun* run = ai_run_of(chatId);
     if (!run || !run->folderLocks.load() || !engine_) return std::nullopt;
     const CommandInfo* info = engine_->commands().info(name);
@@ -194,6 +203,21 @@ std::optional<CommandResult> Editor::ai_folder_lock_check(const std::string& cha
                       {"message", folder_lock_message(holder ? holder->title : std::string(), hit->folder, name)},
                       {"hint", folder_lock_hint(hit->folder)}});
     return refused;
+}
+
+// A command that does not end in run_queued (game.step in slices, project.test file by file) answers later: the folders its check took
+// go with it, and are given back if it fails. ai_take_lock_record hands them over; ai_give_back_locks is called with the answer.
+Editor::AiLockRecord Editor::ai_take_lock_record() {
+    AiLockRecord rec{std::move(aiLockTakenBy_), std::move(aiLockTaken_)};
+    aiLockTaken_.clear();
+    aiLockTakenBy_.clear();
+    aiDeleteDir_.clear();
+    return rec;
+}
+
+void Editor::ai_give_back_locks(const AiLockRecord& record, const CommandResult& result) {
+    if (result.ok) return;
+    for (const std::string& folder : record.folders) aiLocks_.release(record.chat, folder);
 }
 
 void Editor::ai_warn_conflicts(const std::vector<FileConflict>& conflicts) {
@@ -231,6 +255,10 @@ void Editor::ai_note_command(const std::string& chatId, const std::string& name,
         aiLockTaken_.clear();
         aiLockTakenBy_.clear();
     }
+    struct ClearDeleteDir {
+        std::string& dir;
+        ~ClearDeleteDir() { dir.clear(); }
+    } clearDeleteDir{aiDeleteDir_};
     if (!engine_ || !result.ok || !ai_run_of(chatId)) return;
     const CommandInfo* info = engine_->commands().info(name);
     if (!info || info->readOnly) return;

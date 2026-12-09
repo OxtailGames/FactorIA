@@ -182,7 +182,9 @@ source `user`.
 - **Edit.** **Edit** (or a double click on the text) opens the text and the kind in place; **Save** writes them with `ai.memory_set`.
   A saved entry becomes yours (`user`), so **Tidy** never rewrites its text. **Undo** (top bar) takes back the edits, adds and deletes
   made in this window, newest first (an undone edit gives back the old text, kind and source; Undo is forgotten when a Tidy is
-  applied, because an entry it names may have been merged away).
+  applied, because an entry it names may have been merged away). Undo reads the file first and refuses, changing nothing, when
+  the entry is gone or the assistant (or another window) changed it since your step ("mem-3 was changed since ... Nothing was
+  changed"); undoing a Delete says that the entry's links to other entries did not come back.
 - **Delete** asks first (`Delete it` / `Keep it`; the question says how many links to the entry will go) and calls `ai.memory_delete`.
   A deleted entry stays under **Recently removed**, with the ones Tidy merged or dropped; **Restore** brings one back with its id
   (`ai.memory_set {restore}`). Its links to other entries do not come back.
@@ -190,12 +192,17 @@ source `user`.
   when they hide it) and marks it for a moment.
 - **Tidy** runs `ai.memory_consolidate` as a dry run on a worker thread and lists what it would merge, drop and link, with the reason of
   each, and what a model proposal it ignored. Nothing is written until **Apply**; Apply keeps the old file as `memory.json.bak` and
-  what a merge replaces under Recently removed. **Dismiss** closes the preview. The box **Ask the AI model too** is off: with it off the
+  what a merge replaces under Recently removed. **Dismiss** closes the preview. A preview belongs to the file it was made from:
+  a change of your own drops it, and a change by somebody else to the entries (not a chat run that only counts itself in the file) replaces **Apply** with "The memory
+  changed since this preview: run Tidy again". The box **Ask the AI model too** is off: with it off the
   pass is the rules only (free); with it on a text model of the `fast` role is asked too, which uses tokens and can answer differently
-  when you apply than it did in the preview. While Tidy runs the other buttons wait.
+  when you apply than it did in the preview. While Tidy runs the other buttons wait (Refresh too), and the model refuses an
+  add, edit, delete, restore or Undo, so the file is not changed under the pass.
 - The window reads the file when it opens, after each change of its own and once more whenever the file's size or time changes (the
   assistant wrote it, or an automatic Tidy ran), so it follows a chat that is running. A file that cannot be read is shown as an
-  error with the JSON pointer; the next change moves it aside as `memory.json.broken`, as the commands do.
+  error with the JSON pointer, and the list says the file cannot be read (it does not say "Nothing is remembered yet"); the first
+  change moves it aside as `memory.json.broken` and says so, as the commands do. In a narrow window the top bar's controls wrap onto
+  a second line and the search box shrinks.
 
 ### Several chats at once
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -37,6 +38,7 @@ void DeleteScanHandle::start(const std::string& projectDir, const std::string& p
 }
 
 DeleteBreaks DeleteScanHandle::take() {
+    if (!state_) return {};
     DeleteBreaks out = std::move(state_->result);
     state_.reset();
     return out;
@@ -45,6 +47,15 @@ DeleteBreaks DeleteScanHandle::take() {
 void DeleteScanHandle::cancel() {
     if (state_) state_->cancel.store(true);
     state_.reset();
+}
+
+DeleteScanHandle::~DeleteScanHandle() {
+    if (!state_) return;
+    state_->cancel.store(true);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCloseWaitMs);
+    while (!state_->done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    state_.reset();  // a scan that outlasted the wait ends by itself: the thread holds its own share of the state
 }
 
 namespace stdfs = std::filesystem;

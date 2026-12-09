@@ -156,7 +156,8 @@ std::vector<std::string> memory_tidy_lines(const Json& result) {
         }
     if (const Json* dropped = list("dropped"))
         for (const Json& d : *dropped)
-            lines.push_back("Drop " + json_text(d, "id") + " (" + json_text(d, "kind") + "): " + json_text(d, "reason"));
+            lines.push_back("Drop " + json_text(d, "id") + " (" + json_text(d, "kind") +
+                            "): " + json_text(d, "reason"));
     if (const Json* linked = list("linked"))
         for (const Json& l : *linked)
             lines.push_back("Link " + json_text(l, "a") + " and " + json_text(l, "b") + ": " + json_text(l, "reason"));
@@ -186,28 +187,39 @@ CommandResult AiMemoryModel::call(const std::string& name, const Json& args) { r
 bool AiMemoryModel::fail(const CommandResult& r, const std::string& what) {
     error_ = what + ": " + error_text(r);
     notice_.clear();
+    // A change to a broken file moves it aside and reports it; the window reads again to show the new, empty memory.
+    if (unreadable()) refresh();
     return false;
 }
 
-void AiMemoryModel::read_stamp() {
+MemoryStamp AiMemoryModel::stamp_of_file() const {
+    MemoryStamp st;
     std::error_code ec;
     const std::filesystem::path p = fs::path_from_utf8(projectDir_) / ai::kMemoryFile;
-    stampExists_ = std::filesystem::exists(p, ec);
-    stampSize_ = stampExists_ ? std::filesystem::file_size(p, ec) : 0;
-    stampTime_ = stampExists_ ? std::filesystem::last_write_time(p, ec) : std::filesystem::file_time_type{};
+    st.exists = std::filesystem::exists(p, ec);
+    if (st.exists) {
+        st.size = std::filesystem::file_size(p, ec);
+        st.time = std::filesystem::last_write_time(p, ec);
+    }
+    return st;
 }
 
-bool AiMemoryModel::changed_on_disk() const {
-    std::error_code ec;
-    const std::filesystem::path p = fs::path_from_utf8(projectDir_) / ai::kMemoryFile;
-    const bool exists = std::filesystem::exists(p, ec);
-    if (exists != stampExists_) return true;
-    if (!exists) return false;
-    return std::filesystem::file_size(p, ec) != stampSize_ || std::filesystem::last_write_time(p, ec) != stampTime_;
+bool AiMemoryModel::changed_on_disk() const { return !(stamp_of_file() == stamp_); }
+
+void AiMemoryModel::drop_preview() {
+    if (report_ && report_->dryRun) report_.reset();
+    previewStale_ = false;
+}
+
+void AiMemoryModel::record_after(MemoryUndoStep& step) const {
+    if (const ai::MemoryEntry* e = find(step.id)) {
+        step.after = *e;
+        step.hasAfter = true;
+    }
 }
 
 void AiMemoryModel::refresh() {
-    read_stamp();
+    stamp_ = stamp_of_file();
     entries_.clear();
     removed_.clear();
     readError_.clear();
@@ -227,7 +239,20 @@ void AiMemoryModel::refresh() {
             m.reason = json_text(j, "reason");
             removed_.push_back(std::move(m));
         }
+    // A preview is out of date when the entries changed, not when the file did: every finished chat run counts itself in the file
+    // (runsSinceConsolidation) without touching an entry.
+    if (report_ && report_->ok && report_->dryRun && report_->entriesHash != entries_hash()) previewStale_ = true;
     // The undo steps name entries that may be gone after an outside change: a step that cannot work says why when it is used.
+}
+
+std::size_t AiMemoryModel::entries_hash() const {
+    std::string text;
+    for (const ai::MemoryEntry& e : entries_) {
+        text += e.id + '\x1f' + e.kind + '\x1f' + e.text + '\x1f' + e.source + '\x1f';
+        for (const std::string& l : e.links) text += l + ',';
+        text += '\x1e';
+    }
+    return std::hash<std::string>{}(text);
 }
 
 const ai::MemoryEntry* AiMemoryModel::find(std::string_view id) const {
@@ -252,21 +277,24 @@ bool AiMemoryModel::add(std::string_view kind, std::string_view text) {
         error_ = problem;
         return false;
     }
-    CommandResult r = call("ai.memory_set", Json::object({{"kind", std::string(kind)},
-                                                          {"text", std::string(text)},
-                                                          {"source", ai::kMemorySourceUser}}));
+    CommandResult r = call(
+        "ai.memory_set",
+        Json::object({{"kind", std::string(kind)}, {"text", std::string(text)}, {"source", ai::kMemorySourceUser}}));
     if (!r.ok) return fail(r, "Cannot add the entry");
     const std::string id = json_text(r.result, "id");
     error_.clear();
-    notice_ = r.result.value("privateRemoved", false) ? "Added " + id + " without the <private> text." : "Added " + id + ".";
+    notice_ =
+        r.result.value("privateRemoved", false) ? "Added " + id + " without the <private> text." : "Added " + id + ".";
+    drop_preview();
+    refresh();
     if (!id.empty()) {
         MemoryUndoStep s;
         s.op = MemoryUndoStep::Op::Add;
         s.id = id;
         s.label = "adding " + id;
+        record_after(s);
         undo_.push_back(std::move(s));
     }
-    refresh();
     return true;
 }
 
@@ -299,8 +327,10 @@ bool AiMemoryModel::edit(std::string_view id, std::string_view kind, std::string
     s.id = before.id;
     s.before = before;
     s.label = "edit of " + before.id;
-    undo_.push_back(std::move(s));
+    drop_preview();
     refresh();
+    record_after(s);
+    undo_.push_back(std::move(s));
     return true;
 }
 
@@ -323,6 +353,7 @@ bool AiMemoryModel::remove(std::string_view id) {
         s.label = "delete of " + before.id;
         undo_.push_back(std::move(s));
     }
+    drop_preview();
     refresh();
     return true;
 }
@@ -336,6 +367,7 @@ bool AiMemoryModel::restore(std::string_view id) {
     if (!r.ok) return fail(r, "Cannot restore " + std::string(id));
     error_.clear();
     notice_ = "Restored " + std::string(id) + " (its links to other entries do not come back).";
+    drop_preview();
     refresh();
     return true;
 }
@@ -352,15 +384,39 @@ bool AiMemoryModel::undo() {
         return false;
     }
     const MemoryUndoStep s = undo_.back();
+    // Read the file first: the step is only taken back when the entry is as the step left it. Otherwise the assistant (or another
+    // program) changed it since and the old text would overwrite that.
+    refresh();
+    if (unreadable()) return false;
+    if (s.op != MemoryUndoStep::Op::Delete) {
+        const ai::MemoryEntry* now = find(s.id);
+        const char* why = nullptr;
+        if (!now)
+            why = " is gone (it was removed outside this window)";
+        else if (s.hasAfter && (now->text != s.after.text || now->kind != s.after.kind ||
+                                now->lastSeen != s.after.lastSeen || now->links != s.after.links))
+            why = " was changed since (by the assistant or another program)";
+        if (why) {
+            undo_.pop_back();  // it can never apply again
+            error_ = "Cannot undo the " + s.label + ": " + s.id + why + ". Nothing was changed.";
+            notice_.clear();
+            return false;
+        }
+    } else if (find(s.id)) {
+        undo_.pop_back();
+        error_ = "Cannot undo the " + s.label + ": " + s.id + " is already back. Nothing was changed.";
+        notice_.clear();
+        return false;
+    }
     bool ok = false;
     switch (s.op) {
         case MemoryUndoStep::Op::Edit: {
             // The source goes back too (a `savers` entry can only go back as `ai`: the command signs as user or ai).
-            const std::string source = s.before.source == ai::kMemorySourceUser ? ai::kMemorySourceUser : ai::kMemorySourceAi;
-            CommandResult r = call("ai.memory_set", Json::object({{"id", s.id},
-                                                                  {"kind", s.before.kind},
-                                                                  {"text", s.before.text},
-                                                                  {"source", source}}));
+            const std::string source =
+                s.before.source == ai::kMemorySourceUser ? ai::kMemorySourceUser : ai::kMemorySourceAi;
+            CommandResult r = call(
+                "ai.memory_set",
+                Json::object({{"id", s.id}, {"kind", s.before.kind}, {"text", s.before.text}, {"source", source}}));
             ok = r.ok;
             if (!ok) fail(r, "Cannot undo the " + s.label);
             break;
@@ -378,12 +434,31 @@ bool AiMemoryModel::undo() {
             break;
         }
     }
-    undo_.pop_back();  // a step that cannot be taken (the entry changed elsewhere) is dropped, not retried for ever
+    undo_.pop_back();  // a step that cannot be taken is dropped, not retried for ever
     if (ok) {
         error_.clear();
-        notice_ = "Undid the " + s.label + ".";
+        notice_ = "Undid the " + s.label + "." +
+                  (s.op == MemoryUndoStep::Op::Delete ? " Its links to other entries did not come back." : "");
+        drop_preview();
     }
     refresh();
+    // The step now on top expects the entry as it was left after that step. Our own undo changed it (the same entry's text
+    // went back, the links to a deleted entry were stripped), so the step is re-recorded, but only when the entry is what the step
+    // recorded apart from that. Anything else is somebody else's change: the step keeps its record and its Undo refuses.
+    if (ok && !undo_.empty()) {
+        MemoryUndoStep& below = undo_.back();
+        const ai::MemoryEntry* now = find(below.id);
+        if (now && below.hasAfter) {
+            const bool sameId = below.id == s.id;
+            const auto without = [&](std::vector<std::string> links) {
+                std::erase(links, s.id);
+                return links;
+            };
+            if (now->text == below.after.text && now->kind == below.after.kind &&
+                (sameId || now->lastSeen == below.after.lastSeen) && without(now->links) == without(below.after.links))
+                record_after(below);
+        }
+    }
     return ok;
 }
 
@@ -396,8 +471,12 @@ bool AiMemoryModel::start_tidy(bool dryRun, bool useModel) {
     error_.clear();
     notice_.clear();
     report_.reset();
-    tidyThread_ = std::thread([this, dryRun, useModel] {
+    previewStale_ = false;
+    if (changed_on_disk()) refresh();  // the entries the pass starts from are the ones the preview is compared with
+    const std::size_t hashAtStart = entries_hash();
+    tidyThread_ = std::thread([this, dryRun, useModel, hashAtStart] {
         MemoryTidyReport rep;
+        rep.entriesHash = hashAtStart;
         rep.dryRun = dryRun;
         rep.useModel = useModel;
         rep.project = projectDir_;
@@ -427,6 +506,8 @@ bool AiMemoryModel::poll_tidy() {
     if (!done) return false;
     if (tidyThread_.joinable() && !tidyRunning_) tidyThread_.join();
     report_ = std::move(done);
+    previewStale_ = false;
+    if (changed_on_disk()) refresh();  // changed while it ran: refresh() marks the preview when an entry differs
     if (!report_->ok)
         error_ = "Tidy failed: " + report_->error;
     else if (!report_->dryRun) {

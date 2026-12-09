@@ -256,6 +256,30 @@ TEST_CASE("fs: factoria.json is shown without the storage secret, and written ba
     if (upper.ok) CHECK(upper.result["content"].get<std::string>().find(fresh) == std::string::npos);
 }
 
+#ifndef _WIN32
+TEST_CASE(
+    "fs.write: an existing factoria.json that cannot be read is not replaced (its hidden secret could not be kept)") {
+    FsFixture f;
+    const std::string secret = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    const std::string text = "{\"name\": \"T\", \"storage\": {\"encryptionSecret\": \"" + secret + "\"}}";
+    const stdfs::path file = f.tmp.path / "factoria.json";
+    testing::write_all(file, text);
+    std::error_code ec;
+    stdfs::permissions(file, stdfs::perms::none, stdfs::perm_options::replace, ec);
+    if (!ec && std::ifstream(file).good()) {  // running as root: the file stays readable, nothing to check
+        stdfs::permissions(file, stdfs::perms::owner_read | stdfs::perms::owner_write);
+        return;
+    }
+    auto w =
+        f.reg.call("fs.write", {{"path", "factoria.json"},
+                                {"content", "{\"name\": \"T\", \"storage\": {\"encryptionSecret\": \"(hidden)\"}}"}});
+    stdfs::permissions(file, stdfs::perms::owner_read | stdfs::perms::owner_write);
+    REQUIRE_FALSE(w.ok);
+    CHECK(w.error["message"].get<std::string>().find("hidden storage secret") != std::string::npos);
+    CHECK(testing::read_all(file) == text);  // the real secret is still there
+}
+#endif
+
 TEST_CASE("fs: search skips binary and .factoria, supports regex") {
     FsFixture f;
     auto r = f.reg.call("fs.search", {{"query", "needle"}});

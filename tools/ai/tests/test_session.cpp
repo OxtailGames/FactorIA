@@ -828,6 +828,119 @@ TEST_CASE("escalation: the strongest and an unknown model are not escalated, and
     }
 }
 
+TEST_CASE("escalation: an error of the network, the key or the rate limit is not a failure of the model's strength") {
+    const auto delegate_worker = [](const std::string& id) {
+        return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", "Fix the bug."}}));
+    };
+    // The worker's first two runs fail with `error` (calls 1 and 3); the third starts on the model of the role (not escalated)
+    // when the error is transient, and on the next stronger one when it is not.
+    const auto third_worker_model = [&](const std::string& error) {
+        Harness h;
+        h.provider->failAt = {{1, error}, {3, error}};
+        h.provider->script = {tool_response({delegate_worker("d1")}),
+                              text_response("-"),
+                              tool_response({delegate_worker("d2")}),
+                              text_response("-"),
+                              tool_response({delegate_worker("d3")}),
+                              text_response("ok"),
+                              text_response("done")};
+        auto r = h.run("x");
+        REQUIRE(r.ok);
+        REQUIRE(h.provider->requests.size() == 7);
+        return h.provider->requests[5].model;
+    };
+    for (const char* transient :
+         {"anthropic API error 429: rate limited", "anthropic API error 401: bad key", "anthropic API error 503: down",
+          "anthropic API error 529: overloaded_error", "anthropic request failed: could not connect",
+          "anthropic transfer interrupted: reset"}) {
+        CAPTURE(transient);
+        CHECK(third_worker_model(transient) == "claude-sonnet-5-5");
+    }
+    for (const char* modelFault :
+         {"anthropic API error 400: invalid request", "anthropic returned a body that is not JSON"}) {
+        CAPTURE(modelFault);
+        CHECK(third_worker_model(modelFault) == "claude-opus-5-5");
+    }
+}
+
+TEST_CASE(
+    "escalation: a worker that runs out of turns twice counts as failed, and the same task worded another way does not "
+    "share the count") {
+    const auto delegate_worker = [](const std::string& id, const std::string& task) {
+        return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", task}}));
+    };
+    {
+        Harness h;
+        SessionOptions so;
+        so.maxTurns =
+            4;  // the orchestrator needs 4 (three delegations and the answer); a worker busy for 4 turns stops there
+        auto busy_turns = [&](Harness& hh, int n) {
+            for (int i = 0; i < n; ++i)
+                hh.provider->script.push_back(tool_response({call("b" + std::to_string(i), "scene_list_entities")}));
+        };
+        h.provider->script = {tool_response({delegate_worker("d1", "A")})};
+        busy_turns(h, 4);
+        h.provider->script.push_back(tool_response({delegate_worker("d2", "A")}));
+        busy_turns(h, 4);
+        h.provider->script.push_back(tool_response({delegate_worker("d3", "A")}));
+        h.provider->script.push_back(text_response("ok"));  // worker, escalated
+        h.provider->script.push_back(text_response("done"));
+        auto r = h.run("x", so);
+        REQUIRE(r.ok);
+        CHECK(r.escalations.size() == 1);
+        REQUIRE(h.provider->requests.size() == 13);
+        CHECK(h.provider->requests[9].model == "claude-sonnet-5-5");
+        CHECK(h.provider->requests[11].model == "claude-opus-5-5");
+    }
+    {  // the same task worded differently starts its own count: the limitation docs/ai-providers say
+        Harness h;
+        h.provider->script = {tool_response({delegate_worker("d1", "Fix the bug")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d2", "Fix the bug.")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d3", "Fix the bug")}),
+                              text_response("ok"),
+                              text_response("done")};
+        auto r = h.run("x");
+        REQUIRE(r.ok);
+        CHECK(h.provider->requests[5].model == "claude-sonnet-5-5");
+        CHECK(r.escalations.empty());
+    }
+}
+
+#ifndef _WIN32
+TEST_CASE("escalation: a CLI agent role that fails twice runs the third time on the next stronger model") {
+    TempDir home, scratch;
+    const std::string argvFile = (scratch.path / "argv.txt").string();
+    Harness h;
+    h.cfg.providers["claude-code"].command = std::string(FA_AI_FIXTURES) + "/fake_claude.sh";
+    h.cfg.providers["claude-code"].env["FAKE_ARGV_FILE"] = argvFile;
+    h.cfg.providers["claude-code"].env["FAKE_MODE"] = "crash";  // every run of the CLI ends in an error
+    h.cfg.roles["worker"].provider = "claude-code";
+    h.cfg.roles["worker"].model = "sonnet";
+    const auto delegate_worker = [](const std::string& id) {
+        return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", "Fix the bug."}}));
+    };
+    h.provider->script = {tool_response({delegate_worker("d1")}), tool_response({delegate_worker("d2")}),
+                          tool_response({delegate_worker("d3")}), text_response("done")};
+    SessionOptions so;
+    so.env = fake_env({{"HOME", home.str()}});
+    auto r = h.run("x", so);
+    REQUIRE(r.ok);
+    const std::string argv = read_file(argvFile);
+    const auto count = [&](const std::string& part) {
+        std::size_t n = 0;
+        for (std::size_t at = argv.find(part); at != std::string::npos; at = argv.find(part, at + part.size())) ++n;
+        return n;
+    };
+    CHECK(count("--model\nsonnet\n") == 2);
+    CHECK(count("--model\nopus\n") == 1);
+    REQUIRE(r.escalations.size() == 1);
+    CHECK(r.escalations[0]["role"] == "worker");
+    CHECK(r.escalations[0]["to"] == "opus");
+}
+#endif
+
 TEST_CASE("escalation: maxEscalations bounds the climb") {
     const auto delegate_worker = [](const std::string& id) {
         return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", "A"}}));

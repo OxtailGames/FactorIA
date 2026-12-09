@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -1114,6 +1115,22 @@ void Editor::at_section_W(AtScript& at) {
             at_check(aiLocks_.holder("scenes").empty() && aiLocks_.holder("autotest_lockdir") == b,
                      "a call that fails gives back the folders it took (and only those)");
             stdfs::remove_all(projectDir_ + "/autotest_lockdir", ec);
+            // A recursive fs.delete of a FILE locks the folder the file lives in, never "<file>/" as if it were a folder.
+            stdfs::create_directories(projectDir_ + "/autotest_lockdir2", ec);
+            {
+                std::ofstream(fs::path_from_utf8(projectDir_ + "/autotest_lockdir2/one.txt")) << "x";
+            }
+            const Json delFile = Json::object({{"path", "autotest_lockdir2/one.txt"}, {"recursive", true}});
+            at_check(!ai_folder_lock_check(b, "fs.delete", delFile) && aiLocks_.holder("autotest_lockdir2") == b,
+                     "fs.delete recursive of a file locks the folder it lives in");
+            stdfs::remove(projectDir_ + "/autotest_lockdir2/one.txt", ec);
+            CommandResult deleted;
+            deleted.ok = true;
+            deleted.result = Json::object({{"path", "autotest_lockdir2/one.txt"}});
+            ai_note_command(b, "fs.delete", delFile, deleted);
+            at_check(aiLocks_.holder("autotest_lockdir2/one.txt").empty() && aiLocks_.holder("autotest_lockdir2") == b,
+                     "...and the file is not locked as if it were a folder once it is gone");
+            stdfs::remove_all(projectDir_ + "/autotest_lockdir2", ec);
             // The current chat's stand-in run shows one Release per folder it holds.
             aiLocks_.release_run(b);
             stand_in(chat_.current().id);
