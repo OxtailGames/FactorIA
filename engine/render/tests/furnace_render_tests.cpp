@@ -26,14 +26,16 @@
 //             the CPU lightmap baker (an fa_scene feature with a uniform-sky test of its own: test_lightmap_bake.cpp, "a constant sky lights an open floor
 //             with its radiance").
 //             The path tracer case is skipped on a device that cannot trace rays (supports("raytracing")), like the rt_* tests.
-// The picture is the 8-bit capture, so the furnace is 0.5 (a value that can go either way) and the tolerances are of 8-bit rounding plus
+// The picture is the 8-bit capture, so the furnace is 0.47 (not a value that rounds either way: 0.5 is 127.5) and the tolerances are of 8-bit rounding plus
 // the terms of the model, measured on Metal; no golden image is compared. A scene colour is authored as an sRGB code: a linear scene turns
-// the ambient 0.5 into the light 0.214, so the linear cases decode the picture before they compare it.
+// the ambient 0.47 into the light 0.19, so the linear cases decode the picture before they compare it.
 #include "test_util.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -51,7 +53,8 @@ using namespace fa::test;
 
 namespace {
 
-constexpr float kFurnace = 0.5f;  // the radiance of the furnace, in every direction
+constexpr float kFurnace =
+    0.47f;  // the radiance of the furnace, in every direction (not an 8-bit tie: 0.47 * 255 = 119.85)
 
 struct Channel {
     double bg = 0, mean = 0, lo = 1, hi = 0;
@@ -564,12 +567,19 @@ TEST_CASE("furnace: screen-space ambient occlusion and reflections, the distance
         Furnace f(1.0f);
         PostProcess& p = f.w.add<PostProcess>(f.cam);
         p.ssaoEnabled = true;
+        const auto ran = [&](const char* pass) {
+            for (const RenderStats::PassTime& t : g.renderer.stats().passes)
+                if (t.name.find(pass) != std::string::npos) return true;
+            return false;
+        };
         // Nothing else is in the scene: a convex sphere occludes nothing of itself, so the occlusion must leave it alone.
         expect_furnace("ssao on", measure(g.render(f.w), inner_radius()), model, kTol, kSpreadDielectric);
+        CHECK_MESSAGE(ran("ssao"), "the ssao pass did not run: the case would pass without the effect");
         p.ssaoEnabled = false;
         p.ssrEnabled = true;
         // The reflection rays leave the scene without a hit: the sky's reflection stays, nothing is added.
         expect_furnace("ssr on", measure(g.render(f.w), inner_radius()), model, kTol, kSpreadDielectric);
+        CHECK_MESSAGE(ran("ssr"), "the ssr pass did not run: the case would pass without the effect");
     }
     {
         // The draw-distance fog of the furnace's own colour: what the sphere loses to the fog the background has.
@@ -580,6 +590,13 @@ TEST_CASE("furnace: screen-space ambient occlusion and reflections, the distance
         p.fogDensity = 0.1f;
         expect_furnace("distance fog of the furnace's colour", measure(g.render(f.w), inner_radius()), model, kTol,
                        kSpreadDielectric);
+        // Control: the same fog in black must darken the sphere (the sky is not fogged), so the case above does exercise the fog.
+        p.fogColor = Color{0, 0, 0, 1};
+        const Stats dark = measure(g.render(f.w), inner_radius());
+        Furnace plain(1.0f);
+        const Stats ref = measure(g.render(plain.w), inner_radius());
+        CHECK_MESSAGE(dark.c[0].mean < 0.95 * ref.c[0].mean,
+                      "a black distance fog did not darken the sphere: the fog did not run");
     }
     {
         // The physical sky is not uniform (a blue sky, a sun, a ground): only that nothing is black or NaN (8-bit zero) is asserted.
@@ -600,15 +617,30 @@ TEST_CASE("furnace: screen-space ambient occlusion and reflections, the distance
 TEST_CASE("furnace: the volumetric fog scatters the furnace's ambient light back") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
+    if (!g.renderer.supports("volumetricFog")) {
+        MESSAGE("SKIPPED: this GPU does not draw the volumetric fog");
+        return;
+    }
     Furnace plain(1.0f);
     const Stats ref = measure(g.render(plain.w), inner_radius());
     const double L = ref.c[0].bg;
+    {
+        // Control: the same fog in black takes light and adds none, so the background must get darker.
+        Furnace f(1.0f);
+        f.w.settings().volumetricFog = true;
+        f.w.settings().fogColor = Color{0, 0, 0, 1};
+        f.w.settings().volumetricDensity = 0.1f;
+        const Stats s = measure(g.render(f.w), inner_radius());
+        CHECK(g.renderer.stats().volumetricCameras == 1);
+        CHECK(s.c[0].bg / L < 0.5);
+    }
     for (float density : {0.005f, 0.02f, 0.1f}) {
         Furnace f(1.0f);
         f.w.settings().volumetricFog = true;
         f.w.settings().fogColor = Color{1, 1, 1, 1};
         f.w.settings().volumetricDensity = density;
         const Stats s = measure(g.render(f.w), inner_radius());
+        CHECK(g.renderer.stats().volumetricCameras == 1);
         char name[100];
         std::snprintf(name, sizeof(name), "volumetric fog density %.3f (background %.4f of the furnace)", density,
                       s.c[0].bg / L);
@@ -634,7 +666,7 @@ TEST_CASE("furnace: the path tracer, in a gamma and in a linear scene") {
     }
     // The path tracer's miss is the gradient sky (darker below the horizon: not a furnace) plus the ambient light, so the sky is black and the
     // ambient light is the furnace; the picture's background is an environment map of the same light. SceneSettings colours are authored as
-    // sRGB codes: a linear scene turns the ambient 0.5 into the light 0.214, and so does the picture file of that light.
+    // sRGB codes: a linear scene turns the ambient 0.47 into the light 0.19, and so does the picture file of that light.
     write_file("assets/furnace_pt.hdr", flat_hdr(srgb_to_linear(kFurnace)));
     for (ColorSpace space : {ColorSpace::Gamma, ColorSpace::Linear}) {
         Own o(g);

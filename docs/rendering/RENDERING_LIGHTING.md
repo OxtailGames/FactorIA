@@ -467,10 +467,9 @@ uniform environment and asserts the numbers on the 8-bit capture (`engine/render
 - **Not a furnace by design:** the gradient sky is darker below the horizon (0.55 of the horizon colour, for the reflections and the path
   tracer's misses), so a mirror sphere under the analytic ambient light is not one shade (use an environment map); the physical sky is not uniform
   (the case only checks that nothing is black); area lights and the directional, point and spot lights are not environments.
-- **Known loss, reported:** the volumetric fog scatters less than the light it receives. Its march weighs each stretch with the transmittance at
-  the jittered sample position and not at the start of the stretch, so the stretches add up to `exp(-sigma * dt / 2)` of the scattered light
-  (`dt` is the length of a step: 100 m over 32 steps): 0.97 at density 0.02, 0.86 at 0.1. The test asserts that the fog never adds light and
-  that a thin fog stays within its own bound; a dense fog is reported in the test's output, not asserted.
+- **Volumetric fog conserves energy.** Each step of the march scatters the transmittance at its start minus the one at its end, so the steps
+  add up to `1 - T` of the whole ray and a fog of albedo 1 returns the furnace's light at any density. The test asserts it (background within
+  1.5 percent of the furnace) at densities 0.005, 0.02 and 0.1, and a black fog as a control that must darken the background.
 
 ## Asking what the renderer draws: render.supports
 
