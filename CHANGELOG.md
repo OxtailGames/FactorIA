@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.47](chang
 ## Unreleased
 
 - **`game.settle`, `game.observe`, `game.expectSeen` (M83).** Tests wait until the game is still instead of guessing a frame count (`game.settle({ timeoutMs })` counts engine time and names what kept moving on a timeout), read what the game shows (`game.observe`: widgets, chosen `game.state` keys, errors, with `complete` / `missing`) and assert it (`game.expectSeen`, only the fields given, a screenshot saved on failure). A tween that repeats forever does not hold settle back.
+- `ui.state {within}` lists only one widget and the widgets under it; `ui.state` and `game.state` results gain `complete` (false when something was cut or could not be listed, so a test never reads it as "not there").
 
 ## 0.48.0
 

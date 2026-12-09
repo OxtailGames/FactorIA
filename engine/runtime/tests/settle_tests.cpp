@@ -80,6 +80,18 @@ test("state keys come from game.state, a missing one is incomplete", () => {
   expect(() => game.settle({ timeoutMs: 400, quietMs: 100, keys: ["frame"] })).toThrow("game.state key 'frame'");
 });
 
+test("within lists one widget; an id that is no widget is an error that names it", () => {
+  game.loadJson(main);
+  game.step(1);
+  const o = game.observe({ within: "go" });
+  expect(o.widgets.map((w) => w.id)).toEqual(["go"]);
+  expect(o.complete).toBe(true);
+  game.expectSeen({ widgets: [{ id: "go", text: "Go" }] }, "5: within", { within: "go" });
+  expect(message(() => game.expectSeen({ widgets: [{ id: "volume", value: 0.25 }] }, "6: outside", { within: "go" }))).toContain("volume");
+  expect(message(() => game.observe({ within: "nope" }))).toContain("nope");
+  game.settle({ timeoutMs: 500, quietMs: 100, within: "go" });
+});
+
 test("errors counts what the game logged since the test began", () => {
   game.expectErrors(/boom/);
   game.loadJson({ format: "factoria.scene/1", entities: [{ id: "cam", components: { Camera: {} } },
@@ -130,6 +142,6 @@ export default class Bomb extends Behaviour { onStart() { throw new Error("boom"
     REQUIRE_MESSAGE(t.ok, t.error.dump());
     CHECK_MESSAGE(t.result["ok"].get<bool>(), t.result.dump(2));
     CHECK(t.result["failed"].get<int>() == 0);
-    CHECK(t.result["passed"].get<int>() == 3);
+    CHECK(t.result["passed"].get<int>() == 4);
     e.shutdown();
 }
