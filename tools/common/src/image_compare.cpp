@@ -12,7 +12,7 @@ namespace fa {
 
 namespace {
 
-constexpr double kClusterRadius = 0.07;   // dominant colours: colours closer than this (OKLab) are one colour
+constexpr double kClusterRadius = 0.07;    // dominant colours: colours closer than this (OKLab) are one colour
 constexpr double kMissingDistance = 0.08;  // a reference colour with no game colour this close is "lacking"
 constexpr double kMissingShare = 0.03;     // ... when it covers at least this much of the reference
 constexpr double kEdgeStep = 0.08;         // the lightness step between neighbours that counts as an edge
@@ -149,7 +149,8 @@ Stats measure(const Image& img, int paletteColours) {
         c.g = seeds[i].g / seeds[i].count;
         c.b = seeds[i].b / seeds[i].count;
         c.share = seeds[i].count / total;
-        c.lab = srgb_to_oklab(std::uint8_t(std::lround(c.r)), std::uint8_t(std::lround(c.g)), std::uint8_t(std::lround(c.b)));
+        c.lab = srgb_to_oklab(std::uint8_t(std::lround(c.r)), std::uint8_t(std::lround(c.g)),
+                              std::uint8_t(std::lround(c.b)));
         c.hex = hex_of(c.r, c.g, c.b);
         s.palette.push_back(std::move(c));
     }
@@ -173,7 +174,9 @@ Json colours_json(const std::vector<Cluster>& list) {
     return out;
 }
 
-Json game_ref(double game, double reference) { return Json::object({{"game", round3(game)}, {"reference", round3(reference)}}); }
+Json game_ref(double game, double reference) {
+    return Json::object({{"game", round3(game)}, {"reference", round3(reference)}});
+}
 
 ImageDifference value_difference(const Stats& g, const Stats& r) {
     ImageDifference d;
@@ -182,24 +185,27 @@ ImageDifference value_difference(const Stats& g, const Stats& r) {
     d.game = round3(g.medL);
     d.reference = round3(r.medL);
     const double gc = g.highL - g.lowL, rc = r.highL - r.lowL;
-    d.severity = round3(clamp01(std::max({std::abs(g.medL - r.medL) / 0.25, std::abs(g.lowL - r.lowL) / 0.30,
-                                          std::abs(g.highL - r.highL) / 0.30})));
-    d.details = Json::object({{"low", game_ref(g.lowL, r.lowL)}, {"high", game_ref(g.highL, r.highL)}, {"contrast", game_ref(gc, rc)}});
-    d.summary = std::format("Value: the median lightness is {} in the game and {} in the reference; the 5th to 95th percentile "
-                            "range is {}..{} against {}..{}.",
-                            n2(g.medL), n2(r.medL), n2(g.lowL), n2(g.highL), n2(r.lowL), n2(r.highL));
+    d.severity = round3(clamp01(std::max(
+        {std::abs(g.medL - r.medL) / 0.25, std::abs(g.lowL - r.lowL) / 0.30, std::abs(g.highL - r.highL) / 0.30})));
+    d.details = Json::object(
+        {{"low", game_ref(g.lowL, r.lowL)}, {"high", game_ref(g.highL, r.highL)}, {"contrast", game_ref(gc, rc)}});
+    d.summary =
+        std::format("Value: the median lightness is {} in the game and {} in the reference; the 5th to 95th percentile "
+                    "range is {}..{} against {}..{}.",
+                    n2(g.medL), n2(r.medL), n2(g.lowL), n2(g.highL), n2(r.lowL), n2(r.highL));
     std::vector<std::string> fixes;
     const double dm = g.medL - r.medL;
     if (std::abs(dm) >= 0.03)
-        fixes.push_back(std::format("The game is {}: {} the mid tones (median lightness {} -> {}; lights, ambient colour, exposure "
-                                    "or the base colours of the big surfaces).",
-                                    dm < 0 ? "darker" : "brighter", dm < 0 ? "raise" : "lower", n2(g.medL), n2(r.medL)));
+        fixes.push_back(
+            std::format("The game is {}: {} the mid tones (median lightness {} -> {}; lights, ambient colour, exposure "
+                        "or the base colours of the big surfaces).",
+                        dm < 0 ? "darker" : "brighter", dm < 0 ? "raise" : "lower", n2(g.medL), n2(r.medL)));
     if (gc < rc - 0.05)
-        fixes.push_back(std::format("The game has less contrast ({} against {}): deepen the darks and lift the highlights.",
-                                    n2(gc), n2(rc)));
+        fixes.push_back(std::format(
+            "The game has less contrast ({} against {}): deepen the darks and lift the highlights.", n2(gc), n2(rc)));
     else if (gc > rc + 0.05)
-        fixes.push_back(std::format("The game has more contrast ({} against {}): lift the darks and soften the highlights.",
-                                    n2(gc), n2(rc)));
+        fixes.push_back(std::format(
+            "The game has more contrast ({} against {}): lift the darks and soften the highlights.", n2(gc), n2(rc)));
     d.fix = fixes.empty() ? "Lightness already matches the reference; nothing to change here." : "";
     for (std::size_t i = 0; i < fixes.size(); ++i) d.fix += (i ? " " : "") + fixes[i];
     return d;
@@ -211,11 +217,11 @@ ImageDifference saturation_difference(const Stats& g, const Stats& r) {
     d.measured = true;
     d.game = round3(g.medC);
     d.reference = round3(r.medC);
-    d.severity = round3(
-        clamp01(std::max(std::abs(g.medC - r.medC) / 0.10, std::abs(g.spreadC - r.spreadC) / 0.15)));
+    d.severity = round3(clamp01(std::max(std::abs(g.medC - r.medC) / 0.10, std::abs(g.spreadC - r.spreadC) / 0.15)));
     d.details = Json::object({{"spread", game_ref(g.spreadC, r.spreadC)}});
-    d.summary = std::format("Saturation: the median chroma is {} in the game and {} in the reference; the spread is {} against {}.",
-                            n2(g.medC), n2(r.medC), n2(g.spreadC), n2(r.spreadC));
+    d.summary = std::format(
+        "Saturation: the median chroma is {} in the game and {} in the reference; the spread is {} against {}.",
+        n2(g.medC), n2(r.medC), n2(g.spreadC), n2(r.spreadC));
     std::vector<std::string> fixes;
     const double dm = g.medC - r.medC;
     if (std::abs(dm) >= 0.02)
@@ -240,23 +246,26 @@ ImageDifference silhouette_difference(const Stats& g, const Stats& r) {
     d.reference = round3(r.edge);
     d.severity = round3(clamp01(std::max(std::abs(g.edge - r.edge) / 0.15, std::abs(g.coverage - r.coverage) / 0.5)));
     d.details = Json::object({{"coverage", game_ref(g.coverage, r.coverage)}});
-    d.summary = std::format("Silhouette: {} of the game's pixels are edges against {} of the reference's; the foreground covers {} "
-                            "against {}.",
-                            pct(g.edge), pct(r.edge), pct(g.coverage), pct(r.coverage));
+    d.summary = std::format(
+        "Silhouette: {} of the game's pixels are edges against {} of the reference's; the foreground covers {} "
+        "against {}.",
+        pct(g.edge), pct(r.edge), pct(g.coverage), pct(r.coverage));
     std::vector<std::string> fixes;
     const double de = g.edge - r.edge;
     if (std::abs(de) >= 0.01)
-        fixes.push_back(std::format("The game is {} ({} edges against {}): {}.", de > 0 ? "busier" : "flatter", pct(g.edge),
-                                    pct(r.edge),
-                                    de > 0 ? "merge small shapes, drop outlines and texture noise that the reference does not have"
-                                           : "add edge definition: outlines, rim light or contrast between the shapes and the "
-                                             "background"));
+        fixes.push_back(std::format(
+            "The game is {} ({} edges against {}): {}.", de > 0 ? "busier" : "flatter", pct(g.edge), pct(r.edge),
+            de > 0 ? "merge small shapes, drop outlines and texture noise that the reference does not have"
+                   : "add edge definition: outlines, rim light or contrast between the shapes and the "
+                     "background"));
     const double dc = g.coverage - r.coverage;
     if (std::abs(dc) >= 0.1)
-        fixes.push_back(std::format("The foreground fills {} of the game against {}: {}.", pct(g.coverage), pct(r.coverage),
+        fixes.push_back(std::format("The foreground fills {} of the game against {}: {}.", pct(g.coverage),
+                                    pct(r.coverage),
                                     dc > 0 ? "leave more empty background around the subject"
                                            : "make the subject bigger or fill more of the frame"));
-    d.fix = fixes.empty() ? "Edge density and foreground coverage already match the reference; nothing to change here." : "";
+    d.fix = fixes.empty() ? "Edge density and foreground coverage already match the reference; nothing to change here."
+                          : "";
     for (std::size_t i = 0; i < fixes.size(); ++i) d.fix += (i ? " " : "") + fixes[i];
     return d;
 }
@@ -292,8 +301,9 @@ ImageDifference palette_difference(const Stats& g, const Stats& r) {
     const double toRef = mean_nearest(g.palette, r.palette), toGame = mean_nearest(r.palette, g.palette);
     d.game = round3(toRef);
     d.reference = round3(toGame);
-    d.severity = round3(clamp01(
-        std::max(std::max(toRef, toGame) / 0.15, std::max(worst_nearest(g.palette, r.palette), worst_nearest(r.palette, g.palette)) / 0.2)));
+    d.severity = round3(
+        clamp01(std::max(std::max(toRef, toGame) / 0.15,
+                         std::max(worst_nearest(g.palette, r.palette), worst_nearest(r.palette, g.palette)) / 0.2)));
     Json missing = Json::array();
     std::string lacking;
     for (const Cluster& c : r.palette) {
@@ -316,17 +326,19 @@ ImageDifference palette_difference(const Stats& g, const Stats& r) {
     d.details = Json::object({{"gameColours", colours_json(g.palette)},
                               {"referenceColours", colours_json(r.palette)},
                               {"missing", missing}});
-    d.summary = std::format("Palette: the game's colours are {} from the reference's on average (OKLab) and the reference's are {} "
-                            "from the game's{}.",
-                            n2(toRef), n2(toGame),
-                            lacking.empty() ? std::string(", with no reference colour missing")
-                                            : "; the game lacks " + lacking);
+    d.summary = std::format(
+        "Palette: the game's colours are {} from the reference's on average (OKLab) and the reference's are {} "
+        "from the game's{}.",
+        n2(toRef), n2(toGame),
+        lacking.empty() ? std::string(", with no reference colour missing") : "; the game lacks " + lacking);
     if (!lacking.empty())
-        d.fix = "The game has no colour near " + lacking +
-                ": add them to the palette (tint the lighting, the background or the main materials towards them), or use "
-                "the palette they belong to.";
+        d.fix =
+            "The game has no colour near " + lacking +
+            ": add them to the palette (tint the lighting, the background or the main materials towards them), or use "
+            "the palette they belong to.";
     else if (d.severity >= 0.2)
-        d.fix = "The dominant colours are about right but their shares differ: change how much of the picture each one covers.";
+        d.fix = "The dominant colours are about right but their shares differ: change how much of the picture each one "
+                "covers.";
     else
         d.fix = "The palette already matches the reference; nothing to change here.";
     return d;
@@ -344,12 +356,15 @@ ImageDifference ui_scale_difference(const Image& game, const ImageCompareOptions
         for (const auto& w : o.widgets) heights.push_back(w[3]);
         std::sort(heights.begin(), heights.end());
         d.game = round3(percentile(heights, 0.5) / double(std::max(1, game.height)));
-        reason = "a reference picture has no widget rects: telling its UI from the scene by pixels would be a guess, so only "
+        reason = "a reference picture has no widget rects: telling its UI from the scene by pixels would be a guess, "
+                 "so only "
                  "the game's own number is given.";
     }
     d.details = Json::object({{"reason", reason}});
-    d.summary = d.game > 0 ? "UI scale: the game's median widget is " + pct(d.game) + " of the picture height; the reference's "
-                             "cannot be measured (" + reason + ")"
+    d.summary = d.game > 0 ? "UI scale: the game's median widget is " + pct(d.game) +
+                                 " of the picture height; the reference's "
+                                 "cannot be measured (" +
+                                 reason + ")"
                            : "UI scale: not compared (" + reason + ")";
     return d;
 }
@@ -361,7 +376,8 @@ OkLab srgb_to_oklab(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
     const double l = std::cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
     const double m = std::cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
     const double s = std::cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
-    return {0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    return {0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
             0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s};
 }
 
@@ -372,15 +388,18 @@ double oklab_distance(const OkLab& x, const OkLab& y) {
 
 Result<ImageComparison> compare_images(const Image& game, const Image& reference, const ImageCompareOptions& options) {
     if (options.size < 32 || options.size > 1024)
-        return Error{"compare size " + std::to_string(options.size) + " is out of range", "Use a size from 32 to 1024."};
+        return Error{"compare size " + std::to_string(options.size) + " is out of range",
+                     "Use a size from 32 to 1024."};
     if (options.paletteColours < 2 || options.paletteColours > 12)
         return Error{"paletteColours " + std::to_string(options.paletteColours) + " is out of range",
                      "Use a number of colours from 2 to 12."};
     if (game.width < 1 || game.height < 1 || game.rgba.size() < std::size_t(game.width) * std::size_t(game.height) * 4)
-        return Error{"the game picture is empty", "Capture the game again; a scene that draws nothing still gives a picture."};
+        return Error{"the game picture is empty",
+                     "Capture the game again; a scene that draws nothing still gives a picture."};
     if (reference.width < 1 || reference.height < 1 ||
         reference.rgba.size() < std::size_t(reference.width) * std::size_t(reference.height) * 4)
-        return Error{"the reference picture is empty", "Check that the reference file is a picture or a video that decodes."};
+        return Error{"the reference picture is empty",
+                     "Check that the reference file is a picture or a video that decodes."};
     const Stats g = measure(prepare(game, options.size), options.paletteColours);
     const Stats r = measure(prepare(reference, options.size), options.paletteColours);
     ImageComparison out;

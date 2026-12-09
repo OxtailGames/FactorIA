@@ -112,7 +112,8 @@ TEST_CASE("compare_images: a busier picture differs in silhouette first") {
     CHECK(find(c, "palette")->severity == 0.0);
 }
 
-TEST_CASE("compare_images: pictures of different sizes are compared at one size, and are the same when they look the same") {
+TEST_CASE(
+    "compare_images: pictures of different sizes are compared at one size, and are the same when they look the same") {
     const ImageComparison c = must_compare(scene_picture(128, 64), scene_picture(512, 256));
     REQUIRE(c.differences.size() == 5);
     for (const ImageDifference& d : c.differences) CHECK(d.severity < 0.3);

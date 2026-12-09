@@ -27,7 +27,7 @@ namespace fa::assets_detail {
 namespace {
 
 constexpr const char* kCommand = "review.compare";
-constexpr int kMaxAt = 8;           // pictures (moments) one call compares
+constexpr int kMaxAt = 8;              // pictures (moments) one call compares
 constexpr double kMaxAtSeconds = 600;  // the latest moment, in engine seconds after the scene loads
 constexpr int kDefaultSize = 256;
 constexpr int kMinSize = 32;
@@ -104,8 +104,10 @@ Reference open_reference(const std::string& projectDir, const std::string& given
         const StyleParse style = load_style_guide(projectDir);
         const std::vector<std::string> list = style_references_for(style.guide, given);
         if (list.empty())
-            bad("/reference", "no style reference rules \"" + given + "\": assets.json has none under style.references.",
-                "Add the picture or video the game should look like to style.references in assets.json, or pass its project "
+            bad("/reference",
+                "no style reference rules \"" + given + "\": assets.json has none under style.references.",
+                "Add the picture or video the game should look like to style.references in assets.json, or pass its "
+                "project "
                 "path as `reference`.");
         rel = list.front();
         ref.authority = given;
@@ -113,16 +115,19 @@ Reference open_reference(const std::string& projectDir, const std::string& given
     auto norm = fs::normalize_checked(rel);
     if (!norm.ok() || norm->empty())
         bad("/reference", "'" + rel + "' is not a path inside the project.",
-            "Use a project-relative path such as \"references/mood.png\", or one of: look, palette, ui, motion, camera.");
+            "Use a project-relative path such as \"references/mood.png\", or one of: look, palette, ui, motion, "
+            "camera.");
     ref.path = *norm;
     auto file = resolve_project_path(projectDir, ref.path);
     std::error_code ec;
     if (!file.ok() || !stdfs::is_regular_file(fs::os_path(*file), ec)) {
         std::vector<std::string> names = project_files(projectDir, is_reference_file);
         for (const char* a : kAuthorities) names.push_back(a);
-        bad("/reference", "'" + given + "' is not a picture or video of the project and not an authority. " +
-                              did_you_mean(given, names),
-            "Pass a project-relative .png, .jpg, .bmp, .tga or .mpg file, or an authority name (look, palette, ui, motion, "
+        bad("/reference",
+            "'" + given + "' is not a picture or video of the project and not an authority. " +
+                did_you_mean(given, names),
+            "Pass a project-relative .png, .jpg, .bmp, .tga or .mpg file, or an authority name (look, palette, ui, "
+            "motion, "
             "camera) to use the style reference that rules it.");
     }
     const ImportLimits limits = project_import_limits_or_default(projectDir);
@@ -133,7 +138,8 @@ Reference open_reference(const std::string& projectDir, const std::string& given
     if (is_video_ext(ref.path)) {
         auto bytes = read_bytes(fs::os_path(*file));
         if (!bytes.ok()) fail("failed", bytes.error().message, bytes.error().hint);
-        auto decoder = VideoDecoder::open(std::make_shared<const std::vector<std::uint8_t>>(std::move(*bytes)), ref.path, limits);
+        auto decoder =
+            VideoDecoder::open(std::make_shared<const std::vector<std::uint8_t>>(std::move(*bytes)), ref.path, limits);
         if (!decoder.ok()) bad("/reference", decoder.error().message, decoder.error().hint);
         ref.video = true;
         ref.decoder = std::move(*decoder);
@@ -156,7 +162,8 @@ std::string reference_picture(Reference& ref, double at, Image& out) {
         return std::format("the video has no picture at {:.2f} s", at);
     out.width = ref.info.width;
     out.height = ref.info.height;
-    out.rgba.assign(ref.decoder->picture(), ref.decoder->picture() + std::size_t(out.width) * std::size_t(out.height) * 4);
+    out.rgba.assign(ref.decoder->picture(),
+                    ref.decoder->picture() + std::size_t(out.width) * std::size_t(out.height) * 4);
     return {};
 }
 
@@ -181,7 +188,8 @@ Json difference_json(const ImageDifference& d) {
 double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
 
 // One list for the whole call: per dimension the mean of the measured pairs, with the words of the pair that differs most.
-std::vector<ImageDifference> aggregate(const std::vector<std::vector<ImageDifference>>& pairs, const std::vector<double>& ats) {
+std::vector<ImageDifference> aggregate(const std::vector<std::vector<ImageDifference>>& pairs,
+                                       const std::vector<double>& ats) {
     std::vector<ImageDifference> out;
     for (const char* dim : {"palette", "value", "saturation", "silhouette", "uiScale"}) {
         ImageDifference sum;
@@ -219,13 +227,15 @@ std::vector<ImageDifference> aggregate(const std::vector<std::vector<ImageDiffer
         sum.fix = worstDiff->fix.empty() ? std::string() : at + worstDiff->fix;
         out.push_back(std::move(sum));
     }
-    std::stable_sort(out.begin(), out.end(), [](const ImageDifference& a, const ImageDifference& b) { return a.severity > b.severity; });
+    std::stable_sort(out.begin(), out.end(),
+                     [](const ImageDifference& a, const ImageDifference& b) { return a.severity > b.severity; });
     return out;
 }
 
 Image fit_into(const Image& src, int side) {
     const double scale = double(side) / double(std::max(src.width, src.height));
-    return resize_area(src, std::max(1, int(std::lround(src.width * scale))), std::max(1, int(std::lround(src.height * scale))));
+    return resize_area(src, std::max(1, int(std::lround(src.width * scale))),
+                       std::max(1, int(std::lround(src.height * scale))));
 }
 
 struct ReservedSheet {
@@ -248,28 +258,32 @@ Json compare_command(const std::string& projectDir, const Json& a) {
     check_arg_keys(kCommand, a, "", {"reference", "scene", "at", "size"});
     if (!a.contains("reference") || !a["reference"].is_string() || a["reference"].get<std::string>().empty())
         bad("/reference", "missing: the picture or video to compare the game with.",
-            "Pass a project path such as \"references/mood.png\" or \"references/clip.mpg\", or an authority name: look, palette, "
+            "Pass a project path such as \"references/mood.png\" or \"references/clip.mpg\", or an authority name: "
+            "look, palette, "
             "ui, motion or camera (the style reference that rules it).");
     const std::string given = a["reference"].get<std::string>();
 
     // ---- the scene ----
     std::string scene;
     if (a.contains("scene") && !a["scene"].is_null()) {
-        if (!a["scene"].is_string()) bad("/scene", "expected a project path of a scene.", "Example: \"scenes/level1.scene.json\".");
+        if (!a["scene"].is_string())
+            bad("/scene", "expected a project path of a scene.", "Example: \"scenes/level1.scene.json\".");
         scene = a["scene"].get<std::string>();
     }
     const std::string sceneRel = scene.empty() ? project_main_scene(projectDir) : scene;
     {
         auto norm = fs::normalize_checked(sceneRel);
-        auto file = norm.ok() && !norm->empty() ? resolve_project_path(projectDir, *norm) : Result<stdfs::path>(Error{"", ""});
+        auto file =
+            norm.ok() && !norm->empty() ? resolve_project_path(projectDir, *norm) : Result<stdfs::path>(Error{"", ""});
         std::error_code ec;
         if (!file.ok() || !stdfs::is_regular_file(fs::os_path(*file), ec))
             bad("/scene",
                 "the scene '" + sceneRel + "' does not exist in the project. " +
                     did_you_mean(sceneRel, project_files(projectDir, is_scene_file)),
-                scene.empty() ? "The project's mainScene (factoria.json) is missing: pass `scene` or fix mainScene."
-                              : "Pass a project-relative path such as scenes/level1.scene.json, or leave scene out for the "
-                                "project's mainScene.");
+                scene.empty()
+                    ? "The project's mainScene (factoria.json) is missing: pass `scene` or fix mainScene."
+                    : "Pass a project-relative path such as scenes/level1.scene.json, or leave scene out for the "
+                      "project's mainScene.");
     }
 
     // ---- the moments ----
@@ -278,21 +292,25 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         ats.clear();
         const Json& at = a["at"];
         const bool list = at.is_array();
-        if (!list && !at.is_number()) bad("/at", "expected a number of seconds or a list of them.", "Example: [0, 2, 5].");
+        if (!list && !at.is_number())
+            bad("/at", "expected a number of seconds or a list of them.", "Example: [0, 2, 5].");
         if (list && (at.empty() || at.size() > std::size_t(kMaxAt)))
-            bad("/at", std::format("expected 1 to {} moments.", kMaxAt), "Fewer moments, or call review.compare twice.");
+            bad("/at", std::format("expected 1 to {} moments.", kMaxAt),
+                "Fewer moments, or call review.compare twice.");
         for (std::size_t i = 0; i < (list ? at.size() : 1); ++i) {
             const Json& v = list ? at[i] : at;
             const std::string pointer = list ? "/at/" + std::to_string(i) : "/at";
             if (!v.is_number() || !(v.get<double>() >= 0) || !(v.get<double>() <= kMaxAtSeconds))
-                bad(pointer, std::format("expected engine seconds after the scene loads, from 0 to {:g}.", kMaxAtSeconds),
+                bad(pointer,
+                    std::format("expected engine seconds after the scene loads, from 0 to {:g}.", kMaxAtSeconds),
                     "The game runs fixed steps from the start of the scene; 2.5 is two and a half game seconds.");
             ats.push_back(v.get<double>());
         }
     }
     int size = kDefaultSize;
     if (a.contains("size") && !a["size"].is_null()) {
-        if (!a["size"].is_number_integer() || a["size"].get<long long>() < kMinSize || a["size"].get<long long>() > kMaxSize)
+        if (!a["size"].is_number_integer() || a["size"].get<long long>() < kMinSize ||
+            a["size"].get<long long>() > kMaxSize)
             bad("/size", std::format("expected a whole number from {} to {}.", kMinSize, kMaxSize),
                 "It is the longer side, in pixels, the pictures are compared and shown at.");
         size = int(a["size"].get<long long>());
@@ -305,7 +323,8 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         for (std::size_t i = 0; i < ats.size(); ++i)
             if (ats[i] > ref.info.duration + 1e-9)
                 bad(a["at"].is_array() ? "/at/" + std::to_string(i) : "/at",
-                    std::format("{:g} s is past the end of '{}', which lasts {:.2f} s.", ats[i], ref.path, ref.info.duration),
+                    std::format("{:g} s is past the end of '{}', which lasts {:.2f} s.", ats[i], ref.path,
+                                ref.info.duration),
                     "The same `at` picks the frames of the video: use moments inside it.");
 
     // A process has one graphics device: when this one has it (the editor, a window) the game is captured in a child process.
@@ -320,11 +339,15 @@ Json compare_command(const std::string& projectDir, const Json& a) {
     {
         Engine engine;
         std::string err;
-        if (!engine.init(tooling_detail::headless_engine_config(projectDir, sceneRel, true, RenderMode::OnDemand), nullptr, &err)) {
+        if (!engine.init(tooling_detail::headless_engine_config(projectDir, sceneRel, true, RenderMode::OnDemand),
+                         nullptr, &err)) {
             if (err.find("No renderer") != std::string::npos || err.find("graphics") != std::string::npos)
-                no_gpu_error(kCommand, err, "review.compare needs a GPU for the game's picture; compare pictures with "
-                                            "assets.check_art instead.");
-            fail("failed", "Cannot start the engine that films the game: " + (err.empty() ? std::string("it did not start") : err),
+                no_gpu_error(kCommand, err,
+                             "review.compare needs a GPU for the game's picture; compare pictures with "
+                             "assets.check_art instead.");
+            fail("failed",
+                 "Cannot start the engine that films the game: " +
+                     (err.empty() ? std::string("it did not start") : err),
                  "Check the scene with project.validate.");
         }
         struct Shutdown {
@@ -337,14 +360,18 @@ Json compare_command(const std::string& projectDir, const Json& a) {
             engine.scripts().clear_errors();
             std::string loadError;
             if (!engine.load_scene(sceneRel, &loadError)) {
-                missing.push_back(Json::object({{"at", ats[i]}, {"side", "game"},
-                                                {"why", "the scene did not load: " + (loadError.empty() ? std::string("unknown") : loadError)}}));
+                missing.push_back(Json::object(
+                    {{"at", ats[i]},
+                     {"side", "game"},
+                     {"why", "the scene did not load: " + (loadError.empty() ? std::string("unknown") : loadError)}}));
                 continue;
             }
             const double steps = dt > 0 ? std::round(ats[i] / dt) : 0.0;
             if (steps > kMaxSteps) {
-                missing.push_back(Json::object({{"at", ats[i]}, {"side", "game"},
-                                                {"why", std::format("{:g} s is more than {} fixed steps", ats[i], kMaxSteps)}}));
+                missing.push_back(
+                    Json::object({{"at", ats[i]},
+                                  {"side", "game"},
+                                  {"why", std::format("{:g} s is more than {} fixed steps", ats[i], kMaxSteps)}}));
                 continue;
             }
             if (steps > 0) engine.step(int(steps));
@@ -353,8 +380,10 @@ Json compare_command(const std::string& projectDir, const Json& a) {
             if (!engine.capture_scaled(shot, 1.0, &capErr)) {
                 if (capErr.find("No renderer") != std::string::npos)
                     no_gpu_error(kCommand, capErr, "review.compare needs a GPU for the game's picture.");
-                missing.push_back(Json::object({{"at", ats[i]}, {"side", "game"},
-                                                {"why", capErr.empty() ? std::string("the picture could not be captured") : capErr}}));
+                missing.push_back(Json::object(
+                    {{"at", ats[i]},
+                     {"side", "game"},
+                     {"why", capErr.empty() ? std::string("the picture could not be captured") : capErr}}));
                 continue;
             }
             for (std::size_t p = 0; p + 3 < shot.rgba.size(); p += 4) {  // the GPU leaves premultiplied pixels
@@ -368,10 +397,11 @@ Json compare_command(const std::string& projectDir, const Json& a) {
             if (ui.ok && ui.result.contains("widgets") && ui.result["widgets"].is_array()) {
                 haveWidgets[i] = true;
                 for (const Json& w : ui.result["widgets"]) {
-                    if (w.value("visible", true) == false || !w.contains("rect") || !w["rect"].is_array() || w["rect"].size() != 4)
+                    if (w.value("visible", true) == false || !w.contains("rect") || !w["rect"].is_array() ||
+                        w["rect"].size() != 4)
                         continue;
-                    widgets[i].push_back({w["rect"][0].get<double>(), w["rect"][1].get<double>(), w["rect"][2].get<double>(),
-                                          w["rect"][3].get<double>()});
+                    widgets[i].push_back({w["rect"][0].get<double>(), w["rect"][1].get<double>(),
+                                          w["rect"][2].get<double>(), w["rect"][3].get<double>()});
                 }
             }
         }
@@ -399,7 +429,8 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         done.push_back(i);
     }
     if (done.empty()) {
-        const std::string why = missing.empty() ? std::string("nothing was captured") : missing[0].value("why", std::string());
+        const std::string why =
+            missing.empty() ? std::string("nothing was captured") : missing[0].value("why", std::string());
         fail("failed", "No moment could be compared: " + why,
              "Nothing was written. Check that the scene loads (project.validate) and that the reference decodes.");
     }
@@ -422,7 +453,8 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         const PairResult& pr = pairs[done[k]];
         const int y0 = int(k) * rowH + kMargin;
         rows.push_back({int(k) * rowH, rowH});
-        draw_text(sheet, kMargin, y0, std::format("{}  at {:g} s: game | reference", k + 1, pr.at), 13, {235, 235, 235});
+        draw_text(sheet, kMargin, y0, std::format("{}  at {:g} s: game | reference", k + 1, pr.at), 13,
+                  {235, 235, 235});
         const Image g = fit_into(pr.game, size), r = fit_into(pr.reference, size);
         draw_over(sheet, g, kMargin, y0 + kLine);
         draw_over(sheet, r, 2 * kMargin + cellW, y0 + kLine);
@@ -430,8 +462,10 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         for (const ImageDifference& d : pr.differences) {
             if (shown >= kTopLines) break;
             if (!d.measured) continue;
-            draw_text(sheet, kMargin, ty, std::format("{} {:.2f}: game {:g} / reference {:g}", d.dimension, d.severity, d.game, d.reference),
-                      12, {200, 200, 210});
+            draw_text(
+                sheet, kMargin, ty,
+                std::format("{} {:.2f}: game {:g} / reference {:g}", d.dimension, d.severity, d.game, d.reference), 12,
+                {200, 200, 210});
             ty += kLine;
             ++shown;
         }
@@ -454,23 +488,31 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         const std::string gameRel = std::format("{}/pair-{:02d}-game.png", dirRel, n);
         const std::string refRel = std::format("{}/pair-{:02d}-reference.png", dirRel, n);
         for (const auto& [rel, img] : {std::pair<const std::string&, const Image&>{gameRel, pr.game},
-                                        std::pair<const std::string&, const Image&>{refRel, pr.reference}}) {
+                                       std::pair<const std::string&, const Image&>{refRel, pr.reference}}) {
             const std::vector<std::uint8_t> png = encode_png(img);
             auto written = fs::write_bytes(project_file(projectDir, rel).string(), png.data(), png.size());
-            if (!written.ok()) fail("failed", "Cannot write " + rel + ": " + written.error().message, "Check that the disk has room.");
+            if (!written.ok())
+                fail("failed", "Cannot write " + rel + ": " + written.error().message, "Check that the disk has room.");
         }
         Json diffs = Json::array();
         for (const ImageDifference& d : pr.differences) diffs.push_back(difference_json(d));
-        pairsJson.push_back(Json::object({{"at", pr.at}, {"game", gameRel}, {"reference", refRel}, {"differences", diffs}}));
+        pairsJson.push_back(
+            Json::object({{"at", pr.at}, {"game", gameRel}, {"reference", refRel}, {"differences", diffs}}));
         thumbs.push_back({n, crop_image(sheet, 0, rows[k].y, width, rows[k].h)});
         const ImageDifference* top = pr.differences.empty() ? nullptr : &pr.differences.front();
-        items.push_back(Json::object(
-            {{"n", n}, {"type", "compare"}, {"label", std::format("at {:g} s", pr.at)}, {"source", ""}, {"candidate", false},
-             {"ok", true}, {"info", top ? top->summary : std::string()}, {"numbers", Json::object({{"at", pr.at}})},
-             {"thumb", std::format("thumbs/{:02d}.png", n)},
-             {"cell", Json::object({{"x", 0}, {"y", rows[k].y}, {"w", width}, {"h", rows[k].h}})},
-             {"picture", Json::object({{"x", 0}, {"y", rows[k].y}, {"w", width}, {"h", rows[k].h}})},
-             {"spec", Json::object({{"at", pr.at}, {"reference", ref.path}})}}));
+        items.push_back(
+            Json::object({{"n", n},
+                          {"type", "compare"},
+                          {"label", std::format("at {:g} s", pr.at)},
+                          {"source", ""},
+                          {"candidate", false},
+                          {"ok", true},
+                          {"info", top ? top->summary : std::string()},
+                          {"numbers", Json::object({{"at", pr.at}})},
+                          {"thumb", std::format("thumbs/{:02d}.png", n)},
+                          {"cell", Json::object({{"x", 0}, {"y", rows[k].y}, {"w", width}, {"h", rows[k].h}})},
+                          {"picture", Json::object({{"x", 0}, {"y", rows[k].y}, {"w", width}, {"h", rows[k].h}})},
+                          {"spec", Json::object({{"at", pr.at}, {"reference", ref.path}})}}));
         perPair.push_back(pr.differences);
         perAt.push_back(pr.at);
     }
@@ -481,16 +523,17 @@ Json compare_command(const std::string& projectDir, const Json& a) {
     Json referenceJson = Json::object({{"path", ref.path}, {"kind", ref.video ? "video" : "image"}});
     if (!ref.authority.empty()) referenceJson["authority"] = ref.authority;
     if (ref.video) referenceJson["duration"] = round3(ref.info.duration);
-    Json manifest = Json::object({{"label", "Game against " + ref.path},
-                                  {"columns", 1},
-                                  {"rows", int(done.size())},
-                                  {"thumbSize", size},
-                                  {"picture", Json::object({{"path", dirRel + "/sheet.png"}, {"width", width}, {"height", height}})},
-                                  {"dropDir", kReviewDropDir},
-                                  {"meta", Json::object({{"kind", "compare"}, {"reference", ref.path}, {"scene", sceneRel}})},
-                                  {"items", items},
-                                  {"picked", nullptr},
-                                  {"warnings", Json::array()}});
+    Json manifest = Json::object(
+        {{"label", "Game against " + ref.path},
+         {"columns", 1},
+         {"rows", int(done.size())},
+         {"thumbSize", size},
+         {"picture", Json::object({{"path", dirRel + "/sheet.png"}, {"width", width}, {"height", height}})},
+         {"dropDir", kReviewDropDir},
+         {"meta", Json::object({{"kind", "compare"}, {"reference", ref.path}, {"scene", sceneRel}})},
+         {"items", items},
+         {"picked", nullptr},
+         {"warnings", Json::array()}});
     ReviewOutcome committed = review_commit(projectDir, id, manifest, sheet, thumbs);
     if (!committed.ok) throw CommandError(committed.code, committed.message, committed.hint);
     guard.keep = true;
@@ -506,12 +549,14 @@ Json compare_command(const std::string& projectDir, const Json& a) {
                                 {"complete", complete},
                                 {"warnings", warnings}});
     if (!complete) result["missing"] = missing;
-    result["$image"] = Json::object({{"path", fs::path_to_utf8(project_file(projectDir, dirRel + "/sheet.png"))}, {"mimeType", "image/png"}});
+    result["$image"] = Json::object(
+        {{"path", fs::path_to_utf8(project_file(projectDir, dirRel + "/sheet.png"))}, {"mimeType", "image/png"}});
     Json steps = Json::array();
     steps.push_back("Show the picture: the game is on the left and the reference on the right of each pair.");
     if (!total.empty() && total.front().measured && total.front().severity > 0)
         steps.push_back("Fix the biggest difference first (" + total.front().dimension + "): " + total.front().fix);
-    if (!complete) steps.push_back("Not every moment was compared (see `missing`): the numbers cover only the pairs listed.");
+    if (!complete)
+        steps.push_back("Not every moment was compared (see `missing`): the numbers cover only the pairs listed.");
     steps.push_back("review.list and review.info show this sheet later.");
     result["nextSteps"] = steps;
     return result;
@@ -524,51 +569,75 @@ void register_review_compare_command(CommandRegistry& registry, const std::strin
     info.name = kCommand;
     info.category = "review";
     info.readOnly = false;
-    info.summary = "Capture the game next to a reference picture or video and list the biggest differences: palette, value, "
-                   "saturation, silhouette and UI scale.";
+    info.summary =
+        "Capture the game next to a reference picture or video and list the biggest differences: palette, value, "
+        "saturation, silhouette and UI scale.";
     info.description =
-        "Measures and shows; it changes nothing in the game. The game is started headless (fixed steps, engine time), loaded at "
-        "`scene` and captured after each moment of `at` (engine seconds after the scene loads); each capture is paired with the "
-        "reference: a picture is used for every moment, a video (.mpg) gives the frame at the same `at`, and an authority name "
-        "(look, palette, ui, motion, camera) picks the style reference (style.references in assets.json) that rules it. Each pair "
-        "is measured on both pictures: palette (the dominant colours matched one by one in OKLab, and the reference colours the game "
-        "lacks), value (median lightness and the 5th to 95th percentile range), saturation (median chroma and spread), silhouette "
-        "(edge density and foreground coverage) and uiScale (the game's widgets from ui.state; the reference side is never guessed "
-        "from pixels, so it is reported measured:false with the reason). Every difference has the numbers of both sides, a "
-        "`severity` from 0 to 1 (how each is scaled is in the doc of compare_images, fa/tooling/image_compare.h), a one-line "
-        "`summary` and a `fix` hint; the list is sorted, biggest first, and averages the measured pairs. The pictures are stored as a "
-        "review sheet (.factoria/review/sheet-NNNN/): sheet.png shows game | reference for every pair with the top differences under "
-        "it, and each pair's two pictures are kept next to it; review.list, review.info and review.cleanup see it. Nothing of the "
-        "reference is copied into the game. `complete` is false when a moment could not be captured or a video frame was missing "
-        "(`missing` says which): the numbers then cover only the pairs listed, never read a missing pair as a match. "
-        "Result: {id, dir, picture: {path, width, height}, reference: {path, kind, authority?, duration?}, scene, size, pairs: "
-        "[{at, game, reference, differences}], differences: [{dimension, measured, game, reference, severity, summary, fix, "
-        "details}], complete, missing?, warnings, nextSteps, $image}. Needs a graphics device (from the editor it runs in a child "
-        "process). Example: review.compare {\"reference\":\"references/mood.png\",\"at\":[0,3]}" FA_COMMAND_DETAILS
-        "Errors name the argument by JSON pointer: an unknown reference (with the closest pictures, videos and authority names), an "
-        "authority no style reference rules, a moment past the end of the video, a scene that does not exist.";
+        "Measures and shows; it changes nothing in the game. Captures the game headless after each moment of `at` and "
+        "compares "
+        "each capture with a reference picture, .mpg video frame or style authority: palette, value, saturation, "
+        "silhouette and "
+        "uiScale, each with both numbers, a severity, a summary and a fix hint, biggest first. The picture is a review "
+        "sheet. "
+        "Details: docs/assets/ASSETS_REVIEW.md, \"Comparing with a reference: review.compare\"." FA_COMMAND_DETAILS
+        "The game is started headless (fixed steps, engine time), loaded at `scene` and captured after each moment of "
+        "`at` (engine "
+        "seconds after the scene loads); each capture is paired with the reference: a picture is used for every "
+        "moment, a video "
+        "(.mpg) gives the frame at the same `at`, and an authority name (look, palette, ui, motion, camera) picks the "
+        "style "
+        "reference (style.references in assets.json) that rules it. Each pair is measured on both pictures: palette "
+        "(the dominant "
+        "colours matched one by one in OKLab, and the reference colours the game lacks), value (median lightness and "
+        "the 5th to "
+        "95th percentile range), saturation (median chroma and spread), silhouette (edge density and foreground "
+        "coverage) and "
+        "uiScale (the game's widgets from ui.state; the reference side is never guessed from pixels, so it is reported "
+        "measured:false with the reason). `severity` is 0 to 1 (how each is scaled is in fa/tooling/image_compare.h); "
+        "the list "
+        "averages the measured pairs. The pictures are stored as a review sheet (.factoria/review/sheet-NNNN/); "
+        "review.list, "
+        "review.info and review.cleanup see it. `complete` is false when a moment could not be captured or a video "
+        "frame was "
+        "missing (`missing` says which): never read a missing pair as a match. Result: {id, dir, picture: {path, "
+        "width, height}, "
+        "reference: {path, kind, authority?, duration?}, scene, size, pairs: [{at, game, reference, differences}], "
+        "differences: "
+        "[{dimension, measured, game, reference, severity, summary, fix, details}], complete, missing?, warnings, "
+        "nextSteps, "
+        "$image}. Needs a graphics device (from the editor it runs in a child process). Errors name the argument by "
+        "JSON "
+        "pointer: an unknown reference (with the closest pictures, videos and authority names), an authority no style "
+        "reference "
+        "rules, a moment past the end of the video, a scene that does not exist. Example: review.compare "
+        "{\"reference\":\"references/mood.png\",\"at\":[0,3]}";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
          {"required", Json::array({"reference"})},
          {"properties",
           Json::object(
-              {{"reference", path_property("read", "The picture (PNG, JPG, BMP, TGA) or .mpg video of the project to compare "
-                                                   "the game with, or one of look, palette, ui, motion, camera: the first style "
-                                                   "reference that rules that authority.")},
-               {"scene", path_property("read", "Project path of the scene to capture. Default: the project's mainScene.")},
-               {"at", Json::object({{"type", Json::array({"number", "array"})},
-                                    {"items", Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", kMaxAtSeconds}})},
-                                    {"minimum", 0},
-                                    {"maximum", kMaxAtSeconds},
-                                    {"maxItems", kMaxAt},
-                                    {"description", "Engine seconds after the scene loads at which the game is captured: a number or a "
-                                                    "list of up to 8. A video reference gives the frame at the same time. Default [0]."}})},
-               {"size", Json::object({{"type", "integer"},
-                                      {"minimum", kMinSize},
-                                      {"maximum", kMaxSize},
-                                      {"description", "The longer side, in pixels, the pictures are compared and shown at "
-                                                      "(default 256). Pictures of other sizes are resampled to it."}})}})}});
+              {{"reference",
+                path_property("read", "The picture (PNG, JPG, BMP, TGA) or .mpg video of the project to compare "
+                                      "the game with, or one of look, palette, ui, motion, camera: the first style "
+                                      "reference that rules that authority.")},
+               {"scene",
+                path_property("read", "Project path of the scene to capture. Default: the project's mainScene.")},
+               {"at",
+                Json::object({{"type", Json::array({"number", "array"})},
+                              {"items", Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", kMaxAtSeconds}})},
+                              {"minimum", 0},
+                              {"maximum", kMaxAtSeconds},
+                              {"maxItems", kMaxAt},
+                              {"description",
+                               "Engine seconds after the scene loads at which the game is captured: a number or a "
+                               "list of up to 8. A video reference gives the frame at the same time. Default [0]."}})},
+               {"size",
+                Json::object({{"type", "integer"},
+                              {"minimum", kMinSize},
+                              {"maximum", kMaxSize},
+                              {"description", "The longer side, in pixels, the pictures are compared and shown at "
+                                              "(default 256). Pictures of other sizes are resampled to it."}})}})}});
     registry.add(info, [projectDir](const Json& args) { return compare_command(projectDir, args); });
     declare_command_capabilities(registry, {{kCommand, capability_sets::writes_project()}});
 }
