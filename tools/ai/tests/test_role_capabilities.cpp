@@ -316,6 +316,7 @@ TEST_CASE("role capabilities: the commands that look at an asset are read-only t
     register_asset_commands(reg, dir.str());
     register_audio_commands(reg, dir.str());
     const char* const kLooking[] = {"model.preview",
+                                    "model.compare_reference",
                                     "assets.contact_sheet",
                                     "assets.preview_sheet",
                                     "assets.preview_in_scene",

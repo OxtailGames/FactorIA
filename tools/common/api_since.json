@@ -1557,6 +1557,7 @@
     "model.bake_impostor": "0.35.0",
     "model.bake_maps": "0.16.0",
     "model.check": "0.16.0",
+    "model.compare_reference": "unreleased",
     "model.create": "0.16.0",
     "model.decal": "0.16.0",
     "model.edit": "0.16.0",

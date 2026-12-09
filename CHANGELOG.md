@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- **`model.compare_reference` (M84).** `model.compare_reference {path, image, view?, regions?, knobs?, out?, overwrite?}` draws a model document from the side a reference picture was drawn from (`front`, `back`, `left`, `right`, `three_quarter`, `top` or `{yaw, pitch, orthographic}`; no camera estimation), reads the reference's silhouette (its alpha channel, or the colour of its border) and measures how they match, never as one score: the overlap of the silhouettes (`overlap`, `modelOnly`, `referenceOnly`), the distance between the two outlines as a fraction of the height (`meanDistance`, `maxDistance`) and, per band of the height (head, upper, lower, feet, or your own `regions`), the overlap and the angle between the outlines. A blank reference or a model that renders nothing is `complete: false` with the reason. The difference picture shows model-only, reference-only and shared pixels in three colours. docs/MODELING.md, "Compare with a reference picture".
+
 ## 0.49.0
 
 Tests that read like a play session (M83): `play.to_test` turns a recorded session into a `factoria:test` file that replays it headless, with one step per input, a `game.settle` after each and the state it reached checked with `game.expectSeen`; it stops at the first step that never settles and names it. `game.settle` waits until the game is still (no tweens, no changing state) instead of a guessed frame count, `game.observe` captures what a step saw with a picture when it fails, `ui.state {within}` lists one widget and the widgets under it, and `ui.state` and `game.state` say whether the list is `complete`.

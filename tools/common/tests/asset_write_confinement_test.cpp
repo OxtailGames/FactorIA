@@ -70,6 +70,10 @@ const std::vector<Writer>& caller_path_writers() {
     static const std::vector<Writer> list = {
         {"model.preview", "out",
          [](const std::string& p) { return Json{{"path", "assets/models/crate.model.json"}, {"out", p}}; }},
+        {"model.compare_reference", "out",
+         [](const std::string& p) {
+             return Json{{"path", "assets/models/crate.model.json"}, {"image", "assets/a.png"}, {"out", p}};
+         }},
         {"audio.render", "pictureOut",
          [](const std::string& p) { return Json{{"path", "assets/audio/door.audio.json"}, {"pictureOut", p}}; }},
         {"assets.spectrogram", "out",
@@ -198,9 +202,9 @@ TEST_CASE("a pictureOut with the picture switched off is refused with a hint, no
 TEST_CASE(
     "the previews that keep a picture only at a caller's path are not read-only; {read,state} may look but not keep") {
     Fixture p;
-    for (const char* name : {"model.preview", "audio.render", "assets.spectrogram", "assets.contact_sheet",
-                             "assets.preview_sheet", "assets.preview_in_scene", "music.info", "anim3d.preview",
-                             "skin3d.preview", "assets.check_art", "model.bake_maps"}) {
+    for (const char* name : {"model.preview", "model.compare_reference", "audio.render", "assets.spectrogram",
+                             "assets.contact_sheet", "assets.preview_sheet", "assets.preview_in_scene", "music.info",
+                             "anim3d.preview", "skin3d.preview", "assets.check_art", "model.bake_maps"}) {
         CAPTURE(name);
         const CommandInfo* info = p.registry.info(name);
         REQUIRE(info != nullptr);

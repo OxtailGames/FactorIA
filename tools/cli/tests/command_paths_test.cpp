@@ -205,6 +205,9 @@ Json extra_arguments(const std::string& name) {
         {"image.pixel.dither", Json::parse(R"({"gradient":null,"level":0.5,"colors":["#000000","#ffffff"]})")},
         {"image.pixel.scale", Json::parse(R"({"size":null,"factor":2})")},
         {"image.pixel.shade", Json::parse(R"({"light":45})")},
+        {"model.compare_reference",
+         Json::parse(
+             R"({"document":{"format":"factoria.model/1","nodes":[{"op":"box","size":[1,1,1]}]},"image":"assets/art/hero.png"})")},
         {"model.preview",
          Json::parse(R"({"document":{"format":"factoria.model/1","nodes":[{"op":"box","size":[1,1,1]}]}})")},
         {"play.to_test", Json::parse(R"({"session":"none"})")},
