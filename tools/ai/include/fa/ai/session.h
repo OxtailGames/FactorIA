@@ -155,6 +155,9 @@ struct PromptContext {
     // The project's memory (memory.h): what build_system_prompt puts, fenced as data, in "# Project context". Filled with
     // memory_for_prompt(projectDir) by the caller; empty = no section.
     std::vector<MemoryEntry> memory;
+    // Set when the memory file could not be read (memory_for_prompt): the prompt then says in one line that it is broken, and
+    // where ai.memory tells more.
+    std::string memoryProblem;
 };
 // The "External tools" section of the prompt of a role that got tool servers: each server with its note and how its tools are
 // named, and the rules for using them (they may cost credits; what they make comes into the project through assets_import).
@@ -223,6 +226,10 @@ private:
     // savers.retrospective: after a long run, the retrospective of this run's transcripts (retrospective.h). Its model call is added to
     // the run's usage and cost; a note says what it filed. Never after a cancelled run and never inside a retrospective.
     void maybe_retrospective(const SessionResult& r);
+    // memory.consolidateEveryRuns: counts this finished run and, every N-th, tidies the project's memory (memory_consolidate.h) on this
+    // thread (the one that ran the chat: never the UI's). Its model call, if any, is added to the run's usage and cost. Never after a
+    // cancelled run. A line says what changed.
+    void maybe_consolidate_memory(const SessionResult& r);
 
     // Whether the project is in the trust record, asked once per run (the first time a prompt needs it) and kept until the next run starts or a command that writes the project has run (what it wrote may be covered by the trust; execute_tool asks again). A check
     // that throws (a file it cannot read) counts as "not in the record" and the run says so in an Info event: nothing escapes to the thread.

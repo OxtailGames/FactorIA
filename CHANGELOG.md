@@ -9,8 +9,14 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
 - **Project memory for the AI (M87).** The editor AI keeps facts, decisions and preferences about the project in
   `.factoria/ai/memory.json` (gitignored): the newest go into its system prompt as fenced data, grouped by kind and capped at 6 KB, and
   the commands `ai.memory`, `ai.memory_set` and `ai.memory_delete` read and change it (the agent may call them). Text inside
-  `<private>...</private>` is never stored, nor proposed or accepted as a project fact. A broken file is reported with its JSON pointer
-  and kept as `memory.json.broken`.
+  `<private>...</private>` (any letter case) is never stored, nor proposed or accepted as a project fact, nor filed in a retrospective
+  entry. A broken file is reported with its JSON pointer and set aside as `memory.json.broken` (never overwritten) by the next
+  writing command; reading never moves it. An AI's `ai.memory_set` is always stored as `source: "ai"`, an edit without `links`
+  keeps them, and deleting is recoverable (`ai.memory {deleted:true}`, `ai.memory_set {restore}`).
+- **Memory consolidation (M87).** `ai.memory_consolidate {dryRun?, model?}` merges duplicate memory entries, drops facts that name a
+  file or command that is gone and links entries about the same file, command or entity, with a reason for each; when an AI role can be
+  reached a text model proposes more merges and links, checked against the memory (an invented id is ignored). The old file is kept as
+  `memory.json.bak`. It runs by itself every `memory.consolidateEveryRuns` finished AI runs (20; 0 = never).
 - **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere. The Project panel's delete question lists those references first.
 - **Menu look check (M87).** `ui.lint` loads each scene with UI and finds the generic look: a label with no `font`, a font or size outside
   the project's, three labels of one size and weight, a centred stack of identical buttons with no primary, text under the minimum

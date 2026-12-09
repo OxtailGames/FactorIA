@@ -10,6 +10,7 @@
 
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/hooks.h"
+#include "fa/ai/memory_consolidate.h"
 #include "fa/ai/project_settings.h"
 #include "fa/ai/retrospective.h"
 #include "fa/ai/savers.h"
@@ -336,6 +337,7 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     if (r.error.empty()) r = run_role(opt_.role, task, 0);
     if (r.conversation.key.empty()) r.conversation = opt_.conversation;  // nothing ran: the conversation is as it was
     maybe_retrospective(r);
+    maybe_consolidate_memory(r);
     r.usage = totalUsage_;
     r.costUsd = totalCost_;
     r.assetCostUsd = totalAssetCost_;
@@ -373,6 +375,27 @@ void AgentSession::maybe_retrospective(const SessionResult& r) {
             (result->fixCheckProblem.empty() ? "" : (result->note.empty() ? "" : " ") + result->fixCheckProblem);
     else
         return;  // nothing to say: the run did not waste anything worth a report
+    emit(info, 0, opt_.role);
+}
+
+void AgentSession::maybe_consolidate_memory(const SessionResult& r) {
+    if (r.stopReason == "cancelled" || opt_.projectDir.empty()) return;
+    if (!memory_note_run(opt_.projectDir, config_.memory.consolidateEveryRuns)) return;
+    ConsolidateOptions co;
+    if (factoryInjected_) co.text.providerFactory = factory_;
+    if (opt_.env) co.text.runtime.env = opt_.env;
+    co.text.cancel = cancel_;
+    co.text.onUsage = [this](const Usage& u, double cost) { add_usage(u, cost); };
+    auto result = memory_consolidate(opt_.projectDir, config_, registry_, co);
+    AgentEvent info;
+    info.type = AgentEvent::Type::Info;
+    if (!result.ok())
+        info.text = "The project memory was not tidied: " + result.error().message;
+    else if (result->changed)
+        info.text = "Project memory tidied: " + result->summary() +
+                    " (the old file is kept as memory.json.bak; `ai.memory` lists it).";
+    else
+        return;  // nothing to tidy
     emit(info, 0, opt_.role);
 }
 
@@ -477,7 +500,7 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
                        "ai_run",
                        config_.assetSources,
                        config_.disabled_delegable_roles()};
-    pctx.memory = memory_for_prompt(opt_.projectDir);
+    pctx.memory = memory_for_prompt(opt_.projectDir, &pctx.memoryProblem);
     // The user's external tool servers for this role: the CLI connects to them itself (Claude Code through the MCP config
     // file, Codex through -c arguments, a generic CLI through {mcp_config}). A server whose key is missing is left out.
     std::vector<ResolvedToolServer> resolvedServers;
@@ -968,7 +991,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
                        "",
                        config_.assetSources,
                        config_.disabled_delegable_roles()};
-    pctx.memory = memory_for_prompt(opt_.projectDir);
+    pctx.memory = memory_for_prompt(opt_.projectDir, &pctx.memoryProblem);
     // The user's external tool servers for this role: connect now (a program is started, a service is asked for its tools);
     // the ones that fail only give a note, the run goes on without them. They close when this function returns.
     McpToolSet toolServers;

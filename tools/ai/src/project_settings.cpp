@@ -77,6 +77,7 @@ const char* const kRoleKeys[] = {"enabled",   "provider",         "model",     "
 const char* const kAssetKeys[] = {"provider", "model", "voice"};
 const char* const kSaverKeys[] = {"loopGuard",     "loopGuardJudge",     "learnedToolGroups",   "projectFacts",
                                   "retrospective", "retrospectiveSteps", "retrospectiveCostUsd"};
+const char* const kMemoryKeys[] = {"consolidateEveryRuns"};
 const char* const kExtensionGroups[] = {"plugins", "skills", "hooks"};
 
 const char* extension_group(ExtensionKind k) {
@@ -157,6 +158,7 @@ std::set<std::string> raw_leaf_pointers(const Json& raw) {
     at_depth("roles", 2);
     at_depth("limits", 2);  // maxAssetCostUsd holds perRun and perDay
     at_depth("savers", 1);
+    at_depth("memory", 1);
     at_depth("assets", 2);
     at_depth("assetSources", 1);
     at_depth("mcpServers", 1);
@@ -216,6 +218,7 @@ Json settings_view(const AiConfig& cfg) {
     }
     sources["onlyListed"] = cfg.assetSources.onlyListed;
     view["assetSources"] = std::move(sources);
+    view["memory"] = Json::object({{"consolidateEveryRuns", cfg.memory.consolidateEveryRuns}});
     view["savers"] = Json::object({{"loopGuard", cfg.savers.loopGuard},
                                    {"loopGuardJudge", cfg.savers.loopGuardJudge},
                                    {"learnedToolGroups", cfg.savers.learnedToolGroups},
@@ -411,8 +414,8 @@ Result<void> validate_project_settings(const Json& file, const AiConfig& user, s
                           "Write something like {\"roles\": {\"artist\": {\"enabled\": false}}}.");
     }
     // 1. Keys: what a project file may not hold, and typos.
-    const std::vector<std::string> top = {"$schema",      "roles",  "limits",     "assets",
-                                          "assetSources", "savers", "mcpServers", "extensions"};
+    const std::vector<std::string> top = {"$schema", "roles",  "limits",     "assets",    "assetSources",
+                                          "savers",  "memory", "mcpServers", "extensions"};
     check_keys(file, "", top, kProviders, problems);
     const std::vector<std::string> allRoles(std::begin(kAllRoles), std::end(kAllRoles));
     if (const Json* roles = child(file, "roles"); roles && roles->is_object()) {
@@ -431,6 +434,7 @@ Result<void> validate_project_settings(const Json& file, const AiConfig& user, s
             check_keys(*cost, "/limits/maxAssetCostUsd", names_of(kAssetCostKeys), kProviders, problems);
     }
     if (const Json* v = child(file, "savers")) check_keys(*v, "/savers", names_of(kSaverKeys), kProviders, problems);
+    if (const Json* v = child(file, "memory")) check_keys(*v, "/memory", names_of(kMemoryKeys), kProviders, problems);
     if (const Json* v = child(file, "assetSources")) {
         std::vector<std::string> keys;
         for (SiteCategory c : kSiteCategories) keys.push_back(site_category_key(c));
@@ -601,7 +605,7 @@ Json merged_json(const Json& raw, const Json& ov, const AiConfig& user) {
             }
         }
     }
-    for (const char* section : {"limits", "savers"}) {
+    for (const char* section : {"limits", "savers", "memory"}) {
         const Json* s = child(ov, section);
         if (!s || !s->is_object()) continue;
         Json& base = object_at(m, section);
@@ -843,8 +847,8 @@ Json ordered(const Json& ov) {
             if (!out.contains(it.key())) out[it.key()] = it.value();
         return out;
     };
-    Json out =
-        reorder(ov, {"$schema", "roles", "limits", "assets", "assetSources", "savers", "mcpServers", "extensions"});
+    Json out = reorder(
+        ov, {"$schema", "roles", "limits", "assets", "assetSources", "savers", "memory", "mcpServers", "extensions"});
     auto each = [&](const char* section, const std::vector<std::string>& names, const std::vector<std::string>& inner) {
         if (!out.contains(section) || !out[section].is_object()) return;
         Json sec = reorder(out[section], names);
@@ -859,6 +863,7 @@ Json ordered(const Json& ov) {
     each("assets", {"image", "sound", "music", "voice", "model3d"}, names_of(kAssetKeys));
     each("assetSources", {"images", "models", "audio", "fonts", "other", "onlyListed"}, {});
     each("savers", names_of(kSaverKeys), {});
+    each("memory", names_of(kMemoryKeys), {});
     each("extensions", names_of(kExtensionGroups), {});
     return out;
 }

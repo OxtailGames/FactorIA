@@ -49,6 +49,14 @@
       "additionalProperties": { "$ref": "#/$defs/toolServer" }
     },
     "extensions": { "$ref": "#/$defs/extensions" },
+    "memory": {
+      "type": "object",
+      "description": "How the project memory (the short facts, decisions and preferences the editor AI keeps in <project>/.factoria/ai/memory.json) looks after itself. `ai.memory_consolidate` tidies it on demand: merges duplicates, drops facts that name a file or command that no longer exists, links related entries, and (when an AI role can be reached) asks a text model for more merges and links, checked against the store. See docs/AI_PROVIDERS.md, \"Project memory\". Example: {\"consolidateEveryRuns\": 10}.",
+      "properties": {
+        "consolidateEveryRuns": { "type": "integer", "minimum": 0, "default": 20, "description": "Tidy the project's memory automatically after every this many finished AI runs of the project (the same pass as ai.memory_consolidate, on the thread that ran the chat, never the UI thread; the old file is kept as memory.json.bak). 0: never; the command still works." }
+      },
+      "additionalProperties": false
+    },
     "savers": {
       "type": "object",
       "description": "The engine's own token savers, which run in FactorIA's own agent loop (the API providers: anthropic, openai-compatible; Claude Code and Codex run their own loops). Their cost counts in the run's costs and limits. Each has a switch in the editor's AI settings > Extensions tab. Loop guard: the same command failing with the same error code three times in one run gets ONE short redirect (what failed, the error's hint, try another way) without asking the model anything. Learned tool groups: the tools a project's runs load from the catalog are counted, and the editor proposes the groups to load up front; applied only when you accept, nothing is ever denied. Project facts: a command that fails the same way in several runs until a fix works proposes one line for the project's AGENTS.md; written only when you accept. `ai.savers` shows the state and the proposals, `ai.saver_group` and `ai.saver_fact` accept or decline them. Example: {\"loopGuard\": true, \"loopGuardJudge\": \"fast\", \"projectFacts\": false}. See docs/AI_PROVIDERS.md, \"Token savers\".",
