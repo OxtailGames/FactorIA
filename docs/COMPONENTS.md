@@ -10456,6 +10456,22 @@ Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets
 | `rules` | array | no | Rules to skip: outline, outline.color, outline.width, value, value.min, value.max, saturation, saturation.min, saturation.max, lightDirection, texelsPerUnit, pixelArt, pixelArt.edges, pixelArt.colours, palette, palette.offShare, maxColorsPerSprite. Omit for every rule. |
 | `remove` | boolean | no | Take the entry back (with `rules`: only those rules). Default false. |
 
+### `style.reference_brief` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm.
+
+Capabilities: read, writeProject
+
+For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame). A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (authority, palette in words and hex, value range, cut rhythm); no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | A path listed in style.references (style.add_reference adds one). Omit to brief every reference; one that cannot be read is listed under `skipped`. |
+| `frames` | integer | no | How many frames of a video are sampled onto the sheet. A picture is one frame. Default 12. |
+| `overwrite` | boolean | no | Measure again even when the brief is up to date. Default false. |
+
 ### `style.set_role` (modifies state)
 
 Since 0.23.0.

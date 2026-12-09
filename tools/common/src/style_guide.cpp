@@ -464,6 +464,24 @@ std::string light_direction_label(double degrees) {
     return best->first;
 }
 
+std::string reference_brief_dir(const std::string& path) {
+    const auto slash = path.find_last_of('/');
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (const auto dot = name.find_last_of('.'); dot != std::string::npos && dot > 0) name.resize(dot);
+    for (char& c : name) {
+        const bool ok =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        if (!ok) c = '_';
+    }
+    if (name.empty()) name = "reference";
+    std::uint32_t h = 2166136261u;
+    for (unsigned char c : path) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return ".factoria/references/" + name + "-" + std::format("{:08x}", h);
+}
+
 bool StyleReference::rules(std::string_view dimension) const {
     return authority.empty() || std::find(authority.begin(), authority.end(), dimension) != authority.end();
 }

@@ -143,6 +143,9 @@ void register_preview_sheet_command(CommandRegistry& registry, const std::string
 void register_check_art_command(CommandRegistry& registry, const std::string& projectDir);      // assets.check_art
 void register_style_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // style.ignore, style.set_role (style_commands.cpp)
+void register_reference_brief_command(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // style.reference_brief (style_reference_brief.cpp)
 void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);     // assets.bake_sheet
 void register_contact_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.contact_sheet
 void register_review_commands(CommandRegistry& registry,

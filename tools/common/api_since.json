@@ -1738,6 +1738,7 @@
     "storage.list": "0.4.0",
     "style.add_reference": "unreleased",
     "style.ignore": "0.23.0",
+    "style.reference_brief": "unreleased",
     "style.set_role": "0.23.0",
     "terrain.create": "0.35.0",
     "terrain.generate": "0.35.0",

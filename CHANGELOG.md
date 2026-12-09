@@ -10,6 +10,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   `authority` a list of `look`, `palette`, `ui`, `motion` and `camera`; a video (`.mpg`) is a valid reference.
   `style.add_reference` adds or updates one. `assets.review` and the image generators send only the references that rule
   `look` or `palette` and say which they left out.
+- `style.reference_brief {path?, frames?, overwrite?}` (M84): measures a style reference into `.factoria/references/<name>-<hash>/`:
+  a contact sheet (a video's frames sampled evenly, with their times), the palette, the value range, the cut rhythm of a
+  video (count, per minute, median shot) and a short summary written from the numbers. The artist and art critic prompts
+  list each reference with its authority and that summary, or say how to make it.
 
 ## 0.49.0
 

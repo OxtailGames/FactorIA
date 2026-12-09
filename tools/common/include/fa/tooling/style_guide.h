@@ -119,6 +119,11 @@ std::string light_direction_label(double degrees);
 // Never throws: every mistake is a StyleProblem with its pointer ("/style/outline/width"), a fix and a "did you mean".
 StyleParse parse_style(const Json& style);
 
+// The project-relative folder where style.reference_brief writes the brief of the reference `path` (a normalized project-relative
+// path): ".factoria/references/<file name without extension>-<8 hex digits of the FNV-1a hash of the path>". It holds brief.json
+// and sheet.png.
+std::string reference_brief_dir(const std::string& path);
+
 // The style of the project whose root is the VFS project root (assets.json, or an empty guide when there is no `style`).
 StyleParse load_style_guide();
 

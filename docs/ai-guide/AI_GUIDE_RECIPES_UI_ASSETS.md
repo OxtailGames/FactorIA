@@ -130,6 +130,7 @@ will, measure it, fix it, and repeat until the check has no `fail`.
 
 Set the house style first (`assets.json` `style`: `prompt`, `references`, `palette`, `outline`, `lightDirection`,
 `texelsPerUnit`, `pixelArt`, `maxColorsPerSprite` (the most colours one picture may use, 2 to 256), `value`, `saturation`; docs/ASSETS.md "House style"): the check and the review only judge what it says.
+A picture or an `.mpg` video in `style.references` is a reference (`style.add_reference`); `style.reference_brief` samples it into a contact sheet, its palette and (video) cut rhythm and a short summary that the artist and art critic read with each reference's authority.
 
 **Art without an image provider.** When `assets.generate_image` fails with `no_provider`, do not draw pixels by hand and do
 not stop: the error lists which providers can make images and which keys would enable one (tell the user which), and two
