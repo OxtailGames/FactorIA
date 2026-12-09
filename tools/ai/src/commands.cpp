@@ -14,6 +14,7 @@
 #include "fa/ai/image_provider.h"
 #include "assets_review.h"
 #include "vfx_review.h"
+#include "review_build_to.h"
 #include "review_fix_step.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/detect.h"
@@ -1124,6 +1125,7 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
     register_assets_review(registry, load, project_dir, *opts);
     register_vfx_review(registry, load, project_dir, *opts);
     register_review_fix_step(registry, load, project_dir, *opts);
+    register_review_build_to(registry, load, project_dir, *opts);
 
     // What each command can do outside the engine's memory (capability.h). The ai.* rows below are the table of the commands
     // registered in this function; the other files declare their own. An agent() scope (the builder roles) gets all of them but

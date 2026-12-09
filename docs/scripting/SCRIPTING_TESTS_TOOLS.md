@@ -218,7 +218,7 @@ keeps this list true.
 <!-- fa-call-not-in-tests -->
 - Not available: `ai.*`, `skills.*`, `assets.generate_image`, `assets.generate_sprite_sheet`, `assets.directions_from_image`, `assets.generate_sound`, `assets.generate_music`,
   `assets.generate_voice`, `assets.generate_model`, `assets.pick`, `assets.review`, `assets.set_provenance`,
-  `image.generate_layer`, `image.inpaint`, `review.fix_step`, `vfx.review`
+  `image.generate_layer`, `image.inpaint`, `review.build_to`, `review.fix_step`, `vfx.review`
 <!-- end -->
 
 ```js

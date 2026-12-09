@@ -558,6 +558,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "project.info",
                                                    "project.test",
                                                    "project.validate",
+                                                   "review.build_to",
                                                    "review.fix_step",
                                                    "review.info",
                                                    "review.list",

@@ -174,6 +174,8 @@ by the artCritic, applied by the artist role behind a checkpoint, captured again
 blind A/B ("which of these two is closer to the reference?", before and after in a fixed order the critic is not told) pick the new
 picture; a tie, a worse picture, an exhausted budget or a failed capture restores the checkpoint. The pictures and the judge's
 answers are in `.factoria/review/fix-NNNN/` and in the result ("Compare with a reference" in the AI guide has the outcomes).
+`review.build_to` loops it under a budget of steps and money, behind one start checkpoint, and saves a contact sheet of the steps in
+`.factoria/review/build-NNNN/`.
 
 ### Candidates for one asset: assets.generate_image count and assets.pick
 

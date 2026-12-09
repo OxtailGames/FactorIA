@@ -371,3 +371,19 @@ and the cost; both pictures are kept in `.factoria/review/fix-NNNN/` (a restore 
 is the new picture. Call it again for the next difference, and stop when it says `nothing_to_fix` or two steps in a row are not
 kept. It needs the artist role enabled and a vision model for the artCritic; it spends money (the capability `Spend`), so give it
 a `maxCostUsd`.
+
+`review.build_to {"reference":"references/mood.png","maxSteps":4,"maxCostUsd":3}` runs that loop for you, to build a scene or change
+one towards a reference (a gameplay video gives layout, camera, HUD and motion through its brief; nothing of the reference is
+copied). It first makes the checkpoint "review.build_to start" (`startCheckpoint`: `checkpoint.restore {"id": ...}` undoes the whole
+run), then calls `review.fix_step` up to `maxSteps` times (default 6, at most 14: a run makes at most 1 + 2 x `maxSteps` checkpoints
+and the project keeps the newest 30). After a step that was not kept the next one fixes the next biggest difference, not the same
+one. After each step the total of the measured severities is compared with the one before; the run stops (`stoppedBecause`) at
+`max_steps`, when the cost budget is spent (`budget`), at a `plateau` (the total did not fall for 2 kept steps in a row, or 3 steps
+in a row were not kept), at `nothing_to_fix`, at a failed step (`step_failed`, with its `error`) or when cancelled: the project is
+then the state after the last kept step. The result lists every step (`dimension`, `outcome`, `kept`, `totalBefore`, `totalAfter`,
+`costUsd`, `picture`), the `start` and `final` pictures with their differences, the cost, and saves `sheet.png` (the reference, the
+start, then the game after each step) and `build.json` in `.factoria/review/build-NNNN/`: show the sheet. Before it starts it
+estimates its cost (`maxSteps` x one step). Above `limits.askAboveUsd`, or with a model whose price is not known, it returns
+`{needsApproval, message, plan, next}` and does nothing, like the paid asset commands: tell the user the plan, and call it again
+with `approved:true` only when they say yes (in the editor a card asks them). An estimate above `limits.maxCostUsd` is an error;
+`maxCostUsd` caps the whole run, and a model whose price is not known counts as 0, so then only `maxSteps` bounds it.
