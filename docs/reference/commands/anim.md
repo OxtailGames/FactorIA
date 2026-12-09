@@ -950,3 +950,30 @@ Give any of `name` (must stay unique), `muted`, `entity` (property and animation
 | `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
 
+## `timeline.snap` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Move cuts, keys and markers onto the beats, bars, half beats or markers of the music.
+
+Capabilities: read, writeProject
+
+Moves the start (`at`) of the items, the time of the property keys and the markers to the nearest point of a grid, keeping every duration. `to` is "beat", "bar" (the first beat of each bar), "half" (every beat and the middle between two) or "marker" (the timeline's own markers). The grid comes from `music` (a .song.json or a sound, through audio.beats), else from the timeline's first music item. `tracks`, `what` and `tolerance` limit what moves; `dryRun` writes nothing. Nothing is written when an item would end past the duration (unless `extendDuration`), two keys would meet, or the parser would refuse the result. Result: {path, to, dryRun, grid, moved, unchanged, farther, snapped: [{track, what, index, from, to}], undo}. Details: docs/animation/ANIMATION_TIMELINE.md, "Cuts on the beat". Example: timeline.snap {"path":"assets/timelines/trailer.timeline.json","to":"bar","tolerance":0.5}
+
+The music starts at `musicAt` seconds on the timeline (default: the `at` of the first music item that plays that file, else 0); `minBpm`, `maxBpm` and `meter` are audio.beats' for a sound. `tracks` names or indexes (default every track except music tracks); `what` is "items", "keys" and/or "markers" (markers move only when `tracks` is not given, and never with `to` "marker"); what is farther than `tolerance` seconds from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). `grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `to` | string ["beat","bar","half","marker"] | yes | What to snap to. |
+| `music` | string | no | Project path of the music (.song.json or a sound). Default: the file of the timeline's first music item. |
+| `musicAt` | number | no | Seconds on the timeline where the music starts (default: the `at` of the music item that plays it, else 0). |
+| `minBpm` | number | no | Sounds only: the slowest tempo to look for (audio.beats). |
+| `maxBpm` | number | no | Sounds only: the fastest tempo to look for (audio.beats). |
+| `meter` | integer | no | Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses). |
+| `tracks` | array | no | Tracks to snap, by name or index (default: every track except music tracks). |
+| `what` | array | no | What to move (default: items, keys and markers). |
+| `tolerance` | number | no | Seconds: what is farther than this from the grid stays where it is. |
+| `dryRun` | boolean | no | Report what would move and write nothing. Default false. |
+| `extendDuration` | boolean | no | Raise the duration when something ends past it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+

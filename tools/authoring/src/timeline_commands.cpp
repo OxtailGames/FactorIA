@@ -397,7 +397,7 @@ const char* kTrackArg =
 
 }  // namespace
 
-void register_timeline_commands(Engine& engine, Engine::Impl& I) {
+void register_timeline_authoring_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     const char* kPathArg =
         R"({"type":"string","x-fa-path":"write","description":"The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere)."})";
@@ -937,6 +937,272 @@ void register_timeline_commands(Engine& engine, Engine::Impl& I) {
         });
 
     I.commands.add(
+        {"timeline.snap", "Move cuts, keys and markers onto the beats, bars, half beats or markers of the music.",
+         "Moves the start (`at`) of the items, the time of the property keys and the markers to the nearest point of a "
+         "grid, keeping every duration. `to` is \"beat\", \"bar\" (the first beat of each bar), \"half\" (every beat "
+         "and "
+         "the middle between two) or \"marker\" (the timeline's own markers). The grid comes from `music` (a "
+         ".song.json "
+         "or a sound, through audio.beats), else from the timeline's first music item. `tracks`, `what` and "
+         "`tolerance` "
+         "limit what moves; `dryRun` writes nothing. Nothing is written when an item would end past the duration "
+         "(unless `extendDuration`), two keys would meet, or the parser would refuse the result. Result: {path, to, "
+         "dryRun, grid, moved, unchanged, farther, snapped: [{track, what, index, from, to}], undo}. Details: "
+         "docs/animation/ANIMATION_TIMELINE.md, \"Cuts on the beat\". Example: timeline.snap "
+         "{\"path\":\"assets/timelines/trailer.timeline.json\",\"to\":\"bar\",\"tolerance\":0.5}" FA_COMMAND_DETAILS
+         "The music starts at `musicAt` seconds on the timeline (default: the `at` of the first music item that plays "
+         "that file, else 0); `minBpm`, `maxBpm` and `meter` are audio.beats' for a sound. `tracks` names or indexes "
+         "(default every track except music tracks); `what` is \"items\", \"keys\" and/or \"markers\" (markers move "
+         "only when `tracks` is not given, and never with `to` \"marker\"); what is farther than `tolerance` seconds "
+         "from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing "
+         "written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the "
+         "same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). "
+         "`grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt}.",
+         schema(
+             R"("to":{"type":"string","enum":["beat","bar","half","marker"],"description":"What to snap to."},
+               "music":{"type":"string","description":"Project path of the music (.song.json or a sound). Default: the file of the timeline's first music item."},
+               "musicAt":{"type":"number","minimum":0,"description":"Seconds on the timeline where the music starts (default: the `at` of the music item that plays it, else 0)."},
+               "minBpm":{"type":"number","description":"Sounds only: the slowest tempo to look for (audio.beats)."},
+               "maxBpm":{"type":"number","description":"Sounds only: the fastest tempo to look for (audio.beats)."},
+               "meter":{"type":"integer","description":"Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses)."},
+               "tracks":{"type":"array","items":{"type":["string","integer"]},"description":"Tracks to snap, by name or index (default: every track except music tracks)."},
+               "what":{"type":"array","items":{"type":"string","enum":["items","keys","markers"]},"description":"What to move (default: items, keys and markers)."},
+               "tolerance":{"type":"number","minimum":0,"description":"Seconds: what is farther than this from the grid stays where it is."},
+               "dryRun":{"type":"boolean","default":false,"description":"Report what would move and write nothing."},
+               "extendDuration":{"type":"boolean","default":false,"description":"Raise the duration when something ends past it."})",
+             R"("path","to")"),
+         false, "anim"},
+        [&I](const Json& a) {
+            const std::string path = need_timeline_path(a, "timeline.snap");
+            Json before = read_doc(path);
+            Json doc = before;
+            const std::string to = a.value("to", std::string());
+            if (to != "beat" && to != "bar" && to != "half" && to != "marker")
+                throw CommandError("invalid_argument", "`to` must be \"beat\", \"bar\", \"half\" or \"marker\".",
+                                   "Example: {\"to\": \"bar\"} cuts on the first beat of each bar.");
+            double tolerance = 1e300;
+            if (a.contains("tolerance") && !a["tolerance"].is_null())
+                tolerance = need_time(a["tolerance"], "tolerance");
+            bool doItems = true, doKeys = true, doMarkers = true;
+            if (a.contains("what") && !a["what"].is_null()) {
+                if (!a["what"].is_array() || a["what"].empty())
+                    throw CommandError("invalid_argument", "`what` must be a non-empty array.",
+                                       "Use [\"items\", \"keys\", \"markers\"] or a part of it.");
+                doItems = doKeys = doMarkers = false;
+                for (const Json& w : a["what"]) {
+                    const std::string s = w.is_string() ? w.get<std::string>() : std::string();
+                    if (s == "items")
+                        doItems = true;
+                    else if (s == "keys")
+                        doKeys = true;
+                    else if (s == "markers")
+                        doMarkers = true;
+                    else
+                        throw CommandError("invalid_argument",
+                                           "`what` has " + describe_json_value(w) + ", not items, keys or markers.",
+                                           "Use [\"items\", \"keys\", \"markers\"] or a part of it.");
+                }
+            }
+            if (to == "marker") doMarkers = false;  // the markers are the grid
+
+            // The grid, in seconds on the timeline.
+            std::vector<double> points;
+            Json gridInfo = Json::object({{"to", to}});
+            if (to == "marker") {
+                if (doc.contains("markers") && doc["markers"].is_array())
+                    for (const Json& m : doc["markers"])
+                        if (m.is_object() && m.contains("t") && m["t"].is_number())
+                            points.push_back(m["t"].get<double>());
+                if (points.empty())
+                    throw CommandError("invalid_argument", "The timeline has no markers to snap to.",
+                                       "Add some with timeline.set {markers: [{t, name}]}, or snap to \"beat\" or "
+                                       "\"bar\" with `music`.");
+                gridInfo = Json::object({{"markers", points.size()}, {"points", points.size()}});
+            } else {
+                std::string music = a.value("music", std::string());
+                double musicAt = -1.0;
+                if (a.contains("musicAt") && !a["musicAt"].is_null()) musicAt = need_time(a["musicAt"], "musicAt");
+                std::string firstMusic;
+                double firstAt = 0.0;
+                bool haveMusicItem = false;
+                for (const Json& tr : tracks_of(doc))
+                    if (tr.value("kind", std::string()) == "music" && tr.contains("items") && tr["items"].is_array())
+                        for (const Json& it : tr["items"]) {
+                            if (!it.is_object() || !it.contains("music") || !it["music"].is_string()) continue;
+                            const std::string f = it["music"].get<std::string>();
+                            if (!haveMusicItem) {
+                                firstMusic = f;
+                                firstAt = it.value("at", 0.0);
+                                haveMusicItem = true;
+                            }
+                            if (!music.empty() && f == music && musicAt < 0) musicAt = it.value("at", 0.0);
+                        }
+                if (music.empty()) {
+                    if (!haveMusicItem)
+                        throw CommandError("invalid_argument",
+                                           "No music to take the beats from: `music` is missing and the timeline has "
+                                           "no music item.",
+                                           "Pass `music`: a .song.json or a sound file, e.g. {\"music\": "
+                                           "\"assets/music/theme.song.json\"}. Or add a music track with "
+                                           "timeline.add_track {kind: \"music\"}.");
+                    music = firstMusic;
+                    if (musicAt < 0) musicAt = firstAt;
+                }
+                if (musicAt < 0) musicAt = 0.0;
+                Json args = Json::object({{"path", music}});
+                for (const char* k : {"minBpm", "maxBpm", "meter"})
+                    if (a.contains(k) && !a[k].is_null()) args[k] = a[k];
+                if (!I.commands.has("audio.beats"))
+                    throw CommandError("failed", "audio.beats is not available in this program.",
+                                       "Snap from the factoria CLI, the editor or an MCP client (they have it).");
+                CommandResult beats = I.commands.call("audio.beats", args);
+                if (!beats.ok)
+                    throw CommandError(beats.error.value("code", std::string("failed")),
+                                       "timeline.snap /music: " + beats.error.value("message", std::string()),
+                                       beats.error.value("hint", std::string()));
+                const Json& list = beats.result[to == "bar" ? "bars" : "beats"];
+                std::vector<double> raw;
+                for (const Json& t : list) raw.push_back(t.get<double>());
+                if (to == "half") {
+                    std::vector<double> halves;
+                    for (std::size_t i = 0; i < raw.size(); ++i) {
+                        halves.push_back(raw[i]);
+                        if (i + 1 < raw.size()) halves.push_back((raw[i] + raw[i + 1]) * 0.5);
+                    }
+                    raw = std::move(halves);
+                }
+                if (raw.empty())
+                    throw CommandError(
+                        "invalid_argument",
+                        "'" + music + "' has no " + std::string(to == "bar" ? "bars" : "beats") + " to snap to" +
+                            (beats.result.contains("message") ? ": " + beats.result["message"].get<std::string>()
+                                                              : std::string(".")),
+                        "Check the file with audio.beats, or give minBpm/maxBpm that fit the music.");
+                for (double t : raw) points.push_back(round_time(musicAt + t));
+                gridInfo = Json::object({{"path", music},
+                                         {"source", beats.result.value("source", std::string())},
+                                         {"bpm", beats.result.value("bpm", 0.0)},
+                                         {"meter", beats.result.value("meter", 0)},
+                                         {"beatCount", beats.result.value("beatCount", 0)},
+                                         {"barCount", beats.result.value("barCount", 0)},
+                                         {"points", points.size()},
+                                         {"musicAt", round_time(musicAt)}});
+                if (beats.result.contains("message")) gridInfo["message"] = beats.result["message"];
+            }
+            std::sort(points.begin(), points.end());
+
+            // The nearest grid point (the earlier one on a tie).
+            enum class Near { Exact, Moves, Far };
+            auto nearest = [&](double t, double& out) {
+                auto hi = std::lower_bound(points.begin(), points.end(), t);
+                double best;
+                if (hi == points.begin())
+                    best = *hi;
+                else if (hi == points.end())
+                    best = points.back();
+                else
+                    best = (t - *std::prev(hi) <= *hi - t) ? *std::prev(hi) : *hi;
+                if (std::fabs(best - t) > tolerance + 1e-9) return Near::Far;
+                out = round_time(best);
+                return std::fabs(out - t) < 1e-9 ? Near::Exact : Near::Moves;
+            };
+
+            const bool extend = a.value("extendDuration", false);
+            Json snapped = Json::array();
+            std::size_t unchanged = 0, farther = 0;
+            double neededEnd = 0.0;
+            auto visit = [&](Json& holder, const char* field, const std::string& trackLabel, const char* what,
+                             std::size_t index, double length) {
+                const double from = holder.value(field, 0.0);
+                double target = from;
+                const Near n = nearest(from, target);
+                if (n == Near::Far) {
+                    ++farther;
+                } else if (n == Near::Exact) {
+                    ++unchanged;
+                } else {
+                    holder[field] = target;
+                    neededEnd = std::max(neededEnd, target + length);
+                    snapped.push_back(Json::object({{"track", trackLabel},
+                                                    {"what", what},
+                                                    {"index", index},
+                                                    {"from", round_time(from)},
+                                                    {"to", target}}));
+                }
+            };
+
+            std::vector<std::size_t> chosen;
+            if (a.contains("tracks") && !a["tracks"].is_null()) {
+                if (!a["tracks"].is_array() || a["tracks"].empty())
+                    throw CommandError("invalid_argument", "`tracks` must be a non-empty array of names or indexes.",
+                                       track_list(doc));
+                for (const Json& sel : a["tracks"])
+                    chosen.push_back(resolve_track(doc, Json::object({{"track", sel}})));
+            } else {
+                for (std::size_t i = 0; i < tracks_of(doc).size(); ++i)
+                    if (tracks_of(doc)[i].value("kind", std::string()) != "music") chosen.push_back(i);
+            }
+            for (std::size_t i : chosen) {
+                Json& tr = track_ref(doc, i);
+                const std::string name = track_name(tr, i);
+                if (is_property(tr)) {
+                    if (!doKeys || !tr.contains("keys") || !tr["keys"].is_array()) continue;
+                    for (std::size_t k = 0; k < tr["keys"].size(); ++k) visit(tr["keys"][k], "t", name, "key", k, 0.0);
+                    for (std::size_t x = 0; x < tr["keys"].size(); ++x)
+                        for (std::size_t y = x + 1; y < tr["keys"].size(); ++y)
+                            if (std::fabs(tr["keys"][x].value("t", 0.0) - tr["keys"][y].value("t", 0.0)) < kTimeEps)
+                                throw CommandError(
+                                    "invalid_argument",
+                                    std::format("/tracks/{}/keys: two keys of '{}' would land on t={}.", i, name,
+                                                tr["keys"][x].value("t", 0.0)),
+                                    "Snap to a finer grid (\"half\"), or give a `tolerance` smaller than the gap "
+                                    "between those keys.");
+                } else {
+                    if (!doItems || !tr.contains("items") || !tr["items"].is_array()) continue;
+                    for (std::size_t k = 0; k < tr["items"].size(); ++k) {
+                        Json& item = tr["items"][k];
+                        const double length = item.contains("duration") && item["duration"].is_number()
+                                                  ? item["duration"].get<double>()
+                                                  : 0.0;
+                        visit(item, "at", name, "item", k, length);
+                    }
+                }
+            }
+            if (doMarkers && !a.contains("tracks") && doc.contains("markers") && doc["markers"].is_array())
+                for (std::size_t k = 0; k < doc["markers"].size(); ++k)
+                    if (doc["markers"][k].is_object()) visit(doc["markers"][k], "t", "(markers)", "marker", k, 0.0);
+            if (neededEnd > 0.0) fit_duration(doc, neededEnd, extend, "A snapped item or key");
+
+            const bool dryRun = a.value("dryRun", false);
+            Json extra = Json::object({{"to", to},
+                                       {"dryRun", dryRun},
+                                       {"grid", gridInfo},
+                                       {"moved", snapped.size()},
+                                       {"unchanged", unchanged},
+                                       {"farther", farther},
+                                       {"snapped", snapped}});
+            auto report = [&](const Json& shown) {
+                Json out =
+                    Json::object({{"path", path}, {"duration", shown["duration"]}, {"tracks", shown["tracks"].size()}});
+                for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = *it;
+                out["undo"] = nullptr;
+                return out;
+            };
+            if (snapped.empty()) return report(doc);
+            try {
+                check_doc(path, canonical(doc));
+            } catch (const CommandError& e) {
+                throw CommandError(e.code,
+                                   std::string("Snapping would make a timeline the parser refuses: ") + e.what(),
+                                   "Snap fewer tracks (`tracks`), use a `tolerance`, or snap to \"half\"; items of one "
+                                   "track that would overlap (fades, music) must stay apart.",
+                                   e.data);
+            }
+            if (dryRun) return report(doc);
+            return commit(path, doc, before, extra);
+        });
+
+    I.commands.add(
         {"timeline.check", "Read a timeline file and list every problem, with its JSON pointer and the fix.",
          "Returns {ok, path, duration, tracks: [{index, name, kind, count}], errors: [{pointer, message, fix}], "
          "warnings: [...], "
@@ -1052,6 +1318,7 @@ void register_timeline_commands(Engine& engine, Engine::Impl& I) {
                                                  {"timeline.set_keys", capability_sets::writes_project()},
                                                  {"timeline.remove_keys", capability_sets::writes_project()},
                                                  {"timeline.move_keys", capability_sets::writes_project()},
+                                                 {"timeline.snap", capability_sets::writes_project()},
                                                  {"timeline.add_item", capability_sets::writes_project()},
                                                  {"timeline.set_item", capability_sets::writes_project()},
                                                  {"timeline.remove_item", capability_sets::writes_project()},

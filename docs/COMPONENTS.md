@@ -1396,12 +1396,12 @@ A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `path` | asset (timeline) | `""` | Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it starts that timeline from the beginning. A file that is missing or has errors is logged once with the JSON pointer of the first problem (`timeline.check` lists them all) and nothing plays. |
-| `autoplay` | bool | `false` | True: the timeline starts by itself the first time the system sees this entity (scene start, or spawn). False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true. |
-| `loop` | bool | `false` | True: at the end the timeline starts again from the beginning (the items at time 0 fire again). False (default): it ends, holds its last frame and `playing` becomes false. |
-| `speed` | float | `1.0` | Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. Range 0.05..20.0. |
-| `playing` | bool | `false` | Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause. Becomes false when a timeline that does not loop ends. Runtime-only (not saved). |
-| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek: the property tracks jump there and no sound, event or command in between fires. Range 0.0..1000000.0. Runtime-only (not saved). |
+| `path` | asset (timeline) | `""` | Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A file that is missing or has errors is logged once, with the JSON pointer of the first problem, and nothing plays. |
+| `autoplay` | bool | `false` | True: the timeline starts by itself the first time the system sees this entity active (scene start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true. |
+| `loop` | bool | `false` | True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the game event "timeline.ended", holds its last picture and `playing` becomes false. |
+| `speed` | float | `1.0` | Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false). Range 0.05..20.0. |
+| `playing` | bool | `false` | Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends. Runtime-only (not saved). |
+| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts from its beginning. Range 0.0..1000000.0. Runtime-only (not saved). |
 | `duration` | float | `0.0` | Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only. Runtime-only (not saved). |
 
 ## UI
@@ -11299,6 +11299,27 @@ Capabilities: read, writeProject
 | `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
 
+## game
+
+### `timeline.play` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Play a timeline document (*.timeline.json) from its start, or from `from` seconds.
+
+Capabilities: read, state
+
+Starts the Timeline component of `entity`, or, with only `path`, the Timeline entity that already has that document (made when the scene has none). `path` on an entity with a Timeline sets its document. The file is read and checked now: an invalid one is an error naming the JSON pointer. The timeline advances with the game clock in fixed steps (game.step, time.scale 0 waits), so the same calls at the same steps give the same result. Its items at `from` fire (the ones before it do not); at the end it sends the game event "timeline.ended" {id, path, time}. Playing one that already plays starts it over. Example: timeline.play {"path":"assets/timelines/trailer.timeline.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline component. Without it: the one with `path`, or the only Timeline of the scene. |
+| `path` | string | no | Project path of the document, e.g. "assets/timelines/trailer.timeline.json". Replaces Timeline.path of `entity`; without `entity` it picks (or makes) the Timeline entity of that document. |
+| `from` | number | no | Seconds into the timeline to start at (clamped to its length). Default 0. |
+| `loop` | boolean | no | Replaces Timeline.loop: start again at the end. A timeline shorter than 0.1 s never loops. |
+
+## anim
+
 ### `timeline.remove_item` (modifies state)
 
 Not released yet (on main after 0.49.0).
@@ -11360,6 +11381,25 @@ Every editing command returns `undo` = {command: "timeline.restore", args: {path
 |---|---|---|---|
 | `timeline` | any | yes | The whole timeline document to write, or null to delete the file. |
 | `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## game
+
+### `timeline.seek` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Move a timeline to a time and show the picture there; nothing fires.
+
+Capabilities: read, state
+
+Sets the time of the Timeline of `entity` (the only one when it is not given) to `t` seconds (clamped to its length). The property tracks (entity and camera moves) are applied at that time at the next step, and the cards, fades and music state follow while it plays; sounds, events, commands and animation starts of the time skipped do not fire. Use it with game.step to look at one moment: timeline.seek {"t": 12.5}, game.step {"frames": 1}, game.screenshot. Example: timeline.seek {"entity":"trailer","t":12.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: the only Timeline of the scene. |
+| `t` | number | yes | Seconds from the start of the timeline. |
+
+## anim
 
 ### `timeline.set` (modifies state)
 
@@ -11432,6 +11472,63 @@ Give any of `name` (must stay unique), `muted`, `entity` (property and animation
 | `field` | string | no | property: the field. |
 | `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.snap` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Move cuts, keys and markers onto the beats, bars, half beats or markers of the music.
+
+Capabilities: read, writeProject
+
+Moves the start (`at`) of the items, the time of the property keys and the markers to the nearest point of a grid, keeping every duration. `to` is "beat", "bar" (the first beat of each bar), "half" (every beat and the middle between two) or "marker" (the timeline's own markers). The grid comes from `music` (a .song.json or a sound, through audio.beats), else from the timeline's first music item. `tracks`, `what` and `tolerance` limit what moves; `dryRun` writes nothing. Nothing is written when an item would end past the duration (unless `extendDuration`), two keys would meet, or the parser would refuse the result. Result: {path, to, dryRun, grid, moved, unchanged, farther, snapped: [{track, what, index, from, to}], undo}. Details: docs/animation/ANIMATION_TIMELINE.md, "Cuts on the beat". Example: timeline.snap {"path":"assets/timelines/trailer.timeline.json","to":"bar","tolerance":0.5}
+
+The music starts at `musicAt` seconds on the timeline (default: the `at` of the first music item that plays that file, else 0); `minBpm`, `maxBpm` and `meter` are audio.beats' for a sound. `tracks` names or indexes (default every track except music tracks); `what` is "items", "keys" and/or "markers" (markers move only when `tracks` is not given, and never with `to` "marker"); what is farther than `tolerance` seconds from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). `grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `to` | string ["beat","bar","half","marker"] | yes | What to snap to. |
+| `music` | string | no | Project path of the music (.song.json or a sound). Default: the file of the timeline's first music item. |
+| `musicAt` | number | no | Seconds on the timeline where the music starts (default: the `at` of the music item that plays it, else 0). |
+| `minBpm` | number | no | Sounds only: the slowest tempo to look for (audio.beats). |
+| `maxBpm` | number | no | Sounds only: the fastest tempo to look for (audio.beats). |
+| `meter` | integer | no | Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses). |
+| `tracks` | array | no | Tracks to snap, by name or index (default: every track except music tracks). |
+| `what` | array | no | What to move (default: items, keys and markers). |
+| `tolerance` | number | no | Seconds: what is farther than this from the grid stays where it is. |
+| `dryRun` | boolean | no | Report what would move and write nothing. Default false. |
+| `extendDuration` | boolean | no | Raise the duration when something ends past it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## game
+
+### `timeline.state`
+
+Not released yet (on main after 0.49.0).
+
+Which timelines play, and where they are.
+
+Capabilities: read
+
+Returns {timelines: [{id, path, playing, ended, time, duration, loop, speed}], count} for the Timeline of `entity`, or for every one. `duration` is 0 until the document has been read (the first step after timeline.play or Timeline.autoplay). Example: timeline.state {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: all of them. |
+
+### `timeline.stop` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Stop a playing timeline where it is.
+
+Capabilities: read, state
+
+Ends the Timeline of `entity` (without `entity`: every one that plays): its music stops and its cards and fades are removed. What the property tracks wrote stays. No "timeline.ended" event is sent. Example: timeline.stop {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: all of them. |
 
 ## ui
 
@@ -13947,10 +14044,10 @@ declare module "factoria" {
      */
     range?: number;
     /**
-     * A subtitle for this sound, plain text. It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
+     * A subtitle for this sound, plain text, or an object that reveals it word by word: { words: [{ t: 0, text: "Find" }, { t: 0.4, text: "the" }, { t: 0.7, text: "light" }] } (t is seconds from the moment the sound starts, ascending; the Captions component shows only the words that have started, like a Timeline card's `words`; `text`, when given, must be the words joined with a space; `speaker` and `seconds` there are the options of the same names; captionKey cannot be combined with words). It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
      * @since 0.2.0
      */
-    caption?: string;
+    caption?: string | { text?: string; words: { t: number; text: string }[]; speaker?: string; seconds?: number };
     /**
      * Localization key of the subtitle (docs/LOCALIZATION.md): the line is the translation in the current language and changes with the language while it shows. `caption`, when also given, is the fallback for a key that no string table has.
      * @since 0.2.0
@@ -16507,6 +16604,80 @@ declare module "factoria" {
   }
 
   /**
+   * One Timeline component as timeline.state() and the other timeline calls report it.
+   * @since unreleased
+   */
+  export interface TimelineState {
+    /**
+     * The entity's id.
+     * @since unreleased
+     */
+    id: string;
+    /**
+     * The document the Timeline plays.
+     * @since unreleased
+     */
+    path: string;
+    /**
+     * True while it advances.
+     * @since unreleased
+     */
+    playing: boolean;
+    /**
+     * True when a timeline that does not loop reached its end and has not played since.
+     * @since unreleased
+     */
+    ended: boolean;
+    /**
+     * Seconds into the timeline (rounded to milliseconds).
+     * @since unreleased
+     */
+    time: number;
+    /**
+     * Length of the document in seconds; 0 until the first step after it was started.
+     * @since unreleased
+     */
+    duration: number;
+    /**
+     * Whether it starts again at the end.
+     * @since unreleased
+     */
+    loop: boolean;
+    /**
+     * Timeline.speed.
+     * @since unreleased
+     */
+    speed: number;
+  }
+
+  /**
+   * Timeline documents (*.timeline.json, docs/animation/ANIMATION_TIMELINE.md): tracks on one time line (entity and camera moves, cards, fades, sounds, music, events, commands). The same as the timeline.* commands; the timeline follows the game clock in fixed steps.
+   * @since unreleased
+   */
+  export interface TimelineAPI {
+    /**
+     * Plays a timeline from its start (or from `options.from` seconds; its items at that time fire, the ones before do not). `target` is an Entity with a Timeline component (or its id), or the path of a document (a string ending in ".timeline.json"): a path plays it on the Timeline entity that already has it, or on one the call makes. Without a target it is the only Timeline of the scene. `loop` replaces Timeline.loop. The file is read and checked now: an unreadable or invalid one throws with the JSON pointer of the problem. At its end it sends the game event "timeline.ended" {id, path, time}, so a script can wait for it with world.on.
+     * @since unreleased
+     */
+    play(target?: Entity | string, options?: { from?: number; loop?: boolean }): TimelineState;
+    /**
+     * Stops a timeline where it is (every playing one without an argument): its music stops and its cards and fades go. What its property tracks wrote stays. No "timeline.ended" event.
+     * @since unreleased
+     */
+    stop(entity?: Entity | string): void;
+    /**
+     * Moves a timeline to `t` seconds (clamped to its length). Its property tracks, cards and fades show that time at the next step; no sound, event or command of the time skipped fires.
+     * @since unreleased
+     */
+    seek(t: number, entity?: Entity | string): TimelineState;
+    /**
+     * The Timeline components of the scene (or of `entity`): id, path, playing, ended, time, duration, loop, speed.
+     * @since unreleased
+     */
+    state(entity?: Entity | string): TimelineState[];
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -16865,10 +17036,10 @@ declare module "factoria" {
      */
     speak(text: string, opts?: { interrupt?: boolean }): void;
     /**
-     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. Same as the ui.caption command. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }).
+     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. `words` ([{ t, text }], t in seconds from now, ascending, each before `seconds`) reveals the line word by word: only the words that have started show, and `text` is then "" (the words joined with a space). The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. The ui.caption command has no words. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }); ui.caption("", 2, { words: [{ t: 0, text: "Watch" }, { t: 0.5, text: "out!" }] }).
      * @since 0.2.0
      */
-    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string }): void;
+    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string; words?: { t: number; text: string }[] }): void;
     /**
      * Removes every caption now, also the ones of sounds that still play (the sounds are not stopped). Same as the ui.clear_captions command.
      * @since 0.2.0
@@ -18372,6 +18543,12 @@ declare module "factoria" {
    * @since 0.17.0
    */
   export const vfx: VfxAPI;
+
+  /**
+   * Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call.
+   * @since unreleased
+   */
+  export const timeline: TimelineAPI;
 
   /**
    * Game UI events and focus, text measurement.
@@ -24357,32 +24534,32 @@ declare module "factoria" {
    */
   export interface TimelineComponent {
     /**
-     * Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it starts that timeline from the beginning. A file that is missing or has errors is logged once with the JSON pointer of the first problem (`timeline.check` lists them all) and nothing plays. (asset path: timeline)
+     * Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A file that is missing or has errors is logged once, with the JSON pointer of the first problem, and nothing plays. (asset path: timeline)
      * @since unreleased
      */
     path: string;
     /**
-     * True: the timeline starts by itself the first time the system sees this entity (scene start, or spawn). False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true.
+     * True: the timeline starts by itself the first time the system sees this entity active (scene start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true.
      * @since unreleased
      */
     autoplay: boolean;
     /**
-     * True: at the end the timeline starts again from the beginning (the items at time 0 fire again). False (default): it ends, holds its last frame and `playing` becomes false.
+     * True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the game event "timeline.ended", holds its last picture and `playing` becomes false.
      * @since unreleased
      */
     loop: boolean;
     /**
-     * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed.
+     * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false).
      * @since unreleased
      */
     speed: number;
     /**
-     * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause. Becomes false when a timeline that does not loop ends.
+     * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends.
      * @since unreleased
      */
     playing: boolean;
     /**
-     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek: the property tracks jump there and no sound, event or command in between fires.
+     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts from its beginning.
      * @since unreleased
      */
     time: number;

@@ -18,6 +18,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   `timeline.set_track`, `timeline.remove_track`, `timeline.set_keys`, `timeline.remove_keys`, `timeline.move_keys`, `timeline.add_item`,
   `timeline.set_item`, `timeline.remove_item`, `timeline.restore` (undo) and `timeline.check` make, edit and check one: every edit is
   checked with the game's parser, written atomically and returns its undo, and `factoria validate` reports a broken `*.timeline.json`.
+- **Cuts on the beat, captions word by word (M86).** `timeline.snap {path, to, music?, tracks?, what?, tolerance?, dryRun?}` moves the
+  items, property keys and markers of a timeline onto the beats, bars, half beats or markers of its music (the grid of `audio.beats`),
+  keeping durations, refusing what would end past the duration or overlap, with `dryRun` and an undo. A subtitle can reveal its words at
+  their own times: `ui.caption(text, seconds, { words })` and `audio.play(path, { caption: { words } })`, like a Timeline card's `words`.
 - **Checking a recording (M86).** `video.check {path, store?, intended?, maxFrames?, out?}` finds black and frozen stretches,
   text that is hard to read (low contrast, too small at the size a store shows the video, cut off) or outside a store's safe
   margins, and a soundtrack that is too loud, too quiet, clipping or silent, without anyone watching; each finding has its
