@@ -7,6 +7,7 @@ commands.
 ## Pages
 
 - [Budgets by area](performance/PERFORMANCE_AREAS.md): What each budget covers: 2D lights, render interpolation, path finding, startup, loading, script budgets, background loading.
+- [Asset budgets and the optimisation report](performance/PERFORMANCE_BUDGETS.md): The `budgets` key of factoria.json per platform, `assets.optimize_report` (what each file costs and how to cut it) and the GPU memory of a scene.
 - [Profiler and job threads](performance/PERFORMANCE_PROFILING.md): Finding what is slow: the profiler and the job threads.
 - [Microbenchmarks](performance/PERFORMANCE_BENCH.md): Microbenchmarks (fa_bench).
 

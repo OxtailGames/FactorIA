@@ -222,6 +222,45 @@ TEST_CASE("project: runtime.scriptMemoryMB and scriptFrameBudgetMs take a number
     }
 }
 
+TEST_CASE("project: budgets take a number or a number per platform, and say what is wrong") {
+    auto load = [](const std::string& tag, const std::string& budgets) {
+        const std::string text = R"({"name":"x","budgets":)" + budgets + "}";
+        TempProject p(tag, text.c_str(), nullptr);
+        return load_project(p.path());
+    };
+    CHECK(load("bud_ok", R"({"textureMemoryMB":256,"maxTextureSize":{"default":4096,"web":1024,"android":2048},
+                             "sceneMemoryMB":{"ios":512},"modelTriangles":20000,"meshMemoryMB":64})")
+              .ok());
+    {  // an unknown key: pointer and did you mean
+        auto r = load("bud_key", R"({"textureMemory":256})");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/budgets/textureMemory") != std::string::npos);
+        CHECK(r.error().hint.find("textureMemoryMB") != std::string::npos);
+    }
+    {  // a wrong type
+        auto r = load("bud_type", R"({"textureMemoryMB":"lots"})");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/budgets/textureMemoryMB") != std::string::npos);
+    }
+    {  // out of range
+        auto r = load("bud_range", R"({"maxTextureSize":8})");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/budgets/maxTextureSize") != std::string::npos);
+        CHECK(r.error().message.find("at least 64, at most 16384") != std::string::npos);
+    }
+    {  // a platform that does not exist
+        auto r = load("bud_platform", R"({"textureMemoryMB":{"andriod":128}})");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/budgets/textureMemoryMB/andriod") != std::string::npos);
+        CHECK(r.error().hint.find("android") != std::string::npos);
+    }
+    {  // not an object
+        auto r = load("bud_obj", "512");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/budgets") != std::string::npos);
+    }
+}
+
 TEST_CASE("project: find_project_root walks up; schema matches schemas/project.schema.json") {
     TempProject p("proj_root");
     stdfs::create_directories(p.dir / "a" / "b");

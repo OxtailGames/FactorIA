@@ -958,6 +958,158 @@
         }
       }
     },
+    "budgets": {
+      "type": "object",
+      "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
+      "additionalProperties": false,
+      "properties": {
+        "maxTextureSize": {
+          "description": "The longest side of a texture the platform should ship, in pixels (assets.optimize_report lists the textures over it). A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 64,
+              "maximum": 16384
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 64,
+                "maximum": 16384
+              }
+            }
+          ]
+        },
+        "textureMemoryMB": {
+          "description": "GPU memory of the textures of the whole project on the platform, in megabytes. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 65536
+              }
+            }
+          ]
+        },
+        "meshMemoryMB": {
+          "description": "GPU memory of the meshes of the whole project on the platform (vertex and index buffers), in megabytes. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 65536
+              }
+            }
+          ]
+        },
+        "sceneMemoryMB": {
+          "description": "GPU memory one scene may need: textures, meshes, environment map, lightmaps, shadow atlas and render targets (an estimate), in megabytes. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 65536
+              }
+            }
+          ]
+        },
+        "modelTriangles": {
+          "description": "Triangles of one model at its highest detail. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 100,
+              "maximum": 100000000
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 100,
+                "maximum": 100000000
+              }
+            }
+          ]
+        }
+      }
+    },
     "importLimits": {
       "type": "object",
       "description": "Size limits every asset importer and decoder checks BEFORE it allocates what a file asks for (docs/assets/ASSETS_IMPORT.md, \"Import limits\"). A file over a limit is refused with an error that names the file, the limit and this setting. Leave a key out to keep its default; raise it when a file is meant to be that large, lower it to refuse hostile files earlier.",
