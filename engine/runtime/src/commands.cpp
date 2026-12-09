@@ -1047,6 +1047,9 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"game.state", "Dump the game state as JSON: entities, physics, script errors, recent warnings, render stats.",
          "Filters: entities (ids), components (names to include), includeDefaults, maxEntities (default 200). "
+         "`complete` is false when the entity list was cut by maxEntities (`truncated` is then true) or an asked "
+         "entity "
+         "does not exist (`missingEntities`): a test must not read it as \"not there\". "
          "Example: game.state {\"entities\":[\"player\"],\"components\":[\"Transform\",\"RigidBody2D\"]}",
          parse_schema(R"({"type":"object","properties":{
                "entities":{"type":"array","items":{"type":"string"},"description":"Only these entity ids."},
@@ -1257,32 +1260,56 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                                  {"logs", list}});
         });
 
-    I.commands.add({"ui.state",
-                    "List the UI widgets on screen (Panel, Button, Toggle, Slider, TextField, ScrollList, TouchStick, "
-                    "TouchButton, and screen-space Text) and which has focus.",
-                    "Returns {focused, hovered, tooltip, widgets: [{id, kind, rect: [x, y, w, h], focused, hovered, "
-                    "pressed, interactable, visible, value?, text?}]} in reading order (top to bottom, then left to "
-                    "right). Only widgets that are active in the hierarchy are listed. rect is in design pixels, "
-                    "top-left origin, +Y down: click a widget with game.input {\"mouse\": {\"position\": [x, y], "
-                    "\"left\": true}} or move the focus with the ui_up / ui_down / ui_left / ui_right and ui_submit "
-                    "actions (game.input {\"press\": [\"ui_down\"]}). `visible` is false when a ScrollList clips the "
-                    "widget away entirely, and for an on-screen gamepad control that is hidden (touchOnly while the "
-                    "player is not using touch). `value` is a Toggle's boolean, a Slider's number or a TouchStick's "
-                    "[x, y]; `pressed` of a TouchStick or TouchButton is a finger holding it (drive one with "
-                    "game.input {\"touch\": ...}); `text` is a Button's or TouchButton's text, a Toggle's or Slider's "
-                    "label or a TextField's contents. Screen-space Text entities (space \"screen\") follow the "
-                    "widgets as {id, kind: \"Text\", rect, text} (they are never focused or pressed; use it to check "
-                    "where HUD text is). Example: ui.state {}" FA_COMMAND_DETAILS
-                    "`textScale` is the text size option (ui.set_text_scale) and `uiScale` the interface scale "
-                    "(ui.set_scale); every rect already includes both. `tooltip` is the tooltip on screen now "
-                    "({title, lines, rect, source, widget}, rect in pixels) or null (docs/MENUS.md, \"Tooltips\").",
-                    parse_schema(R"({"type":"object","properties":{}})"), true, "ui"},
-                   [&engine, &I](const Json&) {
-                       Json state = I.ui.state(I.world, I.design_size(), I.measure());
-                       state["textScale"] = engine.text_scale();
-                       state["uiScale"] = engine.ui_scale();
-                       return state;
-                   });
+    I.commands.add(
+        {"ui.state",
+         "List the UI widgets on screen (Panel, Button, Toggle, Slider, TextField, ScrollList, TouchStick, "
+         "TouchButton, and screen-space Text) and which has focus.",
+         "Returns {focused, hovered, tooltip, widgets: [{id, kind, rect: [x, y, w, h], focused, hovered, "
+         "pressed, interactable, visible, value?, text?}]} in reading order (top to bottom, then left to "
+         "right). Only widgets that are active in the hierarchy are listed. rect is in design pixels, "
+         "top-left origin, +Y down: click a widget with game.input {\"mouse\": {\"position\": [x, y], "
+         "\"left\": true}} or move the focus with the ui_up / ui_down / ui_left / ui_right and ui_submit "
+         "actions (game.input {\"press\": [\"ui_down\"]}). `visible` is false when a ScrollList clips the "
+         "widget away entirely, and for an on-screen gamepad control that is hidden (touchOnly while the "
+         "player is not using touch). `value` is a Toggle's boolean, a Slider's number or a TouchStick's "
+         "[x, y]; `pressed` of a TouchStick or TouchButton is a finger holding it (drive one with "
+         "game.input {\"touch\": ...}); `text` is a Button's or TouchButton's text, a Toggle's or Slider's "
+         "label or a TextField's contents. Screen-space Text entities (space \"screen\") follow the "
+         "widgets as {id, kind: \"Text\", rect, text} (they are never focused or pressed; use it to check "
+         "where HUD text is). Example: ui.state {}" FA_COMMAND_DETAILS
+         "`textScale` is the text size option (ui.set_text_scale) and `uiScale` the interface scale "
+         "(ui.set_scale); every rect already includes both. `tooltip` is the tooltip on screen now "
+         "({title, lines, rect, source, widget}, rect in pixels) or null (docs/MENUS.md, \"Tooltips\"). "
+         "`within` lists only that widget and the widgets under it in the scene hierarchy. `complete` is true "
+         "today (every visible widget is listed) and is kept for a future cap: if it is ever false, never read "
+         "the list as \"not there\".",
+         parse_schema(R"({"type":"object","properties":{
+               "within":{"type":"string","description":"Entity id of a widget: list only it and the widgets under it (its children, their children...), in the same order. An id that is no listed widget is an error that suggests the widget ids."}}})"),
+         true, "ui"},
+        [&engine, &I](const Json& a) {
+            Entity root = kNullEntity;
+            if (a.contains("within") && !a["within"].is_string())
+                throw CommandError("invalid_argument", "/within must be a string (a widget id).",
+                                   "Use an id from ui.state's widgets, e.g. {\"within\":\"menu\"}.");
+            if (a.contains("within")) root = I.world.find(a["within"].get<std::string>());
+            Json state = I.ui.state(I.world, I.design_size(), I.measure(), root);
+            if (a.contains("within") && (!root || state["widgets"].empty())) {
+                const std::string id = a["within"].get<std::string>();
+                std::vector<std::string> ids;
+                const Json everything = I.ui.state(I.world, I.design_size(), I.measure());
+                for (const Json& wj : everything["widgets"]) ids.push_back(wj["id"].get<std::string>());
+                throw CommandError("invalid_argument",
+                                   "/within: '" + id + "' is " +
+                                       (root ? "not a UI widget, and has none under it, that is active in "
+                                               "the hierarchy."
+                                             : "no entity."),
+                                   ids.empty() ? "This scene has no UI widgets; ui.state {} lists them."
+                                               : did_you_mean(id, ids));
+            }
+            state["textScale"] = engine.text_scale();
+            state["uiScale"] = engine.ui_scale();
+            return state;
+        });
 
     I.commands.add(
         {"ui.reset_layout_positions",

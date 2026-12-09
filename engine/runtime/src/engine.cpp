@@ -2094,8 +2094,13 @@ Json Engine::state(const Json& query) {
     std::vector<Entity> list;
     Json missing = Json::array();
     if (query.contains("entities") && query["entities"].is_array()) {
+        std::size_t at = 0;
         for (const Json& id : query["entities"]) {
-            if (!id.is_string()) continue;
+            if (!id.is_string())
+                throw CommandError("invalid_argument",
+                                   "/entities/" + std::to_string(at) + " is " + id.dump() + ", not an entity id.",
+                                   "Give a list of entity id strings, e.g. {\"entities\":[\"hero\",\"door\"]}.");
+            ++at;
             Entity e = w.find(id.get<std::string>());
             if (e)
                 list.push_back(e);
@@ -2132,6 +2137,9 @@ Json Engine::state(const Json& query) {
     out["entities"] = ents;
     if (ents.size() < list.size()) out["truncated"] = true;
     if (!missing.empty()) out["missingEntities"] = missing;
+    // false when the list of entities is cut by maxEntities or names an entity that does not exist (what the recent
+    // logs and script errors show is a window by design, not part of this).
+    out["complete"] = ents.size() >= list.size() && missing.empty();
     out["physics"] = I.physics.debug_state(w);
     Json errs = Json::array();
     for (const ScriptError& e : I.scripts.errors()) errs.push_back(script_error_json(e));

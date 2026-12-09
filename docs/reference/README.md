@@ -555,6 +555,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`play.auto`](commands/play.md#playauto-modifies-state): Let the game play itself, headless and fast, and write the run as a play session: phases, score, how it ended, problems found, pictures. _Since 0.18.0._
 - [`play.report`](commands/play.md#playreport): What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
 - [`play.sessions`](commands/play.md#playsessions): List the recent play sessions (recorded by the editor on Play .. Stop, or by play.auto), newest first.
+- [`play.to_test`](commands/play.md#playto_test-modifies-state): Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees. _Since 0.49.0._
 
 ### [project](commands/project.md)
 

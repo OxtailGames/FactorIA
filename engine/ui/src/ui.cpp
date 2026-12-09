@@ -899,16 +899,18 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
 }
 
 // ----------------------------------------------------------------------------------------------------------- state --
-Json UiSystem::state(const World& w, Vec2 design, const VisualMeasure& measure) const {
+Json UiSystem::state(const World& w, Vec2 design, const VisualMeasure& measure, Entity within) const {
+    const auto in_scope = [&](Entity e) { return !within || e == within || w.is_ancestor(within, e); };
     std::vector<Item> items;
     for (Entity e : w.entities()) {
         const UiKind k = ui_kind(w, e);
-        if (k == UiKind::None || !w.active_in_hierarchy(e)) continue;
+        if (k == UiKind::None || !w.active_in_hierarchy(e) || !in_scope(e)) continue;
         const UiControl* c = control_of(w, e);
         items.push_back(ui_detail::widget_item(w, e, k, design, 0, c && c->interactable, true));
     }
     for (Item& it : ui_detail::interactable_items(w, design, measure, kNullEntity, project_, &lastPointer_,
                                                   mask_at(&lastPointer_))) {
+        if (!in_scope(it.e)) continue;
         it.interactable = w.get<Interactable>(it.e)->enabled;
         items.push_back(std::move(it));
     }
@@ -962,7 +964,8 @@ Json UiSystem::state(const World& w, Vec2 design, const VisualMeasure& measure) 
     std::vector<std::pair<Rect, Entity>> texts;
     for (Entity e : w.entities()) {
         const Text* t = w.get<Text>(e);
-        if (!t || t->space != RenderSpace::Screen || !w.active_in_hierarchy(e)) continue;
+        if (!t || t->space != RenderSpace::Screen || !w.active_in_hierarchy(e) || !in_scope(e)) continue;
+        // An empty Text draws nothing and has no rectangle on purpose; one with text and a size always has one.
         if (const std::optional<Rect> r = ui_screen_rect(w, e, design, measure)) texts.push_back({*r, e});
     }
     std::stable_sort(texts.begin(), texts.end(), [](const auto& a, const auto& b) {
@@ -984,11 +987,13 @@ Json UiSystem::state(const World& w, Vec2 design, const VisualMeasure& measure) 
         if (ui_text_overflowed(w, e, design, measure)) j["overflowed"] = true;
         list.push_back(std::move(j));
     }
-    return Json::object({{"focused", focus_ && w.alive(focus_) ? Json(w.id_of(focus_)) : Json(nullptr)},
-                         {"hovered", hover_ && w.alive(hover_) ? Json(w.id_of(hover_)) : Json(nullptr)},
-                         {"uiScale", ui_scale_clamped(w.ui_scale())},
-                         {"tooltip", ui_tooltip_json(w.ui_tooltip(), ui_scale_clamped(w.ui_scale()))},
-                         {"widgets", std::move(list)}});
+    Json out = Json::object({{"focused", focus_ && w.alive(focus_) ? Json(w.id_of(focus_)) : Json(nullptr)},
+                             {"hovered", hover_ && w.alive(hover_) ? Json(w.id_of(hover_)) : Json(nullptr)},
+                             {"uiScale", ui_scale_clamped(w.ui_scale())},
+                             {"tooltip", ui_tooltip_json(w.ui_tooltip(), ui_scale_clamped(w.ui_scale()))},
+                             {"widgets", std::move(list)},
+                             {"complete", true}});  // every visible widget is listed; kept for a future cap
+    return out;
 }
 
 }  // namespace fa

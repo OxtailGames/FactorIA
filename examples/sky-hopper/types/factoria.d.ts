@@ -14048,6 +14048,21 @@ declare module "factoria:test" {
      */
     state(): Json;
     /**
+     * Steps the game until nothing moved for `quietMs` of engine time in a row (default 200; counted in frames of the fixed step, never the wall clock) and returns { frames, ms }, the frames stepped and the engine time they took. What counts as moving: every field of every widget `ui.state` lists (id, rect, text, value, visible, interactable), the `game.state` keys named in `keys` (without `keys` state is not watched; a dotted path such as "input.mouse" reaches inside a key), and the tweens: one that is still running and ends sooner or later holds settle back, one that repeats forever (repeat: Infinity) is idle motion and counts only through what it changes. `within` (a widget id) watches only that widget and the ones under it; the state and the tweens are watched whatever it says. `timeoutMs` is required (engine time to wait at most); past it settle throws and names what kept moving: the key with its last two values, the widget id and field, the tween's target and property, an endless tween as such, and how to fix it (a larger timeout, fewer keys, `within`). Use it after a click, a scene change or a menu transition instead of a guessed game.step(n). Example: game.click("start"); game.settle({ timeoutMs: 3000 }).
+     * @since 0.49.0
+     */
+    settle(options: { timeoutMs: number; quietMs?: number; keys?: string[]; within?: string }): { frames: number; ms: number };
+    /**
+     * What the game shows now: `scene` is the loaded scene path, `widgets` the widgets of `ui.state` (id, text and value when they have one, visible, interactable; only `within` and the widgets under it when given), `state` the `game.state` keys named in `keys` (a dotted path reaches inside a key), `errors` the number of errors the game logged since the test began. `complete` is false when something could not be observed (a key game.state does not have, widgets ui.state could not list, entities game.state cut): `missing` says what, and an incomplete observation never means that something is not there. Example: const o = game.observe({ keys: ["score"] }).
+     * @since 0.49.0
+     */
+    observe(options?: { keys?: string[]; within?: string }): { scene: string; widgets: { id: string; text?: string; value?: number | boolean | number[]; visible: boolean; interactable: boolean }[]; state: { [key: string]: Json }; errors: number; complete: boolean; missing?: string[] };
+    /**
+     * Fails the test unless the game shows what `expected` says. `expected` is a part of a game.observe() result and only the fields given are compared: `widgets` by id (a widget the observation lacks fails; numbers match within 1e-5), `state` by key (the keys are the ones observed; an object you give is a subset of the seen one, so { nested: { a: 1 } } ignores its other fields, while a list must match element by element), `scene`, `errors`. The game is observed fresh on every call, never an earlier observation, and the UI only when `widgets` is given. `step` labels the step in the failure, e.g. "3: click start". A mismatch throws with the step, each expected and seen value and the path of a screenshot it saved (`.factoria/test-failures/<file name>-<hash of its path>/<test index>-<test name>-<step number>.png`, so no two tests, files or steps share one; or why there is none); an observation that is incomplete (see game.observe) fails as incomplete, never as "not there". Example: game.expectSeen({ widgets: [{ id: "start", text: "Play" }], state: { score: 0 } }, "1: menu").
+     * @since 0.49.0
+     */
+    expectSeen(expected: { scene?: string; widgets?: { id: string; text?: string; value?: number | boolean | number[]; visible?: boolean; interactable?: boolean }[]; state?: { [key: string]: Json }; errors?: number }, step?: string, options?: { within?: string }): void;
+    /**
      * Sounds played since the current test started (cleared before each test), oldest first. Assert with expect(game.audioLog()).toContainPlayed("assets/sfx/jump.wav").
      */
     audioLog(): AudioPlay[];

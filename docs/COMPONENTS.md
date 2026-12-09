@@ -5165,7 +5165,7 @@ Dump the game state as JSON: entities, physics, script errors, recent warnings, 
 
 Capabilities: read
 
-Filters: entities (ids), components (names to include), includeDefaults, maxEntities (default 200). Example: game.state {"entities":["player"],"components":["Transform","RigidBody2D"]}
+Filters: entities (ids), components (names to include), includeDefaults, maxEntities (default 200). `complete` is false when the entity list was cut by maxEntities (`truncated` is then true) or an asked entity does not exist (`missingEntities`): a test must not read it as "not there". Example: game.state {"entities":["player"],"components":["Transform","RigidBody2D"]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8253,6 +8253,26 @@ Each session is a folder .factoria/sessions/<yyyymmdd-hhmmss>/ written when the 
 |---|---|---|---|
 | `max` | integer | no | How many sessions to list. Default 10. |
 
+### `play.to_test` (modifies state)
+
+Since 0.49.0.
+
+Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees.
+
+Capabilities: read, writeProject
+
+Plays a recorded session (play.sessions lists them; the editor's Play and play.auto write them) or an input replay file in a second headless engine and writes tests/<name>.test.js. At every click, tap, key press, action press or Back press it writes a step: a click or tap on an interactable widget becomes game.click("<widget id>") (the topmost widget under the pointer), a click on anything else becomes game.click({ x, y }) ("by position", counted in byPosition: it breaks when the layout moves), keys and actions become game.tapKey / game.keyDown / game.press. After each step the test calls game.settle (waits until nothing moved for 200 ms of engine time) and game.expectSeen with what the game showed: the scene, the error count, the widgets that are new or changed since the step before (id, text, value, visible, interactable) and the game.state keys you named in `keys`. Step 0 loads the scene and lists every widget. docs/DEBUGGING.md, "From a session to a test".
+
+The test is a record of what the game did when it was written, not of what it should do: read it, drop what does not matter, and write it again with overwrite after a deliberate change. A step that could not be observed completely (a widget list ui.state could not finish, a key game.state does not have, a game that never settles) is never dropped and never passes: it stays in the test as a throw that names the step, what could not be observed and how to write it again, and is counted in `incomplete`. Holds longer than 2 frames keep the key down for as many frames; two inputs held at the same time are played one after the other; gamepad input, the clipboard and http answers are not turned into steps (`skipped` and nextSteps say so). The recorded inputs are played one after another, each followed by game.settle: the time between two inputs is NOT reproduced, so a bug that depends on how long the player waited may not reproduce. The first incomplete step stops the run (the steps so far and that throw are written; `stoppedAt` says where). A click on a Slider that is not near its centre is written by position, since game.click("id") clicks the centre. Scene props the player changed are not kept. The errors the game logged during the replay become game.expectErrors lines. A recording of more than 200 inputs is refused. Refuses to overwrite an existing file unless overwrite is true. Example: {"session":"20260131-142500","keys":["score"]}. Returns {path, steps (the inputs played), recordedInputs, stoppedAt (null, or the step where an incomplete one stopped the run), byId, byPosition, incomplete, nextSteps, scene, skipped}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists). Give exactly one of session and input. |
+| `input` | string | no | Project-relative input replay file ({"frames": {...}}, what input.record or factoria run --input uses). The test starts in the project's main scene. Give exactly one of session and input. Path the command reads. |
+| `out` | string | no | Project-relative file to write; must end in .test.js. Default: tests/<session>.test.js (tests/<file name>.test.js for an input file). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `keys` | array | no | game.state keys to watch and to check after every step, such as "score" (a dotted name reaches inside one). Default: none; the test checks the scene, the widgets and the error count. |
+| `overwrite` | boolean | no | Replace the file when it exists. Without it an existing file is an error, so a test you edited is never lost. Default false. |
+
 ## project
 
 ### `player.run_ios_sim` (modifies state)
@@ -10991,7 +11011,11 @@ Capabilities: read
 
 Returns {focused, hovered, tooltip, widgets: [{id, kind, rect: [x, y, w, h], focused, hovered, pressed, interactable, visible, value?, text?}]} in reading order (top to bottom, then left to right). Only widgets that are active in the hierarchy are listed. rect is in design pixels, top-left origin, +Y down: click a widget with game.input {"mouse": {"position": [x, y], "left": true}} or move the focus with the ui_up / ui_down / ui_left / ui_right and ui_submit actions (game.input {"press": ["ui_down"]}). `visible` is false when a ScrollList clips the widget away entirely, and for an on-screen gamepad control that is hidden (touchOnly while the player is not using touch). `value` is a Toggle's boolean, a Slider's number or a TouchStick's [x, y]; `pressed` of a TouchStick or TouchButton is a finger holding it (drive one with game.input {"touch": ...}); `text` is a Button's or TouchButton's text, a Toggle's or Slider's label or a TextField's contents. Screen-space Text entities (space "screen") follow the widgets as {id, kind: "Text", rect, text} (they are never focused or pressed; use it to check where HUD text is). Example: ui.state {}
 
-`textScale` is the text size option (ui.set_text_scale) and `uiScale` the interface scale (ui.set_scale); every rect already includes both. `tooltip` is the tooltip on screen now ({title, lines, rect, source, widget}, rect in pixels) or null (docs/MENUS.md, "Tooltips").
+`textScale` is the text size option (ui.set_text_scale) and `uiScale` the interface scale (ui.set_scale); every rect already includes both. `tooltip` is the tooltip on screen now ({title, lines, rect, source, widget}, rect in pixels) or null (docs/MENUS.md, "Tooltips"). `within` lists only that widget and the widgets under it in the scene hierarchy. `complete` is true today (every visible widget is listed) and is kept for a future cap: if it is ever false, never read the list as "not there".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `within` | string | no | Entity id of a widget: list only it and the widgets under it (its children, their children...), in the same order. An id that is no listed widget is an error that suggests the widget ids. |
 
 ### `ui.stop_speaking` (modifies state)
 
@@ -26268,6 +26292,21 @@ declare module "factoria:test" {
      * JSON dump of the game state.
      */
     state(): Json;
+    /**
+     * Steps the game until nothing moved for `quietMs` of engine time in a row (default 200; counted in frames of the fixed step, never the wall clock) and returns { frames, ms }, the frames stepped and the engine time they took. What counts as moving: every field of every widget `ui.state` lists (id, rect, text, value, visible, interactable), the `game.state` keys named in `keys` (without `keys` state is not watched; a dotted path such as "input.mouse" reaches inside a key), and the tweens: one that is still running and ends sooner or later holds settle back, one that repeats forever (repeat: Infinity) is idle motion and counts only through what it changes. `within` (a widget id) watches only that widget and the ones under it; the state and the tweens are watched whatever it says. `timeoutMs` is required (engine time to wait at most); past it settle throws and names what kept moving: the key with its last two values, the widget id and field, the tween's target and property, an endless tween as such, and how to fix it (a larger timeout, fewer keys, `within`). Use it after a click, a scene change or a menu transition instead of a guessed game.step(n). Example: game.click("start"); game.settle({ timeoutMs: 3000 }).
+     * @since 0.49.0
+     */
+    settle(options: { timeoutMs: number; quietMs?: number; keys?: string[]; within?: string }): { frames: number; ms: number };
+    /**
+     * What the game shows now: `scene` is the loaded scene path, `widgets` the widgets of `ui.state` (id, text and value when they have one, visible, interactable; only `within` and the widgets under it when given), `state` the `game.state` keys named in `keys` (a dotted path reaches inside a key), `errors` the number of errors the game logged since the test began. `complete` is false when something could not be observed (a key game.state does not have, widgets ui.state could not list, entities game.state cut): `missing` says what, and an incomplete observation never means that something is not there. Example: const o = game.observe({ keys: ["score"] }).
+     * @since 0.49.0
+     */
+    observe(options?: { keys?: string[]; within?: string }): { scene: string; widgets: { id: string; text?: string; value?: number | boolean | number[]; visible: boolean; interactable: boolean }[]; state: { [key: string]: Json }; errors: number; complete: boolean; missing?: string[] };
+    /**
+     * Fails the test unless the game shows what `expected` says. `expected` is a part of a game.observe() result and only the fields given are compared: `widgets` by id (a widget the observation lacks fails; numbers match within 1e-5), `state` by key (the keys are the ones observed; an object you give is a subset of the seen one, so { nested: { a: 1 } } ignores its other fields, while a list must match element by element), `scene`, `errors`. The game is observed fresh on every call, never an earlier observation, and the UI only when `widgets` is given. `step` labels the step in the failure, e.g. "3: click start". A mismatch throws with the step, each expected and seen value and the path of a screenshot it saved (`.factoria/test-failures/<file name>-<hash of its path>/<test index>-<test name>-<step number>.png`, so no two tests, files or steps share one; or why there is none); an observation that is incomplete (see game.observe) fails as incomplete, never as "not there". Example: game.expectSeen({ widgets: [{ id: "start", text: "Play" }], state: { score: 0 } }, "1: menu").
+     * @since 0.49.0
+     */
+    expectSeen(expected: { scene?: string; widgets?: { id: string; text?: string; value?: number | boolean | number[]; visible?: boolean; interactable?: boolean }[]; state?: { [key: string]: Json }; errors?: number }, step?: string, options?: { within?: string }): void;
     /**
      * Sounds played since the current test started (cleared before each test), oldest first. Assert with expect(game.audioLog()).toContainPlayed("assets/sfx/jump.wav").
      */
