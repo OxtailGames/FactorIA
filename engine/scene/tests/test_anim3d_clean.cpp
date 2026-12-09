@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 
@@ -423,6 +424,59 @@ TEST_CASE("anim3d_clean: a root that drifted out of the support comes back over 
     CHECK(r->report.worstSlideAfter < 0.05f);
 }
 
+TEST_CASE(
+    "anim3d_clean: rootOverFeet at the default supportMargin leaves a small drift alone and pulls back a large one") {
+    const Baked& p = *person();
+    const Anim3DClip walk = dense_copy(generate(p, "walk"), 30.0f);
+    auto pulled_back = [&](float dx) {
+        CleanOptions opt;  // supportMargin stays 0.4
+        opt.lockFeet = true;
+        opt.rootOverFeet = true;
+        auto r = clean_anim3d(drifted(p, walk, dx), p.rig, opt);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+        for (const std::string& n : r->report.notes)
+            if (n.find("pulled the root back") != std::string::npos) return true;
+        return false;
+    };
+    CHECK(CleanOptions{}.supportMargin == doctest::Approx(0.4f));
+    CHECK_FALSE(pulled_back(0.2f));  // inside the margin of the feet: left where it is
+    CHECK(pulled_back(0.8f));        // far outside it: brought back
+}
+
+TEST_CASE("anim3d_clean: a walk raised half a metre (a platform, a stair, an offset root) still finds its contacts") {
+    const Baked& p = *person();
+    Anim3DClip low = dense_copy(generate(p, "walk"), 30.0f);
+    low.contacts.clear();
+    Anim3DClip high = low;
+    Anim3DTrack& rt = track_of(high, "root", Anim3DChannel::Translation);
+    for (ClipKey& k : rt.keys) k.value[1] += 0.5f;
+    CleanOptions opt;
+    opt.detectContacts = true;
+    opt.lockFeet = true;
+    auto a = clean_anim3d(low, p.rig, opt);
+    auto b = clean_anim3d(high, p.rig, opt);
+    REQUIRE_MESSAGE(a.ok(), (a.ok() ? std::string() : a.error().to_string()));
+    REQUIRE_MESSAGE(b.ok(), (b.ok() ? std::string() : b.error().to_string()));
+    REQUIRE_FALSE(a->clip.contacts.empty());
+    REQUIRE(b->clip.contacts.size() == a->clip.contacts.size());
+    for (std::size_t i = 0; i < a->clip.contacts.size(); ++i) {
+        CHECK(b->clip.contacts[i].bone == a->clip.contacts[i].bone);
+        CHECK(b->clip.contacts[i].from == doctest::Approx(a->clip.contacts[i].from).epsilon(0.05));
+        CHECK(b->clip.contacts[i].to == doctest::Approx(a->clip.contacts[i].to).epsilon(0.05));
+    }
+    for (const std::string& n : b->report.notes) CHECK(n.find("no contact for") == std::string::npos);
+
+    // One foot held up the whole clip while the other walks: only the walking foot has contacts.
+    Anim3DClip held = low;
+    for (const char* bone : {"thigh_r"}) {
+        Anim3DTrack& t = track_of(held, bone, Anim3DChannel::Rotation);
+        for (ClipKey& k : t.keys) k.value[0] = 70.0f;  // the right leg swung up and forward, whatever the frame
+    }
+    auto h = clean_anim3d(held, p.rig, opt);
+    REQUIRE_MESSAGE(h.ok(), (h.ok() ? std::string() : h.error().to_string()));
+    for (const Anim3DContact& c : h->clip.contacts) CHECK(c.bone != "foot_r");
+}
+
 TEST_CASE("anim3d_clean: rootOverFeet without lockFeet is refused with a pointer") {
     const Baked& p = *person();
     CleanOptions opt;
@@ -562,6 +616,34 @@ TEST_CASE("anim3d_clean: short clips, a contact that starts the clip and a one-f
     CHECK(c->clip.tracks[0].keys.size() >= 2);
 }
 
+TEST_CASE("anim3d_clean: a clip whose work memory is over the budget is refused before anything is allocated") {
+    const Baked& p = *person();
+    // A rig of 500 more bones than the person: its 9000 frames of world poses alone are over 192 MB.
+    SkeletonAsset big = *p.sk;
+    const int root = big.find_node("root");
+    REQUIRE(root >= 0);
+    for (int i = 0; i < 500; ++i) {
+        SkelNode n;
+        n.name = "extra_" + std::to_string(i);
+        n.parent = root;
+        big.nodes.push_back(n);
+        big.order.push_back(int(big.nodes.size()) - 1);
+    }
+    const Rig3D rig = make_rig3d(big);
+    Anim3DClip clip = generate(p, "idle");
+    clip.duration =
+        300.0f;  // 9000 frames at 30 fps: inside the frame limit, so the memory limit is the one that speaks
+    auto r = clean_anim3d(clip, rig, CleanOptions{});
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/options/fps") != std::string::npos);
+    CHECK(r.error().message.find("MB (the limit is 192 MB)") != std::string::npos);
+    CHECK(r.error().hint.find("Lower fps") != std::string::npos);
+    CleanOptions fewer;
+    fewer.fps = 5.0f;  // the same clip at 5 fps fits
+    auto ok = clean_anim3d(clip, rig, fewer);
+    CHECK_MESSAGE(ok.ok(), (ok.ok() ? std::string() : ok.error().to_string()));
+}
+
 TEST_CASE("anim3d_clean: limits and bad options are teaching errors with a pointer") {
     const Baked& p = *person();
     Anim3DClip big = generate(p, "idle");
@@ -609,4 +691,29 @@ TEST_CASE("anim3d_clean: foot_skate keeps one entry per contact, flagged when th
     int expect = 0;
     for (std::size_t i = 1; i < idle.tracks.size(); ++i) expect += int(idle.tracks[i].keys.size());
     CHECK(r->report.keysBefore == expect);
+}
+
+TEST_CASE("anim3d_clean: foot_skate measures at the clip's own key times, so a slide between two samples is found") {
+    const Baked& p = *person();
+    Anim3DClip clip = generate(p, "idle");
+    clip.groundSpeed = 0.0f;
+    clip.contacts = {{"foot_l", 0.0f, 0.3f}};
+    clip.duration = std::max(clip.duration, 0.5f);
+    Anim3DTrack& rt = track_of(clip, "root", Anim3DChannel::Translation);
+    rt.keys.clear();
+    // The root leaps one unit sideways for a thousandth of a second between the samples of 60 per second (0.1 and 0.1167).
+    const std::array<std::pair<float, float>, 5> spike{
+        {{0.0f, 0.0f}, {0.1f, 0.0f}, {0.1005f, 1.0f}, {0.101f, 0.0f}, {clip.duration, 0.0f}}};
+    for (const auto& [t, x] : spike) {
+        ClipKey k;
+        k.t = t;
+        k.value = {x, 0.0f, 0.0f, 0.0f};
+        rt.keys.push_back(k);
+    }
+    for (Anim3DTrack& t : clip.tracks)
+        if (&t != &rt && t.channel == Anim3DChannel::Translation) t.keys.clear();
+    const FootSkateReport s = foot_skate(clip, p.rig);
+    REQUIRE(s.feet.size() == 1);
+    CHECK(s.feet[0].known);
+    CHECK(s.feet[0].worstSlide > 0.9f);
 }

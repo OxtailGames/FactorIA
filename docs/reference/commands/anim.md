@@ -483,7 +483,7 @@ List the named poses (head_down, arms_up, crouch, wings_open...) and which of th
 
 Capabilities: read
 
-For each pose of the catalog: its doc, the rig templates it is made for, whether it takes a `side`, and for this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, another template). Nothing is written. Key one into a clip with anim3d.pose. Example: {"rig":"assets/models/hero.rig.glb"}
+For each pose of the catalog: its doc, the rig templates it is made for, whether it takes a `side`, and for this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, another template) and a `hint` with the poses it can be given. Nothing is written. Key one into a clip with anim3d.pose. Example: {"rig":"assets/models/hero.rig.glb"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

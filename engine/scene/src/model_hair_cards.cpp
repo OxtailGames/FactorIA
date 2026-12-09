@@ -2,6 +2,7 @@
 #include "fa/scene/model_hair_cards.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 
@@ -62,13 +63,47 @@ Turn turn_between(Vec3 from, Vec3 to) {
     return t;
 }
 
-float triangle_area(const ModelMesh& m, std::size_t t, Vec3& faceNormal) {
+// The area of triangle `t` after `toModel`, and its face normal in the mesh's own space.
+float triangle_area(const ModelMesh& m, std::size_t t, const Mat4& toModel, Vec3& faceNormal) {
     const Vec3 a = m.positions[m.indices[t * 3]], b = m.positions[m.indices[t * 3 + 1]],
                c = m.positions[m.indices[t * 3 + 2]];
     const Vec3 n = cross(b - a, c - a);
     const float len = length(n);
     faceNormal = len > 0 ? n / len : Vec3{0, 1, 0};
-    return 0.5f * len;
+    const Vec3 ma = toModel.transform_point(a), mb = toModel.transform_point(b), mc = toModel.transform_point(c);
+    return 0.5f * length(cross(mb - ma, mc - ma));
+}
+
+// Barycentric coordinates (of a, b, c) of the point of triangle abc nearest to p.
+std::array<float, 3> closest_barycentric(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
+    const Vec3 ab = b - a, ac = c - a, ap = p - a;
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return {1, 0, 0};
+    const Vec3 bp = p - b;
+    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return {0, 1, 0};
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+        const float v = d1 / (d1 - d3);
+        return {1 - v, v, 0};
+    }
+    const Vec3 cp = p - c;
+    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return {0, 0, 1};
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+        const float w = d2 / (d2 - d6);
+        return {1 - w, 0, w};
+    }
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+        const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return {0, 1 - w, w};
+    }
+    const float sum = va + vb + vc;
+    if (!(std::fabs(sum) > 1e-20f)) return {1.0f / 3, 1.0f / 3, 1.0f / 3};
+    const float v = vb / sum, w = vc / sum;
+    return {1 - v - w, v, w};
 }
 
 struct Guide {
@@ -127,7 +162,7 @@ Result<ModelHairCardsResult> model_hair_cards(const ModelMesh& scalp, const std:
     for (std::size_t t = 0; t < scalp.triangle_count() && t < region.size(); ++t) {
         if (!region[t]) continue;
         Vec3 fn;
-        const float a = triangle_area(scalp, t, fn);
+        const float a = triangle_area(scalp, t, p.toModel, fn);
         if (!(a > 0)) continue;
         area += double(a);
         tris.push_back(std::uint32_t(t));
@@ -173,16 +208,20 @@ Result<ModelHairCardsResult> model_hair_cards(const ModelMesh& scalp, const std:
             return make_error(std::format("/guides/{} has all its points in the same place", g),
                               "Give the guide points that are apart: root on the scalp, tip where the hair ends.");
         guides[g].root = p.guides[g][0];
+        // The normal of the surface where the root is: the nearest point of the region's triangles (not the nearest triangle
+        // centre, which is the wrong face on a concave scalp or beside a big triangle), with the vertex normals blended there.
         float bestD = -1;
         for (std::size_t k = 0; k < tris.size(); ++k) {
             const std::size_t t = tris[k];
-            const Vec3 centre = (scalp.positions[scalp.indices[t * 3]] + scalp.positions[scalp.indices[t * 3 + 1]] +
-                                 scalp.positions[scalp.indices[t * 3 + 2]]) /
-                                3.0f;
-            const float d = length_sq(centre - guides[g].root);
-            if (bestD < 0 || d < bestD) {
+            const std::uint32_t i0 = scalp.indices[t * 3], i1 = scalp.indices[t * 3 + 1], i2 = scalp.indices[t * 3 + 2];
+            const auto w =
+                closest_barycentric(guides[g].root, scalp.positions[i0], scalp.positions[i1], scalp.positions[i2]);
+            const Vec3 at = scalp.positions[i0] * w[0] + scalp.positions[i1] * w[1] + scalp.positions[i2] * w[2];
+            const float d = length_sq(at - guides[g].root);
+            if (bestD < 0 || d < bestD - 1e-12f) {
                 bestD = d;
-                guides[g].normal = faceNormals[k];
+                guides[g].normal = safe_normalize(
+                    scalp.normals[i0] * w[0] + scalp.normals[i1] * w[1] + scalp.normals[i2] * w[2], faceNormals[k]);
             }
         }
     }

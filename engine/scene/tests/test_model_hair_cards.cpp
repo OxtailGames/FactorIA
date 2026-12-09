@@ -140,6 +140,139 @@ TEST_CASE("hair cards: errors say what to change") {
     CHECK_FALSE(none->warnings.empty());
 }
 
+TEST_CASE("hair cards: degenerate inputs give a teaching error or a warning, never a crash or a NaN") {
+    const ModelMesh scalp = model_box({});
+    const std::vector<char> region = top_region(scalp);
+    auto finite = [](const ModelMesh& m) {
+        for (const Vec3& v : m.positions)
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
+        for (const Vec3& v : m.normals)
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
+        return true;
+    };
+    // A guide whose points all coincide has no direction.
+    ModelHairCardsParams p = one_guide(50);
+    p.guides = {{{0, 0.5f, 0}, {0, 0.5f, 0}, {0, 0.5f, 0}}};
+    auto same = model_hair_cards(scalp, region, p);
+    REQUIRE_FALSE(same.ok());
+    CHECK(same.error().message.find("/guides/0") != std::string::npos);
+    CHECK_FALSE(same.error().hint.empty());
+    // The second guide is the bad one: the pointer says which.
+    p.guides = {{{0, 0.5f, 0}, {0, 0.9f, 0}}, {{0, 0.5f, 0}, {0, 0.5f, 0}}};
+    auto second = model_hair_cards(scalp, region, p);
+    REQUIRE_FALSE(second.ok());
+    CHECK(second.error().message.find("/guides/1") != std::string::npos);
+    // A guide of two points is a straight card; a single point is refused.
+    p.guides = {{{0, 0.5f, 0}, {0, 0.9f, 0}}};
+    auto two = model_hair_cards(scalp, region, p);
+    REQUIRE(two.ok());
+    CHECK(two->cardCount == 50);
+    CHECK(finite(two->cards));
+    p.guides = {{{0, 0.5f, 0}}};
+    auto one = model_hair_cards(scalp, region, p);
+    REQUIRE_FALSE(one.ok());
+    CHECK(one.error().message.find("/guides/0") != std::string::npos);
+    // A region of triangles with no area (all three corners at one point) is a warning, like an empty region.
+    ModelMesh flat = scalp;
+    for (std::size_t t = 0; t < flat.triangle_count(); ++t)
+        if (region[t]) {
+            const Vec3 a = flat.positions[flat.indices[t * 3]];
+            for (std::size_t k = 1; k < 3; ++k) flat.positions[flat.indices[t * 3 + k]] = a;
+        }
+    auto none = model_hair_cards(flat, region, one_guide(50));
+    REQUIRE(none.ok());
+    CHECK(none->cardCount == 0);
+    CHECK(none->regionArea == doctest::Approx(0.0));
+    CHECK_FALSE(none->warnings.empty());
+    // A density too low for one card is a warning that says what to raise.
+    auto few = model_hair_cards(scalp, region, one_guide(0.4f));
+    REQUIRE(few.ok());
+    CHECK(few->cardCount == 0);
+    REQUIRE_FALSE(few->warnings.empty());
+    CHECK(few->warnings[0].find("raise `density`") != std::string::npos);
+    // Numbers out of range are refused whichever field they are in.
+    for (int field = 0; field < 4; ++field) {
+        p = one_guide(10);
+        if (field == 0) p.width = 0;
+        if (field == 1) p.widthTip = -1;
+        if (field == 2) p.clump = 2;
+        if (field == 3) p.density = std::nanf("");
+        INFO("field " << field);
+        CHECK_FALSE(model_hair_cards(scalp, region, p).ok());
+    }
+}
+
+TEST_CASE("hair cards: the guide takes the normal of the surface at its root, not of the nearest triangle centre") {
+    // A 10 m x 1 m x 10 m slab: its top face is big and its +x side is a wall next to the root. The root (4.9, 0.5, 0) is ON the
+    // top face; the centres of the top face's two triangles are 4 m away, the side wall's are about 0.6 m away.
+    ModelBoxParams box;
+    box.size = {10, 1, 10};
+    const ModelMesh slab = model_box(box);
+    std::vector<char> region(slab.triangle_count(), 0);
+    std::size_t top = 0, side = 0;
+    for (std::size_t t = 0; t < region.size(); ++t) {
+        bool onTop = true, onSide = true;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec3 v = slab.positions[slab.indices[t * 3 + k]];
+            onTop = onTop && v.y > 0.499f;
+            onSide = onSide && v.x > 4.999f;
+        }
+        region[t] = onTop || onSide;
+        top += onTop;
+        side += onSide;
+    }
+    REQUIRE(top == 2);
+    REQUIRE(side == 2);
+    ModelHairCardsParams p;
+    p.guides = {{{4.9f, 0.5f, 0}, {4.9f, 1.5f, 0}}};  // straight up from the top face
+    p.density = 5;
+    p.jitter = 0;
+    p.clump = 0;
+    p.seed = 2;
+    auto r = model_hair_cards(slab, region, p);
+    REQUIRE(r.ok());
+    REQUIRE(r->cardCount > 10);
+    int onTopCards = 0;
+    for (std::size_t c = 0; c < r->cardCount; ++c) {
+        const std::size_t v0 = c * 10;  // segments 4: 5 rows of 2 vertices
+        const Vec3 root = (r->cards.positions[v0] + r->cards.positions[v0 + 1]) * 0.5f;
+        const Vec3 tip = (r->cards.positions[v0 + 8] + r->cards.positions[v0 + 9]) * 0.5f;
+        if (root.y < 0.499f) continue;  // a card on the wall
+        ++onTopCards;
+        // The guide stands on the top face, so the cards on the top face stand straight up from it.
+        CHECK(tip.y - root.y == doctest::Approx(1.0f).epsilon(0.01));
+        CHECK(std::fabs(tip.x - root.x) < 0.02f);
+    }
+    CHECK(onTopCards > 10);
+}
+
+TEST_CASE("hair cards: density is per square metre of the model, whatever scale the scalp's node has") {
+    const std::string unit =
+        R"({"format":"factoria.model/1","nodes":[{"op":"hair_cards","id":"hair","region":{"by":"normal","direction":"top"},)"
+        R"("guides":[[[0,0.5,0],[0,0.9,0]]],"density":100,"segments":2,"jitter":0,"seed":3,)"
+        R"("children":[{"op":"box","size":[1,1,1],"part":"scalp"}]}]})";
+    const std::string scaled =
+        R"({"format":"factoria.model/1","nodes":[{"op":"hair_cards","id":"hair","scale":[2,2,2],"region":{"by":"normal","direction":"top"},)"
+        R"("guides":[[[0,0.5,0],[0,0.9,0]]],"density":100,"segments":2,"jitter":0,"seed":3,)"
+        R"("children":[{"op":"box","size":[1,1,1],"part":"scalp"}]}]})";
+    auto cards_of = [&](const std::string& text) {
+        const ModelBuild b = build_of(text);
+        for (const ModelPartInfo& part : b.parts)
+            if (part.part == "hair") return part.triangles / (2 * 2);  // 2 segments: 4 triangles a card
+        return std::size_t(0);
+    };
+    CHECK(cards_of(unit) == 100);
+    CHECK(cards_of(scaled) == 400);  // the 2 m x 2 m top is 4 m2 of the model
+    // The generator itself: the matrix is what carries the scale.
+    const ModelMesh scalp = model_box({});
+    ModelHairCardsParams p = one_guide(100);
+    p.toModel = Mat4::scale({3, 3, 3});
+    auto r = model_hair_cards(scalp, top_region(scalp), p);
+    REQUIRE(r.ok());
+    CHECK(r->cardCount == 900);
+    CHECK(r->regionArea == doctest::Approx(9.0).epsilon(1e-4));
+}
+
 TEST_CASE("hair cards: the document operation keeps the scalp and adds the cards as the part `hair`") {
     const ModelBuild build = build_of(kDoc);
     std::size_t scalp = 0, hair = 0;

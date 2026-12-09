@@ -228,7 +228,7 @@ a clip by hand (`anim3d.set_keys`...) removes the recipe.
 
 ### Named poses
 
-`anim3d.pose` keys a ready-made pose (`head_down`, `head_up`, `look_left`, `look_right`, `arm_up`, `arms_up`, `arm_forward`, `reach_forward`, `crouch`, `lean_forward`, `lean_back`, `jaw_open`, `tail_up`, `tail_down`, `wings_open`, `wings_folded`, `bite_ready`, `rest`) into a clip at the time `at`. A pose is built from the rig's own proportions (leg length, bone directions), so it reads right on any fitted rig; it keys only the bones it touches (rotations, and the root's translation for `crouch`, whose feet stay planted), and other bones and times are left alone. `side` (`l` default, or `r`) picks the arm of `arm_up` and `arm_forward`; `amount` (0 to 1) blends from the pose the clip already has at `at`, so `{"pose":"arms_up","at":1,"amount":0.5}` raises the arms half way; `rest` puts every bone the clip animates back to rest. The humanoid, quadruped and bird templates can do the head, lean and crouch poses; the arm poses need a humanoid, the wings a bird, `bite_ready` a quadruped, `tail_*` any rig with a tail and `jaw_open` any rig with a joint named `jaw`. A pose the rig cannot do is refused with the poses it can (`anim3d.poses {rig}` lists them with the bones each keys). The result carries `undo` like the other editing commands. Key two named poses at different times and the clip blends between them, or key a pose before a generated clip's hit to shape it (the quadruped's bite is `attack` with `variant` `lunge`; `bite_ready` is the pose before it).
+`anim3d.pose` keys a ready-made pose (`head_down`, `head_up`, `look_left`, `look_right`, `arm_up`, `arms_up`, `arm_forward`, `reach_forward`, `crouch`, `lean_forward`, `lean_back`, `jaw_open`, `tail_up`, `tail_down`, `wings_open`, `wings_folded`, `bite_ready`, `rest`) into a clip at the time `at`. A pose is built from the rig's own proportions (leg length, bone directions), so it reads right on any fitted rig; it keys only the bones it touches (rotations, and the root's translation for `crouch`, whose feet stay planted), and other bones and times are left alone. `side` (`l` default, or `r`) picks the arm of `arm_up` and `arm_forward`; `amount` (0 to 1) blends from the pose the clip already has at `at`, so `{"pose":"arms_up","at":1,"amount":0.5}` raises the arms half way; `rest` puts every bone the clip animates back to rest. The humanoid, quadruped and bird templates can do the head, lean and crouch poses; the arm poses need a humanoid, the wings a bird, `bite_ready` a quadruped, `tail_*` any rig with a tail and `jaw_open` any rig with a joint named `jaw`. `tail_up` and `tail_down` turn the tail about its own axis (the way its bones point, so a tail built along `+z` or `+x` rises and falls too). A rotation key lands next to the clip's nearest key of the same bone by whole turns (a key at 350 degrees beside one at -10 would spin the bone the long way round), a clip with quaternion rotation takes `amount` the same way, and the strength of the C++ `PoseOptions` goes up to 1.5 for the poses made of angles (head, lean, jaw, tail, crouch) while the arm and wing poses point a bone at a direction and are in full at 1. A pose the rig cannot do is refused with the poses it can (`anim3d.poses {rig}` lists them with the bones each keys, and for a pose it cannot make, `why` and a `hint`). The result carries `undo` like the other editing commands. Key two named poses at different times and the clip blends between them, or key a pose before a generated clip's hit to shape it (the quadruped's bite is `attack` with `variant` `lunge`; `bite_ready` is the pose before it).
 
 ## Retargeting
 
@@ -267,11 +267,21 @@ The steps run in this order, each only when asked for:
 
 1. `jitter` (0 to 1) smooths every track; rotations are averaged as quaternions, so nothing flips.
 2. `detectContacts` finds when each foot stands (its height near its lowest, its speed relative to the ground under `contactSpeed`
-   for `minContactTime`) and writes the contacts into the clip (`mergeContacts` false replaces the clip's own).
+   for `minContactTime`) and writes the contacts into the clip (`mergeContacts` false replaces the clip's own). The ground is where
+   the clip's own feet come lowest, so a walk on a platform or a stair, or with the root offset up, still finds its steps; a foot
+   that stays more than a tenth of its leg (plus `contactHeight`) above the lowest foot of the clip is held up and gets none, and a
+   clip whose feet never come within one leg length of the rig's standing height is flying or swimming and gets none at all (a note
+   says so).
 3. `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`. A glTF animation has no
    contacts, so `lockFeet` needs `detectContacts` there.
-4. `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet (`supportMargin`, default 0.4).
+4. `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet: it leaves the root alone while it is within
+   `supportMargin` model units (default 0.4, a large margin on a person about 1.8 tall) of the box the planted feet span, and only moves
+   it when it is further, so at the default it corrects a large drift and not a small one. Lower `supportMargin` (0.05 to 0.1) to keep a
+   root that wanders half a step over its feet.
 5. Keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units.
+
+A clip is refused before any work when its length and rig would need more than 192 MB (the dense tracks and the world pose of every
+bone at every frame, 9000 frames at most): the error points at `/options/fps` and says to lower `fps` or cut the clip.
 
 The result's `report` gives the keys before and after, the largest rotation error, the foot skate before and after (model units per
 second a planted foot slides) and the contacts per foot. `$image` is a before/after sheet: the source in the top row and the cleaned

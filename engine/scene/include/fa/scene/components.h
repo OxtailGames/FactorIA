@@ -1364,8 +1364,12 @@ struct AnimatorRuntime {
     // The pose after the clip and IK3D, before SpringBones (spring_bones.h) moves the chains: the springs start from it every step
     // and the palettes are rewritten from it plus the swinging chains. Empty until a component that solves on top of the clip has run.
     Pose solvedPose;
-    // How many times animator_apply_pose wrote the palettes. A system that rewrites them every step (SpringBones) sees that another
-    // writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
+    // Set by update_animators every step: the entity has a SpringBones, which starts from `solvedPose`. Without one the copy of the
+    // pose into `solvedPose` is skipped (it is empty then and a reader falls back to `pose`).
+    bool needsSolvedPose = false;
+    // Which write of the palettes animator_apply_pose made last: a number taken from one counter shared by every Animator, so it
+    // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
+    // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
     std::uint64_t poseSerial = 0;
 };
 

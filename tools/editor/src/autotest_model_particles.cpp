@@ -784,6 +784,8 @@ void Editor::at_section_O3(AtScript& at) {
 
         // ---- Springs: the toggle plays the viewport through the simulation (whatever chains the rig has swing; the pose stays one per bone)
         step(2, [this] { anim3d_.showSheets = false; });  // the weights sheet floats over the toolbar
+        // The toggle sits on the viewport's toolbar row: it is on screen as it is, with no scrolling (1024x642 included).
+        step(2, [this] { at_check(at_shown("a3:springs"), "the Springs toggle is on screen without scrolling"); });
         click("a3:springs");
         wait_until([this] { return anim3d_.springs && anim3d_.model->springs_serial() > 0; });
         step(3, [this] {

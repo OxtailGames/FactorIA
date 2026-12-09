@@ -492,11 +492,68 @@ TEST_CASE("springs: steps follow the time that passed, not the frame count") {
     const std::uint64_t ran2 = p.model->springs_serial() - base2;
     CHECK(ran2 >= 29);
     CHECK(ran2 <= 31);
-    // The caps: a long frame of a still playhead runs 6 steps, a 0.25 s advance at most 15 (the serial counts calls, so compare poses).
+}
+
+TEST_CASE("springs: the caps run 6 steps for a long frame of a still playhead and 15 for a 0.25 s advance") {
+    // The serial counts calls, not steps, so the poses are compared: a held pose is the same at every step, so the pose after one
+    // long call is bit for bit the pose after as many one-step calls as the cap allows.
+    Anim3DProject p;
+    p.ok("rig.add_chain",
+         {{"path", "assets/models/hero.rig.json"}, {"part", "head"}, {"from", "head"}, {"segments", 3}});
+    p.open();
+    SpringBones sb;
+    sb.stiffness = 0.2f;
+    sb.damping = 0.05f;
+    sb.gravity = {40, 0, 0};  // the chains stand up from the head: a sideways pull keeps them swinging for many steps
+    p.model->set_spring_settings(sb);
+    const double one = 1.0 / 60.0;
+    Pose held = p.model->pose_at(0.3);
+
+    auto after_calls = [&](int calls, double seconds) {
+        p.model->springs_reset();
+        p.model->springs_step(0.3, 0.0, &held);
+        Pose last;
+        for (int i = 0; i < calls; ++i) last = p.model->springs_step(0.3, seconds, &held);
+        return last;
+    };
+    const Pose one_long = after_calls(1, 5.0);  // 300 steps are due, the cap lets 6 run
+    const Pose six = after_calls(6, one);       // 6 calls of 1 step
+    const Pose five = after_calls(5, one);      // not enough
+    const Pose twenty = after_calls(20, one);   // more than the cap
+    CHECK(same_pose(one_long, six));
+    CHECK_FALSE(same_pose(one_long, five));
+    CHECK_FALSE(same_pose(one_long, twenty));
+
+    // A 0.25 s advance of the playhead: 15 steps at the most, along the clip. The reference plays the same quarter second in 16
+    // frames of 1/64 s (15 steps in all, a binary fraction so the accumulator is exact): the chains end close to each other, and
+    // far from the pose after one step.
+    REQUIRE(p.model->clip()->duration > 1.0f);
     p.model->springs_reset();
-    p.model->springs_step(0.3, 0.0);
-    Pose a = p.model->springs_step(0.3, 5.0);
-    CHECK(a.rotation.size() > 0);
+    p.model->springs_step(0.25, 0.0);
+    const Pose jump = p.model->springs_step(0.5, 0.25);
+    p.model->springs_reset();
+    double t = 0.25;
+    p.model->springs_step(t, 0.0);
+    Pose frames;
+    for (int i = 0; i < 16; ++i) {
+        t += 1.0 / 64.0;
+        frames = p.model->springs_step(t, 1.0 / 64.0);
+    }
+    p.model->springs_reset();
+    const Pose start = p.model->springs_step(0.5, 0.0);
+    double near = 0, far = 0;
+    for (int n = 0; n < int(jump.rotation.size()); ++n) {
+        if (p.model->chain_of(n).empty()) continue;
+        const Quat& a = jump.rotation[std::size_t(n)];
+        const Quat& b = frames.rotation[std::size_t(n)];
+        const Quat& c = start.rotation[std::size_t(n)];
+        near = std::max(
+            near, double(std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) + std::fabs(a.w - b.w)));
+        far = std::max(
+            far, double(std::fabs(a.x - c.x) + std::fabs(a.y - c.y) + std::fabs(a.z - c.z) + std::fabs(a.w - c.w)));
+    }
+    CHECK(near < 0.05);
+    CHECK(far > near * 2.0);
 }
 
 TEST_CASE("springs: the same calls give the same poses, a loop wrap and a new revision are handled") {

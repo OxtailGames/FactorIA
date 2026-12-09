@@ -185,7 +185,7 @@ TEST_CASE("model.hair_cards: the strand picture has fixed bytes, and the glb car
 }
 
 TEST_CASE("model.hair_cards: flowMap writes the direction picture, an update keeps what it is not given, flowMap false "
-          "removes it") {
+          "leaves the file") {
     AssetsProject p;
     write_all(p.file(kModel), kHead);
     Json a = hair_args();
@@ -208,9 +208,50 @@ TEST_CASE("model.hair_cards: flowMap writes the direction picture, an update kee
     CHECK(doc["materials"]["hair"]["hair"]["flowMap"] == true);
 
     b["flowMap"] = false;
-    p.ok("model.hair_cards", b);
-    CHECK_FALSE(std::filesystem::exists(p.file(flow)));
+    const Json dropped = p.ok("model.hair_cards", b);
+    CHECK(dropped["nextSteps"].dump().find("no longer uses the strand direction picture") != std::string::npos);
+    // the picture stays (a normalMap of a scene may use it) and nextSteps says so
+    CHECK(std::filesystem::exists(p.file(flow)));
     doc = parse_json(read_all(p.file(kModel)), "doc").value();
     CHECK_FALSE(doc["materials"]["hair"]["hair"].contains("flowMap"));
     CHECK(doc["materials"]["hair"]["hair"]["rotation"] == 90);
+}
+
+TEST_CASE("model.hair_cards: a rig .glb that no rig document baked is refused before the model is written") {
+    AssetsProject p;
+    write_all(p.file(kModel), kHead);
+    p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "humanoid"}, {"bake", false}});
+    const char* rigGlb = "assets/models/person.rig.glb";
+    write_all(p.file(rigGlb), "not mine");
+    const std::string before = read_all(p.file(kModel)), rigBefore = read_all(p.file(kRig));
+    Json a = hair_args();
+    a["rig"] = kRig;
+    const CommandResult r = p.call("model.hair_cards", a);
+    REQUIRE_FALSE(r.ok);
+    const std::string text = r.error.dump();
+    CHECK(text.find("was not baked by a rig document") != std::string::npos);
+    CHECK(text.find("Nothing was written") != std::string::npos);
+    CHECK(text.find("overwrite") != std::string::npos);
+    CHECK(read_all(p.file(kModel)) == before);  // not even the model
+    CHECK(read_all(p.file(kRig)) == rigBefore);
+    CHECK(read_all(p.file(rigGlb)) == "not mine");
+    CHECK_FALSE(std::filesystem::exists(p.file(kTex)));
+    a["overwrite"] = true;
+    p.ok("model.hair_cards", a);
+    CHECK(read_all(p.file(rigGlb)).substr(0, 4) == "glTF");
+}
+
+TEST_CASE("model.info lists hair_cards in its catalog and its description") {
+    AssetsProject p;
+    const Json catalog = p.ok("model.info", Json::object());
+    bool listed = false;
+    for (const Json& op : catalog["operations"])
+        if (op.value("op", std::string()) == "hair_cards") {
+            listed = true;
+            CHECK_FALSE(op.value("doc", std::string()).empty());
+        }
+    CHECK(listed);
+    const CommandInfo* info = p.registry.info("model.info");
+    REQUIRE(info != nullptr);
+    CHECK(info->description.find("hair_cards") != std::string::npos);
 }

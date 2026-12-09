@@ -165,6 +165,10 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
         }
         if (p.empty() && plan.method == "rigid" && plan.forced < 0 && plan.own.empty()) plan.method = "heat";
         RigBoneSet m;
+        // The bone the user named for a part (and the bones the template ties to the part) are only CANDIDATES of the
+        // heat solve, with the bone above and the template bones below: heat spreads the weights over them by distance
+        // along the surface, and a candidate that gets nothing stays at zero (a vertex no candidate reaches follows the
+        // nearest one, see "vertices the methods left empty"). Nothing is forced onto a vertex.
         auto add_with_neighbours = [&](int b) {
             m.set(std::size_t(b));
             if (fit.bones[std::size_t(b)].parentIndex >= 0) m.set(std::size_t(fit.bones[std::size_t(b)].parentIndex));
@@ -308,14 +312,19 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             const float uh = std::min(u, float(n) - 0.5f);
             Infl w;
             const int from = fit.bones[std::size_t(row[0])].parentIndex;
-            if (from >= 0 && !fit.bones[std::size_t(from)].secondary && u < 1.0f)
-                w.push_back({std::uint16_t(from), 1.0f - u});
+            // a strand with no bone of the template to hang from (no parent, or a parent that is another strand's bone)
+            // has nothing to fade into: its first bone keeps its full weight at the root
+            const bool fromUsable = from >= 0 && !fit.bones[std::size_t(from)].secondary;
+            if (fromUsable && u < 1.0f) w.push_back({std::uint16_t(from), 1.0f - u});
             for (int k = 0; k < n; ++k) {
                 float h = 1.0f - std::fabs(uh - (float(k) + 0.5f));
-                if (k == 0)
+                if (k == 0 && fromUsable)
                     h *= std::clamp(u, 0.0f, 1.0f);  // the first bone rises from 0 at the root: it is all `from` there
                 if (h > 1e-4f) w.push_back({std::uint16_t(row[std::size_t(k)]), h});
             }
+            // a vertex always follows something: `from` where it is all `from` and its weight rounds to nothing, else the
+            // first bone of the strand
+            if (w.empty()) w.push_back({std::uint16_t(fromUsable ? from : row[0]), 1.0f});
             normalize_infl(w, 0.0f);
             W[v] = std::move(w);
         }

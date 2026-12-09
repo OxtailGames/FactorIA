@@ -54,7 +54,13 @@ void warn_once(World& world, Entity e, SpringBones2D& sb, const std::string& wha
     FA_WARN("animation", "SpringBones2D on '{}': {}. {}", world.id_of(e), what, hint);
 }
 
+// The Json is built again only when what it says changed (a chain that keeps swinging says the same every step).
 void set_status(SpringBones2D& sb, std::size_t bones, bool active) {
+    SpringBones2DRuntime& rt = sb.rt;
+    if (rt.statusActive == int(active) && rt.statusBones == bones && sb.status.is_object() && !sb.status.empty())
+        return;
+    rt.statusBones = bones;
+    rt.statusActive = int(active);
     sb.status = Json::object({{"bones", bones}, {"active", active}});
 }
 
@@ -108,6 +114,8 @@ bool make_layout2d(World& world, Entity e, SpringBones2D& sb) {
     rt.restAngle.assign(rt.bones.size(), 0.0f);
     rt.written.assign(rt.bones.size(), 0.0f);
     rt.colliderEntities.clear();
+    rt.sceneEntities = world.entity_count();
+    rt.sinceLookup = 0.0f;
     if (!sb.colliders.is_array()) {
         warn_once(world, e, sb, "/colliders is not an array",
                   "Write [{\"entity\": \"head\", \"offset\": [0, 0], \"radius\": 12}] or [].");
@@ -145,10 +153,12 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
 
     // What the clips and IK2D gave each bone: its angle, unless it is still the one this system wrote (then the pose did not
     // change and the rest angle is the one kept). Put the animated pose back for a moment to read where it puts the bones.
+    // A write through the mutable `get` drops the cached world matrices of the bone and its children: only angles that differ are written.
+    const World& readOnly = world;
     for (std::size_t k = 0; k < n; ++k) {
-        Transform* t = world.get<Transform>(rt.bones[k]);
-        if (!rt.started || t->rotation.z != rt.written[k]) rt.restAngle[k] = t->rotation.z;
-        t->rotation.z = rt.restAngle[k];
+        const float now = readOnly.get<Transform>(rt.bones[k])->rotation.z;
+        if (!rt.started || now != rt.written[k]) rt.restAngle[k] = now;
+        if (now != rt.restAngle[k]) world.get<Transform>(rt.bones[k])->rotation.z = rt.restAngle[k];
     }
     SpringChainInput& in = rt.input;
     in.rest.resize(n);
@@ -167,9 +177,17 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
     in.gravity = {finite2(sb.gravity) ? sb.gravity.x : 0.0f, finite2(sb.gravity) ? sb.gravity.y : 0.0f, 0.0f};
     in.radius = 0.0f;
     in.colliders.clear();
+    // Looking a missing collider up by name walks the scene: do it when the scene gained or lost an entity, or once a second.
+    rt.sinceLookup += dt;
+    const std::size_t sceneEntities = world.entity_count();
+    const bool lookAgain = rt.sinceLookup >= 1.0f || sceneEntities != rt.sceneEntities;
+    if (lookAgain) {
+        rt.sinceLookup = 0.0f;
+        rt.sceneEntities = sceneEntities;
+    }
     for (std::size_t i = 0; i < rt.colliderEntities.size(); ++i) {
         Entity ce = rt.colliderEntities[i];
-        if (ce.is_null() && sb.colliders[i].is_object() && sb.colliders[i].contains("entity") &&
+        if (lookAgain && ce.is_null() && sb.colliders[i].is_object() && sb.colliders[i].contains("entity") &&
             sb.colliders[i]["entity"].is_string())
             ce = rt.colliderEntities[i] = world.find(sb.colliders[i]["entity"].get<std::string>());  // spawned since
         if (ce.is_null() || !world.alive(ce) || !sb.colliders[i].is_object()) continue;
@@ -194,8 +212,8 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
     // Turn the bones from the root down: each points from where its origin is now to its particle, the shortest way from the
     // animated angle, inside its limits.
     for (std::size_t k = 0; k < n; ++k) {
-        Transform* t = world.get<Transform>(rt.bones[k]);
-        const Bone2D* bone = world.get<Bone2D>(rt.bones[k]);
+        const Transform* t = readOnly.get<Transform>(rt.bones[k]);
+        const Bone2D* bone = readOnly.get<Bone2D>(rt.bones[k]);
         const Entity parent = world.parent(rt.bones[k]);
         const Affine2 parentWorld = parent.is_null() ? Affine2{} : Affine2::from_mat4(world.world_matrix(parent));
         bool invertible = true;
@@ -212,8 +230,9 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
         const float wanted = z;
         z = bone_clamp_angle(*bone, z);
         if (!std::isfinite(z)) z = rt.restAngle[k];
-        // A fresh mutable access: it drops the cached world matrix of the bone (and of its children), read just above.
-        world.get<Transform>(rt.bones[k])->rotation.z = z;
+        // A fresh mutable access: it drops the cached world matrix of the bone (and of its children), read just above. A bone
+        // that already has the angle keeps its cached matrices.
+        if (readOnly.get<Transform>(rt.bones[k])->rotation.z != z) world.get<Transform>(rt.bones[k])->rotation.z = z;
         rt.written[k] = z;
         if (z != wanted) {
             // The limit held the bone back: the particle goes to where the bone's tip really is, at rest there, so the next

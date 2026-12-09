@@ -206,7 +206,9 @@ Result<void> apply_skin_edits(const RigSkinSettings& settings, const RigFit& fit
             std::map<Key, std::vector<std::uint32_t>> grid;
             for (std::size_t v = 0; v < nv; ++v)
                 if (model.vertSub[v] != kNone) grid[key_of(position(v))].push_back(std::uint32_t(v));
+            const float reach = std::max(diag * 0.02f, tol);
             std::vector<int> boneMirror(nb);
+            std::vector<char> noPartner(nb, 0);  // a strand with no side whose reflection is no strand's head
             for (std::size_t b = 0; b < nb; ++b) {
                 const int m = fit.find(mirror_name(fit.bones[b].name));
                 boneMirror[b] = m >= 0 ? m : int(b);
@@ -224,10 +226,15 @@ Result<void> apply_skin_edits(const RigSkinSettings& settings, const RigFit& fit
                             boneMirror[b] = int(c);
                         }
                     }
+                    // an odd count of strands (or a ring turned off the plane) has no partner for some strands: they
+                    // would be copied onto the nearest other strand, which is a wrong skin, so the vertex keeps its weights
+                    if (bestD > reach * reach) {
+                        boneMirror[b] = int(b);
+                        noPartner[b] = 1;
+                    }
                 }
             }
             const bool fromLeft = e.from == "l";  // character-left is +X
-            const float reach = std::max(diag * 0.02f, tol);
             std::vector<Infl> next = W;
             for (std::size_t v = 0; v < nv; ++v) {
                 if (!sel[v] || model.vertSub[v] == kNone) continue;
@@ -261,6 +268,12 @@ Result<void> apply_skin_edits(const RigSkinSettings& settings, const RigFit& fit
                             }
                         }
                 if (found == kNone) {
+                    ++report.mirrorUnmatched;
+                    continue;
+                }
+                bool hasPartner = true;
+                for (const auto& x : W[found]) hasPartner = hasPartner && !noPartner[x.first];
+                if (!hasPartner) {
                     ++report.mirrorUnmatched;
                     continue;
                 }

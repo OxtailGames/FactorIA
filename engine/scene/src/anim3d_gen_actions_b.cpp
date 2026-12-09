@@ -156,6 +156,16 @@ Result<Anim3DClip> make_climb(const Rig3D& rig, const Json& paramsIn) {
         if (st.stance) return rise * (0.5f * kDuty - st.q);
         return rise * kDuty * (-0.5f + smooth(st.s));
     };
+    // The height of the middle of a hand's stance above its shoulder. A hand holding a rung slides down by 0.6 of `rise` while
+    // the body stays, and every place of that stretch must be within the arm's reach (90% of it, a margin for the sway of the
+    // shoulder): with a wide rung and short arms the middle goes down, so the stretch stays inside the reach and the hand stays
+    // planted (the clamp below would otherwise drag it along the rung).
+    float handMid[2];
+    for (int s = 0; s < 2; ++s) {
+        const float reach = 0.9f * armLen[s], z = 0.3f * armLen[s];
+        const float top = std::sqrt(std::max(reach * reach - z * z, 0.0f));
+        handMid[s] = std::min(0.5f * armLen[s], top - 0.3f * rise);
+    }
     PoseFn posing = [&](float u, float, Pose& pose) {
         Ctl c;
         c.foot.assign(b.legs.size(), Vec3{});
@@ -170,9 +180,10 @@ Result<Anim3DClip> make_climb(const Rig3D& rig, const Json& paramsIn) {
         for (int s = 0; s < 2; ++s) {
             const Step st = step_at(u, s == 0 ? 0.0f : 0.5f, kDuty);
             const Vec3 sh = rig.rest_head(b.arm[s][0]);
-            float y = 0.5f * armLen[s] + along(st);
+            float y = handMid[s] + along(st);
             float z = 0.3f * armLen[s] - (st.stance ? 0.0f : 0.05f * armLen[s] * sin_t(0.5f * st.s));
-            const float reachLen = std::sqrt(y * y + z * z);  // the hand never needs more than 95% of the arm
+            const float reachLen =
+                std::sqrt(y * y + z * z);  // a safety net: the hand never needs more than 95% of the arm
             if (reachLen > 0.95f * armLen[s]) {
                 y *= 0.95f * armLen[s] / reachLen;
                 z *= 0.95f * armLen[s] / reachLen;
