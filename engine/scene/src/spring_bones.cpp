@@ -187,8 +187,8 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
     }
     for (std::size_t i = 0; i < rt.colliderEntities.size(); ++i) {
         Entity ce = rt.colliderEntities[i];
-        if (lookAgain && ce.is_null() && sb.colliders[i].is_object() && sb.colliders[i].contains("entity") &&
-            sb.colliders[i]["entity"].is_string())
+        if (lookAgain && (ce.is_null() || !world.alive(ce)) && sb.colliders[i].is_object() &&
+            sb.colliders[i].contains("entity") && sb.colliders[i]["entity"].is_string())
             ce = rt.colliderEntities[i] = world.find(sb.colliders[i]["entity"].get<std::string>());  // spawned since
         if (ce.is_null() || !world.alive(ce) || !sb.colliders[i].is_object()) continue;
         Vec2 offset{0, 0};

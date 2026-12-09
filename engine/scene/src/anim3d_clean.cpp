@@ -192,6 +192,16 @@ FootSkateReport skate_impl(const Anim3DClip& clip, const Rig3D& rig, float groun
         std::sort(times.begin(), times.end());
         times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return b - a < 1e-5f; }),
                     times.end());
+        // Bounded: an imported clip whose tracks all have keys of their own times could give a sample per key of every
+        // track; past 20000 a contact keeps every n-th time (the 60-a-second ones stay dense enough).
+        constexpr std::size_t kMaxSkateSamples = 20000;
+        if (times.size() > kMaxSkateSamples) {
+            const std::size_t stride = (times.size() + kMaxSkateSamples - 1) / kMaxSkateSamples;
+            std::vector<float> kept;
+            for (std::size_t k = 0; k < times.size(); k += stride) kept.push_back(times[k]);
+            if (kept.back() != times.back()) kept.push_back(times.back());
+            times = std::move(kept);
+        }
         float path = 0.0f;
         Vec3 first{}, prev{};
         for (std::size_t k = 0; k < times.size(); ++k) {

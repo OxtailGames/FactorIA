@@ -271,7 +271,8 @@ The steps run in this order, each only when asked for:
    the clip's own feet come lowest, so a walk on a platform or a stair, or with the root offset up, still finds its steps; a foot
    that stays more than a tenth of its leg (plus `contactHeight`) above the lowest foot of the clip is held up and gets none, and a
    clip whose feet never come within one leg length of the rig's standing height is flying or swimming and gets none at all (a note
-   says so).
+   says so): for a clip recorded on ground higher than that (a tall stair, a ledge), lower its `root` track first, or
+   cut the clip where the feet change level and clean each part.
 3. `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`. A glTF animation has no
    contacts, so `lockFeet` needs `detectContacts` there.
 4. `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet: it leaves the root alone while it is within
