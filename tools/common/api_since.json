@@ -1351,6 +1351,7 @@
     "assets.bake_sheet": "0.6.0",
     "assets.contact_sheet": "0.16.0",
     "assets.check_art": "0.16.0",
+    "assets.check_set": "unreleased",
     "assets.check_mix": "0.16.0",
     "assets.convert_audio": "0.3.0",
     "assets.directions_from_image": "0.47.0",

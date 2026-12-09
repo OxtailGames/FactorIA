@@ -1070,6 +1070,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_preview_sheet_command(registry, projectDir);
     register_gif_commands(registry, projectDir);
     register_check_art_command(registry, projectDir);
+    register_check_set_command(registry, projectDir);
     register_style_commands(registry, projectDir);
     register_reference_brief_command(registry, projectDir);
     register_bake_sheet_command(registry, projectDir);
