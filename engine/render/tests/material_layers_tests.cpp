@@ -585,7 +585,9 @@ TEST_CASE("hair: a row of spheres (golden)") {
         if (i == 4) m.hairWrap = 1.0f;
     }
     const Image img = g.render(w);
-    CHECK(expect_golden(img, "3d_hair_shading", 0.008).ok());
+    // The golden was recorded on Metal, which draws it exactly (FA_GOLDEN_REPORT: mean 0, share 0, max 0): the default limits of golden_check.h
+    // (0.004 mean, 8 % of the pixels, 0.6 largest) apply; the 0.008 it had was not a measurement of any backend.
+    CHECK(expect_golden(img, "3d_hair_shading").ok());
 }
 
 TEST_CASE(

@@ -886,8 +886,8 @@ std::vector<Entity> add_rig_row(World& w, int count, float first) {
 }  // namespace
 
 TEST_CASE(
-    "velocity: a GPU that cannot sample RGBA32F in the vertex stage gives skinned draws the sentinel, warns once, and "
-    "the picture is the same") {
+    "velocity: a GPU that cannot sample RGBA32F in the vertex stage draws skinned meshes in their bind pose with the "
+    "sentinel vector, warns once for each palette, and a GPU that can draws the pose") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     install_file_from_repo("engine/render/tests/data/skinned_forty_joints.gltf", "assets/rig.gltf");
@@ -904,19 +904,25 @@ TEST_CASE(
     update_animators(w, 0.6f);
     const Image limited = o.draw(w);
     const Mat4 vp = matrix_of(o, cam);
-    const Vec3 at{1.0f, 1.0f, -0.25f};
-    int x, y;
+    const Vec3 at{1.0f, 1.0f, -0.25f};    // where the pose puts the column
+    const Vec3 rest{0.0f, 1.0f, -0.25f};  // where the bind pose has it
+    int x, y, bx, by;
     pixel_of(vp, at, x, y);
+    pixel_of(vp, rest, bx, by);
     {
         const Vel v = read_vel(o);
         CHECK(v.none(x, y));  // not a wrong vector: the sentinel, which the resolve reprojects from the depth
+        CHECK(v.none(bx, by));
     }
-    CHECK(limited.pixel(x, y).r > 0.5f);  // the column is drawn where the pose puts it
-    CHECK(warnings.count("32-bit float") == 1);
+    CHECK(limited.pixel(bx, by).r > 0.5f);  // the column is drawn, in its bind pose
+    // The previous palettes warn (the motion vectors), and so do the current ones (the pose): once each, for the renderer.
+    CHECK(warnings.count("which the motion vectors of skinned meshes need") == 1);
+    CHECK(warnings.count("which skinned meshes need: they are drawn in their bind pose") == 1);
     update_animators(w, 0.6f);
     o.frame(w);
-    CHECK(warnings.count("32-bit float") == 1);  // once for the renderer
-    // The same scene on a GPU that can: real vectors, and the very same picture.
+    CHECK(warnings.count("which the motion vectors of skinned meshes need") == 1);
+    CHECK(warnings.count("which skinned meshes need: they are drawn in their bind pose") == 1);
+    // The same scene on a GPU that can: real vectors, and the pose.
     RendererTestAccess::force_no_palette_sampling(o.r, false);
     update_animators(w, 0.0f);
     o.frame(w);
@@ -926,8 +932,9 @@ TEST_CASE(
     REQUIRE_FALSE(v.none(x, y));
     const Vec2 want = front_face_motion(matrix_of(o, cam), {1, 0, 0}, at);
     CHECK(v.at(x, y).x == doctest::Approx(want.x).epsilon(0.0).scale(1.0).epsilon(0.003));
+    CHECK(full.pixel(x, y).r > 0.5f);
     REQUIRE(limited.rgba.size() == full.rgba.size());
-    CHECK(limited.rgba == full.rgba);
+    CHECK(limited.rgba != full.rgba);  // the bind pose is not the animated one
 }
 
 TEST_CASE("velocity: past the rows of the palette image the skinned draws get the sentinel, the ones before them real "
@@ -947,7 +954,7 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     update_animators(w, 0.0f);
     o.frame(w);
     update_animators(w, 0.6f);
-    o.frame(w);
+    const Image picture = o.draw(w);
     const Mat4 vp = matrix_of(o, cam);
     const Vel v = read_vel(o);
     int real = 0, sentinel = 0;
@@ -956,6 +963,14 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
         int x, y;
         pixel_of(vp, at, x, y);
         CAPTURE(i);
+        // The current palettes have the same row cap: the draws past it are in their bind pose (the column where it was), the first two
+        // where the pose puts it.
+        int rx, ry;
+        pixel_of(vp, {-7.0f + 2.0f * float(i), 1.0f, -0.25f}, rx, ry);
+        if (i < 2)
+            CHECK(picture.pixel(x, y).r > 0.5f);
+        else
+            CHECK(picture.pixel(rx, ry).r > 0.5f);
         if (v.none(x, y)) {
             ++sentinel;
         } else {
@@ -968,6 +983,7 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     CHECK(sentinel == 6);
     CHECK(warnings.count("skinned draws in one camera's frame") == 1);
     CHECK(warnings.count("2 skinned draws") == 1);
+    CHECK(warnings.count("skinned animators in one camera's frame") == 1);  // the current palettes, once as well
     // The engine's own limit (1024 rows: 2730 draws) holds all eight: every one has its vector, and nothing is warned.
     Own full(g);
     REQUIRE_MESSAGE(full.ok, full.error);
@@ -987,6 +1003,34 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     }
     CHECK(real2 == count);
     CHECK(warnings.count("skinned draws in one camera's frame") == 1);
+}
+
+TEST_CASE("velocity: frames that alternate between few and many skins make the palette images once, not every frame") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo("engine/render/tests/data/skinned_forty_joints.gltf", "assets/rig.gltf");
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World few, many;
+    add_camera(few, {0, 1, 16});
+    add_camera(many, {0, 1, 60});
+    add_rig_row(few, 1, 0.0f);
+    add_rig_row(
+        many, 60,
+        -60.0f);  // 60 palettes of 384 texels: more than 16 rows of 1024 (the rounding of the image), so a bigger image
+    for (World* w : {&few, &many}) update_animators(*w, 0.0f);
+    o.frame(few);
+    const std::size_t afterFew = RendererTestAccess::palette_image_allocs(o.r);
+    CHECK(afterFew > 0);
+    o.frame(many);
+    const std::size_t afterBoth = RendererTestAccess::palette_image_allocs(o.r);
+    CHECK(afterBoth > afterFew);  // the first frame with more skins needs bigger images
+    for (int i = 0; i < 8; ++i) {
+        for (World* w : {&few, &many}) update_animators(*w, 0.1f);
+        o.frame(i % 2 == 0 ? few : many);
+    }
+    CHECK(RendererTestAccess::palette_image_allocs(o.r) ==
+          afterBoth);  // no image made again, whatever the frame's skin count
 }
 
 TEST_CASE("velocity: two cameras with skinned meshes each read their own previous palettes") {

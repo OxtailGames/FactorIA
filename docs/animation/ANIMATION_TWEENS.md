@@ -146,7 +146,7 @@ onFixedUpdate(dt) {
 
 ## Not there yet
 
-- More than 64 joints in one skin: that part is drawn in its bind pose (not animated) and a warning names the limit;
+- More than 128 joints in one skin: that part is drawn in its bind pose (not animated) and a warning names the limit;
   re-export it with fewer joints (rigid parts are split over several skins of 64 joints, so they have no such limit).
 - Morph targets and root motion are not supported for glTF models (a 3D clip's `root` translation moves the model inside its
   entity; the entity moves at the clip's `groundSpeed` only if a script does it). Animation layers and masks exist for 2D clips only

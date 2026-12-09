@@ -27,7 +27,7 @@ inline constexpr std::uint32_t kRtSkinPaletteFloats = kRtSkinPaletteRows * 4;
 // One dispatch has at most 65535 groups on every API: the most vertices one part can have to be skinned for the ray tracing scene.
 inline constexpr std::uint32_t kRtSkinMaxPartVertices = 65535u * kRtSkinGroupSize;
 
-// The palette as the kernel and the vertex shader read it (pack_palette in renderer_draw.cpp): joint j is rows 3j .. 3j+2, row r of its 3x4
+// The palette as the kernel and the vertex shader read it (pack_palette_texels in renderer_draw.cpp): joint j is rows 3j .. 3j+2, row r of its 3x4
 // matrix holds m.at(c, r) in component c; the joints the palette does not have are the identity. Writes kRtSkinPaletteFloats floats.
 inline void rt_skin_pack_palette(const std::vector<Mat4>& palette, float* out) {
     for (int j = 0; j < kMaxSkinJoints; ++j) {

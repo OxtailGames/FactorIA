@@ -461,6 +461,18 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
                 gpu->sky_pipeline();
                 if (animated) gpu->mesh_pipeline(false, false, true);
             });
+            // The programs of a material with alphaMode "clip" (renderer_clip.cpp: six more shaders): where a mesh of the world's store has a
+            // clip submesh. A glTF with a MASK material makes them when it is loaded (Assets::set_clip_part_hook).
+            bool clipParts = false;
+            world.each<MeshRenderer>([&](Entity, MeshRenderer& mr) {
+                if (clipParts) return;
+                if (const MeshStore::Entry* e = world.meshes().find(mr.mesh))
+                    for (const MeshSubmesh& s : e->data.submeshes) clipParts = clipParts || s.material.clip;
+            });
+            if (clipParts) {
+                Impl* impl = &im;
+                im.warmGroups.push_back([impl] { impl->clipMaterial.get(impl->gpu.device()); });
+            }
             if (shadows) {
                 im.warmGroups.push_back([gpu, animated] {
                     gpu->shadow_pipeline(false);
@@ -667,6 +679,8 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     im.assets->set_target_resolver([impl](const std::string& name) { return impl->resolve_target(name); });
     im.assets->set_mesh_release_hook(
         [impl](const MeshAsset* mesh) { impl->rtScene.forget(mesh); });  // its BLASes go with its buffers
+    // A mesh with a clip part: the clip programs are compiled with its upload (the first clip part only; ClipMaterial::get is idempotent).
+    im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
     im.fonts = std::make_unique<Fonts>(im.gpu, *im.assets);
     im.fonts->set_fallback_fonts(fallbackFonts_);
     im.fonts->set_rich_style(richStyle_);
@@ -1608,6 +1622,9 @@ void RendererTestAccess::force_no_palette_sampling(Renderer& r, bool on) {
 }
 void RendererTestAccess::set_palette_row_cap(Renderer& r, int rows) {
     if (r.impl_) r.impl_->paletteRowCap = rows;
+}
+std::size_t RendererTestAccess::palette_image_allocs(Renderer& r) {
+    return r.impl_ ? r.impl_->gpu.palette_image_allocs() : 0;
 }
 bool RendererTestAccess::read_reactive(Renderer& r, std::vector<float>& out, int& w, int& h, std::string* error) {
     if (!r.initialized()) {

@@ -2533,8 +2533,9 @@ int Renderer::Impl::DrawContext::skin_base(const Animator& a, int skin) const {
 void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     ctx.skinPalView = {};
     ctx.skinPalBase.clear();
-    const bool canSample = gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
-    const std::size_t maxTexels = std::size_t(kPrevPaletteWidth) * std::size_t(kPrevPaletteMaxRows);
+    const bool canSample = !noPaletteSampling && gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
+    const int rowCap = std::clamp(paletteRowCap, 1, kPrevPaletteMaxRows);
+    const std::size_t maxTexels = std::size_t(kPrevPaletteWidth) * std::size_t(rowCap);
     std::vector<float>& texels = skinPalTexels;
     texels.clear();
     bool clipped = false, any = false;
@@ -2568,7 +2569,7 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
             FA_WARN("render",
                     "More than {} skinned animators in one camera's frame: the ones past that count are drawn in their "
                     "bind pose. Hint: draw fewer skinned meshes per camera, or use a model with fewer skins.",
-                    kPrevPaletteWidth * kPrevPaletteMaxRows / kPrevPaletteTexels);
+                    rowCap * kPrevPaletteWidth / kPrevPaletteTexels);
         else
             FA_WARN("render",
                     "This GPU cannot sample 32-bit float textures in the vertex stage, which skinned meshes need: they "
@@ -2576,10 +2577,9 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     }
     if (!any || texels.empty()) return;
     // Whole rows, rounded up to 16 of them so that the pooled image is not made again for every skinned draw that comes or goes.
-    const int rows =
-        std::min(kPrevPaletteMaxRows,
-                 int(((texels.size() / 4 + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) /
-                     16 * 16));
+    const int rows = std::min(
+        rowCap, int(((texels.size() / 4 + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) /
+                    16 * 16));
     texels.resize(std::size_t(rows) * std::size_t(kPrevPaletteWidth) * 4, 0.0f);
     ctx.skinPalView = gpu.write_palette_image(rows, texels.data()).view;
 }

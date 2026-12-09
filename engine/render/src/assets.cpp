@@ -680,6 +680,7 @@ public:
                                                part.color1.size() * sizeof(std::uint32_t), "color1");
                 bytes += part.color1.size() * sizeof(std::uint32_t);
             }
+            if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_();
             out.parts.push_back(sm);
         }
         out.bmin = p.bmin;
@@ -2220,6 +2221,7 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshStore::Entry& e) {
         sm.blended = m.blend;
         sm.alphaClip = m.clip;
         sm.alphaCutoff = m.alphaCutoff;
+        if (sm.alphaClip && clipPartHook_) clipPartHook_();
         a.parts.push_back(sm);
         pm.partTextures.push_back(m.texture);
     }

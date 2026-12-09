@@ -130,6 +130,29 @@ TEST_CASE(
     CHECK(same->warnings.empty());
 }
 
+TEST_CASE("material layers: the hair fields only count when the hair strength is above 0") {
+    MaterialLayers l;
+    CHECK_FALSE(l.any());
+    // hair 0 = the hair model is off: its shifts, secondary colour, wrap and flow map mean nothing
+    l.hairShift = 0.4f;
+    l.hairSecondaryShift = -0.3f;
+    l.hairSecondaryColor = {0.2f, 0.5f, 1.0f};
+    l.hairWrap = 0.9f;
+    l.hairFlowMap = true;
+    CHECK_FALSE(l.any());
+    CHECK_FALSE(l == MaterialLayers{});  // the struct still differs: only any() ignores them
+    l.hair = 0.7f;
+    CHECK(l.any());
+    // hair on with every other hair field at its default is still a layer; another layer counts with the hair off
+    MaterialLayers on;
+    on.hair = 1.0f;
+    CHECK(on.any());
+    MaterialLayers coat;
+    coat.hairWrap = 0.9f;
+    coat.clearcoat = 0.5f;
+    CHECK(coat.any());
+}
+
 TEST_CASE("material layers: values outside their range are clamped and reported, never passed on") {
     Json mat = {
         {"name", "bad"},

@@ -1526,8 +1526,13 @@ void Gpu::trim_light_images(std::size_t keep) {
     if (keep < lightImages_.size()) lightImages_.resize(keep);
 }
 
-Gpu::LightImage Gpu::fill_light_image(LightImg& l, int rows, const float* texels) {
-    if (!l.image.id || l.rows != rows) {
+Gpu::LightImage Gpu::fill_light_image(LightImg& l, int rows, const float* texels, bool keepLarger,
+                                      std::size_t* allocations) {
+    // A pool slot that is only read with texelFetch (the palettes) keeps the biggest size it was asked for: the rows past `rows` are
+    // never read, so a frame that needs fewer writes into the top of the image it has, and the image is made again only when a frame
+    // needs more rows than ever before.
+    if (!l.image.id || (keepLarger ? l.rows < rows : l.rows != rows)) {
+        if (allocations) ++*allocations;
         if (l.view.id) device_->destroy_view(l.view);
         if (l.image.id) device_->destroy_image(l.image);
         gpu::ImageDesc d{};
@@ -1542,6 +1547,14 @@ Gpu::LightImage Gpu::fill_light_image(LightImg& l, int rows, const float* texels
         vd.label = "light-data";
         l.view = device_->make_view(vd);
         l.rows = rows;
+    }
+    // A transient image is written whole each frame: an image bigger than this frame needs gets the rows after `rows` as zeros.
+    const std::size_t have = std::size_t(kLightTextureWidth) * std::size_t(rows) * 4;
+    if (l.rows != rows) {
+        imageScratch_.assign(std::size_t(kLightTextureWidth) * std::size_t(l.rows) * 4, 0.0f);
+        std::copy(texels, texels + have, imageScratch_.begin());
+        texels = imageScratch_.data();
+        rows = l.rows;
     }
     gpu::ImageWrite w{};
     w.data = {texels, std::size_t(kLightTextureWidth) * std::size_t(rows) * 16};
@@ -1561,7 +1574,7 @@ Gpu::LightImage Gpu::write_light_image(int rows, const float* texels) {
 Gpu::LightImage Gpu::write_palette_image(int rows, const float* texels) {
     begin_transient_writes();
     if (paletteImagesUsed_ >= paletteImages_.size()) paletteImages_.emplace_back();
-    return fill_light_image(paletteImages_[paletteImagesUsed_++], rows, texels);
+    return fill_light_image(paletteImages_[paletteImagesUsed_++], rows, texels, true, &paletteImageAllocs_);
 }
 
 }  // namespace fa::render
