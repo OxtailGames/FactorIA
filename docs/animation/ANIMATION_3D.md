@@ -296,3 +296,26 @@ seconds of settling at the first pose, 0 to 10, default 0) draws the chains swun
 from the first pose through the clip (at most 7200 steps in all, `settle` included) and each cell shows the swung pose of the step
 nearest its time, so the result is the same on every machine. The sheet's header says "springs on", and the result's `springs` field
 reports the chains, `settle` and `steps`. Settings the `SpringBones` check refuses are an error with the pointer under `/springs`.
+
+## Checking a 3D clip
+
+`anim.check {path, rig?}` takes a 3D bone clip as well as a 2D one (`entity` and `clip` are for 2D clips: a 3D clip is never posed). Its findings
+are `{kind, severity, clip, track?, part?, message, hint}`:
+
+- `no_change`: a track (`<bone>.<channel>`) whose keys all hold one value.
+- `loop_jump`: a looping clip whose last key differs from its first (rotations by more than half a degree, translations and scales by more
+  than 2% of the track's range), so it snaps back every cycle.
+- `unknown_part`: a track that drives a bone the rig lacks (needs the rig).
+- `foot_skate`: a foot that slides while the clip's `contacts` say it is planted (the measure of `foot_skate` in fa/scene/anim3d_clean.h: the
+  ground moves under the character at the clip's `groundSpeed`). One finding per contact, naming the foot and the time range. The severity
+  is the largest slide of the foot over the contact relative to the length of its leg (foot to shin to thigh at rest): a `warning` from 5%,
+  an `error` from 25%. The hint is the call that fixes it: `anim3d.clean {path, out, lockFeet: true}` writes a cleaned copy and leaves the
+  original alone.
+
+The rig is the first of these that loads: `rig`, the clip's own `rig`, the `Animator.model` of `entity`, the `MeshRenderer.mesh` of `entity`
+when it is a model file, the model the Animator has loaded. A `.rig.json` stands for the file its `output.path` names, else for the `.rig.glb`
+next to it (the suffix in any case). A `rig` that does not load is an error; the others are skipped. Without a rig only `no_change` and
+`loop_jump` run, and `notes` always says "no rig found" with what was tried. `unknown_part` is reported once per bone. The `foot_skate` hint
+carries `rig` whenever the rig measured is not the clip's own, and `overwrite` when the cleaned file already exists.
+A contact on a bone the rig lacks cannot be measured: `notes` names
+the bone and the contact is left out of `foot_skate`.

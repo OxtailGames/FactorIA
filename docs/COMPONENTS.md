@@ -2227,13 +2227,14 @@ Find what is wrong with a clip, and with how it fits its character.
 
 Capabilities: read, state
 
-Checks clips and returns {checked, findings, ok, samples, notes}. Each finding is {kind, severity, clip, track?, part?, message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys all hold one value), `loop_jump` (a looping clip whose last pose differs from its first, so it snaps every cycle; angles take the short way round), `unknown_part` (a track that names no part of the entity, or a part without the component), `leaves_view` (a part that is in the camera view in some poses and completely outside it in others), `ik_out_of_reach` (an IK2D whose target cannot be reached in some poses) and `invalid_clip` (the file does not load). With `path` alone only the first two run (the clip file alone); with `entity` the clip is also posed `samples` times along its length (the entity is put back as it was) for the rest, and all of the Animator's clips are checked unless `clip` names one. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
+Checks clips and returns {checked, findings, ok, samples, notes}. Each finding is {kind, severity, clip, track?, part?, message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys all hold one value), `loop_jump` (a looping clip whose last pose differs from its first), `unknown_part` (a track that names no part of the entity, or a part without the component), `leaves_view` (a part that is in the camera view in some poses and completely outside it in others), `ik_out_of_reach` (an IK2D whose target cannot be reached in some poses), `foot_skate` (3D clips: a planted foot slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call) and `invalid_clip` (the file does not load). A 3D bone clip is checked for no_change, loop_jump, bones the rig lacks (unknown_part) and foot_skate; the rig is `rig`, else the clip's own, else the entity's Animator `model` or mesh (without one a note says so); it is never posed. A 2D clip with `path` alone gets only the first two; with `entity` it is also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless `clip` names one. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `entity` | string | no | Entity with the Animator whose clips to check (id or name). |
 | `path` | string | no | One clip file to check (with `entity`: checked against that entity). |
 | `clip` | string | no | With `entity`: check only this clip of Animator.clips. |
+| `rig` | string | no | For a 3D clip: the baked rig (.rig.glb) it is for; default the clip's own `rig`, then the entity's Animator model or mesh. |
 | `samples` | integer | no | Poses to check along the clip. Default 24. |
 
 ### `anim.create_clip` (modifies state)
