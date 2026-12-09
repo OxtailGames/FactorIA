@@ -38,7 +38,18 @@ float power_per_step(float base, float steps) {
 
 bool spring_chain_settled(const SpringChainState& state, float epsilon) {
     if (!state.started || state.position.size() != state.previous.size()) return false;
-    const float limit = epsilon * epsilon;
+    // The tolerance is relative: a float has about 7 digits, so far from the origin (or in a chain measured in pixels) a particle that
+    // is still cannot be told from one that moves 1e-5 units. The scale is the larger of 1, the biggest coordinate and the chain's
+    // own length.
+    float scale = 1.0f, chain = 0.0f;
+    for (std::size_t i = 0; i < state.position.size(); ++i) {
+        const Vec3 p = state.position[i];
+        scale = std::max({scale, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
+        if (i > 0) chain += length(p - state.position[i - 1]);
+    }
+    scale = std::max(scale, chain);
+    const float tolerance = epsilon * scale;
+    const float limit = tolerance * tolerance;
     for (std::size_t i = 0; i < state.position.size(); ++i)
         if (length_sq(state.position[i] - state.previous[i]) > limit) return false;
     return true;
@@ -60,9 +71,12 @@ void step_spring_chain(SpringChainState& state, const SpringChainInput& in, floa
     const float damping = clamp(finite_or(in.damping, 0.2f), 0.0f, 1.0f);
     const float keep = power_per_step(1.0f - damping, steps);
     const float s2 = stiffness * stiffness;
-    const float spring = kSpring * s2 * steps * steps;
+    // Verlet is stable while the spring term stays below 4 (the pull of a particle on its rest place, per step squared); 1 keeps it
+    // well inside, so a long step (a hitch, time.scale 4) cannot make the chain oscillate with growing swings.
+    const float spring = std::min(kSpring * s2 * steps * steps, 1.0f);
     const float follow = stiffness >= 1.0f ? 1.0f : 1.0f - power_per_step(1.0f - s2 * s2, steps);
-    const Vec3 fall = in.gravity * (dt * dt);
+    const float stepSeconds = std::min(dt, 6.0f / 60.0f);  // the same cap as `steps`
+    const Vec3 fall = in.gravity * (stepSeconds * stepSeconds);
 
     auto rest_length = [&](std::size_t i) {
         if (i < in.length.size() && in.length[i] > 0.0f) return in.length[i];
@@ -573,7 +587,6 @@ void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt
         in.damping = s.damping;
         in.gravity = s.gravity;
         in.radius = s.radius * scale;
-        in.frameMotion = motion;
         in.colliders = rt.worldColliders;
         if (state.started && length(motion) > std::max(kTeleportChains * total, kTeleportMin)) state.started = false;
         step_spring_chain(state, in, dt);
