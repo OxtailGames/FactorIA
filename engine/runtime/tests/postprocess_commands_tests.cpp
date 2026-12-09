@@ -532,6 +532,19 @@ TEST_CASE("render.debug_view teaches an unknown view, and says there is no rende
         CHECK(r.result["view"] == "depth");
         CHECK(r.result["previous"] == "none");
         CHECK(c.call("render.debug_view", Json::object()).result["view"] == "depth");
+        CHECK_FALSE(r.result.contains("counts"));  // only the counting views say how their image holds the counts
+        for (const char* v : {"overdraw", "cost", "uvDensity"}) {
+            INFO(v);
+            r = c.call("render.debug_view", Json{{"view", v}});
+            REQUIRE(r.ok);
+            CHECK(r.result["view"] == v);
+            REQUIRE(r.result.contains("counts"));
+            const Json& k = r.result["counts"];
+            const bool floats = k["floatCounts"].get<bool>();
+            CHECK(k["format"] == (floats ? "rgba16f" : "rgba8"));
+            CHECK(k["cap"].get<int>() == (floats ? 0 : 31));
+            CHECK_FALSE(k["note"].get<std::string>().empty());
+        }
         CHECK(c.call("render.debug_view", Json::parse(R"({"view":"none"})")).result["view"] == "none");
     }
     e.shutdown();

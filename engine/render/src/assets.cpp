@@ -597,6 +597,11 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
             PreparedPart part;
             if (!read_primitive(prim, world, normalMat, part.verts, part.idx, part.uv1, part.color1)) continue;
             compute_bounds(part.verts, part.material.bmin, part.material.bmax);
+            part.material.hasUv = false;
+            for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
+                if (prim.attributes[a].type == cgltf_attribute_type_texcoord && prim.attributes[a].index == 0)
+                    part.material.hasUv = true;
+            }
             prepare_material(prim.material, data, path, dir, part, layerCache, out.warnings, limits);
             prepare_skin(path, skeleton, int(ni), int(pi), part, out.warnings, limits);
             out.bmin = min(out.bmin, part.material.bmin);
@@ -658,6 +663,7 @@ public:
             sm.blended = m.blended;
             sm.alphaClip = m.alphaClip;
             sm.alphaCutoff = m.alphaCutoff;
+            sm.hasUv = m.hasUv;
             // The order a load on first use looks them up in: base color, metallic-roughness, normal, occlusion, emissive.
             sm.texture = texture(part.base);
             sm.mrTex = texture(part.metalRough);

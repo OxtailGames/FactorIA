@@ -368,6 +368,8 @@ struct SubMesh {
     // mesh_clip.glsl); the part sorts with the opaque ones.
     bool alphaClip = false;
     float alphaCutoff = 0.5f;
+    // False when the glTF primitive has no TEXCOORD_0 (its vertices then hold zeros): the debug view uvDensity paints a checker (M88).
+    bool hasUv = true;
 };
 
 // What a mesh is drawn with when it is lit by a lightmap (made on first use by Assets::lightmap_use, M73.4a): its parts with the lightmap
@@ -1873,6 +1875,22 @@ public:
     // The debug view of the prepass (prepass_view.glsl): a full-screen triangle that draws it as a picture into `format` (the game target's).
     bool prepass_view_ready();
     gpu::Pipeline prepass_view_pipeline(const TargetFormat& format);
+    // The counting debug views (M88: overdraw, cost, uvDensity; renderer_draw.cpp, debug_view_pass). They draw the camera's meshes again into an
+    // image of their own, debug_view_target_format(): RGBA16F with a depth buffer when debug_view_float_counts() (this GPU renders to,
+    // blends and samples half floats), else RGBA8, whose counts stop at 31 (one count = 8/255). debug_view_ready() makes the mesh programs
+    // (mesh.glsl "debugview" / "debugview_skin": the prepass's vertex stage and debug_fs) on first use, false with one log line when they
+    // do not compile; debug_view_program() are their slots. debug_view_pipeline(): the prepass's vertex layout and culling; `additive`
+    // = the One/One blend with no depth test (overdraw and cost count every fragment), else the depth test and writes (uvDensity).
+    // debug_quads_pipeline(): the world's quads (Vertex2D, Uint16 indices, debug_quads.glsl) with the One/One blend and no depth test.
+    bool debug_view_float_counts() const;
+    // Tests (RendererTestAccess::force_debug_rgba8): the RGBA8 image of a GPU that cannot blend half floats, on any GPU.
+    void set_debug_view_force_rgba8(bool on) { debugViewForceRgba8_ = on; }
+    TargetFormat debug_view_target_format() const;
+    bool debug_view_ready();
+    const MaterialProgram& debug_view_program(bool skinned) const { return debugViewProgram_[skinned ? 1 : 0]; }
+    gpu::Pipeline debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive);
+    bool debug_quads_ready();
+    gpu::Pipeline debug_quads_pipeline(const TargetFormat& format);
     // M76-P1d: the motion vectors and the reactive mask of the 2D quads of the world (shaders/quad_motion.glsl). The mask is an R8 image
     // (reactive_format(): renderable and sampleable on GLES3, WebGL2, D3D11 and Metal; the MAX blend is core on all of them), and
     // reactive_ready() says whether this GPU makes it. quad_motion_ready() builds the two programs (once; false with one log line when they
@@ -2125,6 +2143,7 @@ public:
     gpu::Shader prepassShader_{}, prepassSkinShader_{}, prepassViewShader_{};
     gpu::Shader sssShader_{}, sssSkinShader_{};
     gpu::Shader gbufferShader_{}, gbufferSkinShader_{};
+    gpu::Shader debugViewShader_{}, debugViewSkinShader_{}, debugQuadsShader_{};
     gpu::Shader light_shader_{};
 
 private:
@@ -2172,10 +2191,14 @@ private:
     MaterialProgram prepassProgram_[2];
     MaterialProgram sssProgram_[2];
     MaterialProgram gbufferProgram_[2];
-    int gbufferState_ = 0;      // same meaning as sssState_ (the built-in G-buffer programs)
-    int sssState_ = 0;          // same meaning as bloomState_ (the built-in subsurface programs)
-    int prepassState_ = 0;      // same meaning as bloomState_ (the built-in prepass programs)
-    int prepassViewState_ = 0;  // same meaning as bloomState_ (the debug view)
+    int gbufferState_ = 0;  // same meaning as sssState_ (the built-in G-buffer programs)
+    MaterialProgram debugViewProgram_[2];
+    int debugViewState_ = 0;            // same meaning as bloomState_ (the counting debug views' mesh programs)
+    int debugQuadsState_ = 0;           // same meaning as bloomState_ (the counting debug views' quad program)
+    bool debugViewForceRgba8_ = false;  // set_debug_view_force_rgba8
+    int sssState_ = 0;                  // same meaning as bloomState_ (the built-in subsurface programs)
+    int prepassState_ = 0;              // same meaning as bloomState_ (the built-in prepass programs)
+    int prepassViewState_ = 0;          // same meaning as bloomState_ (the debug view)
     gpu::Shader quadVelShader_{}, quadReactShader_{};
     int quadMotionState_ = 0;  // same meaning as bloomState_ (the quad motion programs)
     gpu::PixelFormat lightFormat_ = gpu::PixelFormat::None;

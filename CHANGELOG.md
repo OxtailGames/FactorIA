@@ -6,6 +6,13 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
 
 ## Unreleased
 
+- **Overdraw, cost and texel density views (M88).** `render.debug_view` takes `overdraw` (fragments per pixel, hidden ones
+  included, on a heat map 1, 2, 4, 8+), `cost` (each fragment weighted by its shading work: 1 + the lights its light loop runs + its
+  material's extra passes) and `uvDensity` (base colour texels per screen pixel against a target of 1, a checker where a mesh has no
+  UVs). Each camera's meshes and world quads are drawn again into an image of their own, with a legend; on a GPU that cannot blend half
+  floats the counts stop at 31, and the result's `counts` says so (C++: `Renderer::debug_view_precision`). See
+  docs/rendering/RENDERING_PASSES.md, "Overdraw, cost and texel density".
+
 ## 0.53.0
 
 AI that remembers and works safely beside others (M87): a project memory the assistant reads and writes, with a Memory window to see, edit, tidy and undo what it holds; a role that keeps failing is run again on a stronger model, and agents may start agents up to a depth limit; file and entity revisions so an edit made from a stale read is refused instead of overwriting; a lock per folder for chats that write there; `project.graph` says who uses an asset and what a move would break; and a check of how the game's menus look.

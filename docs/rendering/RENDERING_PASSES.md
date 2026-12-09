@@ -20,6 +20,7 @@ has its own, named `camera:<n>/<pass>`:
 | `motion-blur`, `motion-copy` | `motionBlurEnabled`, from the second frame of a camera (the first frame and a cut draw no blur) | The motion blur (same section of RENDERING_POSTPROCESS.md): in `motionBlurMode` `camera` from the depth alone (the first frame and a cut ask for no prepass), in `object` the gather of the per-object blur. |
 | `motion-velocity`, `motion-tile-x`, `motion-tile-y` | `motionBlurEnabled` with `motionBlurMode` `object` and a velocity image | The per-object blur's blur vectors and depth, and the longest vector of each block of pixels (docs/rendering/RENDERING_POSTPROCESS.md, "Depth of field and motion blur"). `object` mode asks for the prepass with the velocity image on the first frame and after a cut too: they draw that prepass but no blur. |
 | `sprite-coverage` | `outlineEnabled` in sprite mode | The 2D world drawn once more into an RGBA8 image whose alpha is how much each pixel is covered, read by the sprite outline (see [The outline](RENDERING_EFFECTS.md#the-outline)). |
+| `debug-view`, `prepass-view` | `render.debug_view` is `overdraw`, `cost` or `uvDensity` (not on a `CameraView`'s image) | The camera's meshes and world quads drawn again into an image of counts (no prepass), then painted over the picture with a legend (see "Overdraw, cost and texel density" below). |
 | `post` | exposure, tonemap, colour grading, vignette, chromatic aberration, lens distortion, sharpen, outline, pixelate, posterize, film grain, palette, or a colour filter in a linear scene | The final pass, one full-screen pass: pixelate (the picture is read at the block centres), lens distortion and chromatic aberration (while the picture is read), exposure, tonemap (`none` clips, `neutral`, `aces`, `agx`, `reinhard`), the encode for the display, colour grading, vignette, sharpen, outline, posterize, film grain, the flash or fade overlay, the palette (every colour becomes the nearest of a small set, with an ordered dither), a one-step (1/255) dither so smooth gradients do not band on an 8-bit screen, on an HDR output too (not under posterize or the palette), and the colour filter. |
 | `hud-over-post` | the final pass ran and screen-space items exist | The HUD, drawn over the final picture in display colours: it is never exposed or tonemapped, and never glows. |
 | `color-filter` | a colour filter with no `post` (or a HUD after it) | The accessibility filter over everything, the last pass. With `post` and no HUD it is part of `post`. |
@@ -32,3 +33,31 @@ ends with the **upscale stage** ([UPSCALING.md](../UPSCALING.md)):
 | `upscale` (inside it `upscale-stretch`, or `upscale-spatial-edge` and `upscale-spatial-sharpen`, or `upscale-resolve` and `upscale-output`, or MetalFX's own command buffer, `upscale-metalfx-prep` first, or the pass a vendor SDK (DLSS, XeSS, FSR) records) | the render size is below the output, or a temporal mode or MetalFX asks for the stage at `native` quality | Brings the picture to the window's size: the plain stretch, the spatial upscaler's two passes, the temporal upscaler's resolve and sharpen, MetalFX, or a vendor SDK. It reads the camera's prepass, velocity image and reactive mask when they exist. |
 | `hud-over-upscale` | the stage ran and screen-space items exist that the post stack would not change | The HUD and the UI drawn at the window's size, so their text stays sharp. |
 | `output-color-filter` | the stage ran and a colour filter is on | The accessibility colour filter over the output, after the HUD. |
+
+## Overdraw, cost and texel density
+
+Three debug views (M88) show where a frame's pixel work goes. Set one with `render.debug_view {"view":"overdraw"}` (or `"cost"`,
+`"uvDensity"`; `"none"` goes back), step a frame, then take `game.screenshot`. Each camera that draws the world, 2D or 3D, draws its
+meshes and world quads once more into an image of its own (`debug-view`, after the main pass), and `prepass-view` paints it over the
+picture with a legend in the top left corner. No prepass is drawn for them. They are views for checking a scene, never saved, and
+the game's own picture is unchanged.
+
+- **`overdraw`**: the fragments drawn at each pixel, hidden ones included (no depth test). It counts opaque and blended meshes,
+  skinned and instanced ones, and the world's sprites, tiles, text and CPU particles. The heat map runs dark blue 1, green 2,
+  yellow 4, red 8 and more; black means nothing was drawn. Two stacked quads read 2.
+- **`cost`**: each fragment weighted by its shading work. The unit is one fragment shaded once with no light. A mesh fragment costs
+  1, plus the lights its light loop runs (the directional lights, plus the local lights of its cluster; an unlit mesh runs none),
+  plus its material's extra passes (`extraPasses` of `render.material_cost`). A quad fragment costs 1. The heat map runs dark blue
+  1, green 4, yellow 16, red 64 and more.
+- **`uvDensity`**: the texels of the base colour texture per screen pixel, on the nearest surface (depth tested), against a target
+  of 1. Blue means 1/4 or less (the texture looks blurry), green 1, red 4 or more (it shimmers and the memory is wasted).
+  A magenta and grey checker marks a mesh with no texture coordinates (a glTF without `TEXCOORD_0`), plain grey a mesh with no
+  texture. `MeshRenderer.uvScale` counts: a texture tiled 4 times has 4 times the density.
+
+**What is left out:** terrain, impostor cards, meshes placed from GPU buffers, GPU particles, quads drawn from instance buffers,
+built-in 2D effects and clipped quads. A custom material is drawn with the engine's vertex stage, so its `vertex()` does not run.
+
+**Precision.** The counts go into a half-float image (`RGBA16F`) with additive blending. A GPU that cannot blend half floats uses
+`RGBA8` instead. There a pixel's count stops at 31: the overdraw scale stays whole, and cost shows 31 or more in the colour of 31,
+between yellow and red. The density stops at 8 texels per pixel. The `counts` field of `render.debug_view`'s result reports the
+format (`format`, `floatCounts`, `cap`, and a `note`). C++: `Renderer::debug_view_precision()`.
