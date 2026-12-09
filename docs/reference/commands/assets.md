@@ -554,6 +554,20 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | `flat` | boolean | no | Aseprite only: skip the image document and write ONE PNG sprite sheet with its `sheet` entry (the layers are flattened, a ping-pong or reverse tag becomes a forward clip). Default false. |
 | `overwrite` | boolean | no | Replace files that already exist. Default false. |
 
+## `assets.inspect`
+
+Not released yet (on main after 0.49.0).
+
+Say how a picture was made: the recipe inside a baked PNG, compared with assets.json.
+
+Capabilities: read
+
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, image.bake or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative path of the picture (PNG for the recipe chunk; any asset path for its assets.json entry). Path the command reads. |
+
 ## `assets.list`
 
 List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
@@ -721,7 +735,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no recipe for the file (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

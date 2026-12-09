@@ -84,10 +84,10 @@ TEST_CASE("assets.generate_texture: the same arguments give the same bytes; anot
         Json b = a;
         b["path"] = "assets/b.png";
         p.ok("assets.generate_texture", b);
-        CHECK(read_all(p.file("assets/b.png")) == first);  // the path does not change the picture
+        CHECK(pixels_of(read_all(p.file("assets/b.png"))) == pixels_of(first));  // the path does not change the picture
         b["seed"] = 8;
         p.ok("assets.generate_texture", b);
-        CHECK(read_all(p.file("assets/b.png")) != first);
+        CHECK(pixels_of(read_all(p.file("assets/b.png"))) != pixels_of(first));
     }
 }
 

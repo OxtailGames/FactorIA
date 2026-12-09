@@ -412,6 +412,167 @@ Result<void> save_png(const Image& img, std::string_view path) {
 
 namespace {
 
+struct PngChunk {
+    std::size_t start = 0;  // the length field
+    std::size_t data = 0;   // the first data byte
+    std::size_t size = 0;   // data bytes
+    char type[4] = {0, 0, 0, 0};
+    std::size_t end() const { return data + size + 4; }  // past the CRC
+    bool is(const char* t) const { return std::memcmp(type, t, 4) == 0; }
+};
+
+std::uint32_t png_be32(const std::uint8_t* p) {
+    return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | std::uint32_t(p[3]);
+}
+
+// The chunks of `png` in order, up to and including IEND. `error` says why not when the bytes are not a whole PNG
+// (the chunks found so far stay in `out`). Lengths are checked against the bytes in 64 bits before anything is read.
+bool walk_png_chunks(std::span<const std::uint8_t> png, std::vector<PngChunk>& out, std::string& error) {
+    static const std::uint8_t signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (png.size() < 8 || std::memcmp(png.data(), signature, 8) != 0) {
+        error = "the bytes do not start with the PNG signature";
+        return false;
+    }
+    std::size_t pos = 8;
+    while (true) {
+        if (png.size() - pos < 12) {  // pos <= size always: every step checks the chunk fits
+            error = "the file ends inside a chunk header (it is cut short; no IEND)";
+            return false;
+        }
+        PngChunk c;
+        c.start = pos;
+        c.data = pos + 8;
+        const std::uint64_t len = png_be32(png.data() + pos);
+        std::memcpy(c.type, png.data() + pos + 4, 4);
+        if (len > 0x7FFFFFFFu || len + 12 > std::uint64_t(png.size() - pos)) {
+            error = "a chunk '" + std::string(c.type, 4) + "' says it has " + std::to_string(len) +
+                    " bytes but the file ends first (it is cut short)";
+            return false;
+        }
+        c.size = std::size_t(len);
+        if (out.empty() && !c.is("IHDR")) {
+            error = "the first chunk is not IHDR";
+            return false;
+        }
+        out.push_back(c);
+        pos = c.end();
+        if (c.is("IEND")) return true;
+    }
+}
+
+bool png_chunk_crc_ok(std::span<const std::uint8_t> png, const PngChunk& c) {
+    const std::uint32_t crc =
+        std::uint32_t(stbiw__crc32(const_cast<std::uint8_t*>(png.data()) + c.start + 4, int(c.size + 4)));
+    return crc == png_be32(png.data() + c.data + c.size);
+}
+
+// The keyword at the start of a tEXt, zTXt or iTXt chunk (up to its NUL), or an empty view when there is none in the data.
+std::string_view png_chunk_keyword(std::span<const std::uint8_t> png, const PngChunk& c) {
+    const char* d = reinterpret_cast<const char*>(png.data() + c.data);
+    const void* nul = c.size ? std::memchr(d, 0, c.size) : nullptr;
+    return nul ? std::string_view(d, std::size_t(static_cast<const char*>(nul) - d)) : std::string_view();
+}
+
+bool png_text_chunk(const PngChunk& c) { return c.is("tEXt") || c.is("zTXt") || c.is("iTXt"); }
+
+}  // namespace
+
+Result<void> png_text_set(std::vector<std::uint8_t>& png, std::string_view key, std::string_view value) {
+    if (key.empty() || key.size() > 79 || key.front() == ' ' || key.back() == ' ')
+        return make_error("A PNG text key has 1 to 79 characters and no leading or trailing space; got '" +
+                              std::string(key) + "'",
+                          "Use a key such as \"factoria.recipe\".");
+    for (char ch : key)
+        if (static_cast<unsigned char>(ch) < 32 || static_cast<unsigned char>(ch) > 126)
+            return make_error("The PNG text key '" + std::string(key) + "' has a character that is not printable ASCII",
+                              "Use letters, digits and punctuation only, such as \"factoria.recipe\".");
+    if (value.find('\0') != std::string_view::npos)
+        return make_error("The PNG text value for '" + std::string(key) + "' has a NUL character",
+                          "Text chunks cannot hold NUL: store JSON text (it escapes control characters).");
+    if (!is_valid_utf8(value))
+        return make_error("The PNG text value for '" + std::string(key) + "' is not valid UTF-8",
+                          "iTXt chunks hold UTF-8: convert the text first.");
+    if (value.size() > 0x40000000u)
+        return make_error("The PNG text value for '" + std::string(key) + "' is " + std::to_string(value.size()) +
+                              " bytes, over the 1 GiB a chunk may hold here",
+                          "Keep the text short: a recipe is a few kilobytes.");
+    std::vector<PngChunk> chunks;
+    std::string why;
+    if (!walk_png_chunks(png, chunks, why))
+        return make_error("Not a whole PNG: " + why, "Pass the bytes of a complete PNG file.");
+
+    // iTXt: keyword, NUL, compression flag 0, compression method 0, language tag "" + NUL, translated keyword "" + NUL, text
+    std::vector<std::uint8_t> body;
+    body.insert(body.end(), key.begin(), key.end());
+    body.insert(body.end(), {0, 0, 0, 0, 0});
+    body.insert(body.end(), value.begin(), value.end());
+    std::vector<std::uint8_t> chunk;
+    chunk.reserve(body.size() + 12);
+    auto be32 = [&](std::uint32_t v) {
+        for (int shift = 24; shift >= 0; shift -= 8) chunk.push_back(std::uint8_t(v >> shift));
+    };
+    be32(std::uint32_t(body.size()));
+    chunk.insert(chunk.end(), {'i', 'T', 'X', 't'});
+    chunk.insert(chunk.end(), body.begin(), body.end());
+    be32(std::uint32_t(stbiw__crc32(chunk.data() + 4, int(body.size() + 4))));
+
+    std::vector<std::uint8_t> out;
+    out.reserve(png.size() + chunk.size());
+    out.insert(out.end(), png.begin(), png.begin() + 8);
+    for (std::size_t i = 0; i < chunks.size(); ++i) {
+        const PngChunk& c = chunks[i];
+        const bool drop = png_text_chunk(c) && png_chunk_keyword(png, c) == key;
+        if (!drop) out.insert(out.end(), png.begin() + std::ptrdiff_t(c.start), png.begin() + std::ptrdiff_t(c.end()));
+        if (i == 0) out.insert(out.end(), chunk.begin(), chunk.end());  // right after IHDR
+    }
+    // Bytes after IEND are not a chunk: they stay where they were.
+    out.insert(out.end(), png.begin() + std::ptrdiff_t(chunks.back().end()), png.end());
+    png = std::move(out);
+    return {};
+}
+
+std::optional<std::string> png_text_get(std::span<const std::uint8_t> png, std::string_view key) {
+    std::vector<PngChunk> chunks;
+    std::string why;
+    (void)walk_png_chunks(png, chunks, why);  // a cut file still gives the chunks before the cut
+    for (const PngChunk& c : chunks) {
+        if (!c.is("tEXt") && !c.is("iTXt")) continue;
+        if (c.end() > png.size() || !png_chunk_crc_ok(png, c)) continue;
+        const std::string_view name = png_chunk_keyword(png, c);
+        if (name != key) continue;
+        const char* d = reinterpret_cast<const char*>(png.data() + c.data);
+        std::size_t at = name.size() + 1;  // past the keyword's NUL
+        if (c.is("tEXt")) {
+            std::string out;
+            for (std::size_t i = at; i < c.size; ++i) {  // Latin-1 to UTF-8
+                const unsigned char ch = static_cast<unsigned char>(d[i]);
+                if (ch < 0x80) {
+                    out.push_back(char(ch));
+                } else {
+                    out.push_back(char(0xC0 | (ch >> 6)));
+                    out.push_back(char(0x80 | (ch & 0x3F)));
+                }
+            }
+            return out;
+        }
+        if (at + 2 > c.size || d[at] != 0) continue;  // compressed (or malformed) iTXt
+        at += 2;                                      // flag and method
+        for (int field = 0; field < 2; ++field) {     // language tag, translated keyword: each ends in a NUL
+            const void* nul = at < c.size ? std::memchr(d + at, 0, c.size - at) : nullptr;
+            if (!nul) {
+                at = c.size + 1;
+                break;
+            }
+            at = std::size_t(static_cast<const char*>(nul) - d) + 1;
+        }
+        if (at > c.size) continue;
+        return std::string(d + at, c.size - at);
+    }
+    return std::nullopt;
+}
+
+namespace {
+
 // One axis of a separable resample: for every destination index, the source indices and their weights (summing to 1).
 struct Tap {
     int index;

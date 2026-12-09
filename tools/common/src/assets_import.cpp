@@ -1071,6 +1071,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_image_commands(registry, projectDir);
     register_vector_commands(registry, projectDir);
     register_regenerate_command(registry, projectDir);
+    register_inspect_command(registry, projectDir);
 }
 
 }  // namespace fa

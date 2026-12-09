@@ -1365,6 +1365,7 @@
     "assets.generate_texture": "0.4.0",
     "assets.generate_voice": "0.1.6",
     "assets.import": "0.1.6",
+    "assets.inspect": "unreleased",
     "assets.list": "0.1.0",
     "assets.pack_atlas": "0.3.0",
     "assets.pick": "0.18.0",

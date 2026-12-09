@@ -401,11 +401,9 @@ Json draw_capsules(const std::string& projectDir, const Json& a) {
             const Image img = render_asset(*art, logo, as, storeId, w, h, framing);
             bool opaque = true;
             for (std::size_t i = 3; i < img.rgba.size() && opaque; i += 4) opaque = img.rgba[i] == 255;
-            const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(img) : encode_png(img);
+            std::vector<std::uint8_t> png = opaque ? encode_png_rgb(img) : encode_png(img);
             std::string err;
-            if (!tooling_detail::write_file(
-                    file, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
-                fail("failed", err);
+            if (!write_png_with_recipe(file, std::move(png), recipe, &err)) fail("failed", err);
             {
                 auto r = assets::update_entry(rel, [&](Json& e) {
                     e.erase("analysis");

@@ -1104,11 +1104,7 @@ Json bake_sheet(const std::string& projectDir, const Json& a) {
 
     bool opaque = true;
     for (std::size_t i = 3; i < sheet.rgba.size() && opaque; i += 4) opaque = sheet.rgba[i] == 255;
-    const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(sheet) : encode_png(sheet);
-    std::string werr;
-    if (!tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
-                                    &werr))
-        fail("failed", werr);
+    std::vector<std::uint8_t> png = opaque ? encode_png_rgb(sheet) : encode_png(sheet);
 
     // ---- the manifest: the sheet, the provenance and the recipe
     const std::array<double, 2> pivot = {round6(double(layout.ox) / layout.w), round6(double(layout.oy) / layout.h)};
@@ -1162,6 +1158,11 @@ Json bake_sheet(const std::string& projectDir, const Json& a) {
     if (!author.empty()) provenance["author"] = author;
     provenance["recipe"] =
         make_recipe(projectDir, kCommand, recipeArgs, std::vector<std::string>(inputs.begin(), inputs.end()));
+    {
+        // the picture carries its recipe too (assets.inspect reads it; assets.regenerate uses it when assets.json has none)
+        std::string werr;
+        if (!write_png_with_recipe(file, std::move(png), provenance["recipe"], &werr)) fail("failed", werr);
+    }
     {
         auto r = assets::update_entry(spec.path, [&](Json& e) {
             e.erase("analysis");

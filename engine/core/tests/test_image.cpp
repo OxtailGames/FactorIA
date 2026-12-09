@@ -7,6 +7,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/palette.h"
 
 using namespace fa;
 
@@ -478,4 +479,121 @@ TEST_CASE("decode_gray16: empty, damaged and over-limit files are errors that sa
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("Cannot decode image") == 0);
     CHECK_FALSE(bad.error().hint.empty());
+}
+
+TEST_CASE("png_text: a text set under a key is read back, the picture still decodes, and a second set replaces it") {
+    const Image img = solid(3, 2, 10, 20, 30, 255);
+    std::vector<std::uint8_t> png = encode_png(img);
+    const std::size_t plain = png.size();
+    CHECK_FALSE(png_text_get(png, "factoria.recipe").has_value());
+
+    REQUIRE(png_text_set(png, "factoria.recipe", R"({"command":"assets.bake_sheet","args":{"path":"a.png"}})").ok());
+    CHECK(png.size() > plain);
+    CHECK(png_text_get(png, "factoria.recipe") ==
+          std::optional<std::string>(R"({"command":"assets.bake_sheet","args":{"path":"a.png"}})"));
+    CHECK_FALSE(png_text_get(png, "other").has_value());
+    // the chunk sits right after IHDR (8 signature + 25 IHDR bytes)
+    CHECK(std::string(png.begin() + 37, png.begin() + 41) == "iTXt");
+    auto decoded = decode_image(png.data(), png.size());
+    REQUIRE(decoded.ok());
+    CHECK(decoded->width == 3);
+    CHECK(decoded->height == 2);
+    CHECK(decoded->rgba == img.rgba);
+
+    // the same key again replaces the chunk; another key sits next to it
+    REQUIRE(png_text_set(png, "other", "x").ok());
+    const std::size_t two = png.size();
+    REQUIRE(png_text_set(png, "factoria.recipe", "short").ok());
+    CHECK(png_text_get(png, "factoria.recipe") == std::optional<std::string>("short"));
+    CHECK(png_text_get(png, "other") == std::optional<std::string>("x"));
+    CHECK(png.size() < two);
+    REQUIRE(decode_image(png.data(), png.size()).ok());
+}
+
+TEST_CASE("png_text: non-ASCII UTF-8, an empty value and an indexed PNG") {
+    std::vector<std::uint8_t> png = encode_png(solid(2, 2, 1, 2, 3, 255));
+    const std::string text = "{\"notes\":\"caf\xC3\xA9 \xE3\x82\xB9\xE3\x83\x97 \xF0\x9F\x98\x80\"}";
+    REQUIRE(png_text_set(png, "factoria.recipe", text).ok());
+    CHECK(png_text_get(png, "factoria.recipe") == std::optional<std::string>(text));
+    REQUIRE(png_text_set(png, "empty", "").ok());
+    CHECK(png_text_get(png, "empty") == std::optional<std::string>(""));
+
+    Palette palette;
+    palette.colors = {PaletteColor{0, 0, 0, 255}, PaletteColor{255, 255, 255, 255}};
+    std::vector<std::uint8_t> indexed = encode_png_indexed(2, 1, std::vector<std::uint8_t>{0, 1}, palette);
+    REQUIRE_FALSE(indexed.empty());
+    REQUIRE(png_text_set(indexed, "k", "v").ok());
+    CHECK(png_text_get(indexed, "k") == std::optional<std::string>("v"));
+    auto decoded = decode_image(indexed.data(), indexed.size());
+    REQUIRE(decoded.ok());
+    CHECK(decoded->width == 2);
+}
+
+TEST_CASE("png_text_get reads a tEXt chunk (Latin-1) and skips a chunk with a wrong CRC") {
+    std::vector<std::uint8_t> png = encode_png(solid(1, 1, 0, 0, 0, 255));
+    REQUIRE(png_text_set(png, "k", "value").ok());
+    // hand-made tEXt chunk with the Latin-1 byte 0xE9 (e acute), inserted after IHDR: CRC taken from an iTXt-free computation
+    const std::vector<std::uint8_t> body = {'t', 'E', 'X', 't', 'L', 0, 'c', 'a', 'f', 0xE9};
+    // CRC-32 of the body (type and data)
+    std::uint32_t crc = 0xFFFFFFFFu;
+    for (std::uint8_t b : body) {
+        crc ^= b;
+        for (int k = 0; k < 8; ++k) crc = (crc & 1) ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
+    }
+    crc ^= 0xFFFFFFFFu;
+    auto make = [&](std::uint32_t c) {
+        std::vector<std::uint8_t> chunk = {0, 0, 0, 6};
+        chunk.insert(chunk.end(), body.begin(), body.end());
+        for (int s = 24; s >= 0; s -= 8) chunk.push_back(std::uint8_t(c >> s));
+        return chunk;
+    };
+    std::vector<std::uint8_t> good = png, bad = png;
+    const std::vector<std::uint8_t> g = make(crc), b = make(crc ^ 1u);
+    good.insert(good.begin() + 33, g.begin(), g.end());
+    bad.insert(bad.begin() + 33, b.begin(), b.end());
+    CHECK(png_text_get(good, "L") == std::optional<std::string>("caf\xC3\xA9"));
+    CHECK_FALSE(png_text_get(bad, "L").has_value());
+    CHECK(png_text_get(bad, "k") == std::optional<std::string>("value"));  // the other chunks still read
+}
+
+TEST_CASE("png_text: bytes that are not a whole PNG, a bad key and a bad value are errors, never out-of-bounds reads") {
+    std::vector<std::uint8_t> png = encode_png(solid(4, 4, 9, 9, 9, 255));
+    REQUIRE(png_text_set(png, "k", "some text that is a little longer").ok());
+
+    std::vector<std::uint8_t> junk = {1, 2, 3};
+    CHECK_FALSE(png_text_set(junk, "k", "v").ok());
+    CHECK(junk == std::vector<std::uint8_t>{1, 2, 3});
+    std::vector<std::uint8_t> none;
+    CHECK_FALSE(png_text_set(none, "k", "v").ok());
+    CHECK_FALSE(png_text_get(none, "k").has_value());
+
+    // every truncation: no crash, no read outside, no text from a cut chunk; the set refuses a file without IEND
+    for (std::size_t n = 0; n < png.size(); ++n) {
+        std::vector<std::uint8_t> cut(png.begin(), png.begin() + std::ptrdiff_t(n));
+        const auto got = png_text_get(cut, "k");
+        if (n < 84) CHECK_FALSE(got.has_value());
+        std::vector<std::uint8_t> copy = cut;
+        CHECK_FALSE(png_text_set(copy, "x", "y").ok());
+        CHECK(copy == cut);
+    }
+    // a length field that points far past the end
+    std::vector<std::uint8_t> huge = png;
+    huge[33] = 0xFF;
+    huge[34] = 0xFF;
+    huge[35] = 0xFF;
+    huge[36] = 0xF0;
+    CHECK_FALSE(png_text_get(huge, "k").has_value());
+    CHECK_FALSE(png_text_set(huge, "k", "v").ok());
+    // IHDR not first
+    std::vector<std::uint8_t> swapped = png;
+    swapped[12] = 'X';
+    CHECK_FALSE(png_text_set(swapped, "k", "v").ok());
+
+    CHECK_FALSE(png_text_set(png, "", "v").ok());
+    CHECK_FALSE(png_text_set(png, " lead", "v").ok());
+    CHECK_FALSE(png_text_set(png, std::string(80, 'a'), "v").ok());
+    CHECK_FALSE(png_text_set(png, "caf\xC3\xA9", "v").ok());
+    CHECK_FALSE(png_text_set(png, "k", std::string("a\0b", 3)).ok());
+    CHECK_FALSE(png_text_set(png, "k", "bad \xFF utf8").ok());
+    CHECK(png_text_get(png, "k") == std::optional<std::string>("some text that is a little longer"));  // unchanged
 }

@@ -67,7 +67,7 @@ TEST_CASE("assets.animate_svg: a module gives a byte-identical sheet twice, with
     }());
     CHECK(read_all(p.file("assets/art/coin.png")) == first);
     p.ok("assets.animate_svg", coin_args("assets/art/coin2.png"));
-    CHECK(read_all(p.file("assets/art/coin2.png")) == first);
+    CHECK(pixels_of(read_all(p.file("assets/art/coin2.png"))) == pixels_of(first));
 }
 
 TEST_CASE("assets.animate_svg: provenance is generated and AI by default, with a recipe that hashes the module") {
@@ -345,8 +345,8 @@ TEST_CASE("assets.animate_svg: Math.random, Date and rng are deterministic and f
         return read_all(p.file(out));
     };
     const std::string a = run("assets/a.png", 5);
-    CHECK(a == run("assets/b.png", 5));  // same seed, same bytes
-    CHECK(a != run("assets/c.png", 6));  // another seed, another sheet
+    CHECK(pixels_of(a) == pixels_of(run("assets/b.png", 5)));  // same seed, same bytes
+    CHECK(pixels_of(a) != pixels_of(run("assets/c.png", 6)));  // another seed, another sheet
     // rng differs from frame to frame: the four frames are not the same picture
     const Image img = read_png(p.file("assets/a.png"));
     bool differ = false;
@@ -498,7 +498,7 @@ TEST_CASE("assets.animate_svg: the style is the one of rasterize_svg, applied to
                                     {"frameHeight", 48},
                                     {"style", "ink"},
                                     {"seed", 9}});
-    CHECK(read_all(p.file("assets/art/oneframe.png")) == read_all(p.file("assets/art/one.png")));
+    CHECK(pixels_of(read_all(p.file("assets/art/oneframe.png"))) == pixels_of(read_all(p.file("assets/art/one.png"))));
 
     const CommandResult bad =
         p.call("assets.animate_svg",

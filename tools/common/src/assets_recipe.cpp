@@ -3,10 +3,14 @@
 #include <cmath>
 #include <format>
 #include <optional>
+#include <span>
 
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
+#include "fa/core/image.h"
+#include "fa/tooling/project_fs.h"
+#include "util.h"
 #include "fa/tooling/style_guide.h"
 
 namespace fa::assets_detail {
@@ -152,6 +156,39 @@ Json recipe_of(const Json& entry) {
         !recipe["args"].is_object())
         return Json();
     return recipe;
+}
+
+std::vector<std::uint8_t> png_with_recipe(std::vector<std::uint8_t> png, const Json& recipe) {
+    if (recipe_of(Json::object({{"provenance", Json::object({{"recipe", recipe}})}})).is_null()) return png;
+    std::vector<std::uint8_t> copy = png;
+    if (!png_text_set(copy, kPngRecipeKey, recipe.dump()).ok()) return png;
+    return copy;
+}
+
+bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> png, const Json& recipe,
+                           std::string* err) {
+    const std::vector<std::uint8_t> bytes = png_with_recipe(std::move(png), recipe);
+    return tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
+                                      err);
+}
+
+Json recipe_from_png(std::span<const std::uint8_t> png) {
+    const std::optional<std::string> text = png_text_get(png, kPngRecipeKey);
+    if (!text) return Json();
+    auto parsed = parse_json(*text, kPngRecipeKey);
+    if (!parsed.ok()) return Json();
+    return recipe_of(Json::object({{"provenance", Json::object({{"recipe", *parsed}})}}));
+}
+
+Json recipe_from_png_file(const std::string& projectDir, const std::string& rel) {
+    std::error_code ec;
+    const auto file = resolve_project_path(projectDir, rel);
+    if (!file.ok() || !stdfs::is_regular_file(*file, ec) || stdfs::file_size(*file, ec) > (std::uintmax_t(1) << 30))
+        return Json();
+    const auto bytes = tooling_detail::read_file(*file);
+    if (!bytes) return Json();
+    return recipe_from_png(
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size()));
 }
 
 }  // namespace fa::assets_detail

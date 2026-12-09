@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- **A baked PNG carries its recipe (M85).** The makers of a PNG (`assets.bake_sheet`, `assets.slice_sheet`, `assets.pack_atlas`, `assets.animate_svg`, `assets.rasterize_svg`, `assets.generate_texture`, `assets.draw_icon`, `assets.draw_capsules`, `image.bake`, `vector.to_rig`) write their recipe into the file as an iTXt chunk (`factoria.recipe`; core `png_text_set` / `png_text_get`). `assets.inspect {path}` reads it (`recipe`, `command`, `args`, `matchesAssetsJson`, size and sheet info), and `assets.regenerate {path}` uses it when assets.json has no recipe for the file.
 - `play.best_window {session, seconds?, frames?}` (M84) finds the most eventful stretch of a recorded play session: it
   replays the session headless, scores every second (inputs, entities spawned, destroyed and moved, state and widget
   changes, screen change, marks) with weights named in the result, and returns the best window as a grid of frames saved

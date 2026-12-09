@@ -192,11 +192,7 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
 
     bool opaque = true;
     for (std::size_t i = 3; i < out.rgba.size() && opaque; i += 4) opaque = out.rgba[i] == 255;
-    const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(out) : encode_png(out);
-    std::string err;
-    if (!tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
-                                    &err))
-        fail("failed", err);
+    std::vector<std::uint8_t> png = opaque ? encode_png_rgb(out) : encode_png(out);
 
     // The agent that calls this wrote the SVG, so by default the picture counts as AI-made (Steam's disclosure); pass ai: false
     // for an SVG a person drew or a licensed one.
@@ -221,6 +217,10 @@ Json rasterize_svg(const std::string& projectDir, const Json& a) {
         projectDir, kCommand,
         recipe_args(a, {{"path", rel}, {"source", sourceRel.empty() ? Json() : Json(sourceRel)}, {"seed", seedArg}}),
         sourceRel.empty() ? std::vector<std::string>{} : std::vector<std::string>{sourceRel});
+    {
+        std::string err;  // the picture carries its recipe too (assets.inspect reads it)
+        if (!write_png_with_recipe(file, std::move(png), provenance["recipe"], &err)) fail("failed", err);
+    }
     {
         ProjectRootGuard root(projectDir);
         auto r = assets::update_entry(rel, [&](Json& e) {

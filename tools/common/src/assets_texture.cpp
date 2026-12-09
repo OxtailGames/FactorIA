@@ -821,10 +821,10 @@ int size_arg(const ArgCtx& c, const Json& a, const char* key, int def) {
 void write_png_asset(const std::string& projectDir, const std::string& rel, const Image& img, const Json& provenance) {
     bool opaque = true;
     for (std::size_t i = 3; i < img.rgba.size(); i += 4) opaque = opaque && img.rgba[i] == 255;
-    const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(img) : encode_png(img);
+    std::vector<std::uint8_t> png = opaque ? encode_png_rgb(img) : encode_png(img);
     std::string err;
-    if (!tooling_detail::write_file(project_write_file(projectDir, rel),
-                                    std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
+    if (!write_png_with_recipe(project_write_file(projectDir, rel), std::move(png), provenance.value("recipe", Json()),
+                               &err))
         fail("failed", err);
     ProjectRootGuard root(projectDir);
     auto r = assets::update_entry(rel, [&](Json& e) {

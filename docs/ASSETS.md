@@ -129,6 +129,24 @@ A recipe may also carry `context`: a setting that is not a file but changes the 
 stale when `style.audio.loudnessLufs.music` changes. `music.render` makes a group (the whole song and its stems) with one recipe; regenerating any
 of them renders the group once (docs/MUSIC.md, "Rendering a song for a game").
 
+The recipe also travels inside the picture. The makers of a PNG (`assets.bake_sheet`, `assets.slice_sheet` with `out`,
+`assets.pack_atlas`, `assets.animate_svg`, `assets.rasterize_svg`, `assets.generate_texture`, `assets.draw_icon`,
+`assets.draw_capsules`, `image.bake` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
+`iTXt` text chunk with the key `factoria.recipe`, right after the PNG header, so a sheet copied to another project (or whose
+`assets.json` entry was lost) still says how it was made. Nothing else about the picture changes: every PNG reader
+ignores the chunk. A picture made before M85 has none; make it again with its command to get one.
+
+- `assets.inspect {"path": "assets/fx/boom.png"}` (read-only) reads that chunk and returns `recipe`, `command` and `args`,
+  `recipeSource` (`"png"`, `"assets.json"` when the picture has no chunk and only the entry has a recipe, or null),
+  `matchesAssetsJson` (true when assets.json records the same recipe; false when it differs or the picture has no chunk,
+  which `hasRecipeChunk` tells apart; null when assets.json has no recipe for the file), the picture's `size` and `bytes`
+  and, from the entry, its `sheet`, `frames` and clip names. A PNG with no chunk is not an error: the result says so.
+- `assets.regenerate {"path": ...}` runs the recipe from the picture when assets.json has no recipe for that file (a
+  baked PNG copied from another project): the recipe's inputs must exist in this project (else `missing_input` names
+  them), the result carries a warning that the recipe came from the file, and the maker writes the assets.json entry
+  again. `all` and `stale` look at assets.json only. A chunk is as trusted as an assets.json recipe: read it with
+  `assets.inspect` before regenerating a picture you did not make.
+
 - `assets.regenerate {"path": "assets/art/coin.png"}` runs the recipe again through the command registry with
   `overwrite: true` and reports per file `pixels changed`, `bytes changed (same pixels)`, `unchanged` or `created`, the
   size, and for sheets the layout before and after. `{"all": true}` does every asset with a recipe, `{"stale": true}` only

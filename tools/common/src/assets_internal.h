@@ -15,6 +15,7 @@
 #include <initializer_list>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -316,8 +317,29 @@ void add_style_palette_context(Json& recipe, const std::vector<Vec4>& palette);
 // The recipe of an assets.json entry (`provenance.recipe`), or null when it has none or it is malformed (no command).
 Json recipe_of(const Json& entry);
 
+// ---- the recipe inside a baked PNG (assets_recipe.cpp) ----------------------------------------------------
+
+// The PNG text key under which a baked picture carries its recipe: the same JSON as `provenance.recipe` in assets.json, so the
+// picture says how it was made even when it is copied to another project (assets.inspect reads it, assets.regenerate uses it
+// when assets.json has no recipe for the file).
+inline constexpr const char* kPngRecipeKey = "factoria.recipe";
+// The bytes of `png` carrying `recipe` as an iTXt chunk (fa::png_text_set). A null recipe, or one that cannot be stored, leaves the
+// bytes as they are: the picture is still good without its note.
+std::vector<std::uint8_t> png_with_recipe(std::vector<std::uint8_t> png, const Json& recipe);
+// Writes `png` with `recipe` embedded (png_with_recipe) to `file` (folders are created); false and *err when it cannot be written.
+// Every maker of a picture that records a recipe writes it through this, so the recipe in the file and in assets.json are one.
+bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> png, const Json& recipe,
+                           std::string* err = nullptr);
+// The recipe a PNG carries (see kPngRecipeKey), or null when the bytes are not a PNG, have no such chunk, or the chunk is not a recipe
+// (an object with a string `command` and an object `args`).
+Json recipe_from_png(std::span<const std::uint8_t> png);
+// recipe_from_png of the project file `rel`; null when the file is missing, not a PNG or over 1 GiB.
+Json recipe_from_png_file(const std::string& projectDir, const std::string& rel);
+
 // assets.regenerate (assets_regenerate.cpp): re-runs the recipe of a made asset through the registry, whatever the command.
 void register_regenerate_command(CommandRegistry& registry, const std::string& projectDir);
+// assets.inspect (assets_inspect.cpp): the recipe inside a baked PNG, compared with assets.json.
+void register_inspect_command(CommandRegistry& registry, const std::string& projectDir);
 // project.validate: the warnings for assets whose recipe inputs changed (stale) or went missing, with the regenerate command.
 void check_recipes(const std::string& projectDir, std::vector<ValidationIssue>& warnings);
 // project.validate: every *.image.json that does not load is an error (file, JSON pointer, fix); one never baked, or whose PNG
