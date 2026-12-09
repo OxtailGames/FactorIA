@@ -40,6 +40,14 @@ settings steer the generation of images; the others are rules that `assets.check
   `project.validate` with its JSON pointer (`/style/references/1/authority/0`). Only some
   providers accept reference images (OpenAI does, through its image-edit endpoint, as PNG, JPEG or WebP; `fake` pretends
   to); with the others the call still works, the result has a `warning`, and the provenance lists no references.
+- `style.reference_brief {path?, frames?, overwrite?}` measures the references so the artist and the art critic read
+  them without watching them: for each it writes `.factoria/references/<name>-<hash>/sheet.png` (a video's frames
+  sampled evenly, 12 by default, with the time under each; a picture is one cell) and `brief.json` with the palette over
+  all the frames, the value range and, for a video, its cuts (a cut is a jump of the mean colour difference between two
+  frames that is at least 0.12 and at least four times the median jump around it; the result has the count, the cuts per
+  minute and the median shot length) and a `summary` the tool writes from those numbers, with no model. A brief that is
+  up to date is reused; `overwrite` measures again. The artist and art critic prompts list each reference with the
+  dimensions it rules and its summary, or say that it has no brief and how to make one.
 - `palette` locks the colours: after the picture is resized, every pixel takes the nearest colour of the palette (alpha is
   kept). It is a list of colours (`"#rrggbb"`, or a colour name), or the path of an image whose distinct colours are the
   palette (at most 256; more is an error that is raised before the provider is called). This is the right tool for pixel

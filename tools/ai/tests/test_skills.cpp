@@ -10,6 +10,7 @@
 #include "fa/ai/skills.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/project_trust.h"
+#include "fa/tooling/style_guide.h"
 #include "fa/tooling/skills.h"
 #include "test_common.h"
 
@@ -899,4 +900,32 @@ TEST_CASE("skills: is_project_skill_dir follows '..', symlinks and, where the vo
     for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     CHECK(is_project_skill_dir(upper, project));
 #endif
+}
+
+TEST_CASE("prompt: the artist and the art critic list the style references with their authority and brief") {
+    World w;
+    write_file(w.project.path / "assets.json",
+               R"({"format":"factoria.assets/1","style":{"references":[
+                   {"path":"assets/style/trailer.mpg","authority":["motion","palette"],"note":"how it cuts"},
+                   "assets/style/mood.png"]}})");
+    write_file(w.project.path / "assets" / "style" / "trailer.mpg", "x");
+    write_file(w.project.path / "assets" / "style" / "mood.png", "x");
+    write_file(
+        w.project.path / fsys::path(reference_brief_dir("assets/style/trailer.mpg")) / "brief.json",
+        R"({"path":"assets/style/trailer.mpg","summary":"Palette: dark blue (#102040). Motion rhythm: 9 cuts."})");
+    for (const char* role : {"artist", "artCritic"}) {
+        PromptContext p;
+        p.role = role;
+        p.projectDir = w.project.str();
+        const std::string prompt = build_system_prompt(p);
+        CHECK(has(prompt, "assets/style/trailer.mpg (rules: motion, palette): how it cuts"));
+        CHECK(has(prompt, "brief: Palette: dark blue (#102040). Motion rhythm: 9 cuts."));
+        CHECK(has(prompt, "assets/style/mood.png (rules: all of look, palette, ui, motion, camera)"));
+        CHECK(has(prompt, "brief: none yet"));
+        CHECK(has(prompt, "style.reference_brief"));
+    }
+    PromptContext worker;
+    worker.role = "worker";
+    worker.projectDir = w.project.str();
+    CHECK_FALSE(has(build_system_prompt(worker), "Style references"));
 }
