@@ -11,6 +11,7 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   the commands `ai.memory`, `ai.memory_set` and `ai.memory_delete` read and change it (the agent may call them). Text inside
   `<private>...</private>` is never stored, nor proposed or accepted as a project fact. A broken file is reported with its JSON pointer
   and kept as `memory.json.broken`.
+- **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere. The Project panel's delete question lists those references first.
 
 ## 0.52.0
 

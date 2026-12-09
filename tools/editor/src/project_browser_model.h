@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <future>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -155,6 +156,14 @@ struct BrowserActionUi {
     bool messageBad = false;
 };
 
+// What deleting a file would leave pointing nowhere (project.graph's `delete`), computed off the UI thread when the Delete
+// confirmation opens.
+struct DeleteBreaks {
+    std::string path;                // the file it is about
+    std::vector<std::string> lines;  // one per reference: "scenes/main.scene.json /entities/0/prefab (prefab)"
+    bool ok = true;                  // false: the project could not be read, `lines` is empty
+};
+
 // The panel's state (kept by the editor for the whole run).
 struct ProjectBrowser {
     ProjectListing listing;
@@ -165,7 +174,11 @@ struct ProjectBrowser {
     std::string selected;        // the clicked file (path)
     std::string deleteAsk;       // file waiting for the Delete confirmation
     std::string error;           // what the last drop or delete said when it failed
-    std::string project;         // the project dir the listing is of
+    std::string deleteGraphFor;  // the file deleteBreaks is (or will be) about
+    bool deleteBreaksReady = false;
+    DeleteBreaks deleteBreaks;
+    std::future<DeleteBreaks> deleteJob;  // the graph scan of the file in deleteAsk
+    std::string project;                  // the project dir the listing is of
     int scans = 0;               // how many times the disk was walked (tests, and a check that drawing does not rescan)
     bool windowFocused = false;  // the panel had focus last frame
     bool recipesDirty = false;   // files were written: the recipes' check is read again by the watcher

@@ -9,13 +9,16 @@
 // after a confirmation).
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
+#include <future>
 
 #include "editor_internal.h"
 #include "imgui_internal.h"
 #include "fa/runtime/project.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/project_graph.h"
 #include "project_browser_model.h"
 #include "sheet_preview_model.h"
 #include "ui_backend.h"
@@ -200,6 +203,45 @@ void Editor::draw_project_panel() {
         ImGui::TextColored(kStatusFailed,
                            "The file is removed from disk (fs.delete). This cannot be undone with Ctrl+Z.");
         if (pb.deleteAsk == scenePath_) ImGui::TextColored(kStatusWarn, "This is the scene that is open now.");
+        // What would point nowhere (project.graph): scanned off the UI thread, shown when it is ready.
+        if (pb.deleteGraphFor != pb.deleteAsk &&
+            (!pb.deleteJob.valid() || pb.deleteJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+            if (pb.deleteJob.valid()) (void)pb.deleteJob.get();  // an older file's answer: not wanted
+            pb.deleteGraphFor = pb.deleteAsk;
+            pb.deleteBreaksReady = false;
+            pb.deleteJob = std::async(std::launch::async, [dir = projectDir_, path = pb.deleteAsk] {
+                DeleteBreaks out;
+                out.path = path;
+                auto graph = build_project_graph(dir);
+                if (!graph.ok()) {
+                    out.ok = false;
+                    return out;
+                }
+                out.lines = graph_break_lines(graph_breaks_if_removed(*graph, path));
+                return out;
+            });
+        }
+        if (!pb.deleteBreaksReady && pb.deleteJob.valid() &&
+            pb.deleteJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            DeleteBreaks got = pb.deleteJob.get();
+            if (got.path == pb.deleteAsk) {
+                pb.deleteBreaks = std::move(got);
+                pb.deleteBreaksReady = true;
+            }
+        }
+        if (!pb.deleteBreaksReady) {
+            ImGui::TextDisabled("Checking what uses it...");
+        } else if (!pb.deleteBreaks.ok) {
+            ImGui::TextDisabled("Could not check what uses it.");
+        } else if (pb.deleteBreaks.lines.empty()) {
+            ImGui::TextDisabled("Nothing in the project names it.");
+        } else {
+            ImGui::TextColored(kStatusWarn, "These references would point nowhere:");
+            const std::size_t shown = std::min<std::size_t>(pb.deleteBreaks.lines.size(), 10);
+            for (std::size_t i = 0; i < shown; ++i) ImGui::BulletText("%s", pb.deleteBreaks.lines[i].c_str());
+            if (pb.deleteBreaks.lines.size() > shown)
+                ImGui::TextDisabled("and %zu more", pb.deleteBreaks.lines.size() - shown);
+        }
         const bool cancel = ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
         at_track("proj:delete-cancel");
         ImGui::SetItemDefaultFocus();
@@ -215,10 +257,12 @@ void Editor::draw_project_panel() {
                 notify("Deleted " + pb.deleteAsk);
             if (pb.selected == pb.deleteAsk) pb.selected.clear();
             pb.deleteAsk.clear();
+            pb.deleteGraphFor.clear();
             pb.stale = true;
             ImGui::CloseCurrentPopup();
         } else if (cancel) {
             pb.deleteAsk.clear();
+            pb.deleteGraphFor.clear();
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

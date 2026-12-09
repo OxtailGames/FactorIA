@@ -56,6 +56,33 @@ The file is optional; the assets.* commands create and update it. Schema: `schem
 - `style` is the house style: how images are generated and the rules art is measured against (see "House style").
 - Exports ship the import settings and leave `provenance` and `style` at home.
 
+## Who uses an asset
+
+`project.graph` reads the project and answers from the references between its files; it changes nothing.
+
+- `{"path": "assets/hero.png"}`: `uses` (the files this one names) and `usedBy` (the files that name it). Each entry has the
+  other file, a `kind` and where the reference is: a JSON `pointer` inside a scene, prefab or other document, or a `line` of a
+  script. A reference to a file that is not there has `missing: true`.
+- `{"unused": true}`: assets, scenes, prefabs, timelines, songs and locale tables that no root reaches. The roots are
+  `factoria.json` and everything it names (the start scene, icons, fonts, `locales/<language>.json` of each language), every
+  script (`*.js`: scripts load files by name and run as tools, tests and plugins) and everything under `store/`. Files under
+  `tools/`, `tests/`, `plugins/` and `docs/` are never listed. A file a script loads through a name it builds at run time
+  (`"assets/enemy_" + n + ".png"`) looks unused: read the list before deleting.
+- `{"rename": {"from": "assets/a.png", "to": "assets/b.png"}}` and `{"delete": "assets/a.png"}` (a file or a folder): `breaks`,
+  every reference that would point nowhere afterwards, with its file and pointer or line. A rename also lists `fixes` (broken
+  references that already name `to`) and `toExists`. No command moves a file and updates the references to it today
+  (`fixedByCommand` is `false`): move the file, then edit each listed reference and run `project.validate`.
+- With no argument it gives the totals and the `caseMismatches`.
+
+What counts as a reference: the asset fields of components (`Sprite.texture`, `Script.path`, `MeshRenderer.material`...), the
+`prefab` of an instance, script `import`s and string literals that are project paths, and every string of another JSON
+document that is a project path (materials, timelines, songs, locale tables, `factoria.json`). `assets.json` entries are
+listed with `kind: "manifest"` and `weak: true`: they describe a file but do not keep it alive, so they never stop an asset
+from being `unused`. Paths are project-relative and compared case-sensitively; a reference that matches a file only when
+case is ignored (`assets/Bg.png` for `assets/bg.png`) is reported with `caseOnly: true`: it works on Windows and macOS and
+fails on Linux. The editor's Project panel uses the same answer: right-click > Delete... lists up to ten references that
+would break ("and N more").
+
 ## Generating assets
 
 An asset provider makes the file; the command writes it under `assets/` and records its provenance in `assets.json`.

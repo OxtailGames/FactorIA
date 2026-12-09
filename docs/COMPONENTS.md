@@ -8847,6 +8847,27 @@ Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, r
 | `allowPlayerMismatch` | boolean | no | Bundle the player (the desktop factoria_player, the web factoria_player.wasm, the prebuilt Android and iOS libraries) even when it was built from another commit than this factoria (its build fingerprint differs or is missing). By default that export stops with an error, because an old player may lack what the game uses (components, script API) or fail to start; the CLI flag is --allow-player-mismatch. Rebuild both from one checkout instead when you can. Default false. |
 | `dryRun` | boolean | no | Only check whether the export can run (project, player or mobile mode, output folder, and the scan for secrets: with release a secret is the error a real export gives): returns the plan or the error, writes nothing. Default false. |
 
+### `project.graph`
+
+Not released yet (on main after 0.52.0).
+
+Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks.
+
+Capabilities: read
+
+Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
+
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "song", "material", "string"...). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | A project file ("assets/hero.png"): returns what it uses and what uses it. |
+| `unused` | boolean | no | true: list the files no root reaches (roots in the result). |
+| `rename` | object | no | What a rename or move would break. |
+| `delete` | string | no | A file or folder (project-relative): returns the references that would point nowhere. |
+
 ### `project.graphics` (modifies state)
 
 Since 0.36.0.

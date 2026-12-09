@@ -1653,6 +1653,7 @@
     "project.create_storage_secret": "0.30.0",
     "project.examples": "0.30.0",
     "project.export": "0.1.2",
+    "project.graph": "unreleased",
     "project.graphics": "0.36.0",
     "project.info": "0.1.0",
     "project.keys": "0.43.0",

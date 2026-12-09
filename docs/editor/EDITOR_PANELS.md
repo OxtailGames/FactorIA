@@ -28,7 +28,8 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
   `SpriteAnimator` plays it (same code: padding and a non-looping clip's last frame included), with the frame number and
   range. A picture without a `sheet` entry shows no strip.
 - **Right-click** a file: **Show in Finder** (Explorer, file manager), **Copy path**, **Delete...** (asks first, then `fs.delete`;
-  it is not an Undo step, the file is gone from disk), and the art actions of its type, each a popup with the main options of
+  it is not an Undo step, the file is gone from disk; the question lists up to ten references that would point nowhere, from
+  `project.graph` ("Checking what uses it..." while it reads the project, "and N more" past ten), and the art actions of its type, each a popup with the main options of
   the command, **Preview** (the command's `dryRun`: it lists what it would do and writes nothing) and a button that runs it:
   - a video (`.mpg`, `.mpeg`): **Make sprite sheet...** (`image.sheet_from_video`: frames per second, the best looping part,
     the background to remove, where to save; the default is `<video>_sheet.png` next to the video);

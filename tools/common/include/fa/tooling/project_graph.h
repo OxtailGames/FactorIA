@@ -1,0 +1,64 @@
+// Who uses what in a project (`project.graph`): every project file is a node; an edge is a place that names another file.
+//
+// Edges come from scenes and prefabs (the reflected asset fields of each component, the prefab an entity instantiates, any
+// other string that is a project path), scripts (static and dynamic imports of other scripts, string literals that are project
+// paths), factoria.json (start scene, icons, fonts, the locale file of each language), assets.json (weak: it describes a file,
+// it does not use it), and the other JSON documents (materials, timelines, songs, locale tables, ...: every string that is a
+// project path). Paths are project-relative with forward slashes and compared case-sensitively; a reference that matches a
+// file only in another case is an edge with `caseOnly` (it works on Windows and macOS, and breaks on Linux).
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "fa/core/json.h"
+#include "fa/core/types.h"
+
+namespace fa {
+
+struct GraphEdge {
+    std::string from;     // the file that holds the reference
+    std::string to;       // the file it names (the written text when `exists` is false)
+    std::string written;  // the text as written in `from`
+    std::string kind;     // "texture", "script", "material"... (an asset field), "prefab", "import", "literal", "string",
+                          // "project", "localization", "manifest"
+    std::string pointer;  // JSON pointer inside `from` (documents)
+    int line = 0;         // 1-based line in `from` (scripts)
+    bool exists = true;   // `to` is a project file
+    bool caseOnly = false;  // `to` matches the written text only when case is ignored
+    bool weak = false;      // does not keep `to` alive (assets.json)
+};
+
+struct ProjectGraph {
+    std::vector<std::string> files;  // every project file, sorted (folders starting with '.', node_modules and top-level build/ left out)
+    std::vector<GraphEdge> edges;
+    std::vector<std::string> skipped;  // files too big to read, with the reason
+    bool truncated = false;            // more than kMaxGraphFiles files: the rest are not in the graph
+};
+
+inline constexpr std::size_t kMaxGraphFiles = 200000;
+
+// Reads every file of the project that can name another (JSON documents up to 32 MiB, scripts up to 1 MiB). Never writes.
+Result<ProjectGraph> build_project_graph(const std::string& projectDir);
+
+// What counts as a root for `unused` (human text, also returned by project.graph).
+std::vector<std::string> graph_root_descriptions();
+// Files (assets, scenes, prefabs, timelines, songs, locale tables) that no root reaches through non-weak edges.
+std::vector<std::string> graph_unused_files(const ProjectGraph& graph);
+
+// The edges that name `path` (a file, or a folder: everything under it), existing references only.
+std::vector<GraphEdge> graph_used_by(const ProjectGraph& graph, const std::string& path);
+std::vector<GraphEdge> graph_uses(const ProjectGraph& graph, const std::string& path);
+
+// What would point nowhere if `path` (file or folder) went away: references to it from files that stay, strong and weak ones.
+std::vector<GraphEdge> graph_breaks_if_removed(const ProjectGraph& graph, const std::string& path);
+
+// The result of project.graph's `delete` for the editor: the references that would break, as one line each
+// ("scenes/main.scene.json /entities/0/components/Sprite/texture (texture)").
+std::vector<std::string> graph_break_lines(const std::vector<GraphEdge>& breaks);
+
+// Registers project.graph.
+class CommandRegistry;
+void register_project_graph_commands(CommandRegistry& registry, const std::string& projectDir);
+
+}  // namespace fa
