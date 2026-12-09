@@ -79,6 +79,8 @@ struct Fixture {
         cfg.projectDir = tmp.str();
         cfg.headless = true;
         cfg.hotReload = false;
+        cfg.graphics = false;  // timelines need no graphics device: several Fixtures may be alive in one case
+        cfg.audioDevice = false;
         std::string err;
         REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
         register_audio_beats_commands(e.commands(), tmp.str());
@@ -177,15 +179,17 @@ TEST_CASE("timeline.snap: to bar and to half, and music that starts later on the
 }
 
 TEST_CASE("timeline.snap: to marker, what and tracks limit the edit") {
-    Fixture f("assets/music/t.song.json");
-    f.ok("timeline.set",
-         {{"path", kTl}, {"markers", Json::array({Fixture::marker(4.0, "a"), Fixture::marker(8.0, "b")})}});
-    const Json r = f.snap({{"to", "marker"}, {"what", Json::array({"items"})}});
-    CHECK(r["moved"] == 3);
-    CHECK(r["grid"]["markers"] == 2);
-    CHECK(f.card_at(0) == doctest::Approx(4.0));  // 0.7 -> 4 (nothing nearer)
-    CHECK(f.card_at(2) == doctest::Approx(4.0));  // 5.2 -> 4 (1.2 away; 8 is 2.8)
-    CHECK(f.key_t(0) == doctest::Approx(0.1));    // keys not asked for
+    {  // one Engine at a time: each Fixture owns a graphics device, and sokol keeps its state in globals
+        Fixture f("assets/music/t.song.json");
+        f.ok("timeline.set",
+             {{"path", kTl}, {"markers", Json::array({Fixture::marker(4.0, "a"), Fixture::marker(8.0, "b")})}});
+        const Json r = f.snap({{"to", "marker"}, {"what", Json::array({"items"})}});
+        CHECK(r["moved"] == 3);
+        CHECK(r["grid"]["markers"] == 2);
+        CHECK(f.card_at(0) == doctest::Approx(4.0));  // 0.7 -> 4 (nothing nearer)
+        CHECK(f.card_at(2) == doctest::Approx(4.0));  // 5.2 -> 4 (1.2 away; 8 is 2.8)
+        CHECK(f.key_t(0) == doctest::Approx(0.1));    // keys not asked for
+    }
 
     Fixture g("assets/music/t.song.json");
     const Json only = g.snap({{"to", "beat"}, {"tracks", Json::array({"cam"})}});

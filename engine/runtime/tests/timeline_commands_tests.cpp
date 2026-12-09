@@ -272,7 +272,8 @@ TEST_CASE("timeline.play: errors name the problem and the fix") {
     CHECK(error_of(e, "timeline.seek", R"({"t":1})").find("say which one") != std::string::npos);
     CHECK(call_ok(e, "timeline.state", "{}")["count"] == 2);
     call_ok(e, "timeline.stop", "{}");  // every one
-    for (const Json& t : call_ok(e, "timeline.state", "{}")["timelines"]) CHECK(t["playing"] == false);
+    const Json state = call_ok(e, "timeline.state", "{}");
+    for (const Json& t : state["timelines"]) CHECK(t["playing"] == false);
     e.shutdown();
 }
 
@@ -489,7 +490,7 @@ TEST_CASE("timeline.play: a failure leaves no entity behind and keeps the path o
     Engine e;
     std::string err;
     REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
-    const int before = e.world().entity_count();
+    const std::size_t before = e.world().entity_count();
     CHECK_FALSE(error_of(e, "timeline.play", R"({"path":"assets/timelines/bad.timeline.json"})").empty());
     e.step(1);
     CHECK(e.world().entity_count() == before);

@@ -81,7 +81,9 @@ std::size_t find_tag(const std::vector<std::uint8_t>& b, const char* t, std::siz
     return std::string::npos;
 }
 void put32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
-    for (int i = 0; i < 4; ++i) b[at + std::size_t(i)] = std::uint8_t(v >> (8 * i));
+    REQUIRE((at <= b.size() && b.size() - at >= 4));  // also shows GCC the destination holds 4 bytes
+    const std::uint8_t bytes[4] = {std::uint8_t(v), std::uint8_t(v >> 8), std::uint8_t(v >> 16), std::uint8_t(v >> 24)};
+    std::memcpy(b.data() + at, bytes, 4);
 }
 
 }  // namespace
