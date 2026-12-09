@@ -19,6 +19,10 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   entry. A broken file is reported with its JSON pointer and set aside as `memory.json.broken` (never overwritten) by the next
   writing command; reading never moves it. An AI's `ai.memory_set` is always stored as `source: "ai"`, an edit without `links`
   keeps them, and deleting is recoverable (`ai.memory {deleted:true}`, `ai.memory_set {restore}`).
+- **Memory window (M87).** AI > Memory... lists the project memory by kind with each entry's source and last-written time, searches it,
+  edits an entry in place (it becomes `user`), adds one (the `<private>` part is cut out and said so), deletes after a question into a
+  Recently removed list with Restore, follows links as chips, and runs Tidy as a preview on a worker thread before Apply. Undo covers
+  the window's own edits, adds and deletes; the window follows a file an agent changed. Editor autotest section M7.
 - **Memory consolidation (M87).** `ai.memory_consolidate {dryRun?, model?}` merges duplicate memory entries, drops facts that name a
   file or command that is gone and links entries about the same file, command or entity, with a reason for each; when an AI role can be
   reached a text model proposes more merges and links, checked against the memory (an invented id, one it was not shown, or removing a

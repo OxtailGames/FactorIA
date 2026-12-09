@@ -60,6 +60,7 @@
 #include "fa/tooling/self_update.h"
 #include "fa/tooling/tooling.h"
 #include "ai_asset_approval.h"
+#include "ai_memory_model.h"
 #include "cell_edit.h"
 #include "ai_chat.h"
 #include "ai_runs.h"
@@ -390,6 +391,13 @@ public:
     // ai::save_asset_settings: only "assets", "assetSources" and the provider fields these need change in the user's ai.json.
     void open_ai_settings(bool rolesTab = false);  // rolesTab: show the Roles tab (else the tab the window had)
     void draw_ai_settings_window();
+    // Memory window (ai_memory_panel.cpp, ai_memory_model.h; AI > Memory...): the project memory the AI keeps (.factoria/ai/memory.json)
+    // by kind, a search box, an entry edited in place, deleted after a question, added, a Tidy button that shows the dry run before it
+    // applies, the recently removed ones with Restore, and links as chips that jump to the entry. Every change is an ai.memory* command.
+    void open_ai_memory();
+    void draw_ai_memory_window();
+    void
+    reset_ai_memory_state();  // project switch and quit: stops a Tidy that is running and forgets the window's state
     // Fills the draft from `cfg`. keepAssets / keepTools: carry that tab's unsaved edits over (a Save on the other tab).
     // `cfg` is the user's config (ai.json as loaded): the tool servers, extensions and providers come from it; the asset routes and
     // sites come from the open project's resolved config when a project is open (ai_window_config).
@@ -1524,6 +1532,18 @@ public:
     std::string pendingScene_;  // open-scene request waiting for the unsaved-changes dialog
     std::string windowTitle_;   // what set_window_title last set ("FactorIA <version> — <project>")
 
+    // Memory window
+    bool showAiMemory_ = false, aiMemoryFocus_ = false;
+    std::unique_ptr<AiMemoryModel> aiMemory_;
+    struct AiMemoryUi {
+        std::string search, addText, editId, editText, confirmDelete, scrollTo, highlight;
+        int addKind = 0, editKind = 0;
+        bool tidyModel = false;
+        bool focusEdit = false;
+        double lastCheck = 0.0, highlightUntil = 0.0;
+        std::string openKind;  // a group that must be open this frame (a link jumped into it)
+    } aiMemoryUi_;
+
     // Play sessions window
     bool showPlaySessions_ = false, playSessionsFocus_ = false, playSessionsDirty_ = true;
     std::atomic<bool> playSessionsOutside_{
@@ -2174,6 +2194,7 @@ public:
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
+    void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);

@@ -163,8 +163,39 @@ The height is kept with the layout.
   `<private>` and `</private>` and it is never stored, nor written into `AGENTS.md` as a project fact. A deleted entry can be
   brought back (`ai.memory_set {restore}`), and every 20 finished runs the memory is tidied (duplicates merged, facts about files that are
   gone dropped, related entries linked; the five newest old files stay as `memory.json.bak`, `.bak.1` ...; what a merge replaces can be restored; `ai.memory_consolidate` does it on demand). Details:
-  [AI_PROVIDERS_EXTENSIONS.md](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#project-memory).
+  [AI_PROVIDERS_EXTENSIONS.md](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#project-memory). **AI > Memory...** opens the
+  [Memory window](#memory-window) to read and change them yourself.
 - Chats are saved in `.factoria/ai/chats/` after each answer and when a tab closes; the open tabs come back when the project opens.
+
+### Memory window
+
+**AI > Memory...** (enabled with a project open) shows what the assistant remembers about the project, from
+`.factoria/ai/memory.json`. Every change is a call of an `ai.memory*` command made as you, so what you save is stored with the
+source `user`.
+
+- **Entries by kind.** Facts, decisions and preferences are three groups (a group with no entry is not shown). A row shows the id,
+  who wrote it (`user`, `ai` or `savers`; hover for what each means: an `ai` entry is the assistant's note and can be wrong), when it was
+  last written (hover for both times, UTC) and its text. **Search the memory** narrows the rows by text or id.
+- **Add.** Pick a kind, type a short statement (at most 1000 bytes) and press **Add** or Enter. Text between `<private>` and
+  `</private>` is cut out before anything is stored; a text that is only private cannot be added (the box says so). The window
+  says so when the `<private>` part will be cut.
+- **Edit.** **Edit** (or a double click on the text) opens the text and the kind in place; **Save** writes them with `ai.memory_set`.
+  A saved entry becomes yours (`user`), so **Tidy** never rewrites its text. **Undo** (top bar) takes back the edits, adds and deletes
+  made in this window, newest first (an undone edit gives back the old text, kind and source; Undo is forgotten when a Tidy is
+  applied, because an entry it names may have been merged away).
+- **Delete** asks first (`Delete it` / `Keep it`; the question says how many links to the entry will go) and calls `ai.memory_delete`.
+  A deleted entry stays under **Recently removed**, with the ones Tidy merged or dropped; **Restore** brings one back with its id
+  (`ai.memory_set {restore}`). Its links to other entries do not come back.
+- **Links.** An entry's links are chips under its text; a click scrolls to the linked entry (opening its group and clearing the search
+  when they hide it) and marks it for a moment.
+- **Tidy** runs `ai.memory_consolidate` as a dry run on a worker thread and lists what it would merge, drop and link, with the reason of
+  each, and what a model proposal it ignored. Nothing is written until **Apply**; Apply keeps the old file as `memory.json.bak` and
+  what a merge replaces under Recently removed. **Dismiss** closes the preview. The box **Ask the AI model too** is off: with it off the
+  pass is the rules only (free); with it on a text model of the `fast` role is asked too, which uses tokens and can answer differently
+  when you apply than it did in the preview. While Tidy runs the other buttons wait.
+- The window reads the file when it opens, after each change of its own and once more whenever the file's size or time changes (the
+  assistant wrote it, or an automatic Tidy ran), so it follows a chat that is running. A file that cannot be read is shown as an
+  error with the JSON pointer; the next change moves it aside as `memory.json.broken`, as the commands do.
 
 ### Several chats at once
 
