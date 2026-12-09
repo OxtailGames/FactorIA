@@ -267,11 +267,21 @@ The steps run in this order, each only when asked for:
 
 1. `jitter` (0 to 1) smooths every track; rotations are averaged as quaternions, so nothing flips.
 2. `detectContacts` finds when each foot stands (its height near its lowest, its speed relative to the ground under `contactSpeed`
-   for `minContactTime`) and writes the contacts into the clip (`mergeContacts` false replaces the clip's own).
+   for `minContactTime`) and writes the contacts into the clip (`mergeContacts` false replaces the clip's own). The ground is where
+   the clip's own feet come lowest, so a walk on a platform or a stair, or with the root offset up, still finds its steps; a foot
+   that stays more than a tenth of its leg (plus `contactHeight`) above the lowest foot of the clip is held up and gets none, and a
+   clip whose feet never come within one leg length of the rig's standing height is flying or swimming and gets none at all (a note
+   says so).
 3. `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`. A glTF animation has no
    contacts, so `lockFeet` needs `detectContacts` there.
-4. `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet (`supportMargin`, default 0.4).
+4. `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet: it leaves the root alone while it is within
+   `supportMargin` model units (default 0.4, a large margin on a person about 1.8 tall) of the box the planted feet span, and only moves
+   it when it is further, so at the default it corrects a large drift and not a small one. Lower `supportMargin` (0.05 to 0.1) to keep a
+   root that wanders half a step over its feet.
 5. Keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units.
+
+A clip is refused before any work when its length and rig would need more than 192 MB (the dense tracks and the world pose of every
+bone at every frame, 9000 frames at most): the error points at `/options/fps` and says to lower `fps` or cut the clip.
 
 The result's `report` gives the keys before and after, the largest rotation error, the foot skate before and after (model units per
 second a planted foot slides) and the contacts per foot. `$image` is a before/after sheet: the source in the top row and the cleaned

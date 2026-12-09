@@ -513,21 +513,31 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             std::sort(h.begin(), h.end());
             return h[h.size() / 10];
         };
-        // The ground: a foot can only stand where the rig's own feet stand at rest (plus a margin of a tenth of the leg), so a
-        // clip that flies or swims, or holds a foot up the whole time, gets no made-up contact.
+        // The ground is where the clip's own feet come lowest, so a walk up a stair, on a platform or with a root offset by
+        // half a metre still finds its steps. A foot is on the ground when it comes down to within a tenth of the leg
+        // (plus contactHeight) of that lowest foot, so a foot held up while the other stands gets no made-up contact. The
+        // whole clip held more than a leg above the rig's own standing height is flying or swimming: no contact at all.
         const PoseFrame restFrame = pose_frame(sk, rig.rest);
         std::vector<char> onGround(feet.size(), 1);
+        std::vector<float> above(feet.size(), 0.0f), legs(feet.size(), 0.0f);
+        float lift = 1e30f, longest = 0.0f;
         for (std::size_t fi = 0; fi < feet.size(); ++fi) {
             const Foot& f = feet[fi];
-            const float leg = length(restFrame.pos[std::size_t(f.thigh)] - restFrame.pos[std::size_t(f.shin)]) +
-                              length(restFrame.pos[std::size_t(f.shin)] - restFrame.pos[std::size_t(f.foot)]);
-            const float low = lowest(f.foot), floorY = restFrame.pos[std::size_t(f.foot)].y;
-            if (low > floorY + 0.1f * leg + opt.contactHeight) {
+            legs[fi] = length(restFrame.pos[std::size_t(f.thigh)] - restFrame.pos[std::size_t(f.shin)]) +
+                       length(restFrame.pos[std::size_t(f.shin)] - restFrame.pos[std::size_t(f.foot)]);
+            above[fi] = lowest(f.foot) - restFrame.pos[std::size_t(f.foot)].y;  // how far above its rest height it comes
+            lift = std::min(lift, above[fi]);
+            longest = std::max(longest, legs[fi]);
+        }
+        for (std::size_t fi = 0; fi < feet.size(); ++fi) {
+            const Foot& f = feet[fi];
+            const bool flying = lift > longest + opt.contactHeight;
+            if (flying || above[fi] > lift + 0.1f * legs[fi] + opt.contactHeight) {
                 onGround[fi] = 0;
                 rep.notes.push_back(std::format(
-                    "no contact for '{}': it never comes down to the ground (lowest {:.3f} against {:.3f} at rest); "
-                    "a flying or held-up foot is not planted",
-                    f.name, low, floorY));
+                    "no contact for '{}': it never comes down to the ground (lowest {:.3f} above its rest height, {:.3f} "
+                    "for the lowest foot of the clip{}); a flying or held-up foot is not planted",
+                    f.name, above[fi], lift, flying ? ", more than a leg above the ground" : ""));
             }
         }
         // The ground speed the feet show when they are low, if the clip does not say.
