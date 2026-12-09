@@ -105,8 +105,8 @@ std::shared_ptr<Baked> tail() {
     return p;
 }
 
-
-Result<std::vector<NamedPoseKey>> keys_of(const Baked& b, const char* pose, float strength = 1.0f, bool mirror = false) {
+Result<std::vector<NamedPoseKey>> keys_of(const Baked& b, const char* pose, float strength = 1.0f,
+                                          bool mirror = false) {
     PoseOptions o;
     o.strength = strength;
     o.mirror = mirror;
@@ -176,9 +176,9 @@ TEST_CASE("every pose moves the bones it names, the way its name says, and nothi
     auto up = keys_of(hu, "arms_up");
     REQUIRE(up.ok());
     const PoseFrame upFrame = posed(hu, *up);
-    for (const char* hand : {"hand_l", "hand_r"})
-        CHECK(head_of(hu, upFrame, hand).y > head_of(hu, rest, "head").y);
-    for (const auto& k : *up) CHECK((k.bone.find("arm") != std::string::npos || k.bone.find("hand") != std::string::npos));
+    for (const char* hand : {"hand_l", "hand_r"}) CHECK(head_of(hu, upFrame, hand).y > head_of(hu, rest, "head").y);
+    for (const auto& k : *up)
+        CHECK((k.bone.find("arm") != std::string::npos || k.bone.find("hand") != std::string::npos));
 
     auto one = keys_of(hu, "arm_up");
     auto oneR = keys_of(hu, "arm_up", 1.0f, true);
@@ -215,7 +215,8 @@ TEST_CASE("a crouch lowers the body with the feet staying where they were, on ev
         for (const char* foot : {"foot_l", "foot_r"})
             if (b->rig.find(foot) >= 0) CHECK(length(head_of(*b, down, foot) - head_of(*b, rest, foot)) < 0.03f);
         bool translated = false;
-        for (const auto& k : *crouch) translated = translated || (k.channel == Anim3DChannel::Translation && k.bone == "root");
+        for (const auto& k : *crouch)
+            translated = translated || (k.channel == Anim3DChannel::Translation && k.bone == "root");
         CHECK(translated);
     }
 }
@@ -245,14 +246,18 @@ TEST_CASE("the quadruped, bird and tail poses") {
     auto folded = keys_of(bd, "wings_folded");
     REQUIRE(open.ok());
     REQUIRE(folded.ok());
-    const int wingTip = bd.rig.chain("hand", "l").empty() ? bd.rig.chain("arm_lower", "l").back() : bd.rig.chain("hand", "l").back();
-    CHECK(std::fabs(posed(bd, *open).pos[std::size_t(wingTip)].x) >= std::fabs(posed(bd, *folded).pos[std::size_t(wingTip)].x));
-    CHECK(std::fabs(posed(bd, *folded).pos[std::size_t(wingTip)].x) <= std::fabs(br.pos[std::size_t(wingTip)].x) + 1e-3f);
+    const int wingTip =
+        bd.rig.chain("hand", "l").empty() ? bd.rig.chain("arm_lower", "l").back() : bd.rig.chain("hand", "l").back();
+    CHECK(std::fabs(posed(bd, *open).pos[std::size_t(wingTip)].x) >=
+          std::fabs(posed(bd, *folded).pos[std::size_t(wingTip)].x));
+    CHECK(std::fabs(posed(bd, *folded).pos[std::size_t(wingTip)].x) <=
+          std::fabs(br.pos[std::size_t(wingTip)].x) + 1e-3f);
 
     auto rest_keys = keys_of(d, "rest");
     REQUIRE(rest_keys.ok());
     CHECK(rest_keys->size() == d.rig.bones.size());
-    for (const auto& k : *rest_keys) CHECK(std::fabs(k.value[0]) + std::fabs(k.value[1]) + std::fabs(k.value[2]) < 1e-3f);
+    for (const auto& k : *rest_keys)
+        CHECK(std::fabs(k.value[0]) + std::fabs(k.value[1]) + std::fabs(k.value[2]) < 1e-3f);
 }
 
 TEST_CASE("strength scales a pose, and the same call gives the same keys") {

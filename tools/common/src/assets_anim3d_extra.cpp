@@ -123,18 +123,18 @@ Json anim3d_pose_command(const std::string& projectDir, const Json& a) {
     Json r = commit_clip(
         projectDir, rel, before, doc,
         obj({{"pose", pose}, {"at", at}, {"amount", round_to(amount, 4)}, {"keys", keys.size()}, {"bones", bones}}));
-    r["nextSteps"] = Json::array(
-        {"anim3d.preview {\"path\":\"" + rel +
-         "\"} draws the clip; key another pose at a later time, the clip blends between them."});
+    r["nextSteps"] =
+        Json::array({"anim3d.preview {\"path\":\"" + rel +
+                     "\"} draws the clip; key another pose at a later time, the clip blends between them."});
     return r;
 }
 
 }  // namespace
 
 void register_anim3d_extra_commands(CommandRegistry& registry, const std::string& projectDir) {
-    const std::string kUndoNote =
-        " The result carries `undo`: {command: \"anim3d.restore\", args} puts the whole clip file back as it was, which "
-        "is how the editor undoes it.";
+    const std::string kUndoNote = " The result carries `undo`: {command: \"anim3d.restore\", args} puts the whole clip "
+                                  "file back as it was, which "
+                                  "is how the editor undoes it.";
     const Json rigProp = path_property(
         "read", "The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative.");
     {
@@ -144,10 +144,12 @@ void register_anim3d_extra_commands(CommandRegistry& registry, const std::string
         info.readOnly = true;
         info.summary =
             "List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given.";
-        info.description =
-            "For each pose of the catalog: its doc, the rig templates it is made for, whether it takes a `side`, and for "
-            "this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, another template). "
-            "Nothing is written. Key one into a clip with anim3d.pose. Example: {\"rig\":\"assets/models/hero.rig.glb\"}";
+        info.description = "For each pose of the catalog: its doc, the rig templates it is made for, whether it takes "
+                           "a `side`, and for "
+                           "this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, "
+                           "another template). "
+                           "Nothing is written. Key one into a clip with anim3d.pose. Example: "
+                           "{\"rig\":\"assets/models/hero.rig.glb\"}";
         info.inputSchema = Json::object({{"type", "object"},
                                          {"additionalProperties", false},
                                          {"required", Json::array({"rig"})},
@@ -188,6 +190,8 @@ void register_anim3d_extra_commands(CommandRegistry& registry, const std::string
             return anim3d_pose_command(projectDir, args.is_null() ? Json::object() : args);
         });
     }
+    using namespace capability_sets;
+    declare_command_capabilities(registry, {{"anim3d.poses", reads()}, {"anim3d.pose", writes_project()}});
 }
 
 }  // namespace fa::assets_detail

@@ -233,8 +233,8 @@ const std::vector<PoseDef>& pose_defs() {
         {"arms_up", "Both arms straight up.", kHumanoid, false, need_arms, build_arms_up},
         {"arm_forward", "One arm straight out in front (`side`: l or r, default l).", kHumanoid, true, need_arms,
          build_arm_forward},
-        {"reach_forward", "Both arms out in front with the spine leaning into the reach.", kHumanoid, false,
-         need_arms, build_reach_forward},
+        {"reach_forward", "Both arms out in front with the spine leaning into the reach.", kHumanoid, false, need_arms,
+         build_reach_forward},
         {"crouch", "Bend the knees and drop the body about a quarter of a leg, feet planted, spine leaning in.",
          kLegged, false, need_legs, build_crouch},
         {"lean_forward", "Lean the spine forward, the neck counter-tilting so the head keeps looking ahead.", kLegged,
@@ -277,16 +277,13 @@ Json named_pose_catalog() {
     for (const PoseDef& d : pose_defs()) {
         Json t = Json::array();
         for (const std::string& s : d.templates) t.push_back(s);
-        out.push_back(Json::object({{"name", d.name},
-                                    {"doc", d.doc},
-                                    {"templates", t},
-                                    {"sided", d.sided}}));
+        out.push_back(Json::object({{"name", d.name}, {"doc", d.doc}, {"templates", t}, {"sided", d.sided}}));
     }
     return out;
 }
 
 Result<std::vector<NamedPoseKey>> named_pose_keys(const Rig3D& rig, std::string_view poseName,
-                                                   const PoseOptions& options) {
+                                                  const PoseOptions& options) {
     if (!rig.skeleton || rig.bones.empty())
         return make_error("the rig has no bones to pose", "Bake the model with rig.create and pass the .rig.glb.");
     if (!std::isfinite(options.strength) || options.strength < 0.0f || options.strength > 1.5f)

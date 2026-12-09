@@ -159,6 +159,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`anim3d.info`](commands/anim.md#anim3dinfo): Describe a 3D bone clip (duration, tracks, events, contacts, how it was generated) and, with `rig`, check its bones against a baked rig; with no `path`, list the 3D clips of the project. _Since 0.16.0._
 - [`anim3d.mirror_pose`](commands/anim.md#anim3dmirror_pose-modifies-state): Key the left/right mirror of a 3D clip's pose at a time: swap both sides, or copy one side onto the other (bones are paired by canonical name: thigh_l <-> thigh_r). _Since 0.16.0._
 - [`anim3d.move_keys`](commands/anim.md#anim3dmove_keys-modifies-state): Move keys of a 3D clip in time by dt seconds (a dopesheet drag); a moved key replaces the key it lands on. _Since 0.16.0._
+- [`anim3d.pose`](commands/anim.md#anim3dpose-modifies-state): Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time. _Not released yet._
+- [`anim3d.poses`](commands/anim.md#anim3dposes): List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given. _Not released yet._
 - [`anim3d.preview`](commands/anim.md#anim3dpreview-modifies-state): Draw a 3D bone clip as a filmstrip: the baked rig posed at evenly spaced times, shaded, on a ground grid, with the feet that are on the ground marked; returns the PNG. _Since 0.16.0._
 - [`anim3d.remove_event`](commands/anim.md#anim3dremove_event-modifies-state): Remove an event from a 3D clip. _Since 0.16.0._
 - [`anim3d.remove_keys`](commands/anim.md#anim3dremove_keys-modifies-state): Delete keys of a 3D clip by bone, channel and time; a track left with no key goes away. _Since 0.16.0._
