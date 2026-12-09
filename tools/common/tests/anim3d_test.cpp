@@ -785,6 +785,65 @@ TEST_CASE(
     CHECK(wingsOff);
 }
 
+TEST_CASE("anim3d.pose: a key turned by whole turns to sit next to its neighbour, amount on a quaternion clip, the hint of a pose "
+          "the rig cannot do") {
+    RigProject p;
+    p.ok("anim3d.create", {{"path", "anim/e.anim.json"}, {"duration", 1.0}, {"rig", kHero}});
+    p.ok("anim3d.pose", {{"path", "anim/e.anim.json"}, {"pose", "arm_up"}, {"at", 0.5}, {"side", "r"}});
+    const Json natural = keys_of(p.clip("anim/e.anim.json"), "arm_upper_r")[0]["value"];
+    // A neighbour key one turn away on every axis: the next pose key follows it instead of spinning the bone back a whole turn.
+    p.ok("anim3d.set_keys",
+         {{"path", "anim/e.anim.json"},
+          {"bone", "arm_upper_r"},
+          {"keys", Json::array({{{"t", 0.0},
+                                 {"value", {natural[0].get<double>() + 360.0, natural[1].get<double>() - 360.0,
+                                            natural[2].get<double>() + 360.0}}}})}});
+    p.ok("anim3d.pose", {{"path", "anim/e.anim.json"}, {"pose", "arm_up"}, {"at", 0.1}, {"side", "r"}});
+    const Json keys = keys_of(p.clip("anim/e.anim.json"), "arm_upper_r");
+    REQUIRE(keys.size() == 3);  // 0.0, 0.1, 0.5
+    CHECK(keys[1]["t"].get<double>() == doctest::Approx(0.1));
+    CHECK(keys[1]["value"][0].get<double>() == doctest::Approx(natural[0].get<double>() + 360.0).epsilon(1e-3));
+    CHECK(keys[1]["value"][1].get<double>() == doctest::Approx(natural[1].get<double>() - 360.0).epsilon(1e-3));
+    CHECK(keys[1]["value"][2].get<double>() == doctest::Approx(natural[2].get<double>() + 360.0).epsilon(1e-3));
+    // the key at 0.5 was made first and has no other key to follow but the one at 0.0 (0.5 s away): left as it is
+    CHECK(keys[2]["value"][0].get<double>() == doctest::Approx(natural[0].get<double>()));
+
+    // amount on a quaternion clip: the half-way key is a unit quaternion between the rest and the full pose
+    p.ok("anim3d.create", {{"path", "anim/q.anim.json"}, {"duration", 1.0}, {"rig", kHero}});
+    Json q = p.clip("anim/q.anim.json");
+    q["rotation"] = "quat";
+    write_all(p.file("anim/q.anim.json"), q.dump(1));
+    p.ok("anim3d.pose", {{"path", "anim/q.anim.json"}, {"pose", "arm_up"}, {"at", 0.2}, {"amount", 0.5}});
+    p.ok("anim3d.pose", {{"path", "anim/q.anim.json"}, {"pose", "arm_up"}, {"at", 0.8}});
+    const Json qa = keys_of(p.clip("anim/q.anim.json"), "arm_upper_l");
+    REQUIRE(qa.size() == 2);
+    REQUIRE(qa[0]["value"].size() == 4);
+    REQUIRE(qa[1]["value"].size() == 4);
+    auto angle = [](const Json& v) { return 2.0 * std::acos(std::min(1.0, std::fabs(v[3].get<double>()))); };
+    auto norm = [](const Json& v) {
+        double n = 0;
+        for (int i = 0; i < 4; ++i) n += v[std::size_t(i)].get<double>() * v[std::size_t(i)].get<double>();
+        return std::sqrt(n);
+    };
+    CHECK(norm(qa[0]["value"]) == doctest::Approx(1.0).epsilon(1e-3));
+    CHECK(angle(qa[0]["value"]) > 0.1);
+    CHECK(angle(qa[0]["value"]) == doctest::Approx(0.5 * angle(qa[1]["value"])).epsilon(0.02));
+
+    // anim3d.poses: a pose the rig cannot do says why and what the rig can be given
+    const Json list = p.ok("anim3d.poses", {{"rig", kHero}});
+    bool checked = false;
+    for (const Json& e : list["poses"])
+        if (e["name"] == "wings_open") {
+            CHECK(e["available"] == false);
+            REQUIRE(e.contains("hint"));
+            CHECK(contains(e["hint"].get<std::string>(), "arms_up"));
+            checked = true;
+        } else if (e["available"] == true) {
+            CHECK_FALSE(e.contains("hint"));
+        }
+    CHECK(checked);
+}
+
 TEST_CASE("anim3d.preview draws several sides in one sheet: a row per yaw, the rows differ, errors teach") {
     RigProject p;
     p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});

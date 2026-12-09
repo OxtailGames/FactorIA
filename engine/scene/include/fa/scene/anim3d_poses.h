@@ -23,7 +23,9 @@ struct NamedPoseKey {
 
 // How a named pose is made for a rig.
 struct PoseOptions {
-    float strength = 1.0f;  // 0 = the rest pose, 1 = the pose in full, up to 1.5 for an exaggerated one
+    // 0 = the rest pose, 1 = the pose in full, up to 1.5 for an exaggerated one. The arm and wing poses (arm_up, arms_up, arm_forward,
+    // reach_forward's arms, wings_open, wings_folded) point a bone at a direction: they are in full at 1 and stay there above.
+    float strength = 1.0f;
     bool mirror = false;    // one-sided poses (arm_up, arm_forward) are made on the right side instead of the left
 };
 

@@ -2,6 +2,9 @@
 // rig's own proportions (leg length, bone directions), so it reads right on any fitted rig; the keys are the rotation (and for a
 // crouch, the root's translation) of the bones the pose touches. Only + - * / and fa::det trigonometry: the same call gives the same
 // keys everywhere. Model axes: +y up, +z forward, +x the character's left; a positive pitch tips the top of a bone forward.
+// Strength: 0 is the rest pose and 1 the pose in full; up to 1.5 the poses made of angles (head, lean, jaw, tail, crouch) go on
+// growing, but the arm and wing poses point a bone at a direction and blend from its rest direction to that one, so they reach it
+// at 1 and stay there above (`arm_to`, `wings`: the weight is clamped to 1).
 #include "fa/scene/anim3d_poses.h"
 
 #include <algorithm>
@@ -147,8 +150,28 @@ void build_lean_back(Ctx& c) {
     bend(c, c.rig.chain("neck", ""), 7.0f * c.k);
 }
 void build_jaw_open(Ctx& c) { c.rot(jaw_of(c.rig), {25.0f * c.k, 0.0f, 0.0f}); }
-void build_tail_up(Ctx& c) { bend(c, c.rig.chain("tail"), 40.0f * c.k); }
-void build_tail_down(Ctx& c) { bend(c, c.rig.chain("tail"), -35.0f * c.k); }
+// Raises the tail by `degrees` (negative: lowers it), spread over its bones. The axis it turns about is the chain's own: the one
+// that tips the way the tail points towards +y, so a tail that runs back (-z), forward, sideways or hangs works the same way. A
+// tail that points straight up or down has no "towards up": it turns about +x.
+void tail_raise(Ctx& c, float degrees) {
+    const std::vector<int> chain = c.rig.chain("tail");
+    if (chain.empty()) return;
+    Vec3 dir{0, 0, 0};
+    for (int node : chain) dir += c.rig.axis[std::size_t(node)];
+    Vec3 turn = length_sq(dir) > 1e-8f ? cross(normalize(dir), Vec3{0, 1, 0}) : Vec3{0, 0, 0};
+    turn = length_sq(turn) > 0.04f ? normalize(turn) : Vec3{1, 0, 0};
+    // Each bone is aimed at its own rest direction turned by the share of the angle up to it (the bones before it add theirs).
+    const float n = float(chain.size());
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        const int node = chain[i];
+        if (length_sq(c.rig.axis[std::size_t(node)]) < 0.5f) continue;
+        c.touched.insert(node);
+        const Quat cumulative = Quat::axis_angle_deg(turn, degrees * float(i + 1) / n);
+        aim(c.rig, c.pose, c.frame, node, cumulative.rotate(c.rig.axis[std::size_t(node)]));
+    }
+}
+void build_tail_up(Ctx& c) { tail_raise(c, 40.0f * c.k); }
+void build_tail_down(Ctx& c) { tail_raise(c, -35.0f * c.k); }
 
 void wings(Ctx& c, bool open) {
     const float w = clamp(c.k, 0.0f, 1.0f);
@@ -288,7 +311,8 @@ Result<std::vector<NamedPoseKey>> named_pose_keys(const Rig3D& rig, std::string_
         return make_error("the rig has no bones to pose", "Bake the model with rig.create and pass the .rig.glb.");
     if (!std::isfinite(options.strength) || options.strength < 0.0f || options.strength > 1.5f)
         return make_error(std::format("pose strength {} is outside 0 to 1.5", options.strength),
-                          "0 is the rest pose, 1 the pose in full, up to 1.5 an exaggerated one.");
+                          "0 is the rest pose, 1 the pose in full, up to 1.5 an exaggerated one (the arm and wing poses are in full at 1: "
+                          "they point at a direction, so more strength does not turn them further).");
     const PoseDef* def = nullptr;
     for (const PoseDef& d : pose_defs())
         if (poseName == d.name) def = &d;

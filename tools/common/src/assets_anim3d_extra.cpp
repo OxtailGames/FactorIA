@@ -1,6 +1,8 @@
 // More anim3d.* commands, in their own file so packages that add them do not edit assets_anim3d.cpp (helpers: assets_anim3d_internal.h).
 // Here: anim3d.pose and anim3d.poses (the named poses of fa/scene/anim3d_poses.h).
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <set>
 
 #include "assets_anim3d_internal.h"
@@ -32,6 +34,7 @@ Json anim3d_poses_command(const std::string& projectDir, const Json& a) {
             e["bones"] = bones;
         } else {
             e["why"] = keys.error().message;
+            if (!keys.error().hint.empty()) e["hint"] = keys.error().hint;
         }
         list.push_back(e);
     }
@@ -42,6 +45,23 @@ Json anim3d_poses_command(const std::string& projectDir, const Json& a) {
                 {"nextSteps",
                  Json::array({"anim3d.pose {\"path\":\"anim/x.anim.json\",\"pose\":\"<name>\",\"at\":0.5} keys one of "
                               "them into a clip."})}});
+}
+
+// Turns each euler angle of a rotation key by whole turns so it is the nearest to the same angle of the clip's closest key of the
+// track (another time): a key at 350 degrees next to one at -10 would make the bone spin the long way round between them.
+void unwrap_euler_to_neighbour(const Anim3DClip& clip, const std::string& bone, double at, std::array<float, 4>& value) {
+    if (clip.quat) return;
+    const Anim3DTrack* track = nullptr;
+    for (const Anim3DTrack& t : clip.tracks)
+        if (t.bone == bone && t.channel == Anim3DChannel::Rotation) track = &t;
+    if (!track) return;
+    const ClipKey* near = nullptr;
+    for (const ClipKey& k : track->keys) {
+        if (std::fabs(double(k.t) - at) < 1e-6) continue;  // a key at this time is replaced
+        if (!near || std::fabs(double(k.t) - at) < std::fabs(double(near->t) - at)) near = &k;
+    }
+    if (!near) return;
+    for (int i = 0; i < 3; ++i) value[std::size_t(i)] += 360.0f * std::round((near->value[std::size_t(i)] - value[std::size_t(i)]) / 360.0f);
 }
 
 Json anim3d_pose_command(const std::string& projectDir, const Json& a) {
@@ -111,6 +131,7 @@ Json anim3d_pose_command(const std::string& projectDir, const Json& a) {
             Quat target = Quat::from_euler_deg({k.value[0], k.value[1], k.value[2]});
             if (amount < 1.0) target = slerp(pose_delta_rotation(rig.rig, current, node), target, float(amount));
             value = rotation_key_value(*clip, target);
+            unwrap_euler_to_neighbour(*clip, k.bone, at, value);
             comps = clip->quat ? 4 : 3;
         } else if (amount < 1.0) {
             const Vec3 now = current.translation[std::size_t(node)] - rig.rig.rest.translation[std::size_t(node)];
@@ -148,7 +169,7 @@ void register_anim3d_extra_commands(CommandRegistry& registry, const std::string
         info.description = "For each pose of the catalog: its doc, the rig templates it is made for, whether it takes "
                            "a `side`, and for "
                            "this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, "
-                           "another template). "
+                           "another template) and a `hint` with the poses it can be given. "
                            "Nothing is written. Key one into a clip with anim3d.pose. Example: "
                            "{\"rig\":\"assets/models/hero.rig.glb\"}";
         info.inputSchema = Json::object({{"type", "object"},
