@@ -1050,10 +1050,11 @@
       "suggestion": "A Timeline or Cutscene component (camera keys, text cards, fades) and a progress line for --record-video.",
       "effort": "medium",
       "occurrences": 1,
-      "status": "open",
-      "engineIssue": "M31.9 (progress line of --record-video only)",
+      "status": "fixed-in-engine",
+      "engineIssue": "M31.9, M86",
       "notes": [
-        "2026-10-27 (M31.9, 03c9a4b0): --record-video prints its progress (frames written of the total) on stderr. Still open: a Timeline or Cutscene component (camera keys, text cards, fades) for a trailer; out of M31, next to the editor's animation timeline in M20's left-open list."
+        "2026-10-27 (M31.9, 03c9a4b0): --record-video prints its progress (frames written of the total) on stderr. Still open: a Timeline or Cutscene component (camera keys, text cards, fades) for a trailer; out of M31, next to the editor's animation timeline in M20's left-open list.",
+        "Fixed in M86 (0.52.0): a Timeline asset and component (camera and property keys, text cards with per-word timing, fades, sounds, music, events, animation starts) played by the engine and edited in the editor's Timeline panel; timeline.snap puts cuts on the music's beats and bars; video.check records a session and checks the recording; the game can drop store/trailer/trailer.js."
       ]
     },
     {
