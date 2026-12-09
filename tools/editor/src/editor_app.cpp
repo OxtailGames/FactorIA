@@ -999,7 +999,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     auto elapsed = [&] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     };
-    auto finish = [this, name, args](const std::shared_ptr<std::promise<CommandResult>>& promise, CommandResult r) {
+    auto finishNote = [this, name, args](const std::shared_ptr<std::promise<CommandResult>>& promise, CommandResult r) {
         after_command(name, args, r);
         promise->set_value(std::move(r));
     };
@@ -1021,8 +1021,17 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         Json first = args;
         first["frames"] = 0;
         CommandResult r = engine_->commands().call(name, first);
-        if (!r.ok) return r;
+        if (!r.ok) {
+            ai_give_back_locks(ai_take_lock_record(), r);
+            return r;
+        }
         auto promise = queue_.take_current();
+        auto locks = std::make_shared<AiLockRecord>(ai_take_lock_record());
+        auto finish = [this, locks, done = finishNote](const std::shared_ptr<std::promise<CommandResult>>& pr,
+                                                       CommandResult res) {
+            ai_give_back_locks(*locks, res);
+            done(pr, std::move(res));
+        };
         auto left = std::make_shared<int>(args["frames"].get<int>());
         const std::size_t errs0 = error_count();
         const std::uint64_t seq0 = log_last_seq();
@@ -1075,6 +1084,12 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         }
         if (files.size() > 1) {
             auto promise = queue_.take_current();
+            auto locks = std::make_shared<AiLockRecord>(ai_take_lock_record());
+            auto finish = [this, locks, done = finishNote](const std::shared_ptr<std::promise<CommandResult>>& pr,
+                                                           CommandResult res) {
+                ai_give_back_locks(*locks, res);
+                done(pr, std::move(res));
+            };
             const std::string filter = args.is_object() ? args.value("filter", std::string()) : std::string();
             auto merged = std::make_shared<Json>(Json::object({{"passed", 0},
                                                                {"failed", 0},

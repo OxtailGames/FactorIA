@@ -39,6 +39,14 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   `expectedRevision: null` means create-only. Every `fs.write` and `fs.edit` returns the new `revision`. A file that exists but cannot be read fails with "Cannot read" instead of passing as missing, and the stale hint of a binary file gives its size and revision, not its bytes.
 - **Entity revisions (M87).** `scene.get_entity` and `scene.list_entities` return a `revision` per entity, and `scene.set_component`, `scene.remove_component`, `scene.set_parent` and `scene.destroy` take an optional `expectedRevision`: when somebody else (another chat, the Inspector, a script) changed the entity since it was read, the call changes nothing and fails with `stale_revision`, whose hint carries the current component or entity. Without it nothing changes.
 - **A lock per folder for chats that write there (M87).** A chat's run that writes a project file takes the lock of the file's folder until the run ends, is stopped or fails. Another chat's run that writes into a folder a live run holds is refused with an error (`folder_locked`) that names the chat, the folder and what to do; the holding chat's status line lists its folders, each with a Release button. What the person does in the editor never takes or hits a lock. `limits.folderLocks` (default `true`) in `ai.json` or the project's AI settings turns it off.
+- **Polish of the M87 features (M87).** Escalation no longer counts an error of the network, the key or the rate limit (429, 401,
+  5xx, a dropped connection) as a failure of the model's strength; an unreadable or negative `FACTORIA_AGENT_DEPTH` is reported in
+  `ai.run`'s `warnings` instead of being read as 0 silently. Every change of `memory.json` takes a `memory.lock` next to it, so the
+  editor and `factoria call` cannot overwrite each other, and a run whose count could not be saved says so in the chat. A move in
+  `project.graph` lists a relative path only when it stops naming the same file from the new folder. `fs.write` refuses to replace a
+  `factoria.json` it cannot read (the hidden storage secret could not be kept). A recursive `fs.delete` of a file locks its folder, not
+  the file, and a sliced `game.step` or `project.test` that fails gives its folder locks back. Closing the Project panel while a Delete
+  scan runs no longer waits for the scan.
 
 ## 0.52.0
 

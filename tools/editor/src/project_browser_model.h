@@ -167,9 +167,12 @@ struct DeleteBreaks {
     bool ok = true;  // false: the project could not be read, `lines` is empty
 };
 
-// The graph scan of one Delete confirmation, on its own thread. The thread owns a share of the state, so the panel never waits for it:
-// dropping the handle (another project, the editor closing, another file) sets `cancel`, which build_project_graph checks between
-// files, and the thread ends by itself.
+// The graph scan of one Delete confirmation, on its own thread. The thread owns a share of the state, so the panel never waits for
+// it: cancel() (another file, another project) sets `cancel`, which build_project_graph checks between files, and the thread ends by
+// itself. Destroying the handle (the project closes, the editor quits) also waits, up to kCloseWaitMs, for the thread to finish, like
+// GraphPreview's destructor: a thread still running while the process tears down its statics (the type registry, the option tables
+// build_project_graph reads) would crash at exit, and a cancelled scan ends within a file or two. A scan that outlasts the wait is
+// let go and ends by itself.
 struct DeleteScan {
     std::atomic<bool> cancel{false};
     std::atomic<bool> done{false};  // `result` is complete (it is written before this is set)
@@ -188,7 +191,8 @@ public:
         }
         return *this;
     }
-    ~DeleteScanHandle() { cancel(); }
+    ~DeleteScanHandle();
+    static constexpr int kCloseWaitMs = 300;
     // Starts a scan of `projectDir` for what deleting `path` would break (any scan in flight is cancelled).
     void start(const std::string& projectDir, const std::string& path);
     bool running() const { return state_ && !state_->done.load(); }
@@ -196,7 +200,7 @@ public:
     bool valid() const { return state_ != nullptr; }
     // The finished result (ready() is true); the handle is empty afterwards.
     DeleteBreaks take();
-    // Tells a scan in flight to stop and lets go of it, without waiting.
+    // Tells a scan in flight to stop and lets go of it, without waiting (the UI thread calls it on every other file).
     void cancel();
 
 private:

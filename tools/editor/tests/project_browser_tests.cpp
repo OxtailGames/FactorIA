@@ -1,7 +1,9 @@
 // The Project panel's model (project_browser_model.h): scanning, the folder tree, filter and sort, the 3D drop point.
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "doctest.h"
 #include "fa/core/fs.h"
@@ -117,6 +119,75 @@ TEST_CASE("project browser: scan_project skips hidden, build, node_modules, dist
     CHECK(l.files[0].size == 5);
     CHECK(l.files[1].type == "prefab");
     CHECK(l.folders == std::vector<std::string>{"assets", "assets/empty", "prefabs"});
+    stdfs::remove_all(dir);
+}
+
+TEST_CASE("project browser: the Delete scan handle finishes, can be taken once, and is safe to cancel or drop while "
+          "running") {
+    namespace stdfs = std::filesystem;
+    const stdfs::path dir = fa::fs::make_temp_dir_until_exit("fa_browser_delete_scan_test").value();
+    const auto touch = [&](const std::string& rel, const std::string& bytes) {
+        stdfs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << bytes;
+    };
+    touch("factoria.json", R"({"format":"factoria.project/1","name":"g","mainScene":"scenes/main.scene.json"})");
+    touch("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"bg","components":{"Sprite":{"texture":"assets/bg.png"}}}]})");
+    touch("assets/bg.png", "x");
+    for (int i = 0; i < 300; ++i)
+        touch("scripts/s" + std::to_string(i) + ".js", "export const v = " + std::to_string(i) + ";\n");
+    const std::string project = dir.string();
+    const auto wait_ready = [](const DeleteScanHandle& h) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!h.ready() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return h.ready();
+    };
+    {  // a scan to the end: ready, taken once, the handle is empty afterwards
+        DeleteScanHandle h;
+        CHECK_FALSE(h.valid());
+        CHECK(h.take().lines.empty());  // taking from an empty handle is harmless
+        h.start(project, "assets/bg.png");
+        CHECK(h.valid());
+        REQUIRE(wait_ready(h));
+        CHECK_FALSE(h.running());
+        const DeleteBreaks got = h.take();
+        CHECK(got.ok);
+        CHECK(got.path == "assets/bg.png");
+        REQUIRE(got.lines.size() == 1);
+        CHECK(got.lines[0].find("scenes/main.scene.json") != std::string::npos);
+        CHECK_FALSE(h.valid());
+        CHECK_FALSE(h.ready());
+    }
+    {  // cancel() lets go at once; starting again replaces a scan in flight and the new one is what is taken
+        DeleteScanHandle h;
+        h.start(project, "assets/bg.png");
+        h.cancel();
+        CHECK_FALSE(h.valid());
+        CHECK_FALSE(h.running());
+        h.start(project, "scenes/main.scene.json");
+        h.start(project, "assets/bg.png");
+        REQUIRE(wait_ready(h));
+        CHECK(h.take().path == "assets/bg.png");
+    }
+    {  // dropped while running, over and over: the destructor cancels and waits (at most kCloseWaitMs) and never crashes or hangs
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; ++i) {
+            DeleteScanHandle h;
+            h.start(project, "assets/bg.png");
+        }
+        CHECK(std::chrono::steady_clock::now() - begin <
+              std::chrono::seconds(20 * DeleteScanHandle::kCloseWaitMs / 1000 + 10));
+    }
+    {  // a moved handle keeps its scan, the moved-from one is empty
+        DeleteScanHandle a;
+        a.start(project, "assets/bg.png");
+        DeleteScanHandle b(std::move(a));
+        CHECK_FALSE(a.valid());
+        REQUIRE(b.valid());
+        REQUIRE(wait_ready(b));
+        CHECK(b.take().ok);
+    }
     stdfs::remove_all(dir);
 }
 

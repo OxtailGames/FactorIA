@@ -1814,6 +1814,9 @@ void Editor::at_section_N(AtScript& at) {
                      "confirming removes the file from disk (fs.delete)");
             at_check(!at_visible("proj:file:assets/autotest_trash.txt"),
                      "...and the panel stops listing it without a Refresh");
+            // the document made for the Delete check must not stay in the project the later sections use
+            std::error_code ec;
+            stdfs::remove(projectDir_ + "/autotest_refs.json", ec);
         });
     }
 }
