@@ -1361,7 +1361,7 @@ void update_timeline(World& world, float dt, const TimelineHost& host) {
                         warn_once(doc.path + "|music|" + item.file,
                                   "Timeline " + doc.path + ": the music '" + item.file +
                                       "' could not start (is the file there?); it is tried again at every step");
-                        rt.musicSeeked = jumped;  // the retry starts as far in as the picture is
+                        rt.musicSeeked = true;  // the retry starts as far into the file as the picture is into the item
                     } else {
                         rt.musicTrack = m->track;
                         rt.musicItem = m->item;

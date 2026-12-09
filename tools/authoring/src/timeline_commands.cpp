@@ -13,7 +13,6 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
-#include <ctime>
 #include <mutex>
 
 #include "authoring_internal.h"
@@ -222,8 +221,8 @@ CommandResult beats_of(CommandRegistry& commands, const std::string& music, cons
     // A file written a moment ago may be rewritten with the same size within the clock step of the file system (about 16 ms on
     // Windows): it is analysed again every time until it is a few seconds old.
     const std::int64_t mtime = fs::modified_time(music);
-    const std::int64_t nowSeconds = std::int64_t(std::time(nullptr));
-    const bool fresh = std::llabs(nowSeconds - mtime) < 3;
+    const std::int64_t nowNs = fs::file_time_ns(std::filesystem::file_time_type::clock::now());
+    const bool fresh = mtime < 0 || nowNs - mtime < 3'000'000'000;  // a time in the future counts as fresh too
     const std::string key =
         file + "|" + std::to_string(fs::file_size(music)) + "|" + std::to_string(mtime) + "|" + args.dump();
     {

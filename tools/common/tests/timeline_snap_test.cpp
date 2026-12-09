@@ -2,6 +2,8 @@
 // and a click track WAV (detect_beats). An Engine of the project runs it, with audio.beats added (it lives in fa_tooling).
 #include <doctest.h>
 
+#include <chrono>
+
 #include <cmath>
 #include <fstream>
 #include <numbers>
@@ -323,8 +325,38 @@ TEST_CASE("timeline.snap: to marker with tracks, and null for tracks, dryRun and
     CHECK_FALSE(bad.ok);
 }
 
+namespace {
+// Makes a file look like it was written `seconds` ago (a file left alone is trusted by its size and time).
+void age_file(const std::filesystem::path& file, int seconds) {
+    std::filesystem::last_write_time(file,
+                                     std::filesystem::file_time_type::clock::now() - std::chrono::seconds(seconds));
+}
+}  // namespace
+
+TEST_CASE(
+    "timeline.snap: a file written a moment ago is analysed again after a same-size rewrite; an old one is cached") {
+    Fixture f("assets/music/t.song.json");
+    const auto song = f.tmp.path / "assets/music/t.song.json";
+    // Fresh (just written): never served from the cache, even for the same options.
+    CHECK(f.snap({{"to", "beat"}, {"dryRun", true}})["grid"]["cached"] == false);
+    CHECK(f.snap({{"to", "beat"}, {"dryRun", true}})["grid"]["cached"] == false);
+    // The tempo changes in a rewrite of the same size: the answer follows the file.
+    std::string faster = kSong;
+    const std::size_t at = faster.find("120");
+    REQUIRE(at != std::string::npos);
+    faster.replace(at, 3, "100");
+    REQUIRE(faster.size() == std::string(kSong).size());
+    write_all(song, faster);
+    CHECK(f.snap({{"to", "beat"}, {"dryRun", true}})["grid"]["bpm"] == 100.0);
+    // Left alone for a while, the same file is trusted by its size and time.
+    age_file(song, 3600);
+    CHECK(f.snap({{"to", "beat"}, {"dryRun", true}})["grid"]["cached"] == false);  // first time as an old file
+    CHECK(f.snap({{"to", "beat"}, {"dryRun", true}})["grid"]["cached"] == true);
+}
+
 TEST_CASE("timeline.snap: the beats of one file are analysed once for a dryRun and the snap after it") {
     Fixture f("assets/music/t.song.json");
+    age_file(f.tmp.path / "assets/music/t.song.json", 3600);
     const Json dry = f.snap({{"to", "beat"}, {"dryRun", true}});
     CHECK(dry["grid"]["cached"] == false);
     const Json real = f.snap({{"to", "beat"}});
@@ -332,5 +364,6 @@ TEST_CASE("timeline.snap: the beats of one file are analysed once for a dryRun a
     CHECK(real["moved"] == dry["moved"]);
     // Another option, or another file content, is analysed again.
     write_all(f.tmp.path / "assets/music/t.song.json", std::string(kSong) + "\n\n");
+    age_file(f.tmp.path / "assets/music/t.song.json", 3600);
     CHECK(f.snap({{"to", "beat"}})["grid"]["cached"] == false);
 }

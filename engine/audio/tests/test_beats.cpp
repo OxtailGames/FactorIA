@@ -372,7 +372,8 @@ TEST_CASE(
             t.samples[i] += float(0.05 * std::sin(2.0 * std::numbers::pi * 220.0 * double(i) / kRate) +
                                   0.04 * std::sin(2.0 * std::numbers::pi * 277.0 * double(i) / kRate));
         const BeatGrid g = detect(t);
-        INFO("confidence " << g.confidence << " bpm " << g.bpm);
+        // measured 0.81 against the threshold 0.35 (kMinConfidence): a margin that a compiler or FMA difference does not cross
+        CHECK(g.confidence > 0.6);
         CHECK(g.bpm == doctest::Approx(110.0).epsilon(0.02));
         CHECK_FALSE(g.beats.empty());
     }
@@ -395,7 +396,7 @@ TEST_CASE(
         for (const auto* noise : {&pink, &low}) {
             auto r = detect_beats(*noise, 1, kRate);
             REQUIRE(bool(r));
-            INFO("confidence " << r->confidence);
+            CHECK(r->confidence < 0.2);  // measured 0.00 for pink and low-passed noise, at every seed
             CHECK(r->beats.empty());
         }
     }

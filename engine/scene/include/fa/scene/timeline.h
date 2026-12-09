@@ -181,8 +181,9 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
 // last good version. Passing `issues` always parses (to list every problem).
 Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view path,
                                                          std::vector<TimelineIssue>* issues = nullptr);
-// load_timeline with the clock given (nanoseconds since 1970, as fs::file_time_ns): "a file touched in the last two seconds" is
-// then measured against `nowNs`, so a test decides between trusting and comparing without waiting for the wall clock.
+// load_timeline with the clock given (nanoseconds since 1970, as fs::file_time_ns). It exists for tests: "a file touched in the last
+// two seconds" (the settle time of vfx_cache_use) is then measured against `nowNs`, so a test decides between trusting the cache and
+// comparing the content without waiting for the wall clock. A game or a command calls load_timeline.
 Result<std::shared_ptr<const TimelineDoc>> load_timeline_at(std::string_view path, std::vector<TimelineIssue>* issues,
                                                             std::int64_t nowNs);
 void clear_timeline_cache();  // forgets every cached document (tests)
