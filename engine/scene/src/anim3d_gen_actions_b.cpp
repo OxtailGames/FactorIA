@@ -75,7 +75,7 @@ Result<Anim3DClip> make_wave(const Rig3D& rig, const Json& paramsIn) {
     const Body& b = *bodyR;
     Params p(paramsIn);
     const std::string side = p.str("side", "r", {"l", "r"});
-    const float waves = p.num("waves", 3.0f, 1.0f, 20.0f);
+    float waves = p.num("waves", 3.0f, 1.0f, 20.0f);
     const float duration = p.num("duration", 2.0f, 0.5f, 20.0f);
     const float raise = p.num("raise", 150.0f, 90.0f, 180.0f);
     const float amplitude = p.num("amplitude", 25.0f, 5.0f, 60.0f);
@@ -83,6 +83,11 @@ Result<Anim3DClip> make_wave(const Rig3D& rig, const Json& paramsIn) {
     const float fps = p.num("fps", 30.0f, 4.0f, 120.0f);
     const std::string doc = p.str("doc", "");
     if (auto r = p.finish(); !r) return r.error();
+    // A loop closes only with a whole number of waves: round it and record the rounded value.
+    if (loop) {
+        waves = std::max(1.0f, std::round(waves));
+        p.resolved["waves"] = double(waves);
+    }
     const int s = side == "l" ? 0 : 1;
     const std::string other = side == "l" ? "r" : "l";
     if (b.humanoid) {
@@ -165,8 +170,13 @@ Result<Anim3DClip> make_climb(const Rig3D& rig, const Json& paramsIn) {
         for (int s = 0; s < 2; ++s) {
             const Step st = step_at(u, s == 0 ? 0.0f : 0.5f, kDuty);
             const Vec3 sh = rig.rest_head(b.arm[s][0]);
-            const float y = std::min(0.5f * armLen[s] + along(st), 0.95f * armLen[s]);
-            const float z = 0.3f * armLen[s] - (st.stance ? 0.0f : 0.05f * armLen[s] * sin_t(0.5f * st.s));
+            float y = 0.5f * armLen[s] + along(st);
+            float z = 0.3f * armLen[s] - (st.stance ? 0.0f : 0.05f * armLen[s] * sin_t(0.5f * st.s));
+            const float reachLen = std::sqrt(y * y + z * z);  // the hand never needs more than 95% of the arm
+            if (reachLen > 0.95f * armLen[s]) {
+                y *= 0.95f * armLen[s] / reachLen;
+                z *= 0.95f * armLen[s] / reachLen;
+            }
             reach_hand(b, pose, s, sh + Vec3{0.0f, y, z}, Vec3{s == 0 ? 1.0f : -1.0f, -1.0f, -0.3f});
         }
     };
@@ -189,7 +199,7 @@ Result<Anim3DClip> make_sit(const Rig3D& rig, const Json& paramsIn) {
     if (!bodyR) return bodyR.error();
     const Body& b = *bodyR;
     Params p(paramsIn);
-    const float height = p.num("height", 0.5f * b.L, 0.0f, 2.0f * b.L);
+    const float height = p.num("height", 0.5f * b.L, 0.0f, 0.8f * b.L);
     const float lowering = p.num("lowering", 1.2f, 0.3f, 5.0f);
     const float hold = p.num("hold", 1.5f, 0.2f, 30.0f);
     const float breath = p.num("breath", 1.5f, 0.0f, 10.0f);
@@ -407,7 +417,10 @@ void append_kinds_actions_b(std::vector<GenKind>& out) {
     };
     Json wave = Json::array();
     wave.push_back(param("side", "The arm or wing that waves, l or r (the character's left is +X).", "r"));
-    wave.push_back(param("waves", "How many times the hand goes out and back.", 3, 1, 20));
+    wave.push_back(param("waves",
+                         "How many times the hand goes out and back. With loop true it is rounded to a whole number, "
+                         "so the loop closes.",
+                         3, 1, 20));
     wave.push_back(param("duration", "Seconds of the clip (of one loop when loop is true).", 2, 0.5, 20));
     wave.push_back(
         param("raise", "Humanoid: degrees the arm is raised (90 = forward, 180 = straight up).", 150, 90, 180));
@@ -423,7 +436,9 @@ void append_kinds_actions_b(std::vector<GenKind>& out) {
         "humanoid, bird", {"humanoid", "bird"}, wave,
         [](const Rig3D& rig, const Json& pr) { return make_wave(rig, pr); });
     Json climb = Json::array();
-    climb.push_back(param("rung", "Distance between two rungs, model units.", "0.35 x leg", 0.02, 100));
+    climb.push_back(param("rung",
+                          "Distance between two rungs, model units; 0.1 to 0.5 x leg (the leg is hip to ankle).",
+                          "0.35 x leg", 0.02, 100));
     climb.push_back(param("period", "Seconds of one cycle: both hands and both feet move up to the next rung but one.",
                           1.6, 0.6, 6));
     add("climb",
@@ -432,7 +447,9 @@ void append_kinds_actions_b(std::vector<GenKind>& out) {
         "entity up.",
         "humanoid", {"humanoid"}, climb, [](const Rig3D& rig, const Json& pr) { return make_climb(rig, pr); });
     Json sit = Json::array();
-    sit.push_back(param("height", "Height of the seat above the ground; the hip joints end 0.1 x leg above it.",
+    sit.push_back(param("height",
+                        "Height of the seat above the ground, model units; 0 to 0.8 x leg (a higher seat cannot be "
+                        "reached with the feet planted). The hip joints end 0.1 x leg above it.",
                         "0.5 x leg", 0, 100));
     sit.push_back(param("lowering", "Seconds the body takes to lower onto the seat.", 1.2, 0.3, 5));
     sit.push_back(param("hold", "Seconds the clip keeps the seated pose, breathing slowly.", 1.5, 0.2, 30));
@@ -456,7 +473,7 @@ void append_kinds_actions_b(std::vector<GenKind>& out) {
         [](const Rig3D& rig, const Json& pr) { return make_turn(rig, pr); });
     Json push = Json::array();
     push.push_back(param("lean", "Degrees the body leans into the push (a quadruped lowers its head).", 22, 0, 45));
-    push.push_back(param("stride", "Length of the slow step, model units.", "0.3 x leg", 0.01, 100));
+    push.push_back(param("stride", "Length of the slow step, model units; 0.02 to 1 x leg.", "0.3 x leg", 0.01, 100));
     push.push_back(param("period", "Seconds of one cycle.", 1.6, 0.5, 8));
     add("push",
         "Leans into a push and drives with the legs: a humanoid with the hands forward at chest height, a quadruped "

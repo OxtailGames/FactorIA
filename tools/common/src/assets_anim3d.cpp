@@ -1293,7 +1293,7 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.summary =
             "Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, "
             "bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit "
-            "reactions, jumps, attacks (chop, lunge), crouches, deaths and falls. Planted feet do not slide.";
+            "reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.";
         info.description =
             "Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key "
             "by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, "

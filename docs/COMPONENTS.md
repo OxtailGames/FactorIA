@@ -2520,7 +2520,7 @@ Creates the file with `duration` seconds and `loop`, no tracks. `rotation` is "e
 
 Since 0.16.0.
 
-Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions, jumps, attacks (chop, lunge), crouches, deaths and falls. Planted feet do not slide.
+Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.
 
 Capabilities: read, writeProject
 

@@ -268,6 +268,14 @@ TEST_CASE("anim3d_gen actions B: a wave raises one hand above the head and sways
     CHECK(loop.loop);
     CHECK(head_at(p, loop, "hand_l", 0.4f).y > headY);
     CHECK(count_peaks(p, loop, "hand_l", 0) >= 3);
+    // A fractional number of waves is rounded in a loop so its ends meet.
+    const Anim3DClip frac = generate(p, "wave", R"({"loop":true,"waves":2.3})");
+    CHECK(frac.generated["params"]["waves"].get<double>() == doctest::Approx(2.0));
+    for (const Anim3DTrack& tr : frac.tracks)
+        for (int k = 0; k < 3; ++k)
+            CHECK(tr.keys.front().value[k] == doctest::Approx(tr.keys.back().value[k]).epsilon(1e-3));
+    CHECK(generate(p, "wave", R"({"loop":false,"waves":2.3})").generated["params"]["waves"].get<double>() ==
+          doctest::Approx(2.3));
     CHECK(length(head_at(p, loop, "hand_l", 0.0f) - head_at(p, loop, "hand_l", loop.duration)) < 0.02f);
     // A bird flaps the wing it is asked to and leaves the other at rest.
     const Baked& b = *bird();
@@ -348,6 +356,7 @@ TEST_CASE("anim3d_gen actions B: a sit lowers the hips onto the seat with the fe
     const Baked& b = *bird();
     const Anim3DClip bsit = generate(b, "sit");
     CHECK(head_at(b, bsit, "root", bsit.duration).y < head_at(b, bsit, "root", 0.0f).y - 0.05f);
+    CHECK(failure(p, "sit", R"({"height":1.5})").find("height") != std::string::npos);
     CHECK(failure(*tail(), "sit").find("humanoid, quadruped, bird") != std::string::npos);
 }
 
@@ -382,6 +391,16 @@ TEST_CASE("anim3d_gen actions B: a turn yaws the body by the angle while the fee
         INFO(bk->rig.templateName);
         CHECK(c.contacts.size() == (bk->rig.templateName == "bird" ? 6u : 12u));
         check_slide(*bk, c, {}, 0.06f);
+    }
+    // The rotation keys stay continuous when the root yaw crosses 180 degrees, and the feet end facing the turn.
+    check_continuous(generate(p, "turn", R"({"angle":180})"), 80.0f);
+    check_continuous(generate(p, "turn", R"({"angle":-135})"), 80.0f);
+    {
+        const Anim3DClip c = generate(p, "turn", R"({"angle":90})");
+        const PoseFrame fr = frame_at(p, c, c.duration);
+        const Quat foot = fr.rot[std::size_t(p.node("foot_l"))], root = fr.rot[std::size_t(p.node("root"))];
+        CHECK(rotation_angle_deg(foot * root.conjugate()) < 15.0f);  // the foot faces where the body faces
+        CHECK(rotation_angle_deg(foot) == doctest::Approx(90.0f).epsilon(0.1));
     }
     CHECK(failure(p, "turn", R"({"angle":2})").find("5") != std::string::npos);
     CHECK(failure(p, "turn", R"({"angle":200})").find("-180") != std::string::npos);
