@@ -13,6 +13,12 @@
 
 namespace fa {
 
+// One word of a line that is revealed word by word: shown (and kept) from `t` seconds after the line started.
+struct CaptionWord {
+    double t = 0.0;
+    std::string text;
+};
+
 struct CaptionLine {
     std::string text;         // what is shown; rewritten from `key` in the current language while a key is set
     std::string speaker;      // name shown before the line, "" = none
@@ -20,6 +26,10 @@ struct CaptionLine {
     std::string source;       // "audio:<clip path>" for a sound's caption, "ui" for ui.caption
     std::uint32_t voice = 0;  // the sound it lives with (fa::VoiceId), 0 = none
     double endsAt = -1.0;     // world time it ends at, < 0 = only when the sound ends
+    // Per-word timing (empty = the whole `text` at once): the Captions components get only the words that have started,
+    // joined with a space, like a Timeline card's `words`. `text` is then all the words, for game.captions(). Ascending in t.
+    std::vector<CaptionWord> words;
+    double startsAt = 0.0;  // world time the line was added: word times count from here (set where `words` is used)
 };
 
 class CaptionList {
@@ -36,7 +46,7 @@ public:
 
     // Drops the lines that ended (their sound is no longer playing per `voicePlaying`, or world.time() reached endsAt),
     // rewrites keyed lines in the current language, and writes the newest Captions.maxLines lines into every Captions
-    // component. Logs one hint per run when a line is on the list and the world has no Captions entity. Returns true when
+    // component (a line with `words` shows the ones that have started by world.time(), and nothing until the first has). Logs one hint per run when a line is on the list and the world has no Captions entity. Returns true when
     // anything visible changed.
     bool update(World& world, const I18n& i18n, const std::function<bool(std::uint32_t)>& voicePlaying);
 

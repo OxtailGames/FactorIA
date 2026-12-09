@@ -1096,10 +1096,10 @@ declare module "factoria" {
      */
     range?: number;
     /**
-     * A subtitle for this sound, plain text. It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
+     * A subtitle for this sound, plain text, or an object that reveals it word by word: { words: [{ t: 0, text: "Find" }, { t: 0.4, text: "the" }, { t: 0.7, text: "light" }] } (t is seconds from the moment the sound starts, ascending; the Captions component shows only the words that have started, like a Timeline card's `words`; `text`, when given, must be the words joined with a space; `speaker` and `seconds` there are the options of the same names; captionKey cannot be combined with words). It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
      * @since 0.2.0
      */
-    caption?: string;
+    caption?: string | { text?: string; words: { t: number; text: string }[]; speaker?: string; seconds?: number };
     /**
      * Localization key of the subtitle (docs/LOCALIZATION.md): the line is the translation in the current language and changes with the language while it shows. `caption`, when also given, is the fallback for a key that no string table has.
      * @since 0.2.0
@@ -4088,10 +4088,10 @@ declare module "factoria" {
      */
     speak(text: string, opts?: { interrupt?: boolean }): void;
     /**
-     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. Same as the ui.caption command. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }).
+     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. `words` ([{ t, text }], t in seconds from now, ascending, each before `seconds`) reveals the line word by word: only the words that have started show, and `text` is then "" (the words joined with a space). The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. The ui.caption command has no words. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }); ui.caption("", 2, { words: [{ t: 0, text: "Watch" }, { t: 0.5, text: "out!" }] }).
      * @since 0.2.0
      */
-    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string }): void;
+    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string; words?: { t: number; text: string }[] }): void;
     /**
      * Removes every caption now, also the ones of sounds that still play (the sounds are not stopped). Same as the ui.clear_captions command.
      * @since 0.2.0

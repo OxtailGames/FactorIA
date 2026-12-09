@@ -11473,6 +11473,33 @@ Give any of `name` (must stay unique), `muted`, `entity` (property and animation
 | `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
 
+### `timeline.snap` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Move cuts, keys and markers onto the beats, bars, half beats or markers of the music.
+
+Capabilities: read, writeProject
+
+Moves the start (`at`) of the items, the time of the property keys and the markers to the nearest point of a grid, keeping every duration. `to` is "beat", "bar" (the first beat of each bar), "half" (every beat and the middle between two) or "marker" (the timeline's own markers). The grid comes from `music` (a .song.json or a sound, through audio.beats), else from the timeline's first music item. `tracks`, `what` and `tolerance` limit what moves; `dryRun` writes nothing. Nothing is written when an item would end past the duration (unless `extendDuration`), two keys would meet, or the parser would refuse the result. Result: {path, to, dryRun, grid, moved, unchanged, farther, snapped: [{track, what, index, from, to}], undo}. Details: docs/animation/ANIMATION_TIMELINE.md, "Cuts on the beat". Example: timeline.snap {"path":"assets/timelines/trailer.timeline.json","to":"bar","tolerance":0.5}
+
+The music starts at `musicAt` seconds on the timeline (default: the `at` of the first music item that plays that file, else 0); `minBpm`, `maxBpm` and `meter` are audio.beats' for a sound. `tracks` names or indexes (default every track except music tracks); `what` is "items", "keys" and/or "markers" (markers move only when `tracks` is not given, and never with `to` "marker"); what is farther than `tolerance` seconds from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). `grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `to` | string ["beat","bar","half","marker"] | yes | What to snap to. |
+| `music` | string | no | Project path of the music (.song.json or a sound). Default: the file of the timeline's first music item. |
+| `musicAt` | number | no | Seconds on the timeline where the music starts (default: the `at` of the music item that plays it, else 0). |
+| `minBpm` | number | no | Sounds only: the slowest tempo to look for (audio.beats). |
+| `maxBpm` | number | no | Sounds only: the fastest tempo to look for (audio.beats). |
+| `meter` | integer | no | Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses). |
+| `tracks` | array | no | Tracks to snap, by name or index (default: every track except music tracks). |
+| `what` | array | no | What to move (default: items, keys and markers). |
+| `tolerance` | number | no | Seconds: what is farther than this from the grid stays where it is. |
+| `dryRun` | boolean | no | Report what would move and write nothing. Default false. |
+| `extendDuration` | boolean | no | Raise the duration when something ends past it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
 ## game
 
 ### `timeline.state`
@@ -14017,10 +14044,10 @@ declare module "factoria" {
      */
     range?: number;
     /**
-     * A subtitle for this sound, plain text. It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
+     * A subtitle for this sound, plain text, or an object that reveals it word by word: { words: [{ t: 0, text: "Find" }, { t: 0.4, text: "the" }, { t: 0.7, text: "light" }] } (t is seconds from the moment the sound starts, ascending; the Captions component shows only the words that have started, like a Timeline card's `words`; `text`, when given, must be the words joined with a space; `speaker` and `seconds` there are the options of the same names; captionKey cannot be combined with words). It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
      * @since 0.2.0
      */
-    caption?: string;
+    caption?: string | { text?: string; words: { t: number; text: string }[]; speaker?: string; seconds?: number };
     /**
      * Localization key of the subtitle (docs/LOCALIZATION.md): the line is the translation in the current language and changes with the language while it shows. `caption`, when also given, is the fallback for a key that no string table has.
      * @since 0.2.0
@@ -17009,10 +17036,10 @@ declare module "factoria" {
      */
     speak(text: string, opts?: { interrupt?: boolean }): void;
     /**
-     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. Same as the ui.caption command. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }).
+     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. `words` ([{ t, text }], t in seconds from now, ascending, each before `seconds`) reveals the line word by word: only the words that have started show, and `text` is then "" (the words joined with a space). The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. The ui.caption command has no words. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }); ui.caption("", 2, { words: [{ t: 0, text: "Watch" }, { t: 0.5, text: "out!" }] }).
      * @since 0.2.0
      */
-    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string }): void;
+    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string; words?: { t: number; text: string }[] }): void;
     /**
      * Removes every caption now, also the ones of sounds that still play (the sounds are not stopped). Same as the ui.clear_captions command.
      * @since 0.2.0

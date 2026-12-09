@@ -54,7 +54,8 @@ Every track has a `kind`, an optional unique `name` (default: the kind and its i
   (`left`, `center`, `right`) and `background`; `position` is the anchor as fractions of the screen from the top left (default
   `[0.5, 0.85]`). A card is shown from `at` up to, not including, `at + duration`; `fadeIn` and `fadeOut` are linear ramps of its opacity.
   With `words`, each word appears `t` seconds after the card's `at` and stays; `text` may be left out (it is the words joined with a space)
-  and, when both are given, must say the same.
+  and, when both are given, must say the same. The same word-by-word reveal exists for subtitles outside a timeline:
+  `ui.caption(text, seconds, { words })` and `audio.play(path, { caption: { words } })` (docs/TEXT.md, "Captions").
 - **Fades** run from `from` to `to` (0 clear, 1 the full colour) and then hold `to` until the next fade, so a fade to black stays black.
 - **Commands** are limited to: `feel.shake`, `feel.hitStop`, `feel.flash`, `feel.knockback`, `feel.squash`, `feel.spawn`, `feel.sound`,
   `audio.bus`, `audio.snapshot`, `audio.music`, `feel.fade`, `vfx.play` and `ui.caption`: a timeline file cannot write files or change a
@@ -93,6 +94,7 @@ exactly as it was. Every edit returns `undo` (`{command: "timeline.restore", arg
 | `timeline.set_keys {path, track, keys}` | Property tracks: add keys, or replace the key at the same time. |
 | `timeline.remove_keys {path, track, times}` / `timeline.move_keys {path, track, times?, offset?, scale?, pivot?}` | Remove keys by time; shift or stretch keys. |
 | `timeline.add_item {path, track, item}` / `timeline.set_item {path, track, item, set}` / `timeline.remove_item {path, track, item}` | Items of the other tracks. `item` is the index in the track's sorted `items`; `set_item` with `at` moves an item (the result says its new index); a null in `set` removes a key. |
+| `timeline.snap {path, to, music?, musicAt?, tracks?, what?, tolerance?, dryRun?, extendDuration?}` | Move cuts, keys and markers onto the music's beats, bars, half beats or the timeline's own markers ("Cuts on the beat", below). |
 | `timeline.restore {path, timeline}` | The undo and redo of all of the above (a whole document, or null to delete the file). |
 | `timeline.check {path, scene?, root?}` | Every problem of the file with `pointer`, `message` and `fix`, plus files that are missing and entities that do not resolve. |
 
@@ -125,6 +127,42 @@ timeline.check      {"path":"assets/timelines/trailer.timeline.json"}
 
 Build the file in this order: the tracks first (a property track needs its `entity`, `component`, `field` and at least one key), then the items, then `timeline.check`;
 fix each error where its `pointer` says and run the check again. Markers (`timeline.set {markers}`) name the moments a cut or a title lands on.
+
+### Cuts on the beat
+
+`timeline.snap {path, to, ...}` moves the start (`at`) of items, the time of property keys and the markers to the nearest point of a
+grid, and keeps every duration (an item moves as a whole). `to` is `"beat"`, `"bar"` (the first beat of each bar), `"half"` (every
+beat and the middle between two beats) or `"marker"` (the timeline's own markers; they are then not moved). The grid of the music comes
+from `music` (a `.song.json`: exact; a .wav, .ogg, .mp3 or .qoa file: estimated) by `audio.beats`, which the command calls, so
+`minBpm`, `maxBpm` and `meter` mean what they mean there. Without `music` the file of the timeline's first music item is used, and the
+music starts where that item's `at` is (`musicAt` says it for any other file). A point halfway between two grid points goes to the
+earlier one.
+
+- `tracks` limits it to some tracks (names or indexes); by default every track except the music tracks, and the markers.
+  `what` (`["items", "keys", "markers"]`, any part) limits the kind; markers move only when `tracks` is not given.
+- `tolerance` (seconds) leaves what is farther than that from the grid where it is (`farther` counts them), so a cut that was meant
+  to be off the beat stays.
+- Nothing is written (and the file stays byte for byte) when an item or key would end after the duration (add `extendDuration: true`
+  to raise it), when two keys of a track would land on the same time, or when the result is a timeline the parser refuses
+  (two fades or two music items that now overlap). The error names the track and the fix.
+- `dryRun: true` returns what would move and writes nothing. The result is `{moved, unchanged, farther, snapped: [{track, what,
+  index, from, to}], grid: {path, source, bpm, meter, beatCount, barCount, points, musicAt}, undo}`; `undo` is a `timeline.restore`
+  call, like the other edits. `audio.beats` is part of the factoria CLI, the editor and MCP; in a program without it the command
+  says so.
+
+Worked example, a trailer whose titles and camera moves land on the bars of its song (120 BPM in 4/4: a bar every 2 seconds):
+
+```
+timeline.add_track {"path":"assets/timelines/trailer.timeline.json","kind":"music","name":"music",
+                    "items":[{"at":0,"music":"assets/music/theme.song.json"}]}
+timeline.snap      {"path":"assets/timelines/trailer.timeline.json","to":"bar","dryRun":true}
+   -> moved the card at 2.9 to 2, the card at 8 to 8 (unchanged), the camera key at 10.3 to 10 ...
+timeline.snap      {"path":"assets/timelines/trailer.timeline.json","to":"bar","tolerance":0.6,"what":["items","keys"]}
+timeline.snap      {"path":"assets/timelines/trailer.timeline.json","to":"half","tracks":["sfx"]}
+```
+
+The first call only looks; the second moves the cards, fades and camera keys that are within 0.6 s of a bar line; the third puts the
+sound effects on half beats. `timeline.restore` with the `undo` of a call puts the file back.
 
 ## Playing a timeline
 
