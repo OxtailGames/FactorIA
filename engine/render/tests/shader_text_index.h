@@ -15,6 +15,7 @@
 #include "shaders/blit.glsl.h"
 #include "shaders/bloom.glsl.h"
 #include "shaders/colorfilter.glsl.h"
+#include "shaders/debug_quads.glsl.h"
 #include "shaders/dof.glsl.h"
 #include "shaders/env.glsl.h"
 #include "shaders/exposure.glsl.h"
@@ -59,6 +60,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &bloom_glsl430_pack_texts,
     &colorfilter_glsl300es_pack_texts,
     &colorfilter_glsl430_pack_texts,
+    &debug_quads_glsl300es_pack_texts,
+    &debug_quads_glsl430_pack_texts,
     &dof_glsl300es_pack_texts,
     &dof_glsl430_pack_texts,
     &env_glsl300es_pack_texts,
@@ -139,6 +142,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &bloom_composite_shader_desc,
     &bloom_down_shader_desc,
     &colorfilter_colorfilter_shader_desc,
+    &debug_quads_debug_quads_shader_desc,
     &dof_composite_shader_desc,
     &dof_copy_shader_desc,
     &dof_down_shader_desc,
@@ -162,6 +166,8 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &impostor_prepass_shader_desc,
     &impostor_shadow_shader_desc,
     &light_light_shader_desc,
+    &mesh_debugview_shader_desc,
+    &mesh_debugview_skin_shader_desc,
     &mesh_gbuffer_shader_desc,
     &mesh_gbuffer_skin_shader_desc,
     &mesh_mesh_shader_desc,

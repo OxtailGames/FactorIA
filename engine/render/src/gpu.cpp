@@ -17,6 +17,7 @@
 #include "shaders/colorfilter.glsl.h"
 #include "shaders/screen.glsl.h"
 #include "shaders/exposure.glsl.h"
+#include "shaders/debug_quads.glsl.h"
 #include "shaders/prepass_view.glsl.h"
 #include "shaders/quad_motion.glsl.h"
 #include "shaders/post.glsl.h"
@@ -505,6 +506,11 @@ void Gpu::shutdown() {
         *s = {};
     }
     gbufferState_ = 0;
+    for (gpu::Shader* s : {&debugViewShader_, &debugViewSkinShader_, &debugQuadsShader_}) {
+        if (s->id) device_->destroy_shader(*s);
+        *s = {};
+    }
+    debugViewState_ = debugQuadsState_ = 0;
     if (light_shader_.id) device_->destroy_shader(light_shader_);
     light_shader_ = {};
     lightState_ = 0;
@@ -1249,6 +1255,116 @@ gpu::Pipeline Gpu::prepass_view_pipeline(const TargetFormat& format) {
     d.depth.writeEnabled = false;
     d.faceWinding = gpu::FaceWinding::Ccw;
     d.label = "prepass-view";
+    return find_or_make(key, format, d);
+}
+
+// The counting debug views (M88): RGBA16F when this GPU renders to it AND blends it (the counts add up exactly far past any real scene),
+// else RGBA8, where one count is 8/255 (exact in a UNORM channel with the One/One blend) and the sum stops at 31.
+bool Gpu::debug_view_float_counts() const {
+    if (debugViewForceRgba8_) return false;
+    const gpu::PixelFormatCaps f = caps(gpu::PixelFormat::Rgba16F);
+    return f.render && f.blend && f.sample;
+}
+
+TargetFormat Gpu::debug_view_target_format() const {
+    const gpu::PixelFormat c = debug_view_float_counts() ? gpu::PixelFormat::Rgba16F : gpu::PixelFormat::Rgba8;
+    return {c, gpu::PixelFormat::Depth, 1, c};
+}
+
+bool Gpu::debug_view_ready() {
+    if (debugViewState_ != 0) return debugViewState_ > 0;
+    debugViewShader_ = make_builtin(mesh_debugview_shader_desc, "mesh_debugview");
+    debugViewSkinShader_ = make_builtin(mesh_debugview_skin_shader_desc, "mesh_debugview_skin");
+    if (!shader_valid(debugViewShader_) || !shader_valid(debugViewSkinShader_)) {
+        for (gpu::Shader* s : {&debugViewShader_, &debugViewSkinShader_}) {
+            if (s->id) device_->destroy_shader(*s);
+            *s = {};
+        }
+        debugViewState_ = -1;
+        FA_ERROR(
+            "render",
+            "The debug views overdraw, cost and uvDensity cannot draw meshes: their shader failed to compile for this "
+            "graphics backend (see the sokol log lines above); the view shows sprites only. Hint: update the "
+            "graphics driver (Mesa: try LIBGL_ALWAYS_SOFTWARE=1).");
+        return false;
+    }
+    debugViewProgram_[0] =
+        program_slots(debugViewShader_, gpu::generated_shader_desc(*device_, mesh_debugview_shader_desc));
+    debugViewProgram_[1] =
+        program_slots(debugViewSkinShader_, gpu::generated_shader_desc(*device_, mesh_debugview_skin_shader_desc));
+    debugViewState_ = 1;
+    return true;
+}
+
+gpu::Pipeline Gpu::debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive) {
+    if (!debug_view_ready()) return {};
+    PipelineKey key{0xD40u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (additive ? 8u : 0u)};
+    gpu::PipelineDesc d{};
+    d.shader = skinned ? debugViewSkinShader_ : debugViewShader_;
+    // The prepass's vertex stage, so the prepass's vertex layout (prepass_pipeline): the built-in program's attributes.
+    d.layout.attrs[ATTR_mesh_debugview_fa_position].format = gpu::VertexFormat::Float3;
+    d.layout.attrs[ATTR_mesh_debugview_fa_normal].format = gpu::VertexFormat::Float3;
+    d.layout.attrs[ATTR_mesh_debugview_fa_texcoord0].format = gpu::VertexFormat::Float2;
+    d.layout.attrs[ATTR_mesh_debugview_fa_tangent].format = gpu::VertexFormat::Float4;
+    d.layout.attrs[ATTR_mesh_debugview_fa_color].format = gpu::VertexFormat::Ubyte4N;
+    set_instance_layout(d, ATTR_mesh_debugview_fa_inst_m0, false);
+    if (skinned) set_skin_layout(d, ATTR_mesh_debugview_skin_fa_joints, ATTR_mesh_debugview_skin_fa_weights);
+    set_prev_layout(d, skinned ? ATTR_mesh_debugview_skin_fa_prev_r0 : ATTR_mesh_debugview_fa_prev_r0);
+    d.indexType = gpu::IndexType::Uint32;
+    if (additive) {  // overdraw and cost: every fragment adds its value, hidden or not
+        d.depth.compare = gpu::CompareFunc::Always;
+        d.depth.writeEnabled = false;
+        d.colors[0].blend.enabled = true;
+        d.colors[0].blend.srcFactorRgb = gpu::BlendFactor::One;
+        d.colors[0].blend.dstFactorRgb = gpu::BlendFactor::One;
+        d.colors[0].blend.srcFactorAlpha = gpu::BlendFactor::One;
+        d.colors[0].blend.dstFactorAlpha = gpu::BlendFactor::One;
+    } else {  // uv density: the nearest surface's
+        d.depth.compare = gpu::CompareFunc::LessEqual;
+        d.depth.writeEnabled = true;
+    }
+    d.cullMode = doubleSided ? gpu::CullMode::None : gpu::CullMode::Back;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "debug-view";
+    return find_or_make(key, format, d);
+}
+
+bool Gpu::debug_quads_ready() {
+    if (debugQuadsState_ != 0) return debugQuadsState_ > 0;
+    debugQuadsShader_ = make_builtin(debug_quads_debug_quads_shader_desc, "debug_quads");
+    if (!shader_valid(debugQuadsShader_)) {
+        if (debugQuadsShader_.id) device_->destroy_shader(debugQuadsShader_);
+        debugQuadsShader_ = {};
+        debugQuadsState_ = -1;
+        FA_ERROR("render",
+                 "The debug views overdraw and cost cannot count sprites and particles: their shader failed to compile "
+                 "for this graphics backend (see the sokol log lines above); the view counts meshes only.");
+        return false;
+    }
+    debugQuadsState_ = 1;
+    return true;
+}
+
+gpu::Pipeline Gpu::debug_quads_pipeline(const TargetFormat& format) {
+    if (!debug_quads_ready()) return {};
+    PipelineKey key{0xD20u};
+    gpu::PipelineDesc d{};
+    d.shader = debugQuadsShader_;
+    static_assert(sizeof(Vertex2D) == 48, "the stride below is Vertex2D's");
+    d.layout.buffers[0].stride = int(sizeof(Vertex2D));
+    d.layout.attrs[ATTR_debug_quads_debug_quads_position] = {0, 0, gpu::VertexFormat::Float3};
+    d.primitiveType = gpu::PrimitiveType::Triangles;
+    d.indexType = gpu::IndexType::Uint16;
+    d.depth.compare = gpu::CompareFunc::Always;
+    d.depth.writeEnabled = false;
+    d.colors[0].blend.enabled = true;
+    d.colors[0].blend.srcFactorRgb = gpu::BlendFactor::One;
+    d.colors[0].blend.dstFactorRgb = gpu::BlendFactor::One;
+    d.colors[0].blend.srcFactorAlpha = gpu::BlendFactor::One;
+    d.colors[0].blend.dstFactorAlpha = gpu::BlendFactor::One;
+    d.cullMode = gpu::CullMode::None;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "debug-quads";
     return find_or_make(key, format, d);
 }
 

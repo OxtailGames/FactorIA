@@ -100,6 +100,13 @@ struct Viewport {
     float x, y, w, h, scale;
 };
 
+// The counting debug views (M88): they draw an image of their own (Renderer::Impl::plan_debug_view), never the prepass.
+inline bool is_counting_view(DebugView v) {
+    return v == DebugView::Overdraw || v == DebugView::Cost || v == DebugView::UvDensity;
+}
+// The highest count of their RGBA8 image (a GPU that cannot blend half floats): one count = 8/255, so 31 counts = 248/255.
+constexpr int kDebugViewByteCap = 31;
+
 // Renderer::Impl
 // ---------------------------------------------------------------------------
 struct Renderer::Impl {
@@ -516,6 +523,18 @@ struct Renderer::Impl {
     Target gbufferProbe[2];
     bool read_gbuffer(int which, std::vector<float>& out, int& w, int& h, std::string* error);
     void gbuffer_pass(DrawContext& ctx, const Target& albedo, const Target& material, const Target& pre);
+    // M88, the counting debug views (renderer_draw.cpp): plan_debug_view decides after plan_prepass whether the job draws the
+    // "debug-view" pass (ctx.doDebugView, the unit of a count in ctx.debugUnit), debug_view_pass draws it into `t` (Gpu::debug_view_target_format,
+    // the camera's size). `forceDebugProbe` (RendererTestAccess::read_debug_view) keeps a copy of the last camera's image in debugViewProbe
+    // (RGBA16F, the four channels as they are), its unit in debugViewProbeUnit and the cap of an RGBA8 count in debugViewProbeCap (0: none);
+    // read_debug_view gives it back with the counts decoded and a saturated count read as the cap.
+    bool forceDebugProbe = false;
+    Target debugViewProbe;
+    float debugViewProbeUnit = 1.0f;
+    float debugViewProbeCap = 0.0f;
+    void plan_debug_view(DrawContext& ctx);
+    void debug_view_pass(DrawContext& ctx, const Target& t);
+    bool read_debug_view(std::vector<float>& out, int& w, int& h, std::string* error);
     bool read_velocity(std::vector<float>& out, int& w, int& h, std::string* error);
     bool read_reactive(std::vector<float>& out, int& w, int& h, std::string* error);
     struct PrevModel {

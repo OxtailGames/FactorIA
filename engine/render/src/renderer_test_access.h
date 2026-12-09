@@ -163,6 +163,14 @@ struct RendererTestAccess {
     // `error` when no frame drew one (the GPU makes no such image, or no opaque mesh).
     static void force_gbuffer(Renderer& r, bool on);
     static bool read_gbuffer(Renderer& r, int which, std::vector<float>& out, int& w, int& h, std::string* error);
+    // M88, the counting debug views: with the probe on, every frame drawn with set_debug_view Overdraw, Cost or UvDensity keeps a copy
+    // of the last camera's image of counts. read_debug_view gives it after the frame: `out` = w * h * 4 floats (RGBA, top row first),
+    // red decoded to the count (or the texels per pixel) whatever the image's format; for uvDensity g = 1 where the mesh has no texture
+    // coordinates, b = 1 where it has no texture, a = 1 where a mesh was drawn. False + `error` when no frame drew one.
+    // force_debug_rgba8 makes the views use the RGBA8 image of a GPU that cannot blend half floats (the capped counts).
+    static void force_debug_probe(Renderer& r, bool on);
+    static void force_debug_rgba8(Renderer& r, bool on);
+    static bool read_debug_view(Renderer& r, std::vector<float>& out, int& w, int& h, std::string* error);
     // With several cameras in a frame the probe holds the last one's images; this names the only camera whose images it
     // copies (a null entity: every camera again).
     static void probe_camera(Renderer& r, Entity camera);

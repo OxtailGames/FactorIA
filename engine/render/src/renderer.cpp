@@ -580,6 +580,9 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
                        : std::strcmp(dv, "motionVectors") == 0 ? DebugView::MotionVectors
                        : std::strcmp(dv, "albedo") == 0        ? DebugView::Albedo
                        : std::strcmp(dv, "material") == 0      ? DebugView::Material
+                       : std::strcmp(dv, "overdraw") == 0      ? DebugView::Overdraw
+                       : std::strcmp(dv, "cost") == 0          ? DebugView::Cost
+                       : std::strcmp(dv, "uvDensity") == 0     ? DebugView::UvDensity
                                                                : DebugView::None;
     // The device's backend (RendererDesc::backend). A sokol one runs on the sokol context; D3D12, Vulkan and Recording
     // make a device of their own and never touch the context.
@@ -759,6 +762,7 @@ void Renderer::shutdown() {
         destroy_target(im.gpu.device(), im.reactiveProbe);
         destroy_target(im.gpu.device(), im.gbufferProbe[0]);
         destroy_target(im.gpu.device(), im.gbufferProbe[1]);
+        destroy_target(im.gpu.device(), im.debugViewProbe);
         im.destroy_targets();
         im.free_text_resources();  // the glyph atlas of the text screen survives destroy_targets
         im.transients.reset();     // its pool destroys the targets it still holds: the context is still open
@@ -1494,6 +1498,17 @@ void Renderer::set_debug_view(DebugView view) {
 
 DebugView Renderer::debug_view() const { return impl_ ? impl_->debugView : DebugView::None; }
 
+DebugViewPrecision Renderer::debug_view_precision() const {
+    DebugViewPrecision p;
+    p.format = "rgba16f";
+    if (impl_ && initialized() && !impl_->gpu.debug_view_float_counts()) {
+        p.floatCounts = false;
+        p.countCap = kDebugViewByteCap;
+        p.format = "rgba8";
+    }
+    return p;
+}
+
 void Renderer::reset_post_history(std::uint64_t camera) {
     if (impl_) impl_->customPost.reset_history(camera);
 }
@@ -1612,6 +1627,21 @@ bool RendererTestAccess::read_gbuffer(Renderer& r, int which, std::vector<float>
         return false;
     }
     return r.impl_->read_gbuffer(which, out, w, h, error);
+}
+void RendererTestAccess::force_debug_probe(Renderer& r, bool on) {
+    if (!r.impl_) return;
+    r.impl_->forceDebugProbe = on;
+    if (!on) render::destroy_target(r.impl_->gpu.device(), r.impl_->debugViewProbe);
+}
+void RendererTestAccess::force_debug_rgba8(Renderer& r, bool on) {
+    if (r.impl_) r.impl_->gpu.set_debug_view_force_rgba8(on);
+}
+bool RendererTestAccess::read_debug_view(Renderer& r, std::vector<float>& out, int& w, int& h, std::string* error) {
+    if (!r.initialized()) {
+        if (error) *error = "Renderer is not initialized";
+        return false;
+    }
+    return r.impl_->read_debug_view(out, w, h, error);
 }
 void RendererTestAccess::probe_camera(Renderer& r, Entity camera) {
     if (!r.impl_) return;

@@ -15,6 +15,12 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
   mirrored triangles, a wrong unit or up axis, unused data, and `EXT_meshopt_compression` views (opaque: an info finding).
   Each finding has a code, a severity, where (JSON pointers), and a hint with the fix. `assets.import` of a model
   adds the same findings as warnings and in `details.validate`.
+- **Overdraw, cost and texel density views (M88).** `render.debug_view` takes `overdraw` (fragments per pixel, hidden ones
+  included, on a heat map 1, 2, 4, 8+), `cost` (each fragment weighted by its shading work: 1 + the lights its light loop runs + its
+  material's extra passes) and `uvDensity` (base colour texels per screen pixel against a target of 1, a checker where a mesh has no
+  UVs). Each camera's meshes and world quads are drawn again into an image of their own, with a legend; on a GPU that cannot blend half
+  floats the counts stop at 31, and the result's `counts` says so (C++: `Renderer::debug_view_precision`). See
+  docs/rendering/RENDERING_PASSES.md, "Overdraw, cost and texel density".
 
 ## 0.53.0
 
