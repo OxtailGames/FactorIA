@@ -4882,6 +4882,7 @@
 
   let currentFile = "";
   let testCurrentName = "";
+  let testIdx = 0;  // the running test's place in its file (the name of a failure's picture)
   let testSeq0 = 0;  // the log sequence number when the running test began: game.observe counts the errors after it
   function locate(err) {
     const stack = String((err && err.stack) || "");
@@ -5162,14 +5163,22 @@
     if (isObj(v)) { const o = {}; for (const k of Object.keys(v)) o[k] = roundJson(v[k]); return o; }
     return v;
   };
-  const brief = (v) => { const s = v === undefined ? "undefined" : JSON.stringify(v); return s.length > 120 ? s.slice(0, 117) + "..." : s; };
-  function seenEqual(a, b) {  // deep equality; numbers within 1e-5 (relative above 1), so a platform's last digit does not fail a test
+  const clip = (s) => (s.length > 120 ? s.slice(0, 117) + "..." : s);
+  const brief = (v) => clip(v === undefined ? "undefined" : JSON.stringify(v));
+  // Two texts for the error of settle, cut to a line. When the cut ones read the same (a text that grows at its end) the end is shown.
+  const clipPair = (a, b) => {
+    const ca = clip(a), cb = clip(b);
+    if (ca !== cb || (a.length <= 120 && b.length <= 120)) return [ca, cb];
+    const tail = (s) => (s.length > 120 ? "..." + s.slice(-117) : s);
+    return [tail(a), tail(b)];
+  };
+  // Equality of the expected value `a` and the seen one `b`; numbers within 1e-5 (relative above 1), so a platform's last digit does not
+  // fail a test. An object of `a` is compared as a subset (the fields it names; `b` may have more), a list element by element.
+  function seenEqual(a, b) {
     if (typeof a === "number" && typeof b === "number") return a === b || Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(a), Math.abs(b));
     if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => seenEqual(x, b[i]));
-    if (isObj(a) && isObj(b) && !Array.isArray(a) && !Array.isArray(b)) {
-      const ka = Object.keys(a).filter((k) => a[k] !== undefined), kb = Object.keys(b).filter((k) => b[k] !== undefined);
-      return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && seenEqual(a[k], b[k]));
-    }
+    if (isObj(a) && isObj(b) && !Array.isArray(a) && !Array.isArray(b))
+      return Object.keys(a).every((k) => a[k] === undefined || (Object.hasOwn(b, k) && seenEqual(a[k], b[k])));
     return a === b;
   }
   // The options of settle and observe: unknown names are refused with a "did you mean", keys is a list of non-empty strings.
@@ -5248,10 +5257,10 @@
   function settleSnapshot(o) {
     const things = new Map();
     const st = seenState(o.keys);
-    for (const k of o.keys) things.set(`game.state key '${k}'`, Object.hasOwn(st.values, k) ? brief(roundJson(st.values[k])) : "(absent)");
+    for (const k of o.keys) things.set(`game.state key '${k}'`, Object.hasOwn(st.values, k) ? JSON.stringify(roundJson(st.values[k])) ?? "undefined" : "(absent)");
     for (const w of seenUi(o.within).widgets) {
       const id = String(w.id);
-      for (const f of ["rect", "text", "value", "visible", "interactable"]) things.set(`widget '${id}' ${f}`, brief(roundJson(w[f])));
+      for (const f of ["rect", "text", "value", "visible", "interactable"]) things.set(`widget '${id}' ${f}`, JSON.stringify(roundJson(w[f])) ?? "undefined");
     }
     const running = !tweens.allPaused && tweens.timeScale > 0;
     const blocking = [], endless = [], counts = new Map();
@@ -5276,7 +5285,7 @@
     const dtMs = N.timeInfo()[1] * 1000;
     const maxFrames = Math.floor(timeoutMs / dtMs + 1e-9), quietFrames = Math.max(1, Math.ceil(quietMs / dtMs - 1e-9));
     if (quietFrames > maxFrames)
-      throw new Error(`${what}: timeoutMs (${timeoutMs}) is shorter than quietMs (${quietMs}) plus one frame (${Math.round(dtMs * 100) / 100} ms), so the game could never be still for that long. Raise timeoutMs above quietMs or lower quietMs.`);
+      throw new Error(`${what}: timeoutMs (${timeoutMs}) leaves ${maxFrames} frame(s) of ${Math.round(dtMs * 100) / 100} ms, fewer than the ${quietFrames} frame(s) that quietMs (${quietMs}) needs with nothing moving, so the game could never be still for that long. Raise timeoutMs to at least ${quietFrames * Math.round(dtMs * 100) / 100} or lower quietMs.`);
     const o = { keys: w.keys, within: w.within };
     let prev = settleSnapshot(o);
     const changed = new Map();  // name -> { from, to, frame } of its latest change
@@ -5294,7 +5303,7 @@
       if (still >= quietFrames) return { frames: frame, ms: Math.round(frame * dtMs * 100) / 100 };
     }
     const recentAll = [...changed.entries()].filter(([, c]) => c.frame > maxFrames - quietFrames), recent = recentAll.slice(0, 6);
-    const lines = recent.map(([name, c]) => `  - ${name}: ${c.from} -> ${c.to} (frame ${c.frame})`);
+    const lines = recent.map(([name, c]) => { const [from, to] = clipPair(c.from, c.to); return `  - ${name}: ${from} -> ${to} (frame ${c.frame})`; });
     for (const label of [...new Set(prev.blocking)].slice(0, 4)) lines.push(`  - tween on ${label} is still running`);
     for (const label of [...new Set(prev.endless)].slice(0, 4)) lines.push(`  - tween on ${label} repeats forever (repeat: Infinity): it never ends, so what it moves never stops`);
     const more = recentAll.length > recent.length ? `\n  (and ${recentAll.length - recent.length} more: only the first six are listed)` : "";
@@ -5324,17 +5333,26 @@
     const st = seenState(keys);
     obs.state = st.values;
     for (const k of st.missing) missing.push(`game.state has no key '${k}'`);
-    if (!st.complete) missing.push(`game.state listed only part of the entities (it caps them): ask for a narrower key than 'entities'`);
+    if (!st.complete) missing.push(`game.state cuts the list of entities (it lists at most 200), so a key under 'entities' is read from a part of them: check the entity with game.find(id) and its components instead, or watch a key that is not under 'entities'`);
     obs.errors = seenErrors();
     obs.complete = missing.length === 0;
     if (missing.length) obs.missing = missing;
     return obs;
   }
+  // `.factoria/test-failures/<file stem>-<hash of the file's path>/<test index>-<test name>-<step number>.png`: two files with one name
+  // (a/menu.test.js, b/menu.test.js), two tests of a file and two steps of a test never share a picture.
+  function seenShotPath(file, idx, testName, label, calls) {
+    const norm = String(file).replace(/\\/g, "/");
+    let h = 0x811c9dc5;  // FNV-1a over the file's path
+    for (let i = 0; i < norm.length; i++) h = Math.imul(h ^ norm.charCodeAt(i), 0x01000193) >>> 0;
+    const clean = (x, n) => x.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, n);
+    const stem = clean((norm.split("/").pop() || "test").replace(/\.js$/, "").replace(/\.test$/, ""), 40) || "test";
+    const m = /^\s*(\d+)/.exec(label);
+    return `.factoria/test-failures/${stem}-${h.toString(16).padStart(8, "0")}/${idx}-${clean(String(testName), 40) || "test"}-${m ? m[1] : calls}.png`;
+  }
   let seenCalls = 0;  // expectSeen calls of the running test: the name of a failure's picture when its step label has no number
   function seenShot(label) {
-    const stem = (currentFile.split(/[\\/]/).pop() || "test").replace(/\.js$/, "").replace(/\.test$/, "").replace(/[^A-Za-z0-9._-]/g, "_") || "test";
-    const m = /^\s*(\d+)/.exec(label);
-    const path = `.factoria/test-failures/${stem}/${m ? m[1] : seenCalls}.png`;
+    const path = seenShotPath(currentFile, testIdx, testCurrentName, label, seenCalls);
     try { gameApiBase.screenshot(path); return `screenshot: ${path}`; } catch (e) {
       return `screenshot: none (${String(e && e.message !== undefined ? e.message : e).split("\n")[0].replace(/^game\.screenshot\('[^']*'\) failed: /, "")})`;
     }
@@ -5867,7 +5885,7 @@
       testCurrentName = t.name;
       N.forgetLoggedErrors();  // a script error is logged once per place and text: this test must see again the ones it causes
       const seq0 = N.logSeq();  // before the resets below: an error they log counts for this test
-      testSeq0 = seq0; seenCalls = 0;
+      testSeq0 = seq0; seenCalls = 0; testIdx = tests.indexOf(t);
       N.resetInput();
       N.audioLog(true);
       N.audioFxReset();

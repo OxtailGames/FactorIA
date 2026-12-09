@@ -18,6 +18,7 @@ struct FakeGame {
     int uiFrames = 0;           // the UI moves for this many frames after fake.mode, -1 = for ever
     bool scoreMoves = false;    // game.state's `score` counts frames instead of staying 7
     bool incompleteUi = false;  // ui.state says complete: false
+    bool growLog = false;       // a widget `log` whose text (160 characters long) grows at its end while the UI moves
     bool capEntities = false;   // game.state says it left entities out (truncated: true) even when asked for them
     int uiCalls = 0, stateCalls = 0;
     std::string lastWithin;
@@ -32,6 +33,7 @@ void install(TestHost& h, const std::shared_ptr<FakeGame>& f) {
         f->scoreMoves = a.value("scoreMoves", false);
         f->incompleteUi = a.value("incompleteUi", false);
         f->capEntities = a.value("capEntities", false);
+        f->growLog = a.value("growLog", false);
         return Json::object();
     });
     REQUIRE(h.cmds.declare_capabilities("fake.mode", capability_sets::changes_state()));
@@ -64,6 +66,12 @@ void install(TestHost& h, const std::shared_ptr<FakeGame>& f) {
                                             {"interactable", true}}));
             widgets.push_back(Json::object(
                 {{"id", "title"}, {"kind", "Text"}, {"rect", Json::array({0, 0, 50, 20})}, {"text", "Menu"}}));
+            if (f->growLog)
+                widgets.push_back(
+                    Json::object({{"id", "log"},
+                                  {"kind", "Text"},
+                                  {"rect", Json::array({0, 0, 50, 20})},
+                                  {"text", std::string(160, 'x') + std::string(std::size_t(moved), 'y')}}));
         }
         Json out = Json::object({{"widgets", widgets}});
         if (f->incompleteUi) {
@@ -80,8 +88,12 @@ void install(TestHost& h, const std::shared_ptr<FakeGame>& f) {
         ++f->stateCalls;
         const auto el = static_cast<std::int64_t>(h.framesRun - f->origin);
         const bool entitiesOff = a.value("maxEntities", 200) == 0;
+        Json list = Json::array();  // 60 numbers: the last one counts frames, far past the 120th character of its JSON
+        for (int i = 0; i < 59; ++i) list.push_back(100 + i);
+        list.push_back(f->scoreMoves ? Json(double(el)) : Json(0));
         Json out = Json::object({{"score", f->scoreMoves ? Json(double(el)) : Json(7)},
-                                 {"nested", Json::object({{"a", Json::object({{"b", 3}})}})},
+                                 {"nested", Json::object({{"a", Json::object({{"b", 3}, {"c", "x"}})}, {"d", 1}})},
+                                 {"list", list},
                                  {"entities", entitiesOff ? Json::array() : Json::array({"hero"})}});
         if (entitiesOff || f->capEntities) out["truncated"] = true;
         return out;
@@ -178,18 +190,31 @@ test("within reaches ui.state", () => {
   fa.call("fake.mode", { uiFrames: -1 });
   expect(message(() => game.settle({ timeoutMs: 200, quietMs: 100, within: "menu_panel" }))).toContain("widget 'menu_panel' rect");
 });
+test("a text that grows at its end, past the 120th character, keeps the game moving", () => {
+  fa.call("fake.mode", { uiFrames: 20, growLog: true });
+  const r = game.settle({ timeoutMs: 2000, quietMs: 100 });
+  expect(r.frames).toBe(26);  // 20 frames of growth, then 6 still ones
+  fa.call("fake.mode", { uiFrames: -1, growLog: true });
+  const m = message(() => game.settle({ timeoutMs: 400, quietMs: 100 }));
+  expect(m).toContain("widget 'log' text");
+  expect(m).toContain("yyyyyyyyyyyyyyyyyyyyyyy");  // the end of the text is shown, where the two differ
+});
+test("a key with a long list that changes after the 120th character keeps the game moving", () => {
+  fa.call("fake.mode", { scoreMoves: true });
+  expect(message(() => game.settle({ timeoutMs: 400, quietMs: 100, keys: ["list"] }))).toContain("game.state key 'list'");
+});
 test("bad arguments teach", () => {
   expect(() => game.settle()).toThrow("needs timeoutMs");
   expect(() => game.settle({ quietMs: 100 })).toThrow("game.settle({ timeoutMs: 3000 })");
   expect(() => game.settle({ timeoutMs: 0 })).toThrow("timeoutMs must be a number of milliseconds above 0");
-  expect(() => game.settle({ timeoutMs: 100, quietMs: 500 })).toThrow("timeoutMs (100) is shorter than quietMs (500)");
+  expect(() => game.settle({ timeoutMs: 100, quietMs: 500 })).toThrow("timeoutMs (100) leaves 6 frame(s)");
   expect(() => game.settle({ timeoutMs: 500, quiteMs: 100 })).toThrow("did you mean 'quietMs'");
   expect(() => game.settle({ timeoutMs: 500, keys: "score" })).toThrow("keys must be a list");
   expect(() => game.settle({ timeoutMs: 500, within: 3 })).toThrow("within must be the id of a widget");
 });
 )JS");
     CHECK(rep.ok());
-    CHECK(rep.passed == 5);
+    CHECK(rep.passed == 7);
 }
 
 TEST_CASE("game.observe: the scene, the widgets, the chosen keys, the errors and what could not be seen") {
@@ -230,7 +255,7 @@ test("a UI that could not be listed is incomplete, entities that were cut too", 
   const o = game.observe({ keys: ["entities"] });
   expect(o.complete).toBe(false);
   expect(o.missing.join("|")).toContain("ui: 2 widget(s) could not be listed (two widgets have no layout yet");
-  expect(o.missing.join("|")).toContain("caps them");
+  expect(o.missing.join("|")).toContain("cuts the list of entities");
 });
 test("within asks ui.state for that branch only", () => {
   fa.call("fake.mode", {});
@@ -268,7 +293,15 @@ test("it fails naming the step, each expected and seen value and the screenshot"
   expect(m).toContain("widget 'volume' value: expected 0.9, seen 0.5");
   expect(m).toContain("state 'score': expected 8, seen 7");
   expect(m).not.toContain("visible");  // it matched
-  expect(m).toContain("screenshot: none (");  // the test host has no renderer; a renderer says .factoria/test-failures/t/3.png
+  expect(m).toContain("screenshot: none (");  // the test host has no renderer; a renderer says .factoria/test-failures/t-<hash>/0-<test>-3.png
+});
+test("an object expected under a key is a subset: the fields given are checked, the others are not", () => {
+  game.expectSeen({ state: { nested: { a: { b: 3 } } } });
+  game.expectSeen({ state: { nested: { a: { c: "x" }, d: 1 } } });
+  const m = message(() => game.expectSeen({ state: { nested: { a: { b: 4 } } } }, "7: nested"));
+  expect(m).toContain("state 'nested': expected");
+  expect(message(() => game.expectSeen({ state: { nested: { e: 1 } } }, "8: absent"))).toContain("state 'nested'");
+  expect(message(() => game.expectSeen({ state: { list: [1, 2] } }, "9: list"))).toContain("state 'list'");  // a list is compared whole
 });
 test("a widget that is not on screen is not there, with a suggestion", () => {
   const m = message(() => game.expectSeen({ widgets: [{ id: "strat" }] }, "4: look"));
@@ -309,5 +342,5 @@ test("within narrows what a widget is looked for in", () => {
 });
 )JS");
     CHECK(rep.ok());
-    CHECK(rep.passed == 7);
+    CHECK(rep.passed == 8);
 }

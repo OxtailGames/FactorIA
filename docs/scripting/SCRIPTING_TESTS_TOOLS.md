@@ -157,9 +157,10 @@ complete, missing }`. `widgets` are the widgets of `ui.state` (`id`, `text` and 
 something could not be observed (a key `game.state` does not have, widgets `ui.state` could not list, entities `game.state` cut at its
 limit); `missing` says what, and an incomplete observation never means "it is not there". `game.expectSeen(expected, step, { within })`
 compares the game with `expected`, a part of that result: only the fields you give are checked, widgets by `id` (numbers within 1e-5, so the
-last digit of a float never decides a test) and state by key. The game is observed fresh on every call, and the UI only when
-`expected.widgets` is given. A mismatch throws with the step, each expected and seen value and a screenshot saved under
-`.factoria/test-failures/`; an incomplete observation fails as incomplete.
+last digit of a float never decides a test) and state by key. An object you give for a key is a subset of the seen one (`state: { player: { hp: 3 } }`
+ignores the other fields of `player`); a list must match element by element and in length. The game is observed fresh on every call, and the UI only when
+`expected.widgets` is given. A mismatch throws with the step, each expected and seen value and a screenshot saved as
+`.factoria/test-failures/<file name>-<hash of its path>/<test index>-<test name>-<step number>.png` (no two tests, files or steps share one); an incomplete observation fails as incomplete.
 
 ```js
 import { test, game } from "factoria:test";
