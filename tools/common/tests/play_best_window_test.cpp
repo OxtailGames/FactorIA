@@ -58,6 +58,17 @@ struct BestProject {
                   std::to_string(frames) + ",\"fixedHz\":60}");
         write(".factoria/sessions/" + name + "/input.json", Json::object({{"frames", f}}).dump());
     }
+    // Adds a "timing" of `perFrame` fixed steps to a session's input.json and an action `jump` to the project.
+    void timing(const std::string& name, int frames, int perFrame) const {
+        const std::string path = ".factoria/sessions/" + name + "/input.json";
+        auto txt = fs::read_text((dir.path / path).generic_string());
+        REQUIRE(txt.ok());
+        Json j = Json::parse(txt.value());
+        Json t = Json::array();
+        for (int i = 0; i < frames; ++i) t.push_back(Json::array({1.0 / 60.0 * perFrame, perFrame}));
+        j["timing"] = t;
+        write(path, j.dump());
+    }
     CommandResult best(Json args) { return reg.call("play.best_window", args); }
     std::string message(const CommandResult& r) const { return r.error.value("message", std::string()); }
 };
@@ -172,4 +183,33 @@ TEST_CASE("play.best_window: it is registered with documented fields and the cap
     CHECK_FALSE(info->description.empty());
     for (auto it = info->inputSchema["properties"].begin(); it != info->inputSchema["properties"].end(); ++it)
         CHECK_FALSE(it.value().value("description", std::string()).empty());
+}
+
+TEST_CASE("play.best_window: a recorded timing of two steps per frame doubles the engine time of the session") {
+    BestProject p;
+    p.session("20260101-120000", 120, 10, 60, 10);  // 120 frames
+    CommandResult one = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 30}}));
+    REQUIRE_MESSAGE(one.ok, one.error.dump());
+    CHECK(one.result["replayedSeconds"] == 2);
+    p.timing("20260101-120000", 120, 2);
+    CommandResult two = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 30}}));
+    REQUIRE_MESSAGE(two.ok, two.error.dump());
+    CHECK(two.result["replayedSeconds"] == 4);
+    CHECK(two.result["to"] == 4);
+}
+
+TEST_CASE("play.best_window: an action of the project in a press list counts as an input") {
+    BestProject p;
+    p.write("factoria.json", std::string(kProject).replace(std::string(kProject).rfind('}'), 1,
+                                                           ", \"input\": {\"actions\": {\"jump\": [\"Space\"]}}}"));
+    Json f = Json::object();
+    f["30"] = Json::object({{"press", Json::array({"jump"})}});
+    f["40"] = Json::object({{"release", Json::array({"jump"})}});
+    p.write(".factoria/sessions/20260101-120000/session.json",
+            R"({"scene":"scenes/main.scene.json","inputFile":"input.json","frames":120,"fixedHz":60})");
+    p.write(".factoria/sessions/20260101-120000/input.json", Json::object({{"frames", f}}).dump());
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 1}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["parts"]["inputs"]["total"].get<double>() == doctest::Approx(1.0));
+    CHECK(r.result["from"] == 0);
 }

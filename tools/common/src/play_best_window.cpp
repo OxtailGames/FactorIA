@@ -67,12 +67,12 @@ using namespace play_best_window;
 
 std::string dump_of(const Json& v) { return v.dump(-1, ' ', false, Json::error_handler_t::replace); }
 
-// The headless engine that plays the recording: one fixed step per recorded frame, the frame's input applied before it.
+// The headless engine that plays the recording: the fixed steps each frame ran when it was recorded (one when the replay has no timing), its input applied before it.
 class Replayer {
 public:
     Replayer(const std::string& projectDir, const std::string& scene, const std::string& date,
-             const std::map<int, Json>& entries, int utcOffsetMinutes)
-        : entries_(entries) {
+             const std::map<int, Json>& entries, const std::vector<int>& steps, int utcOffsetMinutes)
+        : entries_(entries), steps_(steps) {
         for (const bool graphics : {true, false}) {
             EngineConfig cfg =
                 tooling_detail::headless_engine_config(projectDir, scene, graphics, RenderMode::OnDemand);
@@ -101,7 +101,15 @@ public:
     double hz() const { return hz_; }
     bool has_renderer() { return engine_->renderer() != nullptr; }
 
-    // Plays recorded frame `f`; false when the game asked to quit during it (nothing after it can be played).
+    // The fixed steps recorded frame `f` ran (the replay's "timing"; 1 when it has none).
+    int steps_of(int f) const {
+        return f >= 0 && static_cast<std::size_t>(f) < steps_.size() ? steps_[static_cast<std::size_t>(f)] : 1;
+    }
+    // What apply_input_entry did not understand: how many problems, and the first few.
+    int problem_count() const { return problemCount_; }
+    const std::vector<std::string>& problems() const { return problems_; }
+
+    // Plays recorded frame `f` (its recorded fixed steps); false when the game asked to quit during it.
     bool play(int f) {
         if (command_cancelled())
             throw CommandError("cancelled", "play.best_window was cancelled; nothing was written.",
@@ -109,14 +117,20 @@ public:
         if (auto it = entries_.find(f); it != entries_.end()) {
             std::vector<std::string> problems;  // a name the engine does not know: the replay goes on without it
             engine_->apply_input_entry(it->second, problems, f);
+            problemCount_ += static_cast<int>(problems.size());
+            for (std::string& pr : problems)
+                if (problems_.size() < 3) problems_.push_back(std::move(pr));
         }
-        engine_->step(1);
+        if (const int n = steps_of(f); n > 0) engine_->step(n);
         return !engine_->quit_requested();
     }
 
 private:
     std::unique_ptr<Engine> engine_;
     const std::map<int, Json>& entries_;
+    const std::vector<int>& steps_;
+    std::vector<std::string> problems_;
+    int problemCount_ = 0;
     double hz_ = 60.0;
     bool ready_ = false;
 };
@@ -134,10 +148,12 @@ public:
         ui_ = read_ui();
     }
 
-    void after(int f) {
-        const std::size_t sec = std::min(secs_.size() - 1, static_cast<std::size_t>(std::floor(f / rep_.hz())));
-        if ((f + 1) % entEvery_ == 0) sample_entities(sec);
-        if ((f + 1) % obsEvery_ == 0) {
+    // After a frame that ran the fixed steps from `before` to `after` (counted from the start): samples at every
+    // entEvery_/obsEvery_ steps of engine time, so a frame that ran no step or two takes the right number of samples.
+    void after(std::int64_t before, std::int64_t after) {
+        const std::size_t sec = std::min(secs_.size() - 1, static_cast<std::size_t>(std::floor(before / rep_.hz())));
+        if (after / entEvery_ > before / entEvery_) sample_entities(sec);
+        if (after / obsEvery_ > before / obsEvery_) {
             sample_state(sec);
             sample_ui(sec);
             if (screen_) sample_screen(sec);
@@ -351,37 +367,58 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     }
     const std::string scene = session_text(sj, "scene");
 
+    // The recorded "timing" ([[dt, fixedSteps], ...] per frame): the steps each frame ran. Without it, one step per frame.
+    std::vector<int> stepsPerFrame;
+    if (recorded.contains("timing") && recorded["timing"].is_array())
+        for (const Json& t : recorded["timing"]) {
+            if (!(t.is_array() && t.size() == 2 && t[1].is_number_integer()))
+                break;  // the rest runs one step per frame
+            stepsPerFrame.push_back(std::clamp(t[1].get<int>(), 0, 16));
+        }
+
     assets_detail::ProjectRootGuard root(projectDir);
-    // ---- pass 1: what happens in every second
-    Replayer first(projectDir, scene, date, entries, utcOffset);
-    const double hz = first.hz();
-    const double capFrames = std::floor(kMaxSessionSeconds * hz);
-    int totalFrames = static_cast<int>(std::min(recordedFrames, capFrames));
+    // ---- pass 1: what happens in every second of engine time (counted in fixed steps)
+    auto first = std::make_unique<Replayer>(projectDir, scene, date, entries, stepsPerFrame, utcOffset);
+    const double hz = first->hz();
+    const std::int64_t capSteps = static_cast<std::int64_t>(std::floor(kMaxSessionSeconds * hz));
     std::vector<std::string> notes;
     std::string incomplete;
-    if (recordedFrames > capFrames) {
+    // How many frames fit under the cap and how many steps they run.
+    int plannedFrames = 0;
+    std::int64_t plannedSteps = 0;
+    while (plannedFrames < recordedFrames && plannedSteps < capSteps) plannedSteps += first->steps_of(plannedFrames++);
+    if (plannedFrames < recordedFrames)
         incomplete = "the session is longer than " + std::to_string(kMaxSessionSeconds) +
                      " seconds of engine time; only the first " + std::to_string(kMaxSessionSeconds) +
                      " seconds were replayed";
-    }
-    const int totalSeconds = std::max(1, static_cast<int>(std::ceil(totalFrames / hz - 1e-9)));
-    Measurer measurer(first, totalSeconds);
+    const int totalSeconds = std::max(1, static_cast<int>(std::ceil(static_cast<double>(plannedSteps) / hz - 1e-9)));
+    Measurer measurer(*first, totalSeconds);
+    std::vector<std::int64_t> cum{0};  // cum[f] = fixed steps run before frame f
     int played = 0;
-    for (int f = 0; f < totalFrames; ++f) {
-        const bool alive = first.play(f);
+    for (int f = 0; f < plannedFrames; ++f) {
+        const bool alive = first->play(f);
         ++played;
-        measurer.after(f);
+        cum.push_back(cum.back() + first->steps_of(f));
+        measurer.after(cum[static_cast<std::size_t>(f)], cum[static_cast<std::size_t>(f) + 1]);
         if (!alive) {
-            incomplete = "the game asked to quit at frame " + std::to_string(f) + " of " + std::to_string(totalFrames) +
-                         "; the rest of the session was not replayed";
+            incomplete = "the game asked to quit at frame " + std::to_string(f) + " of " +
+                         std::to_string(plannedFrames) + "; the rest of the session was not replayed";
             break;
         }
     }
     measurer.finish();
-    const int seconds = std::max(1, static_cast<int>(std::ceil(played / hz - 1e-9)));
+    const int seconds = std::max(1, static_cast<int>(std::ceil(static_cast<double>(cum.back()) / hz - 1e-9)));
     std::vector<Second> secs(measurer.seconds().begin(), measurer.seconds().begin() + seconds);
     const bool screenMeasured = measurer.screen_measured();
     const std::string screenWhy = measurer.screen_reason();
+    const bool hadRenderer = first->has_renderer();
+    if (first->problem_count() > 0) {
+        std::string text;
+        for (const std::string& pr : first->problems()) text += (text.empty() ? "" : "; ") + pr;
+        notes.push_back("The replay had " + std::to_string(first->problem_count()) +
+                        " input problem(s) (first: " + text + "): those entries were applied without what they name.");
+    }
+    first.reset();  // one engine with a graphics device at a time: the second pass opens its own
 
     // Marks and phases of the session (what the player or the bot noted).
     for (const char* key : {"marks", "phases"})
@@ -391,10 +428,19 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
                     const double t = m["time"].get<double>();
                     if (t >= 0.0 && t < static_cast<double>(seconds)) ++secs[static_cast<std::size_t>(t)].marks;
                 }
-    // The inputs, by the second of the frame they began on.
-    const play_to_test::RecordedInput rec = play_to_test::read_recorded_input(recorded, {});
+    // The inputs, by the second of engine time of the frame they began on (the project's actions name a press).
+    std::vector<std::string> actionNames;
+    {
+        auto pj = load_json_file(fs::path_to_utf8(stdfs::path(projectDir) / "factoria.json"));
+        if (pj.ok() && pj.value().contains("input") && pj.value()["input"].is_object() &&
+            pj.value()["input"].contains("actions") && pj.value()["input"]["actions"].is_object())
+            for (auto it = pj.value()["input"]["actions"].begin(); it != pj.value()["input"]["actions"].end(); ++it)
+                actionNames.push_back(it.key());
+    }
+    const play_to_test::RecordedInput rec = play_to_test::read_recorded_input(recorded, actionNames);
     for (const play_to_test::Input& in : rec.inputs) {
-        const double t = static_cast<double>(in.frame) / hz;
+        if (in.frame >= static_cast<std::uint64_t>(played)) continue;
+        const double t = static_cast<double>(cum[static_cast<std::size_t>(in.frame)]) / hz;
         if (t >= 0.0 && t < static_cast<double>(seconds)) ++secs[static_cast<std::size_t>(t)].inputs;
     }
 
@@ -413,16 +459,19 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     std::vector<int> targets;
     for (int i = 0; i < n; ++i) {
         const double sec = win.from + static_cast<double>(i) * (win.to - win.from) / n;
-        targets.push_back(std::clamp(static_cast<int>(std::floor(sec * hz + 0.5)), 0, std::max(0, played - 1)));
+        // The first frame that ends at or after that step of engine time.
+        const std::int64_t step = static_cast<std::int64_t>(std::floor(sec * hz + 0.5));
+        const auto at = std::lower_bound(cum.begin() + 1, cum.end(), step);
+        targets.push_back(std::clamp(static_cast<int>(at - (cum.begin() + 1)), 0, std::max(0, played - 1)));
     }
     std::string pictureRel;
     std::string pictureAbs;
     std::vector<Image> cells;
     std::string pictureWhy;
-    if (!first.has_renderer()) {
+    if (!hadRenderer) {
         pictureWhy = "this run had no graphics device, so no picture was taken";
     } else {
-        Replayer second(projectDir, scene, date, entries, utcOffset);
+        Replayer second(projectDir, scene, date, entries, stepsPerFrame, utcOffset);
         if (!second.has_renderer()) {
             pictureWhy = "this run had no graphics device, so no picture was taken";
         } else {
@@ -459,7 +508,8 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     if (!cells.empty()) {
         std::vector<std::string> labels;
         for (const int f : targets)
-            labels.push_back("+" + std::to_string(static_cast<long long>(std::llround(f * 1000.0 / hz))));
+            labels.push_back("+" + std::to_string(static_cast<long long>(std::llround(
+                                       static_cast<double>(cum[static_cast<std::size_t>(f) + 1]) * 1000.0 / hz))));
         const Image sheet = contact_sheet(cells, labels, 0);
         const std::string name = "best-window-" + std::to_string(win.from) + "-" + std::to_string(win.to) + ".png";
         const stdfs::path out = sessionDir / fs::path_from_utf8(name);
@@ -504,7 +554,10 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     for (const std::int64_t s : scores) activity.push_back(round3(static_cast<double>(s) / 1000.0));
     Json frames = Json::array();
     for (std::size_t i = 0; i < targets.size(); ++i)
-        frames.push_back(Json::object({{"at", round3(targets[i] / hz)}, {"frame", targets[i]}, {"cell", i}}));
+        frames.push_back(
+            Json::object({{"at", round3(static_cast<double>(cum[static_cast<std::size_t>(targets[i]) + 1]) / hz)},
+                          {"frame", targets[i]},
+                          {"cell", i}}));
 
     Json result = Json::object();
     result["session"] = session;
@@ -542,7 +595,7 @@ void register_play_best_window_commands(CommandRegistry& registry, const std::st
         "session folder. The same session gives the same window. Needs a graphics device for the pictures. "
         "Example: {\"session\":\"20260131-142500\",\"seconds\":6,\"frames\":12}. docs/DEBUGGING.md, \"The best stretch "
         "of a session\"." FA_COMMAND_DETAILS "The score of a second is a weighted sum: inputs x1 (clicks, taps, key "
-                                             "and action presses, Back), spawned x1 and "
+        "and action presses, Back), spawned x1 and "
         "destroyed x1 (entities that appeared or disappeared between two samples, 10 per second), moved x0.5 (distinct "
         "entities that moved more than 0.05 units between samples), stateChanges x3 (the scene and the keys a game "
         "adds "
@@ -555,8 +608,10 @@ void register_play_best_window_commands(CommandRegistry& registry, const std::st
         "spaced "
         "in the window, each cell labelled with its time in milliseconds of the session, saved as "
         "best-window-<from>-<to>.png. Without a graphics device the window is chosen from the other parts and the "
-        "result says so (`notes`, parts.screenChange.measured false, picture null). Not reproduced: the recorded frame "
-        "times (each recorded frame is one fixed step), scene props the player changed, typed text and the mouse "
+        "result says so (`notes`, parts.screenChange.measured false, picture null). Time is engine time: the fixed "
+        "steps each "
+        "frame ran when it was recorded (the replay's timing; one per frame without it). Not reproduced: scene props "
+        "the player changed, typed text and the mouse "
         "wheel. "
         "A session longer than 1800 seconds is cut there. complete is false, with `incomplete` saying why, when the "
         "game "

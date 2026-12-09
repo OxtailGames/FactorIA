@@ -302,8 +302,9 @@ session and shows them as a grid of pictures: what the art critic should look at
 factoria call --project games/x play.best_window '{"session":"20260301-101500","seconds":6,"frames":12}'
 ```
 
-It replays the session in a headless engine (one fixed step per recorded frame, the recorded input applied before it; the
-recorded frame times, scene props the player changed, typed text and the mouse wheel are not reproduced) and scores every
+It replays the session in a headless engine (the recorded input applied before each frame, which runs the fixed steps it ran when recorded: the replay's `timing`,
+one step per frame without it, so every time in the result is engine time; scene props the player changed, typed text
+and the mouse wheel are not reproduced) and scores every
 second of engine time as a weighted sum: inputs x1, entities spawned x1 and destroyed x1 (compared between samples, ten per
 second), distinct entities that moved x0.5, scene and `game.state` changes x3, widgets whose text or value changed x3,
 screen change x20 (the mean absolute difference of two pictures a quarter of a second apart at 64x36, as a fraction of
