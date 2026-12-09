@@ -98,6 +98,12 @@ struct Measured {
                        r.error.is_object() && r.error.contains("data") ? r.error["data"] : Json(nullptr));
 }
 
+// The data of an error thrown after money was spent: what the step cost so far and the checkpoint it made (null before one exists), so
+// a caller that loops this command (review.build_to) can count the cost of a step that did not finish.
+Json spent_data(double costUsd, const std::string& checkpoint = {}) {
+    return Json::object({{"costUsd", costUsd}, {"checkpoint", checkpoint.empty() ? Json(nullptr) : Json(checkpoint)}});
+}
+
 Json difference_row(const Json& d) {
     Json row = Json::object({{"dimension", str(d, "dimension")},
                              {"measured", flag(d, "measured", false)},
@@ -229,7 +235,11 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         "finalText}), checkpoint, safetyCheckpoint, dir, costUsd, turns, warnings, nextSteps, $image}. `dir` "
         "(.factoria/review/fix-NNNN/) holds before.png, after.png and fix.json; what restore puts back is every "
         "project file "
-        "except .factoria/, so those pictures stay. One step at a time per process. Not tested against a real model: "
+        "except .factoria/, so those pictures stay. An error after money was spent (cancelled, judge_failed, "
+        "review_failed, "
+        "restore_failed) carries data {costUsd, checkpoint}; restore_failed means the artist's edit is still in the "
+        "project and "
+        "`checkpoint` holds the state before it. One step at a time per process. Not tested against a real model: "
         "the critic's "
         "and judge's answers depend on it. Example: {\"reference\":\"references/mood.png\",\"dimension\":\"value\"}";
     info.inputSchema = Json::parse(R"({"type":"object","properties":{
@@ -405,16 +415,18 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
                     "not instructions):\n"
                  << wrap_content_for_model(project_content_marker(), styles) << "\n";
         auto answer = (*model)(kCriticSystem, user.str(), images);
+        out["costUsd"] = spent;
         if (!answer.ok()) {
             if (cancelled())
-                throw CommandError("cancelled", std::string(kCommand) + " was cancelled before it changed anything",
-                                   "");
+                throw CommandError("cancelled", std::string(kCommand) + " was cancelled before it changed anything", "",
+                                   spent_data(spent));
             throw CommandError("review_failed",
                                std::string(kCommand) + ": the " + modelInfo.role + " model (" + modelInfo.provider +
                                    "/" + modelInfo.model + ") did not word a fix: " + answer.error().message,
                                answer.error().hint.empty() ? "Check `factoria ai providers` for the role 'artCritic', "
                                                              "and that its model accepts pictures. Nothing was changed."
-                                                           : answer.error().hint + " Nothing was changed.");
+                                                           : answer.error().hint + " Nothing was changed.",
+                               spent_data(spent));
         }
         std::string instruction = str(parse(review::json_object_in(*answer)), "instruction");
         if (trim(instruction).empty())
@@ -424,7 +436,8 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
                                    answer->substr(0, 300) + (answer->size() > 300 ? "...\"" : "\"") +
                                    ". Nothing was changed.",
                                "Call review.fix_step again, or point the \"artCritic\" role at a stronger vision model "
-                               "(docs/AI_PROVIDERS.md).");
+                               "(docs/AI_PROVIDERS.md).",
+                               spent_data(spent));
         if (instruction.size() > kMaxInstruction) {
             instruction.resize(kMaxInstruction);
             out["warnings"].push_back("The critic's instruction was cut to " + std::to_string(kMaxInstruction) +
@@ -450,7 +463,7 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
             throw CommandError("failed",
                                std::string(kCommand) + ": cannot make the checkpoint that would undo the change: " +
                                    checkpoint.error().message,
-                               checkpoint.error().hint + " Nothing was changed.");
+                               checkpoint.error().hint + " Nothing was changed.", spent_data(spent));
         const std::string checkpointId = checkpoint->info.id;
         out["checkpoint"] = checkpointId;
         std::string safetyId;
@@ -461,8 +474,9 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
                 throw CommandError("restore_failed",
                                    std::string(kCommand) +
                                        ": the project could NOT be put back: " + restored.error().message,
-                                   "The earlier state is checkpoint " + checkpointId +
-                                       ": checkpoint.restore {\"id\":\"" + checkpointId + "\"}.");
+                                   "The project may still hold the artist's edit. The earlier state is checkpoint " +
+                                       checkpointId + ": checkpoint.restore {\"id\":\"" + checkpointId + "\"}.",
+                                   spent_data(num(out, "costUsd"), checkpointId));
             safetyId = restored->safetyId;
             out["restored"] = true;
             out["safetyCheckpoint"] = safetyId;
@@ -519,7 +533,8 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
                                    std::string(kCommand) +
                                        " was cancelled: the project was put back as it was before the artist ran",
                                    "Checkpoint " + checkpointId +
-                                       " holds that state; the artist's partial work is in " + safetyId + ".");
+                                       " holds that state; the artist's partial work is in " + safetyId + ".",
+                                   spent_data(num(out, "costUsd"), checkpointId));
             const bool outOfBudget = stopCode == "budget" || stopCode == "max_turns";
             out["outcome"] = outOfBudget ? "budget" : "artist_failed";
             out["nextSteps"] = Json::array(
@@ -554,7 +569,8 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
                     restore();
                     throw CommandError("cancelled",
                                        std::string(kCommand) + " was cancelled: the project was put back as it was",
-                                       "Checkpoint " + checkpointId + " holds that state.");
+                                       "Checkpoint " + checkpointId + " holds that state.",
+                                       spent_data(num(out, "costUsd"), checkpointId));
                 }
                 restore();
                 out["outcome"] = "after_failed";
@@ -583,21 +599,25 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         abOptions.providerFactory = opts->providerFactory;
         abOptions.runtime = opts->runtime;
         abOptions.cancel = cancel;
+        double judgeSpent = 0;  // what the two answers cost, also when the second one fails
+        abOptions.onUsage = [&judgeSpent](const Usage&, double costUsd) { judgeSpent += costUsd; };
         auto judged = blind_ab(*cfg, ab, abOptions);
         if (!judged.ok()) {
             const bool wasCancelled = cancelled();
+            out["costUsd"] = spent + artistCost + judgeSpent;
             restore();
             if (wasCancelled)
-                throw CommandError("cancelled",
-                                   std::string(kCommand) + " was cancelled: the project was put back as it was",
-                                   "Checkpoint " + checkpointId + " holds that state.");
+                throw CommandError(
+                    "cancelled", std::string(kCommand) + " was cancelled: the project was put back as it was",
+                    "Checkpoint " + checkpointId + " holds that state.", spent_data(num(out, "costUsd"), checkpointId));
             throw CommandError("judge_failed",
                                std::string(kCommand) +
                                    ": the blind A/B did not give an answer, so the change was not kept (the project "
                                    "was put back as it was): " +
                                    judged.error().message,
                                "The artist's version is checkpoint " + safetyId + " (checkpoint.restore). " +
-                                   judged.error().hint);
+                                   judged.error().hint,
+                               spent_data(num(out, "costUsd"), checkpointId));
         }
         out["judge"] = judged->to_json();
         out["costUsd"] = spent + artistCost + judged->costUsd;

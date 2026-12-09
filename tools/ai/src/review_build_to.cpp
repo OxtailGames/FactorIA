@@ -202,7 +202,11 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
         "(stoppedBecause max_steps), the budget is spent (budget), the total of the measured severities did not fall "
         "for 2 kept steps in a row or 3 steps in a row were not kept (plateau), nothing measurable is left to fix "
         "(nothing_to_fix), a step failed (step_failed, its error in `error`) or the run was cancelled (cancelled): the "
-        "project is then the state after the last kept step. The estimate (maxSteps x a step: the critic's wording, "
+        "project is then the state after the last kept step, except when the restore of the step failed "
+        "(error code restore_failed): the project then holds the artist's edit, the state after the last kept step is "
+        "the step's checkpoint named in `error` and startCheckpoint undoes the run. What a failed or cancelled step "
+        "spent "
+        "counts in totalCostUsd and in the budget. The estimate (maxSteps x a step: the critic's wording, "
         "two "
         "judge answers and the artist's turns) above limits.maxCostUsd is an error. In the editor the user answers a "
         "card "
@@ -321,6 +325,9 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
             estimate =
                 budgetArg;  // what the run may spend at most (the judge answers of the last step may pass it a little)
         }
+        // With a price that is not known the run can spend without any limit the budget could stop (what the steps cost counts as 0),
+        // so the user is always asked: the budget is only named in the basis.
+        const std::optional<double> askedUsd = step.usd ? estimate : std::nullopt;
         if (projectLimit > 0 && !(budgetArg > 0) && estimate && *estimate > projectLimit + 1e-9)
             bad_arg(
                 "/maxSteps",
@@ -331,13 +338,19 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
                     "raise limits.maxCostUsd.");
         const double budget = budgetArg > 0 ? budgetArg : projectLimit;  // 0 = only maxSteps bounds the run
         Json warnings = Json::array();
+        RunningGuard guard;
+        if (!guard.acquired)
+            throw CommandError(
+                "busy", std::string(kCommand) + " is already running in this process",
+                "Wait for it to finish (every step restores the project when it does not win, so two runs at once "
+                "would undo each other).");
         {
             const RoleConfig artistRole = cfg->effective_role(kRoleArtist);
             const ProviderConfig* artistProvider = cfg->provider(artistRole.provider);
             SpendCall call;
             call.command = kCommand;
             call.what = "up to " + std::to_string(maxSteps) + " fix steps towards " + reference;
-            call.usd = estimate;
+            call.usd = askedUsd;
             call.basis = basis;
             call.kind = "fix step";
             call.provider = artistProvider ? artistProvider->name : artistRole.provider;
@@ -352,17 +365,10 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
             if (!decision.go) return decision.needsApproval;
             for (const std::string& w : decision.warnings) warnings.push_back(w);
         }
-        if (!estimate && budget > 0)
+        if (!step.usd && budget > 0)
             warnings.push_back("The price of " + step.unknown +
                                " is not known, so what the steps cost counts as 0 and maxCostUsd cannot stop the run; "
                                "maxSteps does.");
-
-        RunningGuard guard;
-        if (!guard.acquired)
-            throw CommandError(
-                "busy", std::string(kCommand) + " is already running in this process",
-                "Wait for it to finish (every step restores the project when it does not win, so two runs at once "
-                "would undo each other).");
 
         const auto cancelled = [&] { return command_cancelled() || (opts->cancel && opts->cancel->load()); };
         if (cancelled())
@@ -381,7 +387,7 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
                                  {"stoppedBecause", "max_steps"},
                                  {"startCheckpoint", startId},
                                  {"totalCostUsd", 0.0},
-                                 {"estimate", Json::object({{"usd", estimate ? Json(round4(*estimate)) : Json(nullptr)},
+                                 {"estimate", Json::object({{"usd", askedUsd ? Json(round4(*askedUsd)) : Json(nullptr)},
                                                             {"basis", basis}})},
                                  {"maxSteps", maxSteps},
                                  {"maxCostUsd", budget > 0 ? Json(round4(budget)) : Json(nullptr)},
@@ -404,6 +410,8 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
         std::vector<std::string> sheetPictures;  // the start, then the picture after each step
         std::string stop;
         Json stopError;
+        bool restoreFailed = false;    // the last step's restore failed: the project holds the artist's edit
+        std::string failedCheckpoint;  // the checkpoint of that step: the state before its edit
         int keptNoFall = 0, notKept = 0;
         std::set<std::string> tried;  // dimensions tried since the last kept step
         bool haveStart = false;
@@ -445,23 +453,39 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
             const CommandResult r = registry.call("review.fix_step", stepArgs);
             if (!r.ok) {
                 const std::string code = r.error.is_object() ? str(r.error, "code", "failed") : "failed";
+                // What the step spent before it failed or was cancelled (review.fix_step says it in the error's data).
+                const Json* errData = r.error.is_object() ? child(r.error, "data") : nullptr;
+                const double failedCost = errData ? std::max(0.0, num(*errData, "costUsd")) : 0.0;
+                failedCheckpoint = errData ? str(*errData, "checkpoint") : std::string();
+                totalCost = round6(totalCost + failedCost);
+                out["totalCostUsd"] = totalCost;
                 if (code == "cancelled") {
                     stop = "cancelled";
                     break;
                 }
+                restoreFailed = code == "restore_failed";
                 if (out["steps"].empty() && !haveStart) {
-                    // Nothing happened yet: report the cause as the error it is (the start checkpoint holds the unchanged project).
+                    // Nothing was kept yet: report the cause as the error it is. Every other failure of a step leaves the project as
+                    // it was; restore_failed leaves the artist's edit in it.
+                    Json data = Json::object({{"costUsd", totalCost}, {"startCheckpoint", startId}});
+                    if (!failedCheckpoint.empty()) data["checkpoint"] = failedCheckpoint;
                     throw CommandError(
                         code,
                         std::string(kCommand) + ": step 1 failed: " +
                             (r.error.is_object() ? str(r.error, "message") : std::string("review.fix_step failed")),
                         (r.error.is_object() ? str(r.error, "hint") : std::string()) +
-                            " The project was not changed (checkpoint " + startId + " holds it).",
-                        r.error.is_object() && r.error.contains("data") ? r.error["data"] : Json(nullptr));
+                            (restoreFailed ? " The project may still hold the artist's edit: checkpoint " +
+                                                 (failedCheckpoint.empty() ? startId : failedCheckpoint) +
+                                                 " holds it as it was before the step, and checkpoint " + startId +
+                                                 " as it was before the run (checkpoint.restore)."
+                                           : " The project was not changed (checkpoint " + startId + " holds it)."),
+                        data);
                 }
                 stop = "step_failed";
                 stopError = r.error.is_object() ? r.error : Json::object({{"code", code}});
-                add_warning("The cost of the step that failed is not counted in totalCostUsd.");
+                if (restoreFailed)
+                    add_warning("The step's restore failed: the project holds the artist's edit of step " +
+                                std::to_string(i) + " and is NOT the state after the last kept step.");
                 break;
             }
             const Json& res = r.result;
@@ -573,12 +597,18 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
 
         // ---- what to tell the user ----
         Json next = Json::array();
-        static const char* const kWhy[][2] = {
+        const std::string stepRestoreFailedText =
+            "A step failed and its restore failed too (see `error`): the project holds the artist's edit of that step. "
+            "The state after the last kept step is checkpoint " +
+            (failedCheckpoint.empty() ? startId : failedCheckpoint) + " (checkpoint.restore).";
+        const char* const kWhy[][2] = {
             {"max_steps", "The step budget (maxSteps) was used."},
             {"budget", "The cost budget was spent."},
             {"plateau", "The differences stopped falling."},
             {"nothing_to_fix", "No measured difference is left to fix."},
-            {"step_failed", "A step failed (see `error`); the project is as the last kept step left it."},
+            {"step_failed", restoreFailed
+                                ? stepRestoreFailedText.c_str()
+                                : "A step failed (see `error`); the project is as the last kept step left it."},
             {"cancelled", "The run was cancelled; the project is as the last kept step left it."}};
         for (const auto& w : kWhy)
             if (stop == w[0])

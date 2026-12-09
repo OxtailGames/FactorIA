@@ -66,7 +66,8 @@ public:
         if (garbageFrom > 0 && judgeCalls >= garbageFrom) {
             answer = "Both look lovely to me, I could not choose.";
         } else {
-            const int want = mode == "after" ? afterLevel : beforeLevel;
+            const std::string m = beforeFrom > 0 && judgeCalls >= beforeFrom ? "before" : mode;
+            const int want = m == "after" ? afterLevel : beforeLevel;
             answer = std::string(R"({"closer":)") + (grey_level_of(images[1].base64) == want ? "1" : "2") +
                      R"(,"dimension":"value","why":"a judgement"})";
         }
@@ -74,6 +75,7 @@ public:
     }
     std::string mode = "after";
     int garbageFrom = 0;  // the judge call (1-based) from which the answers are prose; 0 = never
+    int beforeFrom = 0;   // the judge call (1-based) from which the judge picks the old picture; 0 = never
     const std::vector<int>* levels = nullptr;
     int judgeCalls = 0;
 };
@@ -87,7 +89,9 @@ struct Fixture {
     int sheets = 0;
     int edits = 0;
     int cancelOnEdit = 0;  // the edit (1-based) that sets the cancel flag; 0 = none
-    bool flat = false;     // every difference measured at 0
+    int breakOnEdit =
+        0;              // the edit (1-based) after which the step's checkpoint is gone, so its restore fails; 0 = none
+    bool flat = false;  // every difference measured at 0
     std::vector<int> compareLevels;
 
     int state() const { return std::stoi(slurp(dir.path / "scenes/state.txt")); }
@@ -162,6 +166,11 @@ struct Fixture {
         registry.add(edit, [this](const Json& args) {
             set_state(int(args.value("level", 0)));
             if (++edits == cancelOnEdit) cancel.store(true);
+            if (edits == breakOnEdit) {
+                const auto list = checkpoint_list(dir.str());  // newest first: the checkpoint this step made
+                REQUIRE_FALSE(list.empty());
+                stdfs::remove(dir.path / ".factoria/checkpoints" / (list.front().id + ".json"));
+            }
             return Json::object({{"ok", true}});
         });
         AiCommandOptions opt;
@@ -394,8 +403,8 @@ TEST_CASE("review.build_to: maxSteps above what the checkpoint limit allows is r
 
 TEST_CASE("review.build_to: a cancel during a step leaves the project as the last kept step") {
     Fixture f;
-    f.script_steps({100, 140, 180});
-    f.cancelOnEdit = 2;  // the artist of step 2 makes its edit, then the user stops the run
+    f.script_steps({100, 140, 180}, 1'000'000);  // each artist call costs $1
+    f.cancelOnEdit = 2;                          // the artist of step 2 makes its edit, then the user stops the run
     const auto r = f.build(Json::object({{"maxSteps", 4}}));
     INFO(r.error.dump());
     REQUIRE(r.ok);
@@ -405,13 +414,15 @@ TEST_CASE("review.build_to: a cancel during a step leaves the project as the las
     CHECK(f.state() == 100);  // step 2's edit was put back
     CHECK(r.result["final"]["picture"] == r.result["steps"][0]["picture"]);
     CHECK(r.result["startCheckpoint"].is_string());
+    // what the cancelled step spent is counted too: the kept step's dollar and the cancelled artist's
+    CHECK(r.result["totalCostUsd"].get<double>() >= 1.99);
 }
 
 TEST_CASE("review.build_to: a step that fails after kept ones ends the run with its error; the first step's error is "
           "the command's") {
     {
         Fixture f;
-        f.script_steps({100, 140});
+        f.script_steps({100, 140}, 1'000'000);
         f.provider->garbageFrom = 3;  // the judge of step 2 answers prose
         const auto r = f.build(Json::object({{"maxSteps", 4}}));
         INFO(r.error.dump());
@@ -420,16 +431,19 @@ TEST_CASE("review.build_to: a step that fails after kept ones ends the run with 
         CHECK(r.result["error"]["code"] == "judge_failed");
         CHECK(r.result["steps"].size() == 1);
         CHECK(f.state() == 100);
+        CHECK(r.result["totalCostUsd"].get<double>() >= 1.99);  // the failed step's artist counts
     }
     {
         Fixture f;
-        f.script_steps({100});
+        f.script_steps({100}, 1'000'000);
         f.provider->garbageFrom = 1;
         const auto r = f.build(Json::object({{"maxSteps", 4}}));
         REQUIRE_FALSE(r.ok);
         CHECK(r.error["code"] == "judge_failed");
         CHECK(r.error["hint"].get<std::string>().find("The project was not changed") != std::string::npos);
         CHECK(f.state() == 60);
+        CHECK(r.error["data"]["costUsd"].get<double>() >= 0.99);
+        CHECK(r.error["data"]["startCheckpoint"].is_string());
     }
 }
 
@@ -477,4 +491,86 @@ TEST_CASE("ask_to_spend: below askAboveUsd it goes, an unknown price always asks
     CHECK(unknown.needsApproval["needsApproval"] == true);
     CHECK(unknown.needsApproval["plan"]["estimatedCostUsd"].is_null());
     CHECK(ask_to_spend(limits, call, true).go);  // without an approver the argument is the yes
+}
+
+TEST_CASE("review.build_to: a price that is not known always asks, whatever maxCostUsd says") {
+    Fixture f;
+    for (auto& entry : f.cfg.providers) entry.second.pricing = Pricing{};
+    for (auto& role : f.cfg.roles) role.second.model = "unpriced-model";
+    f.script_steps({100});
+    auto r = f.build(Json::object({{"maxSteps", 3}, {"maxCostUsd", 0.01}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    CHECK(is_needs_approval(r.result));
+    CHECK(r.result["plan"]["estimatedCostUsd"].is_null());
+    CHECK(r.result["plan"]["basis"].get<std::string>().find("not known") != std::string::npos);
+    CHECK(f.provider->requests.empty());
+    CHECK(f.state() == 60);
+    CHECK(checkpoint_list(f.dir.str()).empty());
+    r = f.build(Json::object({{"maxSteps", 1}, {"maxCostUsd", 0.01}, {"approved", true}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    CHECK_FALSE(is_needs_approval(r.result));
+    CHECK(r.result["estimate"]["usd"].is_null());
+    CHECK(r.result["steps"].size() == 1);
+}
+
+TEST_CASE("review.build_to: a second run asked while the first waits for the user's answer is busy, not asked") {
+    Fixture f;
+    f.cfg.limits.askAboveUsd = 0.05;
+    f.script_steps({100});
+    int asked = 0;
+    std::string nested;
+    ScopedAssetApprover approver([&](const AssetApprovalRequest&) {
+        ++asked;
+        const auto inner = f.build(Json::object({{"maxSteps", 1}}));
+        nested = inner.ok ? "ok" : inner.error["code"].get<std::string>();
+        return AssetDecision::Cancel;
+    });
+    const auto r = f.build(Json::object({{"maxSteps", 1}}));
+    REQUIRE_FALSE(r.ok);
+    CHECK(asked == 1);  // the nested call was refused before it asked anything
+    CHECK(nested == "busy");
+}
+
+TEST_CASE(
+    "review.build_to: a restore that fails says the project holds the artist's edit, in the first step and later") {
+    {
+        Fixture f;
+        f.provider->mode = "before";  // not kept, so the step restores
+        f.script_steps({100}, 1'000'000);
+        f.breakOnEdit = 1;
+        const auto r = f.build(Json::object({{"maxSteps", 3}}));
+        REQUIRE_FALSE(r.ok);
+        INFO(r.error.dump());
+        CHECK(r.error["code"] == "restore_failed");
+        const std::string hint = r.error["hint"].get<std::string>();
+        CHECK(hint.find("may still hold the artist's edit") != std::string::npos);
+        CHECK(hint.find("The project was not changed") == std::string::npos);
+        CHECK(r.error["data"]["costUsd"].get<double>() >= 0.99);
+        CHECK(r.error["data"]["startCheckpoint"].is_string());
+        CHECK(f.state() == 100);  // the edit is still there
+    }
+    {
+        Fixture f;
+        f.provider->beforeFrom = 3;  // step 1 is kept, step 2 is not and its restore fails
+        f.script_steps({100, 140}, 1'000'000);
+        f.breakOnEdit = 2;
+        const auto r = f.build(Json::object({{"maxSteps", 4}}));
+        INFO(r.error.dump());
+        REQUIRE(r.ok);
+        CHECK(r.result["stoppedBecause"] == "step_failed");
+        CHECK(r.result["error"]["code"] == "restore_failed");
+        CHECK(r.result["steps"].size() == 1);
+        CHECK(f.state() == 140);
+        CHECK(r.result["totalCostUsd"].get<double>() >= 1.99);
+        const std::string next = r.result["nextSteps"][0].get<std::string>();
+        CHECK(next.find("restore failed too") != std::string::npos);
+        CHECK(next.find("is the last kept step left it") == std::string::npos);
+        bool warned = false;
+        for (const Json& w : r.result["warnings"])
+            if (w.get<std::string>().find("is NOT the state after the last kept step") != std::string::npos)
+                warned = true;
+        CHECK(warned);
+    }
 }
