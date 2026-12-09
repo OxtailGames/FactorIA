@@ -2421,7 +2421,7 @@ Turns on the `gameReady.lodChain` of a model document (docs/BIG_WORLDS_LOD.md, "
 
 ## `model.hair_cards` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Grow hair cards on a model document: the hair_cards node, a strand texture, a hair material (alpha clip, double sided), a bake, and with a rig the chain of bones that makes them swing. Returns counts and a picture.
 
@@ -3033,7 +3033,7 @@ The captured scene is the 3D scene as a camera at the probe's position would dra
 
 ## `rig.add_chain` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part of a rig document, fit and bake again.
 
@@ -3140,7 +3140,7 @@ Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL 
 
 ## `rig.remove_chain` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Remove a chain that rig.add_chain added to a rig document, fit and bake again.
 

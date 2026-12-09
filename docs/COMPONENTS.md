@@ -490,12 +490,12 @@ Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal map
 | `sheenRoughness` | float | `0.5` | Roughness 0..1 of the sheen layer (the engine keeps it at 0.1 or more). The default 0.5 leaves the model's own value. Range 0.0..1.0. (since 0.33.0) |
 | `anisotropy` | float | `0.0` | Stretch -1..1 of the highlight along the tangent direction (brushed metal, hair; glTF KHR_materials_anisotropy); 0 = round highlights; negative stretches across the tangent. A value here replaces the model's own. Range -1.0..1.0. (since 0.33.0) |
 | `anisotropyRotation` | float | `0.0` | Degrees that turn the direction of the anisotropic stretch around the normal. 0 leaves the model's own rotation. Range -360.0..360.0. (since 0.33.0) |
-| `hair` | float | `0.0` | Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material. Range 0.0..1.0. (not released yet, on main after 0.47.0) |
-| `hairShift` | float | `-0.1` | Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted toward the normal by this much, so a negative value moves the highlight toward the root and a positive one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (not released yet, on main after 0.47.0) |
-| `hairSecondaryShift` | float | `0.2` | Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (not released yet, on main after 0.47.0) |
-| `hairSecondaryColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0. (not released yet, on main after 0.47.0) |
-| `hairWrap` | float | `0.3` | How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0. Range 0.0..1.0. (not released yet, on main after 0.47.0) |
-| `hairFlowMap` | bool | `false` | true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh shader has no spare texture unit for a map of its own. Has an effect only when hair is above 0. (not released yet, on main after 0.47.0) |
+| `hair` | float | `0.0` | Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material. Range 0.0..1.0. (since 0.48.0) |
+| `hairShift` | float | `-0.1` | Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted toward the normal by this much, so a negative value moves the highlight toward the root and a positive one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (since 0.48.0) |
+| `hairSecondaryShift` | float | `0.2` | Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0. Range -1.0..1.0. (since 0.48.0) |
+| `hairSecondaryColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0. (since 0.48.0) |
+| `hairWrap` | float | `0.3` | How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0. Range 0.0..1.0. (since 0.48.0) |
+| `hairFlowMap` | bool | `false` | true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh shader has no spare texture unit for a map of its own. Has an effect only when hair is above 0. (since 0.48.0) |
 | `specular` | float | `1.0` | Strength 0..1 of the specular reflection of a non-metal surface (glTF KHR_materials_specular); 1 = the usual look; 0 removes the reflection, and with ior 1.5 the reflectance at normal incidence is 4% x specular. Another value replaces the model's own. Range 0.0..1.0. (since 0.33.0) |
 | `ior` | float | `1.5` | Index of refraction, 1..3 (glTF KHR_materials_ior): 1.5 is glass and plastic, 1.33 water, 2.4 diamond. It sets the reflectance of a non-metal at normal incidence, ((ior - 1) / (ior + 1))^2 (1.5 = 4%). Another value replaces the model's own. Range 1.0..3.0. (since 0.33.0) |
 | `transmission` | float | `0.0` | How much light 0..1 passes through the surface instead of reflecting, as glass does (glTF KHR_materials_transmission). 0 = opaque. The mesh is drawn after the opaque ones (like a blended mesh) and shows the opaque picture behind it, refracted and blurred by roughness (docs/rendering/RENDERING_TRANSMISSION.md). Range 0.0..1.0. (since 0.33.0) |
@@ -1749,7 +1749,7 @@ The recipe `foliage.scatter` follows to fill the Foliage of this entity (or of t
 
 ### SpringBones
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. Every fixed step, after the Animator and IK3D have posed the bones, each chain is simulated as a string of particles: a bone's tail is pulled back to where the animated pose puts it (stiffness), loses speed (damping), falls (gravity), keeps the bone's length and stays out of the colliders; the bones are turned to follow and the model is drawn with the result, also while the clip is still. The entity's own motion makes the chains lag and swing. Deterministic; the animated pose is never changed, the springs start from it every step.
 
@@ -1767,7 +1767,7 @@ Secondary motion for the skinned model of the Animator on the same entity (docs/
 
 ### SpringBones2D
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. Put it on the entity of the chain's first bone; the bones below it (the first Bone2D child of each) follow the same rules as SpringBones: pulled back to the pose the clips and IK2D gave them (stiffness), losing speed (damping), falling (gravity), keeping their length. The result is written to each bone's Transform.rotation.z within its Bone2D minAngle and maxAngle, every fixed step after IK2D. The editor's bone tools do not run it. Deterministic.
 
@@ -2500,7 +2500,7 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 
 ### `anim3d.clean` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip.
 
@@ -2638,7 +2638,7 @@ Capabilities: read, writeProject
 
 ### `anim3d.pose` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time.
 
@@ -2657,7 +2657,7 @@ Makes the pose from the rig's own proportions and keys the bones it touches at `
 
 ### `anim3d.poses`
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given.
 
@@ -7160,7 +7160,7 @@ Turns on the `gameReady.lodChain` of a model document (docs/BIG_WORLDS_LOD.md, "
 
 ### `model.hair_cards` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Grow hair cards on a model document: the hair_cards node, a strand texture, a hair material (alpha clip, double sided), a bake, and with a rig the chain of bones that makes them swing. Returns counts and a picture.
 
@@ -9297,7 +9297,7 @@ How each is drawn: images and vector art on the CPU as they are; a level on the 
 
 ### `rig.add_chain` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part of a rig document, fit and bake again.
 
@@ -9404,7 +9404,7 @@ Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL 
 
 ### `rig.remove_chain` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Remove a chain that rig.add_chain added to a rig document, fit and bake again.
 
@@ -15431,12 +15431,12 @@ declare module "factoria" {
     blend?: boolean;
     /**
      * "clip" cuts the pixels whose alpha (color x texture x vertex colors) is below alphaCutoff, in the picture, the shadows and the depth prepass (glTF alphaMode MASK); drawn with the opaque meshes, the edge dithered without MSAA and alpha-to-coverage with it. "blend" is blend: true; saying blend: true with another mode is an error. Default "opaque".
-     * @since unreleased
+     * @since 0.48.0
      */
     alphaMode?: "opaque" | "blend" | "clip";
     /**
      * 0 to 1: the alpha a clip material keeps (glTF alphaCutoff). Only with alphaMode "clip". Default 0.5.
-     * @since unreleased
+     * @since 0.48.0
      */
     alphaCutoff?: number;
   }
@@ -20368,33 +20368,33 @@ declare module "factoria" {
     anisotropyRotation: number;
     /**
      * Strength 0..1 of the hair shading, for hair cards and strands: the surface's GGX highlight is replaced by two highlights shifted along the strand (a white one and a coloured one, hairSecondaryColor) and the diffuse light wraps softly past the terminator (hairWrap). The strand direction is the mesh tangent turned by anisotropyRotation (90 for a card whose strands run along the V of its UVs), or the normal map's RG with hairFlowMap. It is lit by every light, the sky and the probes like any other surface (an area light gives the plain diffuse and specular). 0 (default) = off, the same picture as without the field. A glTF model's own factors (material extras factoriaHair) are replaced field by field by the fields here that are not at their default; a model whose material has extras.factoriaHair keeps its hair when this field is 0 (0 is the default, not an off switch), so turning it off means editing the model's material.
-     * @since unreleased
+     * @since 0.48.0
      */
     hair: number;
     /**
      * Where the primary (white) highlight of the hair sits along the strand, -1..1: the tangent is tilted toward the normal by this much, so a negative value moves the highlight toward the root and a positive one toward the tip. The default -0.1 leaves the model's own value. Has an effect only when hair is above 0.
-     * @since unreleased
+     * @since 0.48.0
      */
     hairShift: number;
     /**
      * Where the coloured secondary highlight sits along the strand, -1..1, like hairShift (the secondary one is also broader). The default 0.2 leaves the model's own value. Has an effect only when hair is above 0.
-     * @since unreleased
+     * @since 0.48.0
      */
     hairSecondaryShift: number;
     /**
      * Colour of the secondary highlight of the hair (usually the hair's own colour, lightened); the primary highlight is always white. White (default) leaves the model's own value. Has an effect only when hair is above 0.
-     * @since unreleased
+     * @since 0.48.0
      */
     get hairSecondaryColor(): Color;
     set hairSecondaryColor(value: ColorLike);
     /**
      * How far the diffuse light wraps past the terminator on hair, 0..1: 0 is Lambert, 1 lights the whole sphere of directions (soft, scattered look); the wrap is scaled by hair, so a hair of 0 wraps nothing. The default 0.3 leaves the model's own value. Has an effect only when hair is above 0.
-     * @since unreleased
+     * @since 0.48.0
      */
     hairWrap: number;
     /**
      * true = the RG channels of the normal map (the MeshRenderer.normalMap or the model's normalTexture) are the strand direction in the tangent frame (0.5, 0.5 = zero; the blue channel is not read) and the normal is NOT bent by the map. false (default) = the strand follows the mesh tangent and the normal map bends the normal as usual (a model whose material extras say flowMap true keeps it). The mesh shader has no spare texture unit for a map of its own. Has an effect only when hair is above 0.
-     * @since unreleased
+     * @since 0.48.0
      */
     hairFlowMap: boolean;
     /**
@@ -25023,43 +25023,43 @@ declare module "factoria" {
    * Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. Every fixed step, after the Animator and IK3D have posed the bones, each chain is simulated as a string of particles: a bone's tail is pulled back to where the animated pose puts it (stiffness), loses speed (damping), falls (gravity), keeps the bone's length and stays out of the colliders; the bones are turned to follow and the model is drawn with the result, also while the clip is still. The entity's own motion makes the chains lag and swing. Deterministic; the animated pose is never changed, the springs start from it every step.
    * 
    * Category: 3D
-   * @since unreleased
+   * @since 0.48.0
    */
   export interface SpringBonesComponent {
     /**
      * false: the animated pose is drawn untouched.
-     * @since unreleased
+     * @since 0.48.0
      */
     enabled: boolean;
     /**
      * 0 to 1. How hard a chain returns to the pose the animation gives it: 0 hangs loose, 1 is rigid. A chain of `chains` can set its own.
-     * @since unreleased
+     * @since 0.48.0
      */
     stiffness: number;
     /**
      * 0 to 1. The share of its speed a bone loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. A chain of `chains` can set its own.
-     * @since unreleased
+     * @since 0.48.0
      */
     damping: number;
     /**
      * World acceleration of the chains, units per second squared. The default is the pull of the earth (0, -9.8, 0); a stiff chain barely sags under it, a loose one hangs. (0, 0, 0) = chains that do not sag. A chain of `chains` can set its own.
-     * @since unreleased
+     * @since 0.48.0
      */
     get gravity(): Vec3;
     set gravity(value: Vec3Like);
     /**
      * Which chains spring and how. An array of objects {root, stiffness, damping, gravity, radius}: `root` is the chain's name (the "chain" of the skeleton's bones, e.g. "hair", "tail") or the name of its first bone; `stiffness`, `damping` and `gravity` (an [x, y, z] array) override the component's; `radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = every chain the skeleton marks, with the component's values. A chain not listed does not spring when the array has entries. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.48.0
      */
     chains: any;
     /**
      * Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in model units (default 0.05). Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.48.0
      */
     colliders: any;
     /**
      * Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned model or the skeleton marks no chain. Read-only. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.48.0
      */
     readonly status: any;
   }
@@ -25067,43 +25067,43 @@ declare module "factoria" {
    * Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. Put it on the entity of the chain's first bone; the bones below it (the first Bone2D child of each) follow the same rules as SpringBones: pulled back to the pose the clips and IK2D gave them (stiffness), losing speed (damping), falling (gravity), keeping their length. The result is written to each bone's Transform.rotation.z within its Bone2D minAngle and maxAngle, every fixed step after IK2D. The editor's bone tools do not run it. Deterministic.
    * 
    * Category: 2D
-   * @since unreleased
+   * @since 0.48.0
    */
   export interface SpringBones2DComponent {
     /**
      * false: the bones keep the pose the clips and IK2D gave them.
-     * @since unreleased
+     * @since 0.48.0
      */
     enabled: boolean;
     /**
      * The first bone of the chain: the name or id of a Bone2D entity. Empty = the entity this component is on.
-     * @since unreleased
+     * @since 0.48.0
      */
     root: string;
     /**
      * 0 to 1. How hard the chain returns to the animated pose: 0 hangs loose, 1 is rigid.
-     * @since unreleased
+     * @since 0.48.0
      */
     stiffness: number;
     /**
      * 0 to 1. The share of its speed a bone tip loses in 1/60 of a second: 0 swings for a long time, 1 stops at once.
-     * @since unreleased
+     * @since 0.48.0
      */
     damping: number;
     /**
      * World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is the scene's own gravity2D). (0, 0) = a chain that does not sag.
-     * @since unreleased
+     * @since 0.48.0
      */
     get gravity(): Vec2;
     set gravity(value: Vec2Like);
     /**
      * Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.48.0
      */
     colliders: any;
     /**
      * Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.48.0
      */
     readonly status: any;
   }

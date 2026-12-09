@@ -320,7 +320,7 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 
 ## `anim3d.clean` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip.
 
@@ -458,7 +458,7 @@ Capabilities: read, writeProject
 
 ## `anim3d.pose` (modifies state)
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time.
 
@@ -477,7 +477,7 @@ Makes the pose from the rig's own proportions and keys the bones it touches at `
 
 ## `anim3d.poses`
 
-Not released yet (on main after 0.47.0).
+Since 0.48.0.
 
 List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given.
 
