@@ -17,6 +17,12 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   density or its scale against the kit's median, one finding with a fix each; it draws nothing.
   `assets.pack_atlas` now packs frames with identical pixels once (`dedupe`, default true): every name keeps its table
   entry and pivot pointing at the shared rect, and the result's `merged` counts them.
+- `image.tileset.extract {image, tileSize, offset?, flips?, rotations?, tolerance?, crop?, columns?, out?, tilemap?}` (M85)
+  splits a mock-up or level picture into its unique tiles and the tilemap that rebuilds it: the tiles go to a sheet PNG
+  (with its `assets.json` entry), the grid carries the flip and turn flags of the Tilemap component (mirrored copies reuse a
+  tile with `flips`, turned ones with `rotations`), `tolerance` joins tiles that differ by noise, and a picture that is not a
+  whole number of tiles is an error naming the size that fits (or `crop`). The result reports the unique count, the reuse
+  and how exactly the grid rebuilds the picture.
 - **GIF in and out (M85).** `assets.export_gif {sheet, clip?, out?, palette?, loop?, scale?, align?, fps?, transparent?}`
   plays a clip of a sprite sheet out into an animated GIF: one colour table for the whole animation (`palette`
   `"global"`) or one per frame (`"perFrame"`), a pixel under 50% alpha transparent, each frame stored as the rectangle

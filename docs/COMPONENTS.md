@@ -6533,6 +6533,30 @@ Reads the tileset layer of the document at `path`, reports every part that is mi
 | `tolerance` | integer | no | The largest difference between two touching pixels that still counts as matching. Default: automatic (0 for pixel art). |
 | `scale` | integer | no | Magnification of the preview. Default: fits about 768 pixels. |
 
+### `image.tileset.extract` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it.
+
+Capabilities: read, writeProject
+
+Cuts the PNG `image` into tiles of `tileSize` (from `offset`), keeps each different tile once (in order of first appearance) and writes them as a tileset sheet PNG `out` (recorded in assets.json), and the grid that rebuilds the picture: tile values with the flip and turn flags of the Tilemap component (a cell that is an earlier tile mirrored with `flips`, or turned with `rotations`, reuses it). A fully transparent cell is -1 (no tile). `tolerance` is the largest difference of any channel (0 to 255) that still makes two pixels equal, so a mock-up with a little noise or anti-aliasing still finds its repeats; the first tile that matches wins, so the result is the same on every machine. A picture whose size from the offset is not a whole number of tiles is an error that says the size that fits, unless `crop` is true. With `tilemap` (a .json path) the grid is also written as the fields of a Tilemap component (tileset, tileSize, columns, width, height, tiles as rows). Returns the tile count, the cells, how many reuse an earlier tile (`reusedCells`, `transformedCells`), `maxError` (0 and `exact` true when the grid rebuilds the picture exactly) and, for up to 4096 cells, the `tilemap` fields. Example: {"image":"assets/art/mockup.png","tileSize":[16,16],"tilemap":"assets/levels/mockup.tilemap.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `image` | string | yes | The picture to cut, a project-relative PNG. Path the command reads. |
+| `tileSize` | any | yes | One tile in pixels: a number (square) or [width, height]. |
+| `offset` | array | no | [x, y] of the first tile; the pixels left of and above it are ignored. Default [0, 0]. |
+| `flips` | boolean | no | A tile may be reused mirrored (flipX, flipY). Default true. |
+| `rotations` | boolean | no | A tile may be reused turned by 90, 180 or 270 degrees (square tiles only). Default false. |
+| `tolerance` | integer | no | The largest difference of any channel that still makes two pixels the same. 0 = exact copies. Default 0. |
+| `crop` | boolean | no | Drop the right and bottom remainder of a picture that is not a whole number of tiles instead of failing. Default false. |
+| `columns` | integer | no | Tiles per row of the sheet. Default: a near-square sheet. |
+| `out` | string | no | The tileset sheet PNG to write; an existing file is kept unless overwrite is true or this command made it. Default: <image>_tiles.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `tilemap` | string | no | A .json file to write the grid to, as Tilemap component fields. Default: not written (the result carries them for up to 4096 cells). An existing file is kept unless overwrite is true or this command wrote it (it carries an extractedBy key); assets.json, scenes, prefabs and image documents are refused. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace an existing `out` or `tilemap` file that this command did not make. Default false. |
+
 ### `image.tileset.info`
 
 Since 0.16.0.
