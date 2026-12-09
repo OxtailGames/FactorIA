@@ -1156,8 +1156,7 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.generators";
         info.category = "anim";
         info.readOnly = true;
-        info.summary = "List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit, jump, "
-                       "attack, crouch, death, fall) with their parameters, ranges and defaults.";
+        info.summary = "List the clip generators of anim3d.generate with their parameters, ranges and defaults.";
         info.description = "The catalog behind anim3d.generate: for each kind what it makes, the rig templates it fits "
                            "and every parameter with its meaning, default and range. Defaults that scale with the leg "
                            "are written as 'N x leg' (the leg is hip to ankle "
@@ -1294,14 +1293,13 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.summary =
             "Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, "
             "bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit "
-            "reactions, jumps, attacks (chop, lunge), crouches, deaths and falls. Planted feet do not slide.";
+            "reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.";
         info.description =
             "Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key "
             "by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, "
             "gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a "
-            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles), jump, attack "
-            "(chop, lunge), crouch, death, fall "
-            "(whole-body actions). `params` "
+            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the "
+            "whole-body actions (anim3d.generators lists them all). `params` "
             "are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with "
             "'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that "
             "stands still on the ground in stance (the clip's `contacts` say when) and the clip's "

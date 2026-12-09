@@ -1778,6 +1778,7 @@ Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and I
 | `stiffness` | float | `0.5` | 0 to 1. How hard the chain returns to the animated pose: 0 hangs loose, 1 is rigid. Range 0.0..1.0. |
 | `damping` | float | `0.2` | 0 to 1. The share of its speed a bone tip loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. Range 0.0..1.0. |
 | `gravity` | vec2 | `[0.0,-980.0]` | World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is the scene's own gravity2D). (0, 0) = a chain that does not sag. |
+| `colliders` | json | `[]` | Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). |
 | `status` | json | `{}` | Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Runtime-only (not saved). |
 
 ## Scene
@@ -2520,18 +2521,18 @@ Creates the file with `duration` seconds and `loop`, no tracks. `rotation` is "e
 
 Since 0.16.0.
 
-Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions, jumps, attacks (chop, lunge), crouches, deaths and falls. Planted feet do not slide.
+Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.
 
 Capabilities: read, writeProject
 
-Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles), jump, attack (chop, lunge), crouch, death, fall (whole-body actions). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
+Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the whole-body actions (anim3d.generators lists them all). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
 
 Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.2,"cadence":1.0},"out":"anim/hero_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
-| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall"] | yes | What to generate. |
+| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push"] | yes | What to generate. |
 | `params` | object | no | The kind's parameters (anim3d.generators lists them): strideLength, cadence, bounce, armSwing, fps... |
 | `out` | string | no | Where to write the clip (ending in .anim.json). Default anim/<rig name>_<kind>.anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file if it exists. |
@@ -2540,7 +2541,7 @@ Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLeng
 
 Since 0.16.0.
 
-List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death, fall) with their parameters, ranges and defaults.
+List the clip generators of anim3d.generate with their parameters, ranges and defaults.
 
 Capabilities: read
 
@@ -8739,7 +8740,7 @@ Capabilities: read, state
 
 A way to look at the data the depth-based post effects (ssao, depth of field, fog...) read: `depth` paints the prepass depth as a grey (10 / (10 + distance), white next to the camera), `normals` the view-space normal as colours (a surface that faces the camera is blue), black where no opaque mesh was drawn; `ao` paints the ambient occlusion alone as a grey (white = open or no mesh, dark = occluded) over the camera's rectangle, with the camera's own PostProcess ssao settings or, when it has none, the defaults; `cascades` tints every mesh by the cascade of the directional light's shadow it falls in (red, green, blue, yellow for the first to the fourth, grey past the last or with no shadow); `none` shows the game again. It is a look at the data for a person or an AI checking a scene, not an effect: it is not saved and a game does not set it. Without `view` it only reports the current one. Result: {view, previous}. The view shows from the next frame (game.step, then game.screenshot). Example: render.debug_view {"view":"depth"}
 
-`motionVectors` paints the per-pixel motion image the prepass writes for temporal antialiasing (the direction of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the sky, blended or additive particles and sprites, a skinned mesh of more than 64 joints); it turns that image on while it is shown. `albedo` and `material` paint the thin G-buffer (M79) the renderer draws only when something asks for it: `albedo` the albedo of what the camera sees (linear colour), `material` the roughness as red and the metalness as green; black where no opaque mesh was drawn (a mesh with a custom or layered material shows its mesh renderer's own colour, roughness and metallic); they turn the images on while they are shown. `occlusion` keeps the game picture and draws the Occluder boxes green and the boxes of the meshes the occlusion culling left out red, with a line of counts (docs/BIG_WORLDS_LOD.md, "Occlusion"; render.occlusion saves its depth buffer). The environment variable FA_RENDER_DEBUG_VIEW sets the first view at start. The picture changes only on a frame that draws the prepass (a post effect that reads the depth is on, see docs/RENDERING.md, "Depth and normals"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a `view` that is not none, depth, normals, ao, cascades, occlusion, motionVectors, albedo or material (with a did-you-mean); `unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.
+`motionVectors` paints the per-pixel motion image the prepass writes for temporal antialiasing (the direction of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the sky, blended or additive particles and sprites, a skinned mesh of more than 128 joints); it turns that image on while it is shown. `albedo` and `material` paint the thin G-buffer (M79) the renderer draws only when something asks for it: `albedo` the albedo of what the camera sees (linear colour), `material` the roughness as red and the metalness as green; black where no opaque mesh was drawn (a mesh with a custom or layered material shows its mesh renderer's own colour, roughness and metallic); they turn the images on while they are shown. `occlusion` keeps the game picture and draws the Occluder boxes green and the boxes of the meshes the occlusion culling left out red, with a line of counts (docs/BIG_WORLDS_LOD.md, "Occlusion"; render.occlusion saves its depth buffer). The environment variable FA_RENDER_DEBUG_VIEW sets the first view at start. The picture changes only on a frame that draws the prepass (a post effect that reads the depth is on, see docs/RENDERING.md, "Depth and normals"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a `view` that is not none, depth, normals, ao, cascades, occlusion, motionVectors, albedo or material (with a did-you-mean); `unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9188,7 +9189,7 @@ Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part o
 
 Capabilities: read, writeProject
 
-Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far end (the part's longest axis, hanging things go down), each child of the one before, the first a child of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane (ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the part's vertices follow only those bones. The skin has at most 64 bones: a rig whose template bones plus chains are over it fails with how many each chain uses. The answer lists the bones made, the chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. Example: {"path":"assets/models/hero.rig.json","part":"hair","from":"head","segments":4}
+Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far end (the part's longest axis, hanging things go down), each child of the one before, the first a child of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane (ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the part's vertices follow only those bones. The skin has at most 128 bones: a rig whose template bones plus chains are over it fails with how many each chain uses. The answer lists the bones made, the chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. Example: {"path":"assets/models/hero.rig.json","part":"hair","from":"head","segments":4}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -24982,6 +24983,11 @@ declare module "factoria" {
     get gravity(): Vec2;
     set gravity(value: Vec2Like);
     /**
+     * Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    colliders: any;
+    /**
      * Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Returns a plain-object COPY; assign a new value to write.
      * @since unreleased
      */
@@ -25401,7 +25407,7 @@ declare module "factoria" {
     Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
-    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like };
+    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**

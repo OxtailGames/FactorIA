@@ -230,7 +230,7 @@ TEST_CASE("velocity: the layout of the previous model's attributes follows the s
     CHECK(prepass_prev_attr(true, true, e) == -1);
     buf.bufferInst = true;
     CHECK(prepass_prev_attr(true, true, buf) == -1);
-    // The previous palette is an image of 192 texels a skinned draw (the 64 joints of the loader, 3 texels each), in rows of the same width as
+    // The previous palette is an image of 384 texels a skinned draw (the 128 joints of the loader, 3 texels each), in rows of the same width as
     // the light data image whose pool writes it, and the shader reads texel t at (t & 1023, t >> 10).
     CHECK(kPrevPaletteTexels == 3 * kMaxSkinJoints);
     CHECK(kPrevPaletteWidth == 1024);
@@ -841,6 +841,16 @@ TEST_CASE("velocity: a skin of 64 joints has real vectors, with the joint of the
     check_big_skin("engine/render/tests/data/skinned_sixty_four_joints.gltf", 64);
 }
 
+TEST_CASE("velocity: a skin of 100 joints has real vectors (a palette of 300 texels of the 384, read past the first 64 "
+          "joints)") {
+    check_big_skin("engine/render/tests/data/skinned_hundred_joints.gltf", 100);
+}
+
+TEST_CASE("velocity: a skin of 128 joints, the most the loader takes, has real vectors, with the joint of the upper "
+          "rings at index 127") {
+    check_big_skin("engine/render/tests/data/skinned_max_joints.gltf", 128);
+}
+
 namespace {
 // The warnings the engine logged (category "render") while alive.
 struct RenderWarnings {
@@ -932,7 +942,7 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     const int count = 8;
     const Entity cam = add_camera(w, {0, 1, 16});
     const std::vector<Entity> rigs = add_rig_row(w, count, -7.0f);
-    // One row of 1024 texels holds five of the 192-texel palettes (the engine's limit is 1024 rows: 5461 draws; the test hook cuts it to one).
+    // One row of 1024 texels holds two of the 384-texel palettes (the engine's limit is 1024 rows: 2730 draws; the test hook cuts it to one).
     RendererTestAccess::set_palette_row_cap(o.r, 1);
     update_animators(w, 0.0f);
     o.frame(w);
@@ -954,11 +964,11 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
             CHECK(v.at(x, y).x == doctest::Approx(want.x).epsilon(0.0).scale(1.0).epsilon(0.003));
         }
     }
-    CHECK(real == 5);
-    CHECK(sentinel == 3);
+    CHECK(real == 2);
+    CHECK(sentinel == 6);
     CHECK(warnings.count("skinned draws in one camera's frame") == 1);
-    CHECK(warnings.count("5 skinned draws") == 1);
-    // The engine's own limit (1024 rows: 5461 draws) holds all eight: every one has its vector, and nothing is warned.
+    CHECK(warnings.count("2 skinned draws") == 1);
+    // The engine's own limit (1024 rows: 2730 draws) holds all eight: every one has its vector, and nothing is warned.
     Own full(g);
     REQUIRE_MESSAGE(full.ok, full.error);
     World w2;

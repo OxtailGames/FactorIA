@@ -657,6 +657,46 @@ TEST_CASE("3D GPU skinning: bind pose, a clip at a known time, a cross-fade, sha
     CHECK(g.renderer.stats().meshBatches == 3);  // the floor and the two rigs
 }
 
+TEST_CASE("3D GPU skinning: a skin of 100 and of 128 joints draws the picture of the two-joint rig (M82: the palette "
+          "is an image)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The same column with 98 and 126 joints that carry no vertex, "Tip" the last joint of the skin: the upper rings read a joint past 64
+    // and past 100 of the palette. The pose is the same, so the picture is the same as the two-joint rig's, pixel for pixel.
+    struct Skin {
+        const char* file;
+        const char* asset;
+        std::size_t joints;
+    };
+    const Skin skins[] = {{"skinned_two_bone.gltf", "assets/rig.gltf", 2},
+                          {"skinned_hundred_joints.gltf", "assets/rig100.gltf", 100},
+                          {"skinned_max_joints.gltf", "assets/rig128.gltf", 128}};
+    Image first;
+    for (const Skin& skin : skins) {
+        CAPTURE(skin.joints);
+        World w;
+        setup_rig_scene(w);
+        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/" + skin.file, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        REQUIRE(fs::write_text(skin.asset, text).ok());
+        Entity rig = make(w, "rig", {0, 0, 0});
+        w.add<MeshRenderer>(rig).mesh = skin.asset;
+        w.add<Animator>(rig).clip = "Bend";
+        clear_recent_logs();
+        update_animators(w, 0.0f);
+        update_animators(w, 0.5f);
+        REQUIRE(w.get<Animator>(rig)->palette.size() == skin.joints);
+        Image bend = g.render(w);
+        CHECK(error_count() == 0);
+        if (skin.joints == 2) {
+            first = bend;
+        } else {
+            REQUIRE(bend.rgba.size() == first.rgba.size());
+            CHECK(diff_images(first, bend, 1.0f / 255.0f).meanError < 1e-4);
+        }
+    }
+}
+
 TEST_CASE("skinned bounds cover every pose of the palette") {
     std::vector<Mat4> palette = {Mat4::identity(), Mat4::translate({3, 0, 0})};
     Vec3 lo, hi;

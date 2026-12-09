@@ -101,7 +101,7 @@ lists each template's options and exact words; `rig.templates {name}` lists its 
   bottom), and a leaf's tail defaults to the opposite side of the part. `rig.create` with the generic template writes one bone per
   model part; edit the file to give them a hierarchy.
 
-A rig has at most **64 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
+A rig has at most **128 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
 
 ## How the fit works
 
@@ -267,7 +267,7 @@ The bones of the `.rig.glb` are animated with `*.anim.json` 3D clips (`format` `
 bent by the `IK3D` component; all of it is described in [ANIMATION.md](ANIMATION.md) ("3D bone clips", "3D IK", "Generators",
 "Retargeting", "Previewing a clip"). In short:
 
-- `anim3d.generate {rig, kind}` writes a walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death or fall clip from the skeleton's proportions.
+- `anim3d.generate {rig, kind}` writes a walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death, fall, wave, climb, sit, turn or push clip from the skeleton's proportions.
 - `anim3d.retarget {path, to, out}` carries a clip to another rig by the (role, index, side) of its bones, keeping planted feet.
 - `anim3d.preview {path, rig}` draws a filmstrip of the clip on the model without a window (`yaws` for several angles).
 - The editor's Animation panel edits these clips on the posed model: pick a bone, turn it with a gizmo or drag an IK handle, and the result is
@@ -307,7 +307,7 @@ out); `rig.info` lists the chains with their bones and length.
   segment and its `side` is `l` or `r` on a mirrored chain, but several strands share them: find a chain bone by `chain` + `chainIndex` +
   `segment`, not by role. A chain cannot be called like the template's own chain (`tail` on a quadruped, a bird, a generic or a `tail` rig;
   `chain` on a `chain` rig): `rig.add_chain` names a chain of the part `tail` `tail_2` there, and a `name` that is taken is an error.
-- The skin has at most 64 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
+- The skin has at most 128 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
   and how many are left: lower `segments` or `count`, drop `mirror`, or lower the template's options.
 
 - The skin of a part with chains does not use `heat`: its report says `method: "chain"`. Each vertex of the part follows only that
@@ -331,4 +331,4 @@ The result of `rig.add_chain` ends with the SpringBones component to add to the 
   bake the rig again (`rig.bake {"force": true}`): the rig only learns of the picture once it exists. `rig.bake` warns when a
   textured model has not been baked.
 - A model document is the only thing a rig fits (not a `.glb` you imported); merged and LOD results are not used.
-- At most 64 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.
+- At most 128 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.

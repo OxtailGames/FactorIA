@@ -157,8 +157,8 @@ from a **BLAS of its own** that holds the pose of the frame. Only while the scen
 exists (no kernel program, no palette buffer, no BLAS, no dispatch) and the frame is the one it was.
 
 **The kernel.** `engine/render/shaders/rt_skin.glsl` (sokol-shdc, a compute shader, 64 threads a group, like `hiz.glsl`) does for each vertex
-the blend of the vertex shader: the same four joints (the joint bytes of the skin buffer, clamped to 63), the same weights, the same palette
-(64 joints, three `vec4` rows each; `rt_skin_pack_palette` in `rt_skin.h` writes it like `pack_palette` of the draw, the joints the palette
+the blend of the vertex shader: the same four joints (the joint bytes of the skin buffer, clamped to 127), the same weights, the same palette
+(128 joints, three `vec4` rows each; `rt_skin_pack_palette` in `rt_skin.h` writes it like `pack_palette` of the draw, the joints the palette
 does not have are the identity), the rows blended first and the three dots after. It writes the model-space position (three floats, no padding)
 into a buffer the BLAS is built from; the instance keeps its own `mi.model`. `rt_skin_position` in `rt_skin.h` is the same maths on the CPU; a
 test checks it against the formula. The kernel reads the part's vertex and skin buffers as storage: `Assets` gives them `storageBuffer` usage

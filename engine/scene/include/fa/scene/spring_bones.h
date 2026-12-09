@@ -61,16 +61,16 @@ struct SpringChainState {
     bool started = false;        // the particles were put on the animated pose; false = the next step does it
 };
 
-// What one step of a chain reads. All positions are world space; the animated pose is the solved one (clip, then IK).
+// What one step of a chain reads. All positions are world space; the animated pose is the solved one (clip, then IK). The inertia
+// of an entity that moves comes from simulating in world space: the rest places move with the entity and the particles lag.
 struct SpringChainInput {
-    Vec3 root{};                      // the head of the chain's first bone, from the animated pose
-    std::vector<Vec3> rest;           // where the animated pose puts each bone's tail
-    std::vector<float> length;        // each bone's length, world units (kept by the step)
-    float stiffness = 0.5f;           // 0..1
-    float damping = 0.2f;             // 0..1
-    Vec3 gravity{0.0f, -9.8f, 0.0f};  // acceleration
-    float radius = 0.0f;              // particle radius
-    Vec3 frameMotion{};  // how far the entity's own frame moved since the last step (inertia: the chain lags behind it)
+    Vec3 root{};                                    // the head of the chain's first bone, from the animated pose
+    std::vector<Vec3> rest;                         // where the animated pose puts each bone's tail
+    std::vector<float> length;                      // each bone's length, world units (kept by the step)
+    float stiffness = 0.5f;                         // 0..1
+    float damping = 0.2f;                           // 0..1
+    Vec3 gravity{0.0f, -9.8f, 0.0f};                // acceleration
+    float radius = 0.0f;                            // particle radius
     std::vector<std::pair<Vec3, float>> colliders;  // sphere centre and radius, world space
 };
 
@@ -106,7 +106,7 @@ struct SpringColliderBinding {
 struct SpringBonesRuntime {
     std::vector<SpringChainState> chains;  // one per strand, in the order of `strands`
     std::vector<std::string> chainNames;   // the chain name of each strand
-    Vec3 lastOrigin{};                     // the entity's world position at the last step (frameMotion)
+    Vec3 lastOrigin{};                     // the entity's world position at the last step (the teleport test)
     bool started = false;                  // the first step ran (the palettes were written by the springs)
     bool warned = false;                   // a problem was already logged (once per component)
 
@@ -138,12 +138,20 @@ std::vector<SpringIssue> spring_bones_check(const Json& chains, const Json& coll
 
 // What update_spring_bones2d keeps per SpringBones2D. Never serialized.
 struct SpringBones2DRuntime {
-    std::vector<Entity> bones;   // the Bone2D entities of the chain, root first
-    std::vector<Vec2> position;  // each bone's tip in world space
-    std::vector<Vec2> previous;  // and one step ago
-    Vec2 lastOrigin{};           // the root bone's world position at the last step
-    bool started = false;        // the particles were put on the animated pose
-    bool warned = false;         // a problem was already logged (once per component)
+    std::vector<Entity> bones;  // the Bone2D entities of the chain, root first
+    std::vector<float>
+        restAngle;  // each bone's Transform.rotation.z as the clips and IK2D gave it (what the spring pulls back to)
+    std::vector<float>
+        written;  // the angle this system wrote last step: a bone that still has it was not moved by anything else
+    SpringChainState chain;                // the particles, world space (z = 0): the tip of each bone
+    SpringChainInput input;                // scratch, refilled every step
+    std::vector<Entity> colliderEntities;  // the entity of each `colliders` element (kNullEntity where it is missing)
+    std::string keyRoot;                   // the settings the lists above were made with
+    Json keyColliders;
+    bool layoutBuilt = false;
+    Vec2 lastOrigin{};     // the root bone's world position at the last step
+    bool started = false;  // the bones were written by the springs (rest angles are known)
+    bool warned = false;   // a problem was already logged (once per component)
 };
 
 // ---------------------------------------------------------------------------------------------------------- components --
@@ -167,9 +175,11 @@ struct SpringBones2D {
     bool enabled = true;  // false: the bones keep the pose the clips and IK2D gave them
     std::string
         root;  // the first bone of the chain: an entity name or id; the Bone2D entities below it (first child each) spring. "" = this entity
-    float stiffness = 0.5f;        // 0..1: how hard the chain returns to the animated pose
-    float damping = 0.2f;          // 0..1: the share of its speed a bone tip loses in 1/60 s
-    Vec2 gravity{0.0f, -980.0f};   // world acceleration, units per second squared (pixels for 2D)
+    float stiffness = 0.5f;       // 0..1: how hard the chain returns to the animated pose
+    float damping = 0.2f;         // 0..1: the share of its speed a bone tip loses in 1/60 s
+    Vec2 gravity{0.0f, -980.0f};  // world acceleration, units per second squared (pixels for 2D)
+    Json colliders =
+        Json::array();  // [{"entity": "head", "offset": [0, 4], "radius": 12}]: circles the chain stays out of
     Json status = Json::object();  // runtime: {bones, active}
     SpringBones2DRuntime rt;
 };
