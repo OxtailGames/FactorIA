@@ -23,6 +23,7 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   video (count, per minute, median shot) and a short summary written from the numbers. The artist and art critic prompts
   list each reference with its authority and that summary, or say how to make it.
 - **The Model panel compares with a reference (M84).** **Compare with reference...** picks a picture of the project and a view, runs `model.compare_reference` in a child `factoria` (cancellable, the window never waits) and lists the overlap, the outline distances and each band of the height, each with a tooltip saying what it means, next to the difference picture and its three-colour legend. The pick is kept per document while the editor runs; a result says when the model has changed since.
+- `review.fix_step {reference, scene?, at?, dimension?, maxTurns?, maxCostUsd?}` does one turn of the compare loop: it measures with `review.compare`, the artCritic words one fix for the biggest difference (or `dimension`), the artist role applies it behind a checkpoint, the game is captured again and the change stays only when it wins a blind A/B (`blind_ab`: both orders asked, the critic never told which picture is the earlier) against the earlier picture; otherwise the checkpoint is restored. The result records both pictures, the judge's answers and the cost. A failed `ai.run` now carries its `costUsd`, `turns` and `finalText` in the error's `data`.
 
 ## 0.49.0
 

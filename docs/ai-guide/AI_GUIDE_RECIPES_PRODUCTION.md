@@ -357,3 +357,17 @@ first** (the first of `differences`, with its `fix`), compare again and stop whe
 `complete: false` lists in `missing` what could not be compared, so never read it as a match. It measures and shows only: nothing of
 the reference is copied into the game, and `uiScale` has no number for the reference side (a picture has no widgets to measure).
 `reference` may also be an authority name (`look`, `palette`, `ui`, `motion`, `camera`): the style reference that rules it.
+
+`review.fix_step {"reference":"references/mood.png","at":1,"dimension":"value"}` does one turn of that loop for you: it measures
+with `review.compare`, lets the artCritic word one fix for the biggest difference (or for `dimension`), has the artist role apply
+it behind a checkpoint, captures the game again and asks a blind A/B (`blind_ab`): the critic sees the reference and the two
+pictures, never which is the earlier one, and is asked twice with the order swapped (the order is a fixed function of the
+reference, so a rerun asks the same questions). The change stays only when both answers pick the new picture (`outcome: "kept"`);
+a split answer is a `tie`, an earlier-looking winner is `worse`, and both put the project back as the checkpoint had it (the
+artist's version stays as `safetyCheckpoint`). Other outcomes: `budget` (the artist ran out of turns or `maxCostUsd`),
+`artist_failed`, `after_failed` (the second capture failed) and `nothing_to_fix` (no measured difference). `at` is one moment
+here (a number), not a list. The result records `before` and `after` (compare ids, differences, pictures), the `judge` answers
+and the cost; both pictures are kept in `.factoria/review/fix-NNNN/` (a restore does not touch `.factoria/`), and the `$image`
+is the new picture. Call it again for the next difference, and stop when it says `nothing_to_fix` or two steps in a row are not
+kept. It needs the artist role enabled and a vision model for the artCritic; it spends money (the capability `Spend`), so give it
+a `maxCostUsd`.
