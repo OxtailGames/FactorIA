@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.47](chang
 
 ## Unreleased
 
+- **`game.settle`, `game.observe`, `game.expectSeen` (M83).** Tests wait until the game is still instead of guessing a frame count (`game.settle({ timeoutMs })` counts engine time and names what kept moving on a timeout), read what the game shows (`game.observe`: widgets, chosen `game.state` keys, errors, with `complete` / `missing`) and assert it (`game.expectSeen`, only the fields given, a screenshot saved on failure). A tween that repeats forever does not hold settle back.
+
 ## 0.48.0
 
 Secondary motion and more generated animation (M82): chains in the rig document (`rig.add_chain`) are skinned and driven by `SpringBones` (3D) and `SpringBones2D` (2D) with gravity, wind, stiffness, damping and colliders, previewed live in the Animation 3D panel and in `anim3d.preview`; the standard material gains hair shading and cutouts (alpha clip and alpha to coverage) and `hair_cards` grows card hair from guide curves (`model.hair_cards` in one call); `anim3d.generate` makes jump, attack, crouch, death, fall, wave, climb, sit, turn and push, `anim3d.pose` keys named poses, `anim3d.clean` cleans imported clips (jitter, foot locking, root over feet) and `anim.check` checks 3D clips; skins take up to 128 joints.

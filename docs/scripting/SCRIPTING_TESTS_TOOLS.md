@@ -130,6 +130,46 @@ not picked again, a test starts in the default language; empty again before each
 unlocks, ads, leaderboards; see docs/PLATFORM.md) and stops the music (`persist: true` too, at once) and every voice, between tests of one file. Each test file already starts clean; tests of
 one file share storage and the fake store unless you call `resetState`.
 
+**Waiting until the game is still.** `game.settle({ timeoutMs, quietMs = 200, keys, within })` steps the game until nothing moved for
+`quietMs` of engine time in a row and returns `{ frames, ms }` (the frames it stepped and the engine time they took). It counts frames of the
+fixed step, never the wall clock, so a slow machine gets the same answer. Use it after a click, a scene change or a menu transition
+instead of a guessed `game.step(30)`. What counts as moving: every field of every widget `ui.state` lists (rectangle, text, value, visible,
+interactable), the `game.state` keys named in `keys` (state is not watched without `keys`; `"input.mouse"` reaches inside a key) and the
+tweens. A tween that is still running and ends sooner or later holds settle back; a tween that repeats forever (`repeat: Infinity`) is idle
+motion and counts only through what it changes, so a breathing logo made of a looping tween does not make the game
+"never still" (the widgets it moves still do). `within: "<widget id>"` watches only that widget and the ones under it. `timeoutMs` is
+required: when the game is not still by then, settle throws and names what kept moving (`widget 'start' rect: [230,0,100,40] -> [240,0,100,40]`,
+`game.state key 'score': 23 -> 24`, the tween's target and property) and how to fix it.
+
+```js
+import { test, game } from "factoria:test";
+
+test("Start fades the menu out and loads the level", () => {
+  game.load("scenes/menu.scene.json");
+  game.click("start");
+  game.settle({ timeoutMs: 3000 });   // the menu fades out, the level loads
+});
+```
+
+**Asserting what the game shows.** `game.observe({ keys, within })` returns what the game shows now: `{ scene, widgets, state, errors,
+complete, missing }`. `widgets` are the widgets of `ui.state` (`id`, `text` and `value` when they have one, `visible`, `interactable`),
+`state` the `game.state` keys named in `keys`, `errors` the errors the game logged since the test began. `complete` is false when
+something could not be observed (a key `game.state` does not have, widgets `ui.state` could not list, entities `game.state` cut at its
+limit); `missing` says what, and an incomplete observation never means "it is not there". `game.expectSeen(expected, step, { within })`
+compares the game with `expected`, a part of that result: only the fields you give are checked, widgets by `id` (numbers within 1e-5, so the
+last digit of a float never decides a test) and state by key. The game is observed fresh on every call, and the UI only when
+`expected.widgets` is given. A mismatch throws with the step, each expected and seen value and a screenshot saved under
+`.factoria/test-failures/`; an incomplete observation fails as incomplete.
+
+```js
+import { test, game } from "factoria:test";
+
+test("the main menu shows Play and a zero score", () => {
+  game.load("scenes/menu.scene.json");
+  game.expectSeen({ widgets: [{ id: "start", text: "Play", interactable: true }], state: { score: 0 }, errors: 0 }, "1: main menu");
+});
+```
+
 **Clicking a widget.** `game.click(widget)` (also `mouseMove`, `touch`, `touchStart`, `touchMove`) given an `Entity` or an
 id/name lays the UI out first, so a panel opened in the same frame (`panel.active = true`, then `game.click("close")`) is
 already in place with no `game.step` or `ui.layout()` between. It throws, naming the widget and why, when the widget cannot
