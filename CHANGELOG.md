@@ -12,6 +12,11 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   as the one skill of its kind, to the art critic. When the project's style says `pixelArt`, the art critic's prompt asks
   it to grade the checklist and to add a `pixelArt` object ({rule: {score, note}}) to its closing json; the saved review,
   `ai.reviews` and `Review` carry it, and an answer without it parses as before.
+- **Kit check and a smaller atlas (M85).** `assets.check_set {folder | paths, style?}` compares the pictures of one kit
+  (3 to 300) and names the ones that break its palette (colours no other picture uses, or off `style.palette`), its texel
+  density or its scale against the kit's median, one finding with a fix each; it draws nothing.
+  `assets.pack_atlas` now packs frames with identical pixels once (`dedupe`, default true): every name keeps its table
+  entry and pivot pointing at the shared rect, and the result's `merged` counts them.
 - **GIF in and out (M85).** `assets.export_gif {sheet, clip?, out?, palette?, loop?, scale?, align?, fps?, transparent?}`
   plays a clip of a sprite sheet out into an animated GIF: one colour table for the whole animation (`palette`
   `"global"`) or one per frame (`"perFrame"`), a pixel under 50% alpha transparent, each frame stored as the rectangle

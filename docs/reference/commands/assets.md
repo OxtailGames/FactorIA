@@ -164,6 +164,24 @@ Rules: loudness_target / loudness_spread (loudness of each sound against the tar
 | `targets` | object | no | Loudness targets in LUFS per bus: {"music": -16, "sfx": {"lufs": -14, "toleranceLu": 2}, "default": -16}. A number uses a tolerance of 3 LU. Omit to use style.audio in assets.json. |
 | `includeOk` | boolean | no | Also list the checks that passed. Default false. |
 
+## `assets.check_set` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix.
+
+Capabilities: read, state
+
+Measures every picture of a kit (`folder`, every picture under it, or `paths`; 3 to 300) and returns `findings`, one line per picture and rule that breaks what the kit shares, each with `value`, `kit` (the median or the limit it is compared with), `verdict` (warn or fail), the `message` and the `hint` that fixes it. Example: {"folder":"assets/tiles"}.
+
+Palette: when assets.json style.palette is set, the share of pixels off that palette (palette.offShare, the number project.validate warns about); else the share of a picture's pixels with a colour no other picture of the kit has (palette.unshared; if most of the kit does not share a colour that is one kit-level finding, palette.kit). Density: the texture pixels per world unit the scenes draw a picture at, against the median of the pictures the scenes draw (ratio over 1.15 warns, over 1.5 fails). Scale: the longer side, in world units when a scene draws it else in texture pixels, against the median of its folder (its kind; the whole kit when the folder has fewer than 3): over 2x warns, over 4x fails. It writes no picture and no project file (the measurements are cached in .factoria/art-cache); assets.check_art shows the pictures themselves and checks up to 12 of them in depth.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `folder` | string | no | Project-relative folder of the kit: every picture under it (subfolders too) is checked. Give this or `paths`. Path the command reads. |
+| `paths` | array | no | The pictures of the kit, project-relative (3 to 300). Give this or `folder`. |
+| `style` | boolean | no | Judge the palette against assets.json style.palette when it is set. False compares the pictures with each other only. Default true. |
+
 ## `assets.contact_sheet` (modifies state)
 
 Since 0.16.0.
@@ -657,7 +675,7 @@ Pack a folder of images into one atlas PNG and write the frame table (rect and p
 
 Capabilities: read, writeProject
 
-Every image under `folder` (png, jpg, tga, bmp; subfolders too) is a frame named by its path without the extension ("ship/0.png" is "ship/0"). They are packed into the smallest square page up to maxSize (tallest first), each with `padding` pixels of its own edge repeated around it so bilinear filtering and mipmaps never bleed a neighbour (the same padding as the export's atlas groups). The page is written to `out`, and the table to `table` (default `out` with .json): {"texture":"assets/atlas.png","size":[w,h],"frames":{"ship/0":{"rect":[x,y,w,h],"pivot":[px,py]}}}. rect is in texture pixels from the top-left, exactly Sprite.region; pivot is Sprite.pivot (+Y up). Pivots come from `<folder>/pivots.json` ({"ship/0":[0.5,0.2]}); a frame without one is [0.5, 0.5]. Keys of an existing table other than texture, size and frames are kept, so your own data can live in the same file.
+Every image under `folder` (png, jpg, tga, bmp; subfolders too) is a frame named by its path without the extension ("ship/0.png" is "ship/0"). They are packed into the smallest square page up to maxSize (tallest first), each with `padding` pixels of its own edge repeated around it so bilinear filtering and mipmaps never bleed a neighbour (the same padding as the export's atlas groups). The page is written to `out`, and the table to `table` (default `out` with .json): {"texture":"assets/atlas.png","size":[w,h],"frames":{"ship/0":{"rect":[x,y,w,h],"pivot":[px,py]}}}. rect is in texture pixels from the top-left, exactly Sprite.region; pivot is Sprite.pivot (+Y up). Frames with the same size and pixels are packed once (`dedupe`, default true): every name keeps its own table entry (and pivot) pointing at the shared rect, and the result's `merged` says how many frames were left out of the page. Pivots come from `<folder>/pivots.json` ({"ship/0":[0.5,0.2]}); a frame without one is [0.5, 0.5]. Keys of an existing table other than texture, size and frames are kept, so your own data can live in the same file.
 
 Example: {"folder":"assets/src/frames","out":"assets/atlas.png","table":"data/atlas.json"}.
 
@@ -670,6 +688,7 @@ Packing again is stable: a frame whose size did not change keeps its rectangle (
 | `table` | string | no | Project-relative .json for the frame table. Default: out with the .json extension. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `maxSize` | integer | no | Largest side of the page in pixels. Default 2048 (what every phone samples); 4096 is fine on desktop. Frames that do not fit are an error. |
 | `padding` | integer | no | Pixels of the frame's own edge repeated around each frame. Default 2. |
+| `dedupe` | boolean | no | Pack frames with identical size and pixels once; their names share one rect in the table and `merged` counts them. Default true; false gives every frame its own place. |
 
 ## `assets.pick` (modifies state)
 

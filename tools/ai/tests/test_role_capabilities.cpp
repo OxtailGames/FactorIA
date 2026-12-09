@@ -321,6 +321,7 @@ TEST_CASE("role capabilities: the commands that look at an asset are read-only t
                                     "assets.preview_sheet",
                                     "assets.preview_in_scene",
                                     "assets.check_art",
+                                    "assets.check_set",
                                     "audio.render",
                                     "assets.spectrogram",
                                     "assets.check_mix",

@@ -97,6 +97,9 @@ factoria call assets.pack_atlas '{"folder":"assets/src/frames","out":"assets/atl
   scenes that copied a rect keep drawing the same frame. The page grows (existing frames never move) when the new ones do
   not fit; a frame whose picture has another size, or that no longer fits, is placed again and reported in `moved`. Nothing is
   written when the result would be the same bytes.
+- Frames with the same size and pixels are packed once (`dedupe`, default true): each name keeps its own table entry
+  and pivot, all pointing at the shared `rect`, and the result's `merged` counts the frames left out of the page. Pass
+  `"dedupe": false` to give every frame a place of its own.
 - Pack again whenever the folder changes, and commit the PNG and the table. Sprites that name the atlas ship it as it
   is; do not also put those pictures in an `atlas` group.
 

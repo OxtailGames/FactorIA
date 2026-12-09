@@ -163,8 +163,8 @@ TEST_CASE("assets.pack_atlas: errors say what to change") {
     REQUIRE_FALSE(tooBig.ok);
     CHECK(tooBig.error["hint"].get<std::string>().find("maxSize") != std::string::npos);
     frame(p, "s1", 100, 100, kRed);
-    frame(p, "s2", 100, 100, kRed);
-    frame(p, "s3", 100, 100, kRed);
+    frame(p, "s2", 100, 100, kGreen);  // not the same pixels: identical frames would be packed once
+    frame(p, "s3", 100, 100, kBlue);
     std::filesystem::remove(p.file("art/big.png"));
     const CommandResult full =
         p.call("assets.pack_atlas", {{"folder", "art"}, {"out", "assets/a.png"}, {"maxSize", 128}});
@@ -177,4 +177,41 @@ TEST_CASE("assets.pack_atlas: errors say what to change") {
               .error["message"]
               .get<std::string>()
               .find("pivot") != std::string::npos);
+}
+
+TEST_CASE("assets.pack_atlas: identical frames are packed once and every name points at the shared rect") {
+    AssetsProject p;
+    frame(p, "grass/a", 24, 24, kGreen);
+    frame(p, "grass/b", 24, 24, kGreen);  // the same pixels as grass/a
+    frame(p, "grass/c", 24, 25, kGreen);  // another size: a frame of its own
+    frame(p, "rock", 24, 24, kRed);
+    write_all(p.file("art/pivots.json"), R"({"grass/b": [0.5, 0]})");
+
+    const Json r = pack(p);
+    CHECK(r["frames"] == 4);
+    CHECK(r["merged"] == 1);
+    const Json t = table(p);
+    REQUIRE(t["frames"].size() == 4);
+    CHECK(rect_of(t, "grass/a") == rect_of(t, "grass/b"));
+    CHECK(rect_of(t, "grass/c") != rect_of(t, "grass/a"));
+    CHECK(t["frames"]["grass/b"]["pivot"] == Json::array({0.5, 0}));  // the name keeps its own pivot
+    CHECK(t["frames"]["grass/a"]["pivot"] == Json::array({0.5, 0.5}));
+    // Both names resolve, as a Sprite region, to the frame's pixels.
+    check_frame(p, t, "grass/a", kGreen);
+    check_frame(p, t, "grass/b", kGreen);
+    check_frame(p, t, "rock", kRed);
+
+    // Packing again changes nothing and keeps all four names where they were.
+    const std::string pngBefore = read_all(p.file("assets/atlas.png"));
+    const Json again = pack(p);
+    CHECK(again["written"] == false);
+    CHECK(again["kept"] == 4);
+    CHECK(read_all(p.file("assets/atlas.png")) == pngBefore);
+
+    // dedupe:false gives every frame its own place, and the page is bigger.
+    const Json plain = pack(p, Json{{"dedupe", false}});
+    CHECK(plain["merged"] == 0);
+    const Json t2 = table(p);
+    CHECK(rect_of(t2, "grass/a") != rect_of(t2, "grass/b"));
+    check_frame(p, t2, "grass/b", kGreen);
 }

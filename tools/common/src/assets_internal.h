@@ -149,6 +149,7 @@ void register_preview_sheet_command(CommandRegistry& registry, const std::string
 void register_gif_commands(CommandRegistry& registry,
                            const std::string& projectDir);  // assets.export_gif, assets.import_gif
 void register_check_art_command(CommandRegistry& registry, const std::string& projectDir);  // assets.check_art
+void register_check_set_command(CommandRegistry& registry, const std::string& projectDir);  // assets.check_set
 void register_style_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // style.ignore, style.set_role (style_commands.cpp)
 void register_reference_brief_command(

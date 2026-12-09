@@ -311,6 +311,25 @@ button says). Rules without such a command have only the `hint`.
 sky-hopper adopts it as the example: its `assets.json` `style` sets `texelsPerUnit` 1, `saturation` 0.3 to 0.9 and `ignore`s the two sheets that are baked at twice the size (`assets/crawler_sheet.png`,
 `assets/parts_atlas.png`). Its art was not repainted, and `factoria validate` is clean.
 
+### Checking a kit: assets.check_set
+
+`assets.check_art` with several `paths` compares up to 12 pictures and draws them. `assets.check_set {"folder":
+"assets/tiles"}` (or `paths`, 3 to 300 pictures) is the kit view: it draws nothing, measures each picture once and names
+the ones that break what the kit shares, against the kit's median, one entry of `findings` each with the `rule`, the
+`value`, the `kit` number it was compared with (median or limit), a `message` and the `hint` that fixes it.
+
+| Rule | What it compares | warn / fail |
+|---|---|---|
+| `palette.unshared` | the share of the picture's pixels in a colour (within 24 RGB) that no other picture of the kit has | over 60% / over 90% |
+| `palette.kit` | the kit's median of that share, when it is over 60%: one finding about the kit, no picture is blamed | warn |
+| `palette.offShare` | with `style.palette` set in assets.json (and `style` not false): the share of pixels off that palette, the numbers of `project.validate`; it replaces the two rules above | as `validate` |
+| `density` | texture pixels per world unit the scenes draw it at, against the median of the pictures a scene draws (3 or more) | ratio over 1.15 / over 1.5 |
+| `scale` | the longer side (world units when a scene draws it, else texture pixels) against the median of its folder, or of the whole kit when the folder has fewer than 3 pictures | ratio over 2 / over 4 |
+
+Pictures no scene draws at a fixed scale are not judged for density (`notes` says how many). The result also has `verdict`,
+`counts`, `kit` (the medians and how many pictures were flagged) and `nextSteps`. Measurements are cached in
+`.factoria/art-cache`; no project file changes.
+
 ### Reviewing art: assets.review
 
 `assets.review {"path":"assets/hero.png","focus":"does the outline match the references?"}` (or `{"paths":[...]}`, up to 4 pictures
