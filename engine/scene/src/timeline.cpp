@@ -1075,9 +1075,10 @@ std::string describe(const Error& e) { return e.message + (e.hint.empty() ? "" :
 // Ends what the timeline started: its music, and the cards and fades it put on screen.
 void release(World& world, Entity e, TimelineRuntime& rt, const TimelineHost& host) {
     if (rt.musicTrack >= 0) {
-        if (host.stop_music) host.stop_music();
+        if (host.stop_music) host.stop_music(e);
         rt.musicTrack = rt.musicItem = -1;
     }
+    rt.musicMuted = false;
     if (rt.presented) {
         rt.presented = false;
         if (host.present) host.present(e, TimelineSample{});
@@ -1203,10 +1204,16 @@ void apply_fire(World& world, Entity e, Timeline& tl, const TimelineDoc& doc, co
 }  // namespace
 
 void update_timeline(World& world, float dt, const TimelineHost& host) {
+    if (host.sweep) host.sweep();
     for (Entity e : world.entities_with(&World::type_of<Timeline>())) {
         if (!usable(world, e)) continue;
         Timeline* tp = world.get<Timeline>(e);
-        if (!tp || !world.active_in_hierarchy(e)) continue;
+        if (!tp) continue;
+        if (!world.active_in_hierarchy(e)) {
+            // A Timeline that is switched off shows nothing and plays no music; it starts them again when it is switched on.
+            if (tp->rt.presented || tp->rt.musicTrack >= 0) release(world, e, tp->rt, host);
+            continue;
+        }
         Timeline& tl = *tp;
         TimelineRuntime& rt = tl.rt;
         if (!rt.seen) {
@@ -1294,30 +1301,43 @@ void update_timeline(World& world, float dt, const TimelineHost& host) {
             const TimelineSample sample = sample_timeline(doc, rt.clock);
             write_properties(world, e, rt, doc, sample);
             if (wasPlaying) {
-                // Music follows the sampled state: it starts when its item begins and stops when the item ends.
+                // Music follows the sampled state: it starts when its item begins and stops when the item ends. While the clock does
+                // not move (time.scale 0, a paused game) it is silenced, and it gets its volume back when the clock runs again.
+                const bool silent = !(dt > 0.0f);
                 const TimelineMusicState* m = sample.music.empty() ? nullptr : &sample.music.front();
                 if (m && (rt.musicTrack != m->track || rt.musicItem != m->item)) {
                     const TimelineItem& item = doc.tracks[std::size_t(m->track)].items[std::size_t(m->item)];
-                    if (rt.musicTrack >= 0 && host.stop_music) host.stop_music();
-                    if (host.play_music && !host.play_music(item.file, float(m->gain)))
+                    if (rt.musicTrack >= 0 && host.stop_music) host.stop_music(e);
+                    if (host.play_music && !host.play_music(e, item.file, silent ? 0.0f : float(m->gain)))
                         warn_once(doc.path + "|music|" + item.file, "Timeline " + doc.path + ": the music '" +
                                                                         item.file +
                                                                         "' could not start (is the file there?)");
                     rt.musicTrack = m->track;
                     rt.musicItem = m->item;
                 } else if (m) {
-                    if (host.set_music_gain) host.set_music_gain(float(m->gain));
+                    if (host.set_music_gain) host.set_music_gain(e, silent ? 0.0f : float(m->gain));
                 } else if (rt.musicTrack >= 0) {
-                    if (host.stop_music) host.stop_music();
+                    if (host.stop_music) host.stop_music(e);
                     rt.musicTrack = rt.musicItem = -1;
                 }
+                rt.musicMuted = silent && rt.musicTrack >= 0;
             }
             if (host.present && (!sample.cards.empty() || !sample.fades.empty() || rt.presented)) {
                 host.present(e, sample);
                 rt.presented = !sample.cards.empty() || !sample.fades.empty();
             }
         }
+        if (!wasPlaying && rt.musicTrack >= 0 && !rt.musicMuted) {
+            // `playing` was set to false (a pause): the music goes silent until it plays again.
+            if (host.set_music_gain) host.set_music_gain(e, 0.0f);
+            rt.musicMuted = true;
+        }
         if (ended) {
+            if (rt.musicTrack >= 0) {
+                if (host.stop_music) host.stop_music(e);
+                rt.musicTrack = rt.musicItem = -1;
+                rt.musicMuted = false;
+            }
             tl.playing = false;
             rt.finished = true;
             send(world, e, host, "timeline.ended", event_data(world, e, tl, rt.clock));
@@ -1363,11 +1383,11 @@ Result<void> timeline_play(World& world, Entity e, double from, std::optional<bo
     auto need = need_timeline(world, e);
     if (!need) return need.error();
     Timeline& tl = **need;
-    auto doc = prepare(tl);
-    if (!doc) return doc.error();
     if (!std::isfinite(from) || from < 0.0)
         return make_error("`from` must be a number of seconds from 0, got " + std::to_string(from),
                           "Example: \"from\": 5.");
+    auto doc = prepare(tl);
+    if (!doc) return doc.error();
     TimelineRuntime& rt = tl.rt;
     const bool wasOn = rt.musicTrack >= 0 || rt.presented;
     if (wasOn) rt.stopRequested = true;  // starting over: the next step removes what the last play left

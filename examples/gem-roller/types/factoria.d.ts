@@ -11601,12 +11601,12 @@ declare module "factoria" {
      */
     loop: boolean;
     /**
-     * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed.
+     * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false).
      * @since unreleased
      */
     speed: number;
     /**
-     * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (a sound or music already playing is not paused). Becomes false when a timeline that does not loop ends.
+     * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends.
      * @since unreleased
      */
     playing: boolean;

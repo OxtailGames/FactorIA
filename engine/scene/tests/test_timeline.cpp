@@ -675,6 +675,7 @@ struct Rec {
     std::vector<std::string> log;
     std::map<std::string, std::shared_ptr<const TimelineDoc>> docs;
     int presents = 0;
+    float lastGain = -1.0f;
     std::size_t lastCards = 0, lastFades = 0;
     TimelineHost host() {
         TimelineHost h;
@@ -682,12 +683,15 @@ struct Rec {
             log.push_back("sound " + f + " " + bus + " " + std::to_string(int(v * 100)));
             return true;
         };
-        h.play_music = [this](const std::string& f, float g) {
+        h.play_music = [this](Entity, const std::string& f, float g) {
             log.push_back("music " + f + " " + std::to_string(int(g * 100)));
             return true;
         };
-        h.set_music_gain = [this](float) { ++gainCalls; };
-        h.stop_music = [this]() { log.push_back("stop_music"); };
+        h.set_music_gain = [this](Entity, float g) {
+            ++gainCalls;
+            lastGain = g;
+        };
+        h.stop_music = [this](Entity) { log.push_back("stop_music"); };
         h.play_animation = [this](Entity, const std::string& clip, float speed, bool loop) {
             log.push_back("anim " + clip + " " + std::to_string(int(speed * 10)) + (loop ? " loop" : ""));
             return true;
@@ -1000,4 +1004,48 @@ TEST_CASE("timeline: a timeline on an inactive entity waits, and a track that na
     update_timeline(s.w, 1.0f, host);
     CHECK(game_events(s.w, "half") == 1);  // the rest played
     CHECK(s.tl->time == doctest::Approx(1.0f));
+}
+
+TEST_CASE("timeline: its music is silenced while the clock does not move and comes back, and a switched-off entity "
+          "shows nothing") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 6, "tracks": [
+        {"kind": "card", "name": "c", "items": [{"at": 0, "duration": 6, "text": "Title"}]},
+        {"kind": "music", "name": "m", "items": [{"at": 0, "duration": 5, "music": "m.ogg", "volume": 0.8}]}]})"));
+    Scene s(doc);
+    s.tl->playing = true;
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 0.5f, host);
+    CHECK(count_of(s.rec.log, "music m.ogg 80") == 1);
+    CHECK(s.rec.lastGain == doctest::Approx(-1.0f));  // started, not retuned yet
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.8f));
+    // time.scale 0: dt is 0, the music goes silent and the clock stays
+    update_timeline(s.w, 0.0f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.0f));
+    CHECK(s.tl->time == doctest::Approx(1.0f));
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.8f));  // it plays again: the volume is back
+    // `playing` false is a pause too
+    s.tl->playing = false;
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.0f));
+    const int calls = s.rec.gainCalls;
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.gainCalls == calls);  // silenced once, not every step
+    s.tl->playing = true;
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.8f));
+    // switched off: the card and the music go; switched on, they start again
+    s.w.set_active(s.director, false);
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastCards == 0);
+    CHECK(count_of(s.rec.log, "stop_music") == 1);
+    s.w.set_active(s.director, true);
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastCards == 1);
+    CHECK(count_of(s.rec.log, "music m.ogg 80") == 2);
+    // the end of the timeline stops the music the item had not ended yet (it lasts to the end of its item at 5 s: the timeline is 6 s)
+    for (int i = 0; i < 40 && s.tl->playing; ++i) update_timeline(s.w, 0.5f, host);
+    CHECK_FALSE(s.tl->playing);
+    CHECK(count_of(s.rec.log, "stop_music") == 2);
 }

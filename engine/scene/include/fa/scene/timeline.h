@@ -262,10 +262,17 @@ TimelineStep step_timeline(const TimelineDoc& doc, double time, double dt, bool 
 struct TimelineHost {
     // Plays a one-shot sound; returns false when it could not start (logged by the caller once).
     std::function<bool(const std::string& file, float volume, const std::string& bus)> play_sound;
-    // Starts a music file or song; `gain` follows the item's fades, and is set again by update_timeline while the music plays.
-    std::function<bool(const std::string& file, float gain)> play_music;
-    std::function<void(float gain)> set_music_gain;
-    std::function<void()> stop_music;
+    // Music of the Timeline `timeline` (each Timeline has its own: a song of its own, and the one music track of the mixer when it is
+    // the last to start a music file). play_music starts a music file or song; `gain` follows the item's fades, and
+    // set_music_gain sets it again every step while the music plays (0 while the timeline does not advance: paused, time.scale 0,
+    // `playing` false). stop_music ends the music this Timeline started. The mixer has no start position for music: it always
+    // starts from its beginning, however late in the item the timeline is when it starts the music (after a seek or `from`).
+    std::function<bool(Entity timeline, const std::string& file, float gain)> play_music;
+    std::function<void(Entity timeline, float gain)> set_music_gain;
+    std::function<void(Entity timeline)> stop_music;
+    // Called at the start of every update_timeline: drops what the host holds for Timeline entities that are gone (destroyed, or
+    // the scene was reloaded): their overlay entities and their music.
+    std::function<void()> sweep;
     // Starts an animation clip on an entity (the Animator's play, with the item's speed and loop).
     std::function<bool(Entity entity, const std::string& clip, float speed, bool loop)> play_animation;
     // Calls a command; returns "" when it worked, else what went wrong.
@@ -287,7 +294,9 @@ struct TimelineHost {
 // into the world (the reflected fields, so a camera track moves the Camera component, never the renderer), and sends the one-shot
 // items and the sampled cards and fades to the host. At the end it sends the game event "timeline.ended" {id, path, time} and clears
 // `playing`; the last picture stays (fades hold) until the timeline plays again or is stopped. Run once per FIXED step, like
-// update_vfx, after update_animators (a track wins over a clip that animates the same field). Defined in fa_scene (timeline.cpp).
+// update_vfx, after the animators, the sprite animators and the particles (a track wins over a clip that animates the same field).
+// A Timeline whose entity is not active in the hierarchy does not advance and shows nothing (its music stops, its cards and fades go).
+// Defined in fa_scene (timeline.cpp).
 void update_timeline(World& world, float dt, const TimelineHost& host);
 
 // What the commands and scripts do to a Timeline component. All act on the component and take effect at the next update_timeline.

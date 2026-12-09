@@ -4503,12 +4503,13 @@ void register_builtin_components(TypeRegistry& r) {
                "game event \"timeline.ended\", holds its last picture and `playing` becomes false.")
         .field("speed", &Timeline::speed,
                "Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every "
-               "track together; the sounds and animations it starts keep their own speed.")
+               "track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 "
+               "is clamped to that range (0 does not pause: set `playing` to false).")
         .range(0.05f, 20)
         .field("playing", &Timeline::playing,
                "Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false "
-               "to pause (a sound or music already playing is not paused). Becomes false when a timeline that does "
-               "not loop ends.")
+               "to pause (the music of the timeline is silenced until it plays again; a sound already playing "
+               "finishes). Becomes false when a timeline that does not loop ends.")
         .runtime_only()
         .field("time", &Timeline::time,
                "Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the "

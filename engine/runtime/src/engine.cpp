@@ -983,12 +983,6 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             update_vfx(world, float(fixedDt * scale), vfxHost);
         }
         {
-            // Timelines (Timeline components, timeline.play) follow the game clock too, after the animators and the effects so a track
-            // wins over a clip that animates the same field. Their cards and fades are entities the renderer draws like any other.
-            ProfSystemScope prof(ProfSystem::Animation);
-            update_timeline(world, float(fixedDt * scale), timelineHost);
-        }
-        {
             // The SpriteAnimators (clip time, frame, frame events, clipEnded, Sprite.region) and the particles (emission, motion,
             // deaths, autoDestroy) follow the game clock too. They live in fa_scene, not in the renderer: a game with no graphics
             // (--no-graphics, no EGL) steps them exactly like one with a window. Before the events below are dispatched, so what
@@ -996,6 +990,14 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::Animation);
             update_sprite_animators(world, float(fixedDt * scale));
             world.particles().update(world, float(fixedDt * scale));
+        }
+        {
+            // Timelines (Timeline components, timeline.play) follow the game clock too. They run after every system that animates a
+            // field (the animators, the effects, the sprite animators and the particles), so a track wins over a clip that animates
+            // the same field, and before the events are dispatched, so the "timeline.ended" and the events a timeline sends reach the
+            // scripts in this same step. Their cards and fades are entities the renderer draws like any other.
+            ProfSystemScope prof(ProfSystem::Animation);
+            update_timeline(world, float(fixedDt * scale), timelineHost);
         }
         // Floating origin: the end of the fixed step is where the origin may move, after everything that moves things ran and
         // before the events are dispatched, so a script hears `originShifted` in the step that rebased.

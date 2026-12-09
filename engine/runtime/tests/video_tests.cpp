@@ -350,3 +350,47 @@ TEST_CASE("run_headless: --timeline errors come before the first frame and teach
     CHECK(run_headless(c, o, &report) == 2);
     CHECK(report["error"].get<std::string>().find("/tracks/0/items/0/at") != std::string::npos);
 }
+
+TEST_CASE("run_headless: --timeline at fixedHz 50 and with a Timeline that has a speed: the frame count follows both") {
+    // 2 s at 50 Hz: 100 steps, plus the one that shows the end
+    {
+        Project p("timeline50", kSilentScene);
+        std::string project = kProject;
+        project.replace(project.find("\"fixedHz\": 60"), 13, "\"fixedHz\": 50");
+        p.write("factoria.json", project);
+        p.write("assets/two.timeline.json", R"({"format":"factoria.timeline/1","duration":2,"tracks":[
+          {"kind":"fade","name":"fade","items":[{"at":1,"duration":1,"from":0,"to":1,"color":"#000000"}]}]})");
+        HeadlessRunOptions o;
+        o.frames = 600;
+        o.timeline = "assets/two.timeline.json";
+        o.framesFromTimeline = true;
+        o.videoOutPath = (p.dir / "fifty.avi").generic_string();
+        Json report;
+        REQUIRE_MESSAGE(run_headless(p.config(), o, &report) == 0, report.dump());
+        CHECK(report["timeline"]["ended"] == true);
+        CHECK(report["videoFrames"].get<int>() >= 100);
+        CHECK(report["videoFrames"].get<int>() <= 102);
+        AviInfo a = parse_avi(p.dir / "fifty.avi");
+        REQUIRE(a.ok);
+        CHECK(a.usPerFrame == 20000);
+    }
+    // a Timeline of the scene at speed 0.5 takes twice the steps; the limit is not the 31 of the document's length at speed 1
+    {
+        const char* scene = R"({"format":"factoria.scene/1","entities":[
+          {"id":"cam","components":{"Camera":{"clearColor":"#203040"}}},
+          {"id":"director","components":{"Timeline":{"path":"assets/half.timeline.json","speed":0.5}}}]})";
+        Project p("timelinespeed", scene);
+        p.write("assets/half.timeline.json", R"({"format":"factoria.timeline/1","duration":0.5,"tracks":[
+          {"kind":"event","name":"e","items":[{"at":0.4,"name":"late"}]}]})");
+        HeadlessRunOptions o;
+        o.frames = 600;
+        o.timeline = "assets/half.timeline.json";
+        o.framesFromTimeline = true;
+        o.videoOutPath = (p.dir / "half.avi").generic_string();
+        Json report;
+        REQUIRE_MESSAGE(run_headless(p.config(), o, &report) == 0, report.dump());
+        CHECK(report["timeline"]["ended"] == true);
+        CHECK(report["videoFrames"].get<int>() >= 60);
+        CHECK(report["videoFrames"].get<int>() <= 63);
+    }
+}

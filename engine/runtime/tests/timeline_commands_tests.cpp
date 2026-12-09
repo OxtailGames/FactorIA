@@ -178,10 +178,15 @@ TEST_CASE("timeline.play: a path makes the Timeline entity; the tracks, sound an
     CHECK(log.result["plays"][0]["path"] == "assets/sfx/beep.wav");
     CHECK(log.result["plays"][0]["bus"] == "ui");
     CHECK(count_named(e.world(), "timeline card") == 1);
-    // the card is a screen-space Text child of the Timeline entity, drawn like any other
+    // the card is a screen-space Text on an entity of its own (a root, not a child of the Timeline entity), drawn like any other
     const Entity timeline = e.world().find_by_id(id);
-    REQUIRE(e.world().children(timeline).size() >= 1);
-    const Entity card = e.world().children(timeline)[0];
+    CHECK(e.world().children(timeline).empty());
+    Entity card = kNullEntity;
+    for (Entity c2 : e.world().entities_with(&World::type_of<Text>()))
+        if (e.world().alive(c2) && e.world().info(c2).name == "timeline card") card = c2;
+    REQUIRE_FALSE(card.is_null());
+    CHECK(e.world().parent(card).is_null());
+    CHECK(e.world().info(card).scriptSpawned);
     REQUIRE(e.world().get<Text>(card));
     CHECK(e.world().get<Text>(card)->text == "Hello");
     CHECK(e.world().get<Text>(card)->space == RenderSpace::Screen);
@@ -224,7 +229,8 @@ TEST_CASE("timeline.seek, timeline.stop and the same calls at the same frames gi
         const Json sought = call_ok(e, "timeline.seek", R"({"t":1.5})");
         CHECK(sought["time"].get<double>() == doctest::Approx(1.5));
         e.step(1);
-        CHECK(e.world().get<Transform>(e.world().find_by_id("hero"))->position.x == doctest::Approx(75.0f).epsilon(0.02));
+        CHECK(e.world().get<Transform>(e.world().find_by_id("hero"))->position.x ==
+              doctest::Approx(75.0f).epsilon(0.02));
         CHECK(count_named(e.world(), "timeline card") == 0);  // the card ended at 1.5 s
         call_ok(e, "timeline.stop", "{}");
         e.step(2);
@@ -245,10 +251,13 @@ TEST_CASE("timeline.play: errors name the problem and the fix") {
     REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
     CHECK(error_of(e, "timeline.play", "{}").find("no Timeline entity") != std::string::npos);
     CHECK(error_of(e, "timeline.seek", R"({"t":1})").find("no Timeline entity") != std::string::npos);
-    CHECK(error_of(e, "timeline.play", R"({"path":"assets/timelines/nope.timeline.json"})").find("nope.timeline.json") != std::string::npos);
+    CHECK(
+        error_of(e, "timeline.play", R"({"path":"assets/timelines/nope.timeline.json"})").find("nope.timeline.json") !=
+        std::string::npos);
     CHECK(error_of(e, "timeline.play", R"({"entity":"hero"})").find("no Timeline component") != std::string::npos);
     CHECK(error_of(e, "timeline.play", R"({"entity":"hreo"})").find("hero") != std::string::npos);  // did you mean
-    CHECK(error_of(e, "timeline.play", R"({"path":"assets/timelines/clip.timeline.json","from":-1})").find("/from") != std::string::npos);
+    CHECK(error_of(e, "timeline.play", R"({"path":"assets/timelines/clip.timeline.json","from":-1})").find("/from") !=
+          std::string::npos);
     CHECK(error_of(e, "timeline.seek", "{}").find("'t'") != std::string::npos);
     CHECK(error_of(e, "timeline.seek", R"({"t":"soon"})").find("/t") != std::string::npos);
     // an invalid file names the JSON pointer
@@ -305,8 +314,10 @@ TEST_CASE("timeline: scripts play timelines with the timeline API") {
     std::string err;
     REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
     auto& c = e.commands();
-    auto r = c.call("script.eval",
-                    Json::parse(R"j({"code":"const s = timeline.play('assets/timelines/clip.timeline.json', { from: 0.5 }); [s.playing, s.time, timeline.state().length]"})j"));
+    auto r = c.call(
+        "script.eval",
+        Json::parse(
+            R"j({"code":"const s = timeline.play('assets/timelines/clip.timeline.json', { from: 0.5 }); [s.playing, s.time, timeline.state().length]"})j"));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["value"][0] == true);
     CHECK(r.result["value"][1].get<double>() == doctest::Approx(0.5));
@@ -318,12 +329,211 @@ TEST_CASE("timeline: scripts play timelines with the timeline API") {
     auto stop = c.call("script.eval", Json::parse(R"j({"code":"timeline.stop(); timeline.state()[0].playing"})j"));
     REQUIRE_MESSAGE(stop.ok, stop.error.dump());
     CHECK(stop.result["value"] == false);
-    auto bad = c.call("script.eval", Json::parse(R"j({"code":"timeline.play('assets/timelines/nope.timeline.json')"})j"));
+    auto bad =
+        c.call("script.eval", Json::parse(R"j({"code":"timeline.play('assets/timelines/nope.timeline.json')"})j"));
     REQUIRE_FALSE(bad.ok);
     CHECK(bad.error["message"].get<std::string>().find("nope.timeline.json") != std::string::npos);
     auto wrong = c.call("script.eval", Json::parse(R"j({"code":"timeline.play(3)"})j"));
     REQUIRE_FALSE(wrong.ok);
     auto wrongSeek = c.call("script.eval", Json::parse(R"j({"code":"timeline.seek('now')"})j"));
     REQUIRE_FALSE(wrongSeek.ok);
+    e.shutdown();
+}
+
+namespace {
+
+const char* kSongFile = R"({
+  "format": "factoria.song/1", "tempo": 120, "volume": 1.0,
+  "mixer": {"master": {"loudness": "off", "limiter": false}},
+  "tracks": {"pad": {"instrument": "pad", "patterns": {"a": "(Am@3):1 | (F@3):1"}}},
+  "sections": [{"name": "main", "kind": "loop", "play": {"pad": "a"}}]})";
+
+// A card with a background and a song, both lasting 4 s of a 5 s timeline.
+const char* kShowClip = R"({
+  "format": "factoria.timeline/1", "duration": 5,
+  "tracks": [
+    {"kind": "card", "name": "titles", "items": [{"at": 0, "duration": 4, "text": "Hello", "fadeIn": 0.5,
+       "style": {"size": 0.1, "background": "#ff000080"}}]},
+    {"kind": "music", "name": "theme", "items": [{"at": 0, "duration": 4, "music": "assets/music/test.song.json", "volume": 0.7}]}
+  ]})";
+
+const char* kDirectorScene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "director", "name": "director", "components": { "Transform": { "position": [500, 300], "scale": [3, 3, 3] },
+        "Timeline": { "path": "assets/timelines/show.timeline.json", "autoplay": true } } }
+  ]})";
+
+Entity find_named(const World& w, const std::string& name) {
+    for (Entity e : w.entities_with(&World::type_of<EntityInfo>()))
+        if (w.alive(e) && w.info(e).name == name) return e;
+    return kNullEntity;
+}
+
+Json eval_js(Engine& e, const std::string& code) {
+    auto r = e.commands().call("script.eval", Json::object({{"code", code}}));
+    REQUIRE_MESSAGE(r.ok, code << ": " << r.error.dump());
+    return r.result["value"];
+}
+
+}  // namespace
+
+TEST_CASE("timeline cards: a style background is a Panel one layer below the text, sized from it, with the card's "
+          "opacity; the overlay is roots") {
+    TempProject p(kDirectorScene);
+    p.put("assets/timelines/show.timeline.json", kShowClip);
+    p.put("assets/music/test.song.json", kSongFile);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    e.step(16);  // 0.25 s into the 0.5 s fade in: the card is half opaque
+    const Entity card = find_named(e.world(), "timeline card");
+    const Entity box = find_named(e.world(), "timeline card box");
+    REQUIRE_FALSE(card.is_null());
+    REQUIRE_FALSE(box.is_null());
+    const Text* t = e.world().get<Text>(card);
+    const Panel* pn = e.world().get<Panel>(box);
+    REQUIRE(t);
+    REQUIRE(pn);
+    CHECK(pn->layer == t->layer - 1);
+    // the colour of the style, with its alpha (0.5) times the opacity of the card (about half)
+    CHECK(pn->color.r == doctest::Approx(1.0f).epsilon(0.01));
+    CHECK(pn->color.a > 0.15f);
+    CHECK(pn->color.a < 0.35f);
+    // the size is the measured text plus a margin of 0.4 and 0.2 font sizes
+    CHECK(pn->size.x > 0.8f * t->fontSize);
+    CHECK(pn->size.y >= 1.2f * t->fontSize * 0.99f);
+    CHECK(pn->anchor.x == doctest::Approx(0.5f));
+    // the overlay does not belong to the Timeline entity: roots, so its moved and scaled transform changes nothing
+    CHECK(e.world().parent(card).is_null());
+    CHECK(e.world().parent(box).is_null());
+    CHECK(e.world().info(box).scriptSpawned);
+    CHECK(e.world().get<Transform>(card)->position.x == doctest::Approx(0.0f));
+    CHECK(e.world().get<Transform>(card)->scale.x == doctest::Approx(1.0f));
+    e.step(60);  // fully in
+    CHECK(e.world().get<Panel>(find_named(e.world(), "timeline card box"))->color.a ==
+          doctest::Approx(0.5f).epsilon(0.02));
+    e.shutdown();
+}
+
+TEST_CASE("timeline: the ended event reaches a script, end to end") {
+    TempProject p;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    eval_js(e, "globalThis.endedCount = 0; globalThis.endedPath = ''; "
+               "world.on('timeline.ended', (d) => { endedCount++; endedPath = d.path; })");
+    call_ok(e, "timeline.play", R"({"path":"assets/timelines/clip.timeline.json"})");
+    e.step(60);
+    CHECK(eval_js(e, "endedCount").get<int>() == 0);
+    e.step(80);
+    CHECK(eval_js(e, "endedCount").get<int>() == 1);
+    CHECK(eval_js(e, "endedPath").get<std::string>() == "assets/timelines/clip.timeline.json");
+    e.step(30);
+    CHECK(eval_js(e, "endedCount").get<int>() == 1);  // once
+    e.shutdown();
+}
+
+TEST_CASE("timeline.play: a failure leaves no entity behind and keeps the path of the Timeline it was asked to play") {
+    TempProject p;
+    p.put("assets/timelines/bad.timeline.json", R"({"format":"factoria.timeline/1","duration":4,"tracks":[
+        {"kind":"command","items":[{"at":1,"command":"audio.bake"}]}]})");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    const int before = e.world().entity_count();
+    CHECK_FALSE(error_of(e, "timeline.play", R"({"path":"assets/timelines/bad.timeline.json"})").empty());
+    e.step(1);
+    CHECK(e.world().entity_count() == before);
+    CHECK(call_ok(e, "timeline.state", "{}")["count"] == 0);
+    CHECK(
+        error_of(e, "timeline.play", R"({"path":"assets/timelines/nope.timeline.json"})").find("nope.timeline.json") !=
+        std::string::npos);
+    e.step(1);
+    CHECK(call_ok(e, "timeline.state", "{}")["count"] == 0);
+    // a Timeline that exists keeps what it played when the new path is bad
+    const Json ok = call_ok(e, "timeline.play", R"({"path":"assets/timelines/clip.timeline.json"})");
+    const std::string id = ok["id"];
+    const std::string bad = R"({"entity":")" + id + R"(","path":"assets/timelines/bad.timeline.json"})";
+    CHECK_FALSE(error_of(e, "timeline.play", bad.c_str()).empty());
+    CHECK(e.world().get<Timeline>(e.world().find_by_id(id))->path == "assets/timelines/clip.timeline.json");
+    const std::string gone = R"({"entity":")" + id + R"(","path":"assets/timelines/nope.timeline.json"})";
+    CHECK_FALSE(error_of(e, "timeline.play", gone.c_str()).empty());
+    CHECK(e.world().get<Timeline>(e.world().find_by_id(id))->path == "assets/timelines/clip.timeline.json");
+    CHECK(call_ok(e, "timeline.state", "{}")["timelines"][0]["playing"] == true);
+    e.shutdown();
+}
+
+TEST_CASE("timeline: a scene reload with a card and music active leaves nothing behind, and the song plays again") {
+    TempProject p(kDirectorScene);
+    p.put("assets/timelines/show.timeline.json", kShowClip);
+    p.put("assets/music/test.song.json", kSongFile);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    e.step(20);
+    CHECK(count_named(e.world(), "timeline card") == 1);
+    CHECK(count_named(e.world(), "timeline music") == 1);
+    call_ok(e, "scene.reload", "{}");
+    e.step(1);
+    // the new scene starts its own timeline (autoplay): one card, one song player, not two
+    e.step(20);
+    CHECK(count_named(e.world(), "timeline card") == 1);
+    CHECK(count_named(e.world(), "timeline music") == 1);
+    CHECK(count_named(e.world(), "timeline card box") == 1);
+    const Entity music = find_named(e.world(), "timeline music");
+    REQUIRE_FALSE(music.is_null());
+    CHECK(e.world().get<MusicPlayer>(music)->song == "assets/music/test.song.json");
+    // a scene without the Timeline: no overlay, no music
+    p.put("scenes/empty.scene.json",
+          R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}}]})");
+    call_ok(e, "scene.load", R"({"path":"scenes/empty.scene.json"})");
+    e.step(5);
+    CHECK(count_named(e.world(), "timeline card") == 0);
+    CHECK(count_named(e.world(), "timeline card box") == 0);
+    CHECK(count_named(e.world(), "timeline music") == 0);
+    e.shutdown();
+}
+
+TEST_CASE("timeline: destroying the Timeline entity takes its overlay and music with it") {
+    TempProject p(kDirectorScene);
+    p.put("assets/timelines/show.timeline.json", kShowClip);
+    p.put("assets/music/test.song.json", kSongFile);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    e.step(20);
+    REQUIRE(count_named(e.world(), "timeline card") == 1);
+    REQUIRE(count_named(e.world(), "timeline music") == 1);
+    e.world().destroy(e.world().find_by_id("director"));
+    e.step(3);
+    CHECK(count_named(e.world(), "timeline card") == 0);
+    CHECK(count_named(e.world(), "timeline card box") == 0);
+    CHECK(count_named(e.world(), "timeline music") == 0);
+    e.shutdown();
+}
+
+TEST_CASE("timeline.play on a Timeline that already has an overlay: the new run replaces it, one card and one box") {
+    TempProject p(kDirectorScene);
+    p.put("assets/timelines/show.timeline.json", kShowClip);
+    p.put("assets/music/test.song.json", kSongFile);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    e.step(30);
+    REQUIRE(count_named(e.world(), "timeline card") == 1);
+    call_ok(e, "timeline.play", R"({"entity":"director","from":0})");
+    e.step(30);
+    CHECK(count_named(e.world(), "timeline card") == 1);
+    CHECK(count_named(e.world(), "timeline card box") == 1);
+    CHECK(count_named(e.world(), "timeline music") == 1);
+    // a second play on the same entity into a timeline with no card: the old card goes
+    p.put("assets/timelines/empty.timeline.json", R"({"format":"factoria.timeline/1","duration":3,"tracks":[]})");
+    call_ok(e, "timeline.play", R"({"entity":"director","path":"assets/timelines/empty.timeline.json"})");
+    e.step(3);
+    CHECK(count_named(e.world(), "timeline card") == 0);
+    CHECK(count_named(e.world(), "timeline card box") == 0);
+    CHECK(count_named(e.world(), "timeline music") == 0);
     e.shutdown();
 }

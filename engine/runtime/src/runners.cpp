@@ -781,8 +781,14 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                 return finish(2);
             }
         if (options.framesFromTimeline) {
-            // The timeline's length in fixed steps, and two more for the step that reaches the end and the one that shows it.
-            frameLimit = int(std::min(1.0e8, std::ceil((*doc)->duration / engine.fixed_dt()) + 2.0));
+            // The timeline's length in fixed steps at the speed it really runs (Timeline.speed, clamped like the system does, times the
+            // game's time.scale; a scale of 0 counts as 1, the run ends when the timeline does), and two more for the step that reaches
+            // the end and the one that shows it. A looping timeline never ends: the run lasts one lap, `--frames` says more.
+            const Timeline* tl = I.world.get<Timeline>(timelineEntity);
+            double rate = std::clamp(double(tl ? tl->speed : 1.0f), 0.05, 20.0);
+            const double scale = I.scripts.time_scale();
+            if (scale > 0.0) rate *= scale;
+            frameLimit = int(std::min(1.0e8, std::ceil((*doc)->duration / (engine.fixed_dt() * rate)) + 2.0));
         }
     }
 

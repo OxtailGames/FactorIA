@@ -12,8 +12,9 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   `docs.read animation-timeline` describes the format. A `Timeline` plays (M86): `autoplay`, `timeline.play`, `timeline.stop`, `timeline.seek`
   and `timeline.state` (and `timeline.*` in scripts) move properties, start animations, sounds and music, send events, call the allowed
   commands and draw cards and fades as an overlay of entities, once per fixed step. `factoria run --timeline FILE --record-video out.avi`
-  records one, as long as the timeline unless `--frames` says otherwise. Not yet: the card `background`, and seeking music into the middle
-  of a song (a seek starts the song from its beginning).
+  records one, as long as the timeline unless `--frames` says otherwise. Cards with a style `background` get a box behind the text; the
+  overlay entities are scene roots, so a Timeline on a moving entity does not move them. The mixer cannot start music in the middle of a
+  song, so a seek or `from` starts the music of that item from its beginning; the music is silenced while the timeline does not advance.
 - **Pixel-art rules skill (M85).** The engine skill `pixel-art-rules` (with `checklist.md`) says in short, concrete rules what
   makes pixel art read well (silhouette and 1x, outlines, clusters, ramps with hue shifting, banding, pillow shading,
   dithering, hand anti-aliasing, animation timing) and which command checks each one. It is offered to the artist and,
