@@ -12,6 +12,12 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   `<private>...</private>` is never stored, nor proposed or accepted as a project fact. A broken file is reported with its JSON pointer
   and kept as `memory.json.broken`.
 - **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere. The Project panel's delete question lists those references first.
+- **Menu look check (M87).** `ui.lint` loads each scene with UI and finds the generic look: a label with no `font`, a font or size outside
+  the project's, three labels of one size and weight, a centred stack of identical buttons with no primary, text under the minimum
+  contrast, uneven or off-unit spacing and colours outside the palette. Each finding has the entity, its rectangle, what was measured,
+  what was expected and a fix. The project's `DESIGN.md` gets a `## UI` section the engine reads (fonts, type scale, spacing unit,
+  button variants, palette, minimum contrast); new projects get a commented one, and a malformed line fails with its line number.
+  `docs.read menus --heading "Checking a menu's look"` has the rules.
 
 ## 0.52.0
 
