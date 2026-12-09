@@ -101,10 +101,13 @@ public:
     }
 
     // ---- commands (game thread). Each returns false with `error` set when it cannot be done.
-    // Starts the song at section `section` (-1: the beginning) at once; whatever played is cut after a short fade.
-    bool start(std::shared_ptr<const MusicSource> src, int section, float intensity, std::string* error);
+    // Starts the song at section `section` (-1: the beginning) at once; whatever played is cut after a short fade. `startFrame` >= 0
+    // (song frames, kMusicRate Hz) starts it there instead, and `section` is ignored; a frame past the end wraps inside the loop when
+    // the transport loops (the loop sections, else the whole song), and else leaves nothing to play.
+    bool start(std::shared_ptr<const MusicSource> src, int section, float intensity, std::string* error,
+               double startFrame = -1.0);
     // The same without holding the source: the caller keeps it alive while capture() lists it. Allocates nothing with a null `error`.
-    bool start(const MusicSource* src, int section, float intensity, std::string* error);
+    bool start(const MusicSource* src, int section, float intensity, std::string* error, double startFrame = -1.0);
     // What start() refuses, checked ahead (the game side validates before it queues the command): false with `error` set.
     static bool check_start(const MusicSource* src, int section, std::string* error);
     // Fades the music out over `fade` seconds when the boundary comes (None: now).

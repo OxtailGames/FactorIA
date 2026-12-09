@@ -13,7 +13,9 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 - **Beats and bars of any music (M86).** `audio.beats {path, minBpm?, maxBpm?, meter?}` returns the beats and bar starts of a
   piece of music in seconds: exact from the data for a `.song.json`, estimated for a .wav, .ogg, .mp3 or .qoa file (onset
   strength, tempo by autocorrelation, beats by dynamic programming, bars by accent), with a `confidence` and a message for
-  silence or music with no steady beat. The engine library has `song_beat_times` and `detect_beats` (`fa/audio/analysis.h`).
+  silence or music with no steady beat (`confidence` is the autocorrelation of the onset strength at the beat period: below 0.35, white noise
+  included, there is no steady beat; clicks on a grid give 0.8 to 1). `detect_beats` takes rates from 8000 to 384000 Hz, reads NaN and
+  infinite samples as silence, and `beatsPerBar` is the meter even when no beat is found. The engine library has `song_beat_times` and `detect_beats` (`fa/audio/analysis.h`).
   `docs.read animation-timeline` describes the format. The commands `timeline.create`, `timeline.set`, `timeline.add_track`,
   `timeline.set_track`, `timeline.remove_track`, `timeline.set_keys`, `timeline.remove_keys`, `timeline.move_keys`, `timeline.add_item`,
   `timeline.set_item`, `timeline.remove_item`, `timeline.restore` (undo) and `timeline.check` make, edit and check one: every edit is
@@ -30,8 +32,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   and `timeline.state` (and `timeline.*` in scripts) move properties, start animations, sounds and music, send events, call the allowed
   commands and draw cards and fades as an overlay of entities, once per fixed step. `factoria run --timeline FILE --record-video out.avi`
   records one, as long as the timeline unless `--frames` says otherwise. Cards with a style `background` get a box behind the text; the
-  overlay entities are scene roots, so a Timeline on a moving entity does not move them. The mixer cannot start music in the middle of a
-  song, so a seek or `from` starts the music of that item from its beginning; the music is silenced while the timeline does not advance.
+  overlay entities are scene roots, so a Timeline on a moving entity does not move them. A seek or `from` into a music item starts its music
+  as far in as the picture is (the audio library's `play_music` and `music_play` take a start second; a `.song.json` starts at that second, an `.ogg` seeks
+  to it, other streamed formats decode up to it); the music is silenced while the timeline does not advance. A card's box is padded by the
+  font size as drawn (the text size option included).
 - **Pixel-art rules skill (M85).** The engine skill `pixel-art-rules` (with `checklist.md`) says in short, concrete rules what
   makes pixel art read well (silhouette and 1x, outlines, clusters, ramps with hue shifting, banding, pillow shading,
   dithering, hand anti-aliasing, animation timing) and which command checks each one. It is offered to the artist and,

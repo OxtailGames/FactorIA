@@ -1401,7 +1401,7 @@ A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the
 | `loop` | bool | `false` | True: at the end the timeline starts again from the beginning (the items at time 0 fire again). False (default): it ends, holds its last frame and `playing` becomes false. |
 | `speed` | float | `1.0` | Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. Range 0.05..20.0. |
 | `playing` | bool | `false` | Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause. Becomes false when a timeline that does not loop ends. Runtime-only (not saved). |
-| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek: the property tracks jump there and no sound, event or command in between fires. Range 0.0..1000000.0. Runtime-only (not saved). |
+| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`. Range 0.0..1000000.0. Runtime-only (not saved). |
 | `duration` | float | `0.0` | Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only. Runtime-only (not saved). |
 
 ## UI

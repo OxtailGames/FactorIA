@@ -217,6 +217,74 @@ TEST_CASE("audio streaming: music, scene music and AudioSource stream too, pitch
     CHECK(fx.audio.stats()["decodedBytes"] == 0);
 }
 
+namespace {
+
+// Seconds 0-1 quiet (0.1), seconds 1-2 loud (0.8): where a music track starts shows in its first moments.
+std::vector<std::uint8_t> two_level_wav(int rate) {
+    std::vector<float> mono;
+    add_sine(mono, 1.0, 330.0, 0.1, rate);
+    add_sine(mono, 1.0, 330.0, 0.8, rate);
+    return wav_bytes(mono, 1, rate);
+}
+
+}  // namespace
+
+TEST_CASE("audio streaming: play_music with a start second begins that far into the file, decoded whole or streamed") {
+    Fixture fx;
+    for (int rate : {44100, 22050}) {
+        install(fx.dir, rate == 44100 ? "sounds/s44.wav" : "sounds/s22.wav", two_level_wav(rate));
+        install(fx.dir, rate == 44100 ? "sounds/w44.wav" : "sounds/w22.wav", two_level_wav(rate));
+    }
+    fx.write_assets(R"({"format": "factoria.assets/1", "assets": {
+        "sounds/s44.wav": {"import": {"stream": "always"}}, "sounds/s22.wav": {"import": {"stream": "always"}},
+        "sounds/w44.wav": {"import": {"stream": "never"}}, "sounds/w22.wav": {"import": {"stream": "never"}}}})");
+    for (const char* clip : {"sounds/s44.wav", "sounds/s22.wav", "sounds/w44.wav", "sounds/w22.wav"}) {
+        CAPTURE(clip);
+        const bool streamed = clip[7] == 's';
+        const auto first_half_second = [&](double start) {
+            fx.audio.stop_music(0.0f);
+            fx.run(0.1);
+            fx.audio.start_recording();
+            fx.audio.play_music(clip, 1.0f, 0.0f, false, start);
+            fx.run(0.5);
+            return fx.finish();
+        };
+        const Recording begin = first_half_second(0.0);
+        CHECK(begin.peak() > 0.05f);
+        CHECK(begin.peak() < 0.2f);  // the quiet second
+        const Recording late = first_half_second(1.0);
+        CHECK(late.peak() > 0.6f);                      // the loud second, from its first moment
+        const Recording mid = first_half_second(0.75);  // 0.25 s of quiet, then the loud part
+        CHECK(mid.peak(0, 8000) < 0.2f);
+        CHECK(mid.peak(16000) > 0.6f);
+        const Recording wrapped = first_half_second(3.0);  // the clip is 2 s long and loops: 3 s is 1 s in
+        CHECK(wrapped.peak() > 0.6f);
+        const Recording nothing = first_half_second(std::nan(""));  // not a number: the beginning
+        CHECK(nothing.peak() < 0.2f);
+        CHECK(streams(fx, clip) == streamed);
+        // and plays on with no start second
+        fx.audio.play_music(clip, 0.5f, 0.0f, false);
+        CHECK(fx.audio.stats()["activeVoices"] == 1);
+        fx.audio.stop_music(0.0f);
+        fx.run(0.1);
+    }
+}
+
+TEST_CASE("audio streaming: a 3-minute OGG started at a second seeks there (no 100 s of decoding first)") {
+    Fixture fx;
+    const std::vector<std::uint8_t> ogg = fixture_bytes("music_3min.ogg");
+    REQUIRE(fs::write_bytes("assets/music.ogg", ogg.data(), ogg.size()).ok());
+    REQUIRE(fx.audio.load("assets/music.ogg"));
+    REQUIRE(streams(fx, "assets/music.ogg"));
+    // The tone sits at 0.05 and a beep (0.5) starts every 10 s (110 s is one): from 107 s the beep comes 3 s in.
+    fx.audio.start_recording();
+    fx.audio.play_music("assets/music.ogg", 1.0f, 0.0f, false, 107.0);
+    fx.run(3.6);
+    const Recording r = fx.finish();
+    CHECK(r.peak(0, 2 * 44100) < 0.1f);
+    CHECK(r.peak(3 * 44100 + 2000, 3 * 44100 + 4000) > 0.3f);
+}
+
 TEST_CASE("audio streaming: a 3-minute OGG plays with under 2 MB of decoded audio resident") {
     Fixture fx;
     const std::vector<std::uint8_t> ogg = fixture_bytes("music_3min.ogg");

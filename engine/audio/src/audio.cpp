@@ -365,6 +365,8 @@ struct MusicRt {
     struct Entry {            // how the source that arrives enters the transport
         bool set = false, hard = false;
         bool begin = false;  // crossfadeTo: the other song starts at its beginning, not at the component's startSection
+        double startSeconds =
+            0.0;  // > 0: starts this far into the song (music.play's startSeconds); wins over a section
         std::string section;
         std::optional<MusicQuantize> quantize;
         float bars = -1.0f;
@@ -1169,12 +1171,14 @@ struct Audio::Impl {
 
     // ---------------------------------------------------------------------------------------------------- streams
     // A new voice's decoding ring on a streamed clip, with its first frames decoded (null + *err when it cannot be opened).
+    // `startFrame` (44100 Hz frames of the clip) > 0 makes the ring begin there: its frame 0 is that frame of the clip.
     static std::shared_ptr<StreamRing> open_ring(const Clip& clip, bool loop, std::size_t frames, std::size_t* bytes,
-                                                 std::string* err) {
+                                                 std::string* err, std::uint64_t startFrame = 0) {
         auto decoder = audio_detail::open_decoder(clip.encoded->data(), clip.encoded->size(), clip.ext, err);
         if (!decoder) return nullptr;
-        auto ring =
-            std::make_shared<StreamRing>(audio_detail::Resampler(clip.encoded, std::move(decoder), loop), frames);
+        audio_detail::Resampler source(clip.encoded, std::move(decoder), loop);
+        if (startFrame > 0) source.skip(startFrame);
+        auto ring = std::make_shared<StreamRing>(std::move(source), frames);
         if (ring->claim()) {  // nobody else has it yet
             ring->fill(kStreamPrefill);
             *bytes = ring->resident_bytes();
@@ -1563,7 +1567,7 @@ struct Audio::Impl {
     // Starts `src` on the player (a crossfade when the transport plays and `hard` is false), after checking what the
     // transport would refuse. The source stays held until the mixer's state shows nothing reads it.
     bool send_start(MusicRt& rt, const std::shared_ptr<const MusicSource>& src, int section, float intensity,
-                    MusicQuantize q, float bars, bool hard, std::string* err) {
+                    MusicQuantize q, float bars, bool hard, std::string* err, double startFrame = -1.0) {
         if (!rt.ch) {
             *err = "every music channel is taken";
             return false;
@@ -1571,16 +1575,17 @@ struct Audio::Impl {
         if (!MusicTransport::check_start(src.get(), section, err)) return false;
         const MusicSource* raw = src.get();
         // A streamed song has the first chunks of where it starts decoded before the command runs.
-        music_prime(*raw, section >= 0 && std::size_t(section) < raw->map.sections.size()
+        music_prime(*raw, startFrame >= 0.0 ? std::min(startFrame, raw->map.playEnd)
+                          : section >= 0 && std::size_t(section) < raw->map.sections.size()
                               ? raw->map.spans[std::size_t(raw->map.sections[std::size_t(section)].firstSpan)].start
                               : 0.0);
-        chan_cmd(rt, CmdKind::Keep, [raw, section, intensity, q, bars, hard](MusicTransport& tr) {
+        chan_cmd(rt, CmdKind::Keep, [raw, section, intensity, q, bars, hard, startFrame](MusicTransport& tr) {
             const MusicSource* from = tr.source();
             if (tr.playing() && !hard && from) {
                 const float seconds = float(double(bars) * from->map.barFrames / double(kMusicRate));
                 tr.crossfade_to(raw, section, q, seconds, nullptr);
             } else {
-                tr.start(raw, section, intensity, nullptr);
+                tr.start(raw, section, intensity, nullptr, startFrame);
             }
         });
         rt.held.push_back({src, rt.lastSeq});
@@ -2277,16 +2282,22 @@ void Audio::reset_bus_effects() {
     im.snapshotName.clear();
 }
 
-void Audio::play_music(std::string_view clipPath, float volume, float fadeSeconds, bool persist) {
+void Audio::play_music(std::string_view clipPath, float volume, float fadeSeconds, bool persist, double startSeconds) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
     auto clip = im.get_clip(clipPath);
+    // Where in the clip it starts, in its 44100 Hz frames: a clip that loops wraps a start past its end.
+    std::uint64_t startFrame = 0;
+    if (clip && std::isfinite(startSeconds) && startSeconds > 0.0 && clip->frames > 0) {
+        startFrame = std::uint64_t(std::min(startSeconds, 1.0e7) * double(kRate));
+        startFrame %= clip->frames;
+    }
     PlayParams p;
     p.volume = volume;
     p.loop = true;
     p.bus = "music";
     // The track is already playing: not a new play (not logged), only a retune.
-    const bool retune = clip && im.live_voice(im.musicVoice) && im.musicPath == clip->path;
+    const bool retune = clip && startFrame == 0 && im.live_voice(im.musicVoice) && im.musicPath == clip->path;
     if (!retune) im.log_play(clipPath, p, true, "", clip != nullptr);
     if (!clip) return;
     if (retune) {
@@ -2312,7 +2323,7 @@ void Audio::play_music(std::string_view clipPath, float volume, float fadeSecond
     gv.priority = kMusicPriority;
     if (clip->encoded) {
         std::string err;
-        gv.stream = Impl::open_ring(*clip, true, kMusicStreamFrames, &gv.streamBytes, &err);
+        gv.stream = Impl::open_ring(*clip, true, kMusicStreamFrames, &gv.streamBytes, &err, startFrame);
         if (!gv.stream) {
             FA_ERROR("audio", "Music '{}' cannot be streamed: {}", clipPath, err);
             return;
@@ -2322,7 +2333,10 @@ void Audio::play_music(std::string_view clipPath, float volume, float fadeSecond
     im.drop_layers(std::max(fadeSeconds, 0.0f));
     if (im.musicVoice) im.fade_stop(im.musicVoice, fadeSeconds);
     MixVoice mv;
+    const bool streamed = gv.stream != nullptr;
     const VoiceId id = im.new_voice(std::move(gv), p, mv, nullptr);
+    if (id && !streamed && startFrame > 0)
+        mv.pos = double(startFrame);  // a whole clip starts at its frame (a ring began there)
     if (id) im.send_play(id, mv, fadeSeconds, CmdKind::Keep);
     im.musicVoice = id;
     im.musicPath = clip->path;
@@ -3200,7 +3214,9 @@ bool Audio::Impl::music_hand_over(MusicRt& rt, MusicPlayer& mp, std::string* ref
     const MusicQuantize q = rt.entry.quantize.value_or(mp.quantize);
     const float bars = rt.entry.bars >= 0.0f ? rt.entry.bars : mp.crossfadeBars;
     std::string err;
-    const bool ok = send_start(rt, rt.src, section, music_unit(mp.intensity), q, bars, rt.entry.hard, &err);
+    const double startFrame =
+        rt.entry.startSeconds > 0.0 ? std::round(std::min(rt.entry.startSeconds, 1.0e7) * double(kMusicRate)) : -1.0;
+    const bool ok = send_start(rt, rt.src, section, music_unit(mp.intensity), q, bars, rt.entry.hard, &err, startFrame);
     rt.entry = MusicRt::Entry{};
     if (ok) {
         rt.sent = rt.src;
@@ -3397,8 +3413,8 @@ Result<void> need_song_file(const char* call, std::string_view song) {
 }
 }  // namespace
 
-Result<void> Audio::music_play(World& world, Entity e, std::string_view song, std::string_view section,
-                               float intensity) {
+Result<void> Audio::music_play(World& world, Entity e, std::string_view song, std::string_view section, float intensity,
+                               double startSeconds) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
     MusicPlayer* mp = world.alive(e) ? world.get<MusicPlayer>(e) : nullptr;
@@ -3413,7 +3429,8 @@ Result<void> Audio::music_play(World& world, Entity e, std::string_view song, st
         return make_error("music.play: song '" + rt.song + "' has no section '" + std::string(section) + "'. " +
                               did_you_mean(section, rt.src->map.section_names()),
                           "Pick one of the song's sections.");
-    const bool already = mp->playing && same && section.empty() && rt.sent && rt.sent == rt.src;
+    const bool already =
+        mp->playing && same && section.empty() && !(startSeconds > 0.0) && rt.sent && rt.sent == rt.src;
     if (!song.empty()) mp->song = std::string(song);
     if (intensity >= 0.0f) mp->intensity = music_unit(intensity);
     if (already) return {};
@@ -3421,6 +3438,7 @@ Result<void> Audio::music_play(World& world, Entity e, std::string_view song, st
     rt.entry = MusicRt::Entry{};
     rt.entry.hard = true;
     rt.entry.section = std::string(section);
+    rt.entry.startSeconds = std::isfinite(startSeconds) && startSeconds > 0.0 ? startSeconds : 0.0;
     rt.sent.reset();
     return {};
 }

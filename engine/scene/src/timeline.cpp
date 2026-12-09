@@ -214,8 +214,11 @@ bool parse_style(Parser& p, const Json& style, const std::string& ptr, TimelineC
     return ok;
 }
 
+// `cardDuration` bounds each word's `t`; 0 or less means the card's own duration failed (already reported): the words are then
+// checked against the timeline's, so one bad duration does not become one more error per word.
 bool parse_words(Parser& p, const Json& words, const std::string& ptr, double cardDuration,
                  std::vector<TimelineWord>& out) {
+    if (cardDuration <= 0.0) cardDuration = p.duration;
     if (!words.is_array() || words.empty()) {
         p.err(ptr,
               words.is_array() ? "words must have at least one word"
@@ -258,7 +261,15 @@ bool parse_words(Parser& p, const Json& words, const std::string& ptr, double ca
                   "Words are in the order they are said: ascending t.");
             ok = false;
         }
-        if (!read_string(p, w, "text", wp, word.text, true, "Example: {\"t\": 0.4, \"text\": \"the\"}.")) ok = false;
+        if (!read_string(p, w, "text", wp, word.text, true, "Example: {\"t\": 0.4, \"text\": \"the\"}.")) {
+            ok = false;
+        } else if (word.text.size() > std::size_t(kTimelineMaxTextBytes)) {
+            p.err(wp + "/text",
+                  std::format("a word is {} bytes, a card holds at most {} in all", word.text.size(),
+                              kTimelineMaxTextBytes),
+                  "A word is a word: split the text into several cards.");
+            ok = false;
+        }
         if (ok) out.push_back(std::move(word));
     }
     return ok;
@@ -356,11 +367,18 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
                 }
             }
             if (auto it = j.find("words"); it != j.end()) {
+                // a failed duration leaves item.duration at 0 (read_number keeps `out` on error)
                 if (parse_words(p, *it, ptr + "/words", item.duration, item.words)) {
                     std::vector<std::string> parts;
                     for (const TimelineWord& w : item.words) parts.push_back(w.text);
                     const std::string joined = join(parts, " ");
-                    if (hasText && text != joined) {
+                    if (joined.size() > std::size_t(kTimelineMaxTextBytes)) {
+                        p.err(ptr + "/words",
+                              std::format("the words joined are {} bytes, a card holds at most {}", joined.size(),
+                                          kTimelineMaxTextBytes),
+                              "Split the words over several cards.");
+                        ok = false;
+                    } else if (hasText && text != joined) {
                         p.err(ptr + "/text", "text and words say different things: the words read \"" + joined + "\"",
                               "Leave `text` out (it is the words joined with a space), or make the words spell it.");
                         ok = false;
@@ -549,8 +567,14 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
         }
     }
     if (!names.insert(track.name).second) {
-        p.err(ptr + "/name", "two tracks are called '" + track.name + "'",
-              "Give each track its own `name` (or leave it out).");
+        if (j.contains("name"))
+            p.err(ptr + "/name", "two tracks are called '" + track.name + "'",
+                  "Give each track its own `name` (or leave it out).");
+        else
+            p.err(ptr,
+                  "this track has no `name`, so it is called '" + track.name +
+                      "' (its kind and position), and another track already has that name",
+                  "Give this track a `name`, or rename the other one.");
         ok = false;
     }
     if (auto it = j.find("muted"); it != j.end()) {
@@ -579,9 +603,20 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
             clipTrack["path"] = track.entity;
             for (const char* k : {"component", "field", "keys"})
                 if (j.contains(k)) clipTrack[k] = j[k];
+            // The clip reader only compares the channel of earlier tracks: key-less copies, so 64 tracks of 20000 keys
+            // are not copied 64 times.
             std::vector<ClipTrack> earlier;
-            for (const TimelineTrack& o : doc.tracks)
-                if (o.kind == TimelineTrackKind::Property) earlier.push_back(o.property);
+            for (const TimelineTrack& o : doc.tracks) {
+                if (o.kind != TimelineTrackKind::Property) continue;
+                ClipTrack& stub = earlier.emplace_back();
+                stub.path = o.property.path;
+                stub.pathIndex = o.property.pathIndex;
+                stub.component = o.property.component;
+                stub.field = o.property.field;
+                stub.spelled = o.property.spelled;
+                stub.channel = o.property.channel;
+                stub.channels = o.property.channels;
+            }
             std::vector<ClipIssue> clipIssues;
             ClipTrack parsed;
             if (parse_clip_track(clipTrack, ptr, float(p.duration), earlier, parsed, clipIssues)) {
@@ -1077,6 +1112,7 @@ void release(World& world, Entity e, TimelineRuntime& rt, const TimelineHost& ho
     if (rt.musicTrack >= 0) {
         if (host.stop_music) host.stop_music(e);
         rt.musicTrack = rt.musicItem = -1;
+        rt.musicSeeked = true;  // switched on again, the music starts where the picture is, not at its beginning
     }
     rt.musicMuted = false;
     if (rt.presented) {
@@ -1270,6 +1306,7 @@ void update_timeline(World& world, float dt, const TimelineHost& host) {
             seeked = true;
             rt.clock = std::isfinite(tl.time) ? std::clamp(double(tl.time), 0.0, doc.duration) : 0.0;
             rt.started = true;
+            rt.musicSeeked = true;
             rt.lastRaw.assign(doc.tracks.size(), nullptr);
             if (rt.clock < doc.duration) rt.finished = false;
         }
@@ -1305,10 +1342,16 @@ void update_timeline(World& world, float dt, const TimelineHost& host) {
                 // not move (time.scale 0, a paused game) it is silenced, and it gets its volume back when the clock runs again.
                 const bool silent = !(dt > 0.0f);
                 const TimelineMusicState* m = sample.music.empty() ? nullptr : &sample.music.front();
-                if (m && (rt.musicTrack != m->track || rt.musicItem != m->item)) {
+                // After a jump of the clock the music starts as far into the file as the picture is into the item; a seek inside
+                // the item that already plays starts it again there. An item that begins on its own starts at 0.
+                const bool jumped = rt.musicSeeked;
+                rt.musicSeeked = false;
+                const bool changed = m && (rt.musicTrack != m->track || rt.musicItem != m->item);
+                if (m && (changed || jumped)) {
                     const TimelineItem& item = doc.tracks[std::size_t(m->track)].items[std::size_t(m->item)];
+                    const double offset = jumped ? std::max(0.0, rt.clock - item.at) : 0.0;
                     if (rt.musicTrack >= 0 && host.stop_music) host.stop_music(e);
-                    if (host.play_music && !host.play_music(e, item.file, silent ? 0.0f : float(m->gain)))
+                    if (host.play_music && !host.play_music(e, item.file, silent ? 0.0f : float(m->gain), offset))
                         warn_once(doc.path + "|music|" + item.file, "Timeline " + doc.path + ": the music '" +
                                                                         item.file +
                                                                         "' could not start (is the file there?)");

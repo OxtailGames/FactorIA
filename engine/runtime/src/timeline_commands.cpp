@@ -13,6 +13,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/sprite_animator.h"
+#include "fa/scene/text_fit.h"
 #include "fa/scene/timeline.h"
 
 namespace fa {
@@ -161,8 +162,13 @@ void present(Engine::Impl& I, TimelineState& st, Entity timeline, const Timeline
             box = make_overlay_entity(w, "timeline card box");
             w.add<Panel>(box);
         }
-        const Vec2 measured = I.measure().textSize(*t);
-        const float padX = 0.4f * t->fontSize, padY = 0.2f * t->fontSize;
+        // measured is in UI units at the player's text size and the interface scale (the Text is screen space: the very size it is
+        // drawn at), so the margin is a share of the font size as drawn: scaled by the text size too, not by the interface scale
+        // (the panel is in UI units and is drawn k times as big with the text).
+        const VisualMeasure measure = I.measure();
+        const Vec2 measured = measure.textSize(*t);
+        const float drawnSize = t->fontSize * effective_text_scale(measure.textScale, t->maxTextScale);
+        const float padX = 0.4f * drawnSize, padY = 0.2f * drawnSize;
         if (Panel* p = w.get<Panel>(box)) {
             p->size = {measured.x + 2.0f * padX, measured.y + 2.0f * padY};
             p->anchor = item->position;
@@ -291,8 +297,8 @@ void register_timeline_commands(Engine& /*engine*/, Engine::Impl& I) {
     };
     // Music: a music file on the mixer's music track (the same file again only retunes its volume, which is how the fades of the item
     // reach it; the track is one for the whole game, so the Timeline that started a file last owns it), a .song.json on a MusicPlayer
-    // entity of the Timeline's own. The mixer starts music from its beginning, never from a position.
-    h.play_music = [&I, state](Entity timeline, const std::string& file, float gain) {
+    // entity of the Timeline's own. `startSeconds` > 0 (a seek or `from` into the item) starts the file or song that far in.
+    h.play_music = [&I, state](Entity timeline, const std::string& file, float gain, double startSeconds) {
         World& w = I.world;
         MusicSlot& slot = state->music[timeline.bits()];
         const float volume = std::clamp(gain, 0.0f, 1.0f);
@@ -305,13 +311,18 @@ void register_timeline_commands(Engine& /*engine*/, Engine::Impl& I) {
                 mp.playOnStart = false;
             }
             w.get<MusicPlayer>(slot.song)->volume = volume;
-            if (slot.file == file) return true;
+            if (slot.file == file && !(startSeconds > 0.0)) return true;
+            // The file is kept only once the song plays: a song that failed to start is tried again by the next call.
+            if (!I.audio.music_play(w, slot.song, file, {}, -1.0f, startSeconds).ok()) {
+                slot.file.clear();
+                return false;
+            }
             slot.file = file;
-            return I.audio.music_play(w, slot.song, file).ok();
+            return true;
         }
         slot.file = file;
         state->fileOwner = timeline.bits();
-        I.audio.play_music(file, gain, 0.0f, false);
+        I.audio.play_music(file, gain, 0.0f, false, startSeconds);
         return true;
     };
     h.set_music_gain = [&I, state](Entity timeline, float gain) {
@@ -328,12 +339,10 @@ void register_timeline_commands(Engine& /*engine*/, Engine::Impl& I) {
         auto it = state->music.find(timeline.bits());
         if (it == state->music.end()) return;
         MusicSlot& slot = it->second;
-        if (ends_with(slot.file, ".song.json")) {
-            if (alive(I.world, slot.song)) {
-                I.audio.music_stop(I.world, slot.song);
-                I.world.destroy(slot.song);
-            }
-        } else if (!slot.file.empty() && state->fileOwner == timeline.bits()) {
+        if (alive(I.world, slot.song)) {  // a song's player (also one that failed to start: its file is empty)
+            I.audio.music_stop(I.world, slot.song);
+            I.world.destroy(slot.song);
+        } else if (!slot.file.empty() && !ends_with(slot.file, ".song.json") && state->fileOwner == timeline.bits()) {
             I.audio.stop_music(0.0f);
             state->fileOwner = ~std::uint64_t(0);
         }

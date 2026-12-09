@@ -265,9 +265,10 @@ struct TimelineHost {
     // Music of the Timeline `timeline` (each Timeline has its own: a song of its own, and the one music track of the mixer when it is
     // the last to start a music file). play_music starts a music file or song; `gain` follows the item's fades, and
     // set_music_gain sets it again every step while the music plays (0 while the timeline does not advance: paused, time.scale 0,
-    // `playing` false). stop_music ends the music this Timeline started. The mixer has no start position for music: it always
-    // starts from its beginning, however late in the item the timeline is when it starts the music (after a seek or `from`).
-    std::function<bool(Entity timeline, const std::string& file, float gain)> play_music;
+    // `playing` false). stop_music ends the music this Timeline started. `startSeconds` is how far into the music file or song it
+    // starts: 0 when the item begins on its own, and the time since the item's `at` after a seek or `from` (the music then plays
+    // what the picture shows). A seek that lands inside the music item that already plays is a stop_music and a play_music again.
+    std::function<bool(Entity timeline, const std::string& file, float gain, double startSeconds)> play_music;
     std::function<void(Entity timeline, float gain)> set_music_gain;
     std::function<void(Entity timeline)> stop_music;
     // Called at the start of every update_timeline: drops what the host holds for Timeline entities that are gone (destroyed, or
