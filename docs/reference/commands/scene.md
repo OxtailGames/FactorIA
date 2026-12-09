@@ -223,11 +223,12 @@ Destroy an entity and its children.
 
 Capabilities: read, state
 
-Destruction is applied immediately when called outside a frame. Example: scene.destroy {"id":"coin_3"}
+Destruction is applied immediately when called outside a frame. With `expectedRevision` (the `revision` scene.get_entity returned) it is refused with code stale_revision when the entity changed since, and the hint carries the entity as it is now. Example: scene.destroy {"id":"coin_3"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Entity id (or name). |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check. |
 
 ## `scene.format` (modifies state)
 
@@ -248,11 +249,11 @@ A file that is not valid JSON is reported in `errors` with its file, line and co
 
 ## `scene.get_entity`
 
-Get one entity with every component field (including defaults and runtime values).
+Get one entity with every component field (including defaults and runtime values) and its revision.
 
 Capabilities: read
 
-Accepts the entity id or its name. Example: scene.get_entity {"id":"player"}
+Accepts the entity id or its name. `revision` is the entity's edit revision: a number that changes whenever a command, the editor's Inspector, undo or a script adds or removes a component, sets component fields, renames or re-ids it, enables or disables it or moves it in the hierarchy (not the movement that physics, feel and animation write every frame). Pass it as `expectedRevision` to scene.set_component, scene.remove_component, scene.set_parent or scene.destroy to refuse the edit when somebody else changed the entity since you read it. Example: scene.get_entity {"id":"player"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -286,11 +287,11 @@ Its position is the map's TOP-LEFT corner (+Y up, like Tilemap everywhere; an is
 
 ## `scene.list_entities`
 
-List entities (id, name, tags, components) with optional filters.
+List entities (id, name, tags, components, revision) with optional filters.
 
 Capabilities: read
 
-Filters: name (substring, case-insensitive), tag (exact), component (name). limit defaults to 100. Use scene.get_entity for full data. Example: scene.list_entities {"tag":"enemy","limit":20}
+Filters: name (substring, case-insensitive), tag (exact), component (name). limit defaults to 100. Each entity carries its `revision` (see scene.get_entity). Use scene.get_entity for full data. Example: scene.list_entities {"tag":"enemy","limit":20}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -381,12 +382,13 @@ Remove a component from an entity.
 
 Capabilities: read, state
 
-Transform and EntityInfo cannot be removed. Example: scene.remove_component {"id":"player","component":"Script"}
+Transform and EntityInfo cannot be removed. With `expectedRevision` (the `revision` scene.get_entity returned) it is refused with code stale_revision when the entity changed since, and the hint carries the component as it is now. Example: scene.remove_component {"id":"player","component":"Script"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `id` | string | yes |  |
-| `component` | string | yes |  |
+| `id` | string | yes | Entity id (or name). |
+| `component` | string | yes | Component name, e.g. Script. |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is removed and the call fails with stale_revision. Omitted: no check. |
 
 ## `scene.save` (modifies state)
 
@@ -407,7 +409,7 @@ Add a component to an entity (if missing) and set the given fields.
 
 Capabilities: read, state
 
-`fields` is a partial object; unspecified fields keep their value. A value outside a field's range (see api.components) is refused, and a bad field changes nothing: errors name the field, the allowed values and the range. A field with free-form JSON content (Script.props) is REPLACED as a whole by default; with `merge` true `fields` is an RFC 7386 JSON merge-patch instead: an object for such a field is merged into the current one recursively (keys you do not mention stay, a null value deletes the key), and a null for any other field resets it to its default. Example: scene.set_component {"id":"player","component":"Sprite","fields":{"color":"red"}}; change one prop and keep the rest: scene.set_component {"id":"level","component":"Script","fields":{"props":{"levelIndex":3,"oldProp":null}},"merge":true}. The scene's own settings are the component "SceneSettings", written with NO `id`: scene.set_component {"component":"SceneSettings","fields":{"skyMaterial":"materials/dusk.material.json"}}.
+`fields` is a partial object; unspecified fields keep their value. A value outside a field's range (see api.components) is refused, and a bad field changes nothing: errors name the field, the allowed values and the range. A field with free-form JSON content (Script.props) is REPLACED as a whole by default; with `merge` true `fields` is an RFC 7386 JSON merge-patch instead: an object for such a field is merged into the current one recursively (keys you do not mention stay, a null value deletes the key), and a null for any other field resets it to its default. Example: scene.set_component {"id":"player","component":"Sprite","fields":{"color":"red"}}; change one prop and keep the rest: scene.set_component {"id":"level","component":"Script","fields":{"props":{"levelIndex":3,"oldProp":null}},"merge":true}. The scene's own settings are the component "SceneSettings", written with NO `id`: scene.set_component {"component":"SceneSettings","fields":{"skyMaterial":"materials/dusk.material.json"}}. To not overwrite somebody else's change (another chat, the editor), read the entity first and pass its `revision` as `expectedRevision`: when the entity changed since, the call fails with code stale_revision, changes nothing and the hint carries the component as it is now; the result carries the new `revision`. Without it nothing is checked.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -415,6 +417,7 @@ Capabilities: read, state
 | `component` | string | yes | Component name, e.g. Transform, Sprite, RigidBody2D. |
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
 
 ## `scene.set_parent` (modifies state)
 
@@ -426,7 +429,7 @@ Capabilities: read, state
 
 `parent` null or "" makes it a root. By default (`keepWorldTransform` true) the entity stays where it is on screen: its local Transform is recomputed for the new parent; with false the local Transform is kept, so the entity moves with the new parent. Into a parent that lays its children out (a Panel with a `layout`, a ScrollList) a widget's Transform.position becomes [0, 0] and the result says `positionReset` true. The entity becomes the LAST child unless `index` says where; moving under the SAME parent changes only the order. A cycle is refused. Example: scene.set_parent {"id":"coin_3","parent":"chest"}
 
-The exception (with `keepWorldTransform` true, into a DIFFERENT parent that lays its children out) applies to a widget and to a screen-space Text, Sprite or Shape2D: the position goes to its slot, as the layout would have put it, rotation and scale are kept. That decision looks only at the child's component type and space (ui_layout_places): the layout skips an inactive child, and a Text with no text or a Sprite with no size, which therefore also get position [0, 0] without being placed. `index` counts the new parent's other children (0 = first; index 0 on the last child makes it first); an index below 0 or above the number of other children is refused, and `index` needs a parent (top-level order is creation order). Scene files keep the order. A parent that is the entity itself or one of its children is refused (a cycle), and so is an entity being destroyed this frame or a new parent being destroyed.
+The exception (with `keepWorldTransform` true, into a DIFFERENT parent that lays its children out) applies to a widget and to a screen-space Text, Sprite or Shape2D: the position goes to its slot, as the layout would have put it, rotation and scale are kept. That decision looks only at the child's component type and space (ui_layout_places): the layout skips an inactive child, and a Text with no text or a Sprite with no size, which therefore also get position [0, 0] without being placed. `index` counts the new parent's other children (0 = first; index 0 on the last child makes it first); an index below 0 or above the number of other children is refused, and `index` needs a parent (top-level order is creation order). Scene files keep the order. A parent that is the entity itself or one of its children is refused (a cycle), and so is an entity being destroyed this frame or a new parent being destroyed. With `expectedRevision` (the `revision` scene.get_entity returned for the moved entity) the move is refused with code stale_revision when that entity changed since; the hint carries the entity as it is now, and the result carries its new `revision`.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -434,6 +437,7 @@ The exception (with `keepWorldTransform` true, into a DIFFERENT parent that lays
 | `parent` | any | no | New parent's id (or name); null or empty = top level. |
 | `keepWorldTransform` | boolean | no | true = keep the world position, rotation and scale (the local Transform changes); false = keep the local Transform. Default true. |
 | `index` | integer | no | Place among the new parent's other children (0 = first). Omitted = last. Needs a parent. |
+| `expectedRevision` | integer | no | The moved entity's `revision` from scene.get_entity. Given and different from its current one: nothing moves and the call fails with stale_revision. Omitted: no check. |
 
 ## `scene.spawn` (modifies state)
 

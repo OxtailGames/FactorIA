@@ -22,6 +22,7 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   and `fs.write`, `fs.edit` and `fs.delete` take an optional `expectedRevision`: when the file changed since, the call fails with
   `stale_revision` and the hint carries the file's current first 2 KB, so two chats do not overwrite each other. On `fs.write`,
   `expectedRevision: null` means create-only. Every `fs.write` and `fs.edit` returns the new `revision`.
+- **Entity revisions (M87).** `scene.get_entity` and `scene.list_entities` return a `revision` per entity, and `scene.set_component`, `scene.remove_component`, `scene.set_parent` and `scene.destroy` take an optional `expectedRevision`: when somebody else (another chat, the Inspector, a script) changed the entity since it was read, the call changes nothing and fails with `stale_revision`, whose hint carries the current component or entity. Without it nothing changes.
 
 ## 0.52.0
 

@@ -198,6 +198,13 @@ chats, since they are the provider's.
   `expectedRevision: null` on `fs.write` means "create only": it fails if the file exists. Without `expectedRevision`
   nothing is checked. The check is inside one process (the bytes are read once for the check and the write); a program
   outside FactorIA can still change the file between the check and the replacement.
+- **The same entity in two chats:** `scene.get_entity` and `scene.list_entities` return a `revision` for each entity, a number
+  that changes whenever a command, the Inspector, undo or a script adds or removes a component, sets component fields,
+  renames the id, enables or disables the entity or moves it in the hierarchy. `scene.set_component`, `scene.remove_component`,
+  `scene.set_parent` and `scene.destroy` take an optional `expectedRevision`: when the entity changed since that
+  revision, the call changes nothing and fails with `stale_revision`, and the hint carries the component (or the entity) as
+  it is now, so the agent reads it again and applies its change on top. Without `expectedRevision` the call works as before
+  (the later write wins). The movement of physics, feel and animation, written every frame, does not move the revision.
 - **Revert with several chats:** each run has its own checkpoint, taken when it started. Reverting a run while no other chat's
   run overlapped it works as before (the whole checkpoint goes back). If another chat's run was going at the same time (or ran
   after it), only the files this run changed go back, and the dialog lists the files both runs changed, and names the chats

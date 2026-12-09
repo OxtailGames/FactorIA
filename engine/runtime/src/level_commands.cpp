@@ -499,6 +499,7 @@ void place_tilemap(World& W, Entity mapE, const Tilemap& tm, const Request& q, s
     pos.x -= at.x * sx;
     pos.y -= at.y * sy;
     W.set_world_position(mapE, pos);
+    W.bump_revision(mapE);
 }
 
 }  // namespace

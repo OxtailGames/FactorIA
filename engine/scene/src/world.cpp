@@ -67,7 +67,9 @@ struct World::Impl {
         bool pendingTree = false;  // pending, or an ancestor is: what pending_destroy() answers (set by destroy())
         Entity parent;
         std::vector<Entity> children;
+        std::uint64_t revision = 0;  // World::entity_revision: a value of `revClock`, see world.h
     };
+    std::uint64_t revClock = 0;
 
     // The hierarchy cache (docs/design/ARCHITECTURE_CORE.md, "The hierarchy cache"): per entity index, the world matrix and the
     // "active in hierarchy" answer, each with a valid bit. Invariant: a valid entry has valid ancestors, so an
@@ -247,6 +249,7 @@ Entity World::create(std::string_view name, std::string_view id) {
     slot.pendingTree = false;
     slot.parent = kNullEntity;
     slot.children.clear();
+    slot.revision = ++d.revClock;
     ++d.aliveCount;
 
     std::string finalId;
@@ -268,6 +271,12 @@ Entity World::create(std::string_view name, std::string_view id) {
 }
 
 bool World::alive(Entity e) const { return impl_->alive(e); }
+
+std::uint64_t World::entity_revision(Entity e) const { return impl_->alive(e) ? impl_->slots[e.index].revision : 0; }
+
+void World::bump_revision(Entity e) {
+    if (impl_->alive(e)) impl_->slots[e.index].revision = ++impl_->revClock;
+}
 
 bool World::pending_destroy(Entity e) const { return impl_->pending_destroy(e); }
 
@@ -388,8 +397,10 @@ bool World::active_in_hierarchy(Entity e) const { return alive(e) && impl_->acti
 
 void World::set_active(Entity e, bool active) {
     if (!alive(e)) return;
+    const bool changed = impl_->info(e).active != active;
     impl_->info(e).active = active;
     impl_->dirty_active(e);
+    if (changed) bump_revision(e);
 }
 
 // ------------------------------------------------------ identity/lookup --
@@ -456,6 +467,7 @@ Result<void> World::set_id(Entity e, std::string_view newId) {
     impl_->unregister_id(e);
     inf.id = std::string(newId);
     impl_->ids[inf.id] = e;
+    bump_revision(e);
     return {};
 }
 
@@ -463,7 +475,9 @@ Result<void> World::set_id(Entity e, std::string_view newId) {
 void* World::add(Entity e, const TypeInfo& type) {
     FA_ASSERT(alive(e), "World::add on a dead or null entity");
     note_mutable_access(e, type);
-    return impl_->pool(type).add(e);
+    ComponentPool& p = impl_->pool(type);
+    if (!p.get(e)) bump_revision(e);  // add() of a component the entity has returns it: not a change
+    return p.add(e);
 }
 
 void World::note_mutable_access(Entity e, const TypeInfo& type) {
@@ -495,7 +509,8 @@ void World::remove(Entity e, const TypeInfo& type) {
         FA_WARN("scene", "{} cannot be removed from an entity (every entity has one)", type.name);
         return;
     }
-    if (ComponentPool* p = type.id < impl_->pools.size() ? impl_->pools[type.id].get() : nullptr) p->remove(e);
+    if (ComponentPool* p = type.id < impl_->pools.size() ? impl_->pools[type.id].get() : nullptr)
+        if (p->remove(e)) bump_revision(e);
 }
 
 std::vector<const TypeInfo*> World::components_of(Entity e) const {
@@ -587,20 +602,27 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     if (keepWorldTransform) oldWorld = world_matrix(child);
 
     Entity oldParent = d.slots[child.index].parent;
+    std::ptrdiff_t oldPos = -1;  // where the child stood among its old parent's children
     if (!oldParent.is_null()) {
         auto& sib = d.slots[oldParent.index].children;
+        oldPos = std::find(sib.begin(), sib.end(), child) - sib.begin();
         sib.erase(std::remove(sib.begin(), sib.end(), child), sib.end());
     }
     d.slots[child.index].parent = parent;
+    std::ptrdiff_t newPos = -1;
     if (!parent.is_null()) {
         auto& sib = d.slots[parent.index].children;
-        if (index < 0 || static_cast<std::size_t>(index) >= sib.size())
+        if (index < 0 || static_cast<std::size_t>(index) >= sib.size()) {
+            newPos = std::ptrdiff_t(sib.size());
             sib.push_back(child);
-        else
+        } else {
+            newPos = index;
             sib.insert(sib.begin() + index, child);
+        }
     }
     d.dirty_world(child);
     d.dirty_active(child);
+    if (oldParent != parent || oldPos != newPos) bump_revision(child);  // putting it back where it was is not an edit
     // Only a move to ANOTHER parent changes where the child is. Re-inserting under the same parent (reordering the
     // children of a Panel, scene.set_parent with an index) leaves the layout offset and the Transform alone: the world
     // does not change.
