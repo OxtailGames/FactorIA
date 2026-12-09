@@ -385,7 +385,7 @@ hair factors.
    `doubleSided`, and `hair: {strength: 1, rotation: 90}` (the strands of a card run along v). With `flowMap: true` it also
    writes `<model>.<name>_flow.png` and the material says `hair: {flowMap: true}`; the glb carries no normal map, so set the
    MeshRenderer's `normalMap` to that picture; until then the highlight runs across the strands. A later call without `flowMap` keeps
-   the mode the material has, and with `flowMap: false` it removes the old flow picture. The document is checked and evaluated as
+   the mode the material has, and with `flowMap: false` the material stops using the old flow picture and the file stays (a MeshRenderer's `normalMap` or another material may use it; `nextSteps` says it can be deleted). The document is checked and evaluated as
    a whole (a one-point or degenerate guide, `segments` out of range, a region the evaluator refuses, `chains`, `chainSegments`,
    a `from` that is not a bone of the rig) before any file is written.
 4. It bakes the model and returns the number of cards, the material and a picture of the cards (`picture: false` skips it).

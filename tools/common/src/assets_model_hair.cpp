@@ -17,6 +17,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/project_fs.h"
+#include "fa/tooling/rig_bake.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -381,6 +382,25 @@ Json model_hair_cards_command(const CommandRegistry& registry, const std::string
             }
         }
     }
+    // The rig's skinned .glb is baked after the model: a file there that no rig document baked would stop the command with
+    // the model already written, so it is refused here, before anything is.
+    if (!rigRel.empty() && !overwrite) {
+        std::vector<RigIssue> rigIssues;
+        auto rigDoc = parse_rig_doc(rigJson, rigRel, &rigIssues);
+        if (!rigDoc.ok())
+            fail("invalid_document", rigRel + ": " + rigDoc.error().message + " Nothing was written.",
+                 rigDoc.error().hint.empty() ? "rig.info shows the document." : rigDoc.error().hint);
+        const std::string rigOutput = rig_document_output(*rigDoc, rigRel);
+        auto rigOutPath = project_write_file(projectDir, rigOutput);
+        if (stdfs::exists(rigOutPath, ec)) {
+            ProjectRootGuard root(projectDir);
+            const Json recipe = recipe_of(assets::entry(rigOutput));
+            if (recipe.is_null() || recipe.value("command", std::string()) != "rig.bake")
+                fail("exists",
+                     "'" + rigOutput + "' already exists and was not baked by a rig document. Nothing was written.",
+                     "Pass overwrite: true to replace it, or set another \"output\": {\"path\"} in the rig document.");
+        }
+    }
     require_usable_manifest(projectDir);
 
     std::string err;
@@ -393,8 +413,9 @@ Json model_hair_cards_command(const CommandRegistry& registry, const std::string
         fail("failed", "Cannot write '" + flowRel + "': " + err, "Check that the folder is writable.");
     if (!tooling_detail::write_file(project_write_file(projectDir, rel), dump_json(json), &err))
         fail("failed", "Cannot write '" + rel + "': " + err, "Check that the folder is writable.");
-    bool removedFlow = false;
-    if (!withFlow && oldFlow && stdfs::exists(flowFile, ec)) removedFlow = stdfs::remove(flowFile, ec);
+    // The old direction picture is left where it is: another material or a MeshRenderer's normalMap in a scene may still use
+    // it, and this command cannot see them all. nextSteps says it is no longer this material's.
+    const bool leftFlow = !withFlow && oldFlow && stdfs::exists(flowFile, ec);
     auto baked = bake_model_document(projectDir, rel, {false, overwrite});
     if (!baked.ok())
         fail("failed",
@@ -423,9 +444,10 @@ Json model_hair_cards_command(const CommandRegistry& registry, const std::string
     if (triangles == 0)
         steps.push_back("No cards grew: `region` matched no face of the scalp. model.select {\"path\":\"" + rel +
                         "\",\"select\":\"faces\",\"where\":...} shows what a region matches.");
-    if (removedFlow)
-        steps.push_back("The old strand direction picture '" + flowRel +
-                        "' was removed: the material no longer uses a flow map.");
+    if (leftFlow)
+        steps.push_back("The material no longer uses the strand direction picture '" + flowRel +
+                        "'. It was left in place (a MeshRenderer's normalMap or another material may use it): delete it "
+                        "yourself when nothing does (assets.delete or remove the file).");
     if (withFlow) {
         result["flowMap"] = flowRel;
         steps.push_back("The strand direction picture is '" + flowRel +
@@ -585,7 +607,7 @@ void register_model_hair_commands(CommandRegistry& registry, const std::string& 
                 prop("boolean", "Also write the strand direction picture (<model>.<name>_flow.png) and use it as the "
                                 "material's flow map. Until you set it as the MeshRenderer's normalMap the highlight "
                                 "runs across the strands. Left out: what the material has now (false for new hair); "
-                                "false removes the command's old flow picture.")},
+                                "false stops using the command's old flow picture and leaves the file (nothing else is deleted).")},
                {"rig", prop("string", "The rig document (.rig.json) of this model: adds the chain of bones the cards "
                                       "follow when SpringBones runs.")},
                {"from", prop("string", "The rig bone the chain starts at. Default \"head\". Needs `rig`.")},
