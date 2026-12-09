@@ -3170,6 +3170,38 @@
     playing() { return fa.call("vfx.list").playing; },
   };
 
+  // timeline.play(target?, { from, loop }) / stop(entity?) / seek(t, entity?) / state(entity?): the timeline documents (*.timeline.json,
+  // docs/animation/ANIMATION_TIMELINE.md). `target` is an Entity with a Timeline component (or its id), or the path of a document
+  // ("assets/timelines/intro.timeline.json"): a path plays it on the Timeline entity that has it, or on one the call makes.
+  const timeline = {
+    play(target, options = {}) {
+      if (!isObj(options) || Array.isArray(options))
+        throw new Error(`timeline.play(target, options): options is an object like { from: 4, loop: true }, but got ${inspect(options)}`);
+      const args = {};
+      if (target instanceof Entity) args.entity = plain(target);
+      else if (typeof target === "string" && /\.timeline\.json$/i.test(target)) args.path = target;
+      else if (typeof target === "string" && target) args.entity = target;
+      else if (target !== undefined && target !== null)
+        throw new Error(`timeline.play(target, options): target is an entity with a Timeline, its id, or the path of a document such as "assets/timelines/intro.timeline.json", but got ${inspect(target)}`);
+      if (options.from !== undefined) args.from = options.from;
+      if (options.loop !== undefined) args.loop = !!options.loop;
+      return fa.call("timeline.play", args);
+    },
+    stop(entity) {
+      if (entity !== undefined && entity !== null && !(entity instanceof Entity) && typeof entity !== "string")
+        throw new Error(`timeline.stop(entity): entity is an entity with a Timeline or its id (none = every timeline), but got ${inspect(entity)}`);
+      fa.call("timeline.stop", entity === undefined || entity === null ? {} : { entity: plain(entity) });
+    },
+    seek(t, entity) {
+      if (typeof t !== "number" || !Number.isFinite(t) || t < 0)
+        throw new Error(`timeline.seek(t, entity): t is a number of seconds from 0 such as 12.5, but got ${inspect(t)}`);
+      return fa.call("timeline.seek", entity === undefined || entity === null ? { t } : { t, entity: plain(entity) });
+    },
+    state(entity) {
+      return fa.call("timeline.state", entity === undefined || entity === null ? {} : { entity: plain(entity) }).timelines;
+    },
+  };
+
   // plugins.<plugin>.<function>(...args): the functions of the game's native plugins (factoria.json "plugins",
   // docs/EXTENDING.md). A plugin not built for this platform is undefined; one that failed to load throws why on use.
   const plugins = {};
@@ -4805,7 +4837,7 @@
 
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
-    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
+    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.

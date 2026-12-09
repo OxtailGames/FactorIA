@@ -75,6 +75,45 @@ A file with a problem is an error that names the file, the JSON pointer and the 
 `/tracks/3/items/0/duration: a card needs `duration` above 0` or `/tracks/6/items/1/at: this music starts at 5.00 s, while the music at /items/0 plays until ...: one track plays one song at a time`.
 Unknown keys get a "did you mean" and, when the key belongs to another kind of track, say which. Entities are checked against a scene (`timeline_check_entities`), not when the file is read.
 
-This page describes the document and the rules that sampling and stepping follow (`fa/scene/timeline.h`). Playing a timeline in a game and
-the commands that create, edit, check and play one (`timeline.play`, `timeline.seek`, `timeline.add_track`, `timeline.set_keys`,
-`timeline.check`, ...) are not in the engine yet: this page gets them with the milestone's later packages.
+## Playing a timeline
+
+A `Timeline` component names the document (`path`) and plays it: `autoplay` starts it when the scene starts, `playing` and `time` show where it
+is (the same fields are written by the commands below), `loop` repeats it and `speed` scales its clock (`time.scale` and a paused game
+stop it too). The engine advances every playing Timeline once per FIXED step, after the animators and the effects of that step, so the same
+timeline at the same steps does the same on every run and platform. The document is read when the timeline starts and again when its file
+changes on disk; a problem in a track (an entity that does not exist, an animation clip it does not have) is logged once with the track and
+the fix and that track is skipped, the rest keeps playing. A Timeline on an entity that is not active in the hierarchy does not advance.
+
+What each kind of track does while it plays:
+
+- **Property tracks** write the sampled value into the component field every step (the camera's moves are property tracks on the Camera).
+- **Animation items** start the clip on the entity's `Animator` or `SpriteAnimator` with the item's `speed` and `loop`.
+- **Sound items** play the sound on the item's `bus` with its `volume`; **music items** start the song when the item begins,
+  retune its volume along `fadeIn` and `fadeOut`, and stop it when the item ends. A seek starts the song of the item it lands in from its
+  beginning (the music does not seek), and `timeline.stop` stops the music the timeline started; pausing the game leaves the music playing.
+- **Event items** send a game event named after the item, with the item's `data` plus `timeline` (the entity's id) and `time`: a script
+  hears it with `events.on("name", ...)`. When a timeline that does not loop reaches its end, the engine sends `timeline.ended` with
+  `{id, path, time}`.
+- **Command items** call the allowed commands above; one that fails is logged once and the timeline goes on.
+- **Cards and fades** are drawn by the engine as an overlay: child entities of the Timeline entity with a screen-space `Text` (a card; its
+  `size` is a fraction of the screen height) or a full-screen `Panel` (a fade) on layers 5000 and up, made and removed as the timeline
+  needs them. They are marked as spawned by script, so `scene.save` does not write them, and they are what a recording shows. Keep the
+  Timeline entity at the origin of the scene, since the overlay follows its transform. The `background` of a card style is not drawn yet.
+
+The commands: `timeline.play {entity? | path?, from?, loop?}` (a `path` without `entity` plays on the Timeline that already has that path or
+makes an entity called `timeline` for it; a file with a problem is an error with the JSON pointer and nothing is created),
+`timeline.stop {entity?}` (without `entity`: every Timeline; the cards, fades and music go, what the property tracks wrote stays and no
+`timeline.ended` is sent), `timeline.seek {t, entity?}` (the tracks show that time at the next step; nothing in between fires, and the
+cards and fades of that time appear) and `timeline.state {entity?}` (`{timelines: [{id, path, playing, ended, time, duration, loop, speed}],
+count}`). With two or more Timeline entities, `entity` says which one. In a script: `timeline.play("assets/timelines/intro.timeline.json")`,
+`timeline.play(entity, {from: 2, loop: true})`, `timeline.stop()`, `timeline.seek(1.5)` and `timeline.state()` (import `timeline` from
+`"factoria"`).
+
+### Recording a timeline
+
+`factoria run --no-graphics --timeline assets/timelines/intro.timeline.json --record-video out.avi` plays the document from the first frame
+and records it. Without `--frames` the run lasts as long as the timeline (its length in fixed steps plus a step to show the last picture) and
+ends when it has ended, so a timeline that loops needs `--frames`. The files named by `--timeline` and the entities of its tracks are checked
+before the first frame; a problem is an error with the JSON pointer and nothing is recorded. The report has `timeline: {path, duration, ended}`.
+A recording follows the fixed step, so the same project gives the same frames on every run.
+

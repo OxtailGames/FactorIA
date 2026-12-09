@@ -275,3 +275,78 @@ TEST_CASE("run_headless: --record-video keeps memory flat (every frame goes to t
         CHECK_MESSAGE(atEnd < at20 + 150ull * 1024 * 1024,
                       "memory grew from " << at20 / 1048576 << " to " << atEnd / 1048576 << " MB");
 }
+
+TEST_CASE("run_headless: --timeline plays a timeline from frame 0 and, without a frame count, the run ends with it") {
+    Project p("timeline", kSilentScene);
+    p.write("assets/move.timeline.json", R"({"format":"factoria.timeline/1","duration":0.5,"tracks":[
+      {"kind":"property","name":"move","entity":"box","component":"Transform","field":"position",
+       "keys":[{"t":0,"value":[-100,0,0]},{"t":0.5,"value":[100,0,0]}]},
+      {"kind":"fade","name":"fade","items":[{"at":0.25,"duration":0.25,"from":0,"to":1,"color":"#000000"}]}]})");
+    EngineConfig c = p.config();
+    HeadlessRunOptions o;
+    o.frames = 600;  // what --frames would have said: the timeline decides when `framesFromTimeline` is set
+    o.timeline = "assets/move.timeline.json";
+    o.framesFromTimeline = true;
+    o.videoOutPath = (p.dir / "trailer.avi").generic_string();
+    Json report;
+    REQUIRE_MESSAGE(run_headless(c, o, &report) == 0, report.dump());
+    // 0.5 s at 60 Hz: 30 steps; the run ends at the step that reaches the end, never at 600 frames
+    const int frames = report["videoFrames"].get<int>();
+    CHECK(frames >= 30);
+    CHECK(frames <= 32);
+    CHECK(report["frames"] == frames);
+    CHECK(report["timeline"]["path"] == "assets/move.timeline.json");
+    CHECK(report["timeline"]["ended"] == true);
+    CHECK(report["timeline"]["duration"].get<double>() == doctest::Approx(0.5));
+    AviInfo a = parse_avi(p.dir / "trailer.avi");
+    REQUIRE(a.ok);
+    REQUIRE(a.videoFrames == frames);
+    auto first = decode_image(a.jpegs.front().data(), a.jpegs.front().size());
+    auto last = decode_image(a.jpegs.back().data(), a.jpegs.back().size());
+    REQUIRE(first.ok());
+    REQUIRE(last.ok());
+    // the box starts on the left and ends on the right, and the fade has covered the picture at the end
+    CHECK(first->pixel(60, 90).r > 0.85f);
+    CHECK(first->pixel(60, 90).g < 0.2f);
+    CHECK(first->pixel(260, 90).r < 0.3f);
+    CHECK(last->pixel(260, 90).r < 0.1f);  // black: the fade to 1
+    CHECK(last->pixel(5, 5).b < 0.1f);
+
+    // The same run again gives the same file (the timeline follows the fixed step).
+    o.videoOutPath = (p.dir / "again.avi").generic_string();
+    REQUIRE(run_headless(c, o, &report) == 0);
+    CHECK(slurp(p.dir / "trailer.avi") == slurp(p.dir / "again.avi"));
+
+    // With a frame count the run is that long, and the timeline still starts at frame 0.
+    o.framesFromTimeline = false;
+    o.frames = 10;
+    o.videoOutPath = (p.dir / "ten.avi").generic_string();
+    REQUIRE(run_headless(c, o, &report) == 0);
+    CHECK(report["videoFrames"] == 10);
+    CHECK(report["timeline"]["ended"] == false);
+}
+
+TEST_CASE("run_headless: --timeline errors come before the first frame and teach") {
+    Project p("timelineerr", kSilentScene);
+    p.write("assets/typo.timeline.json", R"({"format":"factoria.timeline/1","duration":1,"tracks":[
+      {"kind":"property","name":"move","entity":"bxo","component":"Transform","field":"position","keys":[{"t":0,"value":[0,0,0]}]}]})");
+    p.write(
+        "assets/broken.timeline.json",
+        R"({"format":"factoria.timeline/1","duration":1,"tracks":[{"kind":"card","items":[{"at":2,"duration":1,"text":"x"}]}]})");
+    EngineConfig c = p.config();
+    HeadlessRunOptions o;
+    o.frames = 5;
+    o.framesFromTimeline = true;
+    Json report;
+    o.timeline = "assets/missing.timeline.json";
+    CHECK(run_headless(c, o, &report) == 2);
+    CHECK(report["error"].get<std::string>().find("missing.timeline.json") != std::string::npos);
+    CHECK(report["error"].get<std::string>().find("--timeline") != std::string::npos);
+    o.timeline = "assets/typo.timeline.json";
+    CHECK(run_headless(c, o, &report) == 2);
+    CHECK(report["error"].get<std::string>().find("/tracks/0/entity") != std::string::npos);
+    CHECK(report["error"].get<std::string>().find("bxo") != std::string::npos);  // names the entity it could not find
+    o.timeline = "assets/broken.timeline.json";
+    CHECK(run_headless(c, o, &report) == 2);
+    CHECK(report["error"].get<std::string>().find("/tracks/0/items/0/at") != std::string::npos);
+}

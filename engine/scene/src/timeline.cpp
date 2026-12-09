@@ -10,8 +10,10 @@
 #include <tuple>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
+#include "fa/scene/components.h"
 #include "fa/scene/vfx.h"
 
 namespace fa {
@@ -38,7 +40,8 @@ std::vector<std::string> kind_names() {
 
 // The keys an item of each kind may have besides `at`.
 const std::vector<std::string>& item_keys(TimelineTrackKind k) {
-    static const std::vector<std::string> none, animation = {"clip", "entity", "speed", "loop"},
+    static const std::vector<std::string> none,
+        animation = {"clip", "entity", "speed", "loop"},
         card = {"duration", "text", "style", "position", "fadeIn", "fadeOut", "words"},
         fade = {"duration", "color", "from", "to"}, sound = {"sound", "volume", "bus"},
         music = {"music", "volume", "fadeIn", "fadeOut", "duration"}, event = {"name", "data"},
@@ -125,8 +128,7 @@ bool check_entity_text(Parser& p, const std::string& pointer, const Json& value,
         return false;
     }
     const std::string text = value.get<std::string>();
-    if (!text.empty() &&
-        (text.front() == '/' || text.back() == '/' || text.find("//") != std::string::npos)) {
+    if (!text.empty() && (text.front() == '/' || text.back() == '/' || text.find("//") != std::string::npos)) {
         p.err(pointer, "entity '" + text + "' has an empty name (a leading, trailing or doubled '/')",
               "Join the names with a single '/': \"body/arm_l\".");
         return false;
@@ -150,9 +152,8 @@ void unknown_item_keys(Parser& p, const Json& obj, const std::string& pointer, T
                 break;
             }
         }
-        p.err(pointer + "/" + it.key(), "unknown key '" + it.key() + "' in an item of a " +
-                                            timeline_track_kind_name(kind) + " track",
-              hint);
+        p.err(pointer + "/" + it.key(),
+              "unknown key '" + it.key() + "' in an item of a " + timeline_track_kind_name(kind) + " track", hint);
     }
 }
 
@@ -179,8 +180,7 @@ bool parse_style(Parser& p, const Json& style, const std::string& ptr, TimelineC
     static const std::vector<std::string> keys = {"size", "color", "font", "align", "background"};
     for (auto it = style.begin(); it != style.end(); ++it)
         if (std::find(keys.begin(), keys.end(), it.key()) == keys.end()) {
-            p.err(ptr + "/" + it.key(), "unknown key '" + it.key() + "' in a card style",
-                  did_you_mean(it.key(), keys));
+            p.err(ptr + "/" + it.key(), "unknown key '" + it.key() + "' in a card style", did_you_mean(it.key(), keys));
             ok = false;
         }
     double size = out.size;
@@ -217,7 +217,9 @@ bool parse_style(Parser& p, const Json& style, const std::string& ptr, TimelineC
 bool parse_words(Parser& p, const Json& words, const std::string& ptr, double cardDuration,
                  std::vector<TimelineWord>& out) {
     if (!words.is_array() || words.empty()) {
-        p.err(ptr, words.is_array() ? "words must have at least one word" : "words must be an array, got " + describe_json_value(words),
+        p.err(ptr,
+              words.is_array() ? "words must have at least one word"
+                               : "words must be an array, got " + describe_json_value(words),
               "Example: \"words\": [{\"t\": 0, \"text\": \"Find\"}, {\"t\": 0.4, \"text\": \"the\"}, {\"t\": 0.7, "
               "\"text\": \"light\"}] (t is seconds after the card's `at`).");
         return false;
@@ -232,7 +234,8 @@ bool parse_words(Parser& p, const Json& words, const std::string& ptr, double ca
         const Json& w = words[i];
         const std::string wp = ptr + "/" + std::to_string(i);
         if (!w.is_object()) {
-            p.err(wp, "a word must be an object, got " + describe_json_value(w), "Example: {\"t\": 0.4, \"text\": \"the\"}.");
+            p.err(wp, "a word must be an object, got " + describe_json_value(w),
+                  "Example: {\"t\": 0.4, \"text\": \"the\"}.");
             ok = false;
             continue;
         }
@@ -245,7 +248,8 @@ bool parse_words(Parser& p, const Json& words, const std::string& ptr, double ca
         TimelineWord word;
         auto t = w.find("t");
         if (t == w.end()) {
-            p.err(wp + "/t", "a word needs `t`, its start in seconds after the card's `at`", "Example: {\"t\": 0.4, \"text\": \"the\"}.");
+            p.err(wp + "/t", "a word needs `t`, its start in seconds after the card's `at`",
+                  "Example: {\"t\": 0.4, \"text\": \"the\"}.");
             ok = false;
         } else if (!read_number(p, w, "t", wp, 0.0, cardDuration, word.t, "seconds from 0 to the card's duration")) {
             ok = false;
@@ -277,7 +281,8 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
         p.err(ptr + "/at", "an item needs `at`, its time in seconds from the start of the timeline",
               std::format("Example: \"at\": 1.5 (the timeline lasts {:.2f} s).", p.duration));
         ok = false;
-    } else if (!read_number(p, j, "at", ptr, 0.0, p.duration, item.at, "a number of seconds from 0 to the timeline's duration")) {
+    } else if (!read_number(p, j, "at", ptr, 0.0, p.duration, item.at,
+                            "a number of seconds from 0 to the timeline's duration")) {
         ok = false;
     }
 
@@ -287,7 +292,8 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
             p.err(ptr + "/duration", std::string("a ") + timeline_track_kind_name(kind) + " needs `duration` above 0",
                   "Example: \"duration\": 2 (seconds).");
             ok = false;
-        } else if (!read_number(p, j, "duration", ptr, 0.0, p.duration, item.duration, "a number of seconds up to the timeline's duration")) {
+        } else if (!read_number(p, j, "duration", ptr, 0.0, p.duration, item.duration,
+                                "a number of seconds up to the timeline's duration")) {
             ok = false;
         } else if (item.duration <= 0.0) {
             p.err(ptr + "/duration", "duration must be above 0", "Example: \"duration\": 2 (seconds).");
@@ -295,22 +301,27 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
         }
     } else if (kind == TimelineTrackKind::Music) {
         ok = read_number(p, j, "duration", ptr, 0.0, p.duration, item.duration,
-                         "seconds from 0 to the timeline's duration (0 or left out: until the timeline ends)") && ok;
+                         "seconds from 0 to the timeline's duration (0 or left out: until the timeline ends)") &&
+             ok;
     }
     if (ok && item.duration > 0.0 && item.at + item.duration > p.duration + kEps) {
-        p.err(ptr + "/duration",
-              std::format("it ends at {:.2f} s, after the timeline's duration {:.2f} s", item.at + item.duration,
-                          p.duration),
-              std::format("Shorten it to at most {:.2f} s, or raise the timeline's \"duration\".", p.duration - item.at));
+        p.err(
+            ptr + "/duration",
+            std::format("it ends at {:.2f} s, after the timeline's duration {:.2f} s", item.at + item.duration,
+                        p.duration),
+            std::format("Shorten it to at most {:.2f} s, or raise the timeline's \"duration\".", p.duration - item.at));
         ok = false;
     }
 
     switch (kind) {
         case TimelineTrackKind::Property: break;
         case TimelineTrackKind::Animation: {
-            ok = read_string(p, j, "clip", ptr, item.clip, true, "Example: \"clip\": \"walk\" (a clip of the entity's Animator).") && ok;
+            ok = read_string(p, j, "clip", ptr, item.clip, true,
+                             "Example: \"clip\": \"walk\" (a clip of the entity's Animator).") &&
+                 ok;
             item.entity = track.entity;
-            if (auto it = j.find("entity"); it != j.end()) ok = check_entity_text(p, ptr + "/entity", *it, item.entity) && ok;
+            if (auto it = j.find("entity"); it != j.end())
+                ok = check_entity_text(p, ptr + "/entity", *it, item.entity) && ok;
             double speed = item.speed;
             ok = read_number(p, j, "speed", ptr, 0.05, 20.0, speed, "a number from 0.05 to 20") && ok;
             item.speed = float(speed);
@@ -334,7 +345,9 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
                           "Example: \"text\": \"Coming 2027\".");
                     ok = false;
                 } else if (it->get<std::string>().size() > std::size_t(kTimelineMaxTextBytes)) {
-                    p.err(ptr + "/text", std::format("text is {} bytes, a card holds at most {}", it->get<std::string>().size(), kTimelineMaxTextBytes),
+                    p.err(ptr + "/text",
+                          std::format("text is {} bytes, a card holds at most {}", it->get<std::string>().size(),
+                                      kTimelineMaxTextBytes),
                           "Split it into several cards.");
                     ok = false;
                 } else {
@@ -348,8 +361,7 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
                     for (const TimelineWord& w : item.words) parts.push_back(w.text);
                     const std::string joined = join(parts, " ");
                     if (hasText && text != joined) {
-                        p.err(ptr + "/text",
-                              "text and words say different things: the words read \"" + joined + "\"",
+                        p.err(ptr + "/text", "text and words say different things: the words read \"" + joined + "\"",
                               "Leave `text` out (it is the words joined with a space), or make the words spell it.");
                         ok = false;
                     }
@@ -361,7 +373,8 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
             }
             if (!hasText && ok) {
                 p.err(ptr + "/text", "a card needs `text` (or `words`)",
-                       "Example: \"text\": \"Coming 2027\", or \"words\": [{\"t\": 0, \"text\": \"Coming\"}, {\"t\": 0.5, \"text\": \"2027\"}] to show it word by word.");
+                      "Example: \"text\": \"Coming 2027\", or \"words\": [{\"t\": 0, \"text\": \"Coming\"}, {\"t\": "
+                      "0.5, \"text\": \"2027\"}] to show it word by word.");
                 ok = false;
             }
             item.text = text;
@@ -369,17 +382,25 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
             if (auto it = j.find("position"); it != j.end()) {
                 bool pok = it->is_array() && it->size() == 2;
                 if (pok)
-                    for (const Json& c : *it) pok = pok && c.is_number() && std::isfinite(c.get<double>()) && c.get<double>() >= 0.0 && c.get<double>() <= 1.0;
+                    for (const Json& c : *it)
+                        pok = pok && c.is_number() && std::isfinite(c.get<double>()) && c.get<double>() >= 0.0 &&
+                              c.get<double>() <= 1.0;
                 if (!pok) {
-                    p.err(ptr + "/position", "position must be [x, y] with each from 0 to 1, got " + describe_json_value(*it),
-                          "Fractions of the screen from its top left: [0.5, 0.85] is bottom centre, [0.5, 0.5] the middle.");
+                    p.err(ptr + "/position",
+                          "position must be [x, y] with each from 0 to 1, got " + describe_json_value(*it),
+                          "Fractions of the screen from its top left: [0.5, 0.85] is bottom centre, [0.5, 0.5] the "
+                          "middle.");
                     ok = false;
                 } else {
                     item.position = {(*it)[0].get<float>(), (*it)[1].get<float>()};
                 }
             }
-            ok = read_number(p, j, "fadeIn", ptr, 0.0, p.duration, item.fadeIn, "seconds from 0 up to the timeline's duration") && ok;
-            ok = read_number(p, j, "fadeOut", ptr, 0.0, p.duration, item.fadeOut, "seconds from 0 up to the timeline's duration") && ok;
+            ok = read_number(p, j, "fadeIn", ptr, 0.0, p.duration, item.fadeIn,
+                             "seconds from 0 up to the timeline's duration") &&
+                 ok;
+            ok = read_number(p, j, "fadeOut", ptr, 0.0, p.duration, item.fadeOut,
+                             "seconds from 0 up to the timeline's duration") &&
+                 ok;
             if (ok) ok = check_fades(p, ptr, item.fadeIn, item.fadeOut, item.duration, "card's duration");
             break;
         }
@@ -396,7 +417,8 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
             break;
         }
         case TimelineTrackKind::Sound: {
-            ok = read_string(p, j, "sound", ptr, item.file, true, "Example: \"sound\": \"assets/sfx/whoosh.wav\".") && ok;
+            ok = read_string(p, j, "sound", ptr, item.file, true, "Example: \"sound\": \"assets/sfx/whoosh.wav\".") &&
+                 ok;
             double v = item.volume;
             ok = read_number(p, j, "volume", ptr, 0.0, 1.0, v, "a number from 0 to 1") && ok;
             item.volume = float(v);
@@ -413,12 +435,17 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
         }
         case TimelineTrackKind::Music: {
             ok = read_string(p, j, "music", ptr, item.file, true,
-                             "Example: \"music\": \"assets/music/theme.song.json\" (or an audio file).") && ok;
+                             "Example: \"music\": \"assets/music/theme.song.json\" (or an audio file).") &&
+                 ok;
             double v = item.volume;
             ok = read_number(p, j, "volume", ptr, 0.0, 1.0, v, "a number from 0 to 1") && ok;
             item.volume = float(v);
-            ok = read_number(p, j, "fadeIn", ptr, 0.0, p.duration, item.fadeIn, "seconds from 0 up to the timeline's duration") && ok;
-            ok = read_number(p, j, "fadeOut", ptr, 0.0, p.duration, item.fadeOut, "seconds from 0 up to the timeline's duration") && ok;
+            ok = read_number(p, j, "fadeIn", ptr, 0.0, p.duration, item.fadeIn,
+                             "seconds from 0 up to the timeline's duration") &&
+                 ok;
+            ok = read_number(p, j, "fadeOut", ptr, 0.0, p.duration, item.fadeOut,
+                             "seconds from 0 up to the timeline's duration") &&
+                 ok;
             if (ok && item.at >= p.duration) {
                 p.err(ptr + "/at", "the music would start at the very end of the timeline and play nothing",
                       "Start it earlier than the timeline's duration.");
@@ -431,7 +458,9 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
             break;
         }
         case TimelineTrackKind::Event: {
-            ok = read_string(p, j, "name", ptr, item.name, true, "Example: \"name\": \"title_shown\" (scripts: world.on(\"title_shown\", ...)).") && ok;
+            ok = read_string(p, j, "name", ptr, item.name, true,
+                             "Example: \"name\": \"title_shown\" (scripts: world.on(\"title_shown\", ...)).") &&
+                 ok;
             if (auto it = j.find("data"); it != j.end()) {
                 if (!it->is_object()) {
                     p.err(ptr + "/data", "data must be an object, got " + describe_json_value(*it),
@@ -448,14 +477,17 @@ void parse_item(Parser& p, const Json& j, const std::string& ptr, std::size_t in
                 !timeline_command_allowed(item.command)) {
                 p.err(ptr + "/command", "a timeline may not call '" + item.command + "'",
                       did_you_mean(item.command, timeline_allowed_commands()) +
-                          " A timeline calls only the game feel effects, the mixer's playback commands, feel.fade, vfx.play and "
-                          "ui.caption, so a file you did not write cannot write files or change the player's settings. To run "
+                          " A timeline calls only the game feel effects, the mixer's playback commands, feel.fade, "
+                          "vfx.play and "
+                          "ui.caption, so a file you did not write cannot write files or change the player's settings. "
+                          "To run "
                           "your own code use an `event` item and a script that listens for it.");
                 ok = false;
             }
             if (auto it = j.find("args"); it != j.end()) {
                 if (!it->is_object()) {
-                    p.err(ptr + "/args", "args must be an object of the command's arguments, got " + describe_json_value(*it),
+                    p.err(ptr + "/args",
+                          "args must be an object of the command's arguments, got " + describe_json_value(*it),
                           "Example: \"args\": {\"amount\": 0.5}.");
                     ok = false;
                 } else {
@@ -478,7 +510,8 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
     TimelineTrack track;
     auto ki = j.find("kind");
     if (ki == j.end() || !ki->is_string() || !timeline_track_kind_from_name(ki->get<std::string>(), track.kind)) {
-        p.err(ptr + "/kind", ki == j.end() ? "a track needs a `kind`" : "unknown track kind " + describe_json_value(*ki),
+        p.err(ptr + "/kind",
+              ki == j.end() ? "a track needs a `kind`" : "unknown track kind " + describe_json_value(*ki),
               ki != j.end() && ki->is_string() ? did_you_mean(ki->get<std::string>(), kind_names())
                                                : "kind is one of: " + join(kind_names(), ", ") + ".");
         return;
@@ -497,12 +530,12 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
         if (it.key() == "items" && isProperty)
             hint = "A property track has `keys` (and `component`, `field`), not `items`.";
         else if ((it.key() == "keys" || it.key() == "field" || it.key() == "component") && !isProperty)
-            hint = "`" + it.key() + "` belongs to a property track; this track is a " + timeline_track_kind_name(track.kind) +
-                   " track and has `items`.";
+            hint = "`" + it.key() + "` belongs to a property track; this track is a " +
+                   timeline_track_kind_name(track.kind) + " track and has `items`.";
         else if (it.key() == "entity" && !hasEntity)
             hint = "Only property and animation tracks name an entity.";
-        p.err(ptr + "/" + it.key(), "unknown key '" + it.key() + "' in a " + timeline_track_kind_name(track.kind) + " track",
-              hint);
+        p.err(ptr + "/" + it.key(),
+              "unknown key '" + it.key() + "' in a " + timeline_track_kind_name(track.kind) + " track", hint);
     }
     bool ok = true;
     track.name = std::string(timeline_track_kind_name(track.kind)) + std::to_string(index);
@@ -516,7 +549,8 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
         }
     }
     if (!names.insert(track.name).second) {
-        p.err(ptr + "/name", "two tracks are called '" + track.name + "'", "Give each track its own `name` (or leave it out).");
+        p.err(ptr + "/name", "two tracks are called '" + track.name + "'",
+              "Give each track its own `name` (or leave it out).");
         ok = false;
     }
     if (auto it = j.find("muted"); it != j.end()) {
@@ -528,12 +562,14 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
             track.muted = it->get<bool>();
         }
     }
-    if (auto it = j.find("entity"); it != j.end() && hasEntity) ok = check_entity_text(p, ptr + "/entity", *it, track.entity) && ok;
+    if (auto it = j.find("entity"); it != j.end() && hasEntity)
+        ok = check_entity_text(p, ptr + "/entity", *it, track.entity) && ok;
 
     if (isProperty) {
         auto keys = j.find("keys");
         if (keys != j.end() && keys->is_array() && keys->size() > std::size_t(kTimelineMaxKeys)) {
-            p.err(ptr + "/keys", std::format("a track has at most {} keys, this one has {}", kTimelineMaxKeys, keys->size()),
+            p.err(ptr + "/keys",
+                  std::format("a track has at most {} keys, this one has {}", kTimelineMaxKeys, keys->size()),
                   "Fewer keys: bezier and ease interpolation need far fewer than one per frame.");
             ok = false;
         }
@@ -563,7 +599,8 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
                       "Example: \"items\": [{\"at\": 1, \"duration\": 2, \"text\": \"Hello\"}].");
                 ok = false;
             } else if (items->size() > std::size_t(kTimelineMaxItems)) {
-                p.err(ptr + "/items", std::format("a track has at most {} items, this one has {}", kTimelineMaxItems, items->size()),
+                p.err(ptr + "/items",
+                      std::format("a track has at most {} items, this one has {}", kTimelineMaxItems, items->size()),
                       "Split them over two tracks of the same kind.");
                 ok = false;
             } else {
@@ -580,12 +617,18 @@ void parse_track(Parser& p, const Json& j, std::size_t index, TimelineDoc& doc, 
                         const double prevEnd = prev.duration > 0.0 ? prev.at + prev.duration : p.duration;
                         if (cur.at < prevEnd - kEps) {
                             p.err(ptr + "/items/" + std::to_string(cur.source) + "/at",
-                                  fade ? std::format("this fade starts at {:.2f} s, while the fade at /items/{} lasts until {:.2f} s: two fades cannot overlap in one track",
+                                  fade ? std::format("this fade starts at {:.2f} s, while the fade at /items/{} lasts "
+                                                     "until {:.2f} s: two fades cannot overlap in one track",
                                                      cur.at, prev.source, prevEnd)
-                                       : std::format("this music starts at {:.2f} s, while the music at /items/{} {} until {:.2f} s: one track plays one song at a time",
-                                                     cur.at, prev.source, prev.duration > 0.0 ? "plays" : "has no duration and plays", prevEnd),
-                                  fade ? "Start it when the previous fade ends, or put it on another fade track (they stack)."
-                                       : "Give the first music a `duration` that ends before this one starts (with a fadeOut for a cross-fade), or use a second music track.");
+                                       : std::format("this music starts at {:.2f} s, while the music at /items/{} {} "
+                                                     "until {:.2f} s: one track plays one song at a time",
+                                                     cur.at, prev.source,
+                                                     prev.duration > 0.0 ? "plays" : "has no duration and plays",
+                                                     prevEnd),
+                                  fade ? "Start it when the previous fade ends, or put it on another fade track (they "
+                                         "stack)."
+                                       : "Give the first music a `duration` that ends before this one starts (with a "
+                                         "fadeOut for a cross-fade), or use a second music track.");
                             ok = false;
                         }
                     }
@@ -671,8 +714,9 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
     if (dur == json.end() || !dur->is_number() || !std::isfinite(dur->get<double>()) || dur->get<double>() <= 0.0 ||
         dur->get<double>() > kTimelineMaxDuration) {
         p.err("/duration",
-              dur == json.end() ? "missing `duration`"
-                                : "duration must be a number of seconds above 0 and up to 3600, got " + describe_json_value(*dur),
+              dur == json.end()
+                  ? "missing `duration`"
+                  : "duration must be a number of seconds above 0 and up to 3600, got " + describe_json_value(*dur),
               "Add \"duration\": 30, the length of the timeline in seconds (no item may start after it).");
         return finish();
     }
@@ -680,10 +724,13 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
 
     auto tracks = json.find("tracks");
     if (tracks == json.end() || !tracks->is_array()) {
-        p.err("/tracks", tracks == json.end() ? "missing `tracks`" : "tracks must be an array, got " + describe_json_value(*tracks),
-              "Write \"tracks\": [] for a timeline with nothing on it yet, or [{\"kind\": \"card\", \"items\": [...]}].");
+        p.err(
+            "/tracks",
+            tracks == json.end() ? "missing `tracks`" : "tracks must be an array, got " + describe_json_value(*tracks),
+            "Write \"tracks\": [] for a timeline with nothing on it yet, or [{\"kind\": \"card\", \"items\": [...]}].");
     } else if (tracks->size() > std::size_t(kTimelineMaxTracks)) {
-        p.err("/tracks", std::format("a timeline has at most {} tracks, this one has {}", kTimelineMaxTracks, tracks->size()),
+        p.err("/tracks",
+              std::format("a timeline has at most {} tracks, this one has {}", kTimelineMaxTracks, tracks->size()),
               "Merge tracks of the same kind (items of a card track may overlap), or split the timeline in two.");
     } else {
         std::set<std::string> names;
@@ -695,7 +742,8 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
             p.err("/markers", "markers must be an array, got " + describe_json_value(*it),
                   "Example: \"markers\": [{\"t\": 4.0, \"name\": \"drop\"}].");
         } else if (it->size() > std::size_t(kTimelineMaxMarkers)) {
-            p.err("/markers", std::format("a timeline has at most {} markers, this one has {}", kTimelineMaxMarkers, it->size()),
+            p.err("/markers",
+                  std::format("a timeline has at most {} markers, this one has {}", kTimelineMaxMarkers, it->size()),
                   "Keep the markers that matter: a drop, a title, a cut.");
         } else {
             std::set<std::string> seen;
@@ -703,7 +751,8 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
                 const Json& m = (*it)[i];
                 const std::string mp = "/markers/" + std::to_string(i);
                 if (!m.is_object()) {
-                    p.err(mp, "a marker must be an object, got " + describe_json_value(m), "Example: {\"t\": 4.0, \"name\": \"drop\"}.");
+                    p.err(mp, "a marker must be an object, got " + describe_json_value(m),
+                          "Example: {\"t\": 4.0, \"name\": \"drop\"}.");
                     continue;
                 }
                 for (auto k = m.begin(); k != m.end(); ++k)
@@ -713,12 +762,15 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
                 TimelineMarker marker;
                 bool ok = true;
                 if (!m.contains("t")) {
-                    p.err(mp + "/t", "a marker needs `t`, its time in seconds", "Example: {\"t\": 4.0, \"name\": \"drop\"}.");
+                    p.err(mp + "/t", "a marker needs `t`, its time in seconds",
+                          "Example: {\"t\": 4.0, \"name\": \"drop\"}.");
                     ok = false;
                 } else {
-                    ok = read_number(p, m, "t", mp, 0.0, p.duration, marker.t, "seconds from 0 to the timeline's duration");
+                    ok = read_number(p, m, "t", mp, 0.0, p.duration, marker.t,
+                                     "seconds from 0 to the timeline's duration");
                 }
-                ok = read_string(p, m, "name", mp, marker.name, true, "Example: {\"t\": 4.0, \"name\": \"drop\"}.") && ok;
+                ok = read_string(p, m, "name", mp, marker.name, true, "Example: {\"t\": 4.0, \"name\": \"drop\"}.") &&
+                     ok;
                 if (!ok) continue;
                 if (!seen.insert(marker.name).second)
                     p.warn(mp + "/name", "another marker is called '" + marker.name + "'",
@@ -744,7 +796,8 @@ struct CacheEntry {
 };
 std::mutex g_mutex;
 std::map<std::string, CacheEntry>& cache() {
-    static auto* c = new std::map<std::string, CacheEntry>();  // leaked: a timeline may play while statics are destroyed
+    static auto* c =
+        new std::map<std::string, CacheEntry>();  // leaked: a timeline may play while statics are destroyed
     return *c;
 }
 
@@ -756,7 +809,8 @@ std::uint64_t content_hash(std::string_view text) {
 
 }  // namespace
 
-Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view pathView, std::vector<TimelineIssue>* issues) {
+Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view pathView,
+                                                         std::vector<TimelineIssue>* issues) {
     const std::string path(pathView);
     const std::int64_t mtime = fs::modified_time(path);
     const std::int64_t size = fs::file_size(path);
@@ -779,7 +833,8 @@ Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view pathVi
     auto text = fs::read_text(path);
     if (!text)
         return make_error(path + ": cannot read the timeline: " + text.error().message,
-                          text.error().hint.empty() ? "Timelines are *.timeline.json files; check the path." : text.error().hint);
+                          text.error().hint.empty() ? "Timelines are *.timeline.json files; check the path."
+                                                    : text.error().hint);
     const std::uint64_t hash = content_hash(*text);
     if (cached && hash == cachedHash) return cached;
     auto json = parse_json(*text, path);
@@ -806,11 +861,13 @@ std::vector<TimelineIssue> timeline_missing_assets(const TimelineDoc& doc,
         const TimelineTrack& track = doc.tracks[t];
         for (const TimelineItem& item : track.items) {
             const std::string ptr = "/tracks/" + std::to_string(t) + "/items/" + std::to_string(item.source);
-            if ((track.kind == TimelineTrackKind::Sound || track.kind == TimelineTrackKind::Music) && !exists(item.file))
-                out.push_back({true, ptr + (track.kind == TimelineTrackKind::Sound ? "/sound" : "/music"),
-                               std::string(track.kind == TimelineTrackKind::Sound ? "the sound '" : "the music '") + item.file +
-                                   "' does not exist",
-                               "Put the audio file there (sfx.bake and the audio tools write them), or name another file."});
+            if ((track.kind == TimelineTrackKind::Sound || track.kind == TimelineTrackKind::Music) &&
+                !exists(item.file))
+                out.push_back(
+                    {true, ptr + (track.kind == TimelineTrackKind::Sound ? "/sound" : "/music"),
+                     std::string(track.kind == TimelineTrackKind::Sound ? "the sound '" : "the music '") + item.file +
+                         "' does not exist",
+                     "Put the audio file there (sfx.bake and the audio tools write them), or name another file."});
             if (track.kind == TimelineTrackKind::Card && !item.style.font.empty() && !exists(item.style.font))
                 out.push_back({true, ptr + "/style/font", "the font '" + item.style.font + "' does not exist",
                                "Put the font file there, or leave `font` out for the default font."});
@@ -829,7 +886,8 @@ Result<Entity> resolve_timeline_entity(const World& world, Entity root, std::str
 
 std::vector<TimelineIssue> timeline_check_entities(const World& world, Entity root, const TimelineDoc& doc) {
     std::vector<TimelineIssue> out;
-    auto check = [&](const std::string& entity, const std::string& pointer, const TypeInfo* needs, const std::string& what) {
+    auto check = [&](const std::string& entity, const std::string& pointer, const TypeInfo* needs,
+                     const std::string& what) {
         auto r = resolve_timeline_entity(world, root, entity);
         if (!r) {
             out.push_back({true, pointer, r.error().message, r.error().hint});
@@ -848,7 +906,8 @@ std::vector<TimelineIssue> timeline_check_entities(const World& world, Entity ro
             check(track.entity, ptr + "/entity", track.property.type, "this property track");
         else if (track.kind == TimelineTrackKind::Animation)
             for (const TimelineItem& item : track.items)
-                check(item.entity, ptr + "/items/" + std::to_string(item.source) + "/entity", nullptr, "this animation");
+                check(item.entity, ptr + "/items/" + std::to_string(item.source) + "/entity", nullptr,
+                      "this animation");
     }
     return out;
 }
@@ -926,7 +985,9 @@ TimelineSample sample_timeline(const TimelineDoc& doc, double t) {
                     const TimelineItem& item = track.items[ii];
                     const double end = item.duration > 0.0 ? item.at + item.duration : doc.duration;
                     if (t < item.at || t >= end) continue;
-                    out.music.push_back({int(ti), int(ii), double(item.volume) * ramp(t - item.at, end - item.at, item.fadeIn, item.fadeOut)});
+                    out.music.push_back(
+                        {int(ti), int(ii),
+                         double(item.volume) * ramp(t - item.at, end - item.at, item.fadeIn, item.fadeOut)});
                 }
                 break;
             default: break;
@@ -961,8 +1022,12 @@ TimelineStep step_timeline(const TimelineDoc& doc, double time, double dt, bool 
     const double dur = doc.duration;
     r.time = time;
     if (!(dur > 0.0)) return r;
+    // A NaN or infinite dt or time (a script wrote one) counts as 0: the timeline stays where it is and fires nothing new.
+    if (!std::isfinite(dt)) dt = 0.0;
+    if (!std::isfinite(time)) time = 0.0;
     dt = std::max(dt, 0.0);
     time = std::clamp(time, 0.0, dur);
+    r.time = time;
     const double target = time + dt;
     if (!loop) {
         const double hi = std::min(target, dur);
@@ -988,6 +1053,357 @@ TimelineStep step_timeline(const TimelineDoc& doc, double time, double dt, bool 
     if (!truncated) collect_fires(doc, lo, rest, include, r.fires);
     r.time = rest;
     return r;
+}
+
+// ------------------------------------------------------------------------------------------------------------ system --
+
+namespace {
+
+// A problem that comes back every step (or every play) is logged once.
+void warn_once(const std::string& key, const std::string& text) {
+    static auto* seen = new std::set<std::string>();
+    static auto* mutex = new std::mutex();
+    std::lock_guard lock(*mutex);
+    if (seen->size() >= 256 || !seen->insert(key).second) return;
+    FA_WARN("timeline", "{}", text);
+}
+
+bool usable(const World& w, Entity e) { return !e.is_null() && w.alive(e) && !w.pending_destroy(e); }
+
+std::string describe(const Error& e) { return e.message + (e.hint.empty() ? "" : " (hint: " + e.hint + ")"); }
+
+// Ends what the timeline started: its music, and the cards and fades it put on screen.
+void release(World& world, Entity e, TimelineRuntime& rt, const TimelineHost& host) {
+    if (rt.musicTrack >= 0) {
+        if (host.stop_music) host.stop_music();
+        rt.musicTrack = rt.musicItem = -1;
+    }
+    if (rt.presented) {
+        rt.presented = false;
+        if (host.present) host.present(e, TimelineSample{});
+    }
+    (void)world;
+}
+
+Json event_data(const World& world, Entity e, const Timeline& tl, double time) {
+    Json d = Json::object();
+    d["id"] = world.id_of(e);
+    d["path"] = tl.path;
+    d["time"] = std::round(time * 1000.0) / 1000.0;
+    return d;
+}
+
+void send(World& world, Entity e, const TimelineHost& host, const std::string& name, Json data) {
+    if (host.send_event)
+        host.send_event(name, data);
+    else
+        world.events().game.push_back(GameEvent{name, std::move(data), e});
+}
+
+// The entity a property track writes, resolved once and again when it died.
+Entity track_target(World& world, Entity root, TimelineRuntime& rt, const TimelineDoc& doc, std::size_t ti) {
+    if (rt.targets.size() != doc.tracks.size()) rt.targets.assign(doc.tracks.size(), kNullEntity);
+    Entity& cached = rt.targets[ti];
+    if (!cached.is_null() && usable(world, cached)) return cached;
+    auto r = resolve_timeline_entity(world, root, doc.tracks[ti].entity);
+    if (!r) {
+        warn_once(doc.path + "|" + std::to_string(ti) + "|entity|" + std::to_string(doc.mtime),
+                  std::format("entity '{}' Timeline {}: track {} ('{}'): {}{}", world.id_of(root), doc.path, ti,
+                              doc.tracks[ti].name, r.error().message,
+                              r.error().hint.empty() ? "" : " (hint: " + r.error().hint + ")"));
+        cached = kNullEntity;
+        return kNullEntity;
+    }
+    cached = *r;
+    return cached;
+}
+
+void write_properties(World& world, Entity root, TimelineRuntime& rt, const TimelineDoc& doc,
+                      const TimelineSample& sample) {
+    if (rt.lastRaw.size() != doc.tracks.size()) rt.lastRaw.assign(doc.tracks.size(), nullptr);
+    for (const TimelinePropertyValue& pv : sample.properties) {
+        const std::size_t ti = std::size_t(pv.track);
+        const ClipTrack& tr = doc.tracks[ti].property;
+        if (!tr.type || !tr.info) continue;
+        const Entity target = track_target(world, root, rt, doc, ti);
+        if (target.is_null()) continue;
+        void* obj = world.get(target, *tr.type);
+        if (!obj) {
+            warn_once(doc.path + "|" + std::to_string(ti) + "|component|" + std::to_string(doc.mtime),
+                      std::format("entity '{}' Timeline {}: track {} ('{}'): the entity '{}' has no {} component",
+                                  world.id_of(root), doc.path, ti, doc.tracks[ti].name, world.id_of(target),
+                                  tr.type->name));
+            continue;
+        }
+        if (tr.stepped) {
+            if (!pv.raw || rt.lastRaw[ti] == pv.raw) continue;
+            auto r = field_from_json(*tr.info, obj, *pv.raw);
+            if (!r)
+                warn_once(doc.path + "|" + std::to_string(ti) + "|value|" + std::to_string(doc.mtime),
+                          std::format("entity '{}' Timeline {}: track {} ('{}'): {}", world.id_of(root), doc.path, ti,
+                                      doc.tracks[ti].name, describe(r.error())));
+            rt.lastRaw[ti] = pv.raw;
+        } else {
+            float* p = static_cast<float*>(tr.info->ptr(obj));
+            if (tr.channel >= 0)
+                p[tr.channel] = pv.value[0];
+            else
+                for (int k = 0; k < tr.channels && k < 4; ++k) p[k] = pv.value[std::size_t(k)];
+        }
+    }
+}
+
+void apply_fire(World& world, Entity e, Timeline& tl, const TimelineDoc& doc, const TimelineFire& fire,
+                const TimelineHost& host) {
+    const TimelineTrack& track = doc.tracks[std::size_t(fire.track)];
+    const TimelineItem& item = track.items[std::size_t(fire.item)];
+    const std::string where = std::format("entity '{}' Timeline {}: track {} ('{}') item at {:.2f} s", world.id_of(e),
+                                          doc.path, fire.track, track.name, item.at);
+    const std::string key = doc.path + "|" + std::to_string(fire.track) + "|" + std::to_string(fire.item) + "|" +
+                            std::to_string(doc.mtime) + "|";
+    switch (track.kind) {
+        case TimelineTrackKind::Animation: {
+            auto target = resolve_timeline_entity(world, e, item.entity);
+            if (!target) {
+                warn_once(key + "entity", where + ": " + describe(target.error()));
+                break;
+            }
+            if (host.play_animation && !host.play_animation(*target, item.clip, item.speed, item.loop))
+                warn_once(key + "clip", where + ": the clip '" + item.clip + "' could not start on '" +
+                                            world.id_of(*target) + "' (it needs an Animator with that clip)");
+            break;
+        }
+        case TimelineTrackKind::Sound:
+            if (host.play_sound && !host.play_sound(item.file, item.volume, item.bus))
+                warn_once(key + "sound",
+                          where + ": the sound '" + item.file + "' could not start (is the file there?)");
+            break;
+        case TimelineTrackKind::Event: {
+            Json data = item.data.is_object() ? item.data : Json::object();
+            data["timeline"] = world.id_of(e);
+            data["time"] = std::round(fire.at * 1000.0) / 1000.0;
+            send(world, e, host, item.name, std::move(data));
+            break;
+        }
+        case TimelineTrackKind::Command: {
+            if (!timeline_command_allowed(item.command)) {
+                warn_once(key + "allowed", where + ": a timeline may not call '" + item.command + "'");
+                break;
+            }
+            if (!host.call) break;
+            const std::string why = host.call(item.command, item.data.is_object() ? item.data : Json::object());
+            if (!why.empty()) warn_once(key + "call", where + ": " + item.command + ": " + why);
+            break;
+        }
+        default: break;  // music follows the sampled state, not the fires; the other kinds do not fire
+    }
+    (void)tl;
+}
+
+}  // namespace
+
+void update_timeline(World& world, float dt, const TimelineHost& host) {
+    for (Entity e : world.entities_with(&World::type_of<Timeline>())) {
+        if (!usable(world, e)) continue;
+        Timeline* tp = world.get<Timeline>(e);
+        if (!tp || !world.active_in_hierarchy(e)) continue;
+        Timeline& tl = *tp;
+        TimelineRuntime& rt = tl.rt;
+        if (!rt.seen) {
+            rt.seen = true;
+            if (tl.autoplay) tl.playing = true;
+        }
+        if (rt.stopRequested) {
+            rt.stopRequested = false;
+            release(world, e, rt, host);
+        }
+        // A new `path`, a replay of a timeline that ended, or the first look: read the document (the file may have changed on disk).
+        const bool pathChanged = rt.tried && tl.path != rt.loadedPath;
+        const bool replay = tl.playing && rt.finished && rt.tried;
+        if (!rt.tried || pathChanged || replay) {
+            if (rt.tried) release(world, e, rt, host);
+            rt.tried = true;
+            rt.loadedPath = tl.path;
+            rt.doc.reset();
+            rt.targets.clear();
+            rt.lastRaw.clear();
+            rt.finished = false;
+            rt.started = false;
+            tl.duration = 0.0f;
+            if (pathChanged || replay) tl.time = 0.0f;
+            if (tl.path.empty()) {
+                tl.playing = false;
+            } else {
+                auto doc =
+                    host.load ? Result<std::shared_ptr<const TimelineDoc>>(host.load(tl.path)) : load_timeline(tl.path);
+                if (doc && !*doc)
+                    doc = make_error("the document '" + tl.path + "' is not available", "Check the path.");
+                if (!doc) {
+                    warn_once(tl.path + "|" + std::to_string(fs::modified_time(tl.path)) + "|load",
+                              std::format("entity '{}' Timeline: {}", world.id_of(e), describe(doc.error())));
+                    tl.playing = false;
+                    rt.finished = true;
+                } else {
+                    rt.doc = *doc;
+                    tl.duration = float(rt.doc->duration);
+                    tl.time = std::clamp(tl.time, 0.0f, tl.duration);
+                    rt.clock = double(tl.time);
+                    // A `time` set before the document was read (timeline.seek) is a seek the picture has not seen yet.
+                    rt.lastTime = tl.time > 0.0f ? -1.0f : tl.time;
+                }
+            }
+        }
+        if (!rt.doc) continue;
+        const TimelineDoc& doc = *rt.doc;
+        const bool wasPlaying = tl.playing;
+
+        // A `time` that is not what the system wrote last was assigned: jump there, fire nothing.
+        bool seeked = false;
+        if (tl.time != rt.lastTime) {
+            seeked = true;
+            rt.clock = std::isfinite(tl.time) ? std::clamp(double(tl.time), 0.0, doc.duration) : 0.0;
+            rt.started = true;
+            rt.lastRaw.assign(doc.tracks.size(), nullptr);
+            if (rt.clock < doc.duration) rt.finished = false;
+        }
+
+        std::vector<TimelineFire> fires;
+        bool ended = false;
+        if (tl.playing && dt > 0.0f) {
+            bool loop = tl.loop;
+            if (loop && doc.duration < kTimelineMinLoop) {
+                warn_once(doc.path + "|loop|" + std::to_string(doc.mtime),
+                          std::format("entity '{}' Timeline {}: the timeline lasts {:.3f} s, less than {} s, so it "
+                                      "plays once instead "
+                                      "of looping (it would restart every step)",
+                                      world.id_of(e), doc.path, doc.duration, kTimelineMinLoop));
+                loop = false;
+            }
+            const double speed = std::clamp(double(tl.speed), 0.05, 20.0);
+            TimelineStep step = step_timeline(doc, rt.clock, double(dt) * speed, loop, !rt.started);
+            rt.started = true;
+            rt.clock = step.time;
+            fires = std::move(step.fires);
+            ended = step.ended;
+        }
+        tl.time = float(rt.clock);
+        rt.lastTime = tl.time;
+
+        if (wasPlaying || seeked) {
+            for (const TimelineFire& f : fires) apply_fire(world, e, tl, doc, f, host);
+            const TimelineSample sample = sample_timeline(doc, rt.clock);
+            write_properties(world, e, rt, doc, sample);
+            if (wasPlaying) {
+                // Music follows the sampled state: it starts when its item begins and stops when the item ends.
+                const TimelineMusicState* m = sample.music.empty() ? nullptr : &sample.music.front();
+                if (m && (rt.musicTrack != m->track || rt.musicItem != m->item)) {
+                    const TimelineItem& item = doc.tracks[std::size_t(m->track)].items[std::size_t(m->item)];
+                    if (rt.musicTrack >= 0 && host.stop_music) host.stop_music();
+                    if (host.play_music && !host.play_music(item.file, float(m->gain)))
+                        warn_once(doc.path + "|music|" + item.file, "Timeline " + doc.path + ": the music '" +
+                                                                        item.file +
+                                                                        "' could not start (is the file there?)");
+                    rt.musicTrack = m->track;
+                    rt.musicItem = m->item;
+                } else if (m) {
+                    if (host.set_music_gain) host.set_music_gain(float(m->gain));
+                } else if (rt.musicTrack >= 0) {
+                    if (host.stop_music) host.stop_music();
+                    rt.musicTrack = rt.musicItem = -1;
+                }
+            }
+            if (host.present && (!sample.cards.empty() || !sample.fades.empty() || rt.presented)) {
+                host.present(e, sample);
+                rt.presented = !sample.cards.empty() || !sample.fades.empty();
+            }
+        }
+        if (ended) {
+            tl.playing = false;
+            rt.finished = true;
+            send(world, e, host, "timeline.ended", event_data(world, e, tl, rt.clock));
+        }
+    }
+}
+
+namespace {
+
+Result<Timeline*> need_timeline(World& world, Entity e) {
+    if (!usable(world, e))
+        return make_error("the entity is gone (destroyed, or about to be)", "Pass an entity that is alive.");
+    Timeline* tl = world.get<Timeline>(e);
+    if (!tl)
+        return make_error(std::format("'{}' has no Timeline component", world.id_of(e)),
+                          "Add one (scene.add_component {\"entity\": ..., \"component\": \"Timeline\"}) or use "
+                          "timeline.play with a `path`.");
+    return tl;
+}
+
+// Reads the document of `tl` into its runtime state now, so the caller can seek and the duration is known.
+Result<std::shared_ptr<const TimelineDoc>> prepare(Timeline& tl) {
+    if (tl.path.empty())
+        return make_error("the Timeline has no `path`",
+                          "Set `path` to a *.timeline.json, e.g. \"assets/timelines/trailer.timeline.json\".");
+    auto doc = load_timeline(tl.path);
+    if (!doc) return doc.error();
+    TimelineRuntime& rt = tl.rt;
+    if (!rt.tried || rt.loadedPath != tl.path || rt.doc != *doc) {
+        rt.tried = true;
+        rt.loadedPath = tl.path;
+        rt.doc = *doc;
+        rt.targets.clear();
+        rt.lastRaw.clear();
+        tl.duration = float((*doc)->duration);
+    }
+    return *doc;
+}
+
+}  // namespace
+
+Result<void> timeline_play(World& world, Entity e, double from, std::optional<bool> loop) {
+    auto need = need_timeline(world, e);
+    if (!need) return need.error();
+    Timeline& tl = **need;
+    auto doc = prepare(tl);
+    if (!doc) return doc.error();
+    if (!std::isfinite(from) || from < 0.0)
+        return make_error("`from` must be a number of seconds from 0, got " + std::to_string(from),
+                          "Example: \"from\": 5.");
+    TimelineRuntime& rt = tl.rt;
+    const bool wasOn = rt.musicTrack >= 0 || rt.presented;
+    if (wasOn) rt.stopRequested = true;  // starting over: the next step removes what the last play left
+    rt.seen = true;
+    rt.finished = false;
+    rt.started = false;
+    rt.clock = std::min(from, (*doc)->duration);
+    tl.time = float(rt.clock);
+    rt.lastTime = tl.time;
+    if (loop) tl.loop = *loop;
+    tl.playing = true;
+    return {};
+}
+
+void timeline_stop(World& world, Entity e) {
+    if (!usable(world, e)) return;
+    Timeline* tl = world.get<Timeline>(e);
+    if (!tl) return;
+    tl->playing = false;
+    tl->rt.seen = true;
+    tl->rt.finished = true;
+    tl->rt.stopRequested = true;
+}
+
+Result<void> timeline_seek(World& world, Entity e, double t) {
+    auto need = need_timeline(world, e);
+    if (!need) return need.error();
+    Timeline& tl = **need;
+    auto doc = prepare(tl);
+    if (!doc) return doc.error();
+    if (!std::isfinite(t) || t < 0.0)
+        return make_error("`t` must be a number of seconds from 0, got " + std::to_string(t), "Example: \"t\": 12.5.");
+    tl.rt.seen = true;
+    tl.time = float(std::min(t, (*doc)->duration));
+    if (tl.time == tl.rt.lastTime) tl.rt.lastTime = -1.0f;  // seeking to where it is still shows that picture
+    return {};
 }
 
 }  // namespace fa

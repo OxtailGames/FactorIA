@@ -4490,27 +4490,30 @@ void register_builtin_components(TypeRegistry& r) {
          "2D")
         .asset_field("path", &Timeline::path, "timeline",
                      "Project path of the timeline document, e.g. \"assets/timelines/trailer.timeline.json\". "
-                     "Changing it starts that timeline from the beginning. A file that is missing or has errors is "
-                     "logged once with the JSON pointer of the first problem (`timeline.check` lists them all) and "
-                     "nothing plays.")
+                     "Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A "
+                     "file that is missing or has errors is logged once, with the JSON pointer of the first problem, "
+                     "and nothing plays.")
         .field("autoplay", &Timeline::autoplay,
-               "True: the timeline starts by itself the first time the system sees this entity (scene start, or "
-               "spawn). False (default): it waits until `timeline.play`, a script or `scene.set_component` sets "
-               "`playing` to true.")
+               "True: the timeline starts by itself the first time the system sees this entity active (scene "
+               "start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or "
+               "`scene.set_component` sets `playing` to true.")
         .field("loop", &Timeline::loop,
-               "True: at the end the timeline starts again from the beginning (the items at time 0 fire again). False "
-               "(default): it ends, holds its last frame and `playing` becomes false.")
+               "True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a "
+               "timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the "
+               "game event \"timeline.ended\", holds its last picture and `playing` becomes false.")
         .field("speed", &Timeline::speed,
                "Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every "
                "track together; the sounds and animations it starts keep their own speed.")
         .range(0.05f, 20)
         .field("playing", &Timeline::playing,
                "Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false "
-               "to pause. Becomes false when a timeline that does not loop ends.")
+               "to pause (a sound or music already playing is not paused). Becomes false when a timeline that does "
+               "not loop ends.")
         .runtime_only()
         .field("time", &Timeline::time,
-               "Runtime: seconds into the timeline, 0 .. duration. Assign to seek: the property tracks jump there and "
-               "no sound, event or command in between fires.")
+               "Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the "
+               "property tracks, cards and fades jump there and no sound, event or command in between fires; music "
+               "that should be playing there starts from its beginning.")
         .runtime_only()
         .range(0, 1000000)
         .field("duration", &Timeline::duration,
