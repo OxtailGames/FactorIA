@@ -44,8 +44,9 @@ std::shared_ptr<Baked> person() {
         auto b = evaluate_model(*doc);
         REQUIRE(b.ok());
         std::vector<RigIssue> issues;
-        auto rd = parse_rig_doc(J(R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid","options":{}})"),
-                                "t.rig.json", &issues);
+        auto rd =
+            parse_rig_doc(J(R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid","options":{}})"),
+                          "t.rig.json", &issues);
         REQUIRE(rd.ok());
         auto fit = fit_rig(*rd, b->data);
         REQUIRE(fit.ok());
@@ -77,10 +78,10 @@ Anim3DClip dense_copy(const Anim3DClip& c, float fps) {
         for (int i = 0; i <= n; ++i) {
             ClipKey k;
             k.t = i == n ? c.duration : c.duration * float(i) / float(n);
-            k.value = sample_anim3d_track(*std::find_if(c.tracks.begin(), c.tracks.end(), [&](const Anim3DTrack& o) {
-                                              return o.bone == t.bone && o.channel == t.channel;
-                                          }),
-                                          c.quat, k.t);
+            k.value = sample_anim3d_track(
+                *std::find_if(c.tracks.begin(), c.tracks.end(),
+                              [&](const Anim3DTrack& o) { return o.bone == t.bone && o.channel == t.channel; }),
+                c.quat, k.t);
             keys.push_back(k);
         }
         t.keys = std::move(keys);
@@ -283,7 +284,6 @@ TEST_CASE("anim3d_clean: a generated walk already stands still on the ground") {
     CHECK(s.worstSlide < 0.02f);
     CHECK(s.feet[0].slidePerSecond < 0.05f);
 }
-
 
 TEST_CASE("anim3d_clean: a clean walk is kept: locking its feet and the root changes it by a few degrees") {
     const Baked& p = *person();
