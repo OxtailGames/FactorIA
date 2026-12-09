@@ -139,6 +139,9 @@ The result gives several numbers, never one score:
 `nextSteps` names the band that differs most and says when the model is clearly wider or narrower than the reference at the same
 height. Read the picture too: the numbers say how much, the colours say where.
 
+The Model panel shows the same result: **Compare with reference...** takes a picture of the project and a view, runs the command in
+the background and lists the numbers next to the difference picture ([EDITOR_ANIMATION.md](../editor/EDITOR_ANIMATION.md), "Model panel").
+
 ## The Model panel in the editor
 
 View > Model (or a double click on a `*.model.json` in the Project panel) opens a document. The panel has three parts and

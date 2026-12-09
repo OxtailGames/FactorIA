@@ -37,6 +37,15 @@ again by itself when it changes on disk and no gesture is running; the undo step
   and whether to replace the files of an earlier run. **Make variants** runs `model.variants` on the document as it is on disk (every edit is already written), then `review.sheet` on the
   result, each in a child `factoria` process so the editor never waits (the project switch and Cancel stop it), and opens the sheet in the Review window; picking a variant there bakes it.
   Without a `factoria` executable next to the editor (or `FA_FACTORIA_EXE`) the form says so instead of running.
+- **Compare with reference.** **Compare with reference...** (above the picture of the model) measures the model against a picture of the project
+  (`model.compare_reference`, [MODELING_GAME.md](../modeling/MODELING_GAME.md), "Compare with a reference picture"). Pick the picture (type its path, drop a file from the Project panel, or use the
+  list button), the side it was drawn from (front, back, left, right, three_quarter, top) and press **Compare**: the command runs in a child `factoria` on the document as it is on disk (every edit is
+  already written), so the window never waits, **Cancel** stops it, and without a `factoria` executable the section says so. The result is several numbers, never one score: the overlap and the shares
+  only the model or only the reference covers, the mean and the worst distance between the outlines (a share of the height) and, for each band of the height, its overlap and how far the outlines'
+  direction is off; each row says what it means as a tooltip. Next to them is the difference picture with its legend (orange only the model, blue only the reference, light grey both) and the command's
+  next steps. A silhouette that could not be read (a blank picture, a border that is not a flat colour) shows its reason instead of numbers, and a picture that is not there shows the command's message
+  (with a "did you mean"). The pick is kept for each document while the editor runs; the result belongs to the document it was made for, and says so when the model has changed since. Nothing in the
+  project changes, and the reference is read, never imported.
 - **Check.** Runs `model.check` on the file and lists the findings with their severity; hovering one shows how to fix it and picking one highlights its first part.
 
 A change a command refuses (a value out of range, an unknown field) is shown in the panel's status line with the command's hint and the file stays as it was.

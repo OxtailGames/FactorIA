@@ -18,6 +18,7 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   a contact sheet (a video's frames sampled evenly, with their times), the palette, the value range, the cut rhythm of a
   video (count, per minute, median shot) and a short summary written from the numbers. The artist and art critic prompts
   list each reference with its authority and that summary, or say how to make it.
+- **The Model panel compares with a reference (M84).** **Compare with reference...** picks a picture of the project and a view, runs `model.compare_reference` in a child `factoria` (cancellable, the window never waits) and lists the overlap, the outline distances and each band of the height, each with a tooltip saying what it means, next to the difference picture and its three-colour legend. The pick is kept per document while the editor runs; a result says when the model has changed since.
 
 ## 0.49.0
 

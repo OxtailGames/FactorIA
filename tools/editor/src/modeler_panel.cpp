@@ -101,6 +101,8 @@ void Editor::modeler_save() {
 void Editor::modeler_release_textures() {
     ModelerUi& u = modeler_;
     if (u.picture.image || u.picture.view) ui::destroy_texture(u.picture.image, u.picture.view);
+    if (u.comparePic.image || u.comparePic.view) ui::destroy_texture(u.comparePic.image, u.comparePic.view);
+    u.comparePic = ModelerUi::Texture{};
     for (const ModelerUi::Dead& d : u.graveyard) ui::destroy_texture(d.image, d.view);
     u.picture = ModelerUi::Texture{};
     u.graveyard.clear();
@@ -439,6 +441,7 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     }
     at_track("mod:reset_view");
     if (!m.eval_error().empty()) ImGui::TextColored(kBad, "The model cannot be evaluated: %s", m.eval_error().c_str());
+    draw_modeler_compare(m);
 
     const ModelerBuildPtr build = m.build();
     if (!build) {

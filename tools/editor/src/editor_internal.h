@@ -889,6 +889,12 @@ public:
     void modeler_start_variants(ModelerModel& m, const std::vector<std::string>& vary);
     void modeler_poll_variants();    // every frame: model.variants finished -> review.sheet -> the Review window
     void modeler_cancel_variants();  // project switch, autotest section: kills the child and forgets the run
+    // "Compare with reference..." (modeler_compare_panel.cpp): model.compare_reference in a child factoria (the editor never waits),
+    // its numbers and difference picture beside the model.
+    void draw_modeler_compare(ModelerModel& m);
+    void modeler_start_compare(ModelerModel& m);
+    void modeler_poll_compare();    // every frame: the child finished -> the numbers and the picture
+    void modeler_cancel_compare();  // project switch, autotest section: kills the child and forgets the run
     bool open_model_document(const std::string& rel);    // *.model.json; false and a toast on failure
     void modeler_edited(const ModelerEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void modeler_apply_undo(const Json& entry, bool forward);
@@ -900,6 +906,7 @@ public:
                             float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
     ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
+    ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
     bool showModeler_ = false;
     // Bone tools (bone_tools.cpp; View > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
     // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
