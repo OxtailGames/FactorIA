@@ -304,7 +304,7 @@ bool read_primitive(const cgltf_primitive& prim, const Mat4& world, const Mat4& 
         v.py = wp.y;
         v.pz = wp.z;
         float n[3] = {0, 1, 0};
-        if (nrm) cgltf_accessor_read_float(nrm, i, n, 3);
+        if (nrm) gltf_read_vec3(nrm, i, n);
         Vec3 wn = normalize(normalMat.transform_dir({n[0], n[1], n[2]}));
         v.nx = wn.x;
         v.ny = wn.y;
@@ -351,10 +351,20 @@ bool read_primitive(const cgltf_primitive& prim, const Mat4& world, const Mat4& 
 PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir, const ImportLimits& limits) {
     PreparedTextureRef r;
     if (img.buffer_view) {
-        const auto* base = static_cast<const std::uint8_t*>(img.buffer_view->buffer->data);
-        auto decoded = decode_image(base + img.buffer_view->offset, img.buffer_view->size, limits,
-                                    img.name ? img.name : "<gltf-embedded>");
+        // cgltf_buffer_view_data: the decoded bytes of a compressed view, or NULL when its buffer has no data (the fallback buffer
+        // of a compressed file).
+        const auto* bytes = static_cast<const std::uint8_t*>(cgltf_buffer_view_data(img.buffer_view));
         std::string name = std::format("<gltf-embedded:{}>", img.name ? img.name : "image");
+        if (!bytes) {
+            r.kind = PreparedTextureRef::Kind::Missing;
+            r.name = std::move(name);
+            r.error = "the picture is stored in a buffer view that has no data";
+            r.hint = "A buffer view compressed with EXT_meshopt_compression holds vertex or index streams, not "
+                     "pictures. Store "
+                     "the picture in an uncompressed view or in its own file.";
+            return r;
+        }
+        auto decoded = decode_image(bytes, img.buffer_view->size, limits, img.name ? img.name : "<gltf-embedded>");
         if (!decoded) {
             r.kind = PreparedTextureRef::Kind::Missing;
             r.name = std::move(name);
@@ -567,6 +577,10 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
         error = std::format("cannot load the buffers referenced by '{}' (cgltf error {}). External .bin files must sit "
                             "next to the .gltf and be inside the project.",
                             path, int(r));
+        return false;
+    }
+    if (auto packed = gltf_decode_compressed(data, path, limits); !packed) {
+        error = packed.error().message + " " + packed.error().hint;
         return false;
     }
     if (auto sound = gltf_check(data, path); !sound) {

@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
 ## Unreleased
 
 - **Volumetric fog conserves energy (M88).** The ray march weighed each stretch with the transmittance at its jittered sample, so a dense fog scattered less light than it took (a furnace background of 0.86 at density 0.1); each stretch now scatters the exact difference of the transmittance at its start and end, and the white furnace test returns the same light at every density.
+- **glTF mesh compression and quantisation at load (M88).** Models stored with `EXT_meshopt_compression` or `KHR_meshopt_compression` (gltfpack's output) and `KHR_mesh_quantization` (normalised 8 and 16 bit positions, UVs and normals) now load everywhere a glTF is read: the renderer, mesh geometry, surfaces, skeletons and the importers. A damaged or oversized stream is refused with the file and the JSON pointer of the view, and the decoded size counts against `importLimits.maxDecompressedBytes`.
 
 ## 0.53.0
 

@@ -166,7 +166,12 @@ Result<void> gltf_check_alignment(const cgltf_data* data, std::string_view path)
     // `start`: offset in the buffer; `stride` 0 when the block has none. `what` names the block.
     auto misaligned = [&](const cgltf_buffer_view* view, cgltf_size start, cgltf_size stride, cgltf_size comp,
                           const std::string& what) -> Result<void> {
-        const auto base = view->buffer ? reinterpret_cast<std::uintptr_t>(view->buffer->data) : std::uintptr_t(0);
+        // A view decoded from a meshopt stream (gltf_decode_compressed) lives in its own memory: its byteOffset names the fallback
+        // buffer and says nothing about where the accessor starts.
+        if (view->data) start -= view->offset;
+        const auto base = view->data     ? reinterpret_cast<std::uintptr_t>(view->data)
+                          : view->buffer ? reinterpret_cast<std::uintptr_t>(view->buffer->data)
+                                         : std::uintptr_t(0);
         const bool offsetBad = start % comp != 0, strideBad = stride % comp != 0;
         if (!offsetBad && !strideBad && (base + start) % comp == 0) return {};
         std::string why;
@@ -273,6 +278,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
     if (r != cgltf_result_success)
         return make_error(std::format("cannot load the buffers referenced by '{}' (cgltf error {})", path, int(r)),
                           "External .bin files must sit next to the .gltf and be inside the project.");
+    if (auto packed = gltf_decode_compressed(data, path, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data, path); !sound) return sound.error();
 
     SkeletonAsset out;

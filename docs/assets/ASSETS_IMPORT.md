@@ -236,6 +236,9 @@ lighting. What the reader accepts:
 The writer keeps each pixel as 8-bit mantissas with a shared exponent, so a value is exact to about 0.4% of the largest
 channel of its pixel, which is the precision of the format.
 
+A `.glb` compressed with `EXT_meshopt_compression` (gltfpack) or quantised with `KHR_mesh_quantization` imports and plays like a plain one: every
+reader decodes it when it reads the file. What is checked and how it is read: [MODELING.md](../MODELING.md), "Compressed and quantised glTF files".
+
 Models do not have to be files: a script can build a mesh at run time with `mesh.create` and keep it as a `.glb` with
 `mesh.save` (a plain `assets/models/` file after that; docs/SCRIPTING.md, "Procedural meshes"). `factoria validate` rejects a
 `mesh:N` id written in a scene or prefab, because the mesh exists only in the running game.

@@ -218,6 +218,22 @@ mean" for operation names, fields, ids and materials:
 
 A bad `model.edit` writes nothing.
 
+## Compressed and quantised glTF files
+
+A `.glb` or `.gltf` written with `EXT_meshopt_compression` or `KHR_meshopt_compression` (what gltfpack writes) or with
+`KHR_mesh_quantization` loads like a plain one, wherever the engine reads a glTF: the renderer, mesh geometry for physics and
+occlusion, surfaces, skeletons and animation, the model `mesh` node and `assets.import`. The compressed buffer views are decoded
+when the file is read (vertex and index streams with the octahedral, quaternion, exponential and color filters).
+
+- Normals and tangents stored as four normalised bytes or shorts (`VEC4`) are read as xyz. Normalised 8 and 16 bit positions and
+  UVs are read as numbers in the range their type means; the node's scale and translation put a quantised position back where it
+  was. The transform of a skinned mesh is ignored, as in every glTF, so quantised positions of a skinned mesh are read as encoded.
+- The decoded bytes of all the views count against `importLimits.maxDecompressedBytes`. A stream that is damaged or cut short, a
+  `count` that does not match the `byteLength` of its view, a view that claims to decode to more than 1024 times the size of its
+  stream (the most a stream of zeros can reach), and an index that names a vertex the primitive does not have are refused before the
+  memory is asked for, with the file and the JSON pointer of the view in the error.
+- A picture cannot live in a compressed view (those hold vertex and index streams): the material keeps its colour only and says why.
+
 ## Limits and known gaps
 
 - A model has no region tags yet; that comes with a later milestone. A group with negative `scale` mirrors its children.

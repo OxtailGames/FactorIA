@@ -37,6 +37,25 @@ Result<void> gltf_check_limits(const std::uint8_t* bytes, std::size_t size, std:
 // glTF calls it between cgltf_parse and cgltf_load_buffers.
 Result<void> gltf_check_buffer_sizes(const cgltf_data* data, std::string_view path);
 
+// Decodes the buffer views a glTF stores with EXT_meshopt_compression (or KHR_meshopt_compression: the same streams) so that every
+// accessor reads them like plain data: each such view gets its decoded bytes in cgltf_buffer_view::data (allocated with the file's
+// own allocator, released by cgltf_free; the fallback buffer a file may carry is never read for it). The three stream kinds
+// (ATTRIBUTES, TRIANGLES, INDICES) and the four filters (OCTAHEDRAL, QUATERNION, EXPONENTIAL, COLOR) are handled. A file without the
+// extension is untouched (nothing allocated, nothing read). Before anything is allocated each view is checked: a valid mode, stride
+// and filter, the stream inside its buffer, count x byteStride equal to the view's byteLength, a size a stream could expand to, and
+// all the decoded views together within limits.maxDecompressedBytes. A damaged or cut-short stream, and an index that names a vertex
+// the primitive does not have, are refused. The error names `path`, the JSON pointer of the buffer view and the fix. Every reader
+// of a glTF calls it between cgltf_load_buffers and gltf_check (which then checks the decoded views like any other). Quantised
+// geometry (KHR_mesh_quantization: normalised or plain 8 and 16-bit integers) needs no decoding: cgltf reads it as floats, and the
+// file's node transform puts positions and UVs back. Reentrant: loader threads call it on their own cgltf_data.
+Result<void> gltf_decode_compressed(cgltf_data* data, std::string_view path, const ImportLimits& limits);
+
+// Reads the x, y and z of element `index` of a NORMAL (or the xyz of a TANGENT) accessor into `out`. Unlike
+// cgltf_accessor_read_float(accessor, index, out, 3) it also reads an accessor of four components, which is what a normal comes
+// back as after the octahedral filter of meshopt compression (normalised 8 or 16-bit integers, the fourth component unused), and a
+// quantised normal of three. Returns false when the element cannot be read.
+bool gltf_read_vec3(const cgltf_accessor* accessor, cgltf_size index, float out[3]);
+
 // Checks a parsed glTF whose buffers are loaded (cgltf_load_buffers) before anything reads its accessors: every accessor,
 // buffer view, index, sparse block and texture reference lies inside what it points at. cgltf_parse checks the JSON's shape,
 // not the numbers, so a file whose accessor runs past its buffer would be read out of bounds. The error names `path` and
