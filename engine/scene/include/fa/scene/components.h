@@ -1137,6 +1137,17 @@ struct TimelineRuntime {
     bool seen = false;                       // the system has looked at this Timeline (autoplay applied)
     bool finished = false;  // the timeline ran to its end (or was stopped): `playing` set true again restarts it
     bool started = false;   // the first step of this play ran (the items at time 0 have fired)
+    // The clock the system steps (seconds into the timeline, in double so steps of any size add up the same): `Timeline.time` is
+    // this as a float. A `time` that is not the float of `lastTime` was assigned (a seek): the clock jumps there, nothing fires.
+    double clock = 0.0;
+    float lastTime = -1.0f;
+    bool stopRequested = false;  // timeline_stop was called: the next step ends the music and clears the overlay
+    bool presented = false;      // the host was given cards or fades that are still on screen
+    int musicTrack = -1, musicItem = -1;  // the music item that plays now (-1 = none)
+    bool musicMuted = false;              // the music is silenced because the timeline does not advance right now
+    std::vector<Entity> targets;  // per track: the entity a property track writes (resolved once, again when it dies)
+    std::vector<const Json*>
+        lastRaw;  // per track: the stepping value written last (not written again while it is the same)
 };
 
 // A timeline placed in the scene: plays the document `path` (a *.timeline.json, docs/animation/ANIMATION_TIMELINE.md): property

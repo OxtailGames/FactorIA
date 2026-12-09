@@ -31,6 +31,7 @@
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/timeline.h"
 #include "fa/scene/vfx.h"
 #include "fa/services/platform.h"
 #include "fa/ui/ui.h"
@@ -135,6 +136,8 @@ struct Engine::Impl {
     Input input;
     Physics physics;
     Audio audio;
+    TimelineHost
+        timelineHost;  // what timelines play sounds, music and animations with and call commands with (filled by register_timeline_commands)
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     UiSystem ui;
@@ -436,6 +439,9 @@ void register_postprocess_commands(
     Engine::Impl& impl);  // postprocess_commands.cpp: postprocess.get, postprocess.set, postprocess.presets
 void register_vfx_commands(Engine& engine,
                            Engine::Impl& impl);  // vfx_commands.cpp: vfx.play, vfx.stop, vfx.list; fills vfxHost
+void register_timeline_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
 void register_feel_commands(
     Engine& engine,
     Engine::Impl&

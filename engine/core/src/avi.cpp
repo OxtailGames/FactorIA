@@ -283,6 +283,9 @@ bool tag_is_ci(const std::uint8_t* p, const char* lower) {
 }
 
 constexpr std::size_t kMaxWarnings = 16;
+// Most 'movi' lists read: a file has one per RIFF (classic AVI: one; OpenDML: one per gigabyte or so), so more means a damaged
+// or hostile file whose 12-byte LIST chunks would each cost a list entry.
+constexpr std::size_t kMaxMoviLists = 65536;
 constexpr std::uint32_t kStreamless = 0xffffffffu;  // RIFF size of a stream written without knowing its length
 
 struct Entry {
@@ -524,6 +527,7 @@ struct AviReader::Impl {
             std::uint64_t tag, start, end;
         };
         std::vector<Movi> movis;
+        bool moviCapped = false;
         std::uint64_t idxData = 0, idxLen = 0;
         bool haveIndex = false, haveHeaders = false;
         int riffNo = 0;
@@ -547,44 +551,50 @@ struct AviReader::Impl {
                 if (clipped && declared != kStreamless) truncated = true;
                 const bool first = riffNo == 0;
                 ++riffNo;
-                each_chunk(data + 4, data + len,
-                           [&](const std::uint8_t* cid, std::uint64_t cdata, std::uint32_t, std::uint64_t clen,
-                               bool cclipped) {
-                               if (cclipped) truncated = true;
-                               if (is_tag(cid, "LIST") && clen >= 4) {
-                                   std::uint8_t kind[4];
-                                   if (!read(cdata, kind, 4)) return false;
-                                   if (is_tag(kind, "hdrl") && first && !haveHeaders) {
-                                       haveHeaders = true;
-                                       int streamNo = 0;
-                                       each_chunk(cdata + 4, cdata + clen,
-                                                  [&](const std::uint8_t* hid, std::uint64_t hdata, std::uint32_t,
-                                                      std::uint64_t hlen, bool) {
-                                                      std::uint8_t avih[40];
-                                                      if (is_tag(hid, "avih") && hlen >= 40 && read(hdata, avih, 40)) {
-                                                          microsPerFrame = double(get32(avih));
-                                                          avihWidth =
-                                                              int(std::min<std::uint32_t>(get32(avih + 32), 1u << 20));
-                                                          avihHeight =
-                                                              int(std::min<std::uint32_t>(get32(avih + 36), 1u << 20));
-                                                      } else if (is_tag(hid, "LIST") && hlen >= 4) {
-                                                          std::uint8_t sub[4];
-                                                          if (read(hdata, sub, 4) && is_tag(sub, "strl"))
-                                                              parse_strl(hdata + 4, hdata + hlen, streamNo++,
-                                                                         unsupportedVideo, scale, rate);
-                                                      }
-                                                      return true;
-                                                  });
-                                   } else if (is_tag(kind, "movi")) {
-                                       movis.push_back({cdata, cdata + 4, cdata + clen});
-                                   }
-                               } else if (is_tag(cid, "idx1") && first) {
-                                   haveIndex = true;
-                                   idxData = cdata;
-                                   idxLen = clen;
-                               }
-                               return true;
-                           });
+                each_chunk(
+                    data + 4, data + len,
+                    [&](const std::uint8_t* cid, std::uint64_t cdata, std::uint32_t, std::uint64_t clen,
+                        bool cclipped) {
+                        if (cclipped) truncated = true;
+                        if (is_tag(cid, "LIST") && clen >= 4) {
+                            std::uint8_t kind[4];
+                            if (!read(cdata, kind, 4)) return false;
+                            if (is_tag(kind, "hdrl") && first && !haveHeaders) {
+                                haveHeaders = true;
+                                int streamNo = 0;
+                                each_chunk(cdata + 4, cdata + clen,
+                                           [&](const std::uint8_t* hid, std::uint64_t hdata, std::uint32_t,
+                                               std::uint64_t hlen, bool) {
+                                               std::uint8_t avih[40];
+                                               if (is_tag(hid, "avih") && hlen >= 40 && read(hdata, avih, 40)) {
+                                                   microsPerFrame = double(get32(avih));
+                                                   avihWidth = int(std::min<std::uint32_t>(get32(avih + 32), 1u << 20));
+                                                   avihHeight =
+                                                       int(std::min<std::uint32_t>(get32(avih + 36), 1u << 20));
+                                               } else if (is_tag(hid, "LIST") && hlen >= 4) {
+                                                   std::uint8_t sub[4];
+                                                   if (read(hdata, sub, 4) && is_tag(sub, "strl"))
+                                                       parse_strl(hdata + 4, hdata + hlen, streamNo++, unsupportedVideo,
+                                                                  scale, rate);
+                                               }
+                                               return true;
+                                           });
+                            } else if (is_tag(kind, "movi")) {
+                                if (movis.size() < kMaxMoviLists)
+                                    movis.push_back({cdata, cdata + 4, cdata + clen});
+                                else if (!moviCapped) {
+                                    moviCapped = true;
+                                    warn("The file has more than " + std::to_string(kMaxMoviLists) +
+                                         " movi lists: only the first " + std::to_string(kMaxMoviLists) + " are read.");
+                                }
+                            }
+                        } else if (is_tag(cid, "idx1") && first) {
+                            haveIndex = true;
+                            idxData = cdata;
+                            idxLen = clen;
+                        }
+                        return true;
+                    });
                 return true;
             });
 
@@ -643,14 +653,16 @@ struct AviReader::Impl {
         return {};
     }
 
-    // Reads the data of a listed chunk after checking that its header still says what the list says.
-    Result<void> read_chunk(const Entry& e, std::uint8_t* dst, const char* what, std::uint64_t index) {
+    // Reads the data of a listed chunk after checking that its header still says what the list says. `length` bytes of it
+    // (at most the chunk's size): a caller that needs the start of a big chunk reads only that.
+    Result<void> read_chunk(const Entry& e, std::uint8_t* dst, const char* what, std::uint64_t index,
+                            std::uint64_t length = ~std::uint64_t(0)) {
         std::uint8_t h[8];
         if (!read(e.header, h, 8) || get32(h + 4) != e.size)
             return make_error(name + ": " + what + " " + std::to_string(index) + " (byte " + std::to_string(e.header) +
                                   ") does not match the file: its header is damaged or the file changed.",
                               "Record the video again, or open a copy that was not cut or edited.");
-        if (!read(e.header + 8, dst, e.size))
+        if (!read(e.header + 8, dst, std::size_t(std::min<std::uint64_t>(length, e.size))))
             return make_error(name + ": " + what + " " + std::to_string(index) +
                               " cannot be read: the file ends early.");
         return {};
@@ -752,8 +764,10 @@ Result<AviAudio> AviReader::read_audio(double maxSeconds) {
     for (const Entry& e : I.audio) {
         if (out.frames() >= wanted) break;
         const std::uint64_t frames = std::min<std::uint64_t>(e.size / block, wanted - out.frames());
-        buf.resize(std::size_t(e.size));
-        if (auto got = I.read_chunk(e, buf.data(), "audio chunk", index); !got) {
+        // Only the samples that are used: a chunk may be far bigger than `wanted` (the bytes were checked above for `wanted`).
+        const std::uint64_t need = frames * block;
+        buf.resize(std::size_t(need));
+        if (auto got = I.read_chunk(e, buf.data(), "audio chunk", index, need); !got) {
             I.warn(got.error().message + " The audio ends there.");
             break;
         }

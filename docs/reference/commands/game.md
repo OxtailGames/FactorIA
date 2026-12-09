@@ -792,6 +792,66 @@ The renderer draws "stretch", "spatial" (an edge-adaptive upscale and a contrast
 | `sharpness` | number | no | Contrast-adaptive sharpen strength of the spatial and temporal modes, 0..1. |
 | `rayReconstruction` | boolean | no | With mode dlss, or auto where it picks DLSS: draw with NVIDIA DLSS Ray Reconstruction instead of Super Resolution where this machine can (render.supports dlssRayReconstruction says why not; the frame then draws with Super Resolution). An opt-in preview. Default false. |
 
+## `timeline.play` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Play a timeline document (*.timeline.json) from its start, or from `from` seconds.
+
+Capabilities: read, state
+
+Starts the Timeline component of `entity`, or, with only `path`, the Timeline entity that already has that document (made when the scene has none). `path` on an entity with a Timeline sets its document. The file is read and checked now: an invalid one is an error naming the JSON pointer. The timeline advances with the game clock in fixed steps (game.step, time.scale 0 waits), so the same calls at the same steps give the same result. Its items at `from` fire (the ones before it do not); at the end it sends the game event "timeline.ended" {id, path, time}. Playing one that already plays starts it over. Example: timeline.play {"path":"assets/timelines/trailer.timeline.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline component. Without it: the one with `path`, or the only Timeline of the scene. |
+| `path` | string | no | Project path of the document, e.g. "assets/timelines/trailer.timeline.json". Replaces Timeline.path of `entity`; without `entity` it picks (or makes) the Timeline entity of that document. |
+| `from` | number | no | Seconds into the timeline to start at (clamped to its length). Default 0. |
+| `loop` | boolean | no | Replaces Timeline.loop: start again at the end. A timeline shorter than 0.1 s never loops. |
+
+## `timeline.seek` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Move a timeline to a time and show the picture there; nothing fires.
+
+Capabilities: read, state
+
+Sets the time of the Timeline of `entity` (the only one when it is not given) to `t` seconds (clamped to its length). The property tracks (entity and camera moves) are applied at that time at the next step, and the cards, fades and music state follow while it plays; sounds, events, commands and animation starts of the time skipped do not fire. Use it with game.step to look at one moment: timeline.seek {"t": 12.5}, game.step {"frames": 1}, game.screenshot. Example: timeline.seek {"entity":"trailer","t":12.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: the only Timeline of the scene. |
+| `t` | number | yes | Seconds from the start of the timeline. |
+
+## `timeline.state`
+
+Not released yet (on main after 0.49.0).
+
+Which timelines play, and where they are.
+
+Capabilities: read
+
+Returns {timelines: [{id, path, playing, ended, time, duration, loop, speed}], count} for the Timeline of `entity`, or for every one. `duration` is 0 until the document has been read (the first step after timeline.play or Timeline.autoplay). Example: timeline.state {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: all of them. |
+
+## `timeline.stop` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Stop a playing timeline where it is.
+
+Capabilities: read, state
+
+Ends the Timeline of `entity` (without `entity`: every one that plays): its music stops and its cards and fades are removed. What the property tracks wrote stays. No "timeline.ended" event is sent. Example: timeline.stop {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: all of them. |
+
 ## `vfx.budget`
 
 Since 0.17.0.

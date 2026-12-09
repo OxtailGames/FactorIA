@@ -64,10 +64,13 @@ struct FrameSource {
     std::vector<double> times;
     std::function<Result<Image>(std::uint64_t)> frame;
     std::optional<AviAudio> audio;
+    std::vector<std::string>
+        notes;  // what the source could not give (a soundtrack that could not be read): joins the report's notes
     double time_of(std::uint64_t i) const { return i < times.size() ? times[i] : double(i) / fps; }
 };
 // The frames of an open AVI (the reader must outlive the source) and its audio, at most `maxAudioSeconds` of it (0 = all,
-// below 0 = the audio is not read).
+// below 0 = the audio is not read). A soundtrack that cannot be read (it is over the import limits, or damaged) is a note of the
+// source, not an error: the pictures are still checked.
 Result<FrameSource> source_from_avi(AviReader& avi, double maxAudioSeconds = 0.0);
 
 struct TimeRange {
@@ -86,6 +89,8 @@ struct Options {
     std::string store = "youtube";  // a StoreTarget id
 
     // Frames. sampleStep 0 = about ten pictures a second; the pictures analysed never exceed maxFrames (the step grows).
+    // The pictures searched for text are some of the analysed ones, and each known rect adds at most one more (at most
+    // kMaxKnownRects of them), so a check decodes at most maxFrames + kMaxKnownRects pictures. maxFrames is 1 to kMaxFramesLimit.
     int sampleStep = 0;
     int maxFrames = 3000;
     double blackLevel =
@@ -98,7 +103,7 @@ struct Options {
 
     // Text and safe zones. textFrames pictures spread over the recording are searched for text (plus one per known rect).
     bool checkText = true;
-    int textFrames = 24;
+    int textFrames = 24;              // 0 to kMaxTextFrames; more than there are analysed pictures means all of them
     double minTextHeightPx = 12;      // shortest text line (px, at the store's view height) a viewer can read
     double minContrast = 4.5;         // WCAG 2.x, normal text
     double minContrastLarge = 3.0;    // WCAG 2.x, large text
@@ -106,9 +111,11 @@ struct Options {
     bool checkSafeZones = true;
     std::vector<KnownRect> known;
 
-    // Sound. A soundtrack longer than maxAudioSeconds is checked up to there (a note says so).
+    // Sound. A soundtrack longer than maxAudioSeconds is checked up to there (a note says so); 0 = all of it (the import limits
+    // still refuse a soundtrack of more than their decompressed-bytes cap). The default 300 s keeps a 48 kHz stereo check near
+    // 350 MB, the samples being held a few times (read, as a WAV for the loudness, as floats).
     bool checkAudio = true;
-    double maxAudioSeconds = 900;
+    double maxAudioSeconds = 300;
     double loudnessAbove = 2.0;      // LU over the store's target that is reported
     double loudnessBelow = 6.0;      // LU under it
     double truePeakLimitDb = -1.0;   // dBTP above which the peak is reported (EBU R128)
@@ -118,6 +125,13 @@ struct Options {
     // At most this many findings of one kind (the report says how many more there were).
     int maxPerKind = 20;
 };
+
+// Limits of Options, so that the work stays bounded by counts whatever the caller passes.
+inline constexpr int kMaxFramesLimit = 20000;  // Options::maxFrames
+inline constexpr int kMaxTextFrames = 500;     // Options::textFrames
+inline constexpr std::size_t kMaxKnownRects = 1000;
+inline constexpr double kMaxKnownTime =
+    1e7;  // seconds (a KnownRect's t0 and t1); its x, y, w, h are fractions of up to 100 frames
 
 // ---- Output ----------------------------------------------------------------------------------------------------------
 
@@ -152,12 +166,14 @@ struct Report {
 };
 
 // Checks the frames and the sound of `source`. An error for options that contradict each other or a source with nothing in it
-// (unknown store: did you mean ...; maxFrames < 1; no frames); a picture that cannot be read is a note, not an error.
+// (unknown store: did you mean ...; maxFrames outside 1..kMaxFramesLimit; a known rect that is not finite or is far outside the
+// frame, with its JSON pointer; no frames); a picture that cannot be read is a note, not an error.
 Result<Report> check(const FrameSource& source, const Options& options = {});
 // Opens the .avi and checks it; the reader's warnings (a cut file) join the notes.
 Result<Report> check_avi(std::string_view path, const Options& options = {});
 
-// The picture of a finding with its rectangle drawn (a 3 px red frame with a white inner line), written as
+// The picture of a finding with its rectangle drawn (a 3 px red frame just outside it, and a thin white line a little further out so
+// that it shows on a red picture), written as
 // `<folder>/<number>_<kind>_<time>s.png`. `number` keeps the files in the order of the report. Returns the file's path.
 // A finding of the sound has no picture: an error.
 Result<std::string> write_finding_frame(const FrameSource& source, const Finding& finding, int number,
