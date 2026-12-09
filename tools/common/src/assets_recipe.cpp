@@ -415,8 +415,10 @@ PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& r
     } catch (const CommandError& e) {
         return {std::string("the files it would write cannot be worked out: ") + e.what(), "/args", ""};
     }
-    // a picture's recipe only writes game assets: nothing outside assets/ (settings, sources, hidden folders)
+    // a picture's recipe only writes game assets: nothing outside assets/ (settings, sources, hidden folders).
+    // image.bake is the exception: its output is the one the project's own .image.json names, not the recipe
     for (const Written& w : files) {
+        if (command == "image.bake") break;
         auto norm = fs::normalize_checked(w.path);
         if (!norm.ok() || !starts_with(*norm, "assets/"))
             return {"it would write '" + w.path + "', which is not under assets/", w.pointer, ""};

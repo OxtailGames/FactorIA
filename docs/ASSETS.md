@@ -168,7 +168,7 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
     or the default one, for `assets.draw_icon`; every sheet of a bake, one per variant, and the `.prefab.json` beside it, for
     `assets.bake_directions`; the picture the document names for `image.bake`; the sheet `out` and the `tilemap` file for
     `image.tileset.extract`, where an existing tilemap is accepted only when it carries this command's own `extractedBy` mark,
-    which stays in the file when you edit it by hand), every one of them is under `assets/`, and every other file of that
+    which stays in the file when you edit it by hand), every one of them is under `assets/` (for `image.bake`, the output its project document names), and every other file of that
     list does not exist yet;
   - every file it names, in `args` and in `inputs`, is inside the project (no `..`, no absolute path).
 
