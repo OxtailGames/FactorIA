@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <random>
 
 #include "assets_internal.h"
 #include "fa/core/avi.h"
@@ -42,16 +43,23 @@ constexpr const char* kPlayCheck = "play.check";
 constexpr const char* kOutRoot = ".factoria/video-check";
 constexpr const char* kTmpDir = ".factoria/tmp";
 constexpr std::size_t kMaxIntended = 1000;
-constexpr std::size_t kMaxSessionPictures = 500;    // the pictures of a play session that are checked
-constexpr std::int64_t kMaxReplayFrames = 36000;    // ten minutes at 60 Hz: a longer session is replayed up to here
-constexpr double kExtractFps = 10;                  // pictures a second ffmpeg takes at most
-constexpr int kExtractMaxWidth = 1280;              // the checks never look at more than this
-constexpr double kSafetyTimeoutSeconds = 1800;      // an ffmpeg or a replay that takes longer is stopped
+constexpr std::size_t kMaxSessionPictures = 500;  // the pictures of a play session that are checked
+constexpr std::int64_t kMaxReplayFrames =
+    36000;                             // ten minutes at 60 Hz: a longer session is replayed up to here, or up to
+                                       // what an .avi holds (replay_plan), whichever is fewer
+constexpr int kReplayMaxWidth = 1280;  // the replay is drawn at most this wide (--render-scale), like the ffmpeg copy
+constexpr double kAviBudgetBytes = 1.8e9;  // an .avi tops out at 2 GB (engine/core/src/avi.cpp); this leaves a margin
+constexpr double kJpegBytesPerPixel =
+    0.25;                               // what a frame of a game takes at the recorder's JPEG quality, on the high side
+constexpr double kExtractFps = 10;      // pictures a second ffmpeg takes at most
+constexpr int kExtractMaxWidth = 1280;  // the checks never look at more than this
+constexpr double kSafetyTimeoutSeconds = 1800;  // an ffmpeg or a replay that takes longer is stopped
 
 std::mutex g_ffmpegMutex;
 std::optional<std::string> g_ffmpegOverride;  // set by tests
 
-[[noreturn]] void bad(const char* command, const std::string& pointer, const std::string& what, const std::string& hint) {
+[[noreturn]] void bad(const char* command, const std::string& pointer, const std::string& what,
+                      const std::string& hint) {
     throw CommandError("invalid_argument", std::format("{} {}: {}", command, pointer, what), hint);
 }
 
@@ -104,8 +112,7 @@ std::vector<vc::TimeRange> parse_intended(const char* command, const Json& a) {
             bad(command, at, "needs the numbers t0 and t1 (seconds from the start of the video).", "");
         const double t0 = e["t0"].get<double>(), t1 = e["t1"].get<double>();
         if (!(std::isfinite(t0) && std::isfinite(t1) && t0 >= 0 && t1 > t0 && t1 <= vc::kMaxKnownTime))
-            bad(command, at,
-                std::format("t0 {} and t1 {} must be finite seconds with 0 <= t0 < t1.", t0, t1),
+            bad(command, at, std::format("t0 {} and t1 {} must be finite seconds with 0 <= t0 < t1.", t0, t1),
                 "Give the stretch as seconds from the start: {\"t0\": 0, \"t1\": 1.5}.");
         out.push_back({t0, t1});
     }
@@ -115,8 +122,7 @@ std::vector<vc::TimeRange> parse_intended(const char* command, const Json& a) {
 int parse_max_frames(const char* command, const Json& a) {
     if (!a.contains("maxFrames")) return vc::Options{}.maxFrames;
     const Json& v = a["maxFrames"];
-    if (!v.is_number_integer())
-        bad(command, "/maxFrames", "must be a whole number.", "Use 3000 for a long recording.");
+    if (!v.is_number_integer()) bad(command, "/maxFrames", "must be a whole number.", "Use 3000 for a long recording.");
     const double d = v.get<double>();
     if (!(d >= 1 && d <= vc::kMaxFramesLimit))
         bad(command, "/maxFrames", std::format("is {} but must be from 1 to {}.", d, vc::kMaxFramesLimit),
@@ -142,7 +148,17 @@ std::string safe_name(std::string name) {
         if (!plain) c = '_';
     }
     while (!name.empty() && name.front() == '.') name.erase(name.begin());
-    return name.empty() ? std::string("video") : name;
+    // Windows drops the trailing dots of a folder name (a space was made '_' above) and reserves the device names (con, nul,
+    // com1...), with or without an extension: a name that ends so, or starts with one, would not be the folder the results name.
+    while (!name.empty() && name.back() == '.') name.pop_back();
+    if (name.empty()) return "video";
+    const std::string stem = lower(name.substr(0, name.find('.')));
+    static const char* const kReserved[] = {"con", "prn", "aux", "nul"};
+    bool reserved = std::find(std::begin(kReserved), std::end(kReserved), stem) != std::end(kReserved);
+    if (stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) && stem[3] >= '1' &&
+        stem[3] <= '9')
+        reserved = true;
+    return reserved ? "_" + name : name;
 }
 
 // How `path` is written in results: relative to the project folder when it lies inside it, else absolute (UTF-8, forward slashes).
@@ -163,8 +179,8 @@ std::string spelling(const std::string& projectDir, const stdfs::path& path) {
 
 struct OutFolder {
     stdfs::path dir;
-    std::string text;           // as results spell it
-    bool engineOwned = false;   // .factoria/video-check/<name>: emptied before the new pictures are written
+    std::string text;          // as results spell it
+    bool engineOwned = false;  // .factoria/video-check/<name>: emptied before the new pictures are written
 };
 
 OutFolder resolve_out(const std::string& projectDir, const Json& a, const char* command, const std::string& name) {
@@ -185,10 +201,10 @@ OutFolder resolve_out(const std::string& projectDir, const Json& a, const char* 
 void prepare_folder(const OutFolder& out, std::vector<std::string>& notes) {
     std::error_code ec;
     if (out.engineOwned) {
-        stdfs::remove_all(fs::os_path(out.dir), ec);
+        fs::remove_tree(out.dir, ec);
         if (ec) {
-            notes.push_back("The pictures of the earlier check in " + out.text + " could not be deleted (" + ec.message() +
-                            "); they may be mixed with the new ones.");
+            notes.push_back("The pictures of the earlier check in " + out.text + " could not be deleted (" +
+                            ec.message() + "); they may be mixed with the new ones.");
             ec.clear();
         }
     }
@@ -205,8 +221,8 @@ struct Finished {
 
 // The report as JSON, with the picture of each finding written into the folder (`picture`), `counts`, the verdict and the notes.
 // `annotate` adds what only the caller knows to a finding (the mark of a play session).
-Finished finish_report(const vc::FrameSource& source, const vc::Report& report,
-                       const OutFolder& out, std::vector<std::string> notes,
+Finished finish_report(const vc::FrameSource& source, const vc::Report& report, const OutFolder& out,
+                       std::vector<std::string> notes,
                        const std::function<void(Json&, const vc::Finding&)>& annotate = {}) {
     Finished done;
     prepare_folder(out, notes);
@@ -266,10 +282,11 @@ Result<std::string> locate_ffmpeg() {
 
 [[noreturn]] void ffmpeg_missing(const std::string& file, const std::string& why, const std::string& hint) {
     throw CommandError(
-        "ffmpeg_not_found",
-        "'" + file + "' is not an .avi, and reading it needs ffmpeg to turn it into one: " + why,
-        "Run `factoria setup ffmpeg` to download one (setup.install {\"component\":\"ffmpeg\"}), then check again. An .avi "
-        "needs no ffmpeg: record one with `factoria run --headless --record-video recording.avi`, or convert this video "
+        "ffmpeg_not_found", "'" + file + "' is not an .avi, and reading it needs ffmpeg to turn it into one: " + why,
+        "Run `factoria setup ffmpeg` to download one (setup.install {\"component\":\"ffmpeg\"}), then check again. An "
+        ".avi "
+        "needs no ffmpeg: record one with `factoria run --headless --record-video recording.avi`, or convert this "
+        "video "
         "yourself: ffmpeg -i " +
             file + " -c:v mjpeg -q:v 3 -c:a pcm_s16le recording.avi." + (hint.empty() ? "" : " " + hint));
 }
@@ -316,12 +333,13 @@ double probe_seconds(const std::string& ffmpeg, const std::string& file) {
 // A name for a scratch file under .factoria/tmp that nothing uses yet.
 stdfs::path new_temp_avi(const std::string& projectDir, const char* tag) {
     static std::atomic<int> counter{0};
+    static const std::uint64_t instance = (std::uint64_t(std::random_device{}()) << 32) ^ std::random_device{}();
     const stdfs::path dir = assets_detail::project_file(projectDir, kTmpDir);
     std::error_code ec;
     stdfs::create_directories(fs::os_path(dir), ec);
     stdfs::path file;
-    do {
-        file = dir / std::format("{}_{}.avi", tag, ++counter);
+    do {  // the random part of the name keeps two programs that check at once (CLI and editor) from picking the same file
+        file = dir / std::format("{}_{:016x}_{}.avi", tag, instance, ++counter);
     } while (stdfs::exists(fs::os_path(file), ec));
     return file;
 }
@@ -333,6 +351,10 @@ struct TempFile {
         if (path.empty()) return;
         std::error_code ec;
         stdfs::remove(fs::os_path(path), ec);
+        // AviWriter's spool of the frames: it is left behind when the program that wrote it was stopped.
+        stdfs::path spool = path;
+        spool += ".frames.tmp";
+        stdfs::remove(fs::os_path(spool), ec);
     }
 };
 
@@ -344,16 +366,16 @@ void extract_with_ffmpeg(const std::string& ffmpeg, const std::string& file, con
     const double seconds = probe_seconds(ffmpeg, file);
     double fps = kExtractFps;
     if (seconds > 0) fps = std::clamp(double(maxFrames) / seconds, 0.01, kExtractFps);
-    notes.push_back(std::format(
-        "ffmpeg took {:.2f} pictures a second of the video (at most {} pictures, scaled to at most {} px wide) and the sound as "
-        "48 kHz stereo: the checks run on that copy.",
-        fps, maxFrames, kExtractMaxWidth));
+    notes.push_back(std::format("ffmpeg took {:.2f} pictures a second of the video (at most {} pictures, scaled to at "
+                                "most {} px wide) and the sound as "
+                                "48 kHz stereo: the checks run on that copy.",
+                                fps, maxFrames, kExtractMaxWidth));
     if (seconds <= 0)
-        notes.push_back(std::format("ffmpeg did not say how long the video is, so only its first {} pictures are checked.",
-                                    maxFrames));
+        notes.push_back(std::format(
+            "ffmpeg did not say how long the video is, so only its first {} pictures are checked.", maxFrames));
     if (seconds > audioSeconds)
-        notes.push_back(std::format("The video lasts {:.0f} s; only the first {:.0f} s of its sound are checked.", seconds,
-                                    audioSeconds));
+        notes.push_back(std::format("The video lasts {:.0f} s; only the first {:.0f} s of its sound are checked.",
+                                    seconds, audioSeconds));
     ProcessOptions po;
     po.argv = {ffmpeg,
                "-y",
@@ -400,10 +422,10 @@ void extract_with_ffmpeg(const std::string& ffmpeg, const std::string& file, con
                            "Check a shorter part of the video, or pass a smaller maxFrames.");
     std::error_code ec;
     if (run->exitCode != 0 || !stdfs::exists(fs::os_path(avi), ec))
-        throw CommandError("failed",
-                           std::format("ffmpeg could not read '{}' (exit code {}): {}", file, run->exitCode,
-                                       tail_of(run->stderrText)),
-                           "Check that the file is a video with a picture track; play it once to see whether it is damaged.");
+        throw CommandError(
+            "failed",
+            std::format("ffmpeg could not read '{}' (exit code {}): {}", file, run->exitCode, tail_of(run->stderrText)),
+            "Check that the file is a video with a picture track; play it once to see whether it is damaged.");
 }
 
 // ---- video.check ---------------------------------------------------------------------------------------------------------
@@ -427,7 +449,8 @@ bool is_video_extension(const std::string& ext) {
 
 Json run_video_check(const std::string& projectDir, const Json& argsIn) {
     const Json args = argsIn.is_null() ? Json::object() : argsIn;
-    if (!args.is_object()) bad(kVideoCheck, "", "the arguments must be an object.", "Example: {\"path\":\"trailer.avi\"}");
+    if (!args.is_object())
+        bad(kVideoCheck, "", "the arguments must be an object.", "Example: {\"path\":\"trailer.avi\"}");
     assets_detail::check_arg_keys(kVideoCheck, args, "", {"path", "store", "intended", "maxFrames", "out"});
     const std::string given = parse_text(kVideoCheck, args, "path", true);
     vc::Options options;
@@ -462,7 +485,8 @@ Json run_video_check(const std::string& projectDir, const Json& argsIn) {
         done = check_avi_file(projectDir, file, options, out, notes);
     } else {
         TempFile temp{new_temp_avi(projectDir, "video_check")};
-        extract_with_ffmpeg(ffmpeg, fs::path_to_utf8(file), temp.path, options.maxFrames, options.maxAudioSeconds, notes);
+        extract_with_ffmpeg(ffmpeg, fs::path_to_utf8(file), temp.path, options.maxFrames, options.maxAudioSeconds,
+                            notes);
         done = check_avi_file(projectDir, temp.path, options, out, notes);
     }
     Json result = std::move(done.report);
@@ -506,7 +530,8 @@ std::vector<Picture> session_pictures(const Json& s, const stdfs::path& dir, std
                    const std::string& shot) {
         if (shot.empty()) return;
         if (!plain_file_name(shot)) {
-            notes.push_back(label + ": the screenshot name '" + shot + "' is not a file of the session's folder; skipped.");
+            notes.push_back(label + ": the screenshot name '" + shot +
+                            "' is not a file of the session's folder; skipped.");
             return;
         }
         const stdfs::path file = dir / fs::path_from_utf8(shot);
@@ -523,8 +548,8 @@ std::vector<Picture> session_pictures(const Json& s, const stdfs::path& dir, std
             ++n;
             if (!m.is_object()) continue;
             const std::string note = session_text(m, "note");
-            add("mark", n, "mark " + std::to_string(n) + (note.empty() ? "" : ": " + note), session_number(m, "time"), note,
-                session_text(m, "screenshot"));
+            add("mark", n, "mark " + std::to_string(n) + (note.empty() ? "" : ": " + note), session_number(m, "time"),
+                note, session_text(m, "screenshot"));
         }
     }
     if (s.contains("phases") && s["phases"].is_array()) {
@@ -533,8 +558,8 @@ std::vector<Picture> session_pictures(const Json& s, const stdfs::path& dir, std
             ++n;
             if (!p.is_object()) continue;
             const std::string name = session_text(p, "name");
-            add("phase", n, "phase " + std::to_string(n) + (name.empty() ? "" : ": " + name), session_number(p, "time"), name,
-                session_text(p, "screenshot"));
+            add("phase", n, "phase " + std::to_string(n) + (name.empty() ? "" : ": " + name), session_number(p, "time"),
+                name, session_text(p, "screenshot"));
         }
     }
     add("end", 1, "the end of the run", session_number(s, "durationSec"), session_text(s, "endedWhy"),
@@ -548,22 +573,62 @@ std::vector<Picture> session_pictures(const Json& s, const stdfs::path& dir, std
     return pics;
 }
 
+struct ReplayPlan {
+    double scale = 1.0;          // --render-scale
+    int width = 0, height = 0;   // the size of the recording
+    std::int64_t maxFrames = 0;  // what fits in an .avi at that size, and never more than kMaxReplayFrames
+};
+
+// The size the replay is recorded at and the number of frames it can hold. The recorder writes a classic .avi (about 2 GB) and
+// loses the whole file when it is full, after simulating every frame, so the design size (display.width/height of factoria.json)
+// is scaled to at most kReplayMaxWidth wide and the frames are counted from an estimate of what each takes plus the sound.
+ReplayPlan replay_plan(const std::string& projectDir, const Json& session) {
+    double w = 1280, h = 720;
+    auto loaded = load_json_file(fs::path_to_utf8(fs::path_from_utf8(projectDir) / "factoria.json"));
+    if (loaded.ok() && loaded.value().is_object() && loaded.value().contains("display") &&
+        loaded.value()["display"].is_object()) {
+        const Json& d = loaded.value()["display"];
+        if (d.contains("width") && d["width"].is_number()) w = std::clamp(d["width"].get<double>(), 16.0, 16384.0);
+        if (d.contains("height") && d["height"].is_number()) h = std::clamp(d["height"].get<double>(), 16.0, 16384.0);
+    }
+    ReplayPlan plan;
+    plan.scale = std::clamp(std::floor(std::min(1.0, kReplayMaxWidth / w) * 1000.0) / 1000.0, 0.25, 1.0);
+    plan.width = std::max(1, int(std::lround(w * plan.scale)));
+    plan.height = std::max(1, int(std::lround(h * plan.scale)));
+    const double hz = std::clamp(session_number(session, "fixedHz", 60), 1.0, 1000.0);
+    const double perFrame = double(plan.width) * double(plan.height) * kJpegBytesPerPixel + 192000.0 / hz;
+    plan.maxFrames = std::clamp<std::int64_t>(std::int64_t(kAviBudgetBytes / perFrame), 1, kMaxReplayFrames);
+    return plan;
+}
+
+// The file of the session's recorded input: its session.json `inputFile` when that is a plain file name, else input.json.
+std::string input_file_of(const Json& session) {
+    std::string file = session_text(session, "inputFile", "input.json");
+    if (file.empty() || file.find_first_of("/\\") != std::string::npos) file = "input.json";
+    return file;
+}
+
 // Replays the session's input headless with --record-video and checks the recording. Never throws for what the child does: the
 // answer says what failed, so the pictures' result is not lost. A bad request (no input file) is thrown before this runs.
 Json replay_and_check(const std::string& projectDir, const Json& session, const stdfs::path& sessionDir,
                       const std::string& store, const OutFolder& out, std::string& firstPicture) {
     Json answer = Json::object();
     std::vector<std::string> notes;
-    const std::int64_t asked = session.value("frames", std::int64_t(0));
-    const std::int64_t frames = std::min(asked, kMaxReplayFrames);
-    if (asked > kMaxReplayFrames)
-        notes.push_back(std::format("The session has {} frames; only the first {} are replayed.", asked, kMaxReplayFrames));
+    const std::int64_t asked = std::int64_t(session_number(session, "frames"));
+    const ReplayPlan plan = replay_plan(projectDir, session);
+    const std::int64_t frames = std::min(asked, plan.maxFrames);
+    notes.push_back(
+        std::format("The replay is drawn at {}x{} (render scale {:.3f}); an .avi holds about {} frames at that size.",
+                    plan.width, plan.height, plan.scale, plan.maxFrames));
+    if (asked > frames)
+        notes.push_back(std::format("The session has {} frames; only the first {} are replayed.", asked, frames));
     const std::string exe = factoria_executable();
     if (exe.empty()) {
         answer["error"] = Json::object(
             {{"code", "failed"},
              {"message", "The factoria executable could not be located, so the session cannot be replayed from here."},
-             {"hint", "Run it from a terminal: factoria call play.check '{\"replay\":true}', or set FA_FACTORIA_EXE."}});
+             {"hint",
+              "Run it from a terminal: factoria call play.check '{\"replay\":true}', or set FA_FACTORIA_EXE."}});
         return answer;
     }
     TempFile temp{new_temp_avi(projectDir, "play_check")};
@@ -571,7 +636,7 @@ Json replay_and_check(const std::string& projectDir, const Json& session, const 
     if (session.contains("auto") && session["auto"].is_object() && session["auto"].contains("seed") &&
         session["auto"]["seed"].is_number_integer() && session["auto"]["seed"].get<std::int64_t>() >= 0)
         seed = session["auto"]["seed"].get<std::int64_t>();
-    const std::string dir = fs::path_to_utf8(stdfs::path(projectDir));
+    const std::string& dir = projectDir;  // UTF-8 already: never round-tripped through a std::filesystem::path string
     ProcessOptions po;
     po.argv = {exe,
                "run",
@@ -580,11 +645,16 @@ Json replay_and_check(const std::string& projectDir, const Json& session, const 
                "--frames",
                std::to_string(frames),
                "--input",
-               fs::path_to_utf8(sessionDir / "input.json"),
+               fs::path_to_utf8(sessionDir / fs::path_from_utf8(input_file_of(session))),
                "--seed",
                std::to_string(seed),
+               "--allow-script-errors",  // a script error of the game is not a reason to lose the recording
                "--record-video",
                fs::path_to_utf8(temp.path)};
+    if (plan.scale < 1.0) {
+        po.argv.push_back("--render-scale");
+        po.argv.push_back(std::format("{:.3f}", plan.scale));
+    }
     const std::string scene = session_text(session, "scene");
     if (!scene.empty()) {
         po.argv.push_back("--scene");
@@ -600,24 +670,39 @@ Json replay_and_check(const std::string& projectDir, const Json& session, const 
         answer["notes"] = notes;
         return answer;
     };
-    if (!run.ok()) return fail("failed", "Cannot start " + exe + " to replay the session: " + run.error().message, run.error().hint);
-    if (run->cancelled) return fail("cancelled", "The replay was stopped; its recording was not checked.", "Run it again.");
+    if (!run.ok())
+        return fail("failed", "Cannot start " + exe + " to replay the session: " + run.error().message,
+                    run.error().hint);
+    if (run->cancelled)
+        return fail("cancelled", "The replay was stopped; its recording was not checked.", "Run it again.");
     if (run->timedOut)
-        return fail("timeout", std::format("The replay did not end within {:.0f} seconds and was stopped.", kSafetyTimeoutSeconds),
+        return fail("timeout",
+                    std::format("The replay did not end within {:.0f} seconds and was stopped.", kSafetyTimeoutSeconds),
                     "Replay a shorter session.");
     std::error_code ec;
-    if (run->exitCode != 0 || !stdfs::exists(fs::os_path(temp.path), ec))
-        return fail("failed",
-                    std::format("The replay (factoria run --headless, exit code {}) wrote no recording: {}", run->exitCode,
-                                tail_of(run->stderrText)),
-                    "A headless replay needs a graphics device to draw the frames: run `factoria run --headless --frames 1 "
-                    "--record-video x.avi` in the project to see the error.");
+    const std::string said = tail_of(run->stderrText);
+    if (!stdfs::exists(fs::os_path(temp.path), ec))
+        return fail(
+            "failed",
+            std::format("The replay (factoria run --headless, exit code {}) wrote no recording.", run->exitCode),
+            said.empty() ? "It printed nothing: run `factoria run --headless --frames 1 --record-video x.avi` in the "
+                           "project to see why (a headless replay needs a graphics device to draw the frames)."
+                         : "What the replay printed: " + said +
+                               " Run `factoria run --headless --frames 1 --record-video x.avi` in the project to try a "
+                               "short run.");
+    // The run can end with a code and still leave its recording: 1 is a failed check of the game, 2 a video that stopped early.
+    if (run->exitCode != 0)
+        notes.push_back(std::format("The replay ended with exit code {} but wrote its recording, which was checked{}",
+                                    run->exitCode, said.empty() ? "." : ". It printed: " + said));
     vc::Options options;
     options.store = store;
     try {
         Finished done = check_avi_file(projectDir, temp.path, options, out, notes);
         answer = std::move(done.report);
-        answer["replayedFrames"] = frames;
+        answer["replayedFrames"] = answer.value("frames", std::int64_t(0));  // the frames the recording really holds
+        if (answer["replayedFrames"].get<std::int64_t>() < frames)
+            answer["notes"].push_back(std::format("The recording holds {} of the {} frames asked: it stopped early.",
+                                                  answer["replayedFrames"].get<std::int64_t>(), frames));
         firstPicture = done.firstPicture;
         return answer;
     } catch (const CommandError& e) {
@@ -627,14 +712,16 @@ Json replay_and_check(const std::string& projectDir, const Json& session, const 
 
 Json run_play_check(const std::string& projectDir, const Json& argsIn) {
     const Json args = argsIn.is_null() ? Json::object() : argsIn;
-    if (!args.is_object()) bad(kPlayCheck, "", "the arguments must be an object.", "Example: {\"session\":\"20260131-142500\"}");
+    if (!args.is_object())
+        bad(kPlayCheck, "", "the arguments must be an object.", "Example: {\"session\":\"20260131-142500\"}");
     assets_detail::check_arg_keys(kPlayCheck, args, "", {"session", "store", "replay", "out"});
     vc::Options options;
     options.store = parse_store(kPlayCheck, args);
     bool replay = false;
     if (args.contains("replay")) {
         if (!args["replay"].is_boolean())
-            bad(kPlayCheck, "/replay", "must be true or false.", "true replays the session's input and checks the recording.");
+            bad(kPlayCheck, "/replay", "must be true or false.",
+                "true replays the session's input and checks the recording.");
         replay = args["replay"].get<bool>();
     }
     // A folder `out` that is refused (outside the project, or no writeProject) is refused before the session is looked up.
@@ -643,8 +730,9 @@ Json run_play_check(const std::string& projectDir, const Json& argsIn) {
     std::string name = args.contains("session") ? parse_text(kPlayCheck, args, "session", false) : std::string();
     if (name.empty()) {
         if (names.empty())
-            throw CommandError("not_found", "No play session found under " + std::string(kPlaySessionsDir) + ".",
-                               "Press Play and then Stop in the editor, or run play.auto to have the game play itself.");
+            throw CommandError(
+                "not_found", "No play session found under " + std::string(kPlaySessionsDir) + ".",
+                "Press Play and then Stop in the editor, or run play.auto to have the game play itself.");
         name = names.front();
     } else if (std::find(names.begin(), names.end(), name) == names.end()) {
         throw CommandError("not_found", "No play session named '" + name + "'. " + did_you_mean(name, names),
@@ -661,25 +749,35 @@ Json run_play_check(const std::string& projectDir, const Json& argsIn) {
 
     std::int64_t replayFrames = 0;
     if (replay) {
-        require_capability(Capability::Process, kPlayCheck, "replay:true starts the factoria program to replay the input");
-        replayFrames = session.value("frames", std::int64_t(0));
+        require_capability(Capability::Process, kPlayCheck,
+                           "replay:true starts the factoria program to replay the input");
+        if (session.contains("frames") && !session["frames"].is_number())
+            throw CommandError("invalid_argument",
+                               std::string(kPlayCheck) + " /replay: the session '" + name +
+                                   "' has a \"frames\" that is not a number (" +
+                                   fs::path_to_utf8(sessionDir / "session.json") + ", /frames).",
+                               "Check its pictures (replay false), or play again to record a new session.");
+        replayFrames = std::int64_t(session_number(session, "frames"));
         std::error_code ec;
         if (replayFrames < 1)
             throw CommandError("invalid_argument",
-                               std::string(kPlayCheck) + " /replay: the session '" + name + "' recorded no frames, so there is nothing to replay.",
+                               std::string(kPlayCheck) + " /replay: the session '" + name +
+                                   "' recorded no frames, so there is nothing to replay.",
                                "Check its pictures (replay false), or play a longer session.");
-        if (!stdfs::is_regular_file(fs::os_path(sessionDir / "input.json"), ec))
+        if (!stdfs::is_regular_file(fs::os_path(sessionDir / fs::path_from_utf8(input_file_of(session))), ec))
             throw CommandError("not_found",
-                               std::string(kPlayCheck) + " /replay: the session '" + name + "' has no input.json to replay.",
+                               std::string(kPlayCheck) + " /replay: the session '" + name + "' has no " +
+                                   input_file_of(session) + " to replay.",
                                "Check its pictures (replay false).");
     }
 
     std::vector<std::string> notes;
     std::vector<Picture> pics = session_pictures(session, sessionDir, notes);
     if (pics.empty() && !replay)
-        throw CommandError("not_found", "The session '" + name + "' has no screenshots (no marks, phases or end picture) to check.",
-                           "Check it with replay:true to record its input and check the video, or play again with marks (the "
-                           "editor's Mark button, game.mark) or with play.auto.");
+        throw CommandError(
+            "not_found", "The session '" + name + "' has no screenshots (no marks, phases or end picture) to check.",
+            "Check it with replay:true to record its input and check the video, or play again with marks (the "
+            "editor's Mark button, game.mark) or with play.auto.");
 
     Json result = Json::object();
     result["session"] = name;
@@ -702,20 +800,19 @@ Json run_play_check(const std::string& projectDir, const Json& argsIn) {
         auto report = vc::check(source, options);
         if (!report) throw CommandError("failed", report.error().message, report.error().hint);
         std::vector<std::string> pictureNotes = notes;
-        pictureNotes.push_back(
-            "Only the pictures of the session were checked (text contrast, size and cut-off, the store's safe margins); a "
-            "stretch of black or frozen frames needs the recording: use replay:true.");
-        Finished done = finish_report(source, *report, out, pictureNotes,
-                                      [&](Json& finding, const vc::Finding& f) {
-                                          if (f.frameIndex >= pics.size()) return;
-                                          const Picture& p = pics[std::size_t(f.frameIndex)];
-                                          finding["at"] = Json::object({{"kind", p.kind},
-                                                                        {"n", p.n},
-                                                                        {"label", p.label},
-                                                                        {"time", p.time},
-                                                                        {"note", p.note},
-                                                                        {"screenshot", fs::path_to_utf8(p.file)}});
-                                      });
+        pictureNotes.push_back("Only the pictures of the session were checked (text contrast, size and cut-off, the "
+                               "store's safe margins); a "
+                               "stretch of black or frozen frames needs the recording: use replay:true.");
+        Finished done = finish_report(source, *report, out, pictureNotes, [&](Json& finding, const vc::Finding& f) {
+            if (f.frameIndex >= pics.size()) return;
+            const Picture& p = pics[std::size_t(f.frameIndex)];
+            finding["at"] = Json::object({{"kind", p.kind},
+                                          {"n", p.n},
+                                          {"label", p.label},
+                                          {"time", p.time},
+                                          {"note", p.note},
+                                          {"screenshot", fs::path_to_utf8(p.file)}});
+        });
         for (const char* key : {"duration", "frames", "framesAnalysed", "sampleStep"}) done.report.erase(key);
         done.report["pictures"] = pics.size();
         result["screenshots"] = std::move(done.report);
@@ -762,29 +859,45 @@ void register_video_check_commands(CommandRegistry& registry, const std::string&
         c.name = kVideoCheck;
         c.category = "review";
         c.readOnly = false;
-        c.summary = "Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a "
-                    "store's safe margins, a soundtrack too loud, too quiet, clipping or silent.";
+        c.summary =
+            "Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a "
+            "store's safe margins, a soundtrack too loud, too quiet, clipping or silent.";
         c.description =
-            "Reads an .avi (a `factoria run --headless --record-video x.avi` recording, which needs nothing) or an .mp4, .mov, "
-            ".webm, .mkv or .m4v (turned into a temporary .avi by ffmpeg, `factoria setup ffmpeg` installs one) and returns "
+            "Reads an .avi (a `factoria run --headless --record-video x.avi` recording, which needs nothing) or an "
+            ".mp4, .mov, "
+            ".webm, .mkv or .m4v (turned into a temporary .avi by ffmpeg, `factoria setup ffmpeg` installs one) and "
+            "returns "
             "findings, each with its time, the picture that shows it (a PNG with the problem's rectangle drawn, under "
-            ".factoria/video-check/<name>/ or `out`), the measured value against its limit and the fix. `store` picks the "
+            ".factoria/video-check/<name>/ or `out`), the measured value against its limit and the fix. `store` picks "
+            "the "
             "margins, the size the video is seen at and the loudness target. Example: "
-            "{\"path\":\"trailer.avi\",\"store\":\"steam\",\"intended\":[{\"t0\":0,\"t1\":1}]}. Heuristics, not verdicts: "
+            "{\"path\":\"trailer.avi\",\"store\":\"steam\",\"intended\":[{\"t0\":0,\"t1\":1}]}. Heuristics, not "
+            "verdicts: "
             "docs/DEBUGGING.md, \"Checking a recording\"." FA_COMMAND_DETAILS
-            "Findings: black, frozen, low_contrast, text_too_small, text_cut_off, outside_title_safe, outside_action_safe, "
-            "loudness_high, loudness_low, true_peak, clipping, silence. Stores: youtube, steam, app_store, google_play, tiktok, "
-            "vertical, broadcast; only broadcast has the numbers of a published standard (the broadcast safe areas, action "
-            "93 % and titles 90 %, and EBU R128 loudness, -23 LUFS), the others are conventions for the player overlays and a store's own page is the last "
-            "word. The text detector finds text-LIKE areas, so a busy HUD can be taken for text. `intended` lists the stretches "
-            "that are meant to be black or still (fades, holds): nothing is reported inside them. The work is bounded by "
-            "counts: at most maxFrames pictures are analysed (the step grows for a long video), 24 are searched for text, "
-            "and at most 20 findings of one kind are listed (`notes` says how many more there were). The sound is checked up "
-            "to its first 300 seconds. A video that is not an .avi is read by ffmpeg at up to 10 pictures a second (never "
+            "Findings: black, frozen, low_contrast, text_too_small, text_cut_off, outside_title_safe, "
+            "outside_action_safe, "
+            "loudness_high, loudness_low, true_peak, clipping, silence. Stores: youtube, steam, app_store, "
+            "google_play, tiktok, "
+            "vertical, broadcast; only broadcast has the numbers of a published standard (the broadcast safe areas, "
+            "action "
+            "93 % and titles 90 %, and EBU R128 loudness, -23 LUFS), the others are conventions for the player "
+            "overlays and a store's own page is the last "
+            "word. The text detector finds text-LIKE areas, so a busy HUD can be taken for text. `intended` lists the "
+            "stretches "
+            "that are meant to be black or still (fades, holds): nothing is reported inside them. The work is bounded "
+            "by "
+            "counts: at most maxFrames pictures are analysed (the step grows for a long video), 24 are searched for "
+            "text, "
+            "and at most 20 findings of one kind are listed (`notes` says how many more there were). The sound is "
+            "checked up "
+            "to its first 300 seconds. A video that is not an .avi is read by ffmpeg at up to 10 pictures a second "
+            "(never "
             "more than maxFrames), scaled to at most 1280 px wide; the copy lives under .factoria/tmp and is deleted "
             "afterwards, and it needs the `process` capability. `out` is a project folder for the pictures (needs "
-            "writeProject; it is not emptied); without it the folder of the same name from an earlier check is emptied first. "
-            "Returns {path, store, verdict (clean or problems), findingCount, counts (per kind), findings: [{kind, t0, t1, "
+            "writeProject; it is not emptied); without it the folder of the same name from an earlier check is emptied "
+            "first. "
+            "Returns {path, store, verdict (clean or problems), findingCount, counts (per kind), findings: [{kind, t0, "
+            "t1, "
             "frame, rect, value, limit, message, fix, picture}], integratedLufs, truePeakDb, duration, frames, "
             "framesAnalysed, sampleStep, notes, folder, $image (the first finding's picture)}.";
         c.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"required":["path"],"properties":{
@@ -800,20 +913,31 @@ void register_video_check_commands(CommandRegistry& registry, const std::string&
         c.name = kPlayCheck;
         c.category = "play";
         c.readOnly = false;
-        c.summary = "Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and "
+        c.summary = "Check the screenshots of a play session (and, with replay, a recording of its input) for "
+                    "unreadable text and "
                     "text outside a store's safe margins.";
         c.description =
-            "Runs the checks of video.check on the pictures a play session took: its marks, its phases (play.auto) and the end "
+            "Runs the checks of video.check on the pictures a play session took: its marks, its phases (play.auto) and "
+            "the end "
             "of the run. Each finding names the mark, phase or end picture that shows it (`at`) and has a PNG with the "
-            "rectangle drawn. With `replay: true` it also replays the session's input.json headless (the same frames and "
-            "seed, `factoria run --headless --record-video`) and runs video.check on that recording, so black and frozen "
+            "rectangle drawn. With `replay: true` it also replays the session's input.json headless (the same frames "
+            "and "
+            "seed, `factoria run --headless --record-video`) and runs video.check on that recording, so black and "
+            "frozen "
             "stretches and the sound are checked too; that needs the `process` capability and a graphics device, and "
-            "is bounded by the session's frames. `session` defaults to the latest (play.sessions lists them). Example: "
+            "is drawn at most 1280 px wide and bounded by the session's frames and what an .avi holds. `session` "
+            "defaults to the latest (play.sessions lists them). Example: "
             "{\"session\":\"20260131-142500\",\"replay\":true}." FA_COMMAND_DETAILS
-            "The pictures are single moments, not a recording, so a black or frozen stretch is only found in the replay. "
-            "A replay that fails (no graphics device, the game quit early) is reported under `replay.error` with its hint and "
-            "makes the verdict \"incomplete\"; the pictures' result is kept. A session longer than 36000 frames is replayed "
-            "up to there. Returns {session, store, verdict (clean, problems or incomplete), findingCount, screenshots: "
+            "The pictures are single moments, not a recording, so a black or frozen stretch is only found in the "
+            "replay. "
+            "A replay that fails (no graphics device, the game quit early) is reported under `replay.error` with its "
+            "hint and "
+            "makes the verdict \"incomplete\"; the pictures' result is kept. A replay that ends with an error code but "
+            "wrote "
+            "its recording is checked and the code goes in the notes. A longer session is replayed up to the frames an "
+            ".avi "
+            "holds (replay.notes says how many). Returns {session, store, verdict (clean, problems or incomplete), "
+            "findingCount, screenshots: "
             "{pictures, findings: [{kind, ..., at: {kind, n, label, time, note, screenshot}, picture}], counts, notes, "
             "folder}, replay?: {the report of video.check, or error}, $image}.";
         c.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"properties":{

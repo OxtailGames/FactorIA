@@ -368,10 +368,15 @@ to its first 300 seconds. The same recording and options give the same report: n
 of a `play.auto` run and the picture taken when it ended). Each finding says which one shows it in `at` ({kind, n, label,
 time, note, screenshot}). The pictures are single moments, not a recording, so black and frozen stretches and the sound are
 not checked. With `replay: true` it also replays the session's `input.json` headless (`factoria run --headless --frames <the
-session's frames> --input ... --seed <its seed> --record-video`, at most 36000 frames) and runs `video.check` on that
-recording: the result's `replay` holds that report (with `replayedFrames`). A replay needs the `process` capability and a
-graphics device; one that fails is reported under `replay.error` with its hint, the verdict becomes `incomplete` and the
-result of the pictures is kept.
+session's frames> --input ... --seed <its seed> --allow-script-errors --record-video`) and runs `video.check` on that
+recording: the result's `replay` holds that report (with `replayedFrames`, the frames the recording really holds). The input is
+the session's `inputFile` (default `input.json`). A classic `.avi` cannot pass 2 GB and a recording that reaches it is lost, so
+the replay is drawn at most 1280 px wide (`--render-scale`, from `display.width` of `factoria.json`) and replays only as many
+frames as fit at that size (estimated at 0.25 bytes a pixel plus the sound; never more than 36000); `replay.notes` gives the
+size and the frames, and says when the session was cut. A replay needs the `process` capability and a graphics device. A run that
+exits with a code (1 for a script error, 2 for a video that stopped early) but wrote its recording is checked, and the code and
+what it printed go in `replay.notes`; one that wrote nothing is reported under `replay.error` with what it printed, the verdict
+becomes `incomplete` and the result of the pictures is kept.
 
 ## Let the game play itself
 

@@ -62,7 +62,8 @@ void fill_rect(Image& im, int x0, int y0, int w, int h, std::uint8_t r, std::uin
         }
 }
 
-void draw_text(Image& im, const std::string& text, int x, int y, float size, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+void draw_text(Image& im, const std::string& text, int x, int y, float size, std::uint8_t r, std::uint8_t g,
+               std::uint8_t b) {
     auto bitmap = rasterize_text(text, "", size);
     REQUIRE(bitmap.ok());
     for (int by = 0; by < bitmap->height; ++by)
@@ -96,7 +97,8 @@ std::string make_avi(const stdfs::path& file, int frames, const std::function<Im
     if (sound) {
         pcm.resize(n * 2);
         for (std::size_t k = 0; k < n; ++k) {
-            const auto s = std::int16_t(std::lround(level * std::sin(2.0 * 3.14159265358979 * 440.0 * double(k) / kRate) * 32767.0));
+            const auto s = std::int16_t(
+                std::lround(level * std::sin(2.0 * 3.14159265358979 * 440.0 * double(k) / kRate) * 32767.0));
             pcm[k * 2] = s;
             pcm[k * 2 + 1] = s;
         }
@@ -150,7 +152,8 @@ const Json* first_of(const Json& findings, const std::string& kind) {
 
 TEST_CASE("video.check: an .avi with a black second reports it with a picture, counts and the fix") {
     Project p;
-    make_avi(p.dir.path / "out/trailer.avi", 60, [](int i) { return i >= 20 && i < 30 ? flat(kW, kH, 0, 0, 0) : moving(i); });
+    make_avi(p.dir.path / "out/trailer.avi", 60,
+             [](int i) { return i >= 20 && i < 30 ? flat(kW, kH, 0, 0, 0) : moving(i); });
     CommandResult r = p.call("video.check", Json::object({{"path", "out/trailer.avi"}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["verdict"] == "problems");
@@ -178,7 +181,8 @@ TEST_CASE("video.check: an .avi with a black second reports it with a picture, c
     CHECK_FALSE(stdfs::exists(p.dir.path / ".factoria/video-check/trailer/stale.png"));
 }
 
-TEST_CASE("video.check: a clean recording is clean, `intended` silences a planned fade, `out` keeps the pictures where asked") {
+TEST_CASE("video.check: a clean recording is clean, `intended` silences a planned fade, `out` keeps the pictures where "
+          "asked") {
     Project p;
     make_avi(p.dir.path / "clean.avi", 40, [](int i) { return moving(i); }, true, 0.16);
     CommandResult clean = p.call("video.check", Json::object({{"path", "clean.avi"}, {"store", "steam"}}));
@@ -191,9 +195,9 @@ TEST_CASE("video.check: a clean recording is clean, `intended` silences a planne
     CHECK_FALSE(clean.result.contains("$image"));
 
     make_avi(p.dir.path / "fade.avi", 60, [](int i) { return i < 10 ? flat(kW, kH, 0, 0, 0) : moving(i); });
-    CommandResult planned =
-        p.call("video.check", Json::object({{"path", "fade.avi"},
-                                            {"intended", Json::array({Json::object({{"t0", 0.0}, {"t1", 1.0}})})}}));
+    CommandResult planned = p.call(
+        "video.check",
+        Json::object({{"path", "fade.avi"}, {"intended", Json::array({Json::object({{"t0", 0.0}, {"t1", 1.0}})})}}));
     REQUIRE(planned.ok);
     CHECK(count_kind(planned.result["findings"], "black") == 0);
     CommandResult unplanned = p.call("video.check", Json::object({{"path", "fade.avi"}, {"out", "reports/á vídeo"}}));
@@ -238,9 +242,9 @@ TEST_CASE("video.check: bad arguments are errors with the JSON pointer and a way
     CHECK_FALSE(p.call("video.check", Json::object({{"path", "a.avi"}, {"maxFrames", 1e12}})).ok);
     CHECK_FALSE(p.call("video.check", Json::object({{"path", "a.avi"}, {"maxFrames", 2.5}})).ok);
 
-    CommandResult range = p.call("video.check",
-                                 Json::object({{"path", "a.avi"},
-                                               {"intended", Json::array({Json::object({{"t0", 2.0}, {"t1", 1.0}})})}}));
+    CommandResult range = p.call(
+        "video.check",
+        Json::object({{"path", "a.avi"}, {"intended", Json::array({Json::object({{"t0", 2.0}, {"t1", 1.0}})})}}));
     REQUIRE_FALSE(range.ok);
     CHECK(contains(Project::message(range), "/intended/0"));
 
@@ -287,7 +291,8 @@ TEST_CASE("video.check: an ffmpeg that cannot read the file is an error and leav
     CHECK(contains(Project::message(r), "broken.mp4"));
     std::error_code ec;
     if (stdfs::exists(p.dir.path / ".factoria/tmp", ec))
-        for (const auto& e : stdfs::directory_iterator(p.dir.path / ".factoria/tmp")) CHECK_MESSAGE(false, e.path().string());
+        for (const auto& e : stdfs::directory_iterator(p.dir.path / ".factoria/tmp"))
+            CHECK_MESSAGE(false, e.path().string());
 }
 
 // Needs ffmpeg (FACTORIA_FFMPEG, PATH or `factoria setup ffmpeg`): skipped when there is none.
@@ -302,10 +307,12 @@ TEST_CASE("video.check: an .mp4 goes through ffmpeg, a black stretch is found, t
     const stdfs::path silent = p.dir.path / "silent.mp4";
     auto make = [&](const stdfs::path& out, bool audio) {
         ProcessOptions po;
-        po.argv = {ffmpeg->path, "-nostdin", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
-                   "color=c=black:s=320x180:r=10:d=2"};
+        po.argv = {ffmpeg->path, "-nostdin", "-y",
+                   "-loglevel",  "error",    "-f",
+                   "lavfi",      "-i",       "color=c=black:s=320x180:r=10:d=2"};
         if (audio) {
-            po.argv.insert(po.argv.end(), {"-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=2", "-c:a", "aac"});
+            po.argv.insert(po.argv.end(),
+                           {"-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=2", "-c:a", "aac"});
         }
         po.argv.insert(po.argv.end(), {"-c:v", "mpeg4", "-shortest", out.string()});
         po.timeoutSeconds = 120;
@@ -330,7 +337,8 @@ TEST_CASE("video.check: an .mp4 goes through ffmpeg, a black stretch is found, t
     }
     std::error_code ec;
     if (stdfs::exists(p.dir.path / ".factoria/tmp", ec))
-        for (const auto& e : stdfs::directory_iterator(p.dir.path / ".factoria/tmp")) CHECK_MESSAGE(false, e.path().string());
+        for (const auto& e : stdfs::directory_iterator(p.dir.path / ".factoria/tmp"))
+            CHECK_MESSAGE(false, e.path().string());
 }
 
 namespace {
@@ -351,9 +359,14 @@ void make_session(Project& p, const std::string& name, bool withInput) {
          {"frames", 120},
          {"fixedHz", 60},
          {"durationSec", 2.0},
-         {"marks", Json::array({Json::object({{"frame", 30}, {"time", 0.5}, {"note", "title card"}, {"screenshot", "mark1.png"}}),
-                                Json::object({{"frame", 40}, {"time", 0.7}, {"note", "escapes"}, {"screenshot", "../../../factoria.json"}})})},
-         {"phases", Json::array({Json::object({{"name", "scenes/main.scene.json"}, {"kind", "scene"}, {"time", 0.0}, {"screenshot", "phase1.png"}})})},
+         {"marks",
+          Json::array(
+              {Json::object({{"frame", 30}, {"time", 0.5}, {"note", "title card"}, {"screenshot", "mark1.png"}}),
+               Json::object(
+                   {{"frame", 40}, {"time", 0.7}, {"note", "escapes"}, {"screenshot", "../../../factoria.json"}})})},
+         {"phases",
+          Json::array({Json::object(
+              {{"name", "scenes/main.scene.json"}, {"kind", "scene"}, {"time", 0.0}, {"screenshot", "phase1.png"}})})},
          {"endScreenshot", "end.png"},
          {"endedWhy", "the time was up"},
          {"auto", Json::object({{"seed", 7}})}});
@@ -382,7 +395,8 @@ TEST_CASE("play.check: the pictures of a session are checked and a finding point
     CHECK(stdfs::exists(p.dir.path / stdfs::path(f["picture"].get<std::string>())));
     CHECK(contains(f["picture"].get<std::string>(), ".factoria/video-check/20260101-120000-auto/"));
     bool skipped = false;
-    for (const Json& n : shots["notes"]) skipped = skipped || contains(n.get<std::string>(), "not a file of the session's folder");
+    for (const Json& n : shots["notes"])
+        skipped = skipped || contains(n.get<std::string>(), "not a file of the session's folder");
     CHECK(skipped);
     CHECK(r.result["$image"]["mimeType"] == "image/png");
     CHECK_FALSE(r.result.contains("replay"));
@@ -393,7 +407,8 @@ TEST_CASE("play.check: the pictures of a session are checked and a finding point
     CHECK(latest.result["session"] == "20260101-120000-auto");
 }
 
-TEST_CASE("play.check: an unknown session names the close ones, a session without pictures and replay needs one or the other") {
+TEST_CASE("play.check: an unknown session names the close ones, a session without pictures and replay needs one or the "
+          "other") {
     Project p;
     CommandResult none = p.call("play.check", Json::object());
     REQUIRE_FALSE(none.ok);
@@ -438,7 +453,8 @@ struct ScopedEnv {
 
 }  // namespace
 
-TEST_CASE("play.check: replay without a factoria executable keeps the pictures' result and says the replay is incomplete") {
+TEST_CASE(
+    "play.check: replay without a factoria executable keeps the pictures' result and says the replay is incomplete") {
     Project p;
     make_session(p, "20260101-120000-auto", true);
     ScopedEnv exe("FA_FACTORIA_EXE", (p.dir.path / "no_such_factoria").string());
@@ -450,21 +466,62 @@ TEST_CASE("play.check: replay without a factoria executable keeps the pictures' 
     CHECK_FALSE(r.result["replay"]["error"]["hint"].get<std::string>().empty());
 }
 
-#if !defined(_WIN32)
-TEST_CASE("play.check: replay runs the session's input headless with its frames and seed, and checks the recording") {
-    Project p;
-    make_session(p, "20260101-120000-auto", true);
-    const std::string avi =
-        make_avi(p.dir.path / "stand_in.avi", 40, [](int i) { return i >= 10 && i < 25 ? flat(kW, kH, 0, 0, 0) : moving(i); });
-    // A stand-in `factoria run`: writes its arguments to args.txt in its working directory and "records" the prepared .avi.
+namespace {
+
+// A stand-in `factoria run` that a replay can start: it writes its arguments to args.txt in its working directory, says
+// "stub said hello" on stderr, copies $FA_TEST_AVI (when set) to the file after --record-video and exits with $FA_TEST_EXIT. A
+// shell script on POSIX and a .cmd on Windows, so both of the ways run_process starts a program are used.
+stdfs::path make_stub(Project& p) {
+#if defined(_WIN32)
+    const stdfs::path script = p.dir.path / "factoria_stub.cmd";
+    std::ofstream f(script, std::ios::binary);
+    f << "@echo off\r\necho %* > args.txt\r\necho stub said hello 1>&2\r\n:loop\r\nif \"%~1\"==\"\" goto done\r\n"
+         "if \"%~1\"==\"--record-video\" if not \"%FA_TEST_AVI%\"==\"\" copy /Y \"%FA_TEST_AVI%\" \"%~2\" >nul\r\n"
+         "shift\r\ngoto loop\r\n:done\r\nexit /b %FA_TEST_EXIT%\r\n";
+#else
     const stdfs::path script = p.dir.path / "factoria";
     {
         std::ofstream f(script, std::ios::binary);
-        f << "#!/bin/sh\necho \"$@\" > args.txt\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--record-video\" ]; then cp \"$FA_TEST_AVI\" \"$2\"; fi\n  shift\ndone\n";
+        f << "#!/bin/sh\necho \"$@\" > args.txt\necho stub said hello >&2\nwhile [ $# -gt 0 ]; do\n"
+             "  if [ \"$1\" = \"--record-video\" ] && [ -n \"$FA_TEST_AVI\" ]; then cp \"$FA_TEST_AVI\" \"$2\"; fi\n  "
+             "shift\ndone\n"
+             "exit ${FA_TEST_EXIT:-0}\n";
     }
     stdfs::permissions(script, stdfs::perms::owner_all, stdfs::perm_options::add);
-    ScopedEnv exe("FA_FACTORIA_EXE", script.string());
+#endif
+    return script;
+}
+
+std::string read_args(Project& p) {
+    std::ifstream in(p.dir.path / "args.txt");
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+bool any_note_has(const Json& notes, const std::string& text) {
+    for (const Json& n : notes)
+        if (contains(n.get<std::string>(), text)) return true;
+    return false;
+}
+
+void check_tmp_empty(Project& p) {
+    std::error_code ec;
+    if (stdfs::exists(p.dir.path / ".factoria/tmp", ec))
+        for (const auto& e : stdfs::directory_iterator(p.dir.path / ".factoria/tmp"))
+            CHECK_MESSAGE(false, fs::path_to_utf8(e.path()));
+}
+
+}  // namespace
+
+TEST_CASE("play.check: replay runs the session's input headless with its frames, seed and a bounded size, and checks "
+          "the recording") {
+    Project p;
+    make_session(p, "20260101-120000-auto", true);
+    const std::string avi = make_avi(p.dir.path / "stand_in.avi", 120,
+                                     [](int i) { return i >= 10 && i < 25 ? flat(kW, kH, 0, 0, 0) : moving(i); });
+    const stdfs::path script = make_stub(p);
+    ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
     ScopedEnv recording("FA_TEST_AVI", avi);
+    ScopedEnv code("FA_TEST_EXIT", "0");
     CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     INFO(r.result.dump(2));
@@ -474,21 +531,141 @@ TEST_CASE("play.check: replay runs the session's input headless with its frames 
     CHECK(replay["replayedFrames"] == 120);
     CHECK(count_kind(replay["findings"], "black") == 1);
     CHECK(contains(replay["folder"].get<std::string>(), "/replay"));
-    CHECK(stdfs::exists(p.dir.path / stdfs::path((*first_of(replay["findings"], "black"))["picture"].get<std::string>())));
+    CHECK(stdfs::exists(p.dir.path /
+                        stdfs::path((*first_of(replay["findings"], "black"))["picture"].get<std::string>())));
+    CHECK_FALSE(any_note_has(replay["notes"], "exit code"));
 
-    std::ifstream in(p.dir.path / "args.txt");
-    std::string args((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string args = read_args(p);
     CHECK(contains(args, "run "));
     CHECK(contains(args, "--headless"));
     CHECK(contains(args, "--frames 120"));
     CHECK(contains(args, "--seed 7"));
     CHECK(contains(args, "--scene scenes/main.scene.json"));
+    CHECK(contains(args, "--allow-script-errors"));
     CHECK(contains(args, "input.json"));
-    std::error_code ec;
-    if (stdfs::exists(p.dir.path / ".factoria/tmp", ec))
-        for (const auto& e : stdfs::directory_iterator(p.dir.path / ".factoria/tmp")) CHECK_MESSAGE(false, e.path().string());
+    CHECK_FALSE(contains(args, "--render-scale"));  // the default design size is 1280 wide already
+    check_tmp_empty(p);
 }
+
+TEST_CASE("play.check: a replay that exits with a code but wrote its recording is checked, with the code and what it "
+          "printed in the notes") {
+    Project p;
+    make_session(p, "20260101-120000-auto", true);
+    const std::string avi = make_avi(p.dir.path / "stand_in.avi", 120,
+                                     [](int i) { return i >= 10 && i < 25 ? flat(kW, kH, 0, 0, 0) : moving(i); });
+    const stdfs::path script = make_stub(p);
+    ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
+    ScopedEnv recording("FA_TEST_AVI", avi);
+    for (const char* exitCode : {"1", "2"}) {
+        ScopedEnv code("FA_TEST_EXIT", exitCode);
+        CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        const Json& replay = r.result["replay"];
+        INFO(r.result.dump(2));
+        REQUIRE_FALSE(replay.contains("error"));
+        CHECK(count_kind(replay["findings"], "black") == 1);
+        CHECK(any_note_has(replay["notes"], std::string("exit code ") + exitCode));
+        CHECK(any_note_has(replay["notes"], "stub said hello"));
+        CHECK(r.result["verdict"] == "problems");
+    }
+    check_tmp_empty(p);
+}
+
+TEST_CASE(
+    "play.check: a replay that wrote nothing is an error with what it printed, and the pictures' result is kept") {
+    Project p;
+    make_session(p, "20260101-120000-auto", true);
+    const stdfs::path script = make_stub(p);
+    ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
+    ScopedEnv recording("FA_TEST_AVI", "");
+    ScopedEnv code("FA_TEST_EXIT", "1");
+    CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    INFO(r.result.dump(2));
+    CHECK(r.result["verdict"] == "incomplete");
+    CHECK(r.result["screenshots"]["findingCount"].get<int>() >= 1);
+    REQUIRE(r.result["replay"].contains("error"));
+    const Json& error = r.result["replay"]["error"];
+    CHECK(contains(error["message"].get<std::string>(), "exit code 1"));
+    CHECK(contains(error["hint"].get<std::string>(), "stub said hello"));
+    check_tmp_empty(p);
+}
+
+TEST_CASE("play.check: a wide design is drawn at 1280 px, a long session is cut to what an .avi holds, inputFile names "
+          "the input") {
+    Project p;
+    Json project = Json::parse(kProject);
+    project["display"]["width"] = 2560;
+    project["display"]["height"] = 1440;
+    p.write("factoria.json", project.dump());
+    make_session(p, "20260101-120000-auto", false);
+    // Rewrite the session: 20000 frames, an input file with another name, and a stale input.json that must not be used.
+    Json s = Json::parse(std::ifstream(p.dir.path / ".factoria/sessions/20260101-120000-auto/session.json"));
+    s["frames"] = 20000;
+    s["inputFile"] = "recorded.json";
+    p.write(".factoria/sessions/20260101-120000-auto/session.json", s.dump());
+    p.write(".factoria/sessions/20260101-120000-auto/recorded.json", R"({"frames":{}})");
+    const std::string avi = make_avi(p.dir.path / "stand_in.avi", 20, [](int i) { return moving(i); });
+    const stdfs::path script = make_stub(p);
+    ScopedEnv exe("FA_FACTORIA_EXE", fs::path_to_utf8(script));
+    ScopedEnv recording("FA_TEST_AVI", avi);
+    ScopedEnv code("FA_TEST_EXIT", "0");
+    CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    INFO(r.result.dump(2));
+    const std::string args = read_args(p);
+    CHECK(contains(args, "--render-scale 0.500"));
+    CHECK(contains(args, "recorded.json"));
+    // 1280x720 at 0.25 bytes a pixel plus a frame of sound at 60 Hz: 1.8 GB / 233600 bytes.
+    CHECK(contains(args, "--frames 7705"));
+    const Json& replay = r.result["replay"];
+    REQUIRE_FALSE(replay.contains("error"));
+    CHECK(any_note_has(replay["notes"], "1280x720"));
+    CHECK(any_note_has(replay["notes"], "only the first 7705"));
+    CHECK(replay["replayedFrames"] == 20);  // what the recording holds, not what was asked
+    CHECK(any_note_has(replay["notes"], "stopped early"));
+
+    // An inputFile with a separator is not followed out of the session's folder: input.json is used (and is missing here).
+    s["inputFile"] = "../../../factoria.json";
+    p.write(".factoria/sessions/20260101-120000-auto/session.json", s.dump());
+    CommandResult out = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
+    REQUIRE_FALSE(out.ok);
+    CHECK(contains(Project::message(out), "input.json"));
+}
+
+TEST_CASE("play.check: a session whose frames is not a number is an error with a pointer, not a crash") {
+    Project p;
+    make_session(p, "20260101-120000-auto", true);
+    Json s = Json::parse(std::ifstream(p.dir.path / ".factoria/sessions/20260101-120000-auto/session.json"));
+    s["frames"] = nullptr;
+    p.write(".factoria/sessions/20260101-120000-auto/session.json", s.dump());
+    CommandResult r = p.call("play.check", Json::object({{"session", "20260101-120000-auto"}, {"replay", true}}));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "invalid_argument");
+    CHECK(contains(Project::message(r), "/frames"));
+    // Without replay the pictures are still checked.
+    CHECK(p.call("play.check", Json::object({{"session", "20260101-120000-auto"}})).ok);
+}
+
+TEST_CASE("video.check: the picture folder is named so that Windows keeps it as written") {
+    Project p;
+    make_avi(p.dir.path / "dots..avi", 10, [](int i) { return moving(i); });
+    CommandResult dots = p.call("video.check", Json::object({{"path", "dots..avi"}}));
+    REQUIRE_MESSAGE(dots.ok, dots.error.dump());
+    CHECK(dots.result["folder"] == ".factoria/video-check/dots");  // no trailing dot
+#if !defined(_WIN32)
+    // A file with a device's name cannot be made on Windows; the folder of one is prefixed so it can be.
+    for (const char* name : {"CON", "nul", "com3", "LPT9"}) {
+        make_avi(p.dir.path / (std::string(name) + ".avi"), 10, [](int i) { return moving(i); });
+        CommandResult r = p.call("video.check", Json::object({{"path", std::string(name) + ".avi"}}));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["folder"] == std::string(".factoria/video-check/_") + name);
+    }
+    make_avi(p.dir.path / "com10.avi", 10, [](int i) { return moving(i); });
+    CHECK(p.call("video.check", Json::object({{"path", "com10.avi"}})).result["folder"] ==
+          ".factoria/video-check/com10");
 #endif
+}
 
 TEST_CASE("video.check and play.check: the commands declare what they may do") {
     Project p;
