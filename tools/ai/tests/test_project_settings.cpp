@@ -624,6 +624,19 @@ TEST_CASE("project settings: an invalid ai.json is the user's error, not the pro
     CHECK(has(r.error().message, s.ai));
 }
 
+TEST_CASE("project settings: limits.folderLocks is on by default and a project can turn it off") {
+    Setup s;
+    auto before = s.resolve();
+    REQUIRE(before);
+    CHECK(before->config.limits.folderLocks);
+    CHECK(before->source_of("/limits/folderLocks") == SettingSource::Default);
+    REQUIRE(s.save(Json::parse(R"({"limits": {"folderLocks": false}})")));
+    auto r = s.resolve();
+    REQUIRE(r);
+    CHECK_FALSE(r->config.limits.folderLocks);
+    CHECK(r->source_of("/limits/folderLocks") == SettingSource::Project);
+}
+
 TEST_CASE("project settings: the asset cost limits are nested, merge leaf by leaf with the user's, and an AI-written "
           "file waits for acceptance") {
     Setup s;

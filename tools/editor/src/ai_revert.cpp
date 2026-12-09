@@ -131,8 +131,39 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
 // A run changed `files`: if another chat's run that overlapped it changed one too, both chats are told (at the end of the
 // frame, one note per pair of chats).
 void Editor::ai_note_files(const std::string& chatId, const std::vector<std::string>& files) {
-    if (files.empty() || !ai_run_of(chatId)) return;
+    AiRun* run = ai_run_of(chatId);
+    if (files.empty() || !run) return;
     for (const std::string& f : files) ai_warn_conflicts(aiTouch_.touch(chatId, f));
+    // The write happened (a command's reported file, Claude Code's own Write / Edit): its folder is the run's now when nobody holds it.
+    if (run->folderLocks.load()) aiLocks_.take_free(chatId, files);
+}
+
+std::vector<std::string> Editor::ai_command_files(const std::string& name, const Json& args, const Json& result) {
+    if (name == "scene.load" || name == "scene.reload")
+        return {};  // swaps the whole scene: its "path" is read, not written
+    const bool editsWorld = (name.rfind("scene.", 0) == 0 || name == "tilemap.set_tile") && name != "scene.save" &&
+                            command_edits_scene(name, args);
+    return command_touched_files(name, args, result, false, editsWorld, scenePath_, projectDir_);
+}
+
+std::optional<CommandResult> Editor::ai_folder_lock_check(const std::string& chatId, const std::string& name,
+                                                          const Json& args) {
+    AiRun* run = ai_run_of(chatId);
+    if (!run || !run->folderLocks.load() || !engine_) return std::nullopt;
+    const CommandInfo* info = engine_->commands().info(name);
+    if (!info || info->readOnly) return std::nullopt;  // reading never locks
+    const std::vector<std::string> files = ai_command_files(name, args, Json());
+    if (files.empty()) return std::nullopt;
+    const std::optional<FolderLockHit> hit = aiLocks_.acquire(chatId, files);
+    if (!hit) return std::nullopt;
+    const AiChat* holder = chat_.find(hit->holder);
+    CommandResult refused;
+    refused.ok = false;
+    refused.error =
+        Json::object({{"code", "folder_locked"},
+                      {"message", folder_lock_message(holder ? holder->title : std::string(), hit->folder, name)},
+                      {"hint", folder_lock_hint(hit->folder)}});
+    return refused;
 }
 
 void Editor::ai_warn_conflicts(const std::vector<FileConflict>& conflicts) {

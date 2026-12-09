@@ -69,6 +69,13 @@ TEST_CASE("config parsing merges over defaults") {
     CHECK(many->warnings.back().find("many.json: limits.maxConcurrentRuns is 99") != std::string::npos);
     CHECK_FALSE(
         parse_config(Json::parse(R"({"limits":{"maxConcurrentRuns":0}})"), "zero").ok());  // the schema's minimum is 1
+    // limits.folderLocks: a lock per folder for chats that write there (default on)
+    CHECK(cfg->limits.folderLocks);
+    CHECK(config_to_json(*cfg)["limits"]["folderLocks"] == true);
+    auto nolock = parse_config(Json::parse(R"({"limits":{"folderLocks":false}})"), "nolock");
+    REQUIRE(nolock);
+    CHECK_FALSE(nolock->limits.folderLocks);
+    CHECK(config_to_json(*nolock)["limits"]["folderLocks"] == false);
     // orchestrator: only provider given => Anthropic default model/effort
     CHECK(cfg->role("orchestrator").model == "claude-opus-5-5");
     CHECK(cfg->role("orchestrator").effort == "xhigh");

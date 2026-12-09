@@ -4,6 +4,7 @@
 //   AiRun            one chat's run: its agent thread, cancel flag, MCP endpoint, the events waiting for the main thread, its
 //                    delegated workers, the liveness the status line and the watchdog read.
 //   RunTouchTracker  which project files each running chat changed, so two chats that change the same file are warned.
+//   FolderLocks      which folder each running chat is writing in: a second chat that writes into it is refused (limits.folderLocks).
 //   plan_revert      what Revert of one run does when other chats' runs changed files too (never silently clobbering them).
 //   command_touched_files / tool_touched_files / project_relative: what a tool call changed, as project-relative paths.
 //
@@ -69,6 +70,8 @@ public:
     std::atomic<long long> startMs{0}, lastActivityMs{0};  // steady-clock milliseconds
     // limits.stuckAfterSeconds this run started with (the project's AI settings may change it); -1 = the editor's own config.
     std::atomic<int> stuckAfterSeconds{-1};
+    // limits.folderLocks this run started with: false = the run neither takes a folder lock nor is refused by one.
+    std::atomic<bool> folderLocks{true};
     // True from the run's start to its end, whatever the agent thread does in between.
     bool active() const { return running.load() || detached.load(); }
     // Sets `cancel` and records why (a cause key of ai::cancel_cause_text(): user_stop, watchdog_process_gone...). The first
@@ -209,6 +212,48 @@ private:
     std::set<std::string> reported_;  // "a\nb\nfile" with a < b
     long long seq_ = 0;
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A lock per folder for the chats that write there.
+
+// The folder a project file lives in: its project-relative directory, "" for a file in the project root (the root is a folder
+// of its own, not the parent of all the others). `file` is project-relative with forward slashes (project_relative()).
+std::string lock_folder_of(const std::string& file);
+// How a folder is named in a message: "scenes/", or "the project root".
+std::string lock_folder_label(const std::string& folder);
+
+// One folder a run could not take because another run holds it.
+struct FolderLockHit {
+    std::string folder;  // "" = the project root
+    std::string holder;  // the run (its chat id) that holds it
+};
+
+// Which run holds which folder. A run that is about to write a file takes the lock of the file's folder; another run that
+// wants to write in a folder somebody else holds is refused (it is never queued). The locks of a run end with the run
+// (release_run), and the person can release one earlier (release). Only the main thread touches it, like RunTouchTracker.
+class FolderLocks {
+public:
+    // The run takes the folders of `files` (project-relative). If another run holds one of them nothing is taken and the first
+    // such folder is returned; folders the run already holds, or that are free, are taken otherwise.
+    std::optional<FolderLockHit> acquire(const std::string& run, const std::vector<std::string>& files);
+    // Takes the free folders of `files` for the run and leaves alone those another run holds (a write that already happened).
+    void take_free(const std::string& run, const std::vector<std::string>& files);
+    // The run ended, was stopped or failed: every lock it held goes.
+    void release_run(const std::string& run);
+    // The person released one folder of the run. False when the run did not hold it.
+    bool release(const std::string& run, const std::string& folder);
+    std::vector<std::string> held(const std::string& run) const;  // sorted
+    std::string holder(const std::string& folder) const;          // "" = free
+    void clear() { held_.clear(); }
+
+private:
+    std::map<std::string, std::string> held_;  // folder -> run
+};
+
+// The error a refused command call carries: what is locked and by whom, and what to do. `holderTitle` is the holding chat's title
+// (the chat is named by it), `command` the refused command.
+std::string folder_lock_message(const std::string& holderTitle, const std::string& folder, const std::string& command);
+std::string folder_lock_hint(const std::string& folder);
 
 // Conflicts of one run with one other, to tell each chat once ("chat 'B' also changed a, b and c").
 struct ConflictNote {

@@ -172,6 +172,10 @@ struct Limits {
     // How many AI chats the editor lets run at the same time (each chat has its own agent, status and Stop). Values outside
     // 1..kMaxConcurrentRunsCap are brought into that range with a warning. Only the editor reads it.
     int maxConcurrentRuns = 3;
+    // A chat's run that writes a project file takes the lock of the file's folder, and another run that writes in a folder a live
+    // run holds is refused with an error that names that run (limits.folderLocks). false = no locks: two chats may write in the
+    // same folder (the same-file warning still tells them). Only the editor reads it.
+    bool folderLocks = true;
     // Most the asset providers may charge, estimated in US dollars (limits.maxAssetCostUsd). A paid call that would pass it is refused
     // before the provider is called. 0 = no limit.
     double maxAssetCostPerRunUsd =

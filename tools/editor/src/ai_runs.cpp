@@ -356,6 +356,66 @@ void RunTouchTracker::clear() {
     seq_ = 0;
 }
 
+std::string lock_folder_of(const std::string& file) {
+    const auto slash = file.rfind('/');
+    return slash == std::string::npos ? std::string() : file.substr(0, slash);
+}
+
+std::string lock_folder_label(const std::string& folder) { return folder.empty() ? "the project root" : folder + "/"; }
+
+std::optional<FolderLockHit> FolderLocks::acquire(const std::string& run, const std::vector<std::string>& files) {
+    std::set<std::string> folders;
+    for (const std::string& f : files)
+        if (!f.empty()) folders.insert(lock_folder_of(f));
+    for (const std::string& folder : folders) {
+        const auto it = held_.find(folder);
+        if (it != held_.end() && it->second != run) return FolderLockHit{folder, it->second};
+    }
+    for (const std::string& folder : folders) held_[folder] = run;
+    return std::nullopt;
+}
+
+void FolderLocks::take_free(const std::string& run, const std::vector<std::string>& files) {
+    for (const std::string& f : files)
+        if (!f.empty()) held_.emplace(lock_folder_of(f), run);
+}
+
+void FolderLocks::release_run(const std::string& run) {
+    std::erase_if(held_, [&](const auto& kv) { return kv.second == run; });
+}
+
+bool FolderLocks::release(const std::string& run, const std::string& folder) {
+    const auto it = held_.find(folder);
+    if (it == held_.end() || it->second != run) return false;
+    held_.erase(it);
+    return true;
+}
+
+std::vector<std::string> FolderLocks::held(const std::string& run) const {
+    std::vector<std::string> out;
+    for (const auto& [folder, owner] : held_)
+        if (owner == run) out.push_back(folder);
+    return out;  // a map: already sorted
+}
+
+std::string FolderLocks::holder(const std::string& folder) const {
+    const auto it = held_.find(folder);
+    return it == held_.end() ? std::string() : it->second;
+}
+
+std::string folder_lock_message(const std::string& holderTitle, const std::string& folder, const std::string& command) {
+    return "Chat \"" + (holderTitle.empty() ? std::string("New chat") : holderTitle) + "\" is writing in " +
+           lock_folder_label(folder) + " and holds its lock, so " + command + " was not run: nothing was changed.";
+}
+
+std::string folder_lock_hint(const std::string& folder) {
+    return "Work in another folder for now, or wait until that chat finishes (its lock ends with its run) and call "
+           "again. "
+           "The person can also stop that chat, or press Release next to " +
+           lock_folder_label(folder) +
+           " in its status line. Folder locks are the setting limits.folderLocks (on by default) in ai.json.";
+}
+
 std::vector<ConflictNote> group_conflicts(const std::vector<FileConflict>& conflicts) {
     std::vector<ConflictNote> out;
     for (const FileConflict& c : conflicts) {

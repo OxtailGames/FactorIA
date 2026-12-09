@@ -69,8 +69,8 @@ SettingSource ResolvedAiConfig::source_of(std::string_view pointer) const {
 
 namespace {
 
-const char* const kLimitKeys[] = {"maxTurns",          "maxCostUsd",      "maxTotalTokens", "stuckAfterSeconds",
-                                  "maxConcurrentRuns", "maxAssetCostUsd", "askAboveUsd"};
+const char* const kLimitKeys[] = {"maxTurns",          "maxCostUsd",  "maxTotalTokens",  "stuckAfterSeconds",
+                                  "maxConcurrentRuns", "folderLocks", "maxAssetCostUsd", "askAboveUsd"};
 const char* const kAssetCostKeys[] = {"perRun", "perDay"};
 const char* const kRoleKeys[] = {"enabled",   "provider",         "model",     "effort",
                                  "maxTokens", "maxContextTokens", "toolGroups"};
@@ -195,6 +195,7 @@ Json settings_view(const AiConfig& cfg) {
                                    {"maxTotalTokens", cfg.limits.maxTotalTokens},
                                    {"stuckAfterSeconds", cfg.limits.stuckAfterSeconds},
                                    {"maxConcurrentRuns", cfg.limits.maxConcurrentRuns},
+                                   {"folderLocks", cfg.limits.folderLocks},
                                    {"maxAssetCostUsd", Json::object({{"perRun", cfg.limits.maxAssetCostPerRunUsd},
                                                                      {"perDay", cfg.limits.maxAssetCostPerDayUsd}})},
                                    {"askAboveUsd", cfg.limits.askAboveUsd}});
