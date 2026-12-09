@@ -502,7 +502,11 @@
       },
       "reviewed": true,
       "occurrences": 1,
-      "status": "open"
+      "status": "fixed-in-engine",
+      "engineIssue": "ca172973",
+      "notes": [
+        "Fixed in M82 (0.48.0): anim3d.generate kind attack with variant lunge (the body reaches forward and the head snaps down, the event at the strike frame) and variant chop (an overhead strike); anim3d.pose keys 18 named poses built from the rig's proportions (head_down, arm_up, bite_ready, ...) at a time, with amount to blend, and anim3d.poses lists what a rig can do. G2a 2d2ead792, G2c ca172973."
+      ]
     },
     {
       "id": "FB-0019",
