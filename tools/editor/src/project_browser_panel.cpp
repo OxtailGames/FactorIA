@@ -11,7 +11,6 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
-#include <future>
 
 #include "editor_internal.h"
 #include "imgui_internal.h"
@@ -204,26 +203,13 @@ void Editor::draw_project_panel() {
                            "The file is removed from disk (fs.delete). This cannot be undone with Ctrl+Z.");
         if (pb.deleteAsk == scenePath_) ImGui::TextColored(kStatusWarn, "This is the scene that is open now.");
         // What would point nowhere (project.graph): scanned off the UI thread, shown when it is ready.
-        if (pb.deleteGraphFor != pb.deleteAsk &&
-            (!pb.deleteJob.valid() || pb.deleteJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
-            if (pb.deleteJob.valid()) (void)pb.deleteJob.get();  // an older file's answer: not wanted
+        if (pb.deleteGraphFor != pb.deleteAsk) {  // start() drops the scan of an older file
             pb.deleteGraphFor = pb.deleteAsk;
             pb.deleteBreaksReady = false;
-            pb.deleteJob = std::async(std::launch::async, [dir = projectDir_, path = pb.deleteAsk] {
-                DeleteBreaks out;
-                out.path = path;
-                auto graph = build_project_graph(dir);
-                if (!graph.ok()) {
-                    out.ok = false;
-                    return out;
-                }
-                out.lines = graph_break_lines(graph_breaks_if_removed(*graph, path));
-                return out;
-            });
+            pb.deleteJob.start(projectDir_, pb.deleteAsk);
         }
-        if (!pb.deleteBreaksReady && pb.deleteJob.valid() &&
-            pb.deleteJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            DeleteBreaks got = pb.deleteJob.get();
+        if (!pb.deleteBreaksReady && pb.deleteJob.ready()) {
+            DeleteBreaks got = pb.deleteJob.take();
             if (got.path == pb.deleteAsk) {
                 pb.deleteBreaks = std::move(got);
                 pb.deleteBreaksReady = true;
@@ -233,14 +219,29 @@ void Editor::draw_project_panel() {
             ImGui::TextDisabled("Checking what uses it...");
         } else if (!pb.deleteBreaks.ok) {
             ImGui::TextDisabled("Could not check what uses it.");
-        } else if (pb.deleteBreaks.lines.empty()) {
+        } else if (pb.deleteBreaks.lines.empty() && pb.deleteBreaks.weakLines.empty()) {
             ImGui::TextDisabled("Nothing in the project names it.");
         } else {
-            ImGui::TextColored(kStatusWarn, "These references would point nowhere:");
-            const std::size_t shown = std::min<std::size_t>(pb.deleteBreaks.lines.size(), 10);
-            for (std::size_t i = 0; i < shown; ++i) ImGui::BulletText("%s", pb.deleteBreaks.lines[i].c_str());
-            if (pb.deleteBreaks.lines.size() > shown)
-                ImGui::TextDisabled("and %zu more", pb.deleteBreaks.lines.size() - shown);
+            // The assets.json lines only describe the file: they go under their own heading, after the references that break.
+            std::vector<const std::string*> strong, weak;
+            for (const std::string& line : pb.deleteBreaks.lines) strong.push_back(&line);
+            for (const std::string& line : pb.deleteBreaks.weakLines) weak.push_back(&line);
+            auto list = [&](const std::vector<const std::string*>& lines) {
+                const std::size_t shown = std::min<std::size_t>(lines.size(), 10);
+                for (std::size_t i = 0; i < shown; ++i) {
+                    ImGui::Bullet();
+                    ImGui::TextWrapped("%s", lines[i]->c_str());
+                }
+                if (lines.size() > shown) ImGui::TextDisabled("and %zu more", lines.size() - shown);
+            };
+            if (!strong.empty()) {
+                ImGui::TextColored(kStatusWarn, "These references would point nowhere:");
+                list(strong);
+            }
+            if (!weak.empty()) {
+                ImGui::TextDisabled("assets.json also lists it:");
+                list(weak);
+            }
         }
         const bool cancel = ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
         at_track("proj:delete-cancel");
@@ -258,11 +259,13 @@ void Editor::draw_project_panel() {
             if (pb.selected == pb.deleteAsk) pb.selected.clear();
             pb.deleteAsk.clear();
             pb.deleteGraphFor.clear();
+            pb.deleteJob.cancel();
             pb.stale = true;
             ImGui::CloseCurrentPopup();
         } else if (cancel) {
             pb.deleteAsk.clear();
             pb.deleteGraphFor.clear();
+            pb.deleteJob.cancel();
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

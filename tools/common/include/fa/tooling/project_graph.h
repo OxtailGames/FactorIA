@@ -8,6 +8,7 @@
 // file only in another case is an edge with `caseOnly` (it works on Windows and macOS, and breaks on Linux).
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -20,17 +21,21 @@ struct GraphEdge {
     std::string from;     // the file that holds the reference
     std::string to;       // the file it names (the written text when `exists` is false)
     std::string written;  // the text as written in `from`
-    std::string kind;     // "texture", "script", "material"... (an asset field), "prefab", "import", "literal", "string",
-                          // "project", "localization", "manifest"
-    std::string pointer;  // JSON pointer inside `from` (documents)
-    int line = 0;         // 1-based line in `from` (scripts)
-    bool exists = true;   // `to` is a project file
+    std::string kind;  // "texture", "script", "material"... (an asset field), "prefab", "import", "literal", "string",
+                       // "project", "localization", "manifest", "buffer" and "image" (a .gltf), "mtllib" (an .obj),
+                       // "map" (an .mtl); "outgoing" only in the breaks of a move (graph_breaks_if_moved)
+    std::string pointer;    // JSON pointer inside `from` (documents)
+    int line = 0;           // 1-based line in `from` (scripts)
+    bool exists = true;     // `to` is a project file
     bool caseOnly = false;  // `to` matches the written text only when case is ignored
     bool weak = false;      // does not keep `to` alive (assets.json)
+    bool relative =
+        false;  // a script path written relative to the script ("./lib/x.js", "../assets/a.png"): it breaks when the script moves
 };
 
 struct ProjectGraph {
-    std::vector<std::string> files;  // every project file, sorted (folders starting with '.', node_modules and top-level build/ left out)
+    std::vector<std::string>
+        files;  // every project file, sorted (folders starting with '.', node_modules and top-level build/ left out)
     std::vector<GraphEdge> edges;
     std::vector<std::string> skipped;  // files too big to read, with the reason
     bool truncated = false;            // more than kMaxGraphFiles files: the rest are not in the graph
@@ -38,8 +43,11 @@ struct ProjectGraph {
 
 inline constexpr std::size_t kMaxGraphFiles = 200000;
 
-// Reads every file of the project that can name another (JSON documents up to 32 MiB, scripts up to 1 MiB). Never writes.
-Result<ProjectGraph> build_project_graph(const std::string& projectDir);
+// Reads every file of the project that can name another (JSON documents up to 32 MiB, scripts up to 1 MiB, .gltf, .obj and .mtl
+// models). A JSON document over 4 MiB is read as text for its quoted strings, with no document tree in memory. Never writes.
+// `cancel`, when given, is checked between files: once it is true the scan stops and returns an error (the editor's Delete
+// dialog sets it when the project changes or the editor closes, so nobody waits for the scan).
+Result<ProjectGraph> build_project_graph(const std::string& projectDir, const std::atomic<bool>* cancel = nullptr);
 
 // What counts as a root for `unused` (human text, also returned by project.graph).
 std::vector<std::string> graph_root_descriptions();
@@ -52,6 +60,11 @@ std::vector<GraphEdge> graph_uses(const ProjectGraph& graph, const std::string& 
 
 // What would point nowhere if `path` (file or folder) went away: references to it from files that stay, strong and weak ones.
 std::vector<GraphEdge> graph_breaks_if_removed(const ProjectGraph& graph, const std::string& path);
+
+// The same for moving `from` to `to` (a rename): the references to it, plus the relative paths (script imports and "./x" literals)
+// of the files that move and name a file that stays, when the move changes their folder: those entries have kind "outgoing" and
+// `to` names the file the relative path no longer reaches.
+std::vector<GraphEdge> graph_breaks_if_moved(const ProjectGraph& graph, const std::string& from, const std::string& to);
 
 // The result of project.graph's `delete` for the editor: the references that would break, as one line each
 // ("scenes/main.scene.json /entities/0/components/Sprite/texture (texture)").

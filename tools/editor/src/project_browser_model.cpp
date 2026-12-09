@@ -6,13 +6,46 @@
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <thread>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/tooling/project_graph.h"
 #include "inspector_model.h"
 
 namespace fa::editor {
+
+void DeleteScanHandle::start(const std::string& projectDir, const std::string& path) {
+    cancel();
+    state_ = std::make_shared<DeleteScan>();
+    std::thread([state = state_, dir = projectDir, path] {
+        DeleteBreaks out;
+        out.path = path;
+        auto graph = build_project_graph(dir, &state->cancel);
+        if (!graph.ok()) {
+            out.ok = false;
+        } else {
+            std::vector<GraphEdge> strong, weak;
+            for (GraphEdge& e : graph_breaks_if_removed(*graph, path)) (e.weak ? weak : strong).push_back(std::move(e));
+            out.lines = graph_break_lines(strong);
+            out.weakLines = graph_break_lines(weak);
+        }
+        state->result = std::move(out);
+        state->done.store(true);
+    }).detach();
+}
+
+DeleteBreaks DeleteScanHandle::take() {
+    DeleteBreaks out = std::move(state_->result);
+    state_.reset();
+    return out;
+}
+
+void DeleteScanHandle::cancel() {
+    if (state_) state_->cancel.store(true);
+    state_.reset();
+}
 
 namespace stdfs = std::filesystem;
 
