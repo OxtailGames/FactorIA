@@ -14,6 +14,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/art_check.h"
+#include "fa/tooling/project_fs.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -23,9 +24,9 @@ namespace {
 constexpr const char* kCommand = "assets.check_set";
 constexpr std::size_t kMinAssets = 3, kMaxAssets = 300;  // a work count, never a time
 
-constexpr double kDensityOk = 1.15, kDensityWarn = 1.5;   // ratio to the kit's median density (the same as set.density)
-constexpr double kScaleOk = 2.0, kScaleWarn = 4.0;        // ratio to the median size of the kind
-constexpr double kSharedColourDistance = 24;              // colours this close count as the same colour (set.paletteSpread)
+constexpr double kDensityOk = 1.15, kDensityWarn = 1.5;  // ratio to the kit's median density (the same as set.density)
+constexpr double kScaleOk = 2.0, kScaleWarn = 4.0;       // ratio to the median size of the kind
+constexpr double kSharedColourDistance = 24;  // colours this close count as the same colour (set.paletteSpread)
 constexpr double kUnsharedOk = 0.6, kUnsharedWarn = 0.9;  // share of pixels with a colour no other picture has
 
 double round4(double v) { return std::round(v * 10000.0) / 10000.0; }
@@ -46,10 +47,11 @@ struct KitAsset {
     std::string path;
     ArtMeasure measure;
     std::vector<const TextureUse*> uses;
-    double density = 0;     // texture pixels per world unit, the median of the scenes' uses (0 = not drawn at a fixed scale)
-    double worldSize = 0;   // the longer side in world units, the median of the scenes' uses (0 = not drawn)
-    double pixelSize = 0;   // the longer side of the picture (of one cell of a sheet) in texture pixels
-    std::string folder;     // its kind: the folder it lives in
+    double density =
+        0;  // texture pixels per world unit, the median of the scenes' uses (0 = not drawn at a fixed scale)
+    double worldSize = 0;  // the longer side in world units, the median of the scenes' uses (0 = not drawn)
+    double pixelSize = 0;  // the longer side of the picture (of one cell of a sheet) in texture pixels
+    std::string folder;    // its kind: the folder it lives in
     std::vector<ArtRule> styleRules;
 };
 
@@ -73,9 +75,7 @@ std::string folder_of(const std::string& path) {
 
 struct CellKey {
     int r, g, b;
-    bool operator<(const CellKey& o) const {
-        return std::tie(r, g, b) < std::tie(o.r, o.g, o.b);
-    }
+    bool operator<(const CellKey& o) const { return std::tie(r, g, b) < std::tie(o.r, o.g, o.b); }
 };
 struct Entry {
     std::uint8_t r, g, b;
@@ -105,7 +105,7 @@ std::vector<double> unshared_shares(const std::vector<KitAsset>& assets) {
                         for (const Entry& e : it->second) {
                             if (e.owner == i) continue;
                             const double x = double(c.r) - e.r, y = double(c.g) - e.g, z = double(c.b) - e.b;
-                            if (std::sqrt(x * x + y * y + z * z) <= kSharedColourDistance) {
+                            if (x * x + y * y + z * z <= kSharedColourDistance * kSharedColourDistance) {
                                 shared = true;
                                 break;
                             }
@@ -125,36 +125,46 @@ Json check_set(const std::string& projectDir, const Json& a) {
     if (a.contains("paths") == a.contains("folder"))
         fail("invalid_argument",
              "Pass exactly one of `paths` (the pictures of the kit) and `folder` (every picture under it).",
-             "Use {\"folder\": \"assets/tiles\"} or {\"paths\": [\"assets/a.png\", \"assets/b.png\", \"assets/c.png\"]}.");
+             "Use {\"folder\": \"assets/tiles\"} or {\"paths\": [\"assets/a.png\", \"assets/b.png\", "
+             "\"assets/c.png\"]}.");
     const bool applyStyle = tooling_detail::arg_bool(a, "style", true);
     const ImportLimits limits = project_import_limits(projectDir);
     const std::string source = a.contains("folder") ? "folder" : "paths";
 
     std::vector<std::string> paths;
+    Json notes = Json::array();
     if (a.contains("folder")) {
         if (!a["folder"].is_string())
             arg_error(kCommand, "/folder", "expected a project-relative folder path", "Use \"assets/tiles\".");
         const std::string given = a["folder"].get<std::string>();
         auto folder = fs::normalize_checked(given);
         if (!folder.ok() || folder->empty())
-            arg_error(kCommand, "/folder", "invalid folder '" + given + "'", "Use a project-relative folder such as \"assets/tiles\".");
+            arg_error(kCommand, "/folder", "invalid folder '" + given + "'",
+                      "Use a project-relative folder such as \"assets/tiles\".");
         const stdfs::path dir = project_file(projectDir, *folder);
         std::error_code ec;
         if (!stdfs::is_directory(dir, ec))
-            fail("not_found", "The folder '" + *folder + "' does not exist.", "Use assets.list to find the folder of the kit.");
+            fail("not_found", "The folder '" + *folder + "' does not exist.",
+                 "Use assets.list to find the folder of the kit.");
         for (stdfs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec) || !is_picture(it->path().filename().generic_string())) continue;
-            paths.push_back(*folder + "/" + stdfs::relative(it->path(), dir, ec).generic_string());
+            const std::string rel = *folder + "/" + it->path().lexically_relative(dir).generic_string();
+            // a link that leads out of the project is not a picture of the kit
+            if (auto inside = resolve_project_path(projectDir, rel); !inside.ok()) {
+                notes.push_back("'" + rel + "' was left out: " + inside.error().message);
+                continue;
+            }
+            paths.push_back(rel);
             if (paths.size() > kMaxAssets)
-                arg_error(kCommand, "/folder",
-                          std::format("'{}' holds more than {} pictures", *folder, kMaxAssets),
+                arg_error(kCommand, "/folder", std::format("'{}' holds more than {} pictures", *folder, kMaxAssets),
                           "Check one kit at a time: pass the subfolder of the kit.");
         }
         std::sort(paths.begin(), paths.end());
     } else {
         const Json& list = a["paths"];
         if (!list.is_array() || list.empty() || list.size() > kMaxAssets)
-            arg_error(kCommand, "/paths", std::format("expected a list of 1 to {} picture paths", kMaxAssets),
+            arg_error(kCommand, "/paths",
+                      std::format("expected a list of {} to {} picture paths", kMinAssets, kMaxAssets),
                       "Pass {\"paths\": [\"assets/a.png\", \"assets/b.png\", \"assets/c.png\"]}.");
         for (std::size_t i = 0; i < list.size(); ++i) {
             if (!list[i].is_string())
@@ -191,7 +201,13 @@ Json check_set(const std::string& projectDir, const Json& a) {
         KitAsset k;
         k.path = rel;
         auto measure = measure_art_file(projectDir, rel, nullptr, &limits);
-        if (!measure.ok()) fail("invalid_argument", "'" + rel + "': " + measure.error().message, measure.error().hint);
+        if (!measure.ok()) {
+            // `paths` names the pictures of the kit, so one that cannot be read is an error; a folder holds whatever is in it
+            if (source == "paths")
+                fail("invalid_argument", "'" + rel + "': " + measure.error().message, measure.error().hint);
+            notes.push_back("'" + rel + "' was left out, it cannot be read: " + measure.error().message);
+            continue;
+        }
         k.measure = std::move(*measure);
         k.uses = project.of(rel);
         k.density = median_texels_per_unit(k.uses);
@@ -206,8 +222,17 @@ Json check_set(const std::string& projectDir, const Json& a) {
         kit.push_back(std::move(k));
     }
 
+    if (kit.size() < kMinAssets) {
+        std::string why;
+        for (std::size_t i = 0; i < notes.size() && i < 3; ++i) why += " " + notes[i].get<std::string>();
+        fail("invalid_argument",
+             std::format("A kit needs at least {} pictures to have a median to compare with; {} of the {} found could "
+                         "be used.{}",
+                         kMinAssets, kit.size(), paths.size(), why),
+             "Fix or remove the pictures that cannot be read, or pass the readable ones in `paths`.");
+    }
+
     std::vector<Finding> findings;
-    Json notes = Json::array();
     Json kitJson = Json::object({{"assets", int(kit.size())}, {"source", source}});
 
     // ---- palette ----
@@ -232,9 +257,10 @@ Json check_set(const std::string& projectDir, const Json& a) {
         if (medianShare > kUnsharedOk)
             findings.push_back(
                 {"", "palette.kit", Verdict::Warn, round4(medianShare), kUnsharedOk,
-                 std::format("More than half of the kit's pictures have most of their pixels in colours no other picture "
-                             "uses (the median is {}%): the kit has no shared palette.",
-                             num(medianShare * 100)),
+                 std::format(
+                     "More than half of the kit's pictures have most of their pixels in colours no other picture "
+                     "uses (the median is {}%): the kit has no shared palette.",
+                     num(medianShare * 100)),
                  "Give the kit one palette: write it in assets.json style.palette (image.palette.generate makes one) "
                  "and recolour the pictures with it."});
         for (std::size_t i = 0; i < kit.size(); ++i) {
@@ -246,7 +272,8 @@ Json check_set(const std::string& projectDir, const Json& a) {
                  std::format("{}% of the pixels of {} have a colour (within {}) that no other picture of the kit uses; "
                              "the kit's median is {}%.",
                              num(shares[i] * 100), kit[i].path, num(kSharedColourDistance), num(medianShare * 100)),
-                 "Recolour it with the kit's colours (image.remap_palette with the palette of its neighbours), or write "
+                 "Recolour it with the kit's colours (image.remap_palette with the palette of its neighbours), or "
+                 "write "
                  "the palette in assets.json style.palette and regenerate it (assets.generate_image applies it)."});
         }
     }
@@ -276,6 +303,11 @@ Json check_set(const std::string& projectDir, const Json& a) {
         } else {
             kitJson["density"] = Json::object({{"measured", int(dens.size())}});
         }
+        if (dens.size() > 0 && dens.size() < kMinAssets)
+            notes.push_back(
+                std::format("Only {} of {} pictures are drawn by a scene at a fixed scale; the kit's density "
+                            "is judged from {} such pictures or more, so it is not.",
+                            dens.size(), kit.size(), kMinAssets));
         if (unknown > 0)
             notes.push_back(std::format("{} of {} pictures are not drawn by any scene at a fixed scale, so their "
                                         "density is not judged.",
@@ -317,12 +349,13 @@ Json check_set(const std::string& projectDir, const Json& a) {
                                  members.size() >= kMinAssets ? (kit[i].folder.empty() ? "the kit" : kit[i].folder)
                                                               : "the kit",
                                  num(ratio), bigger ? "too big" : "too small"),
-                     world ? std::format("Change Sprite.size of {} (scene.set_component) to about {} units, or move it "
-                                         "to the folder of its own kind if it is not part of this kit.",
-                                         kit[i].path, num(med))
-                           : std::format("Redraw or resize {} to about {} px on its longer side (image.resize), or move "
-                                         "it out of the kit if it is a different kind of picture.",
-                                         kit[i].path, num(med))});
+                     world
+                         ? std::format("Change Sprite.size of {} (scene.set_component) to about {} units, or move it "
+                                       "to the folder of its own kind if it is not part of this kit.",
+                                       kit[i].path, num(med))
+                         : std::format("Redraw or resize {} to about {} px on its longer side (image.resize), or move "
+                                       "it out of the kit if it is a different kind of picture.",
+                                       kit[i].path, num(med))});
             }
         }
         kitJson["scale"] = Json::object({{"judged", int(judged)}});
@@ -340,7 +373,8 @@ Json check_set(const std::string& projectDir, const Json& a) {
         overall = worse(overall, f.verdict);
         ++counts[int(f.verdict)];
         if (!f.path.empty()) flagged.insert(f.path);
-        Json j = Json::object({{"rule", f.rule}, {"verdict", verdict_name(f.verdict)}, {"value", f.value}, {"kit", f.kit}});
+        Json j =
+            Json::object({{"rule", f.rule}, {"verdict", verdict_name(f.verdict)}, {"value", f.value}, {"kit", f.kit}});
         if (!f.path.empty()) j["path"] = f.path;
         j["message"] = f.message;
         j["hint"] = f.hint;
@@ -405,10 +439,11 @@ void register_check_set_command(CommandRegistry& registry, const std::string& pr
                                        {"items", Json::object({{"type", "string"}, {"x-fa-path", "read"}})},
                                        {"description", "The pictures of the kit, project-relative (3 to 300). Give "
                                                        "this or `folder`."}})},
-               {"style", Json::object({{"type", "boolean"},
-                                       {"default", true},
-                                       {"description", "Judge the palette against assets.json style.palette when it "
-                                                       "is set. False compares the pictures with each other only."}})}})}});
+               {"style",
+                Json::object({{"type", "boolean"},
+                              {"default", true},
+                              {"description", "Judge the palette against assets.json style.palette when it "
+                                              "is set. False compares the pictures with each other only."}})}})}});
     registry.add(info, [projectDir](const Json& args) { return check_set(projectDir, args); });
     // Capabilities (capability.h): like assets.check_art, it keeps its measurements in .factoria/art-cache (state); no project file changes.
     declare_command_capabilities(registry, {{kCommand, capability_sets::changes_state()}});

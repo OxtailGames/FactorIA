@@ -185,7 +185,7 @@ List the saved reviews of the art critics and the game reviewers, newest first, 
 
 Capabilities: read
 
-Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, engineVersion, gameVersion, score (0 to 10, null when none), subScores and summary; `text` (the report) only with includeText. Use it to see how the score changes between builds. Example: {"kind":"game","limit":10}
+Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, engineVersion, gameVersion, score (0 to 10, null when none), subScores, summary and, for a pixel-art game's art critique, pixelArt ({rule: {score, note}}); `text` (the report) only with includeText. Use it to see how the score changes between builds. Example: {"kind":"game","limit":10}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

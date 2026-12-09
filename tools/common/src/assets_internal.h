@@ -334,12 +334,13 @@ Json recipe_of(const Json& entry);
 // picture says how it was made even when it is copied to another project (assets.inspect reads it, assets.regenerate uses it
 // when assets.json has no recipe for the file).
 inline constexpr const char* kPngRecipeKey = "factoria.recipe";
-// Every maker of a picture writes the chunk (kPngRecipeWriters; assets.bake_directions joins it). assets.regenerate runs a recipe
-// taken from a picture only for the makers whose written files can be listed from the arguments alone (kPngRecipeMakers, the
-// first eight): a copied picture is not trusted to pick the command, nor the files it overwrites.
-inline constexpr std::array<std::string_view, 8> kPngRecipeMakers = {
-    "assets.bake_sheet",    "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
-    "assets.rasterize_svg", "assets.generate_texture", "assets.draw_icon",  "image.bake"};
+// Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
+// written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
+// nor the files it overwrites.
+inline constexpr std::array<std::string_view, 10> kPngRecipeMakers = {
+    "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
+    "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
+    "assets.bake_directions", "image.tileset.extract"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
 // store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
 inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
@@ -373,6 +374,18 @@ struct AtlasPaths {
     std::string out, table;
 };
 AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg);
+// assets.bake_directions (assets_bake_directions.cpp): every file the arguments write, as {JSON pointer into the arguments, project path}:
+// the sheet of each variant (`out`, or <out>_<variant>.png) and, with `prefab`, its prefab. Throws CommandError like the command when
+// the arguments are not valid.
+std::vector<std::pair<std::string, std::string>> directions_files_written(const Json& args);
+// image.tileset.extract (image_tile_commands.cpp): the picture it cuts, the sheet it writes and the tilemap file (empty without one),
+// with the command's defaults; throws CommandError for a path that is not valid.
+struct ExtractPaths {
+    std::string image, out, tilemap;
+};
+ExtractPaths tileset_extract_paths(const Json& args);
+// The key a tilemap file written by image.tileset.extract carries (a file without it was not made by the command).
+inline constexpr const char* kTilesetExtractMarker = "extractedBy";
 // assets.draw_icon: the icon and, unless `foreground` is false, the Android foreground (the given paths, else factoria.json's, else assets/icon.png and assets/icon_fg.png).
 std::vector<std::string> draw_icon_outputs(const std::string& projectDir, const Json& args);
 // The bytes of `png` carrying `recipe` as an iTXt chunk (fa::png_text_set). A null recipe, or one that cannot be stored, leaves the

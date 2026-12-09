@@ -948,12 +948,8 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
 
         bool opaque = true;
         for (std::size_t i = 3; i < sheet.rgba.size() && opaque; i += 4) opaque = sheet.rgba[i] == 255;
-        const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(sheet) : encode_png(sheet);
-        const stdfs::path file = project_write_file(projectDir, v.sheetPath);
-        std::string werr;
-        if (!tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
-                                        &werr))
-            fail("failed", werr);
+        std::vector<std::uint8_t> png = opaque ? encode_png_rgb(sheet) : encode_png(sheet);
+        const stdfs::path file = project_write_file(projectDir, v.sheetPath);  // written below, with its recipe
 
         // ---- the manifest: the sheet, the provenance and the recipe
         DirectionsSheet info;
@@ -1020,6 +1016,10 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
                 inputs.push_back(recipe_path(spec.palette));
         }
         provenance["recipe"] = make_recipe(projectDir, kCommand, recipeArgs, inputs);
+        {  // the sheet carries its recipe (assets.inspect reads it; assets.regenerate runs it when assets.json has none)
+            std::string werr;
+            if (!write_png_with_recipe(file, std::move(png), provenance["recipe"], &werr)) fail("failed", werr);
+        }
         auto r = assets::update_entry(v.sheetPath, [&](Json& e) {
             e.erase("analysis");
             e["sheet"] = sheetEntry;
@@ -1048,6 +1048,31 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
     }
     return result;
 }
+
+}  // namespace
+
+std::vector<std::pair<std::string, std::string>> directions_files_written(const Json& args) {
+    if (!args.is_object())
+        fail("invalid_argument", std::string(kCommand) + " expects an object.",
+             "See the description of the command for the fields.");
+    const Spec spec = parse_spec(args);
+    std::vector<std::pair<std::string, std::string>> out;
+    if (spec.variants.empty()) {
+        out.push_back({"/out", spec.out});
+        if (spec.prefab.enabled)
+            out.push_back({"/prefab", directions_prefab_path(spec.prefab, spec.out, std::string())});
+        return out;
+    }
+    for (std::size_t i = 0; i < spec.variants.size(); ++i) {
+        const std::string sheet = sheet_path_of(spec, &spec.variants[i]);
+        out.push_back({"/variants/" + std::to_string(i), sheet});
+        if (spec.prefab.enabled)
+            out.push_back({"/prefab", directions_prefab_path(spec.prefab, sheet, spec.variants[i].name)});
+    }
+    return out;
+}
+
+namespace {
 
 Json directions_command(const std::string& projectDir, const Json& a) {
     // The arguments and the files are judged here, before the GPU is asked for.

@@ -260,12 +260,20 @@ appearance, and writes:
 - the grid, as tile values of the `Tilemap` component. A cell that is an earlier tile mirrored (`flips`, on by default) or turned
   by 90, 180 or 270 degrees (`rotations`, off by default, square tiles only) reuses it, with the flip bits that `make_tile` writes
   (`docs.components`, Tilemap field `tiles`). A fully transparent cell is `-1`. With `tilemap` the grid is written to that .json file
-  as the fields of a Tilemap component (`tileset`, `tileSize`, `columns`, `width`, `height`, `tiles` as rows); the result also
-  carries them when the map has up to 4096 cells.
+  as the fields of a Tilemap component (`tileset`, `tileSize`, `columns`, `width`, `height`, `tiles` as rows) plus an
+  `extractedBy` key, which marks the file as this command's (the component ignores it, and a run again replaces only a
+  `tilemap` file that has it, or with `overwrite: true`). The result's `tilemap` carries the same fields without that key, so it
+  goes to `scene.set_component` as it is, when the map has up to 4096 cells; a bigger grid is only returned when `tilemap`
+  names a file.
+
+The sheet carries its recipe inside the PNG (assets.inspect reads it, and `assets.regenerate` makes the sheet and the tilemap
+file again from it when assets.json has none). `out` and `tilemap` never replace a project file this command did not write
+(assets.json, factoria.json, scenes, prefabs, `.image.json`, `.anim.json` and `.tileset.json` documents are refused).
 
 `tolerance` (0 to 255, default 0) is the largest difference of any channel that still makes two pixels equal, for a mock-up
 with noise or anti-aliasing; the first tile that matches wins, so the result is the same on every machine (a tolerance that
-would need more than 2^31 pixel comparisons is an error, never a slow run). A picture whose size from the offset is not a
+would need more than 2^29 pixel comparisons, or whose unique tiles would take more than 1 GB, is an error, never a slow or
+huge run). A picture whose size from the offset is not a
 whole number of tiles is an error that names the size that fits, unless `crop` is true. The result reports `tiles`, `cells`,
 `reusedCells`, `transformedCells`, `emptyCells` and `maxError` (the largest channel difference between the picture and the
 grid drawn from the tiles; `exact` is true when it is 0, always so with tolerance 0).

@@ -134,7 +134,7 @@ of them renders the group once (docs/MUSIC.md, "Rendering a song for a game").
 
 The recipe also travels inside the picture. The makers of a PNG (`assets.bake_sheet`, `assets.slice_sheet` with `out`,
 `assets.pack_atlas`, `assets.animate_svg`, `assets.rasterize_svg`, `assets.generate_texture`, `assets.draw_icon`,
-`assets.draw_capsules`, `image.bake` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
+`assets.draw_capsules`, `assets.bake_directions`, `image.bake`, `image.tileset.extract` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
 `iTXt` text chunk with the key `factoria.recipe`, right after the PNG header, so a sheet copied to another project (or whose
 `assets.json` entry was lost) still says how it was made. The pixels do not change and every PNG reader
 ignores the chunk, but the bytes do: the chunk holds the recipe, which holds the `path` the picture was made at, so the same
@@ -154,16 +154,21 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
   trusted far less than a recipe in assets.json, and `assets.regenerate` refuses it with `unsafe_recipe` (the error names the
   JSON pointer into the recipe) unless all of this holds:
   - its command is one of `assets.bake_sheet`, `assets.slice_sheet`, `assets.rasterize_svg`, `assets.generate_texture`,
-    `assets.pack_atlas`, `assets.animate_svg`, `assets.draw_icon` or `image.bake`. `assets.draw_capsules` and `vector.to_rig`
+    `assets.pack_atlas`, `assets.animate_svg`, `assets.draw_icon`, `assets.bake_directions`, `image.bake` or
+    `image.tileset.extract`. `assets.draw_capsules` and `vector.to_rig`
     write the chunk too and `assets.inspect` shows it, but their output names are not settled by the arguments of one
     picture (every `store/capsules/**` name, a rig's prefab and parts), so regenerate says to run them yourself with the
     arguments it prints;
-  - it carries only arguments that command has; `assets.animate_svg` may not carry `prefab` or `layers`, which write more files;
+  - it carries only arguments that command has; `assets.animate_svg` may not carry `prefab` or `layers`, which write more files.
+    Its `ai`, `author` and `license` are dropped (the result says so): who made a file, whether an AI did and under which license
+    are recorded by the project (`assets.set_provenance`), never taken from a picture;
   - the files that maker writes, worked out from the arguments with the maker's own defaults, include the file you asked for
     (`path`; `out`, which `assets.slice_sheet` must name; `out` and the `table` beside it, `.json`, for `assets.pack_atlas`;
     the picture and its `_n.png` map when `normalMap` is true for `assets.generate_texture`; the icon and its foreground, given
-    or the default one, for `assets.draw_icon`; the picture the document names for `image.bake`) and every other file of that
-    list does not exist yet;
+    or the default one, for `assets.draw_icon`; every sheet of a bake, one per variant, and the `.prefab.json` beside it, for
+    `assets.bake_directions`; the picture the document names for `image.bake`; the sheet `out` and the `tilemap` file for
+    `image.tileset.extract`, where an existing tilemap is accepted only when it carries this command's own `extractedBy` mark)
+    and every other file of that list does not exist yet;
   - every file it names, in `args` and in `inputs`, is inside the project (no `..`, no absolute path).
 
   It is never used for a file whose assets.json entry has a provenance record: an imported or provider-made picture keeps
@@ -185,6 +190,10 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
   `anim3d.retarget` (a clip's inputs are its rig, plus the source clip and the source rig for a retarget: a re-fit of the rig
   makes the clips stale). An edit of a clip (`anim3d.set_keys` and the other editing commands) removes its recipe, so
   regenerate never overwrites a hand edit; the record says so in its notes. `assets.set_provenance` takes the kind `anim3d`.
+  `assets.regenerate` of an `assets.animate_svg` sheet runs the command again, and the command deletes the sheets of the same
+  `path` that an earlier bake made with other layers (`_back`, `_front`, `_light`) when assets.json records them as its own
+  (a recipe of `assets.animate_svg` for that `path`), with their entries; the warnings name each file removed. A file of that
+  name that assets.json does not record as this effect's stays.
 - An asset that reads another (a sheet sliced from a picture made from an SVG) is made after it, and `stale` looks again at
   its inputs when its turn comes, so the whole chain follows one edit. Several files made by one call (an icon and its
   foreground, a texture and its normal map, the capsules of a store) are made once. What a person recorded (license, author,

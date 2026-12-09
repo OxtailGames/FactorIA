@@ -421,7 +421,8 @@ std::string target_path(std::string p, const std::string& configured, const char
     if (p.size() < 5 || !iequals(std::string_view(p).substr(p.size() - 4), ".png"))
         fail("invalid_argument", std::format("assets.draw_icon writes PNG files, but '{}' does not end in .png.", p),
              "Use a path like \"assets/icon.png\".");
-    return p;
+    return recipe_path(
+        p);  // "./assets/icon.png" and "assets/icon.png" are one file: the recipe and the refusal check compare paths
 }
 
 // Where an icon call writes: `path` and `foreground` as given, else the paths factoria.json records, else assets/icon.png and

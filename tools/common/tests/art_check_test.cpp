@@ -791,3 +791,172 @@ TEST_CASE("assets.check_set: wrong arguments say what to pass") {
               .find("/paths/1") != std::string::npos);
     CHECK(message(Json{{"folder", "assets/nope"}}).find("does not exist") != std::string::npos);
 }
+
+TEST_CASE(
+    "assets.check_set: the style palette is the kit's palette, and style:false goes back to comparing the pictures") {
+    AssetsProject p;
+    for (int i = 0; i < 3; ++i)
+        write_png(p.file("assets/kit/p" + std::to_string(i) + ".png"), block({200, 60, 60, 255}));
+    auto style = [&](const char* palette) {
+        write_all(p.file("assets.json"), Json::object({{"format", "factoria.assets/1"},
+                                                       {"style", Json::object({{"palette", Json::parse(palette)}})}})
+                                             .dump());
+    };
+    style(R"(["#00ff00", "#0000ff"])");
+    Json r = p.ok("assets.check_set", Json{{"folder", "assets/kit"}});
+    CHECK(r["kit"]["palette"]["source"] == "style");
+    CHECK(r["kit"]["palette"]["colours"] == 2);
+    for (int i = 0; i < 3; ++i) {
+        const Json* off = finding(r, "assets/kit/p" + std::to_string(i) + ".png", "palette.offShare");
+        REQUIRE(off);
+        CHECK((*off)["verdict"] == "fail");
+        CHECK((*off)["value"] == 1.0);
+    }
+    CHECK(r["verdict"] == "fail");
+
+    r = p.ok("assets.check_set", Json{{"folder", "assets/kit"}, {"style", false}});
+    CHECK(r["kit"]["palette"]["source"] == "kit");
+    CHECK(r["findings"].empty());  // the pictures share their colour: the kit holds together
+
+    style(R"(["#c83c3c", "#0000ff"])");  // the colour of the pictures is in the palette
+    r = p.ok("assets.check_set", Json{{"folder", "assets/kit"}});
+    CHECK(r["kit"]["palette"]["source"] == "style");
+    CHECK(finding(r, "assets/kit/p0.png", "palette.offShare") == nullptr);
+}
+
+TEST_CASE("assets.check_set: a kit whose pictures share no colour gets one palette.kit finding, not one per picture") {
+    AssetsProject p;
+    const Rgba colours[] = {{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}, {255, 255, 0, 255}};
+    for (int i = 0; i < 4; ++i) write_png(p.file("assets/kit/p" + std::to_string(i) + ".png"), block(colours[i]));
+    const Json r = p.ok("assets.check_set", Json{{"folder", "assets/kit"}});
+    const Json* whole = finding(r, "", "palette.kit");
+    REQUIRE(whole);
+    CHECK((*whole)["verdict"] == "warn");
+    CHECK((*whole)["value"] == 1.0);
+    CHECK((*whole)["hint"].get<std::string>().find("style.palette") != std::string::npos);
+    CHECK(r["kit"]["palette"]["source"] == "kit");
+    for (const Json& f : r["findings"]) CHECK(f["rule"] != "palette.unshared");
+    CHECK(r["kit"]["flagged"] == 0);  // a finding about the whole kit names no picture
+}
+
+TEST_CASE("assets.check_set: the scale of a picture is judged against the pictures of its own folder") {
+    AssetsProject p;
+    for (int i = 0; i < 3; ++i) {
+        write_png(p.file("assets/small/s" + std::to_string(i) + ".png"), make_image(16, 16, {200, 60, 60, 255}));
+        write_png(p.file("assets/large/l" + std::to_string(i) + ".png"), make_image(64, 64, {200, 60, 60, 255}));
+        write_png(p.file("assets/flat/s" + std::to_string(i) + ".png"), make_image(16, 16, {200, 60, 60, 255}));
+        write_png(p.file("assets/flat/l" + std::to_string(i) + ".png"), make_image(64, 64, {200, 60, 60, 255}));
+    }
+    // two folders of one kind of picture each: nothing is out of scale, though the two sizes differ by 4
+    const Json apart =
+        p.ok("assets.check_set",
+             Json{{"paths", Json::array({"assets/small/s0.png", "assets/small/s1.png", "assets/small/s2.png",
+                                         "assets/large/l0.png", "assets/large/l1.png", "assets/large/l2.png"})}});
+    CHECK(apart["findings"].empty());
+    CHECK(apart["kit"]["scale"]["judged"] == 6);
+    // the same six in ONE folder have a median of 40 px: the small ones are 2.5 times smaller than it
+    const Json together = p.ok("assets.check_set", Json{{"folder", "assets/flat"}});
+    for (int i = 0; i < 3; ++i) {
+        const Json* f = finding(together, "assets/flat/s" + std::to_string(i) + ".png", "scale");
+        REQUIRE(f);
+        CHECK((*f)["verdict"] == "warn");
+        CHECK((*f)["kit"] == 40.0);
+    }
+    CHECK(finding(together, "assets/flat/l0.png", "scale") == nullptr);  // 64 / 40 = 1.6
+}
+
+TEST_CASE("assets.check_set: a folder of more than 300 pictures is refused, `paths` is the same kit as its folder") {
+    AssetsProject p;
+    const Image tiny = make_image(2, 2, {200, 60, 60, 255});
+    for (int i = 0; i < 301; ++i) write_png(p.file("assets/big/p" + std::to_string(i) + ".png"), tiny);
+    const auto big = p.call("assets.check_set", Json{{"folder", "assets/big"}});
+    REQUIRE_FALSE(big.ok);
+    const std::string message = big.error["message"].get<std::string>();
+    CHECK(message.find("/folder") != std::string::npos);
+    CHECK(message.find("300") != std::string::npos);
+
+    for (int i = 0; i < 4; ++i)
+        write_png(p.file("assets/kit/p" + std::to_string(i) + ".png"), make_image(16, 16, {200, 60, 60, 255}));
+    write_png(p.file("assets/kit/huge.png"), make_image(96, 96, {200, 60, 60, 255}));
+    Json byFolder = p.ok("assets.check_set", Json{{"folder", "assets/kit"}});
+    Json byPaths = p.ok("assets.check_set",
+                        Json{{"paths", Json::array({"assets/kit/huge.png", "assets/kit/p3.png", "assets/kit/p0.png",
+                                                    "assets/kit/p1.png", "assets/kit/p2.png", "assets/kit/p0.png"})}});
+    CHECK(byFolder["kit"]["source"] == "folder");
+    CHECK(byPaths["kit"]["source"] == "paths");
+    byFolder["kit"].erase("source");  // the one difference: where the list came from (and a repeated path counts once)
+    byPaths["kit"].erase("source");
+    CHECK(byPaths == byFolder);
+    CHECK(byFolder["findings"].size() == 1);
+}
+
+TEST_CASE("assets.check_set: a picture of a folder that cannot be read is a note, one of `paths` is an error") {
+    AssetsProject p;
+    for (int i = 0; i < 3; ++i)
+        write_png(p.file("assets/k/p" + std::to_string(i) + ".png"), make_image(16, 16, {200, 60, 60, 255}));
+    write_all(p.file("assets/k/bad.png"), "this is not a picture");
+
+    const Json r = p.ok("assets.check_set", Json{{"folder", "assets/k"}});
+    CHECK(r["kit"]["assets"] == 3);
+    REQUIRE(r.contains("notes"));
+    bool named = false;
+    for (const Json& n : r["notes"])
+        named = named || n.get<std::string>().find("assets/k/bad.png") != std::string::npos;
+    CHECK(named);
+
+    const auto paths = p.call("assets.check_set",
+                              Json{{"paths", Json::array({"assets/k/p0.png", "assets/k/p1.png", "assets/k/bad.png"})}});
+    REQUIRE_FALSE(paths.ok);
+    CHECK(paths.error["message"].get<std::string>().find("assets/k/bad.png") != std::string::npos);
+
+    // with fewer than three pictures left the kit has no median: the error says which were left out and why
+    write_all(p.file("assets/two/bad.png"), "nope");
+    write_png(p.file("assets/two/a.png"), make_image(8, 8, {1, 2, 3, 255}));
+    write_png(p.file("assets/two/b.png"), make_image(8, 8, {1, 2, 3, 255}));
+    const auto two = p.call("assets.check_set", Json{{"folder", "assets/two"}});
+    REQUIRE_FALSE(two.ok);
+    CHECK(two.error["message"].get<std::string>().find("assets/two/bad.png") != std::string::npos);
+    CHECK(two.error["message"].get<std::string>().find("at least 3") != std::string::npos);
+}
+
+TEST_CASE(
+    "assets.check_set: an empty list says the real minimum, and a kit with one or two measured densities says so") {
+    AssetsProject p;
+    const auto empty = p.call("assets.check_set", Json{{"paths", Json::array()}});
+    REQUIRE_FALSE(empty.ok);
+    CHECK(empty.error["message"].get<std::string>().find("3 to 300") != std::string::npos);
+
+    std::vector<std::pair<std::string, int>> sprites;
+    for (int i = 0; i < 3; ++i)
+        write_png(p.file("assets/kit/p" + std::to_string(i) + ".png"), make_image(20, 20, {200, 60, 60, 255}));
+    sprites.push_back({"assets/kit/p0.png", 20});
+    sprites.push_back({"assets/kit/p1.png", 20});  // p2 is drawn by no scene
+    draw_kit(p, sprites);
+    const Json r = p.ok("assets.check_set", Json{{"folder", "assets/kit"}});
+    CHECK(r["kit"]["density"]["measured"] == 2);
+    CHECK(r["kit"]["density"].contains("medianTexelsPerUnit") == false);
+    bool few = false;
+    for (const Json& n : r["notes"]) few = few || n.get<std::string>().find("Only 2 of 3") != std::string::npos;
+    CHECK(few);
+}
+
+TEST_CASE("assets.check_set: a link that leads out of the project is not a picture of the kit") {
+    AssetsProject p;
+    TempDir elsewhere;
+    for (int i = 0; i < 3; ++i)
+        write_png(p.file("assets/k/p" + std::to_string(i) + ".png"), make_image(16, 16, {200, 60, 60, 255}));
+    write_png(elsewhere.path / "outside.png", make_image(16, 16, {200, 60, 60, 255}));
+    std::error_code ec;
+    std::filesystem::create_symlink(elsewhere.path / "outside.png", p.file("assets/k/link.png"), ec);
+    if (ec) {
+        MESSAGE("no symbolic links here: ", ec.message());
+        return;
+    }
+    const Json r = p.ok("assets.check_set", Json{{"folder", "assets/k"}});
+    CHECK(r["kit"]["assets"] == 3);
+    REQUIRE(r.contains("notes"));
+    bool named = false;
+    for (const Json& n : r["notes"])
+        named = named || n.get<std::string>().find("assets/k/link.png") != std::string::npos;
+    CHECK_MESSAGE(named, r["notes"].dump());
+}

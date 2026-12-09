@@ -441,9 +441,13 @@ Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& o)
     r.grid.assign(std::size_t(cols) * rows, -1);
     // exact matching: every orientation of every stored tile, by its bytes (first writer wins, so the order is deterministic)
     std::unordered_map<std::string, int> known;
-    const std::uint64_t kMaxWork = std::uint64_t(1) << 31;
-    std::uint64_t work = 0;
-    const std::uint64_t tilePixels = std::uint64_t(o.tileWidth) * o.tileHeight * 4;
+    // matching with a tolerance: every orientation of every stored tile, made once when the tile is stored
+    std::vector<std::vector<Image>> turned;
+    std::uint64_t work = 0, bytesUsed = 0;
+    const std::uint64_t tilePixels = std::uint64_t(o.tileWidth) * std::uint64_t(o.tileHeight);
+    // what one unique tile takes: itself and one copy per orientation (saturating, in 64 bits: size_t is 32 on wasm32)
+    const std::uint64_t perTile =
+        tilePixels * 4 * (1 + std::uint64_t(orients.size())) + 64 * std::uint64_t(orients.size());
     for (int cy = 0; cy < rows; ++cy)
         for (int cx = 0; cx < cols; ++cx) {
             Image cell;
@@ -467,18 +471,17 @@ Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& o)
                 if (it != known.end()) found = it->second;
             } else {
                 for (std::size_t t = 0; t < r.tiles.size() && found < 0; ++t)
-                    for (const Orientation& ori : orients) {
+                    for (std::size_t k = 0; k < orients.size(); ++k) {
                         work += tilePixels;
-                        if (work > kMaxWork)
+                        if (work > o.maxWork)
                             return make_error(
-                                std::format("Matching the tiles with tolerance {} would take more than {} comparisons "
-                                            "({} cells, {} unique tiles so far).",
-                                            o.tolerance, kMaxWork, std::size_t(cols) * rows, r.tiles.size()),
+                                std::format("Matching the tiles with tolerance {} would take more than {} pixel "
+                                            "comparisons ({} cells, {} unique tiles so far).",
+                                            o.tolerance, o.maxWork, std::size_t(cols) * rows, r.tiles.size()),
                                 "Use tolerance 0, larger tiles, or a smaller picture: the limit is a count, so the "
-                                "same "
-                                "call fails on every machine.");
-                        if (within(cell, oriented(r.tiles[t], ori), o.tolerance)) {
-                            found = int(std::size_t(t) | std::size_t(ori.flags()));
+                                "same call fails on every machine.");
+                        if (within(cell, turned[t][k], o.tolerance)) {
+                            found = int(std::size_t(t) | std::size_t(orients[k].flags()));
                             break;
                         }
                     }
@@ -491,15 +494,32 @@ Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& o)
             }
             const int index = int(r.tiles.size());
             r.grid[slot] = index;
-            if (o.tolerance == 0)
-                for (const Orientation& ori : orients)
-                    known.emplace(bytes_of(oriented(cell, ori)), index | ori.flags());
             if (r.tiles.size() >= kMaxTiles)
                 return make_error(
                     std::format("The picture has more than {} unique tiles (the {}th appears at cell {}, {}).",
                                 kMaxTiles, kMaxTiles + 1, cx, cy),
                     "Use a bigger tileSize, a tolerance that joins near copies, rotations or flips, `crop`, or cut the "
                     "picture in parts.");
+            // the memory is checked before the copies are made
+            if (bytesUsed > o.maxBytes || perTile > o.maxBytes - bytesUsed)
+                return make_error(
+                    std::format("The unique tiles of the picture (tiles of {} x {}, {} so far, the {}th at cell {}, "
+                                "{}) would take more than {} with the copies that find their repeats.",
+                                o.tileWidth, o.tileHeight, r.tiles.size(), r.tiles.size() + 1, cx, cy,
+                                o.maxBytes >= (std::uint64_t(1) << 20) ? std::format("{} MB", o.maxBytes >> 20)
+                                                                       : std::format("{} bytes", o.maxBytes)),
+                    "Use a bigger tileSize, a tolerance that joins near copies, rotations or flips, `crop`, or cut the "
+                    "picture in parts.");
+            bytesUsed += perTile;
+            if (o.tolerance == 0) {
+                for (const Orientation& ori : orients)
+                    known.emplace(bytes_of(oriented(cell, ori)), index | ori.flags());
+            } else {
+                std::vector<Image> copies;
+                copies.reserve(orients.size());
+                for (const Orientation& ori : orients) copies.push_back(oriented(cell, ori));
+                turned.push_back(std::move(copies));
+            }
             r.tiles.push_back(std::move(cell));
         }
     return r;
