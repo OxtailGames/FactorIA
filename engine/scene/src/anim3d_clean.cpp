@@ -18,6 +18,7 @@ using V4 = std::array<float, 4>;
 
 // The most frames a clean works on: a deterministic cap (5 minutes at 30 fps), far above any game clip.
 constexpr double kMaxFrames = 9000.0;
+constexpr double kMaxBytes = 192.0 * 1048576.0;
 constexpr float kDegPerRad = 57.29577951f;
 
 Quat v_to_quat(const V4& v, bool quat) {
@@ -163,13 +164,17 @@ FootSkateReport skate_impl(const Anim3DClip& clip, const Rig3D& rig, float groun
     const Anim3DBinding bind = bind_anim3d(clip, sk);
     for (const Anim3DContact& c : clip.contacts) {
         const int node = rig.find(c.bone);
-        if (node < 0) continue;
-        const float len = c.from <= c.to ? c.to - c.from : clip.duration - c.from + c.to;
-        const int steps = int(std::clamp(std::ceil(len * 60.0f), 1.0f, 6000.0f));
         FootSkateReport::Foot foot;
         foot.bone = c.bone;
         foot.from = c.from;
         foot.to = c.to;
+        if (node < 0) {
+            foot.known = false;  // measured as 0: the rig has no such bone
+            rep.feet.push_back(foot);
+            continue;
+        }
+        const float len = c.from <= c.to ? c.to - c.from : clip.duration - c.from + c.to;
+        const int steps = int(std::clamp(std::ceil(len * 60.0f), 1.0f, 6000.0f));
         float path = 0.0f;
         Vec3 first{}, prev{};
         for (int k = 0; k <= steps; ++k) {
@@ -196,8 +201,13 @@ FootSkateReport skate_impl(const Anim3DClip& clip, const Rig3D& rig, float groun
 float mean_slide(const FootSkateReport& r) {
     if (r.feet.empty()) return 0.0f;
     float s = 0.0f;
-    for (const auto& f : r.feet) s += f.slidePerSecond;
-    return s / float(r.feet.size());
+    int known = 0;
+    for (const auto& f : r.feet) {
+        if (!f.known) continue;
+        s += f.slidePerSecond;
+        ++known;
+    }
+    return known > 0 ? s / float(known) : 0.0f;
 }
 
 struct Work {
@@ -362,9 +372,14 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
         return option_error(
             "/options/jitter", std::format("{} is not between 0 and 1", opt.jitter),
             "Use 0 for no smoothing and up to 1 for the strongest; 0.2 to 0.4 removes hand-keyed noise.");
-    if (!(opt.errorBudget >= 0.0f) || !(opt.translationBudget >= 0.0f))
-        return option_error("/options/errorBudget", "a budget cannot be negative",
-                            "Use 0 to keep every frame, or degrees (0.5 is invisible) and model units (0.002).");
+    if (!(opt.errorBudget >= 0.0f))
+        return option_error("/options/errorBudget",
+                            std::format("{} is not a number of degrees of 0 or more", opt.errorBudget),
+                            "Use 0 to keep every frame, or degrees (0.5 is invisible).");
+    if (!(opt.translationBudget >= 0.0f))
+        return option_error("/options/translationBudget",
+                            std::format("{} is not a length of 0 or more", opt.translationBudget),
+                            "Use 0 to keep every frame, or model units (0.002 is invisible).");
     if (!(opt.fps >= 1.0f && opt.fps <= 240.0f))
         return option_error("/options/fps", std::format("{} is not between 1 and 240", opt.fps),
                             "Use the rate of the clip's keys, 30 for most clips.");
@@ -376,12 +391,17 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             "/options/fps",
             std::format("{} s at {} fps is more than {} frames", clip.duration, opt.fps, int(kMaxFrames)),
             "Lower fps or cut the clip into shorter ones.");
-    if (opt.contactHeight < 0.0f || opt.contactSpeed < 0.0f || opt.minContactTime < 0.0f || opt.blendFrames < 0 ||
-        opt.supportMargin < 0.0f)
+    if (!(opt.contactHeight >= 0.0f) || !(opt.contactSpeed >= 0.0f) || !(opt.minContactTime >= 0.0f) ||
+        opt.blendFrames < 0 || opt.blendFrames > 60 || !(opt.supportMargin >= 0.0f))
+        return option_error("/options/contactHeight",
+                            "contactHeight, contactSpeed, minContactTime, blendFrames (at most 60) and supportMargin "
+                            "must be numbers of 0 or more",
+                            "Use 0 or more; the defaults are 0.03, 0.3, 0.1, 3 and 0.2.");
+    if (opt.rootOverFeet && !opt.lockFeet)
         return option_error(
-            "/options/contactHeight",
-            "contactHeight, contactSpeed, minContactTime, blendFrames and supportMargin cannot be negative",
-            "Use 0 or more; the defaults are 0.03, 0.3, 0.1, 3 and 0.2.");
+            "/options/rootOverFeet",
+            "rootOverFeet moves the root, which drags the feet with it, and only lockFeet puts them back",
+            "Set lockFeet too, or leave rootOverFeet off.");
     if (const std::vector<ClipIssue> issues = check_anim3d_rig(clip, rig); !issues.empty())
         return make_error(
             std::format("cannot clean: {} {} (and {} more)", issues[0].pointer, issues[0].message, issues.size() - 1),
@@ -392,6 +412,24 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
                           "Pass detectContacts to find them from the motion, or add them to the clip's `contacts`.");
 
     const SkeletonAsset& sk = *rig.skeleton;
+    {
+        // Memory before allocating, in 64 bits: every distinct track and the bones the cleaning may add, twice (source and
+        // work), plus the world pose of every bone at every frame.
+        std::vector<std::pair<std::string, int>> distinct;
+        for (const Anim3DTrack& tr : clip.tracks) {
+            const std::pair<std::string, int> key{tr.bone, int(tr.channel)};
+            if (std::find(distinct.begin(), distinct.end(), key) == distinct.end()) distinct.push_back(key);
+        }
+        const double frames = std::ceil(double(clip.duration) * double(opt.fps)) + 1.0;
+        const double bytes = frames * ((double(distinct.size()) + 12.0) * 2.0 * double(sizeof(V4)) +
+                                       double(sk.nodes.size()) * 2.0 * double(sizeof(Vec3) + sizeof(Quat)));
+        if (bytes > kMaxBytes)
+            return option_error("/options/fps",
+                                std::format("{} tracks over {} frames would need about {} MB (the limit is {} MB)",
+                                            distinct.size(), int(frames), int(bytes / 1048576.0),
+                                            int(kMaxBytes / 1048576.0)),
+                                "Lower fps, or trim the clip into shorter ones.");
+    }
     Work w{clip, rig, sk};
     w.n = std::max(2, int(std::ceil(clip.duration * opt.fps - 1e-4f)));
     w.dt = clip.duration / float(w.n);
@@ -408,12 +446,24 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             d->ch = tr.channel;
             d->node = sk.find_node(tr.bone);
         }
-        d->keysBefore = int(tr.keys.size());
+        d->keysBefore = int(tr.keys.size());  // a repeated track replaces the one before, as when the clip plays
         d->src.resize(std::size_t(w.n) + 1);
         for (int i = 0; i <= w.n; ++i) d->src[std::size_t(i)] = sample_anim3d_track(tr, clip.quat, w.time(i));
         d->v = d->src;
-        rep.keysBefore += int(tr.keys.size());
     }
+    for (const Dense& d : w.D) rep.keysBefore += d.keysBefore;
+    // A quaternion and its negative are one rotation: keep each track in one hemisphere, so the filter and the keys of the
+    // result never flip sign between frames.
+    if (clip.quat)
+        for (Dense& d : w.D) {
+            if (d.ch != Anim3DChannel::Rotation) continue;
+            for (std::size_t i = 1; i < d.src.size(); ++i) {
+                const V4& a = d.src[i - 1];
+                V4& b = d.src[i];
+                if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f) b = {-b[0], -b[1], -b[2], -b[3]};
+            }
+            d.v = d.src;
+        }
     if (clip.loop) {
         bool closed = true;
         for (const Dense& d : w.D)
@@ -463,10 +513,29 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             std::sort(h.begin(), h.end());
             return h[h.size() / 10];
         };
+        // The ground: a foot can only stand where the rig's own feet stand at rest (plus a margin of a tenth of the leg), so a
+        // clip that flies or swims, or holds a foot up the whole time, gets no made-up contact.
+        const PoseFrame restFrame = pose_frame(sk, rig.rest);
+        std::vector<char> onGround(feet.size(), 1);
+        for (std::size_t fi = 0; fi < feet.size(); ++fi) {
+            const Foot& f = feet[fi];
+            const float leg = length(restFrame.pos[std::size_t(f.thigh)] - restFrame.pos[std::size_t(f.shin)]) +
+                              length(restFrame.pos[std::size_t(f.shin)] - restFrame.pos[std::size_t(f.foot)]);
+            const float low = lowest(f.foot), floorY = restFrame.pos[std::size_t(f.foot)].y;
+            if (low > floorY + 0.1f * leg + opt.contactHeight) {
+                onGround[fi] = 0;
+                rep.notes.push_back(std::format(
+                    "no contact for '{}': it never comes down to the ground (lowest {:.3f} against {:.3f} at rest); "
+                    "a flying or held-up foot is not planted",
+                    f.name, low, floorY));
+            }
+        }
         // The ground speed the feet show when they are low, if the clip does not say.
         if (ground <= 0.0f) {
             std::vector<float> vz;
-            for (const Foot& f : feet) {
+            for (std::size_t fi = 0; fi < feet.size(); ++fi) {
+                if (!onGround[fi]) continue;
+                const Foot& f = feet[fi];
                 const float minY = lowest(f.foot);
                 for (int i = 0; i <= w.n; ++i)
                     if (pf[std::size_t(i)].pos[std::size_t(f.foot)].y <= minY + opt.contactHeight)
@@ -478,11 +547,12 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
         std::vector<Anim3DContact> found;
         const int m = w.periodic ? w.n : w.n + 1;
         const int minFrames = std::max(1, int(std::ceil(opt.minContactTime / w.dt - 1e-3f)));
-        for (const Foot& f : feet) {
+        for (std::size_t fi = 0; fi < feet.size(); ++fi) {
+            const Foot& f = feet[fi];
             const float minY = lowest(f.foot);
             std::vector<char> mask(std::size_t(m), 0);
             for (int i = 0; i < m; ++i) {
-                if (pf[std::size_t(i)].pos[std::size_t(f.foot)].y > minY + opt.contactHeight) continue;
+                if (!onGround[fi] || pf[std::size_t(i)].pos[std::size_t(f.foot)].y > minY + opt.contactHeight) continue;
                 const auto v = foot_vel(f.foot, i);
                 const float vz = v[1] + ground;
                 if (std::sqrt(v[0] * v[0] + vz * vz) < opt.contactSpeed) mask[std::size_t(i)] = 1;
@@ -587,6 +657,10 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
         return m;
     };
 
+    // Where the feet stand before the root moves: the lock holds them there, so a root pulled back over them brings the legs
+    // with it instead of the feet following the root.
+    const std::vector<PoseFrame> pfFeet = pf;
+
     // 3. The root over the feet.
     if (opt.rootOverFeet) {
         const int root = rig.find_role("root", 0, "");
@@ -666,7 +740,7 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             if (r.idx.empty()) continue;
             Vec3 avg{};
             for (std::size_t k = 0; k < r.idx.size(); ++k)
-                avg = avg + w.world(pf[std::size_t(r.idx[k])].pos[std::size_t(it->foot)], r.u[k]);
+                avg = avg + w.world(pfFeet[std::size_t(r.idx[k])].pos[std::size_t(it->foot)], r.u[k]);
             avg = avg * (1.0f / float(r.idx.size()));
             // Inside the contact the foot is held fully; the blend ramps in before it and out after it.
             struct Held {
@@ -797,6 +871,14 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
         t.maxError = std::round(t.maxError * 1000.0f) / 1000.0f;
     }
     rep.maxRotationError = std::round(rep.maxRotationError * 1000.0f) / 1000.0f;
+    {
+        const CleanTrackReport* worst = nullptr;
+        for (const CleanTrackReport& t : rep.tracks)
+            if (t.channel == "rotation" && (!worst || t.maxError > worst->maxError)) worst = &t;
+        if (worst && worst->maxError > opt.errorBudget + 1e-3f)
+            rep.notes.push_back(std::format("the rotation that changed most from the source is {} ({:.1f} degrees)",
+                                            worst->bone, worst->maxError));
+    }
 
     if (!out.contacts.empty()) {
         const FootSkateReport sa = skate_impl(out, rig, out.groundSpeed > 0.0f ? out.groundSpeed : ground);

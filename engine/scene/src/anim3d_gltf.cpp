@@ -17,8 +17,9 @@ Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view anima
     if (index < 0) {
         const std::vector<std::string> names = gltf_animation_names(sk);
         if (names.empty())
-            return make_error(std::format("'{}' has no animations, so there is no clip called '{}'", sk.path, animation),
-                              "Pass a .anim.json clip as `path` instead, or export the animation into the .glb.");
+            return make_error(
+                std::format("'{}' has no animations, so there is no clip called '{}'", sk.path, animation),
+                "Pass a .anim.json clip as `path` instead, or export the animation into the .glb.");
         std::string list;
         for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
         return make_error(std::format("'{}' has no animation called '{}'", sk.path, animation),
@@ -66,7 +67,8 @@ Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view anima
                 key.value = {v[0] - r.x, v[1] - r.y, v[2] - r.z, 0};
             } else {
                 const Vec3 r = rig.rest.scale[n];
-                key.value = {r.x != 0 ? v[0] / r.x : 1.0f, r.y != 0 ? v[1] / r.y : 1.0f, r.z != 0 ? v[2] / r.z : 1.0f, 0};
+                key.value = {r.x != 0 ? v[0] / r.x : 1.0f, r.y != 0 ? v[1] / r.y : 1.0f, r.z != 0 ? v[2] / r.z : 1.0f,
+                             0};
             }
             track.keys.push_back(key);
         }
@@ -87,8 +89,8 @@ Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view anima
     clip.loop = closed;
     if (cubic) out.notes.push_back("CUBICSPLINE channels were kept as their key values with linear interpolation.");
     if (!out.skippedNodes.empty())
-        out.notes.push_back(std::format("{} animated node(s) are not bones of the rig and were skipped.",
-                                        out.skippedNodes.size()));
+        out.notes.push_back(
+            std::format("{} animated node(s) are not bones of the rig and were skipped.", out.skippedNodes.size()));
     clip.generated = Json();
     return out;
 }

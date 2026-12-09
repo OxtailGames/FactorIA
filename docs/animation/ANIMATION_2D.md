@@ -444,6 +444,31 @@ replaced by the solution (use `weight` to keep part of it); the other bones keep
 - The solvers use `fa::det` trigonometry and the skin only `+ - * /`, so the same scene gives the same bits on every
   platform and in a replay.
 
+### Spring bones
+
+`SpringBones2D` makes a chain of `Bone2D` entities (a tail, a scarf, hair, an antenna) swing after the character without a clip.
+Put it on the entity of the chain's first bone; the chain is that bone, the first `Bone2D` child of it, the first `Bone2D` child of
+that one and so on (at most 64 bones). `root` names the first bone instead (an entity name or id), so the component can sit on any
+ancestor.
+
+```json
+{ "SpringBones2D": { "stiffness": 0.3, "damping": 0.15, "gravity": [0, -980],
+                     "colliders": [{ "entity": "head", "offset": [0, 4], "radius": 12 }] } }
+```
+
+- Every fixed step, after the clips and `IK2D`, each bone's tip is a particle pulled back to where the animated pose puts it
+  (`stiffness`, 0 hangs loose, 1 is rigid), loses speed (`damping`), falls (`gravity`, world units per second squared: pixels,
+  default (0, -980)), keeps the bone's length and stays out of the circles of `colliders` (an entity, an `offset` in its frame
+  and a `radius`). The result is written to each bone's `Transform.rotation.z`, kept inside the bone's `minAngle` and `maxAngle`.
+- The chain lags and swings when the character moves because it is simulated in world space; a root that jumps further than ten
+  chain lengths in one step puts the chain back on the animated pose instead of whipping it.
+- What a clip or `IK2D` gives a bone is the pose the spring returns to: a bone whose angle was not changed since the spring wrote it
+  keeps the animated angle it had. With `enabled: false` (or when `root` or the bones change) the
+  bones get the animated angle back. A `root` that is not a `Bone2D` changes nothing and logs one warning.
+- `status` reports `{bones, active}` (`active` is false once the chain hangs still). The editor's bone tools solve `IK2D` alone and
+  never run the spring, so the pose you edit is the animated one. Deterministic: `fa::det` trigonometry, the fixed step, no wall
+  clock, the same scene gives the same bits.
+
 ### Scripts, debugging and cost
 
 ```js

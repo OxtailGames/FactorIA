@@ -22,7 +22,8 @@ namespace fa {
 
 struct GltfClipResult {
     Anim3DClip clip;
-    std::vector<std::string> skippedNodes;  // distinct names of animated nodes that are not bones of the rig, in channel order
+    std::vector<std::string>
+        skippedNodes;  // distinct names of animated nodes that are not bones of the rig, in channel order
     std::vector<std::string> notes;
 };
 

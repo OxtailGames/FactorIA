@@ -1778,6 +1778,7 @@ Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and I
 | `stiffness` | float | `0.5` | 0 to 1. How hard the chain returns to the animated pose: 0 hangs loose, 1 is rigid. Range 0.0..1.0. |
 | `damping` | float | `0.2` | 0 to 1. The share of its speed a bone tip loses in 1/60 of a second: 0 swings for a long time, 1 stops at once. Range 0.0..1.0. |
 | `gravity` | vec2 | `[0.0,-980.0]` | World acceleration of the chain, units per second squared (pixels for 2D; the default, (0, -980), is the scene's own gravity2D). (0, 0) = a chain that does not sag. |
+| `colliders` | json | `[]` | Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). |
 | `status` | json | `{}` | Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Runtime-only (not saved). |
 
 ## Scene
@@ -2504,7 +2505,9 @@ Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, f
 
 Capabilities: read, writeProject
 
-Writes a new `factoria.anim3d/1` clip (rotations as quaternions for a glTF animation) and leaves the source alone. `path` is a 3D .anim.json, or a skinned .glb with `clip` naming one of its animations (a wrong name lists them); `rig` defaults to the clip's own rig, or to the .glb itself. In order: `jitter` smooths every track (0 none, 1 = 3 frames; rotations are averaged as quaternions); `detectContacts` finds when each foot stands from its height and speed (`contactHeight`, `contactSpeed`, `minContactTime`) and writes the contacts into the clip; `rootOverFeet` pulls the root back over the planted feet (`supportMargin`); `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`; finally keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units. `lockFeet` and `rootOverFeet` need contacts: the clip's own, or `detectContacts`. The result's `report` says the keys before and after, the largest rotation error and the foot skate before and after (model units per second a planted foot slides). `$image` is a sheet with two rows at the same times and side: the source above, the cleaned clip below (a temporary file; `previewOut` keeps it as a PNG). The clip is written to `out` (default `<stem>_clean.anim.json` beside the clip, or `anim/<glb name>_<clip>.anim.json` for a .glb) and its recipe is recorded, so assets.regenerate makes it again. Refuses to replace a file unless `overwrite`. Deterministic: the same call writes the same bytes. Example: {"path":"assets/models/hero.glb","clip":"Walk","jitter":0.4,"detectContacts":true,"lockFeet":true} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+Writes a new `factoria.anim3d/1` clip and leaves the source alone. `path` is a 3D .anim.json, or a skinned .glb with `clip` naming one of its glTF animations; `rig` defaults to the clip's own rig, or the .glb itself. Result: `report` (keys before and after, rotation error, foot skate before and after, contacts) and `$image`, a before/after sheet (source above, cleaned below; `previewOut` keeps it as a PNG). Refuses to replace a file unless `overwrite`. Deterministic. Steps, options and example: docs/animation/ANIMATION_3D.md, "Cleaning an imported clip".
+
+Steps, in order: `jitter` smooths every track; `detectContacts` finds when each foot stands (`contactHeight`, `contactSpeed`, `minContactTime`) and writes the contacts; `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`; `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet (`supportMargin`); then keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units. A glTF animation has no contacts, so `lockFeet` needs `detectContacts` there. `out` defaults to `<stem>_clean.anim.json` beside the clip, or `anim/<glb name>_<clip>.anim.json` for a .glb; the recipe is recorded, so assets.regenerate makes it again. Example: {"path":"assets/models/hero.glb","clip":"Walk","jitter":0.4,"detectContacts":true,"lockFeet":true} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2514,7 +2517,7 @@ Writes a new `factoria.anim3d/1` clip (rotations as quaternions for a glTF anima
 | `out` | string | no | Where to write the cleaned clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `jitter` | number | no | Smoothing strength from 0 (none, default) to 1 (a Gaussian of 3 frames). |
 | `lockFeet` | boolean | no | Hold each foot still on the ground while its contact lasts (needs contacts). |
-| `rootOverFeet` | boolean | no | Keep the root over the planted feet (needs contacts). |
+| `rootOverFeet` | boolean | no | Keep the root over the planted feet (needs lockFeet). |
 | `detectContacts` | boolean | no | Find the foot contacts from the motion and write them into the clip. |
 | `mergeContacts` | boolean | no | With detectContacts: keep the contacts the clip already has too (default true). |
 | `errorBudget` | number | no | Degrees a rotation may differ after key reduction (default 0.5). |
@@ -2524,7 +2527,7 @@ Writes a new `factoria.anim3d/1` clip (rotations as quaternions for a glTF anima
 | `contactSpeed` | number | no | Fastest a planted foot may move relative to the ground, units per second (default 0.3). |
 | `minContactTime` | number | no | Seconds a foot must stay down to count as a contact (default 0.1). |
 | `blendFrames` | number | no | Frames a foot lock takes to blend in and out (default 3). |
-| `supportMargin` | number | no | Units the root may stray from the box around the planted feet (default 0.2). |
+| `supportMargin` | number | no | Units the root may stray from the box around the planted feet (default 0.4). |
 | `frames` | number | no | Poses per row of the before/after sheet, 2 to 12 (default 6). |
 | `cell` | number | no | Pixels per side of each pose (default 128). |
 | `yaw` | number | no | The side to look from in degrees: 0 the front, 90 the character's left, -90 its right (default -70). |
@@ -2555,18 +2558,18 @@ Creates the file with `duration` seconds and `loop`, no tracks. `rotation` is "e
 
 Since 0.16.0.
 
-Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions, jumps, attacks (chop, lunge), crouches, deaths and falls. Planted feet do not slide.
+Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide.
 
 Capabilities: read, writeProject
 
-Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles), jump, attack (chop, lunge), crouch, death, fall (whole-body actions). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
+Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the whole-body actions (anim3d.generators lists them all). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
 
 Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.2,"cadence":1.0},"out":"anim/hero_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
-| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall"] | yes | What to generate. |
+| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push"] | yes | What to generate. |
 | `params` | object | no | The kind's parameters (anim3d.generators lists them): strideLength, cadence, bounce, armSwing, fps... |
 | `out` | string | no | Where to write the clip (ending in .anim.json). Default anim/<rig name>_<kind>.anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file if it exists. |
@@ -2575,7 +2578,7 @@ Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLeng
 
 Since 0.16.0.
 
-List the clip generators of anim3d.generate (walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death, fall) with their parameters, ranges and defaults.
+List the clip generators of anim3d.generate with their parameters, ranges and defaults.
 
 Capabilities: read
 
@@ -2631,6 +2634,39 @@ Capabilities: read, writeProject
 | `keys` | array | yes | The keys, each {bone, channel (default rotation), t}. |
 | `dt` | number | yes | Seconds to move by (negative = earlier). |
 | `extendDuration` | boolean | no | Lengthen the clip when a key moves past its end. |
+
+### `anim3d.pose` (modifies state)
+
+Not released yet (on main after 0.47.0).
+
+Key a named pose (head_down, arms_up, crouch, wings_open...) into a 3D clip at a time.
+
+Capabilities: read, writeProject
+
+Makes the pose from the rig's own proportions and keys the bones it touches at `at` (rotations, and the root's translation for a crouch); other bones and other times are left alone. `side` (l default, or r) picks the arm of the one-sided poses. `amount` (0..1, default 1) blends from the pose the clip has at `at` towards the named one. The pose `rest` puts back every channel the clip animates. `rig` defaults to the clip's own. An unknown pose or one the rig's template cannot do is refused with the poses it can; anim3d.poses lists them. Result: the clip summary plus {pose, at, amount, keys, bones, undo}. Example: {"path":"anim/hero_wave.anim.json","pose":"arm_up","at":0.4,"side":"r"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was, which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `rig` | string | no | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
+| `pose` | string | yes | The pose name: see anim3d.poses. |
+| `at` | number | yes | Seconds into the clip where the pose is keyed. |
+| `side` | string ["l","r"] | no | Which arm the one-sided poses use (default l). |
+| `amount` | number | no | Blend from the clip's current pose, 0 to 1 (default 1). |
+
+### `anim3d.poses`
+
+Not released yet (on main after 0.47.0).
+
+List the named poses (head_down, arms_up, crouch, wings_open...) and which of them a rig can be given.
+
+Capabilities: read
+
+For each pose of the catalog: its doc, the rig templates it is made for, whether it takes a `side`, and for this rig `available` with the bones it keys, or `why` it cannot be made (a missing bone, another template). Nothing is written. Key one into a clip with anim3d.pose. Example: {"rig":"assets/models/hero.rig.glb"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
 
 ### `anim3d.preview` (modifies state)
 
@@ -25017,6 +25053,11 @@ declare module "factoria" {
     get gravity(): Vec2;
     set gravity(value: Vec2Like);
     /**
+     * Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the entity's own frame) from its origin, `radius` in the entity's world units (default 8). Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    colliders: any;
+    /**
      * Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing. Read-only. Returns a plain-object COPY; assign a new value to write.
      * @since unreleased
      */
@@ -25436,7 +25477,7 @@ declare module "factoria" {
     Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; chains?: any; colliders?: any };
-    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like };
+    SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; colliders?: any };
     SceneSettings: { ambientLight?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
   }
   /**

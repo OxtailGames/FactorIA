@@ -72,14 +72,15 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
         CHECK(g["params"].size() >= 2);
     }
     CHECK(kinds == std::set<std::string>{"walk", "run", "trot", "gallop", "idle", "swing", "hit", "jump", "attack",
-                                         "crouch", "death", "fall"});
+                                         "crouch", "death", "fall", "wave", "climb", "sit", "turn", "push"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :
          {"anim3d.create",    "anim3d.info",      "anim3d.set_keys",     "anim3d.remove_track", "anim3d.generate",
           "anim3d.retarget",  "anim3d.clean",     "anim3d.preview",      "ik3d.check",          "ik3d.solve",
           "anim3d.restore",   "anim3d.move_keys", "anim3d.remove_keys",  "anim3d.set_interp",   "anim3d.set_clip",
-          "anim3d.add_event", "anim3d.set_event", "anim3d.remove_event", "anim3d.mirror_pose",  "ik3d.key"}) {
+          "anim3d.add_event", "anim3d.set_event", "anim3d.remove_event", "anim3d.mirror_pose",  "ik3d.key",
+          "anim3d.pose",      "anim3d.poses"}) {
         REQUIRE(p.registry.has(cmd));
         CHECK_FALSE(p.registry.info(cmd)->description.empty());
         CHECK_FALSE(p.registry.info(cmd)->summary.empty());
@@ -106,6 +107,29 @@ TEST_CASE("anim3d.generate writes the whole-body action kinds: jump, attack, cro
                                                                 {"params", Json::object({{"direction", "sideways"}})}});
     INFO(badDir);
     CHECK(contains(badDir, "direction"));
+}
+
+TEST_CASE("anim3d.generate writes the kinds wave, climb, sit, turn and push, and records what the game needs") {
+    RigProject p;
+    for (const char* kind : {"wave", "climb", "sit", "turn", "push"}) {
+        const std::string out = std::string("anim/hero_") + kind + ".anim.json";
+        const Json r = p.ok("anim3d.generate", {{"rig", kHero}, {"kind", kind}, {"out", out}});
+        INFO(kind);
+        CHECK(r["kind"] == kind);
+        CHECK(r["tracks"].get<int>() > 3);
+        const Json info = p.ok("anim3d.info", {{"path", out}, {"rig", kHero}});
+        CHECK(info["rigCheck"]["ok"] == true);
+    }
+    CHECK(p.clip("anim/hero_climb.anim.json")["generated"]["climbSpeed"].get<double>() > 0.1);
+    CHECK(p.clip("anim/hero_turn.anim.json")["generated"]["yaw"].get<double>() == doctest::Approx(90.0));
+    CHECK(p.clip("anim/hero_push.anim.json")["groundSpeed"].get<double>() > 0.05);
+    CHECK(p.clip("anim/hero_sit.anim.json")["events"].size() == 1);
+    CHECK_FALSE(p.clip("anim/hero_wave.anim.json")["loop"].get<bool>());
+    const std::string bad = p.error_text(
+        "anim3d.generate",
+        {{"rig", kHero}, {"kind", "turn"}, {"overwrite", true}, {"params", Json::object({{"angle", 400}})}});
+    INFO(bad);
+    CHECK(contains(bad, "angle"));
 }
 
 TEST_CASE("anim3d.generate writes a walk clip that anim3d.info reads back, the same call writes the same bytes, and "
@@ -631,6 +655,73 @@ TEST_CASE(
     p.ok("anim3d.restore", keyed["undo"]["args"]);
     CHECK(p.clip("anim/ik.anim.json")["tracks"].size() == 0);
     CHECK(contains(p.error_text("ik3d.key", {{"path", "anim/ik.anim.json"}, {"solver", solver}}), "time"));
+}
+
+TEST_CASE(
+    "anim3d.pose keys a named pose at a time, blends with amount, undoes to the same bytes and teaches on errors") {
+    RigProject p;
+    p.ok("anim3d.create", {{"path", "anim/w.anim.json"}, {"duration", 1.0}, {"rig", kHero}});
+    const Json empty = p.clip("anim/w.anim.json");
+
+    const Json r = p.ok("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "arm_up"}, {"at", 0.5}, {"side", "r"}});
+    CHECK(r["pose"] == "arm_up");
+    CHECK(r["keys"].get<int>() >= 2);
+    bool onlyRight = true;
+    for (const Json& b : r["bones"]) onlyRight = onlyRight && b.get<std::string>().back() == 'r';
+    CHECK(onlyRight);
+    const Json upper = keys_of(p.clip("anim/w.anim.json"), "arm_upper_r");
+    REQUIRE(upper.size() == 1);
+    CHECK(upper[0]["t"].get<double>() == doctest::Approx(0.5));
+    CHECK(keys_of(p.clip("anim/w.anim.json"), "arm_upper_l").empty());
+
+    // undo puts the file back as it was
+    p.ok(r["undo"]["command"].get<std::string>(), r["undo"]["args"]);
+    CHECK(p.clip("anim/w.anim.json") == empty);
+
+    // a crouch keys the root's translation too, other bones and times are left alone
+    p.ok("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "arms_up"}, {"at", 0.0}});
+    p.ok("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "crouch"}, {"at", 1.0}});
+    const Json clip = p.clip("anim/w.anim.json");
+    CHECK(keys_of(clip, "root", "translation").size() == 1);
+    CHECK(keys_of(clip, "arm_upper_l").size() == 1);
+
+    // amount 0.5 on a bone the clip does not animate is half way between rest and the named pose
+    p.ok("anim3d.create", {{"path", "anim/h.anim.json"}, {"duration", 1.0}, {"rig", kHero}});
+    p.ok("anim3d.pose", {{"path", "anim/h.anim.json"}, {"pose", "crouch"}, {"at", 0.0}});
+    const double fullX = keys_of(p.clip("anim/h.anim.json"), "thigh_l")[0]["value"][0].get<double>();
+    p.ok("anim3d.create", {{"path", "anim/h2.anim.json"}, {"duration", 1.0}, {"rig", kHero}});
+    p.ok("anim3d.pose", {{"path", "anim/h2.anim.json"}, {"pose", "crouch"}, {"at", 0.0}, {"amount", 0.5}});
+    const double halfX = keys_of(p.clip("anim/h2.anim.json"), "thigh_l")[0]["value"][0].get<double>();
+    CHECK(std::fabs(halfX) < std::fabs(fullX));
+    CHECK(std::fabs(halfX) > 0.1);
+
+    // rest puts back what the clip animates
+    p.ok("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "rest"}, {"at", 0.25}});
+    CHECK(keys_of(p.clip("anim/w.anim.json"), "arm_upper_l").size() == 2);
+
+    // errors teach
+    CHECK(contains(p.error_text("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "arms_upp"}, {"at", 0.0}}),
+                   "arms_up"));
+    const std::string wings =
+        p.error_text("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "wings_open"}, {"at", 0.0}});
+    CHECK(contains(wings, "bird"));
+    CHECK(contains(wings, "head_down"));
+    CHECK(contains(p.error_text("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "arms_up"}}), "at"));
+    CHECK(contains(
+        p.error_text("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "arm_up"}, {"at", 0.0}, {"side", "x"}}),
+        "side"));
+    CHECK(contains(p.error_text("anim3d.pose", {{"path", "anim/w.anim.json"}, {"pose", "arm_up"}, {"at", 5.0}}),
+                   "duration"));
+
+    const Json list = p.ok("anim3d.poses", {{"rig", kHero}});
+    CHECK(list["template"] == "humanoid");
+    bool armsUp = false, wingsOff = false;
+    for (const Json& e : list["poses"]) {
+        if (e["name"] == "arms_up") armsUp = e["available"] == true && e["bones"].size() > 2;
+        if (e["name"] == "wings_open") wingsOff = e["available"] == false && e.contains("why");
+    }
+    CHECK(armsUp);
+    CHECK(wingsOff);
 }
 
 TEST_CASE("anim3d.preview draws several sides in one sheet: a row per yaw, the rows differ, errors teach") {

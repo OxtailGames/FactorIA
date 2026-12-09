@@ -173,6 +173,8 @@ void register_anim3d_commands(
 void register_anim3d_extra_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // more anim3d.* commands (assets_anim3d_extra.cpp, docs/ANIMATION.md)
+void register_anim3d_clean_command(CommandRegistry& registry,
+                                   const std::string& projectDir);  // anim3d.clean (assets_anim3d_clean.cpp)
 void register_model_uv_command(CommandRegistry& registry,
                                const std::string& projectDir);  // model.uv (assets_model_uv.cpp)
 void register_model_texture_commands(
