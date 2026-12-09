@@ -60,7 +60,7 @@ The module runs in a sandboxed QuickJS context: the language only (Math, JSON, A
 
 ## `assets.bake_directions` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
 
@@ -166,7 +166,7 @@ Rules: loudness_target / loudness_spread (loudness of each sound against the tar
 
 ## `assets.check_set` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix.
 
@@ -322,7 +322,7 @@ Layer types: rect {x,y,w,h} (x,y = top-left), roundRect {x,y,w,h,radius}, circle
 
 ## `assets.export_gif` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Play a clip of a sprite sheet out into an animated GIF (palette, loop, integer scale, baseline alignment), with the loop-seam check.
 
@@ -633,7 +633,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 
 ## `assets.import_gif` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept.
 
@@ -656,7 +656,7 @@ Reads the GIF at `path` (an absolute path on this machine, or relative to the pr
 
 ## `assets.inspect`
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Say how a picture was made: the recipe inside a baked PNG, compared with assets.json.
 
@@ -1615,7 +1615,7 @@ Without `palette` and `ramps` it only reads: every colour with its index, the ch
 
 ## `image.palette.generate` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Build a palette of colour ramps by parameters (hues, shades per ramp, hue shift, saturation, value), check it and save it as a palette file.
 
@@ -2167,7 +2167,7 @@ Reads the tileset layer of the document at `path`, reports every part that is mi
 
 ## `image.tileset.extract` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it.
 
@@ -2450,7 +2450,7 @@ Every finding has `message` (what is wrong, with the parts and bounds), `hint` (
 
 ## `model.compare_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ.
 
@@ -3707,7 +3707,7 @@ Moves the weights of each vertex towards the average of the vertices that share 
 
 ## `style.add_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated.
 
@@ -3739,13 +3739,15 @@ Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets
 
 ## `style.reference_brief` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm.
 
 Capabilities: read, writeProject
 
-For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame). A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (authority, palette in words and hex, value range, cut rhythm); no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
+For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame).
+
+A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (palette in words and hex, value range, cut rhythm); the authority and the note are fields of brief.json next to it, and the prompts print them beside the summary; no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

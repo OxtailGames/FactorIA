@@ -116,7 +116,8 @@ Json run_play_auto(const Json& a, const std::string& projectDir) {
     }
 
     // A process has one graphics device: when this one has it (the editor, a window) the pictures need a child process.
-    if (opt.screenshots && gfx_device_active()) return assets_detail::call_in_child(projectDir, "play.auto", a);
+    if (opt.screenshots && gfx_device_active())
+        return assets_detail::call_in_child(projectDir, "play.auto", a, command_cancel_flag());
 
     EngineConfig cfg = tooling_detail::headless_engine_config(
         projectDir, scene, opt.screenshots && !gfx_device_active(), RenderMode::OnDemand);

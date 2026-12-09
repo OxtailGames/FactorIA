@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <functional>
+#include <set>
 
 #include "fa/ai/commands.h"
 #include "fa/ai/review_ab.h"
@@ -55,13 +56,22 @@ public:
         ++judgeCalls;
         const auto& images = req.messages[0].images;
         REQUIRE(images.size() == 3);
+        if (cancelWhenJudging) {  // the user cancels while the judge works: the call ends with an error, as a cancelled call does
+            cancelWhenJudging->store(true);
+            return make_error("cancelled");
+        }
         orders.push_back(images[1].base64 == beforeB64 ? "before-first" : "after-first");
         std::string answer;
         if (mode == "garbage")
             answer = "Both look lovely to me, I could not choose.";
         else if (mode == "first")
             answer = R"({"closer":1,"dimension":"value","why":"the first"})";
-        else if (mode == "same")
+        else if (mode == "words") {  // the after picture wins, and the critic names the pictures by their place
+            const bool afterIsFirst = images[1].base64 == afterB64;
+            answer = std::string(R"({"closer":)") + (afterIsFirst ? "1" : "2") +
+                     R"(,"dimension":"value","why":"Picture )" + (afterIsFirst ? "1" : "2") +
+                     " is brighter than Picture " + (afterIsFirst ? "2" : "1") + R"(."})";
+        } else if (mode == "same")
             answer = R"({"closer":"same","dimension":"value","why":"identical"})";
         else {
             const std::string& want = mode == "after" ? afterB64 : beforeB64;
@@ -74,6 +84,7 @@ public:
     std::string beforeB64, afterB64;
     std::vector<std::string> orders;
     int judgeCalls = 0;
+    CancelFlag* cancelWhenJudging = nullptr;
 };
 
 struct Fixture {
@@ -84,6 +95,9 @@ struct Fixture {
     CancelFlag cancel{false};
     int sheets = 0;
     bool cancelOnEdit = false;
+    int failCompareFrom =
+        0;  // the review.compare call (1-based) from which the capture fails (complete:false); 0 = never
+    int compareCalls = 0;
 
     int state() const { return std::stoi(slurp(dir.path / "scenes/state.txt")); }
     void set_state(int v) {
@@ -103,6 +117,12 @@ struct Fixture {
         compare.summary = "fake";
         compare.inputSchema = kCompareSchema();
         registry.add(compare, [this](const Json&) {
+            if (failCompareFrom > 0 && ++compareCalls >= failCompareFrom)
+                return Json::object({{"id", "sheet-0009"},
+                                     {"pairs", Json::array()},
+                                     {"differences", Json::array()},
+                                     {"missing", Json::array({"at 0: the game did not start"})},
+                                     {"complete", false}});
             const std::string id = "sheet-000" + std::to_string(++sheets);
             const std::string rel = ".factoria/review/" + id;
             write_grey(dir.path / rel / "pair-01-game.png", state());
@@ -429,4 +449,146 @@ TEST_CASE("blind_ab: a picture wins only when both orders agree; an answer with 
     auto bad = blind_ab(f.cfg, in, mo);
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("Both look lovely to me") != std::string::npos);
+}
+
+TEST_CASE("review.fix_step: an artist that fails (not a budget stop) is artist_failed and restores") {
+    Fixture f;
+    f.script_step();
+    f.provider->script.resize(1);  // the critic's words, then the artist's first call has nothing to answer with
+    const auto r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    CHECK(r.result["outcome"] == "artist_failed");
+    CHECK(r.result["kept"] == false);
+    CHECK(r.result["restored"] == true);
+    CHECK(r.result["artist"]["stopReason"] != "end_turn");
+    CHECK(f.state() == 60);
+    CHECK(f.provider->judgeCalls == 0);
+    CHECK(r.result["nextSteps"][0].get<std::string>().find("put back") != std::string::npos);
+}
+
+TEST_CASE("review.fix_step: a game that cannot be captured after the change is after_failed and restores") {
+    Fixture f;
+    f.script_step();
+    f.failCompareFrom = 2;  // the first capture works, the one after the artist's edit does not
+    const auto r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    CHECK(r.result["outcome"] == "after_failed");
+    CHECK(r.result["kept"] == false);
+    CHECK(r.result["restored"] == true);
+    CHECK(f.state() == 60);
+    CHECK(f.provider->judgeCalls == 0);
+    CHECK(r.result["nextSteps"][0].get<std::string>().find("did not start") != std::string::npos);
+}
+
+TEST_CASE("review.fix_step: a checkpoint that cannot be made stops before the artist, and the next call is not busy") {
+    Fixture f;
+    f.script_step();
+    // A file where the checkpoint folder goes: nothing can be stored there.
+    stdfs::create_directories(f.dir.path / ".factoria");
+    std::ofstream(f.dir.path / ".factoria/checkpoints") << "not a folder";
+    auto r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "failed");
+    CHECK(r.error["message"].get<std::string>().find("checkpoint") != std::string::npos);
+    CHECK(f.state() == 60);                   // the artist never ran
+    CHECK(f.provider->requests.size() == 1);  // only the critic's words
+    // the process-wide "one step at a time" guard was released by the error
+    stdfs::remove(f.dir.path / ".factoria/checkpoints");
+    f.provider->requests.clear();
+    f.provider->calls = 0;
+    f.script_step();
+    r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    CHECK(r.result["outcome"] == "kept");
+}
+
+TEST_CASE(
+    "review.fix_step: a critic that uses up the budget by itself ends the step before the artist and the checkpoint") {
+    Fixture f;
+    f.script_step();
+    f.provider->script[0].usage.inputTokens = 1'000'000;  // the critic's wording costs several dollars
+    const auto r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}, {"maxCostUsd", 0.5}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    CHECK(r.result["outcome"] == "budget");
+    CHECK(r.result["checkpoint"].is_null());
+    CHECK(r.result["kept"] == false);
+    CHECK(r.result["costUsd"].get<double>() > 0.5);
+    CHECK(r.result["nextSteps"][0].get<std::string>().find("critic's own call") != std::string::npos);
+    CHECK(f.state() == 60);
+    CHECK(f.provider->requests.size() == 1);
+}
+
+TEST_CASE("review.fix_step: a cancel while the judge works restores the checkpoint and says so") {
+    Fixture f;
+    f.script_step();
+    f.provider->cancelWhenJudging = &f.cancel;
+    const auto r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "cancelled");
+    CHECK(f.state() == 60);
+    CHECK(r.error["data"]["costUsd"].get<double>() > 0);
+    CHECK(r.error["data"]["checkpoint"].is_string());
+}
+
+TEST_CASE("review.fix_step: a judge that fails ends the step with judge_failed and the guard is released") {
+    Fixture f;
+    f.provider->mode = "garbage";
+    f.script_step();
+    auto r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "judge_failed");
+    f.provider->mode = "after";
+    f.provider->requests.clear();
+    f.provider->calls = 0;
+    f.script_step();
+    r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);  // not "busy"
+    CHECK(r.result["outcome"] == "kept");
+}
+
+TEST_CASE("blind_ab: the order of the first question depends on the pictures, and the same pictures keep it") {
+    Fixture f;
+    TextModelOptions mo;
+    mo.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+        return std::static_pointer_cast<ChatProvider>(f.provider);
+    };
+    f.provider->mode = "first";
+    std::set<std::string> firstOrders;
+    for (int level = 100; level < 140; ++level) {
+        write_grey(f.dir.path / "probe-after.png", level);
+        const BlindAbInput in{
+            f.dir.path / "references/ref.png", f.dir.path / "probe-before.png", f.dir.path / "probe-after.png", "", {}};
+        auto a = blind_ab(f.cfg, in, mo);
+        auto b = blind_ab(f.cfg, in, mo);
+        REQUIRE(a.ok());
+        REQUIRE(b.ok());
+        CHECK(a->answers[0].order == b->answers[0].order);
+        CHECK(a->answers[0].order != a->answers[1].order);
+        firstOrders.insert(a->answers[0].order);
+    }
+    CHECK(firstOrders.size() ==
+          2);  // a fixed order whatever the pictures would be the position bias the swap is meant to cancel
+}
+
+TEST_CASE("blind_ab: the critic's \"Picture 1\" and \"Picture 2\" are named by what they are in the joined reason") {
+    Fixture f;
+    const BlindAbInput in{
+        f.dir.path / "references/ref.png", f.dir.path / "probe-before.png", f.dir.path / "probe-after.png", "", {}};
+    TextModelOptions mo;
+    mo.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+        return std::static_pointer_cast<ChatProvider>(f.provider);
+    };
+    f.provider->mode = "words";
+    auto won = blind_ab(f.cfg, in, mo);
+    REQUIRE(won.ok());
+    CHECK(won->winner == "after");
+    // In one question the new picture was "Picture 1", in the other "Picture 2": the raw answers differ, the sentence does not.
+    CHECK(won->answers[0].why != won->answers[1].why);
+    CHECK(won->why == "the new picture is brighter than the earlier picture.");
+    CHECK(won->why.find("Picture") == std::string::npos);
 }

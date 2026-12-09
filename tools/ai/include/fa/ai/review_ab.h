@@ -42,8 +42,9 @@ struct BlindAbAnswer {
 struct BlindAbResult {
     std::string winner;                  // "before", "after" or "tie": a picture wins only when BOTH answers pick it
     std::vector<BlindAbAnswer> answers;  // always two: the first order, then the swapped one
-    std::string why;                     // the reasons of the two answers, or why they were a tie
-    double costUsd = 0;                  // what the two calls cost (as the model's usage reports it)
+    std::string
+        why;  // the reasons of the two answers ("Picture 1/2" in them renamed to "the earlier/new picture"), or why they were a tie
+    double costUsd = 0;  // what the two calls cost (as the model's usage reports it)
     Json to_json() const;
 };
 

@@ -13,7 +13,9 @@ inline double lin(double c) {
     return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
 }
 // WCAG relative luminance of an sRGB colour, 0..1.
-inline double relative_luminance(double r, double g, double b) { return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); }
+inline double relative_luminance(double r, double g, double b) {
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
 // WCAG contrast ratio of two relative luminances, 1 (equal) to 21 (black on white).
 inline double contrast_ratio(double a, double b) {
     const double hi = std::max(a, b), lo = std::min(a, b);

@@ -80,8 +80,9 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
     ImGui::InputTextWithHint("##cmp_image", "references/door.png", &choice.image);
     at_track("mod:compare:image", !running);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("A picture inside the project: a transparent background, or a flat colour, with one shape. It "
-                          "is read and measured, never imported.");
+        ImGui::SetTooltip(
+            "A picture inside the project: a transparent background, or a flat colour, with one shape. It "
+            "is read and measured, never imported.");
     if (ImGui::BeginDragDropTarget()) {
         const ImGuiPayload* live = ImGui::GetDragDropPayload();
         if (live && live->IsDataType(kAssetPayload) && live->Data) {
@@ -96,7 +97,8 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
     }
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
     if (ImGui::BeginCombo("##cmp_pick", "", ImGuiComboFlags_NoPreview)) {
-        auto& cache = assetFiles_["texture"];  // the inspector's list: refreshed at most every 2 s, only while a picker is open
+        auto& cache =
+            assetFiles_["texture"];  // the inspector's list: refreshed at most every 2 s, only while a picker is open
         if (cache.first + 2.0 < time_ || cache.second.empty()) {
             cache.first = time_;
             cache.second = list_asset_choices(projectDir_, "texture");
@@ -121,9 +123,10 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
     }
     at_track("mod:compare:view", !running);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The side the reference was drawn from. The model is drawn exactly from there (no perspective): "
-                          "no camera is estimated, so a reference seen from another angle will not match however good "
-                          "the model is.");
+        ImGui::SetTooltip(
+            "The side the reference was drawn from. The model is drawn exactly from there (no perspective): "
+            "no camera is estimated, so a reference seen from another angle will not match however good "
+            "the model is.");
     ImGui::EndDisabled();
     if (running) {
         fit_same_line("Cancel");
@@ -174,7 +177,8 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
     const bool complete = r.value("complete", false);
     if (!complete) {
         ImGui::PushStyleColor(ImGuiCol_Text, kCompareBad);
-        ImGui::TextWrapped("Not measured: %s", r.value("reason", std::string("the silhouettes could not be compared.")).c_str());
+        ImGui::TextWrapped("Not measured: %s",
+                           r.value("reason", std::string("the silhouettes could not be compared.")).c_str());
         ImGui::PopStyleColor();
         at_track("mod:compare:incomplete");
     } else {
@@ -184,7 +188,8 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
         if (ImGui::BeginTable("##cmp_numbers", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 1.0f);
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-            auto row = [&](const std::string& label, const std::string& value, const char* tip, const std::string& track) {
+            auto row = [&](const std::string& label, const std::string& value, const char* tip,
+                           const std::string& track) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextUnformatted(label.c_str());
@@ -203,14 +208,16 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
                 "wider there.",
                 "mod:compare:modelOnly");
             row("Reference only", percent_text(number_or(sil, "referenceOnly", 0)),
-                "The share of the union that only the reference covers (blue in the picture): the model lacks that part.",
+                "The share of the union that only the reference covers (blue in the picture): the model lacks that "
+                "part.",
                 "mod:compare:referenceOnly");
             row("Outline distance, mean", percent_text1(number_or(con, "meanDistance", 0)) + " of the height",
                 "How far apart the two outlines are on average (each outline pixel to the nearest pixel of the other "
                 "outline, in both directions), as a fraction of the silhouette's height. 0% is the same outline.",
                 "mod:compare:meanDistance");
             row("Outline distance, worst", percent_text1(number_or(con, "maxDistance", 0)) + " of the height",
-                "The largest distance between the outlines: one far-off spike (a missing arm, an extra roof) shows here "
+                "The largest distance between the outlines: one far-off spike (a missing arm, an extra roof) shows "
+                "here "
                 "when the mean looks fine.",
                 "mod:compare:maxDistance");
             if (r.contains("regions") && r["regions"].is_array())
@@ -221,13 +228,14 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
                                                          number_or(g, "to", 1) * 100.0);
                     const std::string value =
                         g.value("measured", false)
-                            ? std::format("overlap {}, outline off by {:.0f} deg", percent_text(number_or(g, "overlap", 0)),
-                                          number_or(g, "contourAngleDeg", 0))
+                            ? std::format("overlap {}, outline off by {:.0f} deg",
+                                          percent_text(number_or(g, "overlap", 0)), number_or(g, "contourAngleDeg", 0))
                             : std::string("not measured: ") +
                                   g.value("reason", std::string("neither silhouette has a pixel in this band."));
                     row(span, value,
                         "A band of the silhouette's height (0% the top). Overlap is the intersection over union inside "
-                        "the band; the outline angle is how differently the two outlines run there: 0 degrees is the same "
+                        "the band; the outline angle is how differently the two outlines run there: 0 degrees is the "
+                        "same "
                         "direction, 90 is across.",
                         "mod:compare:region:" + name);
                 }
@@ -264,8 +272,9 @@ void Editor::draw_modeler_compare(ModelerModel& m) {
                      ImVec2(w * scale, h * scale));
         at_track("mod:compare:picture");
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Where the two silhouettes differ, both scaled to one height and centred: orange only the "
-                              "model covers, blue only the reference, light grey both.");
+            ImGui::SetTooltip(
+                "Where the two silhouettes differ, both scaled to one height and centred: orange only the "
+                "model covers, blue only the reference, light grey both.");
     }
     if (r.contains("nextSteps") && r["nextSteps"].is_array())
         for (const Json& step : r["nextSteps"]) {
@@ -293,8 +302,7 @@ void Editor::modeler_start_compare(ModelerModel& m) {
     u.compareBad = false;
     u.compareMessage = "Comparing " + u.compareDoc + " with " + u.compareImage + "...";
     u.compareRunning = true;
-    const Json args =
-        Json::object({{"path", u.compareDoc}, {"image", u.compareImage}, {"view", u.compareView}});
+    const Json args = Json::object({{"path", u.compareDoc}, {"image", u.compareImage}, {"view", u.compareView}});
     if (!modelerCompareJob_.start(stdfs::path(projectDir_), "model.compare_reference", args, kCompareTimeoutSeconds)) {
         u.compareRunning = false;
         u.compareBad = true;
@@ -321,17 +329,25 @@ void Editor::modeler_poll_compare() {
     u.compareRunning = false;
     ++u.compareCount;
     if (done->cancelled) {
+        // The killed child may have left its temporary frame_N_compare.png in .factoria/screenshots: the outcome of a cancelled run
+        // carries no output, so the name is unknown here; the file is an engine-named screenshot that prune_screenshots removes when
+        // a project opens (screenshot_files.h).
         u.compareBad = false;
         u.compareMessage = "Cancelled: nothing was measured.";
         return;
     }
     if (!done->ok) {
         u.compareBad = true;
-        u.compareMessage = "Could not compare: " + done->error + (done->hint.empty() ? std::string() : " " + done->hint);
+        u.compareMessage =
+            "Could not compare: " + done->error + (done->hint.empty() ? std::string() : " " + done->hint);
         return;
     }
     u.compareBad = false;
     u.compareMessage.clear();
+    // The numbers are new: the old difference picture goes first, so a picture that fails to load below never shows beside them.
+    if (u.comparePic.image || u.comparePic.view)
+        u.graveyard.push_back({u.comparePic.image, u.comparePic.view, uiFrame_});
+    u.comparePic = ModelerUi::Texture();
     u.compareResult = done->value;
     // The difference picture is a temporary file the child wrote: read it, then remove it.
     const Json image = done->value.contains("$image") ? done->value["$image"] : Json();
@@ -341,7 +357,8 @@ void Editor::modeler_poll_compare() {
         u.compareMessage = "The command returned no difference picture; the numbers are shown without it.";
         return;
     }
-    const stdfs::path file = image["path"].get<std::string>();  // a native path: the child wrote it with file.string()
+    const stdfs::path file =
+        fs::path_from_utf8(image["path"].get<std::string>());  // UTF-8 text: the child wrote it with path_to_utf8
     std::vector<std::uint8_t> bytes;
     {
         std::ifstream in(file, std::ios::binary);
@@ -354,7 +371,8 @@ void Editor::modeler_poll_compare() {
     auto img = decode_image(bytes.data(), bytes.size(), import_limits(), "the difference picture");
     if (!img.ok()) {
         u.compareBad = true;
-        u.compareMessage = "Cannot read the difference picture (" + img.error().message + "); the numbers are shown without it.";
+        u.compareMessage =
+            "Cannot read the difference picture (" + img.error().message + "); the numbers are shown without it.";
         return;
     }
     ModelerUi::Texture t;
@@ -363,7 +381,6 @@ void Editor::modeler_poll_compare() {
         u.compareMessage = "Cannot show the difference picture (no graphics device); the numbers are shown without it.";
         return;
     }
-    if (u.comparePic.image || u.comparePic.view) u.graveyard.push_back({u.comparePic.image, u.comparePic.view, uiFrame_});
     t.w = img->width;
     t.h = img->height;
     u.comparePic = t;

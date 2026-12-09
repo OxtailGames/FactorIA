@@ -2950,7 +2950,7 @@ The module runs in a sandboxed QuickJS context: the language only (Math, JSON, A
 
 ### `assets.bake_directions` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
 
@@ -3056,7 +3056,7 @@ Rules: loudness_target / loudness_spread (loudness of each sound against the tar
 
 ### `assets.check_set` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix.
 
@@ -3212,7 +3212,7 @@ Layer types: rect {x,y,w,h} (x,y = top-left), roundRect {x,y,w,h,radius}, circle
 
 ### `assets.export_gif` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Play a clip of a sprite sheet out into an animated GIF (palette, loop, integer scale, baseline alignment), with the loop-seam check.
 
@@ -3523,7 +3523,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 
 ### `assets.import_gif` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept.
 
@@ -3546,7 +3546,7 @@ Reads the GIF at `path` (an absolute path on this machine, or relative to the pr
 
 ### `assets.inspect`
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Say how a picture was made: the recipe inside a baked PNG, compared with assets.json.
 
@@ -6032,7 +6032,7 @@ Without `palette` and `ramps` it only reads: every colour with its index, the ch
 
 ### `image.palette.generate` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Build a palette of colour ramps by parameters (hues, shades per ramp, hue shift, saturation, value), check it and save it as a palette file.
 
@@ -6584,7 +6584,7 @@ Reads the tileset layer of the document at `path`, reports every part that is mi
 
 ### `image.tileset.extract` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.51.0.
 
 Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it.
 
@@ -7224,7 +7224,7 @@ Every finding has `message` (what is wrong, with the parts and bounds), `hint` (
 
 ### `model.compare_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ.
 
@@ -8448,21 +8448,22 @@ The run ends with `ended`: "won" or "lost" (the hook returned { end } or the gam
 
 ### `play.best_window` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers).
 
 Capabilities: read, writeProject
 
-Replays a recorded session (play.sessions lists them) headless, scores every second of engine time (inputs, entities spawned, destroyed and moved, scene and widget changes, screen change, marks), picks the `seconds` in a row with the highest total (the earliest on a tie) and shows `frames` pictures of it as a grid saved in the session folder. The same session gives the same window. Needs a graphics device for the pictures. Example: {"session":"20260131-142500","seconds":6,"frames":12}. docs/DEBUGGING.md, "The best stretch of a session".
+Replays a recorded session (play.sessions lists them) headless, scores every second of engine time (inputs, entities spawned, destroyed and moved, scene and widget changes, screen change, marks), picks the `seconds` in a row with the highest total (the earliest on a tie) and shows `frames` pictures of it as a grid saved in the session folder. The same session on the same machine and graphics device gives the same window. Needs a graphics device for the pictures. Example: {"session":"20260131-142500","seconds":6,"frames":12}. docs/DEBUGGING.md, "The best stretch of a session".
 
-The score of a second is a weighted sum: inputs x1 (clicks, taps, key and action presses, Back), spawned x1 and destroyed x1 (entities that appeared or disappeared between two samples, 10 per second), moved x0.5 (distinct entities that moved more than 0.05 units between samples), stateChanges x3 (the scene and the keys a game adds to game.state that changed, 4 samples per second), uiChanges x3 (widgets that appeared, disappeared or changed text or value), screenChange x20 (the mean absolute difference of two pictures 0.25 s apart, at 64x36, as a fraction of full scale: a picture that changed completely is 20) and marks x5 (the session's marks and phases). The window is clamped to the session. The session is replayed a second time to take the pictures, evenly spaced in the window, each cell labelled with its time in milliseconds of the session, saved as best-window-<from>-<to>.png. Without a graphics device the window is chosen from the other parts and the result says so (`notes`, parts.screenChange.measured false, picture null). Time is engine time: the fixed steps each frame ran when it was recorded (the replay's timing; one per frame without it). Not reproduced: scene props the player changed, typed text and the mouse wheel. A session longer than 1800 seconds is cut there. complete is false, with `incomplete` saying why, when the game asked to quit before the session's end, the session was cut, or the pictures could not be taken. Returns {session, scene, from, to (seconds of the session), seconds, replayedSeconds, activity (the score of each second), activityOfWindow, parts: {inputs, spawned, destroyed, moved, stateChanges, uiChanges, screenChange, marks: {weight, measured, total, inWindow, perSecond}}, picture (project path or null), frames: [{at (seconds), frame, cell}], complete, incomplete?, notes, $image}.
+The score of a second is a weighted sum: inputs x1 (clicks, taps, key and action presses, Back), spawned x1 and destroyed x1 (entities that appeared or disappeared between two samples, 10 per second), moved x0.5 (distinct entities that moved more than 0.05 units between samples), stateChanges x3 (the scene and the keys a game adds to game.state that changed, 4 samples per second), uiChanges x3 (widgets that appeared, disappeared or changed text or value), screenChange x20 (the mean absolute difference of two pictures 0.25 s apart, at 64x36, as a fraction of full scale: a picture that changed completely is 20) and marks x5 (the session's marks and phases). Each part counts at most 20 in a second (the screen change at most one full-screen change), so one big moment does not outweigh everything; the `parts` report the raw counts. What the world holds after the first frame is the baseline (loading is not activity), and a scene change resets it: the entities of the old scene are not counted as destroyed nor those of the new one as spawned (the scene change itself counts as a state change). The window is clamped to the session. The session is replayed a second time to take the pictures, evenly spaced in the window, each cell labelled with its time in milliseconds of the session, saved as best-window-<from>-<to>.png. Without a graphics device the window is chosen from the other parts and the result says so (`notes`, parts.screenChange.measured false, picture null). Time is engine time: the fixed steps each frame ran when it was recorded (the replay's timing; one per frame without it). Not reproduced: scene props the player changed, typed text and the mouse wheel. `maxSeconds` (default 1800, at most 7200) is the longest stretch replayed, in seconds of engine time, cut at exactly that many fixed steps. When nothing measurable happened the window is the first seconds and `notes` says so. The command reports its progress and stops when cancelled. complete is false, with `incomplete` saying why, when the game asked to quit before the session's end, the session was cut, or the pictures could not be taken. Returns {session, scene, from, to (seconds of the session), seconds, replayedSeconds, activity (the score of each second), activityOfWindow, parts: {inputs, spawned, destroyed, moved, stateChanges, uiChanges, screenChange, marks: {weight, measured, total, inWindow, perSecond}}, picture (project path or null), frames: [{at (seconds), frame, cell}], complete, incomplete?, notes, $image}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `session` | string | yes | Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists). |
 | `seconds` | integer | no | Length of the stretch to find, in seconds of the session. A session shorter than this gives the whole session. Default 5. |
 | `frames` | integer | no | How many pictures the grid has, evenly spaced in the window and each labelled with its time. Default 12. |
+| `maxSeconds` | integer | no | The longest stretch of the session to replay, in seconds of engine time (cut at exactly that many fixed steps); a longer session is replayed up to there and the result is complete:false. This is the replay's time budget. Default 1800. |
 
 ### `play.check` (modifies state)
 
@@ -9488,7 +9489,7 @@ The renderer draws "stretch", "spatial" (an edge-adaptive upscale and a contrast
 
 ### `review.build_to` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Build or change a scene towards a reference picture or video: a loop of review.fix_step, each step kept only if it wins a blind A/B, under a budget, until the differences stop falling.
 
@@ -9496,7 +9497,7 @@ Capabilities: read, writeProject, network, process, spend
 
 Spends model calls and changes the project (docs/ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md, "Compare with a reference"). The reference is a target for look and layout: nothing of it is copied into the game. A checkpoint "review.build_to start" is made first, then up to maxSteps times review.fix_step runs (each step has its own checkpoint and a blind A/B that keeps or restores it). Above limits.askAboveUsd, or with a price that is not known, and without `approved`, it returns {needsApproval, message, plan, next} and does nothing: show the plan to the user and pass approved:true only when they say yes.
 
-Each step: review.compare measures, the artCritic words ONE fix, the artist applies it. After a step that was not kept the next one fixes the next biggest difference instead of the same one. The run stops when maxSteps are done (stoppedBecause max_steps), the budget is spent (budget), the total of the measured severities did not fall for 2 kept steps in a row or 3 steps in a row were not kept (plateau), nothing measurable is left to fix (nothing_to_fix), a step failed (step_failed, its error in `error`) or the run was cancelled (cancelled): the project is then the state after the last kept step, except when the restore of the step failed (error code restore_failed): the project then holds the artist's edit, the state after the last kept step is the step's checkpoint named in `error` and startCheckpoint undoes the run. What a failed or cancelled step spent counts in totalCostUsd and in the budget. The estimate (maxSteps x a step: the critic's wording, two judge answers and the artist's turns) above limits.maxCostUsd is an error. In the editor the user answers a card instead of `approved`. A run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30, so maxSteps is at most 14: the start checkpoint is never evicted by its own run. A gameplay video reference gives layout, camera, HUD and motion through its brief. Arguments: reference (a project picture or .mpg video, or an authority name; as review.compare), scene, at (ONE moment in engine seconds, default 0), maxSteps (1..14, default 6), maxCostUsd (the most the whole run may spend; each step gets what is left, the two judge answers of the last step may pass it a little; 0 or none: the project's limit, else only maxSteps bounds the run; a model whose price is not known counts as 0, so then only maxSteps does), maxTurns (the artist's per step, default 12), approved. Result: {steps:[{i, dimension, outcome, kept, totalBefore, totalAfter (the project's total after the step: the same as totalBefore when it was not kept), attemptedTotal, costUsd, picture, instruction, fixDir, checkpoint}], stoppedBecause, startCheckpoint, totalCostUsd, estimate:{usd, basis}, reference, start:{picture, differences, total}, final:{picture, differences, total}, dir (.factoria/review/build-NNNN/ with sheet.png: the reference and the game at the start and after each step, tiles numbered 0 = start, 1.. = steps, and build.json), warnings, nextSteps, $image}. totalBefore/After is the sum of the severities (0..1 each) review.compare measured; a dimension it could not measure counts nothing. TO UNDO THE WHOLE RUN: checkpoint.restore {"id": startCheckpoint} (it restores every project file except .factoria/). Progress is reported once per step. One run at a time per process. Not tested against a real model: what the critic words and the judge picks depend on it. Example: {"reference":"references/mood.png","maxSteps":4,"maxCostUsd":3}
+Each step: review.compare measures, the artCritic words ONE fix, the artist applies it. After a step that was not kept the next one fixes the next biggest difference instead of the same one. The run stops when maxSteps are done (stoppedBecause max_steps), the budget is spent (budget), the total of the measured severities did not fall for 2 kept steps in a row or 3 steps in a row were not kept (plateau), nothing measurable is left to fix (nothing_to_fix), a step failed (step_failed, its error in `error`) or the run was cancelled (cancelled): the project is then the state after the last kept step, except when the restore of the step failed (error code restore_failed): the project then holds the artist's edit, the state after the last kept step is the step's checkpoint named in `error` and startCheckpoint undoes the run. What a failed or cancelled step spent counts in totalCostUsd and in the budget. The estimate (maxSteps x a step: the critic's wording, two judge answers and the artist's turns) above limits.maxCostUsd is an error. In the editor the user answers a card instead of `approved`. A run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30, so maxSteps is at most 14: the start checkpoint is never evicted by its own run. A gameplay video reference gives layout, camera, HUD and motion through its brief. Arguments: reference (a project picture or .mpg video, or an authority name; as review.compare), scene, at (ONE moment in engine seconds, default 0), maxSteps (1..14, default 6), maxCostUsd (the most the whole run may spend; each step gets what is left; a step's two judge answers are not counted inside that step's own cap, but they count in totalCostUsd and in what the next steps get; the artist's last call can pass it, so the run can cost a little more; 0 or none: the project's limit, else only maxSteps bounds the run; a model whose price is not known counts as 0, so then only maxSteps does), maxTurns (the artist's per step, default 12), approved. Result: {steps:[{i, dimension, outcome, kept, totalBefore, totalAfter (the project's total after the step: the same as totalBefore when it was not kept), attemptedTotal, costUsd, picture, instruction, fixDir, checkpoint}], stoppedBecause, startCheckpoint, totalCostUsd, estimate:{usd, basis}, reference, start:{picture, differences, total}, final:{picture, differences, total}, dir (.factoria/review/build-NNNN/ with sheet.png: the reference and the game at the start and after each step, tiles numbered 0 = start, 1.. = steps, and build.json), warnings, nextSteps, $image}. totalBefore/After is the sum of the severities (0..1 each) review.compare measured; a dimension it could not measure counts nothing. TO UNDO THE WHOLE RUN: checkpoint.restore {"id": startCheckpoint} (it restores every project file except .factoria/). Progress is reported once per step. One run at a time per process. Not tested against a real model: what the critic words and the judge picks depend on it. Example: {"reference":"references/mood.png","maxSteps":4,"maxCostUsd":3}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9504,7 +9505,7 @@ Each step: review.compare measures, the artCritic words ONE fix, the artist appl
 | `scene` | string | no | Project path of the scene to build or change. Default: the project's mainScene. |
 | `at` | number | no | The moment compared at every step, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0. |
 | `maxSteps` | integer | no | Most review.fix_step rounds. Default 6. At most 14: a run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30. |
-| `maxCostUsd` | number | no | Most US dollars the whole run may spend (critic, artist and judge). Default: the project's limits.maxCostUsd, and without one only maxSteps bounds the run. |
+| `maxCostUsd` | number | no | Most US dollars the critic and the artist may spend in the whole run; a step's two judge answers (vision calls) are not counted inside that step's own cap but count in totalCostUsd and in what the next steps get, and the artist's last call can pass it, so the run can cost a little more. Default: the project's limits.maxCostUsd, and without one only maxSteps bounds the run. |
 | `maxTurns` | integer | no | Most turns of the artist's run in each step. Default 12. |
 | `approved` | boolean | no | The USER said yes to this run, after a needsApproval answer showed them the plan and the estimate. Never set it unless the user approved this run in this conversation. In the editor the user answers a card and this is ignored. Default false. |
 
@@ -9512,21 +9513,24 @@ Each step: review.compare measures, the artCritic words ONE fix, the artist appl
 
 Since 0.18.0.
 
-Delete the candidate files a review pick moved away long ago, and the folders of sheets that were never finished.
+Delete the candidate files a review pick moved away long ago, the folders of sheets that were never finished and the old fix-step and build folders.
 
 Capabilities: read, writeProject
 
-review.sheet runs it by itself after each new sheet; call it to see what it would do (dryRun) or to use other ages. Two things only: (1) the files review.pick MOVED to a sheet's drop folder are deleted `droppedDays` days after the pick (the clock against the pick's time in the manifest); the manifest entry becomes status "expired" ("gone" when the file was already moved back or removed) and the empty folder goes. Nothing else is ever deleted there: only the files named `<NN>_<name>` that the pick put in <dropDir>/<sheet id>/. (2) a sheet folder with no manifest.json (the process died between starting the sheet and writing it; review.list shows these as `orphans`) is removed once nothing in it changed for `orphanMinutes` minutes. A sheet nobody has answered, the files of the picked item and every chosen file are never touched. At most 200 sheets are changed per call (`more` says there are others: call again). A file that is open in another program is kept and tried again next time. Runs under the project's review lock; busy when another process holds it (nothing changed). Result: {droppedExpired: [{sheet, files}], orphansRemoved: [ids], skipped: [{sheet, reason}], examined, more, dryRun, droppedDays, orphanMinutes}. Example: review.cleanup {"dryRun":true}.
+review.sheet runs it by itself after each new sheet; call it to see what it would do (dryRun) or to use other ages. Three things only: (1) the files review.pick MOVED to a sheet's drop folder are deleted `droppedDays` days after the pick (the clock against the pick's time in the manifest); the manifest entry becomes status "expired" ("gone" when the file was already moved back or removed) and the empty folder goes. Nothing else is ever deleted there: only the files named `<NN>_<name>` that the pick put in <dropDir>/<sheet id>/. (2) a sheet folder with no manifest.json (the process died between starting the sheet and writing it; review.list shows these as `orphans`) is removed once nothing in it changed for `orphanMinutes` minutes. (3) the folders .factoria/review/fix-NNNN (review.fix_step) and build-NNNN (review.build_to), with their before/after pictures and fix.json, are removed once nothing in them changed for `runFolderDays` days (30 by default; only a plain folder with exactly that name is taken).
+
+A sheet nobody has answered, the files of the picked item and every chosen file are never touched. At most 200 sheets or run folders are changed per call (`more` says there are others: call again). A file that is open in another program is kept and tried again next time. Runs under the project's review lock; busy when another process holds it (nothing changed). Result: {droppedExpired: [{sheet, files}], orphansRemoved: [ids], runFoldersRemoved: [names], skipped: [{sheet, reason}], examined, more, dryRun, droppedDays, orphanMinutes, runFolderDays}. Example: review.cleanup {"dryRun":true}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `droppedDays` | integer | no | Delete a dropped candidate this many days after the pick. 0: keep them for ever. Default 7. |
 | `orphanMinutes` | integer | no | Remove a sheet folder without a manifest once nothing in it changed for this many minutes. 0: leave them. Default 60. |
+| `runFolderDays` | integer | no | Remove a fix-NNNN or build-NNNN folder (review.fix_step, review.build_to) once nothing in it changed for this many days. 0: keep them for ever. Default 30. |
 | `dryRun` | boolean | no | Report what would be removed and remove nothing. Default false. |
 
 ### `review.compare` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Capture the game next to a reference picture or video and list the biggest differences: palette, value, saturation, silhouette and UI scale.
 
@@ -9545,7 +9549,7 @@ The game is started headless (fixed steps, engine time), loaded at `scene` and c
 
 ### `review.fix_step` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 One round of making the game closer to a reference: the art critic words a fix for the biggest measured difference, the artist applies it, and the change stays only if it wins a blind A/B.
 
@@ -9553,7 +9557,7 @@ Capabilities: read, writeProject, network, process, spend
 
 Spends model calls and may change the project (docs/ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md, "Compare with a reference"). 1) review.compare measures the game against `reference`. 2) The art critic (role artCritic, one vision call with the reference, the game picture and the numbers) words ONE concrete fix for the biggest measured difference, or for `dimension`. 3) A checkpoint is made, and the artist role (ai.run) carries the fix out. 4) review.compare measures again. 5) A blind A/B (the critic sees the reference and the two pictures unlabelled, in a hashed order, asked twice with the order swapped) decides: the change is KEPT only when both answers pick the new picture; a tie, a worse picture, a picture that cannot be captured, an artist that runs out of turns or budget, or a cancel RESTORES the checkpoint. The reference is a target for look and layout: nothing of it is copied into the game.
 
-Arguments: reference (a project picture or .mpg video, or an authority name; same as review.compare), scene, at (ONE moment in engine seconds, default 0), dimension (palette, value, saturation, silhouette or uiScale; default: the biggest measured severity; one review.compare could not measure is refused), maxTurns (the artist's, default 12), maxCostUsd (the most the critic's wording and the artist's run may cost together; the two judge calls come on top; 0 or none: the project's limits). Result: {outcome (kept, tie, worse, budget, artist_failed, after_failed, nothing_to_fix), kept, restored, dimension, instruction, reference, before and after ({compareId, picture, referencePicture, differences}), judge ({winner: before|after|tie, answers, why, costUsd}), artist ({stopReason, turns, costUsd, finalText}), checkpoint, safetyCheckpoint, dir, costUsd, turns, warnings, nextSteps, $image}. `dir` (.factoria/review/fix-NNNN/) holds before.png, after.png and fix.json; what restore puts back is every project file except .factoria/, so those pictures stay. An error after money was spent (cancelled, judge_failed, review_failed, restore_failed) carries data {costUsd, checkpoint}; restore_failed means the artist's edit is still in the project and `checkpoint` holds the state before it. One step at a time per process. Not tested against a real model: the critic's and judge's answers depend on it. Example: {"reference":"references/mood.png","dimension":"value"}
+Arguments: reference (a project picture or .mpg video, or an authority name; same as review.compare), scene, at (ONE moment in engine seconds, default 0), dimension (palette, value, saturation, silhouette or uiScale; default: the biggest measured severity; one review.compare could not measure is refused), maxTurns (the artist's, default 12), maxCostUsd (the most the critic's wording and the artist's run may cost together; the two judge calls (vision calls with three pictures each) come on top and are not counted, and the artist's last call can pass it too, because a call is only checked once it has been made; 0 or none: the project's limits). Result: {outcome (kept, tie, worse, budget, artist_failed, after_failed, nothing_to_fix), kept, restored, dimension, instruction, reference, before and after ({compareId, picture, referencePicture, differences}), judge ({winner: before|after|tie, answers, why, costUsd}), artist ({stopReason, turns, costUsd, finalText}), checkpoint, safetyCheckpoint, dir, costUsd, turns, warnings, nextSteps, $image}. `dir` (.factoria/review/fix-NNNN/) holds before.png, after.png and fix.json; what restore puts back is every project file except .factoria/, so those pictures stay. An error after money was spent (cancelled, judge_failed, review_failed, restore_failed) carries data {costUsd, checkpoint}; restore_failed means the artist's edit is still in the project and `checkpoint` holds the state before it (the project keeps only the newest 30 checkpoints, so after many other checkpoints it may have been pruned: then the project's own history or version control is the way back). One step at a time per process. Not tested against a real model: the critic's and judge's answers depend on it. Example: {"reference":"references/mood.png","dimension":"value"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9562,7 +9566,7 @@ Arguments: reference (a project picture or .mpg video, or an authority name; sam
 | `at` | number | no | The moment compared, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0. |
 | `dimension` | string ["palette","value","saturation","silhouette","uiScale"] | no | The difference to fix. Default: the measured one with the biggest severity. |
 | `maxTurns` | integer | no | Most turns of the artist's run. Default 12. |
-| `maxCostUsd` | number | no | Most US dollars the critic's fix and the artist's run may cost together (the artist gets what the critic left). Default: the project's limit. |
+| `maxCostUsd` | number | no | Most US dollars the critic's fix and the artist's run may cost together (the artist gets what the critic left). The two judge calls are not counted, and the artist's last call can pass it. Default: the project's limit. |
 
 ### `review.info`
 
@@ -10746,7 +10750,7 @@ Shows what `storage.get/set` keeps for this project: each key with `inMemory`, `
 
 ### `style.add_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated.
 
@@ -10778,13 +10782,15 @@ Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets
 
 ### `style.reference_brief` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm.
 
 Capabilities: read, writeProject
 
-For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame). A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (authority, palette in words and hex, value range, cut rhythm); no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
+For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame).
+
+A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (palette in words and hex, value range, cut rhythm); the authority and the note are fields of brief.json next to it, and the prompts print them beside the summary; no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

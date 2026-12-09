@@ -321,15 +321,14 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
         }
     }
     if (stdfs::is_regular_file(pivotFile, ec)) inputs.push_back(*folder + "/pivots.json");
-    const Json recipe = make_recipe(
-        projectDir, "assets.pack_atlas",
-        recipe_args(a, {{"folder", *folder},
-                        {"out", *out},
-                        {"table", *table},
-                        {"maxSize", maxSize},
-                        {"padding", pad},
-                        {"dedupe", dedupe}}),
-        inputs);
+    const Json recipe = make_recipe(projectDir, "assets.pack_atlas",
+                                    recipe_args(a, {{"folder", *folder},
+                                                    {"out", *out},
+                                                    {"table", *table},
+                                                    {"maxSize", maxSize},
+                                                    {"padding", pad},
+                                                    {"dedupe", dedupe}}),
+                                    inputs);
     const auto png = png_with_recipe(encode_png(page), recipe);
     const std::string pngBytes(png.begin(), png.end());
     const std::string tableText = doc.dump(1) + "\n";

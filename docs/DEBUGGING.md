@@ -311,14 +311,22 @@ screen change x20 (the mean absolute difference of two pictures a quarter of a s
 full scale) and the session's marks and phases x5. The window is the `seconds` in a row (default 5, at most the session)
 with the highest total; on a tie the earliest. It then replays the session again and takes `frames` pictures (default 12,
 4 to 36) evenly spaced in the window, laid out in a grid with each cell's time in milliseconds, saved as
-`best-window-<from>-<to>.png` in the session's folder. The same session gives the same window.
+`best-window-<from>-<to>.png` in the session's folder. The same session on the same machine and graphics device gives the same window.
+Each part counts at most 20 in a second of the score (the screen change at most one full-screen change), so a scene that loads
+a hundred entities does not outweigh everything; `parts` reports the raw counts. What the world holds after the first frame is
+the baseline (loading is not activity), and a scene change resets it: the old scene's entities are not "destroyed" and the new
+one's are not "spawned" (the change itself counts as a state change). When nothing measurable happened, the window is the first
+seconds and `notes` says so.
 
 The result is `{ from, to, activity, parts, picture, frames, complete, notes }`: `activity` is the score of each second,
 `parts` names each part with its weight, its total, what falls in the window and its value per second, and `frames` lists
 the time of each cell. The pictures and the screen-change part need a graphics device: without one `picture` is `null`,
 `parts.screenChange.measured` is `false` with the reason, and the window is chosen from the other parts (`notes` says so).
 `complete` is `false`, with `incomplete` saying why, when the game asked to quit before the session ended, the session
-was longer than 1800 seconds (only the first 1800 are replayed) or the pictures could not be taken.
+was longer than `maxSeconds` (default 1800, at most 7200; only that many seconds, cut at exactly that many fixed steps, are replayed)
+or the pictures could not be taken. If the pictures of the screen change stop working half way, it counts for no second (`notes`
+says from which). The command reports progress, stops when cancelled, and checks the session folder is writable before the
+second replay.
 
 ## Checking a recording
 
