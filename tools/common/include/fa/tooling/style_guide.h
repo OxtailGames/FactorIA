@@ -119,6 +119,11 @@ std::string light_direction_label(double degrees);
 // Never throws: every mistake is a StyleProblem with its pointer ("/style/outline/width"), a fix and a "did you mean".
 StyleParse parse_style(const Json& style);
 
+// The key two project-relative reference paths are compared by: the path itself on Linux (a case-sensitive file system, where
+// `Art/A.png` and `art/a.png` are two files) and lower case on Windows and macOS (their default volumes, where they are one file; only
+// ASCII letters fold). style.add_reference and the parser's duplicate check both use it.
+std::string style_reference_key(const std::string& normalizedPath);
+
 // The project-relative folder where style.reference_brief writes the brief of the reference `path` (a normalized project-relative
 // path): ".factoria/references/<file name without extension, at most 40 characters>-<8 hex digits of the FNV-1a hash of the
 // path>" (the hash is of the whole path, so a clipped name stays unique). It holds brief.json and sheet.png.

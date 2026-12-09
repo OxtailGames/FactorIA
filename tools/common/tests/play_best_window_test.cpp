@@ -3,14 +3,19 @@
 
 #include <filesystem>
 
+#include "asset_test_helpers.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/tooling/play_best_window.h"
 #include "fa/tooling/tooling.h"
 #include "test_helpers.h"
 
 using namespace fa;
 using namespace fa::play_best_window;
+using fa::testing::fill_rect;
+using fa::testing::make_image;
+using fa::testing::Rgba;
 using fa::testing::TempDir;
 namespace stdfs = std::filesystem;
 
@@ -212,4 +217,197 @@ TEST_CASE("play.best_window: an action of the project in a press list counts as 
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["parts"]["inputs"]["total"].get<double>() == doctest::Approx(1.0));
     CHECK(r.result["from"] == 0);
+}
+
+TEST_CASE("play.best_window: screen_difference is the mean channel difference in 1/10000 of full scale") {
+    const Image black = make_image(8, 4, Rgba{0, 0, 0, 255});
+    const Image white = make_image(8, 4, Rgba{255, 255, 255, 255});
+    const Image grey = make_image(8, 4, Rgba{51, 51, 51, 0});  // 20% of full scale; alpha is not a colour channel
+    CHECK(screen_difference(black, black) == 0);
+    CHECK(screen_difference(black, white) == 10000);
+    CHECK(screen_difference(white, black) == 10000);
+    CHECK(screen_difference(black, grey) == 2000);
+    Image half = black;  // the left half of the picture turned white: half the pixels differ completely
+    for (int y = 0; y < 4; ++y) fill_rect(half, 0, y, 4, 1, Rgba{255, 255, 255, 255});
+    CHECK(screen_difference(black, half) == 5000);
+    // Pictures that cannot be compared are -1, never "no difference".
+    CHECK(screen_difference(black, make_image(4, 4, Rgba{0, 0, 0, 255})) == -1);
+    CHECK(screen_difference(Image{}, black) == -1);
+}
+
+TEST_CASE("play.best_window: a second counts at most kMaxPerSecond of each part") {
+    Second s;
+    s.spawned = 500;
+    CHECK(score_of(s) == kMaxPerSecond * kWeightSpawned);
+    s = Second{};
+    s.screenChange = 40000;  // four full-screen changes in one second
+    CHECK(score_of(s) == kMaxScreenChangePerSecond * kWeightScreenChange);
+}
+
+namespace {
+
+// A project whose scene has a script: it spawns three entities at its frame 70, moves one at 130 and loads another scene at 190.
+const char* kDirector = R"(import { Behaviour, world, scene, vec2 } from "factoria";
+export default class Director extends Behaviour {
+  onStart() { this.n = 0; world.spawn({ id: "early", components: { Transform: {} } }); }
+  onUpdate(dt) {
+    this.n++;
+    if (this.n === 70) for (const id of ["s1", "s2", "s3"]) world.spawn({ id, components: { Transform: {} } });
+    if (this.n === 130) world.find("mover").position = vec2(60, 10);
+    if (this.n === 190) scene.load("scenes/b.scene.json");
+  }
+})";
+const char* kSceneWithScript = R"({"format":"factoria.scene/1","entities":[
+  {"id":"cam","components":{"Camera":{}}},
+  {"id":"mover","components":{"Transform":{"position":[10,10]}}},
+  {"id":"play","components":{"Transform":{"position":[160,90]},"Button":{"text":"Play","size":[100,30]}}},
+  {"id":"director","components":{"Script":{"path":"scripts/director.js"}}}]})";
+const char* kSceneB = R"({"format":"factoria.scene/1","entities":[
+  {"id":"cam","components":{"Camera":{}}},
+  {"id":"b1","components":{"Transform":{}}},{"id":"b2","components":{"Transform":{}}},
+  {"id":"b3","components":{"Transform":{}}},{"id":"b4","components":{"Transform":{}}}]})";
+
+}  // namespace
+
+TEST_CASE("play.best_window: loading, spawns, a move and a scene change are told apart (no graphics device)") {
+    ScopedNoGraphics noGpu;  // the same on every machine
+    BestProject p;
+    p.write("scripts/director.js", kDirector);
+    p.write("scenes/main.scene.json", kSceneWithScript);
+    p.write("scenes/b.scene.json", kSceneB);
+    p.session("20260101-120000", 300, 0, 0, 1);  // five seconds, no input
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 1}, {"frames", 4}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json& parts = r.result["parts"];
+    CHECK(r.result["replayedSeconds"] == 5);
+    // The entity the script spawns in its first frame is the baseline, the three it spawns at its frame 70 are the spawns.
+    CHECK(parts["spawned"]["total"].get<double>() == doctest::Approx(3.0));
+    CHECK(parts["spawned"]["perSecond"][0].get<double>() == doctest::Approx(0.0));
+    CHECK(parts["moved"]["total"].get<double>() == doctest::Approx(1.0));
+    // The scene change is one state change; the old scene's entities are not "destroyed" nor the new one's "spawned".
+    CHECK(parts["destroyed"]["total"].get<double>() == doctest::Approx(0.0));
+    CHECK(parts["stateChanges"]["total"].get<double>() >= 1.0);
+    CHECK(parts["uiChanges"]["total"].get<double>() >= 1.0);  // the Play button went away with the scene
+    // No graphics device: no picture, no screen change, and the result says so.
+    CHECK(r.result["picture"].is_null());
+    CHECK(parts["screenChange"]["measured"] == false);
+    CHECK(r.result["from"] == 3);  // the scene change second: a state change and a widget gone
+    bool said = false;
+    for (const Json& n : r.result["notes"])
+        said = said || contains(n.get<std::string>(), "screen change was not measured");
+    CHECK(said);
+}
+
+TEST_CASE("play.best_window: a recording that starts with a frame of no step takes the baseline after the first step") {
+    ScopedNoGraphics noGpu;
+    BestProject p;
+    p.write("scripts/director.js", kDirector);
+    p.write("scenes/main.scene.json", kSceneWithScript);
+    p.write("scenes/b.scene.json", kSceneB);
+    p.session("20260101-120000", 300, 0, 0, 1);
+    // The same session, but frame 0 runs no fixed step: the script spawns in onStart at frame 1, which must still be the baseline.
+    const std::string path = ".factoria/sessions/20260101-120000/input.json";
+    Json j = Json::parse(fs::read_text((p.dir.path / path).generic_string()).value());
+    Json t = Json::array();
+    for (int i = 0; i < 300; ++i) t.push_back(Json::array({i == 0 ? 0.0 : 1.0 / 60.0, i == 0 ? 0 : 1}));
+    j["timing"] = t;
+    p.write(path, j.dump());
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 1}, {"frames", 4}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json& parts = r.result["parts"];
+    CHECK(parts["spawned"]["total"].get<double>() == doctest::Approx(3.0));
+    CHECK(parts["spawned"]["perSecond"][0].get<double>() == doctest::Approx(0.0));
+}
+
+TEST_CASE("play.best_window: the marks of session.json count in the second they fall in") {
+    ScopedNoGraphics noGpu;
+    BestProject p;
+    p.session("20260101-120000", 300, 0, 0, 1);
+    p.write(".factoria/sessions/20260101-120000/session.json",
+            R"({"scene":"scenes/main.scene.json","inputFile":"input.json","frames":300,"fixedHz":60,
+                "marks":[{"time":2.5,"name":"a"},{"time":2.75,"name":"b"}],"phases":[{"time":4.1,"name":"end"}]})");
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 1}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["parts"]["marks"]["total"].get<double>() == doctest::Approx(3.0));
+    CHECK(r.result["parts"]["marks"]["perSecond"][2].get<double>() == doctest::Approx(2.0));
+    CHECK(r.result["from"] == 2);
+}
+
+TEST_CASE("play.best_window: a session where nothing happens says so and shows the first seconds") {
+    ScopedNoGraphics noGpu;
+    BestProject p;
+    p.session("20260101-120000", 300, 0, 0, 1);
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 2}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["from"] == 0);
+    CHECK(r.result["activityOfWindow"].get<double>() == doctest::Approx(0.0));
+    bool said = false;
+    for (const Json& n : r.result["notes"]) said = said || contains(n.get<std::string>(), "Nothing measurable");
+    CHECK(said);
+}
+
+TEST_CASE("play.best_window: a frame that ran no fixed step and a timing shorter than the frames") {
+    ScopedNoGraphics noGpu;
+    BestProject p;
+    p.session("20260101-120000", 120, 0, 0, 1);
+    // Timing for 30 frames only, the first of them with no step at all: 29 frames x 2 steps, then 90 frames x 1 step = 148 steps.
+    const std::string path = ".factoria/sessions/20260101-120000/input.json";
+    Json j = Json::parse(fs::read_text((p.dir.path / path).generic_string()).value());
+    Json t = Json::array();
+    for (int i = 0; i < 30; ++i) t.push_back(Json::array({1.0 / 60.0 * (i == 0 ? 0 : 2), i == 0 ? 0 : 2}));
+    j["timing"] = t;
+    p.write(path, j.dump());
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 30}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["replayedSeconds"] == 3);  // ceil(148 / 60)
+    CHECK_FALSE(
+        contains(r.result.value("incomplete", std::string()), "maxSeconds"));  // only "no picture" without a device
+}
+
+TEST_CASE("play.best_window: maxSeconds cuts the replay at exactly that many fixed steps and the result says so") {
+    ScopedNoGraphics noGpu;
+    BestProject p;
+    p.session("20260101-120000", 120, 0, 0, 1);
+    p.timing("20260101-120000", 120, 7);  // 7 steps a frame: 26 frames are 182 steps, 2 over three seconds
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 30}, {"maxSeconds", 3}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["replayedSeconds"] == 3);  // 180 steps; an overshoot of two steps would be a fourth second
+    CHECK(r.result["complete"] == false);
+    CHECK(contains(r.result["incomplete"].get<std::string>(), "maxSeconds"));
+    CHECK(
+        contains(p.message(p.best(Json::object({{"session", "20260101-120000"}, {"maxSeconds", 0}}))), "/maxSeconds"));
+    CHECK(contains(p.message(p.best(Json::object({{"session", "20260101-120000"}, {"maxSeconds", 100000}}))),
+                   "/maxSeconds"));
+}
+
+TEST_CASE("play.best_window: it reports its progress") {
+    ScopedNoGraphics noGpu;
+    BestProject p;
+    p.session("20260101-120000", 1500, 0, 0, 1);  // 25 seconds: two progress marks of ten seconds
+    std::vector<std::string> messages;
+    {
+        CommandProgressScope scope([&messages](std::string_view m) {
+            messages.emplace_back(m);
+            return true;
+        });
+        CommandResult r = p.best(Json::object({{"session", "20260101-120000"}}));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+    }
+    REQUIRE(messages.size() >= 3);
+    CHECK(contains(messages.front(), "play.best_window"));
+    CHECK(contains(messages.back(), "second 20"));
+}
+
+TEST_CASE("play.best_window: a session folder that cannot take the picture is found before the second replay") {
+    BestProject p;
+    p.session("20260101-120000", 120, 10, 60, 10);
+    // A folder where the probe's file would go: the write fails, as a read-only or locked folder would.
+    stdfs::create_directories(p.dir.path / ".factoria/sessions/20260101-120000/.best-window-probe");
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 1}}));
+    if (r.ok) {  // no graphics device on this machine: no second replay, no picture, nothing to write
+        CHECK(r.result["picture"].is_null());
+    } else {
+        CHECK(r.error.value("code", std::string()) == "write_failed");
+        CHECK(contains(p.message(r), "20260101-120000"));
+    }
 }

@@ -142,12 +142,13 @@ stdfs::path write_temporary_picture(const std::string& projectDir, const Image& 
 }
 
 Json image_member(const stdfs::path& file, bool temporary) {
-    Json j = Json::object({{"path", file.string()}, {"mimeType", "image/png"}});
+    Json j = Json::object({{"path", fs::path_to_utf8(file)}, {"mimeType", "image/png"}});
     if (temporary) j["temporary"] = true;
     return j;
 }
 
-Json call_in_child(const std::string& projectDir, const char* command, const Json& args, const CancelFlag* cancel) {
+Json call_in_child(const std::string& projectDir, const char* command, const Json& args, const CancelFlag* cancel,
+                   const char* lessAdvice) {
     const std::string exe = factoria_executable();
     if (exe.empty())
         fail(
@@ -176,7 +177,7 @@ Json call_in_child(const std::string& projectDir, const char* command, const Jso
              "Run it again when you want the result.");
     if (run->timedOut)
         fail("timeout", std::string(command) + " did not end within 900 seconds in its child process and was stopped.",
-             std::string("Ask for less (fewer seconds), or run it from a terminal: factoria call ") + command +
+             std::string("Ask for less (") + lessAdvice + "), or run it from a terminal: factoria call " + command +
                  " '{...}'.");
     auto out = parse_json(run->stdoutText, std::string("<") + command + " in a child process>");
     if (!out.ok()) {

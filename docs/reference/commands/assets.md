@@ -2450,7 +2450,7 @@ Every finding has `message` (what is wrong, with the parts and bounds), `hint` (
 
 ## `model.compare_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ.
 
@@ -3707,7 +3707,7 @@ Moves the weights of each vertex towards the average of the vertices that share 
 
 ## `style.add_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated.
 
@@ -3739,13 +3739,15 @@ Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets
 
 ## `style.reference_brief` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm.
 
 Capabilities: read, writeProject
 
-For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame). A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (authority, palette in words and hex, value range, cut rhythm); no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
+For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame).
+
+A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (palette in words and hex, value range, cut rhythm); the authority and the note are fields of brief.json next to it, and the prompts print them beside the summary; no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

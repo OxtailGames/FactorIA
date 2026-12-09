@@ -735,9 +735,9 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             out["warnings"] = cfg->warnings;
             if (!r.ok) {
                 // What the run spent before it stopped, for a caller that budgets (review.fix_step).
-                throw CommandError(
-                    r.stopReason.empty() ? "failed" : r.stopReason, r.error.empty() ? "agent run failed" : r.error,
-                    r.hint, Json::object({{"costUsd", r.costUsd}, {"turns", r.turns}, {"finalText", r.finalText}}));
+                throw CommandError(r.stopReason.empty() ? "failed" : r.stopReason,
+                                   r.error.empty() ? "agent run failed" : r.error, r.hint,
+                                   Json::object({{"costUsd", r.costUsd}, {"turns", r.turns}}));
             }
             return out;
         });

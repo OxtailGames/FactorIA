@@ -62,6 +62,27 @@ std::string quote_text(const std::string& text) {
     return "\"" + head + (text.size() > 300 ? "...\"" : "\"");
 }
 
+// The critic's words name the pictures by the place it saw them in ("Picture 1 has warmer light"), which means a different picture in
+// each of the two questions. The sentence the caller reads names the pictures by what they are: "Picture 1" and "Picture 2" (any case,
+// not followed by another digit) become "the earlier picture" or "the new picture" for the order of this answer.
+std::string name_the_pictures(const std::string& text, bool beforeIsFirst) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const bool atWord = i == 0 || !std::isalnum(static_cast<unsigned char>(text[i - 1]));
+        if (atWord && i + 9 <= text.size() && to_lower(text.substr(i, 8)) == "picture " &&
+            (text[i + 8] == '1' || text[i + 8] == '2') &&
+            (i + 9 == text.size() || !std::isdigit(static_cast<unsigned char>(text[i + 9])))) {
+            const bool isBefore = (text[i + 8] == '1') == beforeIsFirst;
+            out += isBefore ? "the earlier picture" : "the new picture";
+            i += 9;
+            continue;
+        }
+        out += text[i++];
+    }
+    return out;
+}
+
 }  // namespace
 
 Json BlindAbResult::to_json() const {
@@ -142,8 +163,10 @@ Result<BlindAbResult> blind_ab(const AiConfig& cfg, const BlindAbInput& input, T
     const BlindAbAnswer& y = result.answers[1];
     if (x.closer == y.closer && x.closer != "same") {
         result.winner = x.closer;
-        result.why = x.why;
-        if (!y.why.empty() && y.why != x.why) result.why += (result.why.empty() ? "" : " ") + y.why;
+        // `answers` keep the critic's words as it said them; this sentence names the pictures by what they are.
+        result.why = name_the_pictures(x.why, x.order == "before-first");
+        const std::string yWhy = name_the_pictures(y.why, y.order == "before-first");
+        if (!yWhy.empty() && yWhy != result.why) result.why += (result.why.empty() ? "" : " ") + yWhy;
     } else {
         result.winner = "tie";
         result.why = x.closer == y.closer ? "Both answers said the pictures are the same."

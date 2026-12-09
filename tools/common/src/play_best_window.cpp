@@ -2,6 +2,7 @@
 #include "fa/tooling/play_best_window.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -29,14 +30,30 @@
 namespace fa {
 namespace play_best_window {
 
+namespace {
+std::atomic<int> g_noGraphics{0};
+std::int64_t capped(int count, int cap = kMaxPerSecond) { return std::clamp(count, 0, cap); }
+}  // namespace
+
+ScopedNoGraphics::ScopedNoGraphics() { ++g_noGraphics; }
+ScopedNoGraphics::~ScopedNoGraphics() { --g_noGraphics; }
+
 std::int64_t score_of(const Second& s) {
-    return static_cast<std::int64_t>(s.inputs) * kWeightInputs + static_cast<std::int64_t>(s.spawned) * kWeightSpawned +
-           static_cast<std::int64_t>(s.destroyed) * kWeightDestroyed +
-           static_cast<std::int64_t>(s.moved) * kWeightMoved +
-           static_cast<std::int64_t>(s.stateChanges) * kWeightStateChanges +
-           static_cast<std::int64_t>(s.uiChanges) * kWeightUiChanges +
-           static_cast<std::int64_t>(s.screenChange) * kWeightScreenChange +
-           static_cast<std::int64_t>(s.marks) * kWeightMarks;
+    return capped(s.inputs) * kWeightInputs + capped(s.spawned) * kWeightSpawned +
+           capped(s.destroyed) * kWeightDestroyed + capped(s.moved) * kWeightMoved +
+           capped(s.stateChanges) * kWeightStateChanges + capped(s.uiChanges) * kWeightUiChanges +
+           capped(s.screenChange, kMaxScreenChangePerSecond) * kWeightScreenChange + capped(s.marks) * kWeightMarks;
+}
+
+int screen_difference(const Image& a, const Image& b) {
+    if (a.empty() || b.empty() || a.rgba.size() != b.rgba.size() || a.width != b.width || a.height != b.height)
+        return -1;
+    std::int64_t sum = 0, count = 0;
+    for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4)
+        for (std::size_t c = 0; c < 3; ++c, ++count)
+            sum += std::abs(static_cast<int>(a.rgba[i + c]) - static_cast<int>(b.rgba[i + c]));
+    // The mean difference as a fraction of full scale, in 1/10000, rounded in integers.
+    return count > 0 ? static_cast<int>((sum * 10000 + count * 127) / (count * 255)) : -1;
 }
 
 Window best_window(const std::vector<std::int64_t>& scores, int length) {
@@ -74,6 +91,7 @@ public:
              const std::map<int, Json>& entries, const std::vector<int>& steps, int utcOffsetMinutes)
         : entries_(entries), steps_(steps) {
         for (const bool graphics : {true, false}) {
+            if (graphics && g_noGraphics.load() > 0) continue;
             EngineConfig cfg =
                 tooling_detail::headless_engine_config(projectDir, scene, graphics, RenderMode::OnDemand);
             cfg.date = date;
@@ -135,7 +153,9 @@ private:
     bool ready_ = false;
 };
 
-// Everything the first pass measures. `after(frame)` runs after each frame is played.
+// Everything the first pass measures. `after(frame)` runs after each frame is played. What the scene holds once frame 0 has run is the
+// baseline (loading is not activity); a scene change later resets the entity baseline the same way (the old scene's entities are not
+// "destroyed" and the new scene's are not "spawned").
 class Measurer {
 public:
     Measurer(Replayer& rep, int seconds) : rep_(rep), secs_(static_cast<std::size_t>(std::max(1, seconds))) {
@@ -143,14 +163,21 @@ public:
         obsEvery_ = std::max(1, static_cast<int>(std::lround(rep.hz() / 4.0)));
         screen_ = rep.has_renderer();
         if (!screen_) screenWhy_ = "this run had no graphics device, so no picture was taken";
-        entities_ = read_entities();
-        state_ = read_state();
-        ui_ = read_ui();
     }
 
     // After a frame that ran the fixed steps from `before` to `after` (counted from the start): samples at every
     // entEvery_/obsEvery_ steps of engine time, so a frame that ran no step or two takes the right number of samples.
     void after(std::int64_t before, std::int64_t after) {
+        if (!baselined_) {  // the first frame that ran a step has run: what exists now is the starting point
+            if (after <= before)
+                return;  // a recording may start with a frame that ran no step: nothing has spawned yet
+            baselined_ = true;
+            entities_ = read_entities();
+            scene_ = current_scene();
+            state_ = read_state();
+            ui_ = read_ui();
+            return;
+        }
         const std::size_t sec = std::min(secs_.size() - 1, static_cast<std::size_t>(std::floor(before / rep_.hz())));
         if (after / entEvery_ > before / entEvery_) sample_entities(sec);
         if (after / obsEvery_ > before / obsEvery_) {
@@ -163,6 +190,8 @@ public:
     std::vector<Second>& seconds() { return secs_; }
     bool screen_measured() const { return screen_; }
     const std::string& screen_reason() const { return screenWhy_; }
+    // The second at which the screen change stopped being measured (a picture could not be taken), -1 when it did not stop.
+    int screen_lost_at() const { return screenLostAt_; }
 
 private:
     Replayer& rep_;
@@ -170,6 +199,9 @@ private:
     int entEvery_ = 6, obsEvery_ = 15;
     bool screen_ = false;
     std::string screenWhy_;
+    int screenLostAt_ = -1;
+    bool baselined_ = false;
+    std::string scene_;
     std::unordered_map<std::uint64_t, Vec3> entities_;
     std::map<std::string, std::string> state_, ui_;
     std::unordered_set<std::uint64_t> moved_;
@@ -188,8 +220,22 @@ private:
         if (movedSec_ < secs_.size()) secs_[movedSec_].moved = static_cast<int>(moved_.size());
         moved_.clear();
     }
+    // The scene game.state reports ("" when it cannot be read).
+    std::string current_scene() {
+        CommandResult r = rep_.engine().commands().call("game.state", Json::object({{"maxEntities", 0}}));
+        return r.ok && r.result.is_object() && r.result.contains("scene") && r.result["scene"].is_string()
+                   ? r.result["scene"].get<std::string>()
+                   : std::string();
+    }
     void sample_entities(std::size_t sec) {
         auto cur = read_entities();
+        const std::string scene = current_scene();
+        if (scene !=
+            scene_) {  // a scene change replaced every entity: it is the state's change, not hundreds of spawns
+            scene_ = scene;
+            entities_ = std::move(cur);
+            return;
+        }
         if (sec != movedSec_) {
             flush_moved();
             movedSec_ = sec;
@@ -260,18 +306,18 @@ private:
         Image shot;
         std::string err;
         if (!rep_.engine().capture_scaled(shot, 0.25, &err) || shot.empty()) {
+            // Measured for some seconds and not for the rest would pick the window on a half of the data: the earlier
+            // seconds are zeroed too, so the screen change counts for no second and the result says from where it was lost.
             screen_ = false;
+            screenLostAt_ = static_cast<int>(sec);
             screenWhy_ = "the picture could not be taken" + (err.empty() ? std::string() : ": " + err);
+            for (Second& s : secs_) s.screenChange = 0;
             return;
         }
         const Image small = resize_image(shot, 64, 36);
-        if (!prev_.empty() && prev_.rgba.size() == small.rgba.size()) {
-            std::int64_t sum = 0, count = 0;
-            for (std::size_t i = 0; i + 3 < small.rgba.size(); i += 4)
-                for (std::size_t c = 0; c < 3; ++c, ++count)
-                    sum += std::abs(static_cast<int>(small.rgba[i + c]) - static_cast<int>(prev_.rgba[i + c]));
-            // The mean difference as a fraction of full scale, in 1/10000, rounded in integers.
-            if (count > 0) secs_[sec].screenChange += static_cast<int>((sum * 10000 + count * 127) / (count * 255));
+        if (!prev_.empty()) {
+            const int diff = screen_difference(prev_, small);
+            if (diff > 0) secs_[sec].screenChange += diff;
         }
         prev_ = small;
     }
@@ -316,6 +362,9 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
                                       "The length of the stretch to show, in seconds of the session (default 5).");
     const int frameCount =
         int_arg(a, "frames", kDefaultFrames, kMinFrames, kMaxFrames, "How many pictures the grid has (default 12).");
+    const int maxSeconds =
+        int_arg(a, "maxSeconds", kMaxSessionSeconds, 1, kMaxReplaySeconds,
+                "The most seconds of the session to replay (default 1800); a longer session is cut there.");
     if (session.find_first_of("/\\") != std::string::npos || session == "." || session == "..")
         bad("/session", "'" + session + "' is not a session name.",
             "Pass the folder name play.sessions lists, such as 20260131-142500.");
@@ -341,7 +390,9 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
             "It is the input replay format: {\"frames\": {\"12\": {\"mouse\": {...}}}, \"timing\": [...]}.");
 
     // A process has one graphics device: when this one has it (the editor, a window) the pictures need a child process.
-    if (gfx_device_active()) return assets_detail::call_in_child(projectDir, "play.best_window", a);
+    if (gfx_device_active())
+        return assets_detail::call_in_child(projectDir, "play.best_window", a, command_cancel_flag(),
+                                            "a lower `maxSeconds`, or fewer `frames`");
 
     std::map<int, Json> entries;
     int lastKey = -1;
@@ -380,25 +431,45 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     // ---- pass 1: what happens in every second of engine time (counted in fixed steps)
     auto first = std::make_unique<Replayer>(projectDir, scene, date, entries, stepsPerFrame, utcOffset);
     const double hz = first->hz();
-    const std::int64_t capSteps = static_cast<std::int64_t>(std::floor(kMaxSessionSeconds * hz));
+    const std::int64_t capSteps = static_cast<std::int64_t>(std::floor(maxSeconds * hz));
+    const std::int64_t reportEvery =
+        std::max<std::int64_t>(1, std::llround(10.0 * hz));  // progress: every 10 s of engine time
     std::vector<std::string> notes;
     std::string incomplete;
     // How many frames fit under the cap and how many steps they run.
     int plannedFrames = 0;
     std::int64_t plannedSteps = 0;
     while (plannedFrames < recordedFrames && plannedSteps < capSteps) plannedSteps += first->steps_of(plannedFrames++);
-    if (plannedFrames < recordedFrames)
-        incomplete = "the session is longer than " + std::to_string(kMaxSessionSeconds) +
-                     " seconds of engine time; only the first " + std::to_string(kMaxSessionSeconds) +
+    bool cutInFrame = false;
+    if (plannedSteps >
+        capSteps) {  // the last frame would run past the cap: it runs only the steps that fit (both passes see it)
+        const int last = plannedFrames - 1;
+        const int keep = first->steps_of(last) - static_cast<int>(plannedSteps - capSteps);
+        if (stepsPerFrame.size() <= static_cast<std::size_t>(last))
+            stepsPerFrame.resize(static_cast<std::size_t>(last) + 1, 1);
+        stepsPerFrame[static_cast<std::size_t>(last)] = std::max(0, keep);
+        plannedSteps = capSteps;
+        cutInFrame = true;
+    }
+    if (plannedFrames < recordedFrames || cutInFrame)
+        incomplete = "the session is longer than " + std::to_string(maxSeconds) +
+                     " seconds of engine time (`maxSeconds`); only the first " + std::to_string(maxSeconds) +
                      " seconds were replayed";
     const int totalSeconds = std::max(1, static_cast<int>(std::ceil(static_cast<double>(plannedSteps) / hz - 1e-9)));
     Measurer measurer(*first, totalSeconds);
     std::vector<std::int64_t> cum{0};  // cum[f] = fixed steps run before frame f
     int played = 0;
+    const std::string passes = first->has_renderer() ? "pass 1 of 2" : "the only pass";
+    report_command_progress("play.best_window: replaying the session to measure it (" + passes + ", " +
+                            std::to_string(plannedFrames) + " frames)");
     for (int f = 0; f < plannedFrames; ++f) {
         const bool alive = first->play(f);
         ++played;
         cum.push_back(cum.back() + first->steps_of(f));
+        if (cum.back() / reportEvery > cum[static_cast<std::size_t>(f)] / reportEvery)
+            report_command_progress("play.best_window: " + passes + ", second " +
+                                    std::to_string(static_cast<long long>(cum.back() / hz)) + " of " +
+                                    std::to_string(totalSeconds));
         measurer.after(cum[static_cast<std::size_t>(f)], cum[static_cast<std::size_t>(f) + 1]);
         if (!alive) {
             incomplete = "the game asked to quit at frame " + std::to_string(f) + " of " +
@@ -450,9 +521,19 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     if (windowSeconds > seconds)
         notes.push_back("`seconds` is " + std::to_string(windowSeconds) + " and the replayed session is " +
                         std::to_string(seconds) + " seconds long: the window is the whole session.");
-    if (!screenMeasured)
-        notes.push_back("The screen change was not measured (" + screenWhy +
-                        "), so it is 0 in every second and the window is chosen from the other parts.");
+    if (!screenMeasured) {
+        if (measurer.screen_lost_at() >= 0)
+            notes.push_back("The screen change stopped being measured at second " +
+                            std::to_string(measurer.screen_lost_at()) + " (" + screenWhy +
+                            "): it counts for no second, and the window is chosen from the other parts.");
+        else
+            notes.push_back("The screen change was not measured (" + screenWhy +
+                            "), so it is 0 in every second and the window is chosen from the other parts.");
+    }
+    if (win.activity == 0)
+        notes.push_back("Nothing measurable happened in the replayed session (no input, entity change, scene or widget "
+                        "change, screen change or mark): the window is the first " +
+                        std::to_string(win.to - win.from) + " second(s) of the session, not a stretch that stood out.");
 
     // ---- pass 2: the pictures of the window
     const int n = frameCount;
@@ -471,13 +552,33 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     if (!hadRenderer) {
         pictureWhy = "this run had no graphics device, so no picture was taken";
     } else {
+        // The picture is written after the second replay: a folder that cannot be written is found now, not after the minutes it took.
+        {
+            const stdfs::path probe = sessionDir / ".best-window-probe";
+            auto probed = fs::write_text(fs::path_to_utf8(probe), "");
+            std::error_code probeEc;
+            stdfs::remove(fs::os_path(probe), probeEc);
+            if (!probed.ok())
+                throw CommandError(
+                    "write_failed",
+                    "Cannot write in the session folder " + std::string(kPlaySessionsDir) + "/" + session + ": " +
+                        probed.error().message + " (checked before the pictures were taken).",
+                    "Make the folder writable (is another program holding it open?), then run it again.");
+        }
         Replayer second(projectDir, scene, date, entries, stepsPerFrame, utcOffset);
+        report_command_progress("play.best_window: replaying the session to take the pictures (pass 2 of 2)");
         if (!second.has_renderer()) {
             pictureWhy = "this run had no graphics device, so no picture was taken";
         } else {
             std::size_t next = 0;
             const int last = targets.back();
+            std::int64_t stepsRun = 0;
             for (int f = 0; f <= last && next < targets.size(); ++f) {
+                stepsRun += second.steps_of(f);
+                if (stepsRun / reportEvery > (stepsRun - second.steps_of(f)) / reportEvery)
+                    report_command_progress("play.best_window: pass 2 of 2, second " +
+                                            std::to_string(static_cast<long long>(stepsRun / hz)) + " of " +
+                                            std::to_string(seconds));
                 if (!second.play(f)) {
                     pictureWhy =
                         "the game asked to quit at frame " + std::to_string(f) + " while the frames were taken";
@@ -592,7 +693,8 @@ void register_play_best_window_commands(CommandRegistry& registry, const std::st
         "entities spawned, destroyed and moved, scene and widget changes, screen change, marks), picks the `seconds` "
         "in a "
         "row with the highest total (the earliest on a tie) and shows `frames` pictures of it as a grid saved in the "
-        "session folder. The same session gives the same window. Needs a graphics device for the pictures. "
+        "session folder. The same session on the same machine and graphics device gives the same window. Needs a "
+        "graphics device for the pictures. "
         "Example: {\"session\":\"20260131-142500\",\"seconds\":6,\"frames\":12}. docs/DEBUGGING.md, \"The best stretch "
         "of a session\"." FA_COMMAND_DETAILS "The score of a second is a weighted sum: inputs x1 (clicks, taps, key "
         "and action presses, Back), spawned x1 and "
@@ -604,7 +706,12 @@ void register_play_best_window_commands(CommandRegistry& registry, const std::st
         "text or value), screenChange x20 (the mean absolute difference of two pictures 0.25 s apart, at 64x36, as a "
         "fraction of full scale: a picture that changed completely is 20) and marks x5 (the session's marks and "
         "phases). "
-        "The window is clamped to the session. The session is replayed a second time to take the pictures, evenly "
+        "Each part counts at most 20 in a second (the screen change at most one full-screen change), so one big "
+        "moment does not outweigh everything; the `parts` report the raw counts. What the world holds after the first "
+        "frame is the baseline (loading is not activity), and a scene change resets it: the entities of the old scene "
+        "are not counted as destroyed nor those of the new one as spawned (the scene change itself counts as a state "
+        "change). The window is clamped to the session. The session is replayed a second time to take the pictures, "
+        "evenly "
         "spaced "
         "in the window, each cell labelled with its time in milliseconds of the session, saved as "
         "best-window-<from>-<to>.png. Without a graphics device the window is chosen from the other parts and the "
@@ -613,7 +720,10 @@ void register_play_best_window_commands(CommandRegistry& registry, const std::st
         "frame ran when it was recorded (the replay's timing; one per frame without it). Not reproduced: scene props "
         "the player changed, typed text and the mouse "
         "wheel. "
-        "A session longer than 1800 seconds is cut there. complete is false, with `incomplete` saying why, when the "
+        "`maxSeconds` (default 1800, at most 7200) is the longest stretch replayed, in seconds of engine time, cut at "
+        "exactly that many fixed steps. When nothing measurable happened the window is the first seconds and `notes` "
+        "says so. The command reports its progress and stops when cancelled. complete is false, with `incomplete` "
+        "saying why, when the "
         "game "
         "asked to quit before the session's end, the session was cut, or the pictures could not be taken. Returns "
         "{session, scene, from, to (seconds of the session), seconds, replayedSeconds, activity (the score of each "
@@ -623,7 +733,8 @@ void register_play_best_window_commands(CommandRegistry& registry, const std::st
     c.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"required":["session"],"properties":{
         "session":{"type":"string","description":"Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists)."},
         "seconds":{"type":"integer","minimum":1,"maximum":600,"default":5,"description":"Length of the stretch to find, in seconds of the session. A session shorter than this gives the whole session."},
-        "frames":{"type":"integer","minimum":4,"maximum":36,"default":12,"description":"How many pictures the grid has, evenly spaced in the window and each labelled with its time."}}})");
+        "frames":{"type":"integer","minimum":4,"maximum":36,"default":12,"description":"How many pictures the grid has, evenly spaced in the window and each labelled with its time."},
+        "maxSeconds":{"type":"integer","minimum":1,"maximum":7200,"default":1800,"description":"The longest stretch of the session to replay, in seconds of engine time (cut at exactly that many fixed steps); a longer session is replayed up to there and the result is complete:false. This is the replay's time budget."}}})");
     registry.add(c, [projectDir](const Json& a) { return run_best_window(a, projectDir); });
     // It writes one picture in the session's folder and runs its own engine: it changes nothing of the game that is running.
     registry.declare_capabilities("play.best_window", capability_sets::writes_project());

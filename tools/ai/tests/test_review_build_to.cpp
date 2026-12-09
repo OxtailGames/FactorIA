@@ -66,7 +66,12 @@ public:
         if (garbageFrom > 0 && judgeCalls >= garbageFrom) {
             answer = "Both look lovely to me, I could not choose.";
         } else {
-            const std::string m = beforeFrom > 0 && judgeCalls >= beforeFrom ? "before" : mode;
+            std::string m = beforeFrom > 0 && judgeCalls >= beforeFrom ? "before" : mode;
+            if (!pattern
+                     .empty()) {  // the step (two judge calls each) that this call belongs to: K keeps it, U does not
+                const std::size_t step = std::size_t(judgeCalls - 1) / 2;
+                m = pattern[std::min(step, pattern.size() - 1)] == 'K' ? "after" : "before";
+            }
             const int want = m == "after" ? afterLevel : beforeLevel;
             answer = std::string(R"({"closer":)") + (grey_level_of(images[1].base64) == want ? "1" : "2") +
                      R"(,"dimension":"value","why":"a judgement"})";
@@ -74,6 +79,7 @@ public:
         return text_response("```json\n" + answer + "\n```");
     }
     std::string mode = "after";
+    std::string pattern;  // one letter per step: K = the judge keeps it, U = it does not; empty = `mode`
     int garbageFrom = 0;  // the judge call (1-based) from which the answers are prose; 0 = never
     int beforeFrom = 0;   // the judge call (1-based) from which the judge picks the old picture; 0 = never
     const std::vector<int>* levels = nullptr;
@@ -475,6 +481,34 @@ TEST_CASE("review.build_to: the longest run keeps its own start checkpoint") {
     for (const CheckpointInfo& c : checkpoint_list(f.dir.str()))
         if (c.id == start) found = true;
     CHECK(found);
+}
+
+TEST_CASE("review.build_to: a run with many steps that are not kept passes the checkpoint limit and still restores its "
+          "start") {
+    Fixture f;
+    for (int i = 0; i < 10; ++i) {  // the project already holds 10 checkpoints: the run's own push the oldest ones out
+        f.set_state(61 + i);
+        REQUIRE(checkpoint_create(f.dir.str(), "earlier " + std::to_string(i)).ok());
+    }
+    f.set_state(60);
+    f.provider->pattern = "UUKUUKUUKUUKUU";  // never 3 not kept in a row, kept ones always lower the total: no plateau
+    f.script_steps({90, 90, 100, 90, 90, 140, 90, 90, 180, 90, 90, 200, 90, 90});
+    const auto r = f.build(Json::object({{"maxSteps", 14}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    CHECK(r.result["stoppedBecause"] == "max_steps");
+    REQUIRE(r.result["steps"].size() == 14);
+    CHECK(r.result["keptSteps"] == 4);
+    CHECK(f.state() == 200);
+    // 10 earlier + the start + 4 kept (1 each) + 10 not kept (the step's and the safety checkpoint: 2 each) = 35, the newest 30 stay
+    const std::vector<CheckpointInfo> list = checkpoint_list(f.dir.str());
+    CHECK(int(list.size()) == kCheckpointLimit);
+    const std::string start = r.result["startCheckpoint"].get<std::string>();
+    bool found = false;
+    for (const CheckpointInfo& c : list) found = found || c.id == start;
+    REQUIRE(found);
+    REQUIRE(checkpoint_restore(f.dir.str(), start).ok());
+    CHECK(f.state() == 60);
 }
 
 TEST_CASE("ask_to_spend: below askAboveUsd it goes, an unknown price always asks, and the answer has the asset shape") {
