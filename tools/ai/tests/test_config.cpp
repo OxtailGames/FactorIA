@@ -92,6 +92,13 @@ TEST_CASE("config parsing merges over defaults") {
     CHECK(deep->limits.maxAgentDepth == kMaxAgentDepthCap);
     CHECK(deep->limits.maxEscalations == kMaxEscalationsCap);
     CHECK(deep->warnings.size() >= 2);
+    // a negative value is brought up to 0 with a warning, a value that is not a number is read as the default
+    auto neg =
+        parse_config(Json::parse(R"({"limits":{"maxAgentDepth":-3,"escalateAfterFailures":"often"}})"), "neg.json");
+    REQUIRE(neg);
+    CHECK(neg->limits.maxAgentDepth == 0);
+    CHECK(neg->limits.escalateAfterFailures == 2);
+    CHECK_FALSE(neg->warnings.empty());
     // orchestrator: only provider given => Anthropic default model/effort
     CHECK(cfg->role("orchestrator").model == "claude-opus-5-5");
     CHECK(cfg->role("orchestrator").effort == "xhigh");

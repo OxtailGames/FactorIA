@@ -933,7 +933,17 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                     const char* end = depthText.data() + depthText.size();
                     int v = 0;
                     const auto [ptr, ec] = std::from_chars(depthText.data(), end, v);
-                    if (ec == std::errc() && ptr == end) depthIn = std::clamp(v, 0, 1000);
+                    if (ec == std::errc() && ptr == end && v >= 0) {
+                        depthIn = std::clamp(v, 0, 1000);
+                    } else {
+                        // Not a whole number of zero or more: the depth is unknown, so this run counts as depth 0. Say so, because
+                        // limits.maxAgentDepth cannot bound a chain of agents whose depth is lost.
+                        cfg->warnings.push_back(
+                            std::string(kAgentDepthEnvVar) + "=\"" + depthText.substr(0, 40) +
+                            "\" is not a whole number of 0 or more, so this agent counts as depth 0 and "
+                            "limits.maxAgentDepth cannot bound the agents below it. Unset it or set a "
+                            "number (the engine sets it itself for the agents it starts).");
+                    }
                 }
                 if (depthIn > cfg->limits.maxAgentDepth) {
                     throw CommandError(

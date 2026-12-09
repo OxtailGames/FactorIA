@@ -107,6 +107,51 @@ TEST_CASE("ai.run: FACTORIA_AGENT_DEPTH sets the depth of the agent it starts an
     }
 }
 
+TEST_CASE("ai.run: an unreadable or negative FACTORIA_AGENT_DEPTH counts as depth 0 and says so in the warnings") {
+    for (const char* text : {"abc", "-1", "1x", "2.5", " 1"}) {
+        CAPTURE(text);
+        TempDir dir;
+        CommandRegistry registry = make_registry();
+        auto provider = std::make_shared<FakeProvider>();
+        provider->script = {text_response("Task finished.")};
+        AiCommandOptions opt;
+        opt.loadConfig = [] { return Result<AiConfig>(default_config()); };
+        opt.projectDir = [&] { return dir.str(); };
+        opt.runtime.env = fake_env({{"FACTORIA_AGENT_DEPTH", text}});
+        opt.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+            return std::static_pointer_cast<ChatProvider>(provider);
+        };
+        register_ai_commands(registry, opt);
+        auto r = registry.call("ai.run", Json::object({{"task", "t"}, {"role", "orchestrator"}}));
+        REQUIRE(r.ok);  // depth 0: an orchestrator may start
+        bool warned = false;
+        for (auto& w : r.result["warnings"])
+            warned = warned || (w.get<std::string>().find("FACTORIA_AGENT_DEPTH") != std::string::npos &&
+                                w.get<std::string>().find("depth 0") != std::string::npos);
+        CHECK(warned);
+    }
+    {  // a good value and an unset one say nothing
+        for (const char* text : {"", "0", "1"}) {
+            TempDir dir;
+            CommandRegistry registry = make_registry();
+            auto provider = std::make_shared<FakeProvider>();
+            provider->script = {text_response("Task finished.")};
+            AiCommandOptions opt;
+            opt.loadConfig = [] { return Result<AiConfig>(default_config()); };
+            opt.projectDir = [&] { return dir.str(); };
+            opt.runtime.env = fake_env({{"FACTORIA_AGENT_DEPTH", text}});
+            opt.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+                return std::static_pointer_cast<ChatProvider>(provider);
+            };
+            register_ai_commands(registry, opt);
+            auto r = registry.call("ai.run", Json::object({{"task", "t"}, {"role", "worker"}}));
+            REQUIRE(r.ok);
+            for (auto& w : r.result["warnings"])
+                CHECK(w.get<std::string>().find("FACTORIA_AGENT_DEPTH") == std::string::npos);
+        }
+    }
+}
+
 TEST_CASE("ai.models lists the models of every available provider; one failure stays in its own entry") {
     AiConfig cfg;
     cfg.providers["anthropic"] = default_config().providers["anthropic"];

@@ -241,6 +241,11 @@ TEST_CASE("role capabilities: cli_capability_env narrows by the calling thread, 
     // ... and one that cannot be read closes it
     env = cli_capability_env(req, {{kCapabilitiesEnvVar, "wirteProject"}}, CapabilitySet::all());
     CHECK(env[kCapabilitiesEnvVar] == "none");
+    // the depth of the agent the CLI runs travels to the stdio `factoria mcp` (ai.run reads it as the caller's depth plus one)
+    req.agentDepth = 2;
+    env = cli_capability_env(req, {}, CapabilitySet::all());
+    CHECK(env[kAgentDepthEnvVar] == "2");
+    req.agentDepth = 1;
     // a builder never gets what the agent set lacks, whatever the request says
     CliRunRequest builder;
     builder.role = kRoleWorker;
