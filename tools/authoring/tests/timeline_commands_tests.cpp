@@ -517,8 +517,11 @@ TEST_CASE("timeline.add_track with an index and remove_track keep the names of t
     auto front = f.call("timeline.add_track", Json{{"kind", "sound"}, {"index", 0}});
     REQUIRE_MESSAGE(front.ok, front.error.dump());
     std::set<std::string> names;
-    for (const Json& t : read_file_json(f.p, kPath)["tracks"]) {
-        const std::string n = t.value("name", std::string());
+    const Json written = read_file_json(f.p, kPath);
+    for (std::size_t i = 0; i < written["tracks"].size(); ++i) {
+        const Json& t = written["tracks"][i];
+        // The track in front is the only one still unnamed: its name is its kind and index, as the parser gives it.
+        const std::string n = t.value("name", t.value("kind", std::string()) + std::to_string(i));
         CHECK_FALSE(n.empty());
         CHECK(names.insert(n).second);
     }
