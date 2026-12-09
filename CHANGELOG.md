@@ -18,6 +18,10 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   what was expected and a fix. The project's `DESIGN.md` gets a `## UI` section the engine reads (fonts, type scale, spacing unit,
   button variants, palette, minimum contrast); new projects get a commented one, and a malformed line fails with its line number.
   `docs.read menus --heading "Checking a menu's look"` has the rules.
+- **File revisions (M87).** `fs.read` returns a `revision` (the first 16 hex characters of the sha256 of the file's bytes as stored),
+  and `fs.write`, `fs.edit` and `fs.delete` take an optional `expectedRevision`: when the file changed since, the call fails with
+  `stale_revision` and the hint carries the file's current first 2 KB, so two chats do not overwrite each other. On `fs.write`,
+  `expectedRevision: null` means create-only. Every `fs.write` and `fs.edit` returns the new `revision`.
 
 ## 0.52.0
 
