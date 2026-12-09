@@ -8,6 +8,7 @@
 //   image.tileset.check  are the parts right, and do the tiles of the set fit together where they touch?
 //   image.tileset.rules  write the rules file again (a recipe command: assets.regenerate runs it)
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <map>
@@ -978,10 +979,6 @@ Json tileset_check(const std::string& projectDir, const Json& a) {
     return out;
 }
 
-}  // namespace
-
-// ---- registration ---------------------------------------------------------------------------------------------------
-
 // ---- image.tileset.extract -----------------------------------------------------------------------------------------
 
 // `key` as {w, h}: one whole number (square) or [w, h], each from lo to hi.
@@ -1010,6 +1007,10 @@ std::pair<int, int> pair_arg(const Json& a, const char* command, const char* key
 }
 
 std::string png_rel_arg(const Json& a, const char* cmd, const char* key, const std::string& def) {
+    if (a.contains(key) && !a[key].is_null() && !a[key].is_string())
+        arg_error(cmd, std::string("/") + key,
+                  "`" + std::string(key) + "` must be a string, got " + describe_json_value(a[key]) + ".",
+                  "A project-relative path, for example \"assets/art/level_tiles.png\".");
     std::string raw = a.contains(key) && a[key].is_string() ? a[key].get<std::string>() : def;
     auto norm = fs::normalize_checked(raw);
     if (!norm.ok() || norm->empty())
@@ -1018,11 +1019,33 @@ std::string png_rel_arg(const Json& a, const char* cmd, const char* key, const s
     return *norm;
 }
 
+std::string lower_path(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+bool path_ends(const std::string& s, const std::string& tail) {
+    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+// Two project-relative paths name the same file: equal ignoring case (Windows and macOS are case-insensitive), or the same file
+// on disk (a link).
+bool same_file(const std::string& projectDir, const std::string& x, const std::string& y) {
+    if (lower_path(x) == lower_path(y)) return true;
+    auto px = resolve_project_path(projectDir, x), py = resolve_project_path(projectDir, y);
+    std::error_code ec;
+    return px.ok() && py.ok() && std::filesystem::exists(*px, ec) && std::filesystem::exists(*py, ec) &&
+           std::filesystem::equivalent(*px, *py, ec);
+}
+
+// The key image.tileset.extract writes into its tilemap file: a file without it was not made by this command.
+constexpr const char* kExtractMarker = "extractedBy";
+
 Json tileset_extract(const std::string& projectDir, const Json& a) {
     const char* cmd = "image.tileset.extract";
-    check_arg_keys(
-        cmd, a, "",
-        {"image", "tileSize", "offset", "flips", "rotations", "tolerance", "crop", "columns", "out", "tilemap"});
+    check_arg_keys(cmd, a, "",
+                   {"image", "tileSize", "offset", "flips", "rotations", "tolerance", "crop", "columns", "out",
+                    "tilemap", "overwrite"});
     const std::string imageRel = png_rel_arg(a, cmd, "image", arg_string(a, "image", true));
     ExtractOptions o;
     const auto size = pair_arg(a, cmd, "tileSize", 1, 1024, {0, 0});
@@ -1049,10 +1072,26 @@ Json tileset_extract(const std::string& projectDir, const Json& a) {
     const std::string outRel = png_rel_arg(a, cmd, "out", stem + "_tiles.png");
     if (outRel.size() < 5 || outRel.compare(outRel.size() - 4, 4, ".png") != 0)
         arg_error(cmd, "/out", "'" + outRel + "' is not a .png path.", "Example: \"assets/art/level_tiles.png\".");
-    if (outRel == imageRel)
+    const bool overwrite = arg_bool(a, "overwrite", false);
+    if (same_file(projectDir, outRel, imageRel))
         arg_error(cmd, "/out", "`out` is the picture being cut, which the tileset would replace.",
                   "Give another file, for example \"" + stem + "_tiles.png\".");
     check_write_target(projectDir, outRel, cmd, "out");
+    require_usable_manifest(projectDir);
+    {
+        auto outPath = resolve_project_path(projectDir, outRel);
+        if (!outPath.ok()) fail("invalid_argument", outPath.error().message, outPath.error().hint);
+        std::error_code ec;
+        if (!overwrite && std::filesystem::exists(*outPath, ec)) {
+            assets_detail::ProjectRootGuard root(projectDir);
+            const Json entry = assets::entry(outRel);
+            const bool ours = entry.is_object() && entry.contains("provenance") &&
+                              entry["provenance"].value("provider", std::string()) == std::string("factoria ") + cmd;
+            if (!ours)
+                fail("exists", "'" + outRel + "' already exists and was not made by " + cmd + ".",
+                     "Pass overwrite: true to replace it, or give another path in `out`.");
+        }
+    }
     std::string mapRel;
     if (a.contains("tilemap") && !a["tilemap"].is_null()) {
         mapRel = png_rel_arg(a, cmd, "tilemap", "");
@@ -1060,10 +1099,32 @@ Json tileset_extract(const std::string& projectDir, const Json& a) {
             arg_error(cmd, "/tilemap", "'" + mapRel + "' is not a .json path.",
                       "The tilemap is written as the fields of a Tilemap component, for example "
                       "\"assets/levels/level1.tilemap.json\".");
-        if (mapRel == outRel || mapRel == imageRel)
+        if (same_file(projectDir, mapRel, outRel) || same_file(projectDir, mapRel, imageRel))
             arg_error(cmd, "/tilemap", "`tilemap` is the same file as `image` or `out`.",
                       "Give the tilemap its own .json path.");
+        const std::string low = lower_path(mapRel);
+        const std::size_t slash = low.find_last_of('/');
+        const std::string base = low.substr(slash == std::string::npos ? 0 : slash + 1);
+        if (base == "assets.json" || base == "project.json" || base == "factoria.json" ||
+            path_ends(low, ".scene.json") || path_ends(low, ".prefab.json") || path_ends(low, ".image.json"))
+            arg_error(
+                cmd, "/tilemap",
+                "'" + mapRel +
+                    "' is a file of the project (a manifest, scene, prefab or image document), not a tilemap file.",
+                "Give the grid its own file, for example \"assets/levels/level1.tilemap.json\".");
         check_write_target(projectDir, mapRel, cmd, "tilemap");
+        auto mapPath = resolve_project_path(projectDir, mapRel);
+        if (!mapPath.ok()) fail("invalid_argument", mapPath.error().message, mapPath.error().hint);
+        std::error_code ec;
+        if (!overwrite && std::filesystem::exists(*mapPath, ec)) {
+            bool ours = false;
+            if (auto text = tooling_detail::read_file(*mapPath))
+                if (auto old = parse_json(*text, mapRel); old.ok() && old->is_object())
+                    ours = old->value(kExtractMarker, std::string()) == cmd;
+            if (!ours)
+                fail("exists", "'" + mapRel + "' already exists and was not written by " + cmd + ".",
+                     "Pass overwrite: true to replace it, or give another path in `tilemap`.");
+        }
     }
     require_usable_manifest(projectDir);
 
@@ -1076,8 +1137,23 @@ Json tileset_extract(const std::string& projectDir, const Json& a) {
         fail("invalid_argument", "The picture has no tile: every cell is fully transparent.",
              "Check `image`, `offset` and `tileSize`.");
     const int count = int(r.tiles.size());
-    const int columns = columnsArg > 0 ? std::min(columnsArg, count) : std::min(count, 8);
+    // a near-square sheet unless `columns` says otherwise
+    const int squareColumns =
+        std::max(1, int(std::ceil(std::sqrt(double(count) * double(o.tileHeight) / double(o.tileWidth)))));
+    const int columns = std::min(columnsArg > 0 ? columnsArg : squareColumns, count);
     const int sheetRows = (count + columns - 1) / columns;
+    {
+        const ImportLimits limits = assets_detail::project_import_limits_or_default(projectDir);
+        auto fits = check_image_size(limits, std::int64_t(columns) * o.tileWidth,
+                                     std::int64_t(sheetRows) * o.tileHeight, outRel);
+        if (!fits.ok())
+            fail("invalid_argument",
+                 std::format("The tileset sheet would be {} x {} pixels ({} tiles in {} columns): {}",
+                             std::int64_t(columns) * o.tileWidth, std::int64_t(sheetRows) * o.tileHeight, count,
+                             columns, fits.error().message),
+                 "Use a bigger tileSize, `crop` or `tolerance` so that fewer tiles are unique, or cut the picture in "
+                 "parts.");
+    }
     Image sheet;
     sheet.width = columns * o.tileWidth;
     sheet.height = sheetRows * o.tileHeight;
@@ -1114,7 +1190,8 @@ Json tileset_extract(const std::string& projectDir, const Json& a) {
         for (int x = 0; x < r.gridWidth; ++x) row.push_back(r.grid[std::size_t(y) * r.gridWidth + x]);
         rowsJson.push_back(row);
     }
-    Json tilemap = Json::object({{"tileset", outRel},
+    Json tilemap = Json::object({{kExtractMarker, cmd},
+                                 {"tileset", outRel},
                                  {"tileSize", Json::array({o.tileWidth, o.tileHeight})},
                                  {"columns", columns},
                                  {"width", r.gridWidth},
@@ -1169,6 +1246,9 @@ Json tileset_extract(const std::string& projectDir, const Json& a) {
          " (flip and turn flags are in the tile values, docs.read COMPONENTS Tilemap)."});
     return result;
 }
+}  // namespace
+
+// ---- registration ---------------------------------------------------------------------------------------------------
 
 void register_tile_commands(CommandRegistry& registry, const std::string& projectDir) {
     const std::string pathDoc =
@@ -1347,11 +1427,18 @@ void register_tile_commands(CommandRegistry& registry, const std::string& projec
         "\"crop\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Drop the right and bottom remainder of a "
         "picture that is not a whole number of tiles instead of failing.\"},"
         "\"columns\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":256,\"description\":\"Tiles per row of the sheet. "
-        "Default 8 (fewer when there are fewer tiles).\"},"
+        "Default: a near-square sheet.\"},"
         "\"out\":{\"type\":\"string\",\"x-fa-path\":\"write\",\"description\":\"The tileset sheet PNG to write; an "
-        "existing file is replaced. Default: <image>_tiles.png.\"},"
+        "existing file is kept unless overwrite is true or this command made it. Default: <image>_tiles.png.\"},"
         "\"tilemap\":{\"type\":\"string\",\"x-fa-path\":\"write\",\"description\":\"A .json file to write the grid to, "
-        "as Tilemap component fields. Default: not written (the result carries them for up to 4096 cells).\"}}}",
+        "as Tilemap component fields. Default: not written (the result carries them for up to 4096 cells). An existing "
+        "file is kept unless "
+        "overwrite is true or this command wrote it (it carries an extractedBy key); assets.json, scenes, prefabs and "
+        "image "
+        "documents are refused.\"},"
+        "\"overwrite\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Replace an existing `out` or "
+        "`tilemap` file "
+        "that this command did not make.\"}}}",
         tileset_extract, false);
 
     add("image.tileset.info",

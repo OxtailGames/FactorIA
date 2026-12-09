@@ -427,6 +427,14 @@ Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& o)
         orients.push_back({false, true, true});
     }
 
+    constexpr std::uint64_t kMaxCells = std::uint64_t(1) << 22;  // 4M cells
+    if (std::uint64_t(cols) * std::uint64_t(rows) > kMaxCells)
+        return make_error(std::format("The picture has {} x {} = {} cells of {} x {} pixels; at most {} cells are cut.",
+                                      cols, rows, std::uint64_t(cols) * std::uint64_t(rows), o.tileWidth, o.tileHeight,
+                                      kMaxCells),
+                          "Use a bigger tileSize, crop the picture, or cut it in parts (offset).");
+    constexpr std::size_t kMaxTiles = 65536;
+
     ExtractResult r;
     r.gridWidth = cols;
     r.gridHeight = rows;
@@ -486,6 +494,12 @@ Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& o)
             if (o.tolerance == 0)
                 for (const Orientation& ori : orients)
                     known.emplace(bytes_of(oriented(cell, ori)), index | ori.flags());
+            if (r.tiles.size() >= kMaxTiles)
+                return make_error(
+                    std::format("The picture has more than {} unique tiles (the {}th appears at cell {}, {}).",
+                                kMaxTiles, kMaxTiles + 1, cx, cy),
+                    "Use a bigger tileSize, a tolerance that joins near copies, rotations or flips, `crop`, or cut the "
+                    "picture in parts.");
             r.tiles.push_back(std::move(cell));
         }
     return r;

@@ -924,6 +924,7 @@ TEST_CASE("image.tileset.extract: writes the tileset, the tilemap fields and the
     Json args = {{"image", "assets/art/mock.png"},
                  {"tileSize", Json::array({4, 4})},
                  {"rotations", true},
+                 {"columns", 3},
                  {"tilemap", "assets/art/mock.tilemap.json"}};
     const Json r = p.ok("image.tileset.extract", args);
     CHECK(r["tiles"] == 3);
@@ -969,4 +970,79 @@ TEST_CASE("image.tileset.extract: writes the tileset, the tilemap fields and the
     e = p.call("image.tileset.extract", bad);
     REQUIRE_FALSE(e.ok);
     CHECK(error_of(e).find("/out") != std::string::npos);
+}
+
+TEST_CASE(
+    "image.tileset.extract: never replaces a file it did not make, refuses the project's own files, caps the tiles") {
+    AssetsProject p;
+    const Image picture = picture_of(mixed_grid(false));
+    const auto png = encode_png(picture);
+    std::filesystem::create_directories(p.file("assets/art"));
+    {
+        std::ofstream f(p.file("assets/art/mock.png"), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    }
+    const Json base = {{"image", "assets/art/mock.png"}, {"tileSize", 4}};
+    // the manifest and other project files are never a tilemap
+    p.ok("image.tileset.extract", base);  // makes assets.json exist with an entry
+    for (const char* target :
+         {"assets.json", "project.json", "assets/ART/Assets.json", "a/b.scene.json", "a/b.prefab.json"}) {
+        const std::string before =
+            std::filesystem::exists(p.file("assets.json")) ? read_all(p.file("assets.json")) : "";
+        Json args = base;
+        args["tilemap"] = target;
+        args["overwrite"] = true;
+        const auto r = p.call("image.tileset.extract", args);
+        CHECK_FALSE(r.ok);
+        if (std::filesystem::exists(p.file("assets.json"))) CHECK(read_all(p.file("assets.json")) == before);
+    }
+    Json nonString = base;
+    nonString["tilemap"] = 5;
+    auto r = p.call("image.tileset.extract", nonString);
+    REQUIRE_FALSE(r.ok);
+    CHECK(error_of(r).find("string") != std::string::npos);
+    // a foreign .json is kept; the command's own output can be rewritten
+    {
+        std::ofstream f(p.file("assets/art/other.json"));
+        f << "{\"mine\":1}";
+    }
+    Json args = base;
+    args["tilemap"] = "assets/art/other.json";
+    r = p.call("image.tileset.extract", args);
+    REQUIRE_FALSE(r.ok);
+    CHECK(error_of(r).find("overwrite") != std::string::npos);
+    CHECK(read_all(p.file("assets/art/other.json")) == "{\"mine\":1}");
+    args["tilemap"] = "assets/art/own.tilemap.json";
+    p.ok("image.tileset.extract", args);
+    p.ok("image.tileset.extract", args);  // its own previous output
+    // an existing PNG that is not its own
+    {
+        std::ofstream f(p.file("assets/art/foreign.png"), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    }
+    args = base;
+    args["out"] = "assets/art/foreign.png";
+    r = p.call("image.tileset.extract", args);
+    REQUIRE_FALSE(r.ok);
+    CHECK(error_of(r).find("overwrite") != std::string::npos);
+    args["overwrite"] = true;
+    p.ok("image.tileset.extract", args);
+
+    // more than 65536 unique tiles: 1 x 1 tiles of a 257 x 256 picture, every pixel different
+    Image big;
+    big.width = 257;
+    big.height = 256;
+    big.rgba.resize(std::size_t(257) * 256 * 4);
+    for (std::size_t i = 0; i < std::size_t(257) * 256; ++i) {
+        big.rgba[i * 4] = std::uint8_t(i & 255);
+        big.rgba[i * 4 + 1] = std::uint8_t((i >> 8) & 255);
+        big.rgba[i * 4 + 2] = std::uint8_t(i >> 16);
+        big.rgba[i * 4 + 3] = 255;
+    }
+    ExtractOptions o;
+    o.tileWidth = o.tileHeight = 1;
+    auto many = extract_tiles(big, o);
+    REQUIRE_FALSE(many.ok());
+    CHECK(many.error().message.find("65536") != std::string::npos);
+    CHECK(many.error().hint.find("bigger tileSize") != std::string::npos);
 }

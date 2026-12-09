@@ -2151,9 +2151,10 @@ Cuts the PNG `image` into tiles of `tileSize` (from `offset`), keeps each differ
 | `rotations` | boolean | no | A tile may be reused turned by 90, 180 or 270 degrees (square tiles only). Default false. |
 | `tolerance` | integer | no | The largest difference of any channel that still makes two pixels the same. 0 = exact copies. Default 0. |
 | `crop` | boolean | no | Drop the right and bottom remainder of a picture that is not a whole number of tiles instead of failing. Default false. |
-| `columns` | integer | no | Tiles per row of the sheet. Default 8 (fewer when there are fewer tiles). |
-| `out` | string | no | The tileset sheet PNG to write; an existing file is replaced. Default: <image>_tiles.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `tilemap` | string | no | A .json file to write the grid to, as Tilemap component fields. Default: not written (the result carries them for up to 4096 cells). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `columns` | integer | no | Tiles per row of the sheet. Default: a near-square sheet. |
+| `out` | string | no | The tileset sheet PNG to write; an existing file is kept unless overwrite is true or this command made it. Default: <image>_tiles.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `tilemap` | string | no | A .json file to write the grid to, as Tilemap component fields. Default: not written (the result carries them for up to 4096 cells). An existing file is kept unless overwrite is true or this command wrote it (it carries an extractedBy key); assets.json, scenes, prefabs and image documents are refused. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace an existing `out` or `tilemap` file that this command did not make. Default false. |
 
 ## `image.tileset.info`
 
