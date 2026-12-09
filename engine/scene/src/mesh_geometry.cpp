@@ -8,6 +8,7 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <mutex>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -224,18 +225,24 @@ Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string
         std::int64_t size = -1;
         bool racy = false;
     };
+    // Shared by every thread (a bake, the editor's workers, a script's physics setup): the cache is only touched under the lock; the
+    // file is read outside it, so two threads that miss together both read it and the last one stays.
+    static std::mutex cacheMutex;
     static std::map<std::string, Entry> cache;
     if (mesh.empty())
         return make_error("a convex or mesh collider has no `mesh`",
                           std::string("Set Collider3D.mesh to a primitive name (") + kPrimitiveHint +
                               ") or a .gltf/.glb path, usually the same value as the entity's MeshRenderer.mesh.");
     const std::string key = mesh_key(mesh);
-    if (auto it = cache.find(key); it != cache.end()) {
-        if (it->second.primitive) return it->second.geometry;
-        if (it->second.limits == limits && !it->second.racy && it->second.mtime == fs::modified_time(mesh) &&
-            it->second.size == fs::file_size(mesh))
-            return it->second.geometry;
-        cache.erase(it);  // read under other limits or changed on disk: never served, also when the new read fails
+    {
+        const std::lock_guard<std::mutex> lock(cacheMutex);
+        if (auto it = cache.find(key); it != cache.end()) {
+            if (it->second.primitive) return it->second.geometry;
+            if (it->second.limits == limits && !it->second.racy && it->second.mtime == fs::modified_time(mesh) &&
+                it->second.size == fs::file_size(mesh))
+                return it->second.geometry;
+            cache.erase(it);  // read under other limits or changed on disk: never served, also when the new read fails
+        }
     }
     Result<std::shared_ptr<const MeshGeometry>> out = std::shared_ptr<const MeshGeometry>();
     const bool primitive = is_primitive_mesh(mesh);
@@ -265,6 +272,7 @@ Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string
             entry.racy = entry.mtime < 0 ||
                          fs::file_time_ns(std::filesystem::file_time_type::clock::now()) - entry.mtime < kRacyWindowNs;
         }
+        const std::lock_guard<std::mutex> lock(cacheMutex);
         cache[key] = std::move(entry);
     }
     return out;

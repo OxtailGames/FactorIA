@@ -300,7 +300,8 @@ TEST_CASE(
     const auto p = parse_review_report(block);
     REQUIRE(p.pixelArt.is_object());
     CHECK(p.pixelArt.size() == 16);
-    CHECK_FALSE(p.pixelArt.contains(std::string(41, 'k')));  // the name is too long (and it sorts after the 16 anyway)
+    CHECK_FALSE(p.pixelArt.contains(
+        std::string(41, 'k')));  // refused for its name (41 bytes), whatever its place in the key order
     CHECK(p.pixelArt["rule0"]["note"].get<std::string>() == std::string(399, 'a'));
     // a name of exactly 40 bytes stays, 41 does not
     const auto names = parse_review_report("```json\n{\"score\":6,\"pixelArt\":{\"" + std::string(40, 'n') +

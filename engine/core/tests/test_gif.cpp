@@ -578,8 +578,8 @@ TEST_CASE("gif: the end code is written as wide as a strict reader reads it, for
     CHECK(checked == 700);
 }
 
-TEST_CASE("gif: the reader forgives what browsers forgive (a picture past the canvas, data that ends early, min code "
-          "size 1)") {
+TEST_CASE("gif: the reader forgives what browsers forgive (a picture past the canvas, data that ends early) and reads "
+          "min code size 1") {
     const std::vector<std::array<int, 3>> palette = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}};
     {
         // a 3 x 3 picture at (1, 1) on a 2 x 2 canvas: only its first pixel is inside
@@ -625,7 +625,7 @@ TEST_CASE("gif: the reader forgives what browsers forgive (a picture past the ca
         CHECK(back->warnings[0].find("ends after 2 of 4") != std::string::npos);
     }
     {
-        // LZW minimum code size 1 (two colours): browsers read it
+        // LZW minimum code size 1 (two colours), below the format's 2: read by this decoder (no claim about browsers)
         HandGif g(2, 1, {{255, 0, 0}, {0, 255, 0}});
         g.min_code(1);
         g.control(0, 10, -1);
@@ -635,6 +635,30 @@ TEST_CASE("gif: the reader forgives what browsers forgive (a picture past the ca
         CHECK(px(back->frames[0], 0, 0) == std::array<int, 4>{0, 255, 0, 255});
         CHECK(px(back->frames[0], 1, 0) == std::array<int, 4>{255, 0, 0, 255});
         CHECK(back->warnings.empty());
+    }
+    {
+        // a picture of 65535 x 65535 on a 1 x 1 canvas is refused before anything is decoded or allocated
+        HandGif g(1, 1, palette);
+        g.control(0, 10, -1);
+        g.picture(0, 0, 65535, 65535, {0, 1, 2, 3});
+        auto back = decode_gif(g.finish());
+        REQUIRE_FALSE(back.ok());
+        CHECK(back.error().message.find("maxImagePixels") != std::string::npos);
+    }
+    {
+        // a picture under the limit but mostly outside the canvas: only its visible rows are decoded, from a long stream
+        HandGif g(1, 1, palette);
+        g.control(0, 10, -1);
+        g.picture(0, 0, 4000, 4000, std::vector<int>(20000, 2));  // 5 rows of data; the canvas shows the first pixel
+        ImportLimits limits;
+        limits.maxImagePixels = std::uint64_t(1) << 24;
+        const std::vector<std::uint8_t> bytes = g.finish();
+        auto back = decode_gif(bytes, limits);
+        REQUIRE(back.ok());
+        REQUIRE(back->frames.size() == 1);
+        CHECK(px(back->frames[0], 0, 0) == std::array<int, 4>{0, 0, 255, 255});
+        REQUIRE(back->warnings.size() == 1);  // "does not fit" only: the one visible row was all there
+        CHECK(back->warnings[0].find("does not fit") != std::string::npos);
     }
     {
         // a damaged code is still an error

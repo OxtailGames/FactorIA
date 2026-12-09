@@ -402,7 +402,9 @@ void Editor::draw_ai_reviews_window() {
             const std::string note = it.value().value("note", std::string());
             if (!note.empty()) notes += (notes.empty() ? "" : "\n") + it.key() + ": " + note;
         }
-        ImGui::TextDisabled("Pixel art: %s", rules.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Pixel art: %s", rules.c_str());  // sixteen rules do not fit one line of a narrow window
+        ImGui::PopStyleColor();
         if (!notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", notes.c_str());
     }
     const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;

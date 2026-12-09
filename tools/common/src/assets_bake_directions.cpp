@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -39,6 +38,7 @@
 #include "fa/tooling/pixel_art.h"
 #include "fa/tooling/style_guide.h"
 #include "headless_run.h"
+#include "setup_internal.h"
 #include "sheet_checks.h"
 #include "util.h"
 
@@ -325,6 +325,47 @@ std::string tag_of(const std::string& text) {  // FNV-1a: a stable short name fo
     return std::format("{:08x}", std::uint32_t(h ^ (h >> 32)));
 }
 
+// A hash of everything of a mesh that is drawn (geometry, UVs, colours, submeshes and their materials): the temporary model of a
+// bake is named by it, so a mesh that differs never gets the name of another, and a mesh that repeats gets the same one.
+std::string mesh_hash(const MeshData& m) {
+    std::uint64_t h = 1469598103934665603ull;
+    auto bytes = [&h](const void* data, std::size_t n) {
+        const auto* b = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    };
+    auto vec = [&](const auto& v) {
+        const std::uint64_t n = v.size();
+        bytes(&n, sizeof n);
+        if (!v.empty()) bytes(v.data(), v.size() * sizeof(v[0]));
+    };
+    auto text = [&](const std::string& t) {
+        const std::uint64_t n = t.size();
+        bytes(&n, sizeof n);
+        bytes(t.data(), t.size());
+    };
+    vec(m.positions);
+    vec(m.normals);
+    vec(m.uvs);
+    vec(m.colors);
+    vec(m.indices);
+    for (const MeshSubmesh& sub : m.submeshes) {
+        const MeshMaterial& mat = sub.material;
+        text(mat.name);
+        text(mat.texture);
+        text(sub.part);
+        const float colour[8] = {mat.color.r,    mat.color.g,    mat.color.b,    mat.color.a,
+                                 mat.emissive.r, mat.emissive.g, mat.emissive.b, mat.alphaCutoff};
+        bytes(colour, sizeof colour);
+        const float mr[2] = {mat.metallic.value_or(-1.0f), mat.roughness.value_or(-1.0f)};
+        bytes(mr, sizeof mr);
+        const std::uint32_t range[2] = {sub.start, sub.count};
+        bytes(range, sizeof range);
+        const std::uint8_t flags[3] = {mat.doubleSided, mat.blend, mat.clip};
+        bytes(flags, sizeof flags);
+    }
+    return std::format("{:016x}", h);
+}
+
 void bounds_of(const std::vector<std::array<double, 3>>& points, Prepared& p) {
     p.lo = p.hi = points.front();
     for (const auto& q : points)
@@ -371,11 +412,12 @@ Prepared prepare_variant(const std::string& projectDir, const Spec& spec, const 
         if (loaded.knobs.is_array())
             for (const Json& k : loaded.knobs) p.knobs[k.value("name", std::string())] = k.value("value", Json());
         if (!merged.empty()) p.recipeKnobs = merged;
-        // The name holds a counter of this process: a long-lived process (the editor, the MCP server) that bakes the same `out` again
-        // with other knobs, colours, UVs or submeshes must not get the mesh the store cached under the old name.
-        static std::atomic<unsigned> tempMeshes{0};
-        const std::string glb =
-            std::format(".factoria/tmp/bake_directions_{}_{}_{}.glb", tag, index, tempMeshes.fetch_add(1));
+        // The name holds the process id (two child processes of one project never share a file) and a hash of the mesh (knobs,
+        // colours, UVs and submeshes included): a long-lived process (the editor, the MCP server) that bakes with other knobs gets
+        // another name, not the mesh the store cached under the old one, and the same bake twice reuses one name instead of a new
+        // cache entry per call.
+        const std::string glb = std::format(".factoria/tmp/bake_directions_{}_{}_p{}_{}.glb", tag, index,
+                                            setup_detail::current_process_id(), mesh_hash(m));
         auto saved = save_mesh_glb(m, glb);
         if (!saved.ok())
             fail("failed", "Cannot write the temporary model the bake draws: " + saved.error().message,

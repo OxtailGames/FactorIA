@@ -227,6 +227,10 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
                 "{}: picture {} of {} x {} pixels at ({}, {}) does not fit the {} x {} canvas; only the part inside is "
                 "drawn, as browsers do.",
                 fail.name(), anim.frames.size(), r.w, r.h, r.x, r.y, width, height));
+        if (auto ok = check_import_limit(limits, ImportLimit::ImagePixels, std::uint64_t(r.w) * std::uint64_t(r.h),
+                                         fail.name(), std::format("a picture of {} x {} pixels", r.w, r.h));
+            !ok.ok())
+            return ok.error();
         if (anim.frames.size() >= kMaxGifFrames)
             return fail.at(blockAt, std::format("more than {} pictures", kMaxGifFrames),
                            "Cut the animation to fewer frames (it becomes one sprite sheet).");
@@ -252,11 +256,27 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
         const std::size_t dataAt = pos;
         chunk.clear();
         if (!read_sub_blocks(d, n, pos, &chunk)) return fail.at(dataAt, "the file ends inside the picture data");
-        std::string why;
-        if (!lzw_decode(chunk, minCode, std::size_t(r.w) * std::size_t(r.h), indices, why))
-            return fail.at(dataAt, "the picture data is damaged: " + why);
+        // Interlaced pictures store the rows in four passes: rowOf[stored row] = row of the picture.
+        const bool interlaced = (ipacked & 0x40) != 0;
+        std::vector<int> rowOf(std::size_t(r.h));
+        if (interlaced) {
+            int row = 0;
+            for (const auto [start, step] : {std::pair{0, 8}, std::pair{4, 8}, std::pair{2, 4}, std::pair{1, 2}})
+                for (int y = start; y < r.h; y += step) rowOf[std::size_t(row++)] = y;
+        } else {
+            for (int y = 0; y < r.h; ++y) rowOf[std::size_t(y)] = y;
+        }
+        // Only the stored rows that land inside the canvas are decoded (the last one of them ends the work): a picture that
+        // is mostly outside the canvas costs what its visible part costs, whatever the stream would expand to.
+        std::size_t storedRows = 0;
+        for (int sy = 0; sy < r.h; ++sy)
+            if (clipW > 0 && rowOf[std::size_t(sy)] < clipH) storedRows = std::size_t(sy) + 1;
         const std::size_t declared = std::size_t(r.w) * std::size_t(r.h);
-        if (indices.size() < declared && anim.warnings.size() < kMaxGifWarnings)
+        const std::size_t needed = std::size_t(r.w) * storedRows;
+        std::string why;
+        if (!lzw_decode(chunk, minCode, needed, indices, why))
+            return fail.at(dataAt, "the picture data is damaged: " + why);
+        if (indices.size() < needed && anim.warnings.size() < kMaxGifWarnings)
             anim.warnings.push_back(std::format("{}: the data of picture {} ends after {} of {} pixels; the rest is "
                                                 "left as it was, as browsers show it.",
                                                 fail.name(), anim.frames.size(), indices.size(), declared));
@@ -272,21 +292,11 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
             }
         }
         if (disposal == 3) saved = canvas;
-        // Interlaced pictures store the rows in four passes.
-        const bool interlaced = (ipacked & 0x40) != 0;
-        std::vector<int> rowOf(std::size_t(r.h));
-        if (interlaced) {
-            int row = 0;
-            for (const auto [start, step] : {std::pair{0, 8}, std::pair{4, 8}, std::pair{2, 4}, std::pair{1, 2}})
-                for (int y = start; y < r.h; y += step) rowOf[std::size_t(row++)] = y;
-        } else {
-            for (int y = 0; y < r.h; ++y) rowOf[std::size_t(y)] = y;
-        }
         for (int sy = 0; sy < r.h; ++sy) {
             if (std::size_t(sy) * std::size_t(r.w) >= indices.size())
                 break;  // the data ended: the rows below are not drawn
             const int y = r.y + rowOf[std::size_t(sy)];
-            if (y >= height) continue;
+            if (y >= height) continue;  // outside the canvas: never decoded
             for (int x = 0; x < clipW; ++x) {
                 const std::size_t at = std::size_t(sy) * std::size_t(r.w) + std::size_t(x);
                 if (at >= indices.size()) break;

@@ -22,8 +22,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   differ are kept by repeating the frames that show longer (`timing` `"exact"`) or averaged (`"average"`), and the
   original delays are in `details.frameDurationsMs`. The codec is `fa/core/gif.h` (`decode_gif`, `encode_gif`), with its
   own LZW; a malformed file is an error that names the byte it fails at, except where browsers show the picture anyway:
-  a frame that reaches outside the canvas is clipped, a truncated stream keeps the frames it has, and a minimum code size
-  of 1 is read. Each of those is listed in `warnings` (`GifAnimation::warnings`, at most 16) and not an error.
+  a frame that reaches outside the canvas is clipped (only the part inside is decoded), and a truncated stream keeps the
+  frames it has. Each of those is listed in `warnings` (`GifAnimation::warnings`, at most 16) and not an error. A picture
+  larger than `maxImagePixels` is refused, whatever the canvas. A minimum code size of 1, below the 2 the format names, is
+  also read.
 - `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?, prefab?}`
   (M85) draws a 3D model (a `.model.json` with its knobs, or a `.glb` / `.gltf` with its animation clips) from 1, 2, 4, 8 or 16 compass
   directions into a sprite sheet, for 2D, top-down and isometric games. The model turns and the camera and the light stay, one zoom is

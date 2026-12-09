@@ -190,6 +190,11 @@ TEST_CASE("image.palette.generate: bad arguments teach") {
     CHECK(text({{"name", "com1"}}).find("/name") != std::string::npos);
     CHECK(text({{"name", "Lpt9"}}).find("/name") != std::string::npos);
     CHECK_FALSE(p.exists("assets/palettes/CON.hex"));
+    CHECK(text({{"count", 1}, {"out", "assets/palettes/con.hex"}}).find("device name") != std::string::npos);
+    CHECK(text({{"count", 1}, {"out", "assets/palettes/Aux.tail.gpl"}}).find("/out") != std::string::npos);
+    CHECK(text({{"count", 1}, {"out", "assets/nul/forest.hex"}}).find("/out") != std::string::npos);
+    CHECK(text({{"count", 1}, {"out", "assets/palettes/lpt3 .hex"}}).find("/out") != std::string::npos);
+    CHECK_FALSE(p.exists("assets/palettes/con.hex"));
     CHECK_FALSE(p.exists("assets/palettes/ramps.hex"));  // nothing written by a refused call
 
     p.ok("image.palette.generate", {{"count", 2}});

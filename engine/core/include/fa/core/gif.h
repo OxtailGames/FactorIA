@@ -42,7 +42,8 @@ struct GifAnimation {
 };
 
 // Reads a GIF held in memory. The canvas is checked against `limits` (maxImageSide, maxImagePixels, and all the frames
-// together against maxImagePixels: they become one sprite sheet) before any pixel is allocated. A transparent pixel is
+// together against maxImagePixels: they become one sprite sheet) before any pixel is allocated; a picture of a frame that
+// declares more than maxImagePixels pixels is refused, and only the part of a picture inside the canvas is decoded. A transparent pixel is
 // RGBA (0, 0, 0, 0); every other one is opaque. A file browsers show is read like a browser reads it (see
 // GifAnimation::warnings); a file that is damaged beyond that is an error. Errors say what is wrong and at which byte of the file (`file` names the
 // file; empty: "the GIF").
