@@ -446,6 +446,32 @@ spreads red furthest, then green, then blue: skin). Start with `subsurface` 0.5.
 
 How it works: docs/design/ARCHITECTURE_SUBSURFACE.md (repository only, not in the binary).
 
+## The white furnace test (M88.3)
+
+A white sphere (albedo 1) in an environment that is the same radiance in every direction must look like the environment: the light it takes in
+from all around is the light it gives back, so a surface that is darker or brighter gains or loses energy, and a sphere that is not one shade
+across has a term that depends on the angle it should not. `fa_test_render` renders that picture for each lighting feature that can sit in a
+uniform environment and asserts the numbers on the 8-bit capture (`engine/render/tests/furnace_render_tests.cpp`).
+
+- **What the engine's shading gives.** The diffuse term is the albedo times the light (no `1 - F` weight) and the image-based specular
+  `F0 * A + B` (the split-sum environment BRDF) is added on top, with no multiple-scattering compensation. So a **dielectric** sphere is a little
+  *brighter* than the furnace (the model: +1.6 percent at roughness 1, +3.4 at 0.5, +4.8 at 0.1; the pictures show +0.8 to +4.5) and a **metal** is
+  *darker* (0.45 of the light at roughness 1, 0.73 at 0.5, 0.95 at 0.1). The test asserts that model per pixel (the same formula the shader uses), not 1, so a term that is
+  lost or doubled fails it; the excess and the loss are the engine's own limits, not bugs the test hides.
+- **Covered:** the analytic ambient light under a one-colour sky (gamma and linear scene), the environment map (gamma and linear, dielectric and
+  metal, three roughnesses; the background is the same picture in both colour spaces), baked light probes (the sphere is black without them) and a
+  lightmap page, a realtime reflection probe, realtime GI inside a closed emissive room, the material layers (clear coat, sheen,
+  transmission, subsurface, anisotropy, hair, specular 0), the screen-space ambient occlusion and reflections, the draw-distance fog, the
+  volumetric fog, and the path tracer (on a device that traces rays; otherwise the case says it was skipped).
+- **Sheen** keeps the picture within -2.3 percent (the layer scales the base down by its own albedo and adds itself back).
+- **Not a furnace by design:** the gradient sky is darker below the horizon (0.55 of the horizon colour, for the reflections and the path
+  tracer's misses), so a mirror sphere under the analytic ambient light is not one shade (use an environment map); the physical sky is not uniform
+  (the case only checks that nothing is black); area lights and the directional, point and spot lights are not environments.
+- **Known loss, reported:** the volumetric fog scatters less than the light it receives. Its march weighs each stretch with the transmittance at
+  the jittered sample position and not at the start of the stretch, so the stretches add up to `exp(-sigma * dt / 2)` of the scattered light
+  (`dt` is the length of a step: 100 m over 32 steps): 0.97 at density 0.02, 0.86 at 0.1. The test asserts that the fog never adds light and
+  that a thin fog stays within its own bound; a dense fog is reported in the test's output, not asserted.
+
 ## Asking what the renderer draws: render.supports
 
 `render.supports` (C++ `Renderer::supports(name)`) answers for each lighting feature below with `false` and the status `planned (M73)`
