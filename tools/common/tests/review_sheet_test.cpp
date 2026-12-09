@@ -16,6 +16,8 @@
 #endif
 
 #include "fa/core/fs.h"
+#include "fa/core/import_limits.h"
+#include "fa/core/video.h"
 #include "asset_test_helpers.h"
 #include "fa/tooling/review.h"
 #include "fa/tooling/scaffold.h"
@@ -1554,6 +1556,20 @@ TEST_CASE("review.compare: the arguments are checked before the game starts, and
     fails(Json{{"reference", "references/mood.png"}, {"scne", "x"}}, "scne");
     fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, 500})}}, "/at/1");
     fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, 500})}}, "past the end");
+    // the very end of the video has no frame to seek to: refused with the others, never a silently missing pair
+    {
+        auto bytes = std::make_shared<const std::vector<std::uint8_t>>([] {
+            const std::string text = read_all(FA_VIDEO_FIXTURE);
+            return std::vector<std::uint8_t>(text.begin(), text.end());
+        }());
+        auto decoder = VideoDecoder::open(bytes, "clip.mpg", ImportLimits{});
+        REQUIRE(decoder.ok());
+        fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, decoder.value()->info().duration})}},
+              "/at/1");
+    }
+    // a picture format the compare does not read says which ones it does
+    write_all(p.file("references/mood.webp"), "RIFF");
+    fails(Json{{"reference", "references/mood.webp"}}, "PNG, JPG, BMP or TGA");
 }
 
 TEST_CASE("review.compare: the game against a picture, stored as a sheet, the same numbers twice") {
@@ -1605,16 +1621,58 @@ TEST_CASE("review.compare: a video gives the frame at the same moment, an author
     write_compare_scene(p);
     write_all(p.file("assets/video/clip.mpg"), read_all(FA_VIDEO_FIXTURE));
     write_all(p.file("assets.json"), R"({"style":{"references":["assets/video/clip.mpg"]}})");
+    // the fixture (engine/core/tests/data/colors.mpg) is 1.2 s: red, then green, then blue
     CommandResult r =
         p.call("review.compare",
-               Json{{"reference", "look"}, {"scene", "scenes/level.scene.json"}, {"at", Json::array({0, 0.3})}});
+               Json{{"reference", "look"}, {"scene", "scenes/level.scene.json"}, {"at", Json::array({0.1, 0.9})}});
     if (no_gpu(r)) return;
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["reference"]["kind"] == "video");
     CHECK(r.result["reference"]["authority"] == "look");
     CHECK(r.result["reference"]["path"] == "assets/video/clip.mpg");
     REQUIRE(r.result["pairs"].size() == 2);
-    // two different moments of a video are two different frames
-    CHECK(read_all(p.file(r.result["pairs"][0]["reference"].get<std::string>())) !=
-          read_all(p.file(r.result["pairs"][1]["reference"].get<std::string>())));
+    // two different moments of a video are two different frames: red at 0.1 s, blue at 0.9 s
+    const Image first = read_png(p.file(r.result["pairs"][0]["reference"].get<std::string>()));
+    const Image last = read_png(p.file(r.result["pairs"][1]["reference"].get<std::string>()));
+    const Rgba a = get(first, first.width / 2, first.height / 2), b = get(last, last.width / 2, last.height / 2);
+    CHECK_MESSAGE((a.r > 150 && a.g < 90 && a.b < 90), "at 0.1 s: ", int(a.r), ",", int(a.g), ",", int(a.b));
+    CHECK_MESSAGE((b.b > 150 && b.r < 90 && b.g < 90), "at 0.9 s: ", int(b.r), ",", int(b.g), ",", int(b.b));
+}
+
+TEST_CASE("review.compare: a script that fails is named in the warnings, and a moment over the budget is missing") {
+    ReviewProject p;
+    write_compare_scene(p);
+    write_all(p.file("scenes/broken.scene.json"), R"({"format":"factoria.scene/1","entities":[
+      {"id":"cam","components":{"Transform":{},"Camera":{"orthoSize":100},"Script":{"path":"scripts/boom.js"}}}]})");
+    write_all(p.file("scripts/boom.js"),
+              "import { Behaviour } from \"factoria\";\nexport default class Boom extends Behaviour {\n"
+              "  onStart() { throw new Error(\"boom in start\"); }\n}\n");
+    CommandResult r = p.call("review.compare", Json{{"reference", "references/mood.png"},
+                                                    {"scene", "scenes/broken.scene.json"},
+                                                    {"at", Json::array({0, 0.2})}});
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE_MESSAGE(r.result["warnings"].size() >= 1, r.result.dump());
+    CHECK(contains(r.result["warnings"][0].get<std::string>(), "boom in start"));
+    bool told = false;
+    for (const Json& n : r.result["nextSteps"]) told = told || contains(n.get<std::string>(), "script failed");
+    CHECK(told);
+    CHECK(p.manifest("sheet-0001")["warnings"] == r.result["warnings"]);
+    // a scene that runs cleanly has none
+    CommandResult clean =
+        p.call("review.compare", Json{{"reference", "references/mood.png"}, {"scene", "scenes/level.scene.json"}});
+    REQUIRE_MESSAGE(clean.ok, clean.error.dump());
+    CHECK(clean.result["warnings"].empty());
+
+    // the moments of a call add up to at most 900 game seconds: the second of these would make 1000
+    CommandResult budget = p.call("review.compare", Json{{"reference", "references/mood.png"},
+                                                         {"scene", "scenes/level.scene.json"},
+                                                         {"at", Json::array({600, 400, 1})}});
+    REQUIRE_MESSAGE(budget.ok, budget.error.dump());
+    CHECK(budget.result["complete"] == false);
+    REQUIRE(budget.result["missing"].size() == 1);
+    CHECK(budget.result["missing"][0]["at"] == 400);
+    CHECK(contains(budget.result["missing"][0]["why"].get<std::string>(), "900 game seconds"));
+    CHECK(budget.result["pairs"].size() == 2);
+    CHECK(budget.result["pairs"][1]["at"] == 1);
 }

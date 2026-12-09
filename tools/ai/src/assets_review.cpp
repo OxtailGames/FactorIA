@@ -212,7 +212,7 @@ void register_assets_review(CommandRegistry& registry, std::function<Result<AiCo
                 continue;
             }
             const std::string ext = fs::extension(ref);
-            if (ext == ".mpg" || ext == ".mpeg") {
+            if (ext == ".mpg") {
                 warnings.push_back("Style reference '" + ref +
                                    "' was not sent: it is a video, and a review sends pictures. review.compare reads "
                                    "videos; to review against it, add a still of it as a picture reference.");

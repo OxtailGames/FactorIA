@@ -203,7 +203,7 @@ Json style_set_role(const std::string& projectDir, const Json& a) {
 }
 
 bool is_reference_file(const std::string& path) {
-    static const std::vector<std::string> ext = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mpg", ".mpeg"};
+    static const std::vector<std::string> ext = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mpg"};
     return std::find(ext.begin(), ext.end(), fs::extension(path)) != ext.end();
 }
 
@@ -279,7 +279,8 @@ Json style_add_reference(const std::string& projectDir, const Json& a) {
                                   : e.is_object() && e.contains("path") && e["path"].is_string()
                                       ? e["path"].get<std::string>()
                                       : std::string();
-            if (!p.empty() && fs::normalize(p) == path) at = i;
+            // paths are case-insensitive on Windows and macOS: `Assets/A.png` updates `assets/a.png`
+            if (!p.empty() && to_lower(fs::normalize(p)) == to_lower(path)) at = i;
         }
         if (at == list.size()) {
             list.push_back(entry);

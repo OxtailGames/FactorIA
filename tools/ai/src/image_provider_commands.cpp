@@ -202,8 +202,10 @@ ImageEditPlan plan_image_edit(const ImageEditEnv& env, bool inpaint, const Json&
         for (const Json& v : *r)
             if (v.is_string()) refs.push_back(v.get<std::string>());
     {
-        const std::vector<std::string> styled = asset_support::style_generation_references(style);
+        std::vector<std::string> leftOut;
+        const std::vector<std::string> styled = asset_support::style_generation_references(style, &leftOut);
         refs.insert(refs.end(), styled.begin(), styled.end());
+        plan.warnings.insert(plan.warnings.end(), leftOut.begin(), leftOut.end());
     }
     plan.referencePaths = asset_support::normalized_unique_paths(refs);
     req.references = asset_support::load_reference_images(plan.referencePaths);

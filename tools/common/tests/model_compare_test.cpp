@@ -1,4 +1,4 @@
-// model.compare_reference (docs/MODELING.md, "Compare with a reference picture") and the silhouette measuring behind it
+// model.compare_reference (docs/modeling/MODELING_GAME.md, "Compare with a reference picture") and the silhouette measuring behind it
 // (fa/tooling/model_compare.h). The reference pictures are made in the test: from the same renderer, from a wider model, or as plain
 // rectangles whose overlap is known by arithmetic.
 #include <doctest.h>
@@ -132,6 +132,7 @@ TEST_CASE("model.compare_reference: a reference drawn from the same model matche
     for (const Json& region : r["regions"]) {
         CHECK(region["measured"] == true);
         CHECK(region["overlap"].get<double>() > 0.9);
+        CHECK(region["angleMeasured"] == true);
         CHECK(region["contourAngleDeg"].get<double>() < 25.0);
     }
     CHECK(r["legend"].get<std::string>().find("orange") != std::string::npos);
@@ -444,4 +445,71 @@ TEST_CASE(
     const Json r = p.ok("model.compare_reference", {{"path", kBoxPath}, {"image", "references/signed.png"}});
     CHECK(r["reference"]["otherShapesIgnored"] == 1);
     CHECK(r["silhouette"]["overlap"].get<double>() > 0.97);
+}
+
+TEST_CASE("model.compare_reference: a few soft edge pixels on an opaque picture do not make it an alpha picture") {
+    AssetsProject p;
+    write_doc(p, kBoxPath, kSlab);
+    Image img = picture_of(rectangle_mask(300, 300, 100, 50, 100, 200), false);
+    for (int i = 0; i < 4; ++i) fill_rect(img, 98, 60 + i, 1, 1, {240, 240, 240, 100});  // soft pixels beside the shape
+    write_png(p.file("references/soft.png"), img);
+    const Json r = p.ok("model.compare_reference", {{"path", kBoxPath}, {"image", "references/soft.png"}});
+    CHECK(r["reference"]["shapeFrom"] == "background");
+    CHECK(r["complete"] == true);
+    CHECK(r["silhouette"]["overlap"].get<double>() > 0.97);
+
+    // a picture whose background is transparent is read by its alpha
+    Image cut = picture_of(rectangle_mask(300, 300, 100, 50, 100, 200), true);
+    const ReferenceSilhouette alpha = reference_silhouette(cut);
+    CHECK(alpha.source == "alpha");
+}
+
+TEST_CASE("model.compare_reference: a shape that fills the picture has no background to be cut from: not measured") {
+    AssetsProject p;
+    write_doc(p, kBoxPath, kSlab);
+    // all opaque shape except half of the top row, which is transparent: 0.5% of the picture, 12% of its border
+    Image img = make_image(100, 100, {20, 20, 20, 255});
+    fill_rect(img, 0, 0, 50, 1, {0, 0, 0, 0});
+    const ReferenceSilhouette shape = reference_silhouette(img);
+    CHECK_FALSE(shape.measured);
+    CHECK(shape.source == "alpha");
+    CHECK(shape.reason.find("covers") != std::string::npos);
+    CHECK(shape.reason.find("margin") != std::string::npos);
+    write_png(p.file("references/full.png"), img);
+    const Json r = p.ok("model.compare_reference", {{"path", kBoxPath}, {"image", "references/full.png"}});
+    CHECK(r["complete"] == false);
+    CHECK(r["silhouette"]["measured"] == false);
+    CHECK(r["reason"].get<std::string>().find("margin") != std::string::npos);
+}
+
+TEST_CASE("model.compare_reference: a tight crop is told apart from a patterned background by its message") {
+    // the shape fills the top 40 rows: 45% of the border is shape, so the median is the background and more than a quarter differs
+    Image img = make_image(100, 100, {240, 240, 240, 255});
+    fill_rect(img, 0, 0, 100, 40, {20, 20, 20, 255});
+    const ReferenceSilhouette r = reference_silhouette(img);
+    CHECK_FALSE(r.measured);
+    CHECK(r.reason.find("not a flat colour") != std::string::npos);
+    CHECK(r.reason.find("cropped so tight") != std::string::npos);
+    CHECK(r.reason.find("margin") != std::string::npos);
+}
+
+TEST_CASE("model.compare_reference: `knobs` change the silhouette and are listed in the result") {
+    AssetsProject p;
+    const char* kitPath = "assets/models/kit.model.json";
+    write_doc(p, kitPath,
+              R"({"format":"factoria.model/1","knobs":{"width":{"default":2,"min":1,"max":4,"doc":"Width."}},
+        "nodes":[{"op":"box","size":[{"$knob":"width"},1,1],"position":[0,0.5,0]}]})");
+    // a reference 2 wide and 1 tall
+    write_png(p.file("references/wide.png"), picture_of(rectangle_mask(300, 300, 50, 100, 200, 100), false));
+    const Json plain = p.ok("model.compare_reference", {{"path", kitPath}, {"image", "references/wide.png"}});
+    CHECK(plain["silhouette"]["overlap"].get<double>() > 0.95);
+    REQUIRE(plain["knobs"].size() == 1);
+    CHECK(plain["knobs"][0]["name"] == "width");
+    CHECK(plain["knobs"][0]["value"] == 2);
+    const Json wider = p.ok("model.compare_reference",
+                            {{"path", kitPath}, {"image", "references/wide.png"}, {"knobs", {{"width", 4}}}});
+    REQUIRE(wider["knobs"].size() == 1);
+    CHECK(wider["knobs"][0]["value"] == 4);
+    CHECK(wider["knobs"][0]["overridden"] == true);
+    CHECK(wider["silhouette"]["overlap"].get<double>() == doctest::Approx(0.5).epsilon(0.05));
 }

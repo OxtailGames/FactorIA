@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <limits>
 
@@ -141,7 +142,7 @@ std::vector<std::uint8_t> outline_of(const std::vector<std::uint8_t>& m, int w, 
             if (!m[at(x, y, w)]) continue;
             const bool edge = x == 0 || y == 0 || x == w - 1 || y == h - 1 || !m[at(x - 1, y, w)] ||
                               !m[at(x + 1, y, w)] || !m[at(x, y - 1, w)] || !m[at(x, y + 1, w)];
-            out[at(x, y, w)] = edge ? 1 : 0;
+            out[at(x, y, w)] = std::uint8_t(edge ? 1 : 0);
         }
     return out;
 }
@@ -282,7 +283,7 @@ SilhouetteMask model_silhouette(const std::vector<ModelViewItem>& items, const M
     mask.height = img.height;
     mask.inside.assign(std::size_t(img.width) * std::size_t(img.height), 0);
     for (std::size_t i = 0; i < mask.inside.size(); ++i)
-        mask.inside[i] = (img.rgba[i * 4] | img.rgba[i * 4 + 1] | img.rgba[i * 4 + 2]) != 0 ? 1 : 0;
+        mask.inside[i] = std::uint8_t((img.rgba[i * 4] | img.rgba[i * 4 + 1] | img.rgba[i * 4 + 2]) != 0 ? 1 : 0);
     return mask;
 }
 
@@ -296,8 +297,18 @@ ReferenceSilhouette reference_silhouette(const Image& picture) {
         return r;
     }
     const std::uint8_t* px = picture.rgba.data();
-    bool hasAlpha = false;
-    for (std::size_t i = 3; i < std::size_t(w) * std::size_t(h) * 4 && !hasAlpha; i += 4) hasAlpha = px[i] < 255;
+    // The alpha channel rules only when a real share of the picture is transparent (alpha under 128, the shape's own threshold):
+    // an opaque picture on a flat background with a few soft edge pixels is read by its background colour.
+    std::size_t clear = 0, clearBorder = 0, borderCount = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const bool onBorder = x == 0 || y == 0 || x == w - 1 || y == h - 1;
+            const bool isClear = px[at(x, y, w) * 4 + 3] < 128;
+            clear += isClear;
+            borderCount += onBorder;
+            clearBorder += onBorder && isClear;
+        }
+    const bool hasAlpha = clear * 100 >= std::size_t(w) * std::size_t(h) || clearBorder * 100 >= borderCount;
     r.source = hasAlpha ? "alpha" : "background";
     if (!hasAlpha) {
         std::vector<int> channel[3];
@@ -328,10 +339,11 @@ ReferenceSilhouette reference_silhouette(const Image& picture) {
         });
         if (differing * 4 > border) {
             r.reason = std::format("the picture's border is not a flat colour ({} of {} border pixels differ from the "
-                                   "median #{:02x}{:02x}{:02x} by more "
-                                   "than {} levels), so the background cannot be told from the shape. Give a picture "
-                                   "with a transparent background (alpha) "
-                                   "or a flat one.",
+                                   "median #{:02x}{:02x}{:02x} by more than {} levels), so the background cannot be "
+                                   "told from the shape. Either the background is not flat, or the shape is cropped so "
+                                   "tight that it touches more than a quarter of the border. Leave a margin of flat "
+                                   "background around the shape, or give a picture with a transparent background "
+                                   "(alpha).",
                                    differing, border, r.background[0], r.background[1], r.background[2],
                                    kReferenceBackgroundTolerance);
             return r;
@@ -356,7 +368,7 @@ ReferenceSilhouette reference_silhouette(const Image& picture) {
             for (int y = cy * k; y < y1; ++y)
                 for (int x = cx * k; x < x1; ++x) shape += isShape(x, y);
             const int area = (x1 - cx * k) * (y1 - cy * k);
-            r.mask.inside[at(cx, cy, r.mask.width)] = shape * 2 >= area ? 1 : 0;
+            r.mask.inside[at(cx, cy, r.mask.width)] = std::uint8_t(shape * 2 >= area ? 1 : 0);
         }
     if (r.mask.count() == 0) {
         r.reason =
@@ -368,6 +380,14 @@ ReferenceSilhouette reference_silhouette(const Image& picture) {
     }
     r.otherShapes = keep_largest(r.mask.inside, r.mask.width, r.mask.height);
     r.coverage = double(r.mask.count()) / double(r.mask.inside.size());
+    if (r.coverage >= kReferenceMaxCoverage) {
+        r.reason = std::format("the shape covers {:.1f}% of the picture, so there is no background around it to tell "
+                               "the shape from (a tight crop, or a picture that is all shape). Leave a margin of flat "
+                               "background or of transparency around the shape.",
+                               r.coverage * 100.0);
+        r.mask = SilhouetteMask{};
+        return r;
+    }
     r.measured = true;
     return r;
 }
@@ -415,7 +435,7 @@ ModelCompareResult compare_silhouettes(const SilhouetteMask& model, const Silhou
         r.referenceScale = double(height) / double(rb.height());
     }
     r.cells.assign(m.size(), 0);
-    for (std::size_t i = 0; i < m.size(); ++i) r.cells[i] = m[i] && f[i] ? 1 : m[i] ? 2 : f[i] ? 3 : 0;
+    for (std::size_t i = 0; i < m.size(); ++i) r.cells[i] = std::uint8_t(m[i] && f[i] ? 1 : m[i] ? 2 : f[i] ? 3 : 0);
     if (!mb.valid || !rb.valid) {
         r.reason = mb.valid
                        ? "the reference picture has no shape, so there is nothing to compare the model with."
@@ -502,7 +522,8 @@ ModelCompareResult compare_silhouettes(const SilhouetteMask& model, const Silhou
         if (anyIn > 0) {
             region.measured = true;
             region.overlap = double(bothIn) / double(anyIn);
-            region.contourAngleDeg = sums[b].angleCount > 0 ? sums[b].angleSum / double(sums[b].angleCount) : 0;
+            region.angleMeasured = sums[b].angleCount > 0;
+            region.contourAngleDeg = region.angleMeasured ? sums[b].angleSum / double(sums[b].angleCount) : 0;
         }
         r.regions.push_back(region);
     }

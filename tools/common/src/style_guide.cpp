@@ -468,11 +468,13 @@ std::string reference_brief_dir(const std::string& path) {
     const auto slash = path.find_last_of('/');
     std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
     if (const auto dot = name.find_last_of('.'); dot != std::string::npos && dot > 0) name.resize(dot);
+    constexpr std::size_t kMaxStem = 40;  // the hash after it keeps two long names apart
     for (char& c : name) {
         const bool ok =
             (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
         if (!ok) c = '_';
     }
+    if (name.size() > kMaxStem) name.resize(kMaxStem);  // after the mapping: every character is one ASCII byte
     if (name.empty()) name = "reference";
     std::uint32_t h = 2166136261u;
     for (unsigned char c : path) {

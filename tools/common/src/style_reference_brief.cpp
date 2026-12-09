@@ -41,7 +41,7 @@ constexpr int kMaxPalette = 6;
 
 bool is_video_path(const std::string& rel) {
     const std::string ext = to_lower(fs::extension(rel));
-    return ext == ".mpg" || ext == ".mpeg";
+    return ext == ".mpg";
 }
 
 double round2(double v) { return std::round(v * 100.0) / 100.0; }
@@ -154,18 +154,30 @@ void analyse_video(const std::string& projectDir, const std::string& rel, int fr
 
     std::vector<double> diffs;  // diffs[i] is the change from analysed frame i to i + 1
     std::vector<double> times;  // the time of analysed frame i
+    // Only the frames that are compared (every `stride`-th: advance() skips the others without copying them) or sampled are
+    // copied out of the decoder, and a picture the decoder shows twice in a row is not copied or resized again.
     Image previous, current;
+    std::uint64_t shownSerial = 0;
     for (int i = 0; i < analysed; ++i) {
         if (i > 0) {
             video.advance(step);
             if (video.ended() && video.time() < double(i) * step - step) break;
         }
-        decode_picture(video, current);
         const double at = video.time();
-        const Image small = thumbnail(current, kThumbWidth);
-        if (i > 0) diffs.push_back(picture_difference(previous, small));
+        const bool sampled = nextSample < sampleAt.size() && at + 0.5 * step >= sampleAt[nextSample];
+        const bool same = i > 0 && video.picture_serial() == shownSerial;
+        if (!same || sampled) {
+            decode_picture(video, current);
+            shownSerial = video.picture_serial();
+        }
+        if (!same) {
+            Image small = thumbnail(current, kThumbWidth);
+            if (i > 0) diffs.push_back(picture_difference(previous, small));
+            previous = std::move(small);
+        } else {
+            diffs.push_back(0.0);
+        }
         times.push_back(at);
-        previous = small;
         while (nextSample < sampleAt.size() && at + 0.5 * step >= sampleAt[nextSample]) {
             brief.frames.emplace_back(at, thumbnail(current, kCellWidth));
             ++nextSample;
@@ -292,9 +304,9 @@ Numbers measure_numbers(const Brief& brief) {
 }
 
 std::string write_summary(const Brief& brief, const Numbers& n) {
-    std::string s = std::format("Authority: {}.", authority_words(brief.authority));
-    if (!brief.note.empty()) s += " Note: " + brief.note;
-    s += " Palette: ";
+    // What the reference rules and the note are not repeated here: the prompt prints them next to the summary, and a long note
+    // would push the cut rhythm out of the characters the prompt keeps. `authority` is in brief.json next to the summary.
+    std::string s = "Palette: ";
     if (n.palette.empty()) s += "none measured";
     for (std::size_t i = 0; i < n.palette.size(); ++i)
         s += std::format("{}{} ({})", i ? ", " : "", colour_word(n.palette[i]), hex(n.palette[i]));
@@ -354,7 +366,9 @@ Json brief_one(const std::string& projectDir, const StyleReference& ref, const s
         analyse_picture(projectDir, rel, limits, brief);
     if (brief.frames.empty())
         fail("failed", "'" + rel + "' gave no picture to look at.",
-             "Check that the file plays: assets.preview_video or image.sheet_from_video.");
+             "Check that the file plays: image.sheet_from_video {\"path\":\"" + rel +
+                 "\"} samples a video the same way, "
+                 "and assets.import converts a video that is not an .mpg.");
     std::vector<Json> rects;
     const Image sheet = build_sheet(brief, rects);
     const Numbers n = measure_numbers(brief);
@@ -453,7 +467,7 @@ Json reference_brief(const std::string& projectDir, const Json& a) {
             briefs.push_back(brief_one(projectDir, *r, rel, int(frames), overwrite, limits));
         } catch (const CommandError& e) {
             if (!wanted.empty()) throw;
-            skipped.push_back(Json::object({{"path", rel}, {"reason", e.what()}}));
+            skipped.push_back(Json::object({{"path", rel}, {"reason", e.what()}, {"hint", e.hint}}));
         }
     }
     Json out = Json::object({{"briefs", briefs}, {"skipped", skipped}, {"complete", skipped.empty()}});
