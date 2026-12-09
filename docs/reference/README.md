@@ -339,6 +339,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin3d.preview`](commands/assets.md#skin3dpreview-modifies-state): Draw the skin weights of a rig: a heat map of one bone or one colour per bone, and optionally the model bent at a bone to see how the skin deforms; returns the PNG. _Since 0.16.0._
 - [`skin3d.set`](commands/assets.md#skin3dset-modifies-state): Give a bone an exact weight on the vertices of a part or a selection; the other bones share the rest. _Since 0.16.0._
 - [`skin3d.smooth`](commands/assets.md#skin3dsmooth-modifies-state): Smooth the weights over the surface on the vertices of a part or a selection, to soften a crease at a joint. _Since 0.16.0._
+- [`style.add_reference`](commands/assets.md#styleadd_reference-modifies-state): Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated. _Not released yet._
 - [`style.ignore`](commands/assets.md#styleignore-modifies-state): Skip style rules for a file, folder or glob (all rules, or only the rules you name); recorded in assets.json style.ignore. _Since 0.23.0._
 - [`style.set_role`](commands/assets.md#styleset_role-modifies-state): Give every asset that matches a path or glob a role (ui, icon, effect); the style rules that do not apply to the role are turned off for them. _Since 0.23.0._
 - [`vector.add`](commands/assets.md#vectoradd-modifies-state): Add a path, rectangle, ellipse or line to an SVG. _Since 0.16.0._

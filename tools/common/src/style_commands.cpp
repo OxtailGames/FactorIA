@@ -202,6 +202,101 @@ Json style_set_role(const std::string& projectDir, const Json& a) {
     return out;
 }
 
+bool is_reference_file(const std::string& path) {
+    static const std::vector<std::string> ext = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mpg", ".mpeg"};
+    return std::find(ext.begin(), ext.end(), fs::extension(path)) != ext.end();
+}
+
+Json style_add_reference(const std::string& projectDir, const Json& a) {
+    const char* cmd = "style.add_reference";
+    check_arg_keys(cmd, a, "", {"path", "authority", "note"});
+    const std::string raw = arg_string(a, "path", true);
+    const std::string path = fs::normalize(raw);
+    bool climbs = false;
+    for (const std::string& seg : split(replace_all(raw, "\\", "/"), '/')) climbs = climbs || seg == "..";
+    if (path.empty() || climbs || path.front() == '/' || (path.size() > 1 && path[1] == ':'))
+        arg_error(cmd, "/path", "'" + raw + "' is not a path inside the project.",
+                  "Use a project-relative picture or .mpg video (\"assets/style/hero.png\").");
+    std::vector<std::string> authority;
+    const std::vector<std::string> known(kReferenceAuthorities.begin(), kReferenceAuthorities.end());
+    if (a.contains("authority") && !a["authority"].is_null()) {
+        if (!a["authority"].is_array())
+            arg_error(cmd, "/authority",
+                      "expected a list of dimensions, got " + describe_json_value(a["authority"]) + ".",
+                      "Example: [\"look\", \"palette\"]; leave it out to rule every dimension.");
+        for (std::size_t i = 0; i < a["authority"].size(); ++i) {
+            const Json& v = a["authority"][i];
+            const std::string at = "/authority/" + std::to_string(i);
+            if (!v.is_string())
+                arg_error(cmd, at, "an authority must be a string, got " + describe_json_value(v) + ".",
+                          "Valid: look, palette, ui, motion, camera.");
+            const std::string name = v.get<std::string>();
+            if (std::find(known.begin(), known.end(), name) == known.end())
+                arg_error(cmd, at, "unknown authority '" + name + "'. " + did_you_mean(name, known),
+                          "Valid: look, palette, ui, motion, camera.");
+            if (std::find(authority.begin(), authority.end(), name) == authority.end()) authority.push_back(name);
+        }
+    }
+    std::string note;
+    if (a.contains("note") && !a["note"].is_null()) {
+        if (!a["note"].is_string())
+            arg_error(cmd, "/note", "expected a string, got " + describe_json_value(a["note"]) + ".",
+                      "Say what to take from the reference: \"the colours, not the shapes\".");
+        note = a["note"].get<std::string>();
+    }
+    ProjectRootGuard root(projectDir);
+    require_usable_manifest(projectDir);
+    if (!is_reference_file(path))
+        arg_error(cmd, "/path", "'" + path + "' is not a picture or video type a reference can be.",
+                  "Use a png, jpg, webp or gif picture, or an .mpg video (assets.import turns other video formats into "
+                  ".mpg).");
+    if (!fs::exists(path)) {
+        std::vector<std::string> files;
+        for (const std::string& f : fs::list(".", true))
+            if (is_reference_file(f)) files.push_back(f);
+        arg_error(cmd, "/path", "'" + path + "' does not exist in the project. " + did_you_mean(path, files, 8),
+                  "References are read, never copied into the game: put the file in the project folder first "
+                  "(for example under assets/style/).");
+    }
+    Json entry = path;
+    if (!authority.empty() || !note.empty()) {
+        entry = Json::object({{"path", path}});
+        if (!authority.empty()) entry["authority"] = authority;
+        if (!note.empty()) entry["note"] = note;
+    }
+    bool changed = false;
+    bool added = false;
+    Json references;
+    auto r = assets::update_manifest([&](Json& doc) {
+        if (!doc.contains("style") || !doc["style"].is_object()) doc["style"] = Json::object();
+        Json& style = doc["style"];
+        if (!style.contains("references") || !style["references"].is_array()) style["references"] = Json::array();
+        Json& list = style["references"];
+        std::size_t at = list.size();
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const Json& e = list[i];
+            const std::string p = e.is_string() ? e.get<std::string>()
+                                  : e.is_object() && e.contains("path") && e["path"].is_string()
+                                      ? e["path"].get<std::string>()
+                                      : std::string();
+            if (!p.empty() && fs::normalize(p) == path) at = i;
+        }
+        if (at == list.size()) {
+            list.push_back(entry);
+            added = changed = true;
+        } else if (list[at] != entry) {
+            list[at] = entry;
+            changed = true;
+        }
+        references = list;
+    });
+    if (!r) fail("manifest_failed", r.error().message, r.error().hint);
+    Json out = Json::object({{"path", path}, {"changed", changed}, {"added", added}, {"references", references}});
+    out["next"] = "assets.review and the image generators send the references that rule look or palette; "
+                  "review.compare measures a picture against one (docs.read ASSETS, \"House style\").";
+    return out;
+}
+
 }  // namespace
 
 void register_style_commands(CommandRegistry& registry, const std::string& projectDir) {
@@ -256,7 +351,33 @@ void register_style_commands(CommandRegistry& registry, const std::string& proje
           "remove":{"type":"boolean","default":false,"description":"Delete the role of this path."}}})");
         registry.add(info, [projectDir](const Json& args) { return style_set_role(projectDir, args); });
     }
-    declare_command_capabilities(registry, {{"style.ignore", capability_sets::writes_project()},
+    {
+        CommandInfo info;
+        info.name = "style.add_reference";
+        info.category = "assets";
+        info.readOnly = false;
+        info.summary = "Add a reference picture or video to the house style (assets.json style.references), with the "
+                       "dimensions it rules and a note; an entry with the same path is updated.";
+        info.description =
+            "Writes an entry of `style.references` in assets.json. A reference is a picture (png, jpg, webp, gif) or "
+            "an .mpg video (other video formats are imported to .mpg by assets.import) that stays in the project "
+            "folder: it is read, measured and shown, never copied into the game. `authority` names the "
+            "dimensions it rules: look (how it is drawn), palette (its colours), ui (the interface), motion (how "
+            "things move and how fast it cuts), camera (the framing); without it the reference rules all five. "
+            "Each tool sends only the references that rule what it judges or makes: assets.review and the image "
+            "generators use look and palette. `note` says what to take from it. An entry with the same path is "
+            "updated, so call it again to change the authority; with neither authority nor note the entry is "
+            "written as a plain path string. Example: {\"path\":\"assets/style/mood.png\",\"authority\":[\"palette\"],"
+            "\"note\":\"the colours of the dusk, not the shapes\"}";
+        info.inputSchema =
+            Json::parse(R"({"type":"object","required":["path"],"additionalProperties":false,"properties":{
+          "path":{"type":"string","description":"Project-relative picture (png, jpg, webp, gif) or .mpg video that exists in the project."},
+          "authority":{"type":"array","items":{"type":"string","enum":["look","palette","ui","motion","camera"],"description":"A dimension the reference rules."},"description":"The dimensions this reference rules: look, palette, ui, motion, camera. Omit for all of them."},
+          "note":{"type":"string","description":"What to take from the reference, in your words (shown to the AI critic)."}}})");
+        registry.add(info, [projectDir](const Json& args) { return style_add_reference(projectDir, args); });
+    }
+    declare_command_capabilities(registry, {{"style.add_reference", capability_sets::writes_project()},
+                                            {"style.ignore", capability_sets::writes_project()},
                                             {"style.set_role", capability_sets::writes_project()}});
 }
 

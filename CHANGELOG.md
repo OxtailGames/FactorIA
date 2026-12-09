@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- A style reference says what it rules (M84): `style.references` entries are a path or `{path, authority, note}`, with
+  `authority` a list of `look`, `palette`, `ui`, `motion` and `camera`; a video (`.mpg`) is a valid reference.
+  `style.add_reference` adds or updates one. `assets.review` and the image generators send only the references that rule
+  `look` or `palette` and say which they left out.
+
 ## 0.49.0
 
 Tests that read like a play session (M83): `play.to_test` turns a recorded session into a `factoria:test` file that replays it headless, with one step per input, a `game.settle` after each and the state it reached checked with `game.expectSeen`; it stops at the first step that never settles and names it. `game.settle` waits until the game is still (no tweens, no changing state) instead of a guessed frame count, `game.observe` captures what a step saw with a picture when it fails, `ui.state {within}` lists one widget and the widgets under it, and `ui.state` and `game.state` say whether the list is `complete`.

@@ -221,6 +221,16 @@ std::vector<std::string> unique_paths(const std::vector<std::string>& raw) {
     return out;
 }
 
+std::vector<std::string> generation_references(const StyleGuide& style) {
+    std::vector<std::string> out;
+    for (const StyleReference& r : style.references) {
+        const std::string ext = fs::extension(r.path);
+        if (ext == ".mpg" || ext == ".mpeg") continue;
+        if (r.rules("look") || r.rules("palette")) out.push_back(r.path);
+    }
+    return out;
+}
+
 std::vector<ReferenceImage> load_references(const std::vector<std::string>& paths) {
     std::vector<ReferenceImage> out;
     for (const std::string& path : paths) {
@@ -357,7 +367,10 @@ ImagePlan plan_image(const Ctx& ctx, const Json& args, const ImageJob& job) {
     request.transparent = job.transparent;
     request.seed = seed_arg(args);
     std::vector<std::string> referencePaths = string_list(args, "references");
-    referencePaths.insert(referencePaths.end(), plan.style.references.begin(), plan.style.references.end());
+    {
+        const std::vector<std::string> styled = generation_references(plan.style);
+        referencePaths.insert(referencePaths.end(), styled.begin(), styled.end());
+    }
     plan.referencePaths = unique_paths(referencePaths);
     request.references = load_references(plan.referencePaths);
     return plan;
@@ -2313,6 +2326,7 @@ StyleGuide load_house_style() { return load_style(); }
 std::vector<ReferenceImage> load_reference_images(const std::vector<std::string>& paths) {
     return load_references(paths);
 }
+std::vector<std::string> style_generation_references(const StyleGuide& style) { return generation_references(style); }
 std::vector<std::string> normalized_unique_paths(const std::vector<std::string>& raw) { return unique_paths(raw); }
 Json image_provenance(const Json& args, const ProviderConfig& provider, const AssetResult& made,
                       const std::string& prompt, const std::vector<std::string>& references, const std::string& notes) {

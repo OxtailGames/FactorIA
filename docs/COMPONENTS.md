@@ -10424,6 +10424,22 @@ Shows what `storage.get/set` keeps for this project: each key with `inMemory`, `
 
 ## assets
 
+### `style.add_reference` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated.
+
+Capabilities: read, writeProject
+
+Writes an entry of `style.references` in assets.json. A reference is a picture (png, jpg, webp, gif) or an .mpg video (other video formats are imported to .mpg by assets.import) that stays in the project folder: it is read, measured and shown, never copied into the game. `authority` names the dimensions it rules: look (how it is drawn), palette (its colours), ui (the interface), motion (how things move and how fast it cuts), camera (the framing); without it the reference rules all five. Each tool sends only the references that rule what it judges or makes: assets.review and the image generators use look and palette. `note` says what to take from it. An entry with the same path is updated, so call it again to change the authority; with neither authority nor note the entry is written as a plain path string. Example: {"path":"assets/style/mood.png","authority":["palette"],"note":"the colours of the dusk, not the shapes"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative picture (png, jpg, webp, gif) or .mpg video that exists in the project. |
+| `authority` | array | no | The dimensions this reference rules: look, palette, ui, motion, camera. Omit for all of them. |
+| `note` | string | no | What to take from the reference, in your words (shown to the AI critic). |
+
 ### `style.ignore` (modifies state)
 
 Since 0.23.0.
