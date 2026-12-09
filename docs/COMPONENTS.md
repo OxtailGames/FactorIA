@@ -7152,14 +7152,14 @@ The strands run along v, so the highlight direction is turned 90 degrees (`hair.
 | `clumps` | integer | no | Groups of neighbouring strands that share a bend and a tone, at most `strands`. Default 6. |
 | `wobble` | number | no | 0..1: how much the strands in the texture bend. Default 0.35. |
 | `textureSize` | integer | no | Pixels per side of the strand pictures, 8 to 2048. Default 256. |
-| `flowMap` | boolean | no | Also write the strand direction picture and turn the material's flowMap on instead of rotating the highlight; set the MeshRenderer's normalMap to the picture. Default false. |
+| `flowMap` | boolean | no | Also write the strand direction picture (<model>.<name>_flow.png) and use it as the material's flow map. Until you set it as the MeshRenderer's normalMap the highlight runs across the strands. Left out: what the material has now (false for new hair); false removes the command's old flow picture. |
 | `rig` | string | no | The rig document (.rig.json) of this model: adds the chain of bones the cards follow when SpringBones runs. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `from` | string | no | The rig bone the chain starts at. Default "head". Needs `rig`. |
 | `chains` | integer | no | Chains to add for the guides, 1 to 16. Default: one per guide, at most 6. Needs `rig`. |
 | `chainSegments` | integer | no | Bones along one chain, 1 to 16. Default 4. Needs `rig`. |
 | `chainName` | string | no | The chain's name (its bones are <name>_<n>_<segment> and SpringBones' `root`). Default: `part`. Needs `rig`. |
 | `picture` | boolean | no | Return a picture of the cards. Default true. |
-| `overwrite` | boolean | no | Replace a picture or .glb that a first call of this command did not write, and rebake over a .glb it did not make. Default false. |
+| `overwrite` | boolean | no | Replace a picture or .glb that exists and is not this command's own (a picture is its own when the material `material` already uses it as its texture; a .glb is when a model document baked it). Default false. |
 
 ### `model.import_clean` (modifies state)
 

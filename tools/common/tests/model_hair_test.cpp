@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "asset_test_helpers.h"
+#include "fa/core/hash.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -22,7 +23,8 @@ Json hair_args() {
     return Json{{"path", kModel},
                 {"scalp", "head"},
                 {"region", {{"by", "normal"}, {"direction", "top"}}},
-                {"guides", Json::array({Json::array({Json::array({0, 1.9, 0}), Json::array({0, 1.93, -0.1}), Json::array({0, 1.7, -0.2})})})},
+                {"guides", Json::array({Json::array({Json::array({0, 1.9, 0}), Json::array({0, 1.93, -0.1}),
+                                                     Json::array({0, 1.7, -0.2})})})},
                 {"density", 400},
                 {"picture", false}};
 }
@@ -98,4 +100,117 @@ TEST_CASE("model.hair_cards: bad arguments fail with a teaching error and write 
     a["textureSize"] = 100000;
     expect_fail(a, "textureSize");
     CHECK_FALSE(std::filesystem::exists(p.file(kTex)));
+}
+
+TEST_CASE("model.hair_cards: a document the evaluator refuses writes nothing") {
+    AssetsProject p;
+    write_all(p.file(kModel), kHead);
+    const std::string before = read_all(p.file(kModel));
+    Json a = hair_args();
+    a["segments"] = 99;
+    CHECK_FALSE(p.call("model.hair_cards", a).ok);
+    a = hair_args();
+    a["guides"] = Json::array({Json::array({Json::array({0, 1.9, 0})})});  // one point
+    CHECK_FALSE(p.call("model.hair_cards", a).ok);
+    a = hair_args();
+    a["guides"] =
+        Json::array({Json::array({Json::array({0, 1.9, 0}), Json::array({0, 1.9, 0})})});  // coincident points
+    CHECK_FALSE(p.call("model.hair_cards", a).ok);
+    CHECK(read_all(p.file(kModel)) == before);
+    CHECK_FALSE(std::filesystem::exists(p.file(kTex)));
+    CHECK_FALSE(std::filesystem::exists(p.file("assets/models/person.glb")));
+}
+
+TEST_CASE("model.hair_cards: a .glb no model document made is not replaced, and nothing is written") {
+    AssetsProject p;
+    write_all(p.file(kModel), kHead);
+    write_all(p.file("assets/models/person.glb"), "not a model");
+    CHECK_FALSE(p.call("model.hair_cards", hair_args()).ok);
+    CHECK(read_all(p.file(kModel)) == std::string(kHead));
+    CHECK_FALSE(std::filesystem::exists(p.file(kTex)));
+    CHECK(p.call("model.hair_cards",
+                 [] {
+                     Json a = hair_args();
+                     a["overwrite"] = true;
+                     return a;
+                 }())
+              .ok);
+}
+
+TEST_CASE("model.hair_cards: bad chain settings fail before anything is written") {
+    AssetsProject p;
+    write_all(p.file(kModel), kHead);
+    p.ok("rig.create", {{"path", kRig}, {"model", kModel}, {"template", "humanoid"}});
+    const std::string before = read_all(p.file(kModel)), rigBefore = read_all(p.file(kRig));
+    for (const Json& bad : {Json{{"chains", 99}}, Json{{"chainSegments", 0}}, Json{{"from", "heed"}}}) {
+        Json a = hair_args();
+        a["rig"] = kRig;
+        for (auto it = bad.begin(); it != bad.end(); ++it) a[it.key()] = it.value();
+        const CommandResult r = p.call("model.hair_cards", a);
+        CHECK_FALSE(r.ok);
+        CHECK(read_all(p.file(kModel)) == before);
+        CHECK(read_all(p.file(kRig)) == rigBefore);
+        CHECK_FALSE(std::filesystem::exists(p.file(kTex)));
+    }
+    Json a = hair_args();
+    a["rig"] = kRig;
+    a["from"] = "heed";
+    CHECK(p.call("model.hair_cards", a).error.dump().find("head") != std::string::npos);
+}
+
+TEST_CASE("model.hair_cards: an existing picture that is not the command's is refused without overwrite") {
+    AssetsProject p;
+    write_all(p.file(kModel), kHead);
+    write_all(p.file(kTex), "mine");
+    CHECK_FALSE(p.call("model.hair_cards", hair_args()).ok);
+    CHECK(read_all(p.file(kTex)) == "mine");
+    CHECK(read_all(p.file(kModel)) == std::string(kHead));
+    Json a = hair_args();
+    a["overwrite"] = true;
+    p.ok("model.hair_cards", a);
+    CHECK(read_all(p.file(kTex)) != "mine");
+}
+
+TEST_CASE("model.hair_cards: the strand picture has fixed bytes, and the glb carries the hair material") {
+    AssetsProject p;
+    write_all(p.file(kModel), kHead);
+    const Json r = p.ok("model.hair_cards", hair_args());
+    const std::string png = read_all(p.file(kTex));
+    CHECK(sha256_hex(png) == "b79bed9e78920a31c2a7714e2a9831a89dab57b8698a5bca828abf4318358b2d");
+    const std::string glb = read_all(p.file(r["output"].get<std::string>()));
+    CHECK(glb.find("factoriaHair") != std::string::npos);
+    CHECK(glb.find("KHR_materials_anisotropy") != std::string::npos);
+    CHECK(glb.find("anisotropyRotation") != std::string::npos);
+    CHECK(glb.find("1.5707") != std::string::npos);
+}
+
+TEST_CASE("model.hair_cards: flowMap writes the direction picture, an update keeps what it is not given, flowMap false "
+          "removes it") {
+    AssetsProject p;
+    write_all(p.file(kModel), kHead);
+    Json a = hair_args();
+    a["flowMap"] = true;
+    a["part"] = "wig";
+    a["color"] = Json::array({0.9, 0.8, 0.1});
+    p.ok("model.hair_cards", a);
+    const char* flow = "assets/models/person.hair_flow.png";
+    CHECK(std::filesystem::exists(p.file(flow)));
+    Json doc = parse_json(read_all(p.file(kModel)), "doc").value();
+    CHECK(doc["materials"]["hair"]["hair"]["flowMap"] == true);
+
+    Json b = hair_args();  // no part, color or flowMap
+    b["density"] = 300;
+    const Json r = p.ok("model.hair_cards", b);
+    CHECK(r["cards"]["part"] == "wig");
+    CHECK(std::filesystem::exists(p.file(flow)));
+    doc = parse_json(read_all(p.file(kModel)), "doc").value();
+    CHECK(doc["materials"]["hair"]["color"][0] == 0.9);
+    CHECK(doc["materials"]["hair"]["hair"]["flowMap"] == true);
+
+    b["flowMap"] = false;
+    p.ok("model.hair_cards", b);
+    CHECK_FALSE(std::filesystem::exists(p.file(flow)));
+    doc = parse_json(read_all(p.file(kModel)), "doc").value();
+    CHECK_FALSE(doc["materials"]["hair"]["hair"].contains("flowMap"));
+    CHECK(doc["materials"]["hair"]["hair"]["rotation"] == 90);
 }
