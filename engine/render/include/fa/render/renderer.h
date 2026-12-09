@@ -722,6 +722,8 @@ public:
     // it; the lowest-depth camera when none does), for a world point the lowest-depth ("primary") camera.
     Vec2 world_to_screen(Vec3 worldPos,
                          Entity camera = kNullEntity) const;  // design pixels inside that camera's viewport
+    // False when `worldPos` is not in front of that camera (behind a perspective camera world_to_screen answers a mirrored point).
+    bool in_front_of_camera(Vec3 worldPos, Entity camera = kNullEntity) const;
     Vec3 screen_to_world(Vec2 screenPos, float depth = 0.0f,
                          Entity camera = kNullEntity) const;  // 2D: z = depth; 3D: point on ray at distance depth
     void screen_ray(Vec2 screenPos, Vec3& origin, Vec3& dir, Entity camera = kNullEntity) const;

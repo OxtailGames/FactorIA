@@ -319,6 +319,7 @@ factoria call --project games/x play.report '{}'
 | `stuckSeconds` | Game seconds without any change before the run is stuck (default 10, or half of `seconds` when the run is shorter than 20; at most `seconds`). |
 | `bot` | `auto` (default: the hook if `scripts/autoplay.js` exists, else the explorer), `hook` (an error without the file) or `explorer` (ignore the hook). |
 | `screenshots` | `false` takes no pictures. |
+| `closeUps` | `true` (default `false`) adds a crop of every character on screen next to each picture (below). An error with `screenshots` false. |
 
 The hook is the game's own `scripts/autoplay.js` ([SCRIPTING.md](scripting/SCRIPTING_TESTS_TOOLS.md#the-bot-gameautoplay)); without one a generic explorer presses
 the declared input actions in patterns drawn from `seed`. Draw from `bot.rng` (not `Math.random`, which would move the
@@ -331,6 +332,15 @@ The result and the session hold:
   something fell out of the world), `quit` (the game asked to close) or `aborted`. `score` is the last score the hook reported.
 - `phases`: the scenes the run loaded and the `game.phase(name)` marks, each with its game time and a screenshot; `end.png` is the picture when it ended.
   A session keeps at most 60 phases and 40 pictures; the notes say when it dropped some.
+- With `closeUps: true`, under each picture (a phase, a problem, and `endCloseUps` for `end.png`) a list `closeUps`: `[{entity, name, tags, rect, picture}]`.
+  A character is the player (tag, id or name `player`), an entity tagged `enemy`, `character` or `npc`, or one with a `CharacterController3D`; it is listed when
+  its bounds are on the screen, at most 8 per picture, nearest the centre first (ties by id). A 2D character is the union of the visuals (Sprite, Shape2D,
+  Text, Tilemap) of the entity and its children; a 3D one without a controller is a 1.8 x 0.8 m capsule around its origin, so its crop is approximate. The
+  crop is the character padded 15% and at least 64 px (design pixels, `rect` is `[x, y, w, h]`), drawn again at a size whose longest side is 256 px,
+  so lines and text are sharp (above 4x zoom, as for a pixel-art sprite, the pixels are enlarged without smoothing), and saved as
+  `<picture stem>-close-<n>.png` in the session folder. They count against a budget of their own, 160 per run (the pictures keep theirs, 40); the
+  notes say when it was reached. `play.report` lists them with their picture as absolute paths, so the art critic can look at a character
+  at a readable size instead of at a speck in the whole screen.
 - The frame times, the slowest frames, the warnings, errors and script errors, as in an editor session. The frame times are the engine's simulation
   and script time per frame: a run draws only when it takes a picture (nobody watches), so they do not include rendering; measure that with
   `perf.measure`.

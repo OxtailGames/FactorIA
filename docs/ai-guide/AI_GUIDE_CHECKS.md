@@ -189,6 +189,10 @@ it plays the way you describe, marks the stages (`game.phase`) and says when the
    it never reached, which is worth a look by hand.
 4. The warnings and errors the game logged during the run.
 
+To have the art critic judge the characters, not the whole screen, run `play_auto` with `closeUps: true`: each picture gets a
+256 px crop of every character on screen (the player, `enemy`, `character` and `npc` entities), listed as `closeUps` in the
+result and in `play_report`; show those files to the critic.
+
 The session's `input.json` replays a problem: `factoria run --headless --input <input.json> --seed <seed>`. Keep
 `scripts/autoplay.js` in step with the game: when the way through changes, the bot must still finish the level. A green run
 means the game can be finished by a script, not that a person finds it clear or fun: that is still the user's call. In the

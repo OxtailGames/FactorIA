@@ -46,6 +46,7 @@ struct PlayMark {
     std::string
         kind;  // play.auto: "stuck", "menu", "fall", "exception loop", "not finite" or "hook"; "" for a mark of the player
     std::int64_t step = -1;  // play.auto: the fixed step the problem was found at (-1 = not recorded)
+    Json closeUps;  // play.auto {closeUps}: [{entity, name, tags, rect, picture}] of the screenshot (null = none)
 };
 
 // A stage of an automatic run: the scene it started in, or a game.phase(name) mark.
@@ -56,6 +57,7 @@ struct PlayPhase {
     std::uint64_t frame = 0;
     double time = 0;         // game seconds from the start of the run
     std::string screenshot;  // file name inside the session folder ("" = none)
+    Json closeUps;           // play.auto {closeUps}: as PlayMark::closeUps
 };
 
 struct PlaySession {
@@ -79,6 +81,7 @@ struct PlaySession {
     std::string ended;                  // "won", "lost", "timeout", "stuck", "broken", "quit" or "aborted"
     std::string endedWhy;               // one sentence: what ended the run
     std::string endScreenshot;          // file name of the picture taken when the run ended ("" = none)
+    Json endCloseUps;                   // play.auto {closeUps}: the crops of that picture (null = none)
     Json notes = Json::array();         // things the reader must know: no GPU so no pictures, a cap that was reached...
     Json scriptErrors = Json::array();  // the script errors of the run (distinct ones), as text
     Json autoInfo;  // the bot's settings and the replay command: seed, speed, bot, stuckSeconds, replay...

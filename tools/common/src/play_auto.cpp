@@ -99,6 +99,10 @@ Json run_play_auto(const Json& a, const std::string& projectDir) {
     opt.useHook = botKind != "explorer";
     opt.hookRequired = botKind == "hook";
     opt.screenshots = tooling_detail::arg_bool(a, "screenshots", true);
+    opt.closeUps = tooling_detail::arg_bool(a, "closeUps", false);
+    if (opt.closeUps && !opt.screenshots)
+        bad("/closeUps", "close-ups are crops of the screenshots, and screenshots is false.",
+            "Leave screenshots out (it is on by default) to get the close-ups, or set closeUps to false.");
     const std::string scene = tooling_detail::arg_string(a, "scene", false);
     const stdfs::path scenePath =
         scene.empty() ? stdfs::path()
@@ -185,7 +189,8 @@ void register_play_auto_commands(CommandRegistry& registry, const std::string& p
         "input.json (the bot's input in the replay format) and the pictures. Returns {session, dir, ended, "
         "endedWhy, score, gameSeconds, steps, frames, bot (\"hook\" or \"explorer\"), seed, speed, phases, "
         "problems, scriptErrors, warningsAndErrorsLogged, notes, avgFrameMs, maxFrameMs, screenshots, "
-        "endScreenshot, replay, next} and the picture of the end ($image). Read the details with play.report "
+        "endScreenshot, replay, next, and with closeUps: closeUps (the count), endCloseUps} and the picture of the end "
+        "($image). Read the details with play.report "
         "{session}; replay the problem with the `replay` command (factoria run --headless --input ... --seed "
         "...). Without a GPU the numbers, phases and marks are complete and `notes` says there are no "
         "pictures (a Linux machine without a display needs Mesa's EGL, llvmpipe). From the editor or any "
@@ -198,7 +203,8 @@ void register_play_auto_commands(CommandRegistry& registry, const std::string& p
         "speed":{"type":"integer","minimum":1,"maximum":8,"default":1,"description":"Fixed steps run per frame. The bot answers once per frame, so 4 plays about four times as much game time per second of real time, with a coarser bot. Replays keep the same timing."},
         "stuckSeconds":{"type":"number","minimum":0.5,"maximum":3600,"description":"Game seconds without the player (or whatever can move) moving and without a scene, phase, score or menu-focus change before the run is called stuck. Must not be more than seconds. Default 10, or half of seconds when the run is shorter than 20."},
         "bot":{"type":"string","enum":["auto","hook","explorer"],"default":"auto","description":"auto: scripts/autoplay.js when the project has one, else the generic explorer. hook: the file is required (error without it). explorer: ignore the file and press the declared actions in seeded patterns."},
-        "screenshots":{"type":"boolean","default":true,"description":"Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster."}}})");
+        "screenshots":{"type":"boolean","default":true,"description":"Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster."},
+        "closeUps":{"type":"boolean","default":false,"description":"true: next to each picture, a crop of every character on screen so an artist or art critic sees them at a readable size: the player (tag, id or name player), entities tagged enemy, character or npc, and entities with a CharacterController3D; only those whose bounds are inside the view, at most 8 per picture, nearest the screen centre first. Each crop is padded 15%, at least 64 px, drawn again at 256 px on its longest side (sharp, nearest-neighbour above 4x zoom) and saved as <picture stem>-close-<n>.png; the picture's entry (phase, problem, endCloseUps) lists closeUps [{entity, name, tags, rect [x,y,w,h] in design pixels, picture}]. The crops have a budget of their own (160 per run; the notes say when it is reached). Needs screenshots (an error with screenshots false)."}}})");
     registry.add(c, [projectDir](const Json& a) { return run_play_auto(a, projectDir); });
     // It takes no path of the caller and writes only .factoria/sessions/ (the engine's own records): {read, state}.
     registry.declare_capabilities("play.auto", capability_sets::changes_state());

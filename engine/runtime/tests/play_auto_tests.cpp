@@ -1,12 +1,15 @@
 // play.auto's engine side (fa/runtime/play_auto.h): the bot hook and the explorer, the session it writes, determinism, replay,
 // and the stuck / broken detection. Every run here is a few game seconds and no GPU, far below any time cap.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <set>
 
 #include "doctest.h"
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_auto.h"
 #include "fa/runtime/play_session.h"
@@ -616,6 +619,148 @@ TEST_CASE("play.auto: pictures per phase and at the end, the cap of 40, and play
     REQUIRE(rep.ok);
     REQUIRE(rep.result.contains("$image"));
     CHECK(stdfs::exists(fs::path_from_utf8(rep.result["$image"]["path"].get<std::string>()), ec));
+}
+
+namespace {
+// A scene with a player and enemies drawn as rectangles, nothing moves (no bodies): `extra` more enemies near the centre.
+void write_close_up_scene(const AutoProject& p, int extra) {
+    std::string entities =
+        R"({"id":"cam","components":{"Camera":{}}},
+        {"id":"p","name":"Player","tags":["player"],"components":{"Transform":{"position":[0,0,0]},"Shape2D":{"size":[20,30],"color":"#2060e0"}}},
+        {"id":"e1","name":"Slime","tags":["enemy"],"components":{"Transform":{"position":[40,10,0]},"Shape2D":{"size":[16,16],"color":"#e02020"}}},
+        {"id":"far","name":"Far","tags":["enemy"],"components":{"Transform":{"position":[5000,0,0]},"Shape2D":{"size":[16,16]}}},
+        {"id":"rock","name":"Rock","tags":["scenery"],"components":{"Transform":{"position":[-40,-10,0]},"Shape2D":{"size":[16,16]}}})";
+    for (int i = 0; i < extra; ++i)
+        entities += std::format(
+            R"(,{{"id":"x{0}","tags":["npc"],"components":{{"Transform":{{"position":[{1},-40,0]}},"Shape2D":{{"size":[8,8]}}}}}})",
+            i, -50 + i * 11);
+    p.write("scenes/main.scene.json", std::string(R"({"format":"factoria.scene/1","entities":[)") + entities + "]}");
+}
+
+}  // namespace
+
+TEST_CASE("play.auto closeUps: a crop of every character on screen, in the same order and place every run") {
+    AutoProject p;
+    write_close_up_scene(p, 0);
+    PlayAutoOptions o;
+    o.seconds = 1;
+    o.stuckSeconds = 1;
+    o.closeUps = true;
+    auto result = play_auto(p.config(true), o);
+    REQUIRE(result.ok());
+    const Json r = result.value();
+    if (notes_contain(r, "No screenshots")) {
+        MESSAGE("no graphics device on this machine: the close-up checks are skipped");
+        return;
+    }
+    const Json& ups = r["endCloseUps"];
+    REQUIRE(ups.size() ==
+            2);  // the player and the near enemy; the far enemy is off screen, the rock is not a character
+    CHECK(ups[0]["entity"] == "p");  // nearest the centre first
+    CHECK(ups[0]["name"] == "Player");
+    CHECK(ups[0]["tags"][0] == "player");
+    CHECK(ups[1]["entity"] == "e1");
+    CHECK(r["closeUps"].get<int>() >= 2);
+    const stdfs::path folder = p.dir / ".factoria" / "sessions" / r["session"].get<std::string>();
+    for (const Json& c : ups) {
+        const int x = c["rect"][0].get<int>(), y = c["rect"][1].get<int>(), w = c["rect"][2].get<int>(),
+                  h = c["rect"][3].get<int>();
+        CHECK(x >= 0);
+        CHECK(y >= 0);
+        CHECK(w >= 64);
+        CHECK(x + w <= 128);
+        CHECK(y + h <= 128);
+        CHECK(c["picture"].get<std::string>().rfind("end-close-", 0) == 0);
+        auto img = load_image((folder / c["picture"].get<std::string>()).generic_string());
+        REQUIRE(img.ok());
+        CHECK(std::max(img->width, img->height) <= kPlayAutoCloseUpSide + 1);
+        CHECK(std::max(img->width, img->height) >= kPlayAutoCloseUpSide - 1);
+    }
+    const Json s = p.read_session(r);
+    CHECK(s["endCloseUps"].size() == 2);
+    CHECK(s["phases"][0]["closeUps"].size() == 2);
+
+    // play.report lists the crops with their picture, as absolute files.
+    Engine e;
+    EngineConfig c = p.config();
+    c.headless = true;
+    c.hotReload = false;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    auto rep = e.commands().call("play.report", Json{{"session", r["session"]}});
+    REQUIRE(rep.ok);
+    REQUIRE(rep.result["endCloseUps"].size() == 2);
+    CHECK(stdfs::exists(fs::path_from_utf8(rep.result["endCloseUps"][0]["picture"].get<std::string>())));
+    e.shutdown();
+
+    auto again = play_auto(p.config(true), o);  // the same seed: the same crops
+    REQUIRE(again.ok());
+    CHECK(again.value()["endCloseUps"] == r["endCloseUps"]);
+
+    o.closeUps = false;  // off by default: no crops, no files
+    auto plain = play_auto(p.config(true), o);
+    REQUIRE(plain.ok());
+    CHECK_FALSE(plain.value().contains("closeUps"));
+}
+
+TEST_CASE("play.auto closeUps: at most 8 per picture, a budget of its own that the notes say was reached, and an error "
+          "without screenshots") {
+    AutoProject p(true, "import { game } from \"factoria\";\n"
+                        "let n = 0;\ngame.autoplay((bot) => { if (n < 45) game.phase(\"stage \" + (++n)); return "
+                        "[\"move_right\"]; });\n");
+    write_close_up_scene(p, 12);
+    PlayAutoOptions o;
+    o.seconds = 3;
+    o.stuckSeconds = 3;
+    o.closeUps = true;
+    auto result = play_auto(p.config(true), o);
+    REQUIRE(result.ok());
+    const Json r = result.value();
+    if (notes_contain(r, "No screenshots")) {
+        MESSAGE("no graphics device on this machine: the close-up checks are skipped");
+        return;
+    }
+    CHECK(r["endCloseUps"].size() <= std::size_t(kPlayAutoMaxCloseUpsPerPicture));
+    CHECK(r["closeUps"].get<int>() == kPlayAutoMaxCloseUps);
+    CHECK(notes_contain(r, "most a session keeps: later pictures have none"));
+
+    PlayAutoOptions bad;
+    bad.closeUps = true;
+    bad.screenshots = false;
+    auto refused = play_auto(p.config(true), bad);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("/closeUps") != std::string::npos);
+    CHECK_FALSE(refused.error().hint.empty());
+}
+
+TEST_CASE("play.auto closeUps: a 3D character in front of a perspective camera gets a crop, one behind it none") {
+    AutoProject p;
+    p.write("scenes/main.scene.json",
+            R"({"format":"factoria.scene/1","entities":[
+        {"id":"cam","components":{"Transform":{"position":[0,1,10]},"Camera":{"projection":"perspective","fov":60}}},
+        {"id":"front","tags":["enemy"],"components":{"Transform":{"position":[0,1,0]},"CharacterController3D":{}}},
+        {"id":"behind","tags":["enemy"],"components":{"Transform":{"position":[0,1,20]},"CharacterController3D":{}}}]})");
+    PlayAutoOptions o;
+    o.seconds = 1;
+    o.stuckSeconds = 1;
+    o.closeUps = true;
+    auto result = play_auto(p.config(true), o);
+    REQUIRE(result.ok());
+    const Json r = result.value();
+    if (notes_contain(r, "No screenshots")) {
+        MESSAGE("no graphics device on this machine: the close-up checks are skipped");
+        return;
+    }
+    const Json& ups = r["endCloseUps"];
+    REQUIRE(ups.size() == 1);
+    CHECK(ups[0]["entity"] == "front");
+    // On the optical axis: the crop is centred on the screen (128 x 128 view).
+    const int x = ups[0]["rect"][0].get<int>(), y = ups[0]["rect"][1].get<int>(), w = ups[0]["rect"][2].get<int>(),
+              h = ups[0]["rect"][3].get<int>();
+    CHECK(x < 64);
+    CHECK(x + w > 64);
+    CHECK(y < 64);
+    CHECK(y + h > 64);
 }
 
 TEST_CASE("play.auto: the names of automatic sessions, and the pruning keeps the newest and never touches a person's "
