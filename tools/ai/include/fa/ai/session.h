@@ -9,6 +9,7 @@
 #include "fa/ai/config.h"
 #include "fa/ai/skills.h"
 #include "fa/ai/http.h"
+#include "fa/ai/memory.h"
 #include "fa/ai/mcp_client.h"
 #include "fa/ai/provider.h"
 #include "fa/ai/types.h"
@@ -151,6 +152,9 @@ struct PromptContext {
     // project that is not in the record (data, not
     // instructions), and lists its own skills in a fence even when the CLI lists skills itself. The default is the normal form.
     bool projectInTrustRecord = true;
+    // The project's memory (memory.h): what build_system_prompt puts, fenced as data, in "# Project context". Filled with
+    // memory_for_prompt(projectDir) by the caller; empty = no section.
+    std::vector<MemoryEntry> memory;
 };
 // The "External tools" section of the prompt of a role that got tool servers: each server with its note and how its tools are
 // named, and the rules for using them (they may cost credits; what they make comes into the project through assets_import).

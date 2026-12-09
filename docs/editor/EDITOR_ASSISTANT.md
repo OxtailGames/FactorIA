@@ -157,6 +157,11 @@ The height is kept with the layout.
   A Claude Code, Codex or other MCP client that waits for the card can hit its own tool-call timeout (often 60 to 120 seconds); if the
   call comes back abandoned the card stays, and approving it late still makes the picture, but the agent is not told: answer
   soon, or ask the agent to try again.
+- **Project memory.** The assistant remembers short facts, decisions and preferences about the project between chats (when you say
+  "always use the pixel font" it can keep that with `ai.memory_set`). They are stored in `.factoria/ai/memory.json` on this computer
+  (not in the project's git), the newest go into each chat's system prompt as data, and `ai.memory` lists them all. Put text between
+  `<private>` and `</private>` and it is never stored, nor written into `AGENTS.md` as a project fact. Details:
+  [AI_PROVIDERS_EXTENSIONS.md](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#project-memory).
 - Chats are saved in `.factoria/ai/chats/` after each answer and when a tab closes; the open tabs come back when the project opens.
 
 ### Several chats at once

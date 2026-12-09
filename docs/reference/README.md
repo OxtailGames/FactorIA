@@ -117,6 +117,9 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`ai.extensions`](commands/ai.md#aiextensions): Show the extensions (plugins, skills, hooks) AI runs load, per role, and what stops one from loading. _Since 0.11.0._
 - [`ai.hooks`](commands/ai.md#aihooks): List the hooks (programs and JavaScript modules run on events) and the recent runs of every hook. _Since 0.11.0._
 - [`ai.hooks_test`](commands/ai.md#aihooks_test-modifies-state): Run the configured hooks of one event with a sample input and show what they decide. _Since 0.11.0._
+- [`ai.memory`](commands/ai.md#aimemory): List the project memory: the facts, decisions and preferences the AI keeps about this project. _Not released yet._
+- [`ai.memory_delete`](commands/ai.md#aimemory_delete-modifies-state): Delete an entry of the project memory (and the links to it). _Not released yet._
+- [`ai.memory_set`](commands/ai.md#aimemory_set-modifies-state): Remember a fact, decision or preference about this project, or edit an entry of the memory. _Not released yet._
 - [`ai.models`](commands/ai.md#aimodels-modifies-state): List the models each AI provider offers (the values for roles.<role>.model).
 - [`ai.plugin_install`](commands/ai.md#aiplugin_install-modifies-state): Install a Claude Code marketplace plugin (the user's action) and add it to ai.json extensions. _Since 0.11.0._
 - [`ai.providers`](commands/ai.md#aiproviders): List configured AI providers and roles, or diagnose which ones are usable (doctor).

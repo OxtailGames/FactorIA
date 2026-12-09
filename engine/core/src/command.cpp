@@ -511,6 +511,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "ai.extensions",
                                                    "ai.hooks",
                                                    "ai.hooks_test",
+                                                   "ai.memory",
                                                    "ai.retrospective",
                                                    "ai.review",
                                                    "ai.review_feedback",

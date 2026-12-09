@@ -20,6 +20,7 @@
 #include "fa/ai/detect.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/mcp_client.h"
+#include "fa/ai/memory.h"
 #include "fa/ai/plugin_install.h"
 #include "fa/ai/project_settings.h"
 #include "fa/ai/retrospective.h"
@@ -534,6 +535,103 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             auto r = answer_fact(project_dir(), str(args, "id"), *answer, str(args, "line"));
             if (!r) throw CommandError("saver_failed", r.error().message, r.error().hint);
             return *r;
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "ai.memory";
+        info.category = "ai";
+        info.summary = "List the project memory: the facts, decisions and preferences the AI keeps about this project.";
+        info.description =
+            "The AI keeps short entries about THIS project between chats in .factoria/ai/memory.json (gitignored; "
+            "docs/AI_PROVIDERS_EXTENSIONS.md, Project memory). The newest entries are in the system prompt of the "
+            "editor AI; this lists them all. Returns {entries:[{id, kind fact|decision|preference, text, links:[id], "
+            "source user|ai|savers, created, lastSeen}], count, total}, newest lastSeen first. A memory file that "
+            "cannot "
+            "be read is an error with the JSON pointer of the problem; it is moved aside as memory.json.broken and the "
+            "memory starts empty. Read-only. Example: {\"kind\":\"decision\",\"query\":\"palette\",\"limit\":10}";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "kind":{"type":"string","enum":["fact","decision","preference"],"description":"Only entries of this kind."},
+            "query":{"type":"string","description":"Only entries whose text contains this (case-insensitive)."},
+            "limit":{"type":"integer","minimum":1,"description":"At most this many entries (default: all)."}},
+            "additionalProperties":false})");
+        info.readOnly = true;
+        registry.add(std::move(info), [project_dir](const Json& args) -> Json {
+            double limit = num(args, "limit", 0);
+            limit = std::clamp(limit, 0.0, 100000.0);
+            auto all = memory_list(project_dir(), "", "", 0);
+            if (!all) throw CommandError("memory_failed", all.error().message, all.error().hint);
+            auto r = memory_list(project_dir(), str(args, "kind"), str(args, "query"), static_cast<std::size_t>(limit));
+            if (!r) throw CommandError("invalid_arguments", r.error().message, r.error().hint);
+            Json entries = Json::array();
+            for (const MemoryEntry& e : *r) entries.push_back(memory_entry_json(e));
+            return Json::object({{"entries", std::move(entries)}, {"count", r->size()}, {"total", all->size()}});
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "ai.memory_set";
+        info.category = "ai";
+        info.summary = "Remember a fact, decision or preference about this project, or edit an entry of the memory.";
+        info.description =
+            "Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when "
+            "the user states a decision or a preference that later chats should know (\"always use the pixel font\"), "
+            "one short statement per entry. Text inside <private>...</private> is cut out before anything is stored; "
+            "a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. "
+            "`links` are ids of related entries; an unknown id is an error with a did-you-mean. Returns {stored, id, "
+            "created, privateRemoved, entry, note}. Example: {\"kind\":\"preference\",\"text\":\"Menus use the pixel "
+            "font at 16 px\"}";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "id":{"type":"string","description":"Edit this entry (an id from ai.memory). Leave out to add a new one."},
+            "kind":{"type":"string","enum":["fact","decision","preference"],"description":"fact: true about the project; decision: the user chose it; preference: how the user likes things done."},
+            "text":{"type":"string","description":"The statement, at most 1000 bytes. <private>...</private> spans are removed."},
+            "links":{"type":"array","items":{"type":"string"},"description":"Ids of related entries."},
+            "source":{"type":"string","enum":["user","ai"],"description":"Who said it (default ai; an edit keeps the entry's source)."}},
+            "required":["kind","text"],"additionalProperties":false})");
+        info.readOnly = false;
+        registry.add(std::move(info), [project_dir](const Json& args) -> Json {
+            MemoryEntry in;
+            in.id = str(args, "id");
+            in.kind = str(args, "kind");
+            in.text = str(args, "text");
+            in.source = str(args, "source");
+            if (const Json* links = child(args, "links"); links && links->is_array())
+                for (const Json& l : *links)
+                    if (l.is_string()) in.links.push_back(l.get<std::string>());
+            auto r = memory_upsert(project_dir(), std::move(in));
+            if (!r) throw CommandError("memory_failed", r.error().message, r.error().hint);
+            Json out = Json::object({{"stored", r->stored}, {"privateRemoved", r->privateRemoved}});
+            if (!r->stored) {
+                out["id"] = "";
+                out["created"] = false;
+                out["note"] = "Nothing was stored: the text was empty or only <private> text.";
+                return out;
+            }
+            out["id"] = r->entry.id;
+            out["created"] = r->created;
+            out["entry"] = memory_entry_json(r->entry);
+            out["note"] = r->privateRemoved ? "Stored without the <private> text." : "Stored.";
+            return out;
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "ai.memory_delete";
+        info.category = "ai";
+        info.summary = "Delete an entry of the project memory (and the links to it).";
+        info.description =
+            "Removes the entry `id` from .factoria/ai/memory.json and the links other entries had to it. "
+            "An unknown id is an error with a did-you-mean. Returns {id, deleted}. "
+            "Example: {\"id\":\"mem-3\"}";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "id":{"type":"string","description":"The entry's id, as ai.memory shows it."}},
+            "required":["id"],"additionalProperties":false})");
+        info.readOnly = false;
+        registry.add(std::move(info), [project_dir](const Json& args) -> Json {
+            const std::string id = str(args, "id");
+            auto r = memory_remove(project_dir(), id);
+            if (!r) throw CommandError("memory_failed", r.error().message, r.error().hint);
+            return Json::object({{"id", id}, {"deleted", true}});
         });
     }
     {
@@ -1163,6 +1261,9 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                 {"ai.savers", reads()},
                 {"ai.saver_group", writes_project()},  // .factoria/ai/savers.json
                 {"ai.saver_fact", writes_project()},   // the project's AGENTS.md
+                {"ai.memory", reads()},
+                {"ai.memory_set", writes_project()},     // .factoria/ai/memory.json
+                {"ai.memory_delete", writes_project()},  // .factoria/ai/memory.json
                 {"ai.plugin_install",
                  CapabilitySet{Capability::Read, Capability::WriteAnywhere, Capability::Process, Capability::Network}},
                 {"ai.run", agentRun},

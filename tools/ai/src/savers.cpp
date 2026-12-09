@@ -6,6 +6,7 @@
 #include <mutex>
 #include <sstream>
 
+#include "fa/ai/memory.h"
 #include "fa/ai/session.h"
 #include "fa/ai/tool_catalog.h"
 #include "fa/core/fs.h"
@@ -70,9 +71,11 @@ std::string fact_id(const std::string& command, const std::string& code) { retur
 
 // The one line for AGENTS.md.
 std::string fact_line(const std::string& command, const std::string& code, const std::string& message,
-                      const std::string& hint, const std::string& fixArgs) {
+                      const std::string& hintRaw, const std::string& fixArgsRaw) {
+    // What an error or the arguments carry may hold a <private> span the user wrote: it never reaches a proposed line.
+    const std::string hint = strip_private(hintRaw), fixArgs = strip_private(fixArgsRaw);
     std::string line = "- `" + command + "` fails with `" + code + "`";
-    if (!message.empty()) line += " (\"" + one_line(message, 110) + "\")";
+    if (const std::string pub = strip_private(message); !pub.empty()) line += " (\"" + one_line(pub, 110) + "\")";
     if (!fixArgs.empty()) line += "; a call that worked used `" + one_line(fixArgs, 100) + "`";
     if (!hint.empty())
         line += ". " + one_line(hint, 120);
@@ -280,7 +283,7 @@ bool propose_fact(std::string_view projectDir, std::string_view id, std::string_
     if (projectDir.empty() || id.empty()) return false;
     std::error_code ec;
     if (!fsys::is_directory(fsys::path(std::string(projectDir)), ec)) return false;
-    std::string text = one_line(std::string(line), 400);
+    std::string text = one_line(strip_private(line), 400);  // a <private> span is never proposed
     if (text.empty()) return false;
     if (text.rfind("- ", 0) != 0) text = "- " + text;
     std::lock_guard<std::mutex> lock(g_storeMutex);
@@ -410,7 +413,11 @@ Result<Json> answer_fact(std::string_view projectDir, std::string_view id, Saver
     Json out = Json::object({{"id", std::string(id)}, {"status", status_for(answer)}});
     if (answer == SaverAnswer::Accept) {
         std::string line =
-            std::string(lineOverride).empty() ? str(*f, "line") : one_line(std::string(lineOverride), 400);
+            std::string(lineOverride).empty() ? str(*f, "line") : one_line(strip_private(lineOverride), 400);
+        line = one_line(strip_private(line), 400);  // also what an older store kept
+        if (line.empty())
+            return make_error("The line is only <private> text, so nothing was written to AGENTS.md",
+                              "Pass `line` with the public part of the fact, or decline it.");
         if (line.rfind("- ", 0) != 0) line = "- " + line;
         const fsys::path file = fsys::path(std::string(projectDir)) / "AGENTS.md";
         std::string text;
