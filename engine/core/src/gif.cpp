@@ -261,7 +261,7 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
         std::vector<int> rowOf(std::size_t(r.h));
         if (interlaced) {
             int row = 0;
-            for (const auto [start, step] : {std::pair{0, 8}, std::pair{4, 8}, std::pair{2, 4}, std::pair{1, 2}})
+            for (const auto& [start, step] : {std::pair{0, 8}, std::pair{4, 8}, std::pair{2, 4}, std::pair{1, 2}})
                 for (int y = start; y < r.h; y += step) rowOf[std::size_t(row++)] = y;
         } else {
             for (int y = 0; y < r.h; ++y) rowOf[std::size_t(y)] = y;
