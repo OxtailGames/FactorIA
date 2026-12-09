@@ -17,10 +17,13 @@ struct Project {
         REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
         dir = tmp.sub("game");
     }
-    void file(const std::string& rel, const std::string& text) const { REQUIRE(fs::write_text(dir + "/" + rel, text).ok()); }
+    void file(const std::string& rel, const std::string& text) const {
+        REQUIRE(fs::write_text(dir + "/" + rel, text).ok());
+    }
 };
 
-const ValidationIssue* find(const std::vector<ValidationIssue>& list, const std::string& file, const std::string& pointer) {
+const ValidationIssue* find(const std::vector<ValidationIssue>& list, const std::string& file,
+                            const std::string& pointer) {
     for (const auto& i : list)
         if (i.file == file && i.pointer == pointer) return &i;
     return nullptr;
@@ -28,7 +31,8 @@ const ValidationIssue* find(const std::vector<ValidationIssue>& list, const std:
 
 }  // namespace
 
-TEST_CASE("validate: a good timeline adds nothing; a typo, a command that is not allowed and overlapping fades are errors at their pointer") {
+TEST_CASE("validate: a good timeline adds nothing; a typo, a command that is not allowed and overlapping fades are "
+          "errors at their pointer") {
     Project p;
     p.file("assets/sfx/hit.wav", "RIFF");
     p.file("assets/t/good.timeline.json", R"({"format":"factoria.timeline/1","duration":10,"tracks":[

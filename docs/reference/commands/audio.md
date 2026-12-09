@@ -4,7 +4,7 @@
 
 ## `audio.beats`
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Find the beats and bars of a song or any music file, in seconds, to cut or animate on the beat.
 

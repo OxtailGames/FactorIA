@@ -794,7 +794,7 @@ The renderer draws "stretch", "spatial" (an edge-adaptive upscale and a contrast
 
 ## `timeline.play` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Play a timeline document (*.timeline.json) from its start, or from `from` seconds.
 
@@ -811,7 +811,7 @@ Starts the Timeline component of `entity`, or, with only `path`, the Timeline en
 
 ## `timeline.seek` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Move a timeline to a time and show the picture there; nothing fires.
 
@@ -826,7 +826,7 @@ Sets the time of the Timeline of `entity` (the only one when it is not given) to
 
 ## `timeline.state`
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Which timelines play, and where they are.
 
@@ -840,7 +840,7 @@ Returns {timelines: [{id, path, playing, ended, time, duration, loop, speed}], c
 
 ## `timeline.stop` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Stop a playing timeline where it is.
 

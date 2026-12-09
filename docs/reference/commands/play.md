@@ -46,7 +46,7 @@ The score of a second is a weighted sum: inputs x1 (clicks, taps, key and action
 
 ## `play.check` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins.
 

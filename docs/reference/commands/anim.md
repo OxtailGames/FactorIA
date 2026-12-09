@@ -722,7 +722,7 @@ Capabilities: read
 
 ## `timeline.add_item` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Add an item to a track that has items (card, fade, sound, music, event, command, animation).
 
@@ -739,7 +739,7 @@ Capabilities: read, writeProject
 
 ## `timeline.add_track` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Add a track to a timeline: a property track (keys) or a track of items (cards, fades, sounds...).
 
@@ -763,7 +763,7 @@ Capabilities: read, writeProject
 
 ## `timeline.check`
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Read a timeline file and list every problem, with its JSON pointer and the fix.
 
@@ -779,7 +779,7 @@ Returns {ok, path, duration, tracks: [{index, name, kind, count}], errors: [{poi
 
 ## `timeline.create` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Write a new timeline file (*.timeline.json).
 
@@ -798,7 +798,7 @@ Creates the file with `duration` seconds and optionally its `tracks`, `markers` 
 
 ## `timeline.move_keys` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Move and scale a selection of keys of a property track in time.
 
@@ -818,7 +818,7 @@ Capabilities: read, writeProject
 
 ## `timeline.remove_item` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Remove an item from a track.
 
@@ -834,7 +834,7 @@ Capabilities: read, writeProject
 
 ## `timeline.remove_keys` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Remove keys of a property track by time.
 
@@ -850,7 +850,7 @@ Capabilities: read, writeProject
 
 ## `timeline.remove_track` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Remove a whole track (all its keys or items) from a timeline.
 
@@ -865,7 +865,7 @@ Capabilities: read, writeProject
 
 ## `timeline.restore` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Put a timeline file back to a whole document, or delete it: the undo and redo of the timeline.* edits.
 
@@ -880,7 +880,7 @@ Every editing command returns `undo` = {command: "timeline.restore", args: {path
 
 ## `timeline.set` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Set the duration, description or markers of a timeline.
 
@@ -897,7 +897,7 @@ Give any of `duration` (seconds), `doc` and `markers` (the WHOLE list of {t, nam
 
 ## `timeline.set_item` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Change keys of an item (move it, change its text, volume, fade...).
 
@@ -915,7 +915,7 @@ Capabilities: read, writeProject
 
 ## `timeline.set_keys` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Add or replace keys of a property track.
 
@@ -932,7 +932,7 @@ Each key is {t, value, interp?, in?, out?}: a key at an existing time REPLACES t
 
 ## `timeline.set_track` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Rename, mute, unmute or re-aim a track.
 
@@ -952,7 +952,7 @@ Give any of `name` (must stay unique), `muted`, `entity` (property and animation
 
 ## `timeline.snap` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Move cuts, keys and markers onto the beats, bars, half beats or markers of the music.
 

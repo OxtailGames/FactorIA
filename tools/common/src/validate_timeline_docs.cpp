@@ -67,8 +67,11 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
         }
         for (const TimelineIssue& i : issues)
             (i.error ? errors : warnings)
-                .push_back({rel, i.pointer, i.message,
-                            i.hint.empty() ? "Fix the timeline (docs/animation/ANIMATION_TIMELINE.md, schemas/timeline.schema.json)." : i.hint});
+                .push_back(
+                    {rel, i.pointer, i.message,
+                     i.hint.empty()
+                         ? "Fix the timeline (docs/animation/ANIMATION_TIMELINE.md, schemas/timeline.schema.json)."
+                         : i.hint});
     }
 }
 

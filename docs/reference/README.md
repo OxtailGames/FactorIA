@@ -23,7 +23,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [SpriteSkin](components/2d.md#spriteskin): Deforms the Sprite on the same entity with bones (docs/ANIMATION.md, "Bones and IK"): each vertex of the sprite's 2D mesh follows up to 4 bones, so one picture bends at an elbow or a tail without cutting it in pieces. _Since 0.7.0._
 - [Text](components/2d.md#text): Draws a string with a TrueType font (or the built-in font).
 - [Tilemap](components/2d.md#tilemap): A grid of tiles drawn from a tileset texture; tile index -1 is empty.
-- [Timeline](components/2d.md#timeline): A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. _Not released yet._
+- [Timeline](components/2d.md#timeline): A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. _Since 0.52.0._
 - [Tint](components/2d.md#tint): Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. _Since 0.4.0._
 - [Vfx](components/2d.md#vfx): A visual effect placed in the scene, like a prefab (docs/PARTICLES.md, "Effect documents"): plays the effect document `effect` (a *.vfx.json that bundles emitters, a light flash, sounds and commands such as a camera shake on one timeline). _Since 0.17.0._
 - [Water2D](components/2d.md#water2d): A rectangle of water: it reflects what is above its surface, refracts what is below it and waves along its top edge. _Since 0.34.0._
@@ -176,20 +176,20 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`ik3d.check`](commands/anim.md#ik3dcheck): Check the `solvers` of an IK3D component against a baked rig: types, keys, number ranges, bone names ('did you mean') and chains (root -> mid -> end). _Since 0.16.0._
 - [`ik3d.key`](commands/anim.md#ik3dkey-modifies-state): Solve a 3D IK solver (two-bone with pole, or look-at) on a clip's pose at a time and key the bones it moved: the way an IK handle poses a chain. _Since 0.16.0._
 - [`ik3d.solve`](commands/anim.md#ik3dsolve): Run one IK3D solver offline on a baked rig (its rest pose, or a clip's pose at a time) and report whether it reached, the error and where the bones ended up. _Since 0.16.0._
-- [`timeline.add_item`](commands/anim.md#timelineadd_item-modifies-state): Add an item to a track that has items (card, fade, sound, music, event, command, animation). _Not released yet._
-- [`timeline.add_track`](commands/anim.md#timelineadd_track-modifies-state): Add a track to a timeline: a property track (keys) or a track of items (cards, fades, sounds...). _Not released yet._
-- [`timeline.check`](commands/anim.md#timelinecheck): Read a timeline file and list every problem, with its JSON pointer and the fix. _Not released yet._
-- [`timeline.create`](commands/anim.md#timelinecreate-modifies-state): Write a new timeline file (*.timeline.json). _Not released yet._
-- [`timeline.move_keys`](commands/anim.md#timelinemove_keys-modifies-state): Move and scale a selection of keys of a property track in time. _Not released yet._
-- [`timeline.remove_item`](commands/anim.md#timelineremove_item-modifies-state): Remove an item from a track. _Not released yet._
-- [`timeline.remove_keys`](commands/anim.md#timelineremove_keys-modifies-state): Remove keys of a property track by time. _Not released yet._
-- [`timeline.remove_track`](commands/anim.md#timelineremove_track-modifies-state): Remove a whole track (all its keys or items) from a timeline. _Not released yet._
-- [`timeline.restore`](commands/anim.md#timelinerestore-modifies-state): Put a timeline file back to a whole document, or delete it: the undo and redo of the timeline.* edits. _Not released yet._
-- [`timeline.set`](commands/anim.md#timelineset-modifies-state): Set the duration, description or markers of a timeline. _Not released yet._
-- [`timeline.set_item`](commands/anim.md#timelineset_item-modifies-state): Change keys of an item (move it, change its text, volume, fade...). _Not released yet._
-- [`timeline.set_keys`](commands/anim.md#timelineset_keys-modifies-state): Add or replace keys of a property track. _Not released yet._
-- [`timeline.set_track`](commands/anim.md#timelineset_track-modifies-state): Rename, mute, unmute or re-aim a track. _Not released yet._
-- [`timeline.snap`](commands/anim.md#timelinesnap-modifies-state): Move cuts, keys and markers onto the beats, bars, half beats or markers of the music. _Not released yet._
+- [`timeline.add_item`](commands/anim.md#timelineadd_item-modifies-state): Add an item to a track that has items (card, fade, sound, music, event, command, animation). _Since 0.52.0._
+- [`timeline.add_track`](commands/anim.md#timelineadd_track-modifies-state): Add a track to a timeline: a property track (keys) or a track of items (cards, fades, sounds...). _Since 0.52.0._
+- [`timeline.check`](commands/anim.md#timelinecheck): Read a timeline file and list every problem, with its JSON pointer and the fix. _Since 0.52.0._
+- [`timeline.create`](commands/anim.md#timelinecreate-modifies-state): Write a new timeline file (*.timeline.json). _Since 0.52.0._
+- [`timeline.move_keys`](commands/anim.md#timelinemove_keys-modifies-state): Move and scale a selection of keys of a property track in time. _Since 0.52.0._
+- [`timeline.remove_item`](commands/anim.md#timelineremove_item-modifies-state): Remove an item from a track. _Since 0.52.0._
+- [`timeline.remove_keys`](commands/anim.md#timelineremove_keys-modifies-state): Remove keys of a property track by time. _Since 0.52.0._
+- [`timeline.remove_track`](commands/anim.md#timelineremove_track-modifies-state): Remove a whole track (all its keys or items) from a timeline. _Since 0.52.0._
+- [`timeline.restore`](commands/anim.md#timelinerestore-modifies-state): Put a timeline file back to a whole document, or delete it: the undo and redo of the timeline.* edits. _Since 0.52.0._
+- [`timeline.set`](commands/anim.md#timelineset-modifies-state): Set the duration, description or markers of a timeline. _Since 0.52.0._
+- [`timeline.set_item`](commands/anim.md#timelineset_item-modifies-state): Change keys of an item (move it, change its text, volume, fade...). _Since 0.52.0._
+- [`timeline.set_keys`](commands/anim.md#timelineset_keys-modifies-state): Add or replace keys of a property track. _Since 0.52.0._
+- [`timeline.set_track`](commands/anim.md#timelineset_track-modifies-state): Rename, mute, unmute or re-aim a track. _Since 0.52.0._
+- [`timeline.snap`](commands/anim.md#timelinesnap-modifies-state): Move cuts, keys and markers onto the beats, bars, half beats or markers of the music. _Since 0.52.0._
 
 ### [api](commands/api.md)
 
@@ -201,18 +201,18 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 - [`assets.analyze_audio`](commands/assets.md#assetsanalyze_audio-modifies-state): Measure the loudness of a sound (or of every sound) and keep the result in assets.json. _Since 0.1.6._
 - [`assets.animate_svg`](commands/assets.md#assetsanimate_svg-modifies-state): Draw an animation with code (a JS module that returns the SVG of each frame, or an SVG with SMIL) and bake it into a sprite sheet PNG plus its `sheet` entry, offline: no provider, no key. _Since 0.6.0._
-- [`assets.bake_directions`](commands/assets.md#assetsbake_directions-modifies-state): Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette. _Not released yet._
+- [`assets.bake_directions`](commands/assets.md#assetsbake_directions-modifies-state): Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette. _Since 0.51.0._
 - [`assets.bake_sheet`](commands/assets.md#assetsbake_sheet-modifies-state): Bake an entity the engine draws (a prefab, or an entity of a scene) into a sprite sheet: Shape2D, tweens, particles and scripts play and are captured frame by frame. _Since 0.6.0._
 - [`assets.check_art`](commands/assets.md#assetscheck_art-modifies-state): Check pictures against the house style and how they read in the game: palette fit, contrast over the real backgrounds, readability at phone and desktop size, halos on alpha edges, and set consistency; returns an annotated picture. _Since 0.16.0._
 - [`assets.check_mix`](commands/assets.md#assetscheck_mix-modifies-state): Measure every sound of the project together: loudness per bus, music masking effects, clicks, loop seams, clipping, true peak; each finding has a fix. _Since 0.16.0._
-- [`assets.check_set`](commands/assets.md#assetscheck_set-modifies-state): Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix. _Not released yet._
+- [`assets.check_set`](commands/assets.md#assetscheck_set-modifies-state): Check the pictures of one kit (a tileset, the props of a level) against each other: the ones that break the kit's palette, texel density or scale, named against the kit's median with the fix. _Since 0.51.0._
 - [`assets.contact_sheet`](commands/assets.md#assetscontact_sheet-modifies-state): Look at a set of images (or .glb models) side by side at their on-screen size, over light, dark and camera-colour backgrounds and in greyscale, labelled with their file names. _Since 0.16.0._
 - [`assets.convert_audio`](commands/assets.md#assetsconvert_audio-modifies-state): Convert a WAV in the project to Ogg Vorbis (smaller, streams well) and record where it came from. _Since 0.3.0._
 - [`assets.directions_from_image`](commands/assets.md#assetsdirections_from_image-modifies-state): Make walk sheets for every direction from ONE illustration, cleaned and checked against it. _Since 0.47.0._
 - [`assets.disclosure`](commands/assets.md#assetsdisclosure): Write the AI-generated content disclosure for store forms (Steam) from the provenance records. _Since 0.1.6._
 - [`assets.draw_capsules`](commands/assets.md#assetsdraw_capsules-modifies-state): Make the store page images (capsules, heroes, covers, screenshots) at each store's sizes from one piece of key art and a logo. _Since 0.2.0._
 - [`assets.draw_icon`](commands/assets.md#assetsdraw_icon-modifies-state): Draw the game's icon (1024x1024 PNG) and the Android adaptive-icon foreground from shapes and text, no image provider needed. _Since 0.2.0._
-- [`assets.export_gif`](commands/assets.md#assetsexport_gif-modifies-state): Play a clip of a sprite sheet out into an animated GIF (palette, loop, integer scale, baseline alignment), with the loop-seam check. _Not released yet._
+- [`assets.export_gif`](commands/assets.md#assetsexport_gif-modifies-state): Play a clip of a sprite sheet out into an animated GIF (palette, loop, integer scale, baseline alignment), with the loop-seam check. _Since 0.51.0._
 - [`assets.generate_image`](commands/assets.md#assetsgenerate_image-modifies-state): Generate a PNG image with the image asset provider and record where it came from. _Since 0.1.6._
 - [`assets.generate_loop`](commands/assets.md#assetsgenerate_loop-modifies-state): Make a seamless loop offline (a wind or fire bed, a clock, a drone or chord pad) as a WAV or Ogg: no provider, no key. _Since 0.3.0._
 - [`assets.generate_model`](commands/assets.md#assetsgenerate_model-modifies-state): Generate a 3D model with the model3d asset provider and record where it came from. _Since 0.1.6._
@@ -222,8 +222,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.generate_texture`](commands/assets.md#assetsgenerate_texture-modifies-state): Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, noise, gradient, vignette) offline: a seeded PNG, no provider and no key. _Since 0.4.0._
 - [`assets.generate_voice`](commands/assets.md#assetsgenerate_voice-modifies-state): Generate spoken audio from text with the voice asset provider and record where it came from. _Since 0.1.6._
 - [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
-- [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Not released yet._
-- [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made: the recipe inside a baked PNG, compared with assets.json. _Not released yet._
+- [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
+- [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made: the recipe inside a baked PNG, compared with assets.json. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
 - [`assets.pack_atlas`](commands/assets.md#assetspack_atlas-modifies-state): Pack a folder of images into one atlas PNG and write the frame table (rect and pivot per frame) that a Sprite's `region` reads. _Since 0.3.0._
 - [`assets.pick`](commands/assets.md#assetspick-modifies-state): Keep the candidate the person chose: it becomes the slot, the others are dropped. _Since 0.18.0._
@@ -269,7 +269,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`image.normal.generate`](commands/assets.md#imagenormalgenerate-modifies-state): Make a tangent-space normal map from a layer or the whole picture as a new hidden pixels layer, ready to paint, smooth, flip and export. _Since 0.34.0._
 - [`image.paint`](commands/assets.md#imagepaint-modifies-state): Paint round-brush strokes onto a pixels layer of an image document (deterministic stamping), creating the layer's PNG when asked. _Since 0.16.0._
 - [`image.palette`](commands/assets.md#imagepalette-modifies-state): Show or change the palette and the colour ramps that indexed pixel-art layers of an image document are locked to. _Since 0.16.0._
-- [`image.palette.generate`](commands/assets.md#imagepalettegenerate-modifies-state): Build a palette of colour ramps by parameters (hues, shades per ramp, hue shift, saturation, value), check it and save it as a palette file. _Not released yet._
+- [`image.palette.generate`](commands/assets.md#imagepalettegenerate-modifies-state): Build a palette of colour ramps by parameters (hues, shades per ramp, hue shift, saturation, value), check it and save it as a palette file. _Since 0.51.0._
 - [`image.palette.import`](commands/assets.md#imagepaletteimport-modifies-state): Read a palette file (.pal, .gpl, .hex, a picture) or a built-in palette and return its colours; optionally keep it as a .hex file of the project. _Since 0.46.0._
 - [`image.palette.list`](commands/assets.md#imagepalettelist): List the built-in colour palettes (1bit, handheld4, pc16, ...) with their colours. _Since 0.46.0._
 - [`image.palette.move`](commands/assets.md#imagepalettemove-modifies-state): Move one colour of an image document's palette to another position; the pixels follow it, so the picture does not change. _Since 0.16.0._
@@ -293,7 +293,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`image.tile.set`](commands/assets.md#imagetileset-modifies-state): Turn tile mode (wrap-around editing) on or off for an image document. _Since 0.16.0._
 - [`image.tileset.build`](commands/assets.md#imagetilesetbuild-modifies-state): Make an autotile tileset (16 or 47 tiles) from a few parts (inside, edge, corner), bake the sheet and write the Tilemap rules. _Since 0.16.0._
 - [`image.tileset.check`](commands/assets.md#imagetilesetcheck): Check an autotile tileset: every part is one tile big, and every pair of tiles that can touch in a map fits. _Since 0.16.0._
-- [`image.tileset.extract`](commands/assets.md#imagetilesetextract-modifies-state): Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it. _Not released yet._
+- [`image.tileset.extract`](commands/assets.md#imagetilesetextract-modifies-state): Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it. _Since 0.51.0._
 - [`image.tileset.info`](commands/assets.md#imagetilesetinfo): Explain the parts of an autotile tileset and list its tiles (slot, neighbours, position in the sheet). _Since 0.16.0._
 - [`image.tileset.rules`](commands/assets.md#imagetilesetrules-modifies-state): Write the Tilemap autotile rules file of a tileset layer (the recipe command that keeps it current). _Since 0.16.0._
 - [`image.to_pixel_art`](commands/assets.md#imageto_pixel_art-modifies-state): Turn a painted, generated or imported picture (a layer or a PNG) into palette-exact pixel art: area-aware downscale, quantize, clean up, into an indexed layer. _Since 0.16.0._
@@ -306,7 +306,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`model.bake_impostor`](commands/assets.md#modelbake_impostor-modifies-state): Bake an impostor atlas of a model: pictures from many directions that a camera-facing quad shows far away. _Since 0.35.0._
 - [`model.bake_maps`](commands/assets.md#modelbake_maps-modifies-state): Bake a model's ambient occlusion, curvature and thickness maps in its UV atlas and measure them (nothing is written): the masks that texturing wear is built from. Returns the maps as pictures. _Since 0.16.0._
 - [`model.check`](commands/assets.md#modelcheck): Measure a model document's mesh for faults an artist finds by eye: scale, origin, flipped or inconsistent triangles, open and non-manifold edges, degenerate triangles, platform budgets. Each finding says where, what and how to fix. _Since 0.16.0._
-- [`model.compare_reference`](commands/assets.md#modelcompare_reference-modifies-state): Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ. _Not released yet._
+- [`model.compare_reference`](commands/assets.md#modelcompare_reference-modifies-state): Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ. _Since 0.50.0._
 - [`model.create`](commands/assets.md#modelcreate-modifies-state): Write a new model document (a tree of primitives, modifiers, groups and transforms) and bake it to a .glb. _Since 0.16.0._
 - [`model.decal`](commands/assets.md#modeldecal-modifies-state): Add, replace, remove or clear the decals of a model document: pictures (logos, stains, markings) projected on its surface and baked into the texture. _Since 0.16.0._
 - [`model.edit`](commands/assets.md#modeledit-modifies-state): Add, change, remove or move one node of a model document by its id (or JSON pointer), or change its materials, output or note; then bake it. _Since 0.16.0._
@@ -362,9 +362,9 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin3d.preview`](commands/assets.md#skin3dpreview-modifies-state): Draw the skin weights of a rig: a heat map of one bone or one colour per bone, and optionally the model bent at a bone to see how the skin deforms; returns the PNG. _Since 0.16.0._
 - [`skin3d.set`](commands/assets.md#skin3dset-modifies-state): Give a bone an exact weight on the vertices of a part or a selection; the other bones share the rest. _Since 0.16.0._
 - [`skin3d.smooth`](commands/assets.md#skin3dsmooth-modifies-state): Smooth the weights over the surface on the vertices of a part or a selection, to soften a crease at a joint. _Since 0.16.0._
-- [`style.add_reference`](commands/assets.md#styleadd_reference-modifies-state): Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated. _Not released yet._
+- [`style.add_reference`](commands/assets.md#styleadd_reference-modifies-state): Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated. _Since 0.50.0._
 - [`style.ignore`](commands/assets.md#styleignore-modifies-state): Skip style rules for a file, folder or glob (all rules, or only the rules you name); recorded in assets.json style.ignore. _Since 0.23.0._
-- [`style.reference_brief`](commands/assets.md#stylereference_brief-modifies-state): Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm. _Not released yet._
+- [`style.reference_brief`](commands/assets.md#stylereference_brief-modifies-state): Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm. _Since 0.50.0._
 - [`style.set_role`](commands/assets.md#styleset_role-modifies-state): Give every asset that matches a path or glob a role (ui, icon, effect); the style rules that do not apply to the role are turned off for them. _Since 0.23.0._
 - [`vector.add`](commands/assets.md#vectoradd-modifies-state): Add a path, rectangle, ellipse or line to an SVG. _Since 0.16.0._
 - [`vector.align`](commands/assets.md#vectoralign-modifies-state): Align SVG elements to each other, the canvas or a key element. _Since 0.16.0._
@@ -399,7 +399,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [audio](commands/audio.md)
 
-- [`audio.beats`](commands/audio.md#audiobeats): Find the beats and bars of a song or any music file, in seconds, to cut or animate on the beat. _Not released yet._
+- [`audio.beats`](commands/audio.md#audiobeats): Find the beats and bars of a song or any music file, in seconds, to cut or animate on the beat. _Since 0.52.0._
 - [`audio.bus`](commands/audio.md#audiobus-modifies-state): Set a bus's volume and effects (low-pass, reverb, ducking), or read its state. _Since 0.3.0._
 - [`audio.log`](commands/audio.md#audiolog): List the sounds played so far (clip path, frame, volume, bus, source entity), oldest first.
 - [`audio.music`](commands/audio.md#audiomusic-modifies-state): Drive a MusicPlayer: play, stop, setIntensity, goToSection, playStinger or crossfadeTo. _Since 0.16.0._
@@ -516,10 +516,10 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`render.reset_post_history`](commands/game.md#renderreset_post_history-modifies-state): Start again the history of the custom post passes that read their own output of the frame before (fa_history). _Since 0.32.0._
 - [`render.supports`](commands/game.md#rendersupports): What this renderer can do on this graphics backend and GPU: float targets, linear colour, HDR output, post effects. _Since 0.31.0._
 - [`render.upscaler`](commands/game.md#renderupscaler-modifies-state): Reads or changes the upscaler setting: how a picture drawn at a lower resolution reaches the screen. _Since 0.36.0._
-- [`timeline.play`](commands/game.md#timelineplay-modifies-state): Play a timeline document (*.timeline.json) from its start, or from `from` seconds. _Not released yet._
-- [`timeline.seek`](commands/game.md#timelineseek-modifies-state): Move a timeline to a time and show the picture there; nothing fires. _Not released yet._
-- [`timeline.state`](commands/game.md#timelinestate): Which timelines play, and where they are. _Not released yet._
-- [`timeline.stop`](commands/game.md#timelinestop-modifies-state): Stop a playing timeline where it is. _Not released yet._
+- [`timeline.play`](commands/game.md#timelineplay-modifies-state): Play a timeline document (*.timeline.json) from its start, or from `from` seconds. _Since 0.52.0._
+- [`timeline.seek`](commands/game.md#timelineseek-modifies-state): Move a timeline to a time and show the picture there; nothing fires. _Since 0.52.0._
+- [`timeline.state`](commands/game.md#timelinestate): Which timelines play, and where they are. _Since 0.52.0._
+- [`timeline.stop`](commands/game.md#timelinestop-modifies-state): Stop a playing timeline where it is. _Since 0.52.0._
 - [`vfx.budget`](commands/game.md#vfxbudget): What an effect document costs on a phone: live particles and the screen they cover, with the fixes. _Since 0.17.0._
 - [`vfx.check`](commands/game.md#vfxcheck): Read an effect document (*.vfx.json) and list every problem, with its JSON pointer and the fix. _Since 0.17.0._
 - [`vfx.filmstrip`](commands/game.md#vfxfilmstrip-modifies-state): Film an effect playing in the game: one picture with a grid of frames, to see its timing and look at once. _Since 0.17.0._
@@ -583,8 +583,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 ### [play](commands/play.md)
 
 - [`play.auto`](commands/play.md#playauto-modifies-state): Let the game play itself, headless and fast, and write the run as a play session: phases, score, how it ended, problems found, pictures. _Since 0.18.0._
-- [`play.best_window`](commands/play.md#playbest_window-modifies-state): Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers). _Not released yet._
-- [`play.check`](commands/play.md#playcheck-modifies-state): Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins. _Not released yet._
+- [`play.best_window`](commands/play.md#playbest_window-modifies-state): Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers). _Since 0.50.0._
+- [`play.check`](commands/play.md#playcheck-modifies-state): Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins. _Since 0.52.0._
 - [`play.report`](commands/play.md#playreport): What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
 - [`play.sessions`](commands/play.md#playsessions): List the recent play sessions (recorded by the editor on Play .. Stop, or by play.auto), newest first.
 - [`play.to_test`](commands/play.md#playto_test-modifies-state): Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees. _Since 0.49.0._
@@ -640,15 +640,15 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [review](commands/review.md)
 
-- [`review.build_to`](commands/review.md#reviewbuild_to-modifies-state): Build or change a scene towards a reference picture or video: a loop of review.fix_step, each step kept only if it wins a blind A/B, under a budget, until the differences stop falling. _Not released yet._
-- [`review.cleanup`](commands/review.md#reviewcleanup-modifies-state): Delete the candidate files a review pick moved away long ago, and the folders of sheets that were never finished. _Since 0.18.0._
-- [`review.compare`](commands/review.md#reviewcompare-modifies-state): Capture the game next to a reference picture or video and list the biggest differences: palette, value, saturation, silhouette and UI scale. _Not released yet._
-- [`review.fix_step`](commands/review.md#reviewfix_step-modifies-state): One round of making the game closer to a reference: the art critic words a fix for the biggest measured difference, the artist applies it, and the change stays only if it wins a blind A/B. _Not released yet._
+- [`review.build_to`](commands/review.md#reviewbuild_to-modifies-state): Build or change a scene towards a reference picture or video: a loop of review.fix_step, each step kept only if it wins a blind A/B, under a budget, until the differences stop falling. _Since 0.50.0._
+- [`review.cleanup`](commands/review.md#reviewcleanup-modifies-state): Delete the candidate files a review pick moved away long ago, the folders of sheets that were never finished and the old fix-step and build folders. _Since 0.18.0._
+- [`review.compare`](commands/review.md#reviewcompare-modifies-state): Capture the game next to a reference picture or video and list the biggest differences: palette, value, saturation, silhouette and UI scale. _Since 0.50.0._
+- [`review.fix_step`](commands/review.md#reviewfix_step-modifies-state): One round of making the game closer to a reference: the art critic words a fix for the biggest measured difference, the artist applies it, and the change stays only if it wins a blind A/B. _Since 0.50.0._
 - [`review.info`](commands/review.md#reviewinfo): The manifest of one review sheet (items, facts, the choice) and its picture. _Since 0.18.0._
 - [`review.list`](commands/review.md#reviewlist): List the review sheets of the project, newest first, with what was picked. _Since 0.18.0._
 - [`review.pick`](commands/review.md#reviewpick-modifies-state): Record which numbered thumbnail of a review sheet the person chose, and move the other candidates' files away (the pick itself deletes nothing; review.cleanup deletes the dropped files after 7 days, or never with droppedDays 0). _Since 0.18.0._
 - [`review.sheet`](commands/review.md#reviewsheet-modifies-state): Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, vector art, effects, model variants) so a person can answer with one number. _Since 0.18.0._
-- [`video.check`](commands/review.md#videocheck-modifies-state): Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a store's safe margins, a soundtrack too loud, too quiet, clipping or silent. _Not released yet._
+- [`video.check`](commands/review.md#videocheck-modifies-state): Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a store's safe margins, a soundtrack too loud, too quiet, clipping or silent. _Since 0.52.0._
 
 ### [scene](commands/scene.md)
 

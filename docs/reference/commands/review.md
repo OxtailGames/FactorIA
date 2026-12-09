@@ -154,7 +154,7 @@ How each is drawn: images and vector art on the CPU as they are; a level on the 
 
 ## `video.check` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.52.0.
 
 Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a store's safe margins, a soundtrack too loud, too quiet, clipping or silent.
 

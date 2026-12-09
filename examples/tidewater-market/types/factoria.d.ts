@@ -3657,74 +3657,74 @@ declare module "factoria" {
 
   /**
    * One Timeline component as timeline.state() and the other timeline calls report it.
-   * @since unreleased
+   * @since 0.52.0
    */
   export interface TimelineState {
     /**
      * The entity's id.
-     * @since unreleased
+     * @since 0.52.0
      */
     id: string;
     /**
      * The document the Timeline plays.
-     * @since unreleased
+     * @since 0.52.0
      */
     path: string;
     /**
      * True while it advances.
-     * @since unreleased
+     * @since 0.52.0
      */
     playing: boolean;
     /**
      * True when a timeline that does not loop reached its end and has not played since.
-     * @since unreleased
+     * @since 0.52.0
      */
     ended: boolean;
     /**
      * Seconds into the timeline (rounded to milliseconds).
-     * @since unreleased
+     * @since 0.52.0
      */
     time: number;
     /**
      * Length of the document in seconds; 0 until the first step after it was started.
-     * @since unreleased
+     * @since 0.52.0
      */
     duration: number;
     /**
      * Whether it starts again at the end.
-     * @since unreleased
+     * @since 0.52.0
      */
     loop: boolean;
     /**
      * Timeline.speed.
-     * @since unreleased
+     * @since 0.52.0
      */
     speed: number;
   }
 
   /**
    * Timeline documents (*.timeline.json, docs/animation/ANIMATION_TIMELINE.md): tracks on one time line (entity and camera moves, cards, fades, sounds, music, events, commands). The same as the timeline.* commands; the timeline follows the game clock in fixed steps.
-   * @since unreleased
+   * @since 0.52.0
    */
   export interface TimelineAPI {
     /**
      * Plays a timeline from its start (or from `options.from` seconds; its items at that time fire, the ones before do not). `target` is an Entity with a Timeline component (or its id), or the path of a document (a string ending in ".timeline.json"): a path plays it on the Timeline entity that already has it, or on one the call makes. Without a target it is the only Timeline of the scene. `loop` replaces Timeline.loop. The file is read and checked now: an unreadable or invalid one throws with the JSON pointer of the problem. At its end it sends the game event "timeline.ended" {id, path, time}, so a script can wait for it with world.on.
-     * @since unreleased
+     * @since 0.52.0
      */
     play(target?: Entity | string, options?: { from?: number; loop?: boolean }): TimelineState;
     /**
      * Stops a timeline where it is (every playing one without an argument): its music stops and its cards and fades go. What its property tracks wrote stays. No "timeline.ended" event.
-     * @since unreleased
+     * @since 0.52.0
      */
     stop(entity?: Entity | string): void;
     /**
      * Moves a timeline to `t` seconds (clamped to its length). Its property tracks, cards and fades show that time at the next step; no sound, event or command of the time skipped fires.
-     * @since unreleased
+     * @since 0.52.0
      */
     seek(t: number, entity?: Entity | string): TimelineState;
     /**
      * The Timeline components of the scene (or of `entity`): id, path, playing, ended, time, duration, loop, speed.
-     * @since unreleased
+     * @since 0.52.0
      */
     state(entity?: Entity | string): TimelineState[];
   }
@@ -5598,7 +5598,7 @@ declare module "factoria" {
 
   /**
    * Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call.
-   * @since unreleased
+   * @since 0.52.0
    */
   export const timeline: TimelineAPI;
 
@@ -11582,42 +11582,42 @@ declare module "factoria" {
    * A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. Property tracks move any field of any entity (a camera track moves the Camera component), animation items start clips, and cards (text), fades, sounds, music, events for scripts and a few commands happen at their time. `autoplay` starts it when the scene starts, or set `playing` to true (also `timeline.play`, and `fa.timeline.play()` in scripts); `factoria run --record-video` records it. Entity names in the document are resolved from this entity down (or by id). The time follows the game clock (it pauses with time.scale 0) and uses no clock or random numbers of its own: the same timeline at the same steps does the same on every run.
    * 
    * Category: 2D
-   * @since unreleased
+   * @since 0.52.0
    */
   export interface TimelineComponent {
     /**
      * Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A file that is missing or has errors is logged once, with the JSON pointer of the first problem, and nothing plays. (asset path: timeline)
-     * @since unreleased
+     * @since 0.52.0
      */
     path: string;
     /**
      * True: the timeline starts by itself the first time the system sees this entity active (scene start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true.
-     * @since unreleased
+     * @since 0.52.0
      */
     autoplay: boolean;
     /**
      * True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the game event "timeline.ended", holds its last picture and `playing` becomes false.
-     * @since unreleased
+     * @since 0.52.0
      */
     loop: boolean;
     /**
      * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false).
-     * @since unreleased
+     * @since 0.52.0
      */
     speed: number;
     /**
      * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends.
-     * @since unreleased
+     * @since 0.52.0
      */
     playing: boolean;
     /**
      * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`.
-     * @since unreleased
+     * @since 0.52.0
      */
     time: number;
     /**
      * Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only.
-     * @since unreleased
+     * @since 0.52.0
      */
     readonly duration: number;
   }
