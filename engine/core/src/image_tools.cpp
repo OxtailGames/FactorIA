@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "fa/core/det_math.h"
 #include "fa/core/strings.h"
 
 namespace fa {
@@ -309,6 +310,27 @@ Image normal_map_from_height_image(const Image& grey, double strength) {
     std::vector<double> hf(std::size_t(grey.width) * std::size_t(grey.height));
     for (std::size_t i = 0; i < hf.size(); ++i) hf[i] = luminance01(&grey.rgba[i * 4]);
     return normal_map_from_height(hf, grey.width, grey.height, false, strength);
+}
+
+double relative_luminance(const std::uint8_t* px) {
+    static const std::array<double, 256> linear = [] {
+        std::array<double, 256> t{};
+        for (int i = 0; i < 256; ++i) {
+            const double c = i / 255.0;
+            t[std::size_t(i)] = c <= 0.04045 ? c / 12.92 : det::f64::pow((c + 0.055) / 1.055, 2.4);
+        }
+        return t;
+    }();
+    return 0.2126 * linear[px[0]] + 0.7152 * linear[px[1]] + 0.0722 * linear[px[2]];
+}
+
+double contrast_ratio_of(double luminanceA, double luminanceB) {
+    const double lighter = std::max(luminanceA, luminanceB), darker = std::min(luminanceA, luminanceB);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+double contrast_ratio(const std::uint8_t* pxA, const std::uint8_t* pxB) {
+    return contrast_ratio_of(relative_luminance(pxA), relative_luminance(pxB));
 }
 
 }  // namespace fa

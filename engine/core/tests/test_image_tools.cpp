@@ -322,3 +322,21 @@ TEST_CASE("image tools: luminance01 weighs the 8-bit channels as Rec. 709 and ig
     CHECK(luminance01(green) == doctest::Approx(0.7152));
     CHECK(luminance01(blue) == doctest::Approx(0.0722));
 }
+
+TEST_CASE("image tools: contrast_ratio gives the WCAG 2.x ratios") {
+    const std::uint8_t white[4] = {255, 255, 255, 255}, black[4] = {0, 0, 0, 255};
+    const std::uint8_t grey767676[4] = {0x76, 0x76, 0x76, 255}, grey777777[4] = {0x77, 0x77, 0x77, 255};
+    const std::uint8_t grey595959[4] = {0x59, 0x59, 0x59, 255}, blue[4] = {0, 0, 255, 255};
+    CHECK(contrast_ratio(black, white) == doctest::Approx(21.0));
+    CHECK(contrast_ratio(white, black) == doctest::Approx(21.0));
+    CHECK(contrast_ratio(white, white) == doctest::Approx(1.0));
+    // The known borderline greys on white: #767676 is the lightest grey that passes 4.5:1, #777777 just fails.
+    CHECK(contrast_ratio(grey767676, white) == doctest::Approx(4.54).epsilon(0.002));
+    CHECK(contrast_ratio(grey777777, white) == doctest::Approx(4.48).epsilon(0.002));
+    CHECK(contrast_ratio(grey595959, white) == doctest::Approx(7.0).epsilon(0.005));
+    CHECK(contrast_ratio(blue, white) == doctest::Approx(8.59).epsilon(0.002));
+    CHECK(relative_luminance(white) == doctest::Approx(1.0));
+    CHECK(relative_luminance(black) == 0.0);
+    CHECK(relative_luminance(blue) == doctest::Approx(0.0722));
+    CHECK(contrast_ratio_of(1.0, 0.0) == doctest::Approx(21.0));
+}

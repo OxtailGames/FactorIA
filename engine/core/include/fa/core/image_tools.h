@@ -90,4 +90,16 @@ double luminance01(const std::uint8_t* px);
 // The normal map of a grey image used as a height field (white = high; the luminance of the pixels, alpha ignored).
 Image normal_map_from_height_image(const Image& grey, double strength);
 
+// ---- Contrast (WCAG 2.x) -----------------------------------------------------------------------------------------
+
+// The relative luminance of an sRGB colour as WCAG 2.x defines it, 0 (black) to 1 (white): each 8-bit channel is linearised
+// (c / 12.92 up to 0.04045, ((c + 0.055) / 1.055)^2.4 above) and weighted 0.2126, 0.7152, 0.0722. `px` points at the R byte
+// of an RGBA pixel (alpha ignored). Not luminance01, which weights the gamma-encoded bytes.
+double relative_luminance(const std::uint8_t* px);
+// The contrast ratio of two relative luminances (0..1), (lighter + 0.05) / (darker + 0.05): 1 for equal colours, 21 for black on
+// white; the order of the arguments does not matter.
+double contrast_ratio_of(double luminanceA, double luminanceB);
+// The contrast ratio of two RGBA pixels (alpha ignored). WCAG asks 4.5 for normal text and 3 for large text.
+double contrast_ratio(const std::uint8_t* pxA, const std::uint8_t* pxB);
+
 }  // namespace fa
