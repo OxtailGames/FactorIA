@@ -293,6 +293,12 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                ai_roles_summary();
     };
     ai.push_back(std::move(roles));
+    ai.push_back(with(menu::action(
+                          "Memory...", [this] { open_ai_memory(); }, !projectDir_.empty()),
+                      "menu:ai-memory",
+                      "What the assistant remembers about this project between chats: facts, decisions and "
+                      "preferences.\n"
+                      "Search them, edit or delete one, add your own, and Tidy the duplicates"));
 
     // ---- Help
     std::vector<Item> help;

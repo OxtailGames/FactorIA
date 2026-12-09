@@ -177,6 +177,10 @@ cannot be saved (the file is locked or cannot be written) the chat says so in an
 `deleted` list, the last 200, newest last (a merge puts there both the entry that went away and the old text of the one that stayed; when the list is full the automatic ones go first and a deletion a person made last). `ai.memory {deleted: true}` lists them with `deletedAt` and `reason`, and
 `ai.memory_set {restore: id}` brings one back with the same id (links to entries that are gone are left out).
 
+**In the editor.** AI > Memory... is a window for all of this: the entries by kind with their source, a search, edit in place,
+delete after a question, add, the recently removed with Restore, links as chips, and Tidy with a preview before Apply
+([the Memory window](../editor/EDITOR_ASSISTANT.md#memory-window)).
+
 Commands: `ai.memory {kind?, query?, limit?, deleted?}` (read-only; `query` is a case-insensitive substring of the text),
 `ai.memory_set {id?, kind, text, links?, source?}` (adds, or edits the entry `id`; returns the id) or `ai.memory_set {restore}`,
 `ai.memory_delete {id}` (removes the entry and the links to it) and `ai.memory_consolidate`. The agent may call the first three; the
