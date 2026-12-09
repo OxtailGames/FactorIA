@@ -1575,7 +1575,8 @@ struct Audio::Impl {
         if (!MusicTransport::check_start(src.get(), section, err)) return false;
         const MusicSource* raw = src.get();
         // A streamed song has the first chunks of where it starts decoded before the command runs.
-        music_prime(*raw, startFrame >= 0.0 ? std::min(startFrame, raw->map.playEnd)
+        music_prime(*raw, startFrame >= 0.0 && std::isfinite(startFrame)
+                              ? MusicTransport::start_position(raw, startFrame, rt.loop)
                           : section >= 0 && std::size_t(section) < raw->map.sections.size()
                               ? raw->map.spans[std::size_t(raw->map.sections[std::size_t(section)].firstSpan)].start
                               : 0.0);

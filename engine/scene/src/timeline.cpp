@@ -846,6 +846,11 @@ std::uint64_t content_hash(std::string_view text) {
 
 Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view pathView,
                                                          std::vector<TimelineIssue>* issues) {
+    return load_timeline_at(pathView, issues, fs::file_time_ns(std::filesystem::file_time_type::clock::now()));
+}
+
+Result<std::shared_ptr<const TimelineDoc>> load_timeline_at(std::string_view pathView,
+                                                            std::vector<TimelineIssue>* issues, std::int64_t nowNs) {
     const std::string path(pathView);
     const std::int64_t mtime = fs::modified_time(path);
     const std::int64_t size = fs::file_size(path);
@@ -856,8 +861,7 @@ Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view pathVi
         std::lock_guard lock(g_mutex);
         auto it = cache().find(path);
         if (it != cache().end()) {
-            use = vfx_cache_use(mtime, size, fs::file_time_ns(std::filesystem::file_time_type::clock::now()), true,
-                                it->second.mtime, it->second.size, issues != nullptr);
+            use = vfx_cache_use(mtime, size, nowNs, true, it->second.mtime, it->second.size, issues != nullptr);
             if (use != VfxCacheUse::Parse) {
                 cached = it->second.doc;
                 cachedHash = it->second.hash;
@@ -1351,12 +1355,17 @@ void update_timeline(World& world, float dt, const TimelineHost& host) {
                     const TimelineItem& item = doc.tracks[std::size_t(m->track)].items[std::size_t(m->item)];
                     const double offset = jumped ? std::max(0.0, rt.clock - item.at) : 0.0;
                     if (rt.musicTrack >= 0 && host.stop_music) host.stop_music(e);
-                    if (host.play_music && !host.play_music(e, item.file, silent ? 0.0f : float(m->gain), offset))
-                        warn_once(doc.path + "|music|" + item.file, "Timeline " + doc.path + ": the music '" +
-                                                                        item.file +
-                                                                        "' could not start (is the file there?)");
-                    rt.musicTrack = m->track;
-                    rt.musicItem = m->item;
+                    const bool started =
+                        !host.play_music || host.play_music(e, item.file, silent ? 0.0f : float(m->gain), offset);
+                    if (!started) {
+                        warn_once(doc.path + "|music|" + item.file,
+                                  "Timeline " + doc.path + ": the music '" + item.file +
+                                      "' could not start (is the file there?); it is tried again at every step");
+                        rt.musicSeeked = jumped;  // the retry starts as far in as the picture is
+                    } else {
+                        rt.musicTrack = m->track;
+                        rt.musicItem = m->item;
+                    }
                 } else if (m) {
                     if (host.set_music_gain) host.set_music_gain(e, silent ? 0.0f : float(m->gain));
                 } else if (rt.musicTrack >= 0) {
@@ -1438,6 +1447,7 @@ Result<void> timeline_play(World& world, Entity e, double from, std::optional<bo
     rt.finished = false;
     rt.started = false;
     rt.clock = std::min(from, (*doc)->duration);
+    rt.musicSeeked = rt.clock > 0.0;  // a music item that is already running at `from` starts that far into the file
     tl.time = float(rt.clock);
     rt.lastTime = tl.time;
     if (loop) tl.loop = *loop;

@@ -11,7 +11,7 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   file; `timeline.set_item`/`remove_item` index the sorted items of a hand-written file; `timeline.snap` finds key collisions by
   sorting, accepts null for `tracks`, `dryRun` and `extendDuration`, and caches the beat grid. Caption `words` are capped at 400 words
   and 4000 bytes. `audio.beats` refuses a `meter` that is not whole. A replay that reaches the 2 GB AVI limit keeps its frames and
-  reports `videoCutAtFrame`; `video.check` clamps absurd session frame counts.
+  reports `videoCutAtFrame`; `video.check` clamps absurd session frame counts. `timeline.play {from}` into a song's music item starts the song that far in, and a song that failed to start is tried again at the next step. `audio.beats` decodes to one mono buffer (half the memory).
 - **Timeline panel (M86).** View > Timeline edits a `*.timeline.json`: a ruler with a scrubbable playhead, one row per track (property keys,
   cards, fades, sounds, music, events, commands), drag to move keys and items, add and delete, an inspector for the selected key or item, and
   Check (`timeline.check`, a click selects the track it names). Every edit is a `timeline.*` command with undo; scrubbing poses the scene

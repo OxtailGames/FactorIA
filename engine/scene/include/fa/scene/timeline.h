@@ -181,6 +181,10 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
 // last good version. Passing `issues` always parses (to list every problem).
 Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view path,
                                                          std::vector<TimelineIssue>* issues = nullptr);
+// load_timeline with the clock given (nanoseconds since 1970, as fs::file_time_ns): "a file touched in the last two seconds" is
+// then measured against `nowNs`, so a test decides between trusting and comparing without waiting for the wall clock.
+Result<std::shared_ptr<const TimelineDoc>> load_timeline_at(std::string_view path, std::vector<TimelineIssue>* issues,
+                                                            std::int64_t nowNs);
 void clear_timeline_cache();  // forgets every cached document (tests)
 
 // The files a document names that `exists` says are not there (sounds, music, card fonts), as errors with the JSON pointer and the

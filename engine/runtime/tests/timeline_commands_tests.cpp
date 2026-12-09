@@ -584,3 +584,67 @@ TEST_CASE("timeline.play on a Timeline that already has an overlay: the new run 
     CHECK(count_named(e.world(), "timeline music") == 0);
     e.shutdown();
 }
+
+namespace {
+// The music_state entry of the song the timeline plays (null when no player has it).
+Json song_player(Engine& e) {
+    auto r = e.commands().call("audio.music_state", Json::object());
+    if (!r.ok) return Json(nullptr);
+    for (const Json& pl : r.result["players"])
+        if (pl.value("song", std::string()).find("test.song.json") != std::string::npos) return pl;
+    return Json(nullptr);
+}
+}  // namespace
+
+TEST_CASE("timeline: a play from and a seek into a song music item start the song at that position") {
+    TempProject p(kDirectorScene);
+    p.put("assets/timelines/show.timeline.json", kShowClip);
+    p.put("assets/music/test.song.json", kSongFile);
+    p.put("scenes/quiet.scene.json",
+          R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}}]})");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    call_ok(e, "scene.load", R"({"path":"scenes/quiet.scene.json"})");
+    e.step(2);
+    call_ok(e, "timeline.play", R"({"path":"assets/timelines/show.timeline.json","from":2.5})");
+    e.step(3);
+    Json pl = song_player(e);
+    REQUIRE_FALSE(pl.is_null());
+    CHECK(pl["playing"] == true);
+    // 2.5 s into a 120 BPM song is bar 2 (2 s a bar) and not the start of the song.
+    CHECK(pl["positionSeconds"].get<double>() >= 2.5);
+    CHECK(pl["positionSeconds"].get<double>() < 3.5);
+    CHECK(pl["bar"].get<int>() >= 1);
+    // A seek back to 0.5 s starts it again from there.
+    call_ok(e, "timeline.seek", R"({"t":0.5})");
+    e.step(3);
+    pl = song_player(e);
+    REQUIRE_FALSE(pl.is_null());
+    CHECK(pl["positionSeconds"].get<double>() >= 0.5);
+    CHECK(pl["positionSeconds"].get<double>() < 1.5);
+    e.shutdown();
+}
+
+TEST_CASE("timeline: a song that is missing when the music item starts is tried again by the next step, not given up") {
+    TempProject p(kDirectorScene);
+    p.put("assets/timelines/show.timeline.json", kShowClip);
+    p.put("scenes/quiet.scene.json",
+          R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}}]})");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    call_ok(e, "scene.load", R"({"path":"scenes/quiet.scene.json"})");
+    e.step(2);
+    call_ok(e, "timeline.play", R"({"path":"assets/timelines/show.timeline.json"})");
+    e.step(5);
+    const Json none = song_player(e);
+    CHECK((none.is_null() || none["playing"] == false));  // no song file: nothing plays, and the run goes on
+    CHECK(call_ok(e, "timeline.state", "{}")["timelines"][0]["playing"] == true);
+    p.put("assets/music/test.song.json", kSongFile);  // the file arrives: the next steps start it
+    e.step(5);
+    const Json now = song_player(e);
+    REQUIRE_FALSE(now.is_null());
+    CHECK(now["playing"] == true);
+    e.shutdown();
+}
