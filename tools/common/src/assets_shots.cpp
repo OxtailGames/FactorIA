@@ -142,7 +142,7 @@ stdfs::path write_temporary_picture(const std::string& projectDir, const Image& 
 }
 
 Json image_member(const stdfs::path& file, bool temporary) {
-    Json j = Json::object({{"path", file.string()}, {"mimeType", "image/png"}});
+    Json j = Json::object({{"path", fs::path_to_utf8(file)}, {"mimeType", "image/png"}});
     if (temporary) j["temporary"] = true;
     return j;
 }

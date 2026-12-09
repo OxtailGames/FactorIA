@@ -7,7 +7,9 @@
 #include <fstream>
 
 #include "asset_test_helpers.h"
+#include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/strings.h"
 #include "fa/scene/model_doc.h"
 #include "fa/tooling/model_compare.h"
 #include "fa/tooling/model_view.h"
@@ -142,6 +144,30 @@ TEST_CASE("model.compare_reference: a reference drawn from the same model matche
     // the picture is almost all "both" (light grey), with the swatches of the legend in the three colours
     CHECK(pixels_of(pic, 205, 208, 214) > 20000);
     CHECK(r["nextSteps"].size() >= 1);
+}
+
+TEST_CASE(
+    "model.compare_reference: a project folder with an accent: the picture's path is UTF-8 text that names the file") {
+    // projectDir is a native string (path.string(), like argv); the `$image` path is JSON text (path_to_utf8) that path_from_utf8 reads back.
+    TempDir tmp;
+    const std::filesystem::path root = tmp.path / std::filesystem::path(u8"juego-\u00f1\u00e9 \u00e0");
+    std::filesystem::create_directories(root);
+    CommandRegistry registry;
+    register_asset_commands(registry, root.string());
+    std::filesystem::create_directories(root / "assets" / "models");
+    std::ofstream(root / kPersonPath, std::ios::binary) << kPerson;
+    write_png(root / "references" / "person.png", picture_of(front_mask(kPerson, 200), true));
+    const CommandResult r =
+        registry.call("model.compare_reference", Json{{"path", kPersonPath}, {"image", "references/person.png"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["complete"] == true);
+    const std::string text = r.result["$image"]["path"].get<std::string>();
+    CHECK(is_valid_utf8(text));
+    const std::filesystem::path file = fs::path_from_utf8(text);
+    CHECK(std::filesystem::exists(file));
+    CHECK(file.parent_path().parent_path().parent_path().filename() ==
+          root.filename());  // <root>/.factoria/screenshots/<file>
+    CHECK(load_image(text).ok());
 }
 
 TEST_CASE("model.compare_reference: the same call gives the same numbers and the same picture") {

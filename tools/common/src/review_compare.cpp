@@ -528,7 +528,7 @@ Json compare_command(const std::string& projectDir, const Json& a) {
         for (const auto& [rel, img] : {std::pair<const std::string&, const Image&>{gameRel, pr.game},
                                        std::pair<const std::string&, const Image&>{refRel, pr.reference}}) {
             const std::vector<std::uint8_t> png = encode_png(img);
-            auto written = fs::write_bytes(project_file(projectDir, rel).string(), png.data(), png.size());
+            auto written = fs::write_bytes(fs::path_to_utf8(project_file(projectDir, rel)), png.data(), png.size());
             if (!written.ok())
                 fail("failed", "Cannot write " + rel + ": " + written.error().message, "Check that the disk has room.");
         }

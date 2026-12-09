@@ -233,6 +233,7 @@ void Editor::at_section_M6(AtScript& at) {
         }
     });
 
+    const bool exeHere = !factoria_executable().empty();  // the comparison's child runs only with a factoria executable
     // ---- Compare with reference: a reference drawn from the model itself, the numbers and the picture, then a missing picture
     // (the command's teaching message). The command runs in a child factoria like the variants; without one the message is checked.
     step(2, [this, ks, dir, doc] {
@@ -296,8 +297,11 @@ void Editor::at_section_M6(AtScript& at) {
             at_check(r.contains("regions") && r["regions"].is_array() && r["regions"].size() == 4,
                      "...and its four bands");
             at_check(modeler_.comparePic.view != 0, "...and the difference picture is a texture");
-            at_check(at_visible("mod:compare:overlap") && at_visible("mod:compare:meanDistance"),
-                     "...and the overlap and the outline distances are listed");
+            // The table's rows are built from these numbers (at_visible of a row does not tell: a clipped row keeps its last rect).
+            at_check(r.contains("silhouette") && r["silhouette"].is_object() && r["silhouette"].contains("modelOnly") &&
+                         r["silhouette"].contains("referenceOnly") && r.contains("contour") &&
+                         r["contour"].is_object() && r["contour"].contains("maxDistance"),
+                     "...and the numbers of every row of the table are in the result");
             std::error_code ec;
             std::size_t left = 0;
             for (const auto& e : stdfs::directory_iterator(projectDir_ + "/.factoria/screenshots", ec))
@@ -312,6 +316,66 @@ void Editor::at_section_M6(AtScript& at) {
         }
     });
     snap("editor_model_compare.png");
+    if (exeHere) {
+        // The model changes on disk after the comparison: the result stays, with a warning that it is for an older model.
+        step(2, [this, file_json, doc] {
+            Json f = file_json(doc);
+            f["doc"] = "A base whose width is a knob (edited after the comparison).";
+            write_file(projectDir_ + "/" + doc, f.dump(2));
+        });
+        wait_until([this] { return at_visible("mod:compare:stale"); });
+        step(2, [this] {
+            at_check(modeler_.compareResult.is_object() && !modeler_.compareResult.empty(),
+                     "an edit of the model after a comparison keeps the numbers, and warns that they are for the older "
+                     "model");
+        });
+        // Cancel: the run is stopped while the child works, nothing is shown, and the next run is free to start.
+        step(2, [this, doc, dir] {
+            modeler_.compareChoice[doc].image = dir + "/ref.png";
+            modeler_.compareCount = 0;
+        });
+        wait_until([this] { return at_visible("mod:compare:run"); });
+        click_widget("mod:compare:run");
+        wait_until([this] { return at_visible("mod:compare:cancel") || modeler_.compareCount > 0; });
+        click_widget("mod:compare:cancel");
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitWhat_ = "the cancelled model.compare_reference to be reaped";
+            atWaitUntil_ = [this] { return modeler_.compareCount > 0 && !modeler_.compareRunning; };
+        });
+        step(3, [this] {
+            at_check(!modeler_.compareBad && modeler_.compareMessage.rfind("Cancelled", 0) == 0,
+                     "Cancel stops the comparison and says so: " + modeler_.compareMessage);
+            at_check(!modeler_.compareResult.is_object() || modeler_.compareResult.empty(),
+                     "...with no numbers beside it");
+        });
+        // A reference with no shape: the command measures nothing and says why (complete false), never numbers.
+        step(2, [this, doc, dir] {
+            Image blank;
+            blank.width = blank.height = 64;
+            blank.rgba.assign(std::size_t(64) * 64 * 4, 0);  // every pixel transparent
+            const std::vector<std::uint8_t> png = encode_png(blank);
+            write_file(projectDir_ + "/" + dir + "/blank.png", std::string(png.begin(), png.end()));
+            modeler_.compareChoice[doc].image = dir + "/blank.png";
+            modeler_.compareCount = 0;
+        });
+        wait_until([this] { return at_visible("mod:compare:run"); });
+        click_widget("mod:compare:run");
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitWhat_ = "model.compare_reference to measure a reference with no shape";
+            atWaitUntil_ = [this] { return modeler_.compareCount > 0 && !modeler_.compareRunning; };
+        });
+        step(3, [this] {
+            const Json& r = modeler_.compareResult;
+            at_check(r.is_object() && !r.value("complete", true),
+                     "a reference with no shape is complete:false: " + modeler_.compareMessage);
+            at_check(r.is_object() && r.value("reason", std::string()).find("transparent") != std::string::npos,
+                     "...with the reason (every pixel is transparent)");
+            at_check(at_visible("mod:compare:incomplete") && !at_visible("mod:compare:overlap"),
+                     "...the section says it is not measured and shows no numbers");
+        });
+    }
     step(2, [this, doc, dir] {
         modeler_.compareChoice[doc].image = dir + "/missing.png";
         modeler_.compareCount = 0;

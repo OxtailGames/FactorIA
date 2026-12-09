@@ -645,7 +645,7 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
             };
             copy_picture(before.game, "before.png", "before");
             copy_picture(after->game, "after.png", "after");
-            auto written = fs::write_text((project_path(dir, fixDir + "/fix.json")).string(), dump_pretty(out));
+            auto written = fs::write_text(fs::path_to_utf8(project_path(dir, fixDir + "/fix.json")), dump_pretty(out));
             if (!written.ok())
                 out["warnings"].push_back("Could not write " + fixDir + "/fix.json: " + written.error().message);
         }

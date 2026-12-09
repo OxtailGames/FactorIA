@@ -157,7 +157,7 @@ std::string write_sheet(const std::string& dir, const std::string& sheetRel, con
     std::vector<std::string> labels;
     int tileHeight = 0;
     auto add = [&](const std::string& rel, const std::string& label) -> std::string {
-        auto img = load_image(project_path(dir, rel).string());
+        auto img = load_image(fs::path_to_utf8(project_path(dir, rel)));
         if (!img.ok()) return "cannot read " + rel + ": " + img.error().message;
         if (tileHeight == 0)
             tileHeight =
@@ -171,7 +171,7 @@ std::string write_sheet(const std::string& dir, const std::string& sheetRel, con
         if (const std::string why = add(pictures[i], std::to_string(i)); !why.empty()) return why;
     const Image sheet = contact_sheet(tiles, labels, kSheetColumns);
     if (sheet.width <= 0) return "the sheet is empty";
-    auto saved = save_png(sheet, project_path(dir, sheetRel).string());
+    auto saved = save_png(sheet, fs::path_to_utf8(project_path(dir, sheetRel)));
     return saved.ok() ? std::string() : saved.error().message;
 }
 
@@ -628,7 +628,7 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
         out["nextSteps"] = next;
         if (out.contains("dir")) {
             auto written =
-                fs::write_text(project_path(dir, str(out, "dir") + "/build.json").string(), dump_pretty(out));
+                fs::write_text(fs::path_to_utf8(project_path(dir, str(out, "dir") + "/build.json")), dump_pretty(out));
             if (!written.ok()) {
                 add_warning("Could not write " + str(out, "dir") + "/build.json: " + written.error().message);
                 out["warnings"] = warnings;
