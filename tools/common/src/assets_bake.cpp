@@ -124,17 +124,8 @@ Spec parse_spec(const Json& a, double fixedHzHint) {
                     "background", "padding",     "margin", "overwrite", "ai",     "author", "license"});
     Spec s;
     {
-        auto norm = fs::normalize_checked(tooling_detail::arg_string(a, "path", true));
-        if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
-            fail("invalid_argument",
-                 "The sheet goes under assets/, and '" + tooling_detail::arg_string(a, "path", true) +
-                     "' is not there.",
-                 "Use a path such as \"assets/fx/explosion.png\".");
-        if (to_lower(fs::extension(*norm)) != ".png")
-            fail("invalid_argument",
-                 std::string(kCommand) + " writes PNG files, and '" + *norm + "' does not end in .png.",
-                 "Use a path such as \"assets/fx/explosion.png\".");
-        s.path = *norm;
+        s.path = checked_assets_png(tooling_detail::arg_string(a, "path", true), kCommand, "sheet",
+                                    "assets/fx/explosion.png");
     }
     const bool hasPrefab = a.contains("prefab"), hasScene = a.contains("scene"), hasEntity = a.contains("entity");
     if (hasPrefab && (hasScene || hasEntity))
@@ -978,11 +969,7 @@ Json bake_sheet(const std::string& projectDir, const Json& a) {
 
     bool opaque = true;
     for (std::size_t i = 3; i < sheet.rgba.size() && opaque; i += 4) opaque = sheet.rgba[i] == 255;
-    const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(sheet) : encode_png(sheet);
-    std::string werr;
-    if (!tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
-                                    &werr))
-        fail("failed", werr);
+    std::vector<std::uint8_t> png = opaque ? encode_png_rgb(sheet) : encode_png(sheet);
 
     // ---- the manifest: the sheet, the provenance and the recipe
     const std::array<double, 2> pivot = {round6(double(layout.ox) / layout.w), round6(double(layout.oy) / layout.h)};
@@ -1036,6 +1023,11 @@ Json bake_sheet(const std::string& projectDir, const Json& a) {
     if (!author.empty()) provenance["author"] = author;
     provenance["recipe"] =
         make_recipe(projectDir, kCommand, recipeArgs, std::vector<std::string>(inputs.begin(), inputs.end()));
+    {
+        // the picture carries its recipe too (assets.inspect reads it; assets.regenerate uses it when assets.json has none)
+        std::string werr;
+        if (!write_png_with_recipe(file, std::move(png), provenance["recipe"], &werr)) fail("failed", werr);
+    }
     {
         auto r = assets::update_entry(spec.path, [&](Json& e) {
             e.erase("analysis");

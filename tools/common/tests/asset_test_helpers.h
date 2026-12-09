@@ -64,6 +64,14 @@ inline Image read_png(const std::filesystem::path& p) {
     return *img;
 }
 
+// The pixels of an encoded PNG. Two pictures made at different paths carry different recipes (the path is in it), so they
+// are equal by their pixels, not by their bytes.
+inline std::vector<std::uint8_t> pixels_of(const std::string& png) {
+    auto img = decode_image(reinterpret_cast<const std::uint8_t*>(png.data()), png.size());
+    REQUIRE(img.ok());
+    return img->rgba;
+}
+
 // True when one of the strings of a JSON array contains `needle` (the `warnings` and `nextSteps` of a result).
 inline bool has_text(const Json& list, const std::string& needle) {
     if (!list.is_array()) return false;

@@ -216,7 +216,8 @@ TEST_CASE(
         CHECK_FALSE(info->readOnly);
         CHECK(info->capabilities == capability_sets::changes_state());
     }
-    for (const char* name : {"model.info", "audio.info", "rig.info", "skin3d.info", "anim3d.info", "model.check"}) {
+    for (const char* name :
+         {"model.info", "audio.info", "rig.info", "skin3d.info", "anim3d.info", "model.check", "assets.inspect"}) {
         CAPTURE(name);
         const CommandInfo* info = p.registry.info(name);
         REQUIRE(info != nullptr);

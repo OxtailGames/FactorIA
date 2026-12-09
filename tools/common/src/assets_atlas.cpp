@@ -88,6 +88,20 @@ Json read_table(const stdfs::path& file) {
     return parsed.ok() && parsed->is_object() ? *parsed : Json();
 }
 
+}  // namespace
+
+AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg) {
+    auto out = fs::normalize_checked(outArg);
+    if (!out.ok() || out->empty() || to_lower(fs::extension(*out)) != ".png")
+        fail("invalid_argument", "`out` must be a project-relative .png path.", "For example \"assets/atlas.png\".");
+    auto table = fs::normalize_checked(tableArg.empty() ? out->substr(0, out->size() - 4) + ".json" : tableArg);
+    if (!table.ok() || table->empty() || to_lower(fs::extension(*table)) != ".json")
+        fail("invalid_argument", "`table` must be a project-relative .json path.", "For example \"data/atlas.json\".");
+    return {*out, *table};
+}
+
+namespace {
+
 Json pack_atlas(const std::string& projectDir, const Json& a) {
     const ImportLimits limits = project_import_limits(projectDir);
     const std::string folderArg = tooling_detail::arg_string(a, "folder", true);
@@ -107,15 +121,10 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     if (!folder.ok() || folder->empty())
         fail("invalid_argument", "Invalid folder '" + folderArg + "'.",
              "Use a project-relative folder such as \"assets/src/frames\".");
-    auto out = fs::normalize_checked(outArg);
-    if (!out.ok() || out->empty() || to_lower(fs::extension(*out)) != ".png")
-        fail("invalid_argument", "`out` must be a project-relative .png path.", "For example \"assets/atlas.png\".");
-    const std::string tableArg =
-        tooling_detail::arg_string(a, "table", false, out->substr(0, out->size() - 4) + ".json");
-    auto table = fs::normalize_checked(tableArg);
-    if (!table.ok() || table->empty() || to_lower(fs::extension(*table)) != ".json")
-        fail("invalid_argument", "`table` must be a project-relative .json path.", "For example \"data/atlas.json\".");
-    for (const std::string* w : {&*out, &*table})
+    const AtlasPaths paths = atlas_paths(outArg, tooling_detail::arg_string(a, "table", false));
+    const std::string* out = &paths.out;
+    const std::string* table = &paths.table;
+    for (const std::string* w : {out, table})
         (void)project_write_file(projectDir, *w);  // refused before any work: managed folders, links out
 
     const stdfs::path dir = project_file(projectDir, *folder);
@@ -299,7 +308,29 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     doc["size"] = Json::array({page.width, page.height});
     doc["frames"] = frameTable;
 
-    const auto png = encode_png(page);
+    // The recipe: the frames and pivots.json it read. The previous table is not an input but it matters (frames keep their place),
+    // and regenerating over the table this call wrote gives the same bytes. The atlas counts as AI-made when a frame's record says so.
+    // It is made before the PNG is compared and written, because the picture carries it (assets.inspect reads it).
+    std::vector<std::string> inputs;
+    bool ai = false;
+    {
+        ProjectRootGuard root(projectDir);
+        for (const std::string& rel : files) {
+            inputs.push_back(*folder + "/" + rel);
+            if (assets::entry(inputs.back()).value("provenance", Json::object()).value("ai", false)) ai = true;
+        }
+    }
+    if (stdfs::is_regular_file(pivotFile, ec)) inputs.push_back(*folder + "/pivots.json");
+    const Json recipe = make_recipe(
+        projectDir, "assets.pack_atlas",
+        recipe_args(a, {{"folder", *folder},
+                        {"out", *out},
+                        {"table", *table},
+                        {"maxSize", maxSize},
+                        {"padding", pad},
+                        {"dedupe", dedupe}}),
+        inputs);
+    const auto png = png_with_recipe(encode_png(page), recipe);
     const std::string pngBytes(png.begin(), png.end());
     const std::string tableText = doc.dump(1) + "\n";
     std::string err;
@@ -308,25 +339,8 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     if (pngChanged && !tooling_detail::write_file(outFile, pngBytes, &err)) fail("failed", err);
     if (tableChanged && !tooling_detail::write_file(tableFile, tableText, &err)) fail("failed", err);
 
-    // The recipe: the frames and pivots.json it read. The previous table is not an input but it matters (frames keep their place),
-    // and regenerating over the table this call wrote gives the same bytes. The atlas counts as AI-made when a frame's record says so.
     {
-        std::vector<std::string> inputs;
-        bool ai = false;
         ProjectRootGuard root(projectDir);
-        for (const std::string& rel : files) {
-            inputs.push_back(*folder + "/" + rel);
-            if (assets::entry(inputs.back()).value("provenance", Json::object()).value("ai", false)) ai = true;
-        }
-        if (stdfs::is_regular_file(pivotFile, ec)) inputs.push_back(*folder + "/pivots.json");
-        const Json recipe = make_recipe(projectDir, "assets.pack_atlas",
-                                        recipe_args(a, {{"folder", *folder},
-                                                        {"out", *out},
-                                                        {"table", *table},
-                                                        {"maxSize", maxSize},
-                                                        {"padding", pad},
-                                                        {"dedupe", dedupe}}),
-                                        inputs);
         auto r = assets::update_entry(*out, [&](Json& e) {
             e.erase("analysis");
             e["provenance"] = Json::object({{"origin", "original"},

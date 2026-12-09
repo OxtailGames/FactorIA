@@ -132,6 +132,44 @@ A recipe may also carry `context`: a setting that is not a file but changes the 
 stale when `style.audio.loudnessLufs.music` changes. `music.render` makes a group (the whole song and its stems) with one recipe; regenerating any
 of them renders the group once (docs/MUSIC.md, "Rendering a song for a game").
 
+The recipe also travels inside the picture. The makers of a PNG (`assets.bake_sheet`, `assets.slice_sheet` with `out`,
+`assets.pack_atlas`, `assets.animate_svg`, `assets.rasterize_svg`, `assets.generate_texture`, `assets.draw_icon`,
+`assets.draw_capsules`, `image.bake` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
+`iTXt` text chunk with the key `factoria.recipe`, right after the PNG header, so a sheet copied to another project (or whose
+`assets.json` entry was lost) still says how it was made. The pixels do not change and every PNG reader
+ignores the chunk, but the bytes do: the chunk holds the recipe, which holds the `path` the picture was made at, so the same
+picture made at two paths differs in bytes (compare pixels, or hashes of the decoded image, not the files). A picture made
+before M85 has no chunk; the first run of its maker after updating rewrites it once (`assets.pack_atlas` answers
+`written: true`, `assets.regenerate` says "bytes changed (same pixels)"), and the next runs leave it as it is.
+
+- `assets.inspect {"path": "assets/fx/boom.png"}` (read-only) reads that chunk and returns `recipe`, `command` and `args`,
+  `recipeSource` (`"png"`, `"assets.json"` when the picture has no chunk and only the entry has a recipe, or null),
+  `matchesAssetsJson` (true when assets.json records the same recipe; false when it differs or the picture has no chunk,
+  which `hasRecipeChunk` tells apart; null when assets.json has no recipe for the file), the picture's `size` and `bytes`
+  and, from the entry, its `sheet`, `frames` and clip names. A PNG with no chunk is not an error: the result says so.
+- `assets.regenerate {"path": ...}` runs the recipe from the picture when assets.json has no recipe for that file (a
+  baked PNG copied from another project): the recipe's inputs must exist in this project (else `missing_input` names
+  them), the result carries a warning that the recipe came from the file, and the maker writes the assets.json entry
+  again. `all` and `stale` look at assets.json only. A chunk is a note inside a file that may come from anywhere, so it is
+  trusted far less than a recipe in assets.json, and `assets.regenerate` refuses it with `unsafe_recipe` (the error names the
+  JSON pointer into the recipe) unless all of this holds:
+  - its command is one of `assets.bake_sheet`, `assets.slice_sheet`, `assets.rasterize_svg`, `assets.generate_texture`,
+    `assets.pack_atlas`, `assets.animate_svg`, `assets.draw_icon` or `image.bake`. `assets.draw_capsules` and `vector.to_rig`
+    write the chunk too and `assets.inspect` shows it, but their output names are not settled by the arguments of one
+    picture (every `store/capsules/**` name, a rig's prefab and parts), so regenerate says to run them yourself with the
+    arguments it prints;
+  - it carries only arguments that command has; `assets.animate_svg` may not carry `prefab` or `layers`, which write more files;
+  - the files that maker writes, worked out from the arguments with the maker's own defaults, include the file you asked for
+    (`path`; `out`, which `assets.slice_sheet` must name; `out` and the `table` beside it, `.json`, for `assets.pack_atlas`;
+    the picture and its `_n.png` map when `normalMap` is true for `assets.generate_texture`; the icon and its foreground, given
+    or the default one, for `assets.draw_icon`; the picture the document names for `image.bake`) and every other file of that
+    list does not exist yet;
+  - every file it names, in `args` and in `inputs`, is inside the project (no `..`, no absolute path).
+
+  It is never used for a file whose assets.json entry has a provenance record: an imported or provider-made picture keeps
+  `not_regenerable`, and one made by hand `no_recipe`. Read the chunk with `assets.inspect` before regenerating a picture
+  you did not make. `assets.inspect` reads PNGs up to 1 GiB.
+
 - `assets.regenerate {"path": "assets/art/coin.png"}` runs the recipe again through the command registry with
   `overwrite: true` and reports per file `pixels changed`, `bytes changed (same pixels)`, `unchanged` or `created`, the
   size, and for sheets the layout before and after. `{"all": true}` does every asset with a recipe, `{"stale": true}` only

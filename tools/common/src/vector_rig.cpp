@@ -1368,12 +1368,10 @@ Json to_rig(const std::string& projectDir, const Json& a) {
                 fail("exists", std::format("'{}' already exists and was not made by {}.", pic, kCommand),
                      "Pass overwrite: true to replace it, or choose another `atlas`.");
         }
+        const Json recipe = make_recipe(projectDir, kCommand, recipeSet, {sourceRel});
         auto put_png = [&](const std::string& rel, const Image& img) {
-            const std::vector<std::uint8_t> png = encode_png(img);
-            std::string err;
-            if (!tooling_detail::write_file(project_write_file(projectDir, rel),
-                                            std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
-                                            &err))
+            std::string err;  // the picture carries its recipe too (assets.inspect reads it)
+            if (!write_png_with_recipe(project_write_file(projectDir, rel), encode_png(img), recipe, &err))
                 fail("failed", err);
             written.push_back(rel);
         };
@@ -1385,7 +1383,6 @@ Json to_rig(const std::string& projectDir, const Json& a) {
         std::string err;
         if (!tooling_detail::write_file(prefabAbs, dump_scene_json(prefab), &err)) fail("failed", err);
         written.push_back(prefabRel);
-        const Json recipe = make_recipe(projectDir, kCommand, recipeSet, {sourceRel});
         ProjectRootGuard rootGuard(projectDir);
         for (const std::string& pic : pictures) {
             Json prov = provenance;
