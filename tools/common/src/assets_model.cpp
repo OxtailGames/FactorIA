@@ -1148,7 +1148,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             "primitives (box, rounded_box, cylinder, cone, sphere, capsule, torus, grid, stairs, arch, pipe, text, "
             "lathe, sweep, loft), groups, "
             "modifiers that wrap their children and change the mesh they make (boolean, mirror, array, bevel, "
-            "subdivide, solidify, bend, twist and more: the catalog lists them), "
+            "subdivide, solidify, bend and more: the catalog lists them), "
             "edits on a selection chosen by meaning (extrude_faces, inset_faces, loop_cut, bevel_edges, delete_faces, "
             "assign_faces, hair_cards: model.select), "
             "and a transform, a part name, a material and a vertex colour on any node. With `path` (or an inline "
