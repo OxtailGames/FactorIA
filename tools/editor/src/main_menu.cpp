@@ -189,6 +189,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     view.push_back(with(toggle("Animation", showAnimation_), "menu:animation",
                         "The clips of the selected entity's Animator: dopesheet and curves, scrubbing, record mode, "
                         "event markers and the onion skin"));
+    view.push_back(
+        with(toggle("Timeline", showTimeline_), "menu:timeline",
+             "The *.timeline.json of the selected entity's Timeline: tracks of keys, cards, fades, sounds, music, "
+             "events and "
+             "commands on one ruler, a scrubbable playhead that poses the scene without changing it, and Check"));
     view.push_back(with(toggle("Image", showImage_), "menu:image",
                         "Paint and edit an image document (*.image.json): layers, brushes, selections, transform, "
                         "adjustments and effects; Save bakes the PNG"));

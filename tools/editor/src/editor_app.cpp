@@ -1219,6 +1219,8 @@ void Editor::on_frame(double dt) {
 // ------------------------------------------------------------------------------------------
 // Scene / play mode
 Json Editor::snapshot_state() {
+    timeline_unpose();  // a scrub preview is not part of the scene: the snapshot holds rest values
+    timeline_.dirtyPose = true;
     Json s = snapshot_scene(world());
     if (cells_.loaded_count() > 0 && !cells_.suspended()) s["$cells"] = cells_.capture(world());
     return s;
@@ -1388,6 +1390,8 @@ bool Editor::save_scene_now() {
         notify("Stop the game before saving (play-mode changes are temporary).", 1);
         return false;
     }
+    timeline_unpose();  // the file holds rest values, never a scrub preview
+    timeline_.dirtyPose = true;
     // An edit the editor could not attribute (or one whose check still waits) has not reached the dirty marks yet: look at every loaded
     // cell now, so the choices below see what the save will find (as play() does).
     if (cells_.loaded_count() > 0) {
@@ -1767,6 +1771,7 @@ void Editor::step_history(bool forward) {
         {"$graph", &Editor::graph_apply_undo},        // graph_panel.cpp
         {"$music", &Editor::music_apply_undo},        // music_panel.cpp
         {"$modeler", &Editor::modeler_apply_undo},    // modeler_panel.cpp
+        {"$timeline", &Editor::timeline_apply_undo},  // timeline_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -1784,6 +1789,8 @@ void Editor::step_history(bool forward) {
         // the rest values the panel then poses again (the snapshot path got this from the new scene generation).
         if (anim_.posed) anim_unpose();
         anim_.dirtyPose = true;
+        timeline_unpose();
+        timeline_.dirtyPose = true;
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
@@ -1846,7 +1853,7 @@ int Editor::panels_mask() const {
         showFeedback_,    showAudio_,     showProfiler_,      showAnimation_, showBoneTools_,   showImage_,
         showVector_,      showSound_,     showMusic_,         showModeler_,   showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,  showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_};
+        showFoliageTool_, showGraphics_,  showTimeline_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1859,7 +1866,7 @@ void Editor::set_panels_mask(int mask) {
         &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_, &showBoneTools_,   &showImage_,
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,   &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,  &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_};
+        &showFoliageTool_, &showGraphics_,  &showTimeline_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -2054,6 +2061,10 @@ void Editor::build_ui() {
         else if (anim_.posed)
             anim_unpose();  // the panel was closed: the entity goes back to its rest values
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
+        if (showTimeline_)
+            draw_timeline_panel();
+        else if (timeline_.posed)
+            timeline_unpose();  // the panel was closed: the entities go back to their rest values
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();

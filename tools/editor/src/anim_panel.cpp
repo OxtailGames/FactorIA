@@ -573,12 +573,12 @@ void Editor::draw_anim_time_area(const std::shared_ptr<const ClipAsset>& clipPtr
     // ---- zoom and pan with the mouse over the time area
     const bool overTime =
         mouse.x >= x0 && mouse.x <= x1 && mouse.y >= yRuler && mouse.y <= yRows + rowsH && ImGui::IsWindowHovered();
-    if (overTime && io.MouseWheel != 0 && io.KeyCtrl) {
-        const double at = anim_x_to_time(mouse.x);
-        u.pps = std::clamp(u.pps * std::pow(1.15f, io.MouseWheel), 8.0f, 4000.0f);
-        u.viewStart = at - double(mouse.x - x0) / double(u.pps);
-    } else if (overTime && io.MouseWheel != 0 && io.KeyShift) {
-        u.viewStart -= double(io.MouseWheel) * 40.0 / double(u.pps);
+    if (overTime) {
+        TimeAxis axis{x0, x1, u.pps, u.viewStart};
+        if (time_axis_wheel(axis, mouse.x, io.MouseWheel, io.KeyCtrl, io.KeyShift)) {
+            u.pps = axis.pps;
+            u.viewStart = axis.start;
+        }
     }
     if (overTime && ImGui::IsMouseClicked(2) && u.drag == AnimUi::Drag::None) {
         u.drag = AnimUi::Drag::Pan;
@@ -590,36 +590,7 @@ void Editor::draw_anim_time_area(const std::shared_ptr<const ClipAsset>& clipPtr
     wdl->AddRectFilled(ImVec2(x0, yRuler), ImVec2(x1, yRows), IM_COL32(36, 38, 44, 255));
     wdl->AddRectFilled(ImVec2(origin.x, yRuler), ImVec2(x0, yRows), IM_COL32(30, 31, 36, 255));
     wdl->AddText(ImVec2(origin.x + 6, yRuler + 4), IM_COL32(150, 150, 160, 255), "Tracks");
-    {
-        wdl->PushClipRect(ImVec2(x0, yRuler), ImVec2(x1, yRows), true);
-        static const double nice[] = {0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0};
-        double major = 60.0;
-        for (double n : nice)
-            if (n * double(u.pps) >= 70.0) {
-                major = n;
-                break;
-            }
-        const double frame = 1.0 / double(std::max(1, u.fps));
-        if (frame * double(u.pps) >= 5.0) {
-            const long long f0 = std::max(0LL, (long long)std::floor(anim_x_to_time(x0) / frame));
-            for (long long f = f0; f * frame <= anim_x_to_time(x1); ++f) {
-                const float x = anim_time_to_x(double(f) * frame);
-                wdl->AddLine(ImVec2(x, yLane - 5), ImVec2(x, yLane), IM_COL32(110, 110, 120, 255));
-            }
-        }
-        const long long m0 = std::max(0LL, (long long)std::floor(anim_x_to_time(x0) / major));
-        for (long long m = m0; double(m) * major <= anim_x_to_time(x1) + major; ++m) {
-            const double t = double(m) * major;
-            const float x = anim_time_to_x(t);
-            wdl->AddLine(ImVec2(x, yRuler + 8), ImVec2(x, yLane), IM_COL32(170, 170, 180, 255));
-            wdl->AddText(ImVec2(x + 3, yRuler + 1), IM_COL32(190, 190, 200, 255), std::format("{:g}s", t).c_str());
-        }
-        // the clip's length
-        const float xe = anim_time_to_x(double(clip.duration));
-        wdl->AddRectFilled(ImVec2(xe, yRuler), ImVec2(x1, yRows), IM_COL32(0, 0, 0, 70));
-        wdl->AddLine(ImVec2(xe, yRuler), ImVec2(xe, yRows), IM_COL32(120, 160, 255, 200));
-        wdl->PopClipRect();
-    }
+    draw_time_ruler(wdl, TimeAxis{x0, x1, u.pps, u.viewStart}, yRuler, yLane, yRows, u.fps, double(clip.duration));
     ImGui::SetCursorScreenPos(ImVec2(x0, yRuler));
     ImGui::InvisibleButton("##animruler", ImVec2(std::max(1.0f, x1 - x0), kRuler));
     at_track_at("anim:ruler", Vec2{(x0 + x1) * 0.5f, yRuler + kRuler * 0.5f});

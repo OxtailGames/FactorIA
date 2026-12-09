@@ -200,6 +200,48 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
 
 **Autotest.** Section O3 of `fa_editor_autotest` generates a humanoid rig and a walk, opens the clip in the panel (viewport drawn, bones over it), picks a bone in the list and in the view, drags a rotation ring (one key, one undo step, the hand moved), Mirror pose, Undo and Redo through the editor's stack, moves and deletes a key in the dopesheet, drags an IK handle, scrubs the ruler and plays, draws the filmstrip and the weights, and runs Generate with its Undo and Redo. It is in the fifth shard.
 
+## Timeline panel
+
+View > Timeline (a tab next to Animation, or Console, the first time) edits a `*.timeline.json` ([animation-timeline](../animation/ANIMATION_TIMELINE.md)):
+the tracks of a trailer or a cut-scene on one ruler. The file it shows follows the selection: choosing an entity with a `Timeline`
+component (or a child of one) shows the file in `Timeline.path`. The file box lists every `*.timeline.json` of the project; a double
+click on one in the Project panel opens it too, and **New** makes `assets/timelines/<name>.timeline.json` (`timeline.create`).
+Nothing runs in the engine here: the panel reads the file and writes it only through `timeline.*` commands.
+
+- **Ruler and playhead.** Click or drag the ruler to move the playhead (a frame grid when **Snap** is on); Ctrl + wheel zooms about
+  the mouse, Shift + wheel (or the middle button) pans. Space plays and pauses the preview, Home goes to 0, Left and Right step one
+  frame. The ruler and its wheel code are the Animation panel's (`draw_time_ruler`, `time_axis_wheel` in `anim_ui.h`).
+- **Rows.** One row per track, coloured by kind. A property track (a camera move is a property track on the camera entity, for
+  example `Camera.orthoSize` or `Transform.position`) shows its keys as diamonds (squares for step keys, circles for bezier keys); a
+  card, fade and music item is a bar (drag its right end to change its length), and a sound, event, command or animation item is a
+  diamond with its name. Click selects (Shift adds keys), a drag moves the selected keys or the item (snapped to frames when Snap is
+  on, never past 0 or the duration), the **M** at the left of a row mutes the track, and a right click on a row offers Mute and
+  Remove track. A double click on an empty part of a property row adds a key there.
+- **Toolbar.** Play / Pause and Stop (preview only), Loop (`Timeline.loop` of the entity that plays this file; with none it only
+  loops the preview), Snap, the duration box (`timeline.set`; refused when a key or an item would end after it), **Add track**
+  (`timeline.add_track`: kind, name and, for a property track, the entity, component and field; the first key takes the value the
+  field has now), **Add key** or **Add item** at the playhead on the selected track, **Delete** (also the Delete key) and **Check**.
+- **Inspector** (the strip below the rows). The fields of the selected item (a card's text, style size and colour, fades, position;
+  a fade's colour and opacities; a sound's file, volume and bus; an event's name and data; a command's name and arguments as JSON; an
+  animation's clip, entity, speed and loop), or the time, value and interpolation of one selected key, or the track's own name, entity
+  and mute. A value is one edit when the box loses the focus.
+- **Check.** Runs `timeline.check` for the open file (and the entities of the selected Timeline, or of the selected entity when none
+  plays the file) and lists each problem with its JSON pointer; the tooltip shows the fix. Clicking one selects the track, key or item
+  it names.
+
+Every edit is a `timeline.*` command, so the Console and the AI see the same calls, and its undo is a step of the editor's own stack
+(Ctrl+Z, Ctrl+Y): the file is restored with `timeline.restore`. A drag is one step, a typed value is one step.
+
+**Scrub preview.** Moving the playhead, or Play, poses the scene: the sampled value of each property track is written straight
+into the entity's field, without marking the scene changed and without an undo step. The values the entities had are kept and given
+back by Stop, when the panel closes, before a save, before any scene edit or undo of the scene, and when Play starts the game. While
+the preview is on, the cards and fades at the playhead are drawn over the Viewport picture. Sounds, music, events and commands are not
+played by the panel. The panel is read-only while the game runs.
+
+**Autotest.** Section U2 of `fa_editor_autotest` makes a timeline with the panel, adds a camera track and a card track, drags a key
+(one undo step, undone and redone), scrubs the ruler (the camera moves, the scene stays unchanged, no undo step, Stop and closing the
+panel restore it) and runs Check on a track whose entity does not exist. It is in the fifth shard.
+
 ## Bone tools
 
 View > Bone tools (a tab next to Inspector) is for the 2D view: with a perspective main camera it says so. Pick one tool; while it

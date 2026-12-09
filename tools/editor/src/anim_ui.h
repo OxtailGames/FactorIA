@@ -12,7 +12,25 @@
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 
+struct ImDrawList;
+
 namespace fa::editor {
+
+// The horizontal time axis of a dopesheet: the screen x of its left and right edge, pixels per second and the second at the left
+// edge. The Animation and Timeline panels both draw their ruler and zoom their view through it (time_ruler.cpp).
+struct TimeAxis {
+    float x0 = 0, x1 = 0;
+    float pps = 240.0f;
+    double start = 0.0;
+    double to_time(float x) const { return start + double(x - x0) / double(pps); }
+    float to_x(double t) const { return x0 + float((t - start) * double(pps)); }
+};
+// The ruler between yTop and yBottom: frame ticks (when they are at least 5 px apart), labelled seconds, and the end of the
+// document (`length` seconds) shaded. Draw its background first; `yTicks` is the line the ticks stand on.
+void draw_time_ruler(ImDrawList* dl, const TimeAxis& ax, float yTop, float yTicks, float yBottom, int fps,
+                     double length);
+// Ctrl + wheel zooms about the mouse, Shift + wheel pans. True when the axis changed.
+bool time_axis_wheel(TimeAxis& ax, float mouseX, float wheel, bool ctrl, bool shift);
 
 // A ghost quad the onion skin draws: a sprite (or one cell of a skin) of the animated entity in another pose, in world space.
 struct OnionQuad {
