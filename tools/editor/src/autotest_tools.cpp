@@ -326,6 +326,7 @@ void Editor::at_build_tools_script() {
             cells_.reset();  // section W2: the Cells panel and its loaded cells are not carried over
             cellsUi_ = CellsUi{};
             showCells_ = false;
+            reset_ai_memory_state();  // section M7: the Memory window and its Tidy are not carried over
             reset_auto_play_state();  // section S3: the Play sessions window, its list and a run still going are not carried over
             reset_review_state();  // section R4: the Review window, its sheet, its pictures and a sheet of seeds still being made are not carried over
             showPostFx_ =
@@ -518,6 +519,8 @@ void Editor::at_build_tools_script() {
     at_section_T4(at);
     section("U2");
     at_section_U2(at);
+    section("M7");
+    at_section_M7(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

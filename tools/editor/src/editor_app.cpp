@@ -260,6 +260,7 @@ Editor::~Editor() {
     if (aiPluginThread_.joinable()) aiPluginThread_.join();
     fbRetro_->cancel = true;
     if (fbRetroThread_.joinable()) fbRetroThread_.join();
+    reset_ai_memory_state();  // a Tidy that is running is cancelled and joined
     if (atThread_.joinable()) atThread_.join();
     atWatchdogStop_ = true;
     if (atWatchdog_.joinable()) atWatchdog_.join();
@@ -646,6 +647,7 @@ bool Editor::boot(const std::string& dirIn) {
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops
     reset_auto_play_state();          // a bot still playing the previous project is stopped
+    reset_ai_memory_state();          // so is a Tidy of its memory
     reset_platform_settings_state();  // so does a keystore being created; the unsaved settings of the old project are dropped
     // Tear down: the panels' pictures, then the UI (its painter made them and owns the device they live on), then the
     // engine (owns the graphics context).
@@ -2127,6 +2129,7 @@ void Editor::build_ui() {
     draw_review_window();
     draw_platform_settings_window();
     draw_ai_settings_window();
+    draw_ai_memory_window();
     draw_setup_window();
     draw_docs_window();
     draw_toasts();
