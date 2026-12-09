@@ -47,6 +47,7 @@ const std::vector<std::string> kCore = {
     "project.validate",
     "project.info",
     "project.test",
+    "play.to_test",
     "script.eval",
     "script.errors",
     "script.reload",

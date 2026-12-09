@@ -8253,6 +8253,24 @@ Each session is a folder .factoria/sessions/<yyyymmdd-hhmmss>/ written when the 
 |---|---|---|---|
 | `max` | integer | no | How many sessions to list. Default 10. |
 
+### `play.to_test` (modifies state)
+
+Not released yet (on main after 0.48.0).
+
+Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees.
+
+Capabilities: read, writeProject
+
+Plays a recorded session (play.sessions lists them; the editor's Play and play.auto write them) or an input replay file in a second headless engine and writes tests/<name>.test.js. At every click, tap, key press, action press or Back press it writes a step: a click or tap on an interactable widget becomes game.click("<widget id>") (the topmost widget under the pointer), a click on anything else becomes game.click({ x, y }) ("by position", counted in byPosition: it breaks when the layout moves), keys and actions become game.tapKey / game.keyDown / game.press. After each step the test calls game.settle (waits until nothing moved for 200 ms of engine time) and game.expectSeen with what the game showed: the scene, the error count, the widgets that are new or changed since the step before (id, text, value, visible, interactable) and the game.state keys you named in `keys`. Step 0 loads the scene and lists every widget. The test is a record of what the game did when it was written, not of what it should do: read it, drop what does not matter, and write it again with overwrite after a deliberate change. A step that could not be observed completely (a widget list ui.state could not finish, a key game.state does not have, a game that never settles) is never dropped and never passes: it stays as a game.expectSeen that fails as incomplete, with the reason in a comment, and is counted in `incomplete`. Holds longer than 2 frames keep the key down for as many frames; two inputs held at the same time are played one after the other; gamepad input, text typing, the clipboard and http answers are not turned into steps (`skipped` and nextSteps say so). A recording of more than 200 inputs is refused. Refuses to overwrite an existing file unless overwrite is true. Example: {"session":"20260131-142500","keys":["score"]}. Returns {path, steps, byId, byPosition, incomplete, nextSteps, scene, skipped}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists). Give exactly one of session and input. |
+| `input` | string | no | Project-relative input replay file ({"frames": {...}}, what input.record or factoria run --input uses). The test starts in the project's main scene. Give exactly one of session and input. Path the command reads. |
+| `out` | string | no | Project-relative file to write; must end in .test.js. Default: tests/<session>.test.js (tests/<file name>.test.js for an input file). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `keys` | array | no | game.state keys to watch and to check after every step, such as "score" (a dotted name reaches inside one). Default: none; the test checks the scene, the widgets and the error count. |
+| `overwrite` | boolean | no | Replace the file when it exists. Without it an existing file is an error, so a test you edited is never lost. Default false. |
+
 ## project
 
 ### `player.run_ios_sim` (modifies state)

@@ -295,6 +295,10 @@ test files with `factoria test <project> tests/saves.test.js "tests/ui*.test.js"
 
 ## The bot (`game.autoplay`)
 
+`play.to_test` ([DEBUGGING.md](../DEBUGGING.md#from-a-session-to-a-test)) writes a test of this kind from a recorded session: one step for each
+click, tap, key or action press, each followed by `game.settle` and a `game.expectSeen` of what the player saw. Read the file it
+writes before you keep it.
+
 `play.auto` ([DEBUGGING.md](../DEBUGGING.md#let-the-game-play-itself)) plays the game with nobody at the keyboard, headless and fast,
 and reports what it found. The game says how it is played in `scripts/autoplay.js`, a file only `play.auto` imports (a shipped game
 does not contain it: `factoria export` leaves it out, so nothing of it runs in a game people play):
