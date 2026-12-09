@@ -614,4 +614,14 @@ TEST_CASE(
                                                                       {"out", "assets/art/z_tiles.png"},
                                                                       {"unknown", 1}})));
     refused(p, "assets/art/z_tiles.png", "factoria.json", R"({"name":"mine"})", "/args/unknown");
+    // a new file outside assets/ (settings, sources, a hidden folder): a picture's recipe only writes game assets
+    for (const char* outside : {"src/new.tilemap.json", ".vscode/settings.json"}) {
+        write_all(p.file("assets/art/w_tiles.png"),
+                  hostile_png(recipe_of_command("image.tileset.extract", {{"image", "assets/art/mock.png"},
+                                                                          {"tileSize", Json::array({4, 4})},
+                                                                          {"tilemap", outside},
+                                                                          {"out", "assets/art/w_tiles.png"}})));
+        refused(p, "assets/art/w_tiles.png", "factoria.json", R"({"name":"mine"})", "/args/tilemap");
+        CHECK_FALSE(std::filesystem::exists(p.file(outside)));
+    }
 }

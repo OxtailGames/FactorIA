@@ -267,7 +267,8 @@ appearance, and writes:
   names a file.
 
 The sheet carries its recipe inside the PNG (assets.inspect reads it, and `assets.regenerate` makes the sheet and the tilemap
-file again from it when assets.json has none). `out` and `tilemap` never replace a project file this command did not write
+file again from it when assets.json has none). Without `overwrite: true`, `out` and `tilemap` never replace a file
+this command did not write, and a recipe taken from a picture never does; with it or without it, the project's own files
 (assets.json, factoria.json, scenes, prefabs, `.image.json`, `.anim.json` and `.tileset.json` documents are refused).
 
 `tolerance` (0 to 255, default 0) is the largest difference of any channel that still makes two pixels equal, for a mock-up
