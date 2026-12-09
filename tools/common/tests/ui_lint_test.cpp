@@ -40,13 +40,10 @@ struct Project {
         REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
         dir = tmp.path / "game";
     }
-    void write(const std::string& rel, const std::string& text) {
-        std::ofstream(dir / rel, std::ios::binary) << text;
-    }
+    void write(const std::string& rel, const std::string& text) { std::ofstream(dir / rel, std::ios::binary) << text; }
     // A scene whose entities are given as JSON text.
     void scene(const std::string& entities) {
-        write("scenes/menu.scene.json",
-              R"({"format":"factoria.scene/1","name":"menu","entities":[)" + entities + "]}");
+        write("scenes/menu.scene.json", R"({"format":"factoria.scene/1","name":"menu","entities":[)" + entities + "]}");
     }
     Json lint(const std::string& scene = "") { return ui_lint_project(dir.string(), scene, ""); }
 };
@@ -81,15 +78,21 @@ TEST_CASE("ui.lint design parser: keys, values and line numbers") {
     CHECK(p.design.minContrast == 4.5);
     CHECK(p.design.buttonVariants.size() == 2);
 
-    const UiDesignParse bad = parse_ui_design("## UI\nbodyfont: x.ttf\ntype scale: 12, big\nspacing unit: 0\njust prose\n"
-                                              "palette: ink=#12\nminimum contrast: 40\nbody font: a.png\n");
+    const UiDesignParse bad =
+        parse_ui_design("## UI\nbodyfont: x.ttf\ntype scale: 12, big\nspacing unit: 0\njust prose\n"
+                        "palette: ink=#12\nminimum contrast: 40\nbody font: a.png\n");
     REQUIRE(bad.issues.size() == 7);
     CHECK(bad.issues[0].line == 2);
-    CHECK(bad.issues[0].hint.find("body font") != std::string::npos);  // did you mean
+    CHECK(bad.issues[0].hint.rfind("Did you mean 'body font'?", 0) == 0);  // the suggestion itself, before the key list
     CHECK(bad.issues[1].line == 3);
     CHECK(bad.issues[4].message.find("not `name=#rrggbb`") != std::string::npos);
     CHECK(bad.issues[6].line == 8);
     CHECK_FALSE(parse_ui_design("# Design\nno ui here\n").design.present);
+    // A line of only '#', and a byte order mark before the heading: no throw, the section is still found.
+    CHECK_NOTHROW(parse_ui_design("##\n#\n## UI\n###\nspacing unit: 4\n"));
+    const UiDesignParse bom = parse_ui_design("\xEF\xBB\xBF## UI\nspacing unit: 4\n");
+    CHECK(bom.design.present);
+    CHECK(bom.design.spacingUnit == 4);
 }
 
 TEST_CASE("ui.lint: the DESIGN.md of a new project is scaffolded, commented out, and says it has no settings") {
@@ -137,8 +140,9 @@ TEST_CASE("ui.lint: each rule triggers on a scene that breaks it") {
     const std::string paper = R"("color":[0.957,0.937,0.902,1])";
 
     // Font outside the design, size off the scale.
-    p.scene(panel({child("t1", "Text",
-                         R"({"text":"Hi","space":"screen","fontSize":30,"font":"assets/fonts/Other.ttf",)" + paper + "}")}));
+    p.scene(panel(
+        {child("t1", "Text",
+               R"({"text":"Hi","space":"screen","fontSize":30,"font":"assets/fonts/Other.ttf",)" + paper + "}")}));
     Json r = p.lint();
     CHECK(has_rule(r, "font-not-in-design"));
     CHECK(has_rule(r, "type-scale"));
@@ -163,7 +167,12 @@ TEST_CASE("ui.lint: each rule triggers on a scene that breaks it") {
     r = p.lint();
     REQUIRE(has_rule(r, "contrast"));
     for (const Json& f : r["findings"])
-        if (f["rule"] == "contrast") CHECK(f["measured"].get<std::string>().find(":1") != std::string::npos);
+        if (f["rule"] == "contrast") {
+            CHECK(f["measured"].get<std::string>().find(":1") != std::string::npos);
+            // A screen Text has a rectangle (the one ui.state reports), not [0, 0, 0, 0].
+            CHECK(f["rect"][2].get<double>() > 0);
+            CHECK(f["rect"][3].get<double>() > 0);
+        }
 
     // Palette: a bright green button.
     p.scene(panel({child("b", "Button", R"({"text":"Go","color":[0,1,0,1]})")}));
@@ -177,6 +186,23 @@ TEST_CASE("ui.lint: each rule triggers on a scene that breaks it") {
     p.scene(panel({child("a", "Button", R"({"text":"A","color":[0.894,0.341,0.18,1]})"),
                    child("b", "Button", R"({"text":"B"})"), child("c", "Button", R"({"text":"C"})")}));
     CHECK_FALSE(has_rule(p.lint(), "button-stack"));  // one of them is different: a primary
+}
+
+TEST_CASE("ui.lint: fonts compare as normalized paths; a case-only difference says so") {
+    Project p;
+    p.write("DESIGN.md", kDesign);
+    p.scene(
+        panel({child("a", "Text", R"({"text":"A","space":"screen","fontSize":24,"font":"./assets/fonts/Body.ttf"})"),
+               child("b", "Text", R"({"text":"B","space":"screen","fontSize":24,"font":"assets/fonts/body.ttf"})")}));
+    const Json r = p.lint();
+    int hits = 0;
+    for (const Json& f : r["findings"])
+        if (f["rule"] == "font-not-in-design") {
+            ++hits;
+            CHECK(f["entity"] == "b");
+            CHECK(f["measured"].get<std::string>().find("differs only in capitalization") != std::string::npos);
+        }
+    CHECK(hits == 1);
 }
 
 TEST_CASE("ui.lint: spacing off the unit is info, an uneven gap a warning") {
@@ -213,12 +239,18 @@ TEST_CASE("ui.lint: a scene that follows its DESIGN.md gives no finding, in a de
     p.write("DESIGN.md", kDesign);
     const std::string font = R"("font":"assets/fonts/Body.ttf",)";
     const std::string paper = R"("color":[0.957,0.937,0.902,1])";
-    p.scene(panel({child("title", "Text", "{" + font + R"("text":"Title","space":"screen","fontSize":48,"bold":true,)" + paper + "}"),
-                   child("body", "Text", "{" + font + R"("text":"Body","space":"screen","fontSize":16,)" + paper + "}"),
-                   child("play", "Button",
-                         "{" + font + R"("text":"Play","fontSize":24,"size":[240,56],"color":[0.894,0.341,0.18,1],"textColor":[0.063,0.094,0.125,1]})"),
-                   child("quit", "Button",
-                         "{" + font + R"("text":"Quit","fontSize":24,"size":[240,56],"color":[0.063,0.094,0.125,1],"textColor":[0.957,0.937,0.902,1]})")}));
+    p.scene(panel(
+        {child("title", "Text",
+               "{" + font + R"("text":"Title","space":"screen","fontSize":48,"bold":true,)" + paper + "}"),
+         child("body", "Text", "{" + font + R"("text":"Body","space":"screen","fontSize":16,)" + paper + "}"),
+         child(
+             "play", "Button",
+             "{" + font +
+                 R"("text":"Play","fontSize":24,"size":[240,56],"color":[0.894,0.341,0.18,1],"textColor":[0.063,0.094,0.125,1]})"),
+         child(
+             "quit", "Button",
+             "{" + font +
+                 R"("text":"Quit","fontSize":24,"size":[240,56],"color":[0.063,0.094,0.125,1],"textColor":[0.957,0.937,0.902,1]})")}));
     const Json a = p.lint();
     for (const Json& f : a["findings"]) MESSAGE(f.dump());
     CHECK(a["summary"]["findings"].get<int>() == 0);

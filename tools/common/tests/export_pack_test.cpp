@@ -264,6 +264,15 @@ TEST_CASE("export: REVIEW.md (the note the AI reviewers read first) is not part 
     CHECK_FALSE(stdfs::exists(tmp.sub("out/pack-test-windows/game") + "/REVIEW.md"));
 }
 
+TEST_CASE("export: DESIGN.md (the look of the game, read by ui.lint) is not part of any export") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    testing::write_all(stdfs::path(proj) / "DESIGN.md", "# Design\n\n## UI\n");
+    auto r = export_project(options_for(tmp, proj, "windows", false));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK_FALSE(stdfs::exists(tmp.sub("out/pack-test-windows/game") + "/DESIGN.md"));
+}
+
 TEST_CASE("export: a shipped script that calls a command of a tool module is warned about, one that does not is not") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);

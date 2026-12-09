@@ -5,6 +5,9 @@
 #include "fa/tooling/ui_lint.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -13,6 +16,7 @@
 #include <sstream>
 #include <tuple>
 
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/components.h"
@@ -100,6 +104,13 @@ std::string num(double v) {
     return s == "-0" ? "0" : s;
 }
 
+// A ratio with two decimals (4.46 must not read as 4.5).
+std::string two(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.2f", v);
+    return buf;
+}
+
 std::string join(const std::vector<std::string>& v, const char* sep = ", ") {
     std::string out;
     for (const std::string& s : v) out += (out.empty() ? "" : sep) + s;
@@ -109,9 +120,8 @@ std::string join(const std::vector<std::string>& v, const char* sep = ", ") {
 }  // namespace
 
 const std::vector<std::string>& ui_design_keys() {
-    static const std::vector<std::string> keys = {"heading font", "body font",       "type scale",
-                                                  "spacing unit", "button variants", "palette",
-                                                  "minimum contrast"};
+    static const std::vector<std::string> keys = {"heading font",    "body font", "type scale",      "spacing unit",
+                                                  "button variants", "palette",   "minimum contrast"};
     return keys;
 }
 
@@ -119,6 +129,7 @@ UiDesignParse parse_ui_design(std::string_view markdown) {
     UiDesignParse out;
     std::vector<std::string> lines;
     {
+        if (markdown.substr(0, 3) == "\xEF\xBB\xBF") markdown.remove_prefix(3);  // a UTF-8 byte order mark
         std::string cur;
         for (char c : markdown) {
             if (c == '\n') {
@@ -157,7 +168,8 @@ UiDesignParse parse_ui_design(std::string_view markdown) {
             line = strip(line.substr(0, open) + " " + line.substr(close + 3));
         }
         if (!line.empty() && line[0] == '#') {
-            std::string h = to_lower(strip(line.substr(line.find_first_not_of('#'))));
+            const std::size_t firstText = line.find_first_not_of('#');
+            std::string h = firstText == std::string::npos ? std::string() : to_lower(strip(line.substr(firstText)));
             const bool isSection = line.rfind("## ", 0) == 0 && h == "ui";
             if (isSection) {
                 inSection = true;
@@ -332,17 +344,15 @@ struct SceneLint {
             if (!b || b->color.a < 0.1f) continue;
             if (!b->texture.empty()) return false;
             const float a = std::clamp(b->color.a, 0.0f, 1.0f);
-            bg = {b->color.r * a + base.r * (1 - a), b->color.g * a + base.g * (1 - a), b->color.b * a + base.b * (1 - a),
-                  1.0f};
+            bg = {b->color.r * a + base.r * (1 - a), b->color.g * a + base.g * (1 - a),
+                  b->color.b * a + base.b * (1 - a), 1.0f};
             return true;
         }
         bg = base;
         return true;
     }
 
-    static double luminance(const Color& c) {
-        return colour::relative_luminance(to8(c.r), to8(c.g), to8(c.b));
-    }
+    static double luminance(const Color& c) { return colour::relative_luminance(to8(c.r), to8(c.g), to8(c.b)); }
 
     std::string palette_names() const {
         std::vector<std::string> names;
@@ -366,7 +376,8 @@ struct SceneLint {
         add(e, "palette", "warning", std::string(field) + " " + hex_of(r, g, b),
             "a colour of the palette: " + palette_names(),
             "Set " + std::string(field) + " to " + nearest->name + " " + hex_of(nearest->r, nearest->g, nearest->b) +
-                " (the closest) or another palette colour, or add this colour to the palette in DESIGN.md if it belongs.");
+                " (the closest) or another palette colour, or add this colour to the palette in DESIGN.md if it "
+                "belongs.");
     }
 
     void run() {
@@ -393,18 +404,25 @@ struct SceneLint {
 
         // Fonts.
         std::vector<std::string> fonts;
-        if (!design.headingFont.empty()) fonts.push_back(design.headingFont);
-        if (!design.bodyFont.empty()) fonts.push_back(design.bodyFont);
+        if (!design.headingFont.empty()) fonts.push_back(fs::normalize(design.headingFont));
+        if (!design.bodyFont.empty()) fonts.push_back(fs::normalize(design.bodyFont));
         for (const Item& it : items) {
             if (it.font.empty()) {
                 add(it.e, "default-font", "warning", it.kind + " uses the engine's default font",
                     fonts.empty() ? "a font chosen for the game" : "the font of DESIGN.md: " + join(fonts),
-                    fonts.empty()
-                        ? "Add a .ttf/.otf to assets/fonts/ and set `font` on every label (a heading and a body font), and "
-                          "write them in DESIGN.md under `## UI`."
-                        : "Set `font` to " + join(fonts, " or ") + ".");
-            } else if (!fonts.empty() && std::find(fonts.begin(), fonts.end(), it.font) == fonts.end()) {
-                add(it.e, "font-not-in-design", "warning", "font '" + it.font + "'",
+                    fonts.empty() ? "Add a .ttf/.otf to assets/fonts/ and set `font` on every label (a heading and a "
+                                    "body font), and "
+                                    "write them in DESIGN.md under `## UI`."
+                                  : "Set `font` to " + join(fonts, " or ") + ".");
+            } else if (!fonts.empty() && std::find(fonts.begin(), fonts.end(), fs::normalize(it.font)) == fonts.end()) {
+                const std::string norm = fs::normalize(it.font);
+                bool caseOnly = false;
+                for (const std::string& f : fonts) caseOnly = caseOnly || to_lower(f) == to_lower(norm);
+                add(it.e, "font-not-in-design", "warning",
+                    "font '" + it.font + "'" +
+                        (caseOnly ? " differs only in capitalization from the design's font (a "
+                                    "different file on Linux and macOS)"
+                                  : ""),
                     "one of the fonts of DESIGN.md: " + join(fonts),
                     "Set `font` to " + join(fonts, " or ") + ", or add this font to DESIGN.md if it belongs.");
             }
@@ -422,7 +440,8 @@ struct SceneLint {
                     if (std::fabs(s - it.fontSize) < std::fabs(nearest - it.fontSize)) nearest = s;
                 }
                 if (!on)
-                    add(it.e, "type-scale", "warning", num(it.fontSize) + " px", "one of the type scale: " + join(sizes),
+                    add(it.e, "type-scale", "warning", num(it.fontSize) + " px",
+                        "one of the type scale: " + join(sizes),
                         "Set `fontSize` to " + num(nearest) + " (the closest size of the scale).");
             }
         }
@@ -460,8 +479,9 @@ struct SceneLint {
                         "title " + num(t.fontSize) + " px, body up to " + num(bodyMax) + " px, " +
                             (t.bold ? "bold" : "not bold"),
                         "a title larger or bolder than the body text",
-                        "Raise the title's fontSize above " + num(bodyMax) + " px (a larger step of the type scale) or "
-                        "set `bold`.");
+                        "Raise the title's fontSize above " + num(bodyMax) +
+                            " px (a larger step of the type scale) or "
+                            "set `bold`.");
             }
         }
 
@@ -474,9 +494,9 @@ struct SceneLint {
             if (ratio + 1e-9 >= minContrast) continue;
             const bool lightBg = luminance(bg) > 0.18;
             add(it.e, "contrast", "warning",
-                "contrast " + num(ratio * 100.0 / 100.0) + ":1 (" + hex_of(to8(it.fg.r), to8(it.fg.g), to8(it.fg.b)) +
-                    " on " + hex_of(to8(bg.r), to8(bg.g), to8(bg.b)) + ")",
-                "at least " + num(minContrast) + ":1",
+                "contrast " + two(ratio) + ":1 (" + hex_of(to8(it.fg.r), to8(it.fg.g), to8(it.fg.b)) + " on " +
+                    hex_of(to8(bg.r), to8(bg.g), to8(bg.b)) + ")",
+                "at least " + two(minContrast) + ":1",
                 std::string("Use a ") + (lightBg ? "darker" : "lighter") + " text colour (" +
                     (lightBg ? "#111111" : "#ffffff") + " passes on this background) or change the background.");
         }
@@ -485,7 +505,8 @@ struct SceneLint {
         for (const auto& [parentBits, kids] : childrenOf) {
             std::vector<Entity> buttons;
             for (Entity k : kids)
-                if (world.get<Button>(k) && rect_of(k).valid && rect_of(k).w > 0 && rect_of(k).h > 0) buttons.push_back(k);
+                if (world.get<Button>(k) && rect_of(k).valid && rect_of(k).w > 0 && rect_of(k).h > 0)
+                    buttons.push_back(k);
             if (buttons.size() < 3) continue;
             const Entity parent = Entity::from_bits(parentBits);
             const Rc pr = rect_of(parent);
@@ -495,20 +516,22 @@ struct SceneLint {
             for (Entity k : buttons) {
                 const Button* b = world.get<Button>(k);
                 const Rc r = rect_of(k);
-                same = same && std::fabs(b->size.x - first->size.x) < 0.5f && std::fabs(b->size.y - first->size.y) < 0.5f &&
-                       std::fabs(b->fontSize - first->fontSize) < 0.01f && b->bold == first->bold &&
-                       std::fabs(b->color.r - first->color.r) < 0.01f && std::fabs(b->color.g - first->color.g) < 0.01f &&
-                       std::fabs(b->color.b - first->color.b) < 0.01f && std::fabs(b->textColor.r - first->textColor.r) < 0.01f &&
-                       std::fabs(b->textColor.g - first->textColor.g) < 0.01f &&
-                       std::fabs(b->textColor.b - first->textColor.b) < 0.01f;
+                same =
+                    same && std::fabs(b->size.x - first->size.x) < 0.5f &&
+                    std::fabs(b->size.y - first->size.y) < 0.5f && std::fabs(b->fontSize - first->fontSize) < 0.01f &&
+                    b->bold == first->bold && std::fabs(b->color.r - first->color.r) < 0.01f &&
+                    std::fabs(b->color.g - first->color.g) < 0.01f && std::fabs(b->color.b - first->color.b) < 0.01f &&
+                    std::fabs(b->textColor.r - first->textColor.r) < 0.01f &&
+                    std::fabs(b->textColor.g - first->textColor.g) < 0.01f &&
+                    std::fabs(b->textColor.b - first->textColor.b) < 0.01f;
                 centred = centred && std::fabs(r.x + r.w / 2 - centreX) <= 2.0f;
             }
             if (!same || !centred) continue;
-            std::sort(buttons.begin(), buttons.end(),
-                      [&](Entity a, Entity b) { return rect_of(a).y < rect_of(b).y; });
+            std::sort(buttons.begin(), buttons.end(), [&](Entity a, Entity b) { return rect_of(a).y < rect_of(b).y; });
             bool stacked = true;
             for (std::size_t i = 1; i < buttons.size(); ++i)
-                stacked = stacked && rect_of(buttons[i]).y >= rect_of(buttons[i - 1]).y + rect_of(buttons[i - 1]).h - 0.5f;
+                stacked =
+                    stacked && rect_of(buttons[i]).y >= rect_of(buttons[i - 1]).y + rect_of(buttons[i - 1]).h - 0.5f;
             if (!stacked) continue;
             add(buttons.front(), "button-stack", "warning",
                 std::to_string(buttons.size()) + " centred buttons stacked, same size " + num(first->size.x) + " x " +
@@ -559,7 +582,8 @@ struct SceneLint {
             if (gaps.size() >= 2 && hi - lo > 1.0) {
                 add(parent, "uneven-spacing", "warning", "gaps of " + join(shown) + " px between siblings",
                     "equal gaps (within 1 px)",
-                    "Use one `spacing` on the parent Panel with layout column/row instead of positioning each widget by "
+                    "Use one `spacing` on the parent Panel with layout column/row instead of positioning each widget "
+                    "by "
                     "hand.");
                 continue;
             }
@@ -571,8 +595,8 @@ struct SceneLint {
                     off = off || (rem > 1.0 && u - rem > 1.0);
                 }
                 if (off)
-                    add(gaps.size() >= 2 ? parent : at, "spacing-unit", "info",
-                        "gaps of " + join(shown) + " px", "multiples of " + num(u) + " px",
+                    add(gaps.size() >= 2 ? parent : at, "spacing-unit", "info", "gaps of " + join(shown) + " px",
+                        "multiples of " + num(u) + " px",
                         "Set the Panel `spacing` (and the padding) to a multiple of " + num(u) + " px.");
             }
         }
@@ -601,8 +625,10 @@ Json ui_lint_project(const std::string& projectDir, const std::string& scene, co
     UiDesign design;
     std::vector<std::string> notes;
     const std::string howTo =
-        "Write a `## UI` section in DESIGN.md (`factoria new` creates a commented one) with lines such as `heading font: "
-        "assets/fonts/Heading.ttf`, `body font: assets/fonts/Body.ttf`, `type scale: 14, 18, 24, 40`, `spacing unit: 8`, "
+        "Write a `## UI` section in DESIGN.md (`factoria new` creates a commented one) with lines such as `heading "
+        "font: "
+        "assets/fonts/Heading.ttf`, `body font: assets/fonts/Body.ttf`, `type scale: 14, 18, 24, 40`, `spacing unit: "
+        "8`, "
         "`button variants: primary, secondary, quiet`, `palette: ink=#101820, paper=#f4efe6, accent=#e4572e`, `minimum "
         "contrast: 4.5`.";
     bool designFound = false;
@@ -627,14 +653,15 @@ Json ui_lint_project(const std::string& projectDir, const std::string& scene, co
             }
             design = parsed.design;
             if (!design.present)
-                notes.push_back(designName + " has no `## UI` section: the rules that compare against it did not run. " +
-                                howTo);
+                notes.push_back(designName +
+                                " has no `## UI` section: the rules that compare against it did not run. " + howTo);
             else if (design.headingFont.empty() && design.bodyFont.empty() && design.typeScale.empty() &&
                      design.spacingUnit <= 0 && design.buttonVariants.empty() && design.palette.empty() &&
                      design.minContrast <= 0)
                 notes.push_back("The `## UI` section of " + designName +
                                 " has no settings yet (the template keeps them in a comment): the rules that compare "
-                                "against it did not run. " + howTo);
+                                "against it did not run. " +
+                                howTo);
         }
     }
 
@@ -702,15 +729,16 @@ Json ui_lint_project(const std::string& projectDir, const std::string& scene, co
         (f.severity == "warning" ? warnings : infos)++;
         ++byRule[f.rule];
         auto r1 = [](float v) { return std::round(double(v) * 10.0) / 10.0; };
-        list.push_back(Json::object({{"scene", f.scene},
-                                     {"entity", f.entity},
-                                     {"path", f.path},
-                                     {"rect", Json::array({r1(f.rect[0]), r1(f.rect[1]), r1(f.rect[2]), r1(f.rect[3])})},
-                                     {"rule", f.rule},
-                                     {"severity", f.severity},
-                                     {"measured", f.measured},
-                                     {"expected", f.expected},
-                                     {"fix", f.fix}}));
+        list.push_back(
+            Json::object({{"scene", f.scene},
+                          {"entity", f.entity},
+                          {"path", f.path},
+                          {"rect", Json::array({r1(f.rect[0]), r1(f.rect[1]), r1(f.rect[2]), r1(f.rect[3])})},
+                          {"rule", f.rule},
+                          {"severity", f.severity},
+                          {"measured", f.measured},
+                          {"expected", f.expected},
+                          {"fix", f.fix}}));
     }
     Json counts = Json::object();
     for (const auto& [rule, n] : byRule) counts[rule] = n;
@@ -719,7 +747,8 @@ Json ui_lint_project(const std::string& projectDir, const std::string& scene, co
          {"design", Json::object({{"file", designName}, {"found", designFound}, {"hasUiSection", design.present}})},
          {"checked", checked},
          {"skipped", skipped},
-         {"summary", Json::object({{"findings", findings.size()}, {"warnings", warnings}, {"info", infos}, {"byRule", counts}})},
+         {"summary",
+          Json::object({{"findings", findings.size()}, {"warnings", warnings}, {"info", infos}, {"byRule", counts}})},
          {"findings", list},
          {"notes", notes}});
     if (!notes.empty()) out["howToWriteDesign"] = howTo;
@@ -734,19 +763,24 @@ void register_ui_lint_commands(CommandRegistry& registry, const std::string& pro
     info.summary = "Find the generic look in game menus: default font, one text size, identical buttons, low contrast, "
                    "uneven spacing, colours outside the palette.";
     info.description =
-        "Loads each scene with UI, lays it out at the design size and checks its look against the `## UI` section of the "
-        "project's DESIGN.md (fonts, type scale, spacing unit, button variants, palette, minimum contrast). Each finding "
+        "Loads each scene with UI, lays it out at the design size and checks its look against the `## UI` section of "
+        "the "
+        "project's DESIGN.md (fonts, type scale, spacing unit, button variants, palette, minimum contrast). Each "
+        "finding "
         "has scene, entity, path, rect, rule, severity (warning/info), measured, expected and a concrete fix. Example: "
         "{\"scene\":\"scenes/menu.scene.json\"}" FA_COMMAND_DETAILS
-        "Rules: `default-font` (a label with no `font`), `font-not-in-design`, `type-scale` (a fontSize off the scale), "
-        "`no-hierarchy` (3+ labels of one size and weight, or a title that is not larger or bolder than the body), "
+        "Rules: `default-font` (a label with no `font`), `font-not-in-design`, `type-scale` (a fontSize off the "
+        "scale), "
+        "`no-hierarchy` (every label of the scene in one size and weight (at least 3 labels), or a title that is not "
+        "larger or bolder than the body), "
         "`button-stack` (3+ centred, stacked buttons with the same size and style: no primary), `contrast` (WCAG ratio "
         "of the text against the nearest filled ancestor, the button's own fill for a Button, else the camera clear "
         "colour; a textured background is skipped), `uneven-spacing` (gaps between siblings more than 1 px apart), "
         "`spacing-unit` (gaps off a multiple of the spacing unit, info) and `palette` (a fill or text colour more than "
         "2/255 per channel from every palette colour). Without DESIGN.md (or with no `## UI` section) the rules that "
         "need it do not run, `notes` says so once and `howToWriteDesign` shows the section; the others use the engine "
-        "defaults (contrast 4.5:1). A malformed section fails with the line numbers (code invalid_design). The layout is "
+        "defaults (contrast 4.5:1). A malformed section fails with the line numbers (code invalid_design). The layout "
+        "is "
         "the one project.validate uses, with the approximate text measure of a run without a renderer, so a text that "
         "wraps differently in the player can shift a gap. Findings are sorted by scene, entity path and rule. Returns "
         "{ok, design: {file, found, hasUiSection}, checked[], skipped[] (scenes with no UI), summary: {findings, "

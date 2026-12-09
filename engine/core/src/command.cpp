@@ -576,6 +576,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "skin3d.info",
                                                    "storage.list",
                                                    "ui.check_layout",
+                                                   "ui.lint",
                                                    "ui.state",
                                                    "vector.info",
                                                    "vfx.review"};

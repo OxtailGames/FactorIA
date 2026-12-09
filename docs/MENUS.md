@@ -41,7 +41,7 @@ minimum contrast: 4.5
 | `default-font` | a Text, Button, Toggle or Slider with no `font` | nothing |
 | `font-not-in-design` | a `font` that is neither the heading nor the body font | the fonts |
 | `type-scale` | a `fontSize` more than 0.5 px from every size of the scale | `type scale` |
-| `no-hierarchy` | 3 or more labels of one size and weight, or a Text named title/heading/header that is not larger or bolder than the rest | nothing |
+| `no-hierarchy` | every label of the scene in one size and weight (at least 3 labels), or a Text named title/heading/header that is not larger or bolder than the rest | nothing |
 | `button-stack` | 3 or more centred, vertically stacked Buttons of the same size and style: none is the primary | nothing |
 | `contrast` | text whose WCAG contrast against its background (the nearest ancestor with a fill; the Button's own fill; the camera clear colour when there is none; a textured fill is skipped) is below the minimum | `minimum contrast` (default 4.5) |
 | `uneven-spacing` | gaps between sibling widgets of a column or row more than 1 px apart | nothing |
