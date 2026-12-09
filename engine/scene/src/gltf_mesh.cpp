@@ -80,6 +80,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         return make_error(std::format("cannot load the buffers of '{}'", path),
                           "External .bin files must sit next to the .gltf and inside the project.");
 
+    if (auto packed = gltf_decode_compressed(data, path, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data, path); !sound) return sound.error();
     GltfMesh out;
     const std::string dir = directory_of(fs::normalize(path));
@@ -248,7 +249,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                 positions.push_back(world[2] * p[0] + world[6] * p[1] + world[10] * p[2] + world[14]);
                 if (nrm) {
                     float n[3] = {0, 0, 1};
-                    cgltf_accessor_read_float(nrm, i, n, 3);
+                    gltf_read_vec3(nrm, i, n);
                     float x = inv[0] * n[0] + inv[3] * n[1] + inv[6] * n[2];
                     float y = inv[1] * n[0] + inv[4] * n[1] + inv[7] * n[2];
                     float z = inv[2] * n[0] + inv[5] * n[1] + inv[8] * n[2];

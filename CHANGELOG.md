@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
 
 ## Unreleased
 
+- **glTF mesh compression and quantisation at load (M88).** Models stored with `EXT_meshopt_compression` or `KHR_meshopt_compression` (gltfpack's output) and `KHR_mesh_quantization` (normalised 8 and 16 bit positions, UVs and normals) now load everywhere a glTF is read: the renderer, mesh geometry, surfaces, skeletons and the importers. A damaged or oversized stream is refused with the file and the JSON pointer of the view, and the decoded size counts against `importLimits.maxDecompressedBytes`.
+
 ## 0.53.0
 
 AI that remembers and works safely beside others (M87): a project memory the assistant reads and writes, with a Memory window to see, edit, tidy and undo what it holds; a role that keeps failing is run again on a stronger model, and agents may start agents up to a depth limit; file and entity revisions so an edit made from a stale read is refused instead of overwriting; a lock per folder for chats that write there; `project.graph` says who uses an asset and what a move would break; and a check of how the game's menus look.
