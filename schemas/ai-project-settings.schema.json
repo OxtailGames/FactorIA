@@ -37,7 +37,10 @@
           },
           "additionalProperties": false
         },
-        "askAboveUsd": { "type": "number", "minimum": 0, "description": "A paid asset call whose estimate is above this many US dollars waits for the user (ai.json's limits.askAboveUsd). 0 asks for every paid call." }
+        "askAboveUsd": { "type": "number", "minimum": 0, "description": "A paid asset call whose estimate is above this many US dollars waits for the user (ai.json's limits.askAboveUsd). 0 asks for every paid call." },
+        "maxAgentDepth": { "type": "integer", "minimum": 0, "description": "How deep agents may delegate to agents (ai.json's limits.maxAgentDepth). 1 = only the orchestrator delegates." },
+        "escalateAfterFailures": { "type": "integer", "minimum": 0, "description": "Failures in a row on the same task before the next attempt uses a stronger model (ai.json's limits.escalateAfterFailures). 0 = never." },
+        "maxEscalations": { "type": "integer", "minimum": 0, "description": "How many steps up one task may climb (ai.json's limits.maxEscalations)." }
       },
       "additionalProperties": false
     },

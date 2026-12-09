@@ -181,8 +181,20 @@ struct Limits {
     // A paid asset call whose estimate is above this waits for the user (limits.askAboveUsd). The fake provider and local programs
     // cost nothing and never ask.
     double askAboveUsd = 0.50;
+    // How deep agents may delegate to agents (limits.maxAgentDepth). The orchestrator is depth 0 and its sub-agents depth 1: a
+    // session at depth d may delegate (agent_delegate, or ai_run for a CLI agent) while d < maxAgentDepth. 1 = only the
+    // orchestrator delegates; 0 = nobody does. Past it agent_delegate answers `delegation_too_deep`.
+    int maxAgentDepth = 2;
+    // Escalation to a stronger model (docs/ai-providers/AI_PROVIDERS_AGENT.md, "Nested agents and escalation"): when a role's run fails this many
+    // times in a row on the same task (same role, same task text, in one session), the next attempt uses the next stronger
+    // model of the same provider (models.h stronger_model). 0 = never.
+    int escalateAfterFailures = 2;
+    // How many steps up one task may climb. Each step needs `escalateAfterFailures` more failures on the new model.
+    int maxEscalations = 1;
 };
 inline constexpr int kMaxConcurrentRunsCap = 8;
+inline constexpr int kMaxAgentDepthCap = 5;
+inline constexpr int kMaxEscalationsCap = 5;
 
 // The engine's own token savers ("savers" in ai.json; savers.h, docs/AI_PROVIDERS.md "Token savers"). They run in FactorIA's own
 // loop, that is for the API providers (anthropic, openai-compatible); Claude Code and Codex run their own.

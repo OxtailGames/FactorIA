@@ -160,4 +160,60 @@ std::vector<ModelInfo> fallback_models(ProviderKind kind) {
             {"haiku", "Haiku", "The latest Haiku", ""}};
 }
 
+namespace {
+bool uses_families(ProviderKind kind) { return kind == ProviderKind::Anthropic || kind == ProviderKind::ClaudeCode; }
+}  // namespace
+
+std::vector<std::string> model_strength_order(ProviderKind kind) {
+    if (uses_families(kind)) return {"haiku", "sonnet", "opus"};
+    if (kind == ProviderKind::OpenAICompatible || kind == ProviderKind::Codex)
+        return {"gpt-5-nano", "gpt-5-mini", "gpt-5"};
+    return {};
+}
+
+Result<std::string> stronger_model(ProviderKind kind, std::string_view model) {
+    const std::vector<std::string> order = model_strength_order(kind);
+    const std::string kindName = provider_kind_name(kind);
+    const std::string listed = [&] {
+        std::string out;
+        for (const auto& m : order) out += (out.empty() ? "" : ", ") + m;
+        return out;
+    }();
+    if (order.empty()) {
+        return make_error("The engine knows no order of strength for '" + kindName + "' models, so '" +
+                              std::string(model) + "' is not escalated",
+                          "Set the stronger model by hand in roles.<role>.model.");
+    }
+    const std::string id(model);
+    std::size_t rank = order.size();
+    std::size_t at = std::string::npos;
+    if (uses_families(kind)) {
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            if (const auto f = id.find(order[i]); f != std::string::npos) {
+                rank = i;
+                at = f;
+                break;
+            }
+        }
+    } else {
+        const auto it = std::find(order.begin(), order.end(), id);
+        if (it != order.end()) rank = static_cast<std::size_t>(it - order.begin());
+    }
+    if (rank == order.size()) {
+        return make_error("Model '" + id + "' is not one the engine knows the strength of (" + kindName + ": " +
+                              listed + "), so it is not escalated",
+                          "Use a known model in roles.<role>.model to get escalation.");
+    }
+    if (rank + 1 == order.size()) {
+        return make_error("Model '" + id + "' is already the strongest known for " + kindName,
+                          "There is nothing stronger to escalate to.");
+    }
+    if (uses_families(kind)) {
+        std::string next = id;
+        next.replace(at, order[rank].size(), order[rank + 1]);
+        return next;
+    }
+    return order[rank + 1];
+}
+
 }  // namespace fa::ai

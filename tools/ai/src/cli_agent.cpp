@@ -273,6 +273,7 @@ std::map<std::string, std::string> cli_capability_env(const CliRunRequest& req,
     std::map<std::string, std::string> out;
     out[kCapabilitiesEnvVar] = capabilities_env_value(set);
     if (!req.role.empty()) out[kRoleEnvVar] = req.role;
+    out[kAgentDepthEnvVar] = std::to_string(req.agentDepth);
     if (const auto it = providerEnv.find(kCallerEnvVar); it != providerEnv.end()) {
         out[kCallerEnvVar] = it->second;
     } else if (const char* fromProcess = std::getenv(kCallerEnvVar); fromProcess && *fromProcess) {

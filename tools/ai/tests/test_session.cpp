@@ -169,8 +169,10 @@ TEST_CASE("agent_delegate runs a sub-session with the worker model") {
     CHECK(h.provider->requests[1].messages[0].text == "Implement the pause menu.");
     CHECK(h.provider->requests[2].model == "claude-haiku-5-5");
     CHECK(h.provider->requests[2].effort == "max");
-    // sub-agents cannot delegate again
-    for (auto& t : h.provider->requests[1].tools) CHECK(t.name != "agent_delegate");
+    // a sub-agent may delegate again while limits.maxAgentDepth (default 2) allows: the worker is at depth 1
+    bool workerHas = false;
+    for (auto& t : h.provider->requests[1].tools) workerHas = workerHas || t.name == "agent_delegate";
+    CHECK(workerHas);
     bool orchestratorHas = false;
     for (auto& t : h.provider->requests[0].tools) orchestratorHas = orchestratorHas || t.name == "agent_delegate";
     CHECK(orchestratorHas);
@@ -675,4 +677,180 @@ TEST_CASE("run: a trust check that throws counts as not trusted and says so") {
     CHECK(std::count_if(events.begin(), events.end(), [](const AgentEvent& e) {
               return e.type == AgentEvent::Type::Info && e.text.find("disk gone") != std::string::npos;
           }) == 1);  // once per run
+}
+
+TEST_CASE("limits.maxAgentDepth: sub-agents delegate up to the depth and no further") {
+    const auto has_delegate = [](const ChatRequest& r) {
+        for (auto& t : r.tools)
+            if (t.name == "agent_delegate") return true;
+        return false;
+    };
+    const auto delegate = [](const std::string& id, const std::string& role, const std::string& task) {
+        return call(id, "agent_delegate", Json::object({{"role", role}, {"task", task}}));
+    };
+    {  // 1: only the orchestrator delegates; a worker that tries anyway gets a teaching error
+        Harness h;
+        h.cfg.limits.maxAgentDepth = 1;
+        h.provider->script = {tool_response({delegate("d1", "worker", "T1")}),
+                              tool_response({delegate("d2", "fast", "T2")}),  // the worker tries
+                              text_response("worker done"), text_response("all done")};
+        REQUIRE(h.run("x").ok);
+        CHECK(has_delegate(h.provider->requests[0]));
+        CHECK_FALSE(has_delegate(h.provider->requests[1]));
+        const auto& res = h.provider->requests[2].messages.back().toolResults[0];
+        CHECK(res.isError);
+        CHECK(res.content.find("delegation_too_deep") != std::string::npos);
+        CHECK(res.content.find("maxAgentDepth") != std::string::npos);
+    }
+    {  // 2 (default): orchestrator -> worker -> fast works, fast (depth 2) cannot delegate
+        Harness h;
+        h.provider->script = {tool_response({delegate("d1", "worker", "T1")}),
+                              tool_response({delegate("d2", "fast", "T2")}), text_response("fast done"),
+                              text_response("worker done"), text_response("all done")};
+        auto r = h.run("x");
+        REQUIRE(r.ok);
+        REQUIRE(h.provider->requests.size() == 5);
+        CHECK(has_delegate(h.provider->requests[1]));
+        CHECK_FALSE(has_delegate(h.provider->requests[2]));
+        CHECK(h.provider->requests[2].messages[0].text == "T2");
+    }
+    {  // 0: nobody delegates
+        Harness h;
+        h.cfg.limits.maxAgentDepth = 0;
+        h.provider->script = {text_response("alone")};
+        REQUIRE(h.run("x").ok);
+        CHECK_FALSE(has_delegate(h.provider->requests[0]));
+    }
+}
+
+TEST_CASE("escalation: two failures in a row on the same task move the role to the next stronger model") {
+    const auto delegate_worker = [](const std::string& id) {
+        return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", "Fix the bug."}}));
+    };
+    Harness h;
+    h.provider->script = {tool_response({delegate_worker("d1")}),
+                          text_response("no", StopReason::Refusal),  // worker, sonnet
+                          tool_response({delegate_worker("d2")}),
+                          text_response("no", StopReason::Refusal),  // worker, sonnet
+                          tool_response({delegate_worker("d3")}),
+                          text_response("fixed"),  // worker, escalated
+                          text_response("done")};
+    auto r = h.run("x");
+    REQUIRE(r.ok);
+    REQUIRE(h.provider->requests.size() == 7);
+    CHECK(h.provider->requests[1].model == "claude-sonnet-5-5");
+    CHECK(h.provider->requests[3].model == "claude-sonnet-5-5");
+    CHECK(h.provider->requests[5].model == "claude-opus-5-5");
+    REQUIRE(r.escalations.size() == 1);
+    CHECK(r.escalations[0]["from"] == "claude-sonnet-5-5");
+    CHECK(r.escalations[0]["to"] == "claude-opus-5-5");
+    CHECK(r.escalations[0]["role"] == "worker");
+    CHECK(r.to_json()["escalations"].size() == 1);
+    // the log and the result the orchestrator reads name it
+    bool logged = false;
+    for (auto& e : h.events)
+        logged = logged || e.text.find("Escalating worker from claude-sonnet-5-5 to claude-opus-5-5") == 0;
+    CHECK(logged);
+    CHECK(h.provider->requests[6].messages.back().toolResults[0].content.find(
+              "[Escalated: worker ran on claude-opus-5-5") != std::string::npos);
+}
+
+TEST_CASE("escalation: a success resets the count, escalateAfterFailures 0 never escalates, other tasks do not count") {
+    const auto delegate_worker = [](const std::string& id, const std::string& task) {
+        return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", task}}));
+    };
+    {  // fail, success, fail, fail: only two in a row since the success... the third attempt is still sonnet
+        Harness h;
+        h.provider->script = {tool_response({delegate_worker("d1", "A")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d2", "A")}),
+                              text_response("ok"),
+                              tool_response({delegate_worker("d3", "A")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d4", "A")}),
+                              text_response("ok"),
+                              text_response("done")};
+        auto r = h.run("x");
+        REQUIRE(r.ok);
+        for (std::size_t i : {1u, 3u, 5u, 7u}) CHECK(h.provider->requests[i].model == "claude-sonnet-5-5");
+        CHECK(r.escalations.empty());
+    }
+    {  // another task text does not share the count
+        Harness h;
+        h.provider->script = {tool_response({delegate_worker("d1", "A")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d2", "B")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d3", "A")}),
+                              text_response("ok"),
+                              text_response("done")};
+        REQUIRE(h.run("x").ok);
+        CHECK(h.provider->requests[5].model == "claude-sonnet-5-5");
+    }
+    {  // 0 = never
+        Harness h;
+        h.cfg.limits.escalateAfterFailures = 0;
+        h.provider->script = {tool_response({delegate_worker("d1", "A")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d2", "A")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d3", "A")}),
+                              text_response("ok"),
+                              text_response("done")};
+        auto r = h.run("x");
+        REQUIRE(r.ok);
+        CHECK(h.provider->requests[5].model == "claude-sonnet-5-5");
+        CHECK(r.escalations.empty());
+    }
+}
+
+TEST_CASE("escalation: the strongest and an unknown model are not escalated, and the log says why") {
+    const auto delegate_worker = [](const std::string& id) {
+        return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", "A"}}));
+    };
+    for (const char* model : {"claude-opus-5-5", "my-own-model"}) {
+        Harness h;
+        h.cfg.roles["worker"].model = model;
+        h.provider->script = {tool_response({delegate_worker("d1")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d2")}),
+                              text_response("no", StopReason::Refusal),
+                              tool_response({delegate_worker("d3")}),
+                              text_response("ok"),
+                              text_response("done")};
+        auto r = h.run("x");
+        REQUIRE(r.ok);
+        CHECK(h.provider->requests[5].model == model);
+        CHECK(r.escalations.empty());
+        bool said = false;
+        for (auto& e : h.events) said = said || e.text.find("Not escalating worker") == 0;
+        CHECK(said);
+    }
+}
+
+TEST_CASE("escalation: maxEscalations bounds the climb") {
+    const auto delegate_worker = [](const std::string& id) {
+        return call(id, "agent_delegate", Json::object({{"role", "worker"}, {"task", "A"}}));
+    };
+    Harness h;
+    h.cfg.roles["worker"].model = "claude-haiku-5-5";
+    h.cfg.limits.maxEscalations = 1;
+    ChatResponse no = text_response("no", StopReason::Refusal);
+    h.provider->script = {tool_response({delegate_worker("d1")}),
+                          no,
+                          tool_response({delegate_worker("d2")}),
+                          no,
+                          tool_response({delegate_worker("d3")}),
+                          no,
+                          tool_response({delegate_worker("d4")}),
+                          no,
+                          tool_response({delegate_worker("d5")}),
+                          no,
+                          text_response("done")};
+    auto r = h.run("x");
+    REQUIRE(r.ok);
+    CHECK(h.provider->requests[1].model == "claude-haiku-5-5");
+    CHECK(h.provider->requests[5].model == "claude-sonnet-5-5");
+    CHECK(h.provider->requests[9].model == "claude-sonnet-5-5");  // one step only
+    CHECK(r.escalations.size() == 1);
 }

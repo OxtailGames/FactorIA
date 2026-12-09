@@ -88,6 +88,14 @@ not list a command that changes the project, `tool_describe` does not know it, a
 ("a read-only role cannot use it"), the same set `is_read_only_tool` and `cli_disallowed_tools` already define. A command
 that is excluded for every agent (`ai.*`) is refused the same way.
 
+### Nested agents and escalation
+
+The orchestrator may delegate to a worker, fast, artist or audio agent with `agent_delegate`, and those agents may delegate again
+up to `limits.maxAgentDepth` (default 2: orchestrator, sub-agent, sub-sub-agent; the last one cannot delegate). A sub-agent that
+tries to go deeper gets the error `delegation_too_deep`. When the same role fails the same task twice in a row (`limits.escalateAfterFailures`),
+its next attempt runs on the next stronger model of its provider (`limits.maxEscalations`, default 1 step); the Info event, the
+report line and `escalations` in the result name the change. Details: [AI_PROVIDERS_CONFIG.md](AI_PROVIDERS_CONFIG.md#roles).
+
 ## Conversations and resume
 
 The editor's AI panel keeps a real conversation per chat tab: a follow-up message continues the earlier one instead of

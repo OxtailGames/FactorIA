@@ -49,6 +49,9 @@ struct SessionOptions {
     bool stream = true;
     bool saveTranscript = true;   // <project>/.factoria/ai/sessions/*.jsonl
     bool allowDelegation = true;  // orchestrator gets agent_delegate
+    // The depth this session's own role runs at: 0 for a chat or `factoria ai`; ai.run started by a CLI agent that is itself at
+    // depth d starts its role at d + 1 (FACTORIA_AGENT_DEPTH), so limits.maxAgentDepth bounds delegation through ai_run too.
+    int startDepth = 0;
     // false = the built-in agent gets every command as a tool with its full definition (about 80k tokens on every step); the
     // default offers the core commands and a catalog (tool_catalog.h). Tests and measurements set it.
     bool toolCatalog = true;
@@ -85,6 +88,8 @@ struct SessionResult {
     // estimatedCostUsd of their results, never an invoice. Not part of costUsd (that is the model's price) or of the cost budget.
     double assetCostUsd = 0;
     int turns = 0;
+    // The escalations this run made, in order: {role, from, to, why}. Empty when no role was moved to a stronger model.
+    std::vector<Json> escalations;
     std::string transcriptPath;  // main session transcript ("" when disabled)
     Conversation conversation;   // pass it back in SessionOptions::conversation to continue the chat
     Json to_json() const;
@@ -247,6 +252,17 @@ private:
     double totalCost_ = 0;
     double totalAssetCost_ = 0;
     int delegateCount_ = 0;
+    // Failures in a row of one task (role + task text) and the steps it has climbed (limits.escalateAfterFailures).
+    struct EscalationState {
+        int failures = 0;
+        int steps = 0;
+        std::string model;  // "" until the first step up; then the model every attempt of this task uses
+        std::string lastWhy;
+    };
+    std::map<std::string, EscalationState> escalation_;
+    std::vector<Json> escalationLog_;
+    // Whether a session of `role` at `depth` offers delegation (agent_delegate; ai_run for a CLI agent).
+    bool may_delegate(const std::string& role, int depth) const;
     std::string stamp_;
     std::string systemCache_;
     std::vector<ImageData> images_;  // the attached pictures of the current run (depth 0 only)

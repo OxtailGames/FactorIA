@@ -490,12 +490,10 @@ std::string build_system_prompt(const PromptContext& ctx) {
         }
         out += "\n\n";
     } else if (ctx.role == kRoleWorker) {
-        out += "# Your role: worker\nYou implement the task you were given completely and report concisely. You cannot "
-               "delegate.\n\n";
+        out += "# Your role: worker\nYou implement the task you were given completely and report concisely.\n\n";
         if (const std::string r = reviewable(ctx); !r.empty()) out += r + "\n\n";
     } else if (ctx.role == kRoleFast) {
-        out += "# Your role: fast\nYou do small mechanical tasks quickly and report in a few lines. You cannot "
-               "delegate.\n\n";
+        out += "# Your role: fast\nYou do small mechanical tasks quickly and report in a few lines.\n\n";
     } else if (ctx.role == kRoleArtist) {
         std::string guide = craft_guide(ctx, "make-art", kArtistIntro);
         if (!ctx.skillsKnown && style_is_pixel_art(ctx)) guide += "\n\n" + engine_body("pixel-art-rules");
@@ -509,6 +507,15 @@ std::string build_system_prompt(const PromptContext& ctx) {
             fill(fill(kArtCritic, "%READONLY%", kReadOnlyRules), "%PIXELART%", pixel_art_critic_section(ctx)) + "\n\n";
     } else if (ctx.role == kRoleReviewer) {
         out += fill(kReviewer, "%READONLY%", kReadOnlyRules) + "\n\n";
+    }
+    if (ctx.role != kRoleOrchestrator && ctx.canDelegate) {
+        out += "# Delegating\nYou may hand a self-contained part of your task to another role with the tool " +
+               (ctx.delegateTool.empty() ? std::string(kDelegateTool) : ctx.delegateTool) +
+               " (role worker, fast, artist or audio, and a task that says everything the agent needs). Agents nest "
+               "only a "
+               "limited number of levels (limits.maxAgentDepth); do the rest yourself.\n\n";
+    } else if (ctx.role != kRoleOrchestrator && !is_review_role(ctx.role)) {
+        out += "You cannot delegate.\n\n";
     }
     if (!is_review_role(ctx.role)) {  // the critics and the reviewers look and play, they do not bring assets in
         if (const std::string section = asset_sources_prompt(ctx.assetSources); !section.empty())

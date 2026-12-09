@@ -135,6 +135,7 @@ Json SessionResult::to_json() const {
                            {"turns", turns},
                            {"transcript", transcriptPath}});
     if (!conversation.cliSessionId.empty()) j["sessionId"] = conversation.cliSessionId;
+    if (!escalations.empty()) j["escalations"] = Json(escalations);
     return j;
 }
 
@@ -333,7 +334,8 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
         images_.push_back(std::move(*img));
         imagePaths_.push_back(path);
     }
-    if (r.error.empty()) r = run_role(opt_.role, task, 0);
+    if (r.error.empty()) r = run_role(opt_.role, task, opt_.startDepth);
+    r.escalations = escalationLog_;
     if (r.conversation.key.empty()) r.conversation = opt_.conversation;  // nothing ran: the conversation is as it was
     maybe_retrospective(r);
     r.usage = totalUsage_;
@@ -376,9 +378,26 @@ void AgentSession::maybe_retrospective(const SessionResult& r) {
     emit(info, 0, opt_.role);
 }
 
+bool AgentSession::may_delegate(const std::string& role, int depth) const {
+    if (!opt_.allowDelegation || !config_.can_delegate_to_anyone() || is_review_role(role)) return false;
+    if (depth >= config_.limits.maxAgentDepth) return false;
+    // A session at depth 0 (a chat or a run) delegates only as the orchestrator; an agent below it, of any role that is not a review
+    // role, may while the depth limit allows (ai.run starts its role at the depth its caller passed: startDepth).
+    return depth > 0 || role == kRoleOrchestrator;
+}
+
+namespace {
+// What counts as a failure for escalation, in one place: the run ended in error, ran out of turns or was refused. A run the
+// user cancelled or that stopped at a cost or token limit did not fail on the model's strength, and a finished one succeeded.
+bool is_escalation_failure(const SessionResult& r) {
+    if (r.ok) return false;
+    return r.stopReason == "error" || r.stopReason == "max_turns" || r.stopReason == "refusal";
+}
+}  // namespace
+
 SessionResult AgentSession::run_role(const std::string& role, const std::string& task, int depth) {
     RoleConfig rc = config_.effective_role(role);  // a review role that is off runs on the orchestrator's model
-    if (depth == 0) {
+    if (depth == opt_.startDepth) {
         if (!opt_.providerOverride.empty()) {
             rc.provider = opt_.providerOverride;
             if (opt_.modelOverride.empty()) {
@@ -401,7 +420,54 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
         res.hint = fa::did_you_mean(rc.provider, names);
         return res;
     }
-    return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
+    // Escalation: the same role asked the same task failed `escalateAfterFailures` times in a row, so this attempt uses the next
+    // stronger model of the same provider (stronger_model), once per step, up to limits.maxEscalations.
+    const Limits& lim = config_.limits;
+    const std::string key = role + '\n' + task;
+    Json escalated;
+    if (lim.escalateAfterFailures > 0 && lim.maxEscalations > 0) {
+        EscalationState& st = escalation_[key];
+        if (!st.model.empty()) rc.model = st.model;
+        if (st.failures >= lim.escalateAfterFailures) {
+            if (st.steps < lim.maxEscalations) {
+                auto next = stronger_model(pc->kind, rc.model);
+                AgentEvent info;
+                info.type = AgentEvent::Type::Info;
+                if (next) {
+                    escalated = Json::object({{"role", role},
+                                              {"from", rc.model},
+                                              {"to", *next},
+                                              {"why", std::to_string(st.failures) + " failures in a row on this task" +
+                                                          (st.lastWhy.empty() ? "" : " (last: " + st.lastWhy + ")")}});
+                    info.text = "Escalating " + role + " from " + rc.model + " to " + *next + ": " +
+                                escalated["why"].get<std::string>() + ".";
+                    rc.model = *next;
+                    st.model = *next;
+                    ++st.steps;
+                } else {
+                    st.steps = lim.maxEscalations;  // said once: the next failures do not ask again
+                    info.text = "Not escalating " + role + " after " + std::to_string(st.failures) +
+                                " failures in a row: " + next.error().message + ". " + next.error().hint;
+                }
+                st.failures = 0;
+                emit(info, depth, role);
+                if (!escalated.is_null()) escalationLog_.push_back(escalated);
+            }
+        }
+    }
+    SessionResult out =
+        is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
+    if (lim.escalateAfterFailures > 0 && lim.maxEscalations > 0) {
+        if (out.ok) {
+            escalation_.erase(key);  // a success resets the count and the climb
+        } else if (is_escalation_failure(out)) {
+            EscalationState& st = escalation_[key];
+            ++st.failures;
+            st.lastWhy = clip_text(out.error.empty() ? out.stopReason : out.error, 160);
+        }
+    }
+    if (!escalated.is_null()) out.escalations.push_back(escalated);
+    return out;
 }
 
 void AgentSession::emit_trust_notice(const std::string& role, int depth) {
@@ -468,8 +534,7 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     SessionResult res;
     emit_trust_notice(role, depth);
     // A CLI orchestrator delegates through the FactorIA MCP server it is attached to: ai.run starts the role from ai.json.
-    const bool canDelegate =
-        depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation && config_.can_delegate_to_anyone();
+    const bool canDelegate = may_delegate(role, depth);
     PromptContext pctx{opt_.projectDir,
                        role,
                        canDelegate,
@@ -551,6 +616,7 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     req.disallowedTools = cli_disallowed_tools(registry_, role, canDelegate);
     req.readOnly = is_review_role(role);
     req.role = role;
+    req.agentDepth = depth + 1;  // an ai_run this CLI makes starts one level deeper (FACTORIA_AGENT_DEPTH)
     req.capabilities = role_capabilities(role);  // reaches the factoria the CLI starts (FACTORIA_CAPABILITIES)
     req.webDomains =
         asset_source_hosts(config_.assetSources);  // Claude Code: WebFetch for these sites, only these with onlyListed
@@ -763,7 +829,16 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         tr.content = clip_text(dump(described), kMaxToolResultChars);
         return finish(tr, described);
     }
-    if (call.name == kDelegateTool && depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation) {
+    if (call.name == kDelegateTool && opt_.allowDelegation && !may_delegate(role, depth)) {
+        return fail(
+            "delegation_too_deep",
+            "agent_delegate is not available here: this agent is at depth " + std::to_string(depth) +
+                " and limits.maxAgentDepth is " + std::to_string(config_.limits.maxAgentDepth),
+            "Do this part of the task yourself and report. The limit is limits.maxAgentDepth in ai.json (or the "
+            "project's AI settings): 1 lets only the orchestrator delegate, 2 (the default) lets its sub-agents "
+            "delegate once more.");
+    }
+    if (call.name == kDelegateTool && may_delegate(role, depth)) {
         std::string r = str(call.input, "role");
         std::string task = str(call.input, "task");
         if (is_review_role(r)) {
@@ -794,11 +869,17 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
                 dump(Json::object({{"code", "delegate_failed"},
                                    {"message", sub.error.empty() ? "sub-agent stopped: " + sub.stopReason : sub.error},
                                    {"stopReason", sub.stopReason},
-                                   {"partialResult", sub.finalText}}));
+                                   {"partialResult", sub.finalText},
+                                   {"escalated", !sub.escalations.empty()}}));
             tr.dataMarker = agent_report_marker(r);  // the partial result is another model's text
             return finish(tr, Json::parse(tr.content));
         }
         tr.content = sub.finalText.empty() ? "(sub-agent finished without a report)" : sub.finalText;
+        if (!sub.escalations.empty()) {
+            const Json& e = sub.escalations.back();
+            tr.content = "[Escalated: " + r + " ran on " + str(e, "to") + " instead of " + str(e, "from") + " after " +
+                         str(e, "why") + ".]\n" + tr.content;
+        }
         tr.dataMarker = agent_report_marker(r);  // another model's output reaches this one as data
         return finish(tr, Json(tr.content));
     }
@@ -959,8 +1040,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
     }
     emit_trust_notice(role, depth);
 
-    const bool canDelegate =
-        depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation && config_.can_delegate_to_anyone();
+    const bool canDelegate = may_delegate(role, depth);
     PromptContext pctx{opt_.projectDir,
                        role,
                        canDelegate,

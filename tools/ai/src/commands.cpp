@@ -1,7 +1,9 @@
+#include "fa/ai/cli_agent.h"
 #include "fa/ai/commands.h"
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -784,7 +786,8 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             "user "
             "asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is "
             "refused "
-            "too (error role_off): do that work yourself. Example: "
+            "too (error role_off): do that work yourself. An agent started by another agent counts one level deeper "
+            "(FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. Example: "
             "{\"task\":\"Add a pause menu\",\"role\":\"orchestrator\",\"maxCostUsd\":2}";
         info.inputSchema = Json::parse(R"({"type":"object","properties":{
             "task":{"type":"string","description":"What the agent should do."},
@@ -820,6 +823,29 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                 const Error off = role_off_error(so.role, so.projectDir, opts->aiConfigPath,
                                                  opts->runtime.env ? opts->runtime.env : system_env());
                 throw CommandError("role_off", off.message, off.hint);
+            }
+            // A CLI agent that called ai_run passed its own depth plus one (FACTORIA_AGENT_DEPTH, cli_capability_env): the agent this
+            // starts is one level deeper than its caller, and limits.maxAgentDepth bounds how deep that goes.
+            {
+                const EnvLookup envLookup = opts->runtime.env ? opts->runtime.env : system_env();
+                const std::string depthText = envLookup(kAgentDepthEnvVar);
+                int depthIn = 0;
+                if (!depthText.empty()) {
+                    const char* end = depthText.data() + depthText.size();
+                    int v = 0;
+                    const auto [ptr, ec] = std::from_chars(depthText.data(), end, v);
+                    if (ec == std::errc() && ptr == end) depthIn = std::clamp(v, 0, 1000);
+                }
+                if (depthIn > cfg->limits.maxAgentDepth) {
+                    throw CommandError(
+                        "delegation_too_deep",
+                        "ai.run would start an agent at depth " + std::to_string(depthIn) +
+                            ", past limits.maxAgentDepth (" + std::to_string(cfg->limits.maxAgentDepth) + ")",
+                        "Do this part of the task yourself. The limit is limits.maxAgentDepth in ai.json or the "
+                        "project's "
+                        "AI settings (default 2: the orchestrator's sub-agents may delegate once more).");
+                }
+                so.startDepth = depthIn;
             }
             so.providerOverride = str(args, "provider");
             so.modelOverride = str(args, "model");
