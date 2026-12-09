@@ -7,6 +7,7 @@
 #include <array>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 
 #include "assets_anim3d_internal.h"
@@ -23,6 +24,7 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/tooling/anim3d_tools.h"
 #include "fa/tooling/model_view.h"
 #include "fa/tooling/project_fs.h"
@@ -960,9 +962,58 @@ Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
 
 // ---- anim3d.preview ---------------------------------------------------------------------------------------------------------------------
 
+// `springs` of anim3d.preview: true (every chain the rig marks, default settings) or an object with the values of a SpringBones
+// component and `settle`. Empty when the argument is absent or false. A problem in `chains` or `colliders` is an error with the
+// JSON pointer under /springs.
+std::optional<Anim3DSpringPreview> spring_preview_arg(const Json& a, const SkeletonAsset& skeleton) {
+    constexpr const char* kCmd = "anim3d.preview";
+    if (!a.contains("springs") || a["springs"].is_null()) return std::nullopt;
+    const Json& sp = a["springs"];
+    Anim3DSpringPreview out;
+    if (sp.is_boolean()) {
+        if (!sp.get<bool>()) return std::nullopt;
+    } else if (sp.is_object()) {
+        check_arg_keys(kCmd, sp, "/springs", {"stiffness", "damping", "gravity", "chains", "colliders", "settle"});
+        out.settings.stiffness = float(
+            number_arg(kCmd, sp, "stiffness", 0.5, 0.0, 1.0, "How hard a chain returns to the animated pose, 0 to 1."));
+        out.settings.damping = float(
+            number_arg(kCmd, sp, "damping", 0.2, 0.0, 1.0, "The share of its speed a bone loses in 1/60 s, 0 to 1."));
+        out.settle = float(number_arg(kCmd, sp, "settle", 0.0, 0.0, 10.0,
+                                      "Seconds the pose at time 0 is held before the clip runs, 0 to 10."));
+        if (sp.contains("gravity")) {
+            const Json& g = sp["gravity"];
+            bool ok = g.is_array() && g.size() == 3;
+            for (std::size_t i = 0; ok && i < 3; ++i) ok = g[i].is_number() && std::isfinite(g[i].get<double>());
+            if (!ok)
+                fail("invalid_argument",
+                     std::string(kCmd) + ": /springs/gravity must be an [x, y, z] array of numbers, got " +
+                         describe_json_value(g) + ".",
+                     "Example: [0, -9.8, 0], the pull of the earth; [0, 0, 0] makes chains that do not sag.");
+            out.settings.gravity = {float(std::clamp(g[0].get<double>(), -1e6, 1e6)),
+                                    float(std::clamp(g[1].get<double>(), -1e6, 1e6)),
+                                    float(std::clamp(g[2].get<double>(), -1e6, 1e6))};
+        }
+        if (sp.contains("chains")) out.settings.chains = sp["chains"];
+        if (sp.contains("colliders")) out.settings.colliders = sp["colliders"];
+    } else {
+        fail("invalid_argument",
+             std::string(kCmd) +
+                 ": /springs must be true or an object {stiffness, damping, gravity, chains, colliders, "
+                 "settle}, got " +
+                 describe_json_value(sp) + ".",
+             "Example: \"springs\": true.");
+    }
+    const std::vector<SpringIssue> issues = spring_bones_check(out.settings.chains, out.settings.colliders, &skeleton);
+    if (!issues.empty())
+        fail("invalid_argument",
+             std::string(kCmd) + ": /springs" + issues.front().pointer + ": " + issues.front().message + ".",
+             issues.front().hint);
+    return out;
+}
+
 Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("anim3d.preview", a, "",
-                   {"path", "rig", "frames", "cell", "yaw", "yaws", "pitch", "out", "overwrite"});
+                   {"path", "rig", "frames", "cell", "yaw", "yaws", "pitch", "springs", "out", "overwrite"});
     const std::string rel = clip_path_arg("anim3d.preview", a, "path");
     const int frames = int(number_arg("anim3d.preview", a, "frames", 8, 2, 12,
                                       "How many poses to draw, 2 to 12, evenly spaced over the clip."));
@@ -1026,7 +1077,18 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
         fail("invalid_argument", "anim3d.preview: give `rig`, the baked rig to pose.",
              "The clip names no rig of its own. Example: {\"rig\":\"assets/models/hero.rig.glb\"}.");
     const std::shared_ptr<Anim3DRigModel> model = rig_model_arg("anim3d.preview", projectDir, rigArg, "rig");
-    const Anim3DFilmstrip strip = draw_anim3d_filmstrip(*model, *clip, rel, frames, yaws, cell, pitch);
+    std::optional<Anim3DSpringPreview> springs = spring_preview_arg(a, *model->skeleton);
+    if (springs) {
+        const int steps = anim3d_spring_steps(*clip, *springs);
+        if (steps > kMaxSpringPreviewSteps)
+            fail("invalid_argument",
+                 std::format("anim3d.preview: /springs would simulate {} steps of 1/60 s (the clip lasts {:.1f} s, "
+                             "settling {:.1f} s); a sheet simulates at most {}.",
+                             steps, clip->duration, springs->settle, kMaxSpringPreviewSteps),
+                 "Preview a shorter clip (anim3d.set_clip changes its duration), or lower `settle`.");
+    }
+    const Anim3DFilmstrip strip =
+        draw_anim3d_filmstrip(*model, *clip, rel, frames, yaws, cell, pitch, springs ? &*springs : nullptr);
     const std::vector<float>& times = strip.times;
     const int columns = strip.columns, rows = strip.rows;
     const bool several = yaws.size() > 1;
@@ -1046,6 +1108,10 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
                              {"columns", columns},
                              {"rows", rows}});
     if (!strip.missing.empty()) result["missingBones"] = string_list(strip.missing);
+    if (springs)
+        result["springs"] = obj({{"chains", strip.springs},
+                                 {"settle", round_to(springs->settle, 3)},
+                                 {"steps", anim3d_spring_steps(*clip, *springs)}});
     if (!outRel.empty()) {
         const std::vector<std::uint8_t> png = encode_png(strip.image);
         std::string err;
@@ -1069,6 +1135,15 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
             "Read the strip left to right, top to bottom: the rig posed at {} times of the clip, seen from yaw {:.0f} "
             "on the ground grid y = 0. The mesh is skinned with the rig's weights as the .glb stores them.",
             frames, yaws.front()));
+    if (springs)
+        steps.push_back(
+            std::format("The poses are swung by the spring simulation of the chains ({} chains, the engine's "
+                        "own step from time 0): put the same values in a SpringBones component to see them "
+                        "in the game.",
+                        strip.springs.is_array() ? strip.springs.size() : std::size_t(0)));
+    else
+        steps.push_back("`springs: true` (or {stiffness, damping, gravity, chains, colliders, settle}) draws the "
+                        "model's spring chains (hair, a tail, a cape) swung instead of straight.");
     steps.push_back("A green line under a pose names the bones the clip's contacts say are on the ground then.");
     if (!strip.missing.empty())
         steps.push_back("The clip has tracks for bones this rig lacks (`missingBones`); anim3d.retarget carries a clip "
@@ -1389,7 +1464,10 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "`yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, "
             "e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from "
             "several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to "
-            "keep it. Nothing in the project changes otherwise. "
+            "keep it. Nothing in the project changes otherwise. `springs` draws the chains the rig marks "
+            "(rig.add_chain, "
+            "the tail and chain templates) swung by the spring simulation of the SpringBones component instead of "
+            "straight, so hair, a tail or a cape can be judged without a game. "
             "Example: {\"path\":\"anim/hero_walk.anim.json\",\"rig\":\"assets/models/hero.rig.glb\",\"frames\":8}";
         info.inputSchema = Json::object(
             {{"type", "object"},
@@ -1412,6 +1490,39 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                          {"description", "Several sides in one sheet: one row of `frames` poses per angle (instead of "
                                          "`yaw`), at most 6 angles and 48 poses. Example [-70, 0, 90]."}})},
                    {"pitch", num_prop("Degrees above the horizon (default 10).", -80, 80)},
+                   {"springs",
+                    Json::object(
+                        {{"type", Json::array({"boolean", "object"})},
+                         {"description",
+                          "true, or an object with the values of a SpringBones component, draws the spring chains of "
+                          "the model (hair, a tail, a cape) swung by the engine's own simulation instead of straight: "
+                          "it runs at 1/60 s from time 0 through the last pose (at most 7200 steps) and each pose "
+                          "shows "
+                          "the chains at that moment. Left out or false: the animated poses only."},
+                         {"properties",
+                          obj({{"stiffness",
+                                num_prop("0 to 1, how hard a chain returns to the animated pose (default 0.5).", 0, 1)},
+                               {"damping",
+                                num_prop("0 to 1, the share of its speed a bone loses in 1/60 s (default 0.2).", 0, 1)},
+                               {"gravity", Json::object({{"type", "array"},
+                                                         {"minItems", 3},
+                                                         {"maxItems", 3},
+                                                         {"items", Json::object({{"type", "number"}})},
+                                                         {"description", "World acceleration [x, y, z], units per "
+                                                                         "second squared (default [0, -9.8, 0])."}})},
+                               {"chains",
+                                Json::object(
+                                    {{"type", "array"},
+                                     {"description",
+                                      "The `chains` of a SpringBones component: [{root, stiffness?, damping?, "
+                                      "gravity?, radius?}]; empty or left out = every chain the rig marks."}})},
+                               {"colliders",
+                                Json::object({{"type", "array"},
+                                              {"description", "The `colliders` of a SpringBones component: [{bone, "
+                                                              "offset?, radius}] spheres the chains stay out of."}})},
+                               {"settle", num_prop("Seconds the pose at time 0 is held before the clip runs, so the "
+                                                   "chains hang first (default 0, at most 10).",
+                                                   0, 10)}})}})},
                    {"out",
                     path_property("write",
                                   "Keep the picture as a PNG at this project-relative path (needs the writeProject "

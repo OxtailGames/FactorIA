@@ -1,6 +1,7 @@
 // SpringBones2D (spring_bones.cpp) and the shared step_spring_chain limits (spring_bones_3d.cpp).
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -167,13 +168,20 @@ TEST_CASE("step_spring_chain: long steps stay finite and bounded") {
         in.stiffness = 1.0f - 1e-3f;  // the largest spring term
         in.damping = 0.0f;
         in.gravity = {0, -9.8f, 0};
+        float firstMotion = 0.0f, lastMotion = 0.0f;  // the largest move of a particle in a step, early and late
         for (int i = 0; i < 400; ++i) {
             step_spring_chain(st, in, dt);
-            for (const Vec3& p : st.position) {
+            float motion = 0.0f;
+            for (std::size_t k = 0; k < st.position.size(); ++k) {
+                const Vec3& p = st.position[k];
                 REQUIRE(std::isfinite(p.x + p.y + p.z));
                 CHECK(length(p) <= 3.0f + 1e-3f);  // the bone lengths hold the chain near its root
+                motion = std::max(motion, length(p - st.previous[k]));
             }
+            if (i >= 1 && i < 100) firstMotion = std::max(firstMotion, motion);
+            if (i >= 300) lastMotion = std::max(lastMotion, motion);
         }
+        CHECK(lastMotion <= firstMotion + 1e-3f);  // the motion does not grow: a long step does not feed the swing
     }
 }
 
@@ -190,4 +198,50 @@ TEST_CASE("spring_chain_settled: the tolerance follows the size of the coordinat
     small.position = {{0.5f, 0, 0}};
     small.previous = {{0.5f + 1e-3f, 0, 0}};  // near the origin the old tolerance holds
     CHECK_FALSE(spring_chain_settled(small));
+}
+
+TEST_CASE("spring bones 2d: deactivating the entity gives the animated angles back while the bones stay active") {
+    Tail t;
+    // The component sits on a separate entity and names the first bone through `root`.
+    const Entity holder = t.w.create("holder", "holder");
+    t.w.remove<SpringBones2D>(t.bones[0]);
+    SpringBones2D& sb = t.w.add<SpringBones2D>(holder);
+    sb.root = "b0";
+    sb.stiffness = 0.0f;
+    for (int i = 0; i < 120; ++i) update_spring_bones2d(t.w, 1.0f / 60.0f);
+    CHECK(t.w.get<Transform>(t.bones[0])->rotation.z < -5.0f);  // sagged
+    t.w.set_active(holder, false);
+    update_spring_bones2d(t.w, 1.0f / 60.0f);
+    CHECK(t.w.get<Transform>(t.bones[0])->rotation.z == doctest::Approx(0.0f).epsilon(1e-3));
+    CHECK(t.w.get<Transform>(t.bones[1])->rotation.z == doctest::Approx(0.0f).epsilon(1e-3));
+}
+
+TEST_CASE("spring bones 2d: a collider entity spawned after the first step is picked up") {
+    Tail t;
+    t.sb().gravity = {0, 0};
+    t.sb().stiffness = 0.2f;
+    t.sb().colliders = Json::array({Json::object({{"entity", "head"}, {"radius", 15}})});
+    t.run(10);  // no "head" yet
+    const Entity head = t.w.create("head", "head");
+    t.w.get<Transform>(head)->position = {40, 0, 0};
+    t.run(200);
+    for (Entity b : {t.bones[1], t.bones[2]}) CHECK(length(bone_world_segment(t.w, b).tip - Vec2{40, 0}) >= 14.9f);
+}
+
+TEST_CASE("spring bones 2d: a bone pushed against its limit leaves it promptly when the push reverses") {
+    Tail t;
+    for (Entity b : t.bones) {
+        t.w.get<Bone2D>(b)->minAngle = -15;
+        t.w.get<Bone2D>(b)->maxAngle = 15;
+    }
+    t.sb().stiffness = 0.0f;
+    t.run(300);  // hangs down against the lower limits
+    CHECK(t.w.get<Transform>(t.bones[0])->rotation.z == doctest::Approx(-15.0f).epsilon(1e-3));
+    t.sb().gravity = {0, 980};
+    t.run(40);
+    CHECK(t.w.get<Transform>(t.bones[0])->rotation.z > -5.0f);
+    // The particles sit at the tips the bones really have.
+    for (std::size_t k = 0; k < t.bones.size(); ++k)
+        CHECK(length(Vec2{t.sb().rt.chain.position[k].x, t.sb().rt.chain.position[k].y} -
+                     bone_world_segment(t.w, t.bones[k]).tip) < 1.0f);
 }

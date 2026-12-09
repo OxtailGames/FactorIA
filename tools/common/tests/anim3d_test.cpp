@@ -307,6 +307,65 @@ TEST_CASE("anim3d.retarget carries a walk to a bigger rig, scales the root motio
                    "from"));
 }
 
+TEST_CASE(
+    "anim3d.preview with springs draws the chains swung, deterministically, and refuses what it cannot simulate") {
+    AssetsProject p;
+    write_all(p.file("assets/models/tail.model.json"),
+              R"({"format":"factoria.model/1","nodes":[
+  {"op":"box","size":[0.2,0.2,0.4],"position":[0,0.5,0.2],"part":"body"},
+  {"op":"box","size":[0.1,0.1,2.0],"position":[0,0.5,-1.0],"part":"tail"}]})");
+    p.ok("rig.create", {{"path", "assets/models/tail.rig.json"},
+                        {"model", "assets/models/tail.model.json"},
+                        {"template", "tail"},
+                        {"options", {{"segments", 4}}}});
+    const char* rig = "assets/models/tail.rig.glb";
+    p.ok("anim3d.create", {{"path", "anim/still.anim.json"}, {"duration", 1.0}, {"rig", rig}});
+    const Json plain = p.ok("anim3d.preview", {{"path", "anim/still.anim.json"}, {"frames", 4}, {"cell", 128}});
+    CHECK_FALSE(plain.contains("springs"));
+    const Json sprung = p.ok("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                                {"frames", 4},
+                                                {"cell", 128},
+                                                {"springs", {{"stiffness", 0.0}, {"damping", 0.3}, {"settle", 2.0}}}});
+    REQUIRE(sprung.contains("springs"));
+    CHECK(sprung["springs"]["chains"].size() == 1);
+    CHECK(sprung["springs"]["chains"][0]["name"] == "tail");
+    CHECK(sprung["springs"]["steps"] == 2 * 60 + 61);
+    // the tail hangs instead of pointing straight back: other pixels
+    CHECK(read_all(sprung["$image"]["path"].get<std::string>()) !=
+          read_all(plain["$image"]["path"].get<std::string>()));
+    const Json again = p.ok("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                               {"frames", 4},
+                                               {"cell", 128},
+                                               {"springs", {{"stiffness", 0.0}, {"damping", 0.3}, {"settle", 2.0}}}});
+    CHECK(read_all(again["$image"]["path"].get<std::string>()) ==
+          read_all(sprung["$image"]["path"].get<std::string>()));
+    // `true` takes the defaults; `false` is the plain strip
+    CHECK(p.ok("anim3d.preview", {{"path", "anim/still.anim.json"}, {"frames", 2}, {"springs", true}})
+              .contains("springs"));
+    CHECK_FALSE(p.ok("anim3d.preview", {{"path", "anim/still.anim.json"}, {"frames", 2}, {"springs", false}})
+                    .contains("springs"));
+
+    // mistakes name their JSON pointer
+    auto err = [&](const char* name, const Json& args) {
+        const CommandResult r = p.call(name, args);
+        REQUIRE_FALSE(r.ok);
+        return r.error.dump();
+    };
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                          {"springs", {{"chains", Json::array({{{"root", "tial"}}})}}}}),
+                   "/springs/chains/0/root"));
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"}, {"springs", {{"stifness", 0.5}}}}),
+                   "stiffness"));
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"}, {"springs", {{"gravity", 3}}}}),
+                   "/springs/gravity"));
+    p.ok("anim3d.create", {{"path", "anim/long.anim.json"}, {"duration", 300.0}, {"rig", rig}});
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/long.anim.json"}, {"springs", true}}), "7200"));
+    // a root that is neither a chain nor a bone
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                          {"springs", {{"chains", Json::array({{{"root", "nobody"}}})}}}}),
+                   "neither a chain nor a bone"));
+}
+
 TEST_CASE("anim3d.preview draws the filmstrip: deterministic, one picture, the poses differ, and it can keep a PNG") {
     RigProject p;
     p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});

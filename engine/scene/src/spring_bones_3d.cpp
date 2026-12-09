@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 
 #include "fa/core/det_math.h"
 #include "fa/core/log.h"
@@ -38,17 +39,16 @@ float power_per_step(float base, float steps) {
 
 bool spring_chain_settled(const SpringChainState& state, float epsilon) {
     if (!state.started || state.position.size() != state.previous.size()) return false;
-    // The tolerance is relative: a float has about 7 digits, so far from the origin (or in a chain measured in pixels) a particle that
-    // is still cannot be told from one that moves 1e-5 units. The scale is the larger of 1, the biggest coordinate and the chain's
-    // own length.
-    float scale = 1.0f, chain = 0.0f;
+    // The tolerance is relative to the chain, and never finer than a few ULP of the largest coordinate: far from the origin a float
+    // cannot tell a still particle from one that moves 1e-5 units, but a particle that moves a few millimetres is not still.
+    float maxCoord = 0.0f, chain = 0.0f;
     for (std::size_t i = 0; i < state.position.size(); ++i) {
         const Vec3 p = state.position[i];
-        scale = std::max({scale, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
+        maxCoord = std::max({maxCoord, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
         if (i > 0) chain += length(p - state.position[i - 1]);
     }
-    scale = std::max(scale, chain);
-    const float tolerance = epsilon * scale;
+    const float ulp = std::nextafter(maxCoord, std::numeric_limits<float>::infinity()) - maxCoord;
+    const float tolerance = std::max(epsilon * std::max(1.0f, chain), 16.0f * ulp);
     const float limit = tolerance * tolerance;
     for (std::size_t i = 0; i < state.position.size(); ++i)
         if (length_sq(state.position[i] - state.previous[i]) > limit) return false;
@@ -480,16 +480,23 @@ bool layout_is_current(const SpringBones& sb, const std::shared_ptr<const Skelet
            rt.keyGravity.z == sb.gravity.z && rt.keyChains == sb.chains && rt.keyColliders == sb.colliders;
 }
 
-void make_layout(World& world, Entity e, SpringBones& sb, const std::shared_ptr<const SkeletonAsset>& skeleton) {
+void make_layout(const std::string& owner, SpringBones& sb, const std::shared_ptr<const SkeletonAsset>& skeleton) {
     SpringBonesRuntime& rt = sb.rt;
     Defaults d;
     d.stiffness = clamp(finite_or(sb.stiffness, 0.5f), 0.0f, 1.0f);
     d.damping = clamp(finite_or(sb.damping, 0.2f), 0.0f, 1.0f);
     d.gravity = finite3(sb.gravity) ? sb.gravity : Vec3{0, 0, 0};
+    // The particles survive a change of the parameters alone (a slider dragged in the editor): they are kept when the same strands
+    // of the same model come out again.
+    std::vector<std::vector<int>> oldNodes;
+    for (const SpringStrand& s : rt.strands) oldNodes.push_back(s.nodes);
+    const bool sameModel = rt.skeleton == skeleton && rt.layoutBuilt;
     rt.strands.clear();
     rt.colliderBindings.clear();
     std::vector<SpringIssue> issues;
     build_layout(skeleton.get(), d, sb.chains, sb.colliders, &rt.strands, &rt.colliderBindings, issues);
+    bool sameStrands = sameModel && oldNodes.size() == rt.strands.size() && rt.chains.size() == rt.strands.size();
+    for (std::size_t i = 0; sameStrands && i < oldNodes.size(); ++i) sameStrands = oldNodes[i] == rt.strands[i].nodes;
     rt.skeleton = skeleton;
     rt.layoutBuilt = true;
     rt.keyStiffness = sb.stiffness;
@@ -497,14 +504,14 @@ void make_layout(World& world, Entity e, SpringBones& sb, const std::shared_ptr<
     rt.keyGravity = sb.gravity;
     rt.keyChains = sb.chains;
     rt.keyColliders = sb.colliders;
-    rt.chains.assign(rt.strands.size(), SpringChainState{});
+    if (!sameStrands) rt.chains.assign(rt.strands.size(), SpringChainState{});
     rt.chainNames.clear();
     for (const SpringStrand& s : rt.strands) rt.chainNames.push_back(s.chain);
     rt.asleep = false;
     if (!issues.empty() && !rt.warned) {
         rt.warned = true;
         const SpringIssue& is = issues.front();
-        FA_WARN("animation", "SpringBones on '{}': {}: {}. {}{}", world.id_of(e), is.pointer, is.message, is.hint,
+        FA_WARN("animation", "SpringBones on '{}': {}: {}. {}{}", owner, is.pointer, is.message, is.hint,
                 issues.size() > 1 ? std::format(" ({} more problems)", issues.size() - 1) : "");
     }
     refresh_status(sb);
@@ -519,34 +526,18 @@ void release(Animator& an, const Pose& solved, SpringBones& sb) {
     sb.status = Json::array();
 }
 
-void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt) {
-    SpringBonesRuntime& rt = sb.rt;
-    const SkeletonAsset& sk = *an.rt.skeleton;
-    const std::size_t nodes = sk.nodes.size();
-    const Pose& solved = an.rt.solvedPose.rotation.size() == nodes ? an.rt.solvedPose : an.rt.pose;
-    if (solved.rotation.size() != nodes || solved.translation.size() != nodes || solved.scale.size() != nodes ||
-        nodes == 0)
-        return;
-    if (!sb.enabled) {
-        if (rt.started) release(an, solved, sb);
-        return;
-    }
-    if (!layout_is_current(sb, an.rt.skeleton)) make_layout(world, e, sb, an.rt.skeleton);
-    if (rt.strands.empty()) {
-        if (rt.started) release(an, solved, sb);
-        return;
-    }
-    const Mat4 toWorld = world.world_matrix(e);
-    // Nothing changed since the chains settled and nobody rewrote the palettes: the last write is still right.
-    if (rt.asleep && rt.started && rt.serial == an.rt.poseSerial && same_matrix(rt.world, toWorld)) return;
-
+// One step of every strand of `rt` on the solved pose `solved` of the model `sk`, the entity at `toWorld`: the swung pose is left in
+// `rt.pose`. `moved` says something changed since the last step, `settled` that every chain hangs still. False (nothing done) when the
+// entity's scale is not usable.
+bool simulate_strands(SpringBonesRuntime& rt, const SkeletonAsset& sk, const Pose& solved, const Mat4& toWorld,
+                      float dt, bool& moved, bool& settled) {
     const Mat4 toModel = toWorld.inverse();
     const float scale = (length(toWorld.transform_dir({1, 0, 0})) + length(toWorld.transform_dir({0, 1, 0})) +
                          length(toWorld.transform_dir({0, 0, 1}))) /
                         3.0f;
-    if (!(scale > 1e-6f) || !std::isfinite(scale)) return;
+    if (!(scale > 1e-6f) || !std::isfinite(scale)) return false;
 
-    bool moved = !rt.started || !same_matrix(rt.world, toWorld);
+    moved = !rt.started || !same_matrix(rt.world, toWorld);
     const Vec3 origin = toWorld.translation();
     const Vec3 motion = rt.started ? origin - rt.lastOrigin : Vec3{0, 0, 0};
 
@@ -561,7 +552,7 @@ void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt
                                        c.radius * scale);
     }
 
-    bool settled = true;
+    settled = true;
     for (std::size_t si = 0; si < rt.strands.size(); ++si) {
         SpringStrand& s = rt.strands[si];
         SpringChainState& state = rt.chains[si];
@@ -607,17 +598,69 @@ void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt
             rt.frame.rot[u] = turned;
         }
     }
-    animator_apply_pose(an, rt.pose);
-    rt.serial = an.rt.poseSerial;
     rt.world = toWorld;
     rt.lastOrigin = origin;
     rt.started = true;
+    return true;
+}
+
+const Pose& solved_pose(const Animator& an) {
+    const std::size_t nodes = an.rt.skeleton->nodes.size();
+    return an.rt.solvedPose.rotation.size() == nodes ? an.rt.solvedPose : an.rt.pose;
+}
+
+void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt) {
+    SpringBonesRuntime& rt = sb.rt;
+    const SkeletonAsset& sk = *an.rt.skeleton;
+    const std::size_t nodes = sk.nodes.size();
+    const Pose& solved = solved_pose(an);
+    if (solved.rotation.size() != nodes || solved.translation.size() != nodes || solved.scale.size() != nodes ||
+        nodes == 0)
+        return;
+    if (!sb.enabled) {
+        if (rt.started) release(an, solved, sb);
+        return;
+    }
+    if (!layout_is_current(sb, an.rt.skeleton)) make_layout(world.id_of(e), sb, an.rt.skeleton);
+    if (rt.strands.empty()) {
+        if (rt.started) release(an, solved, sb);
+        return;
+    }
+    const Mat4 toWorld = world.world_matrix(e);
+    // Nothing changed since the chains settled and nobody rewrote the palettes: the last write is still right.
+    if (rt.asleep && rt.started && rt.serial == an.rt.poseSerial && same_matrix(rt.world, toWorld)) return;
+
+    bool moved = false, settled = true;
+    if (!simulate_strands(rt, sk, solved, toWorld, dt, moved, settled)) return;
+    animator_apply_pose(an, rt.pose);
+    rt.serial = an.rt.poseSerial;
     const bool wasAsleep = rt.asleep;
     rt.asleep = settled && !moved;
     if (rt.asleep != wasAsleep) refresh_status(sb);
 }
 
 }  // namespace
+
+const Pose& spring_bones_step_pose(SpringBones& sb, const std::shared_ptr<const SkeletonAsset>& skeleton,
+                                   const Pose& solved, const Mat4& toWorld, float dt) {
+    SpringBonesRuntime& rt = sb.rt;
+    const std::size_t nodes = skeleton->nodes.size();
+    if (solved.rotation.size() != nodes || solved.translation.size() != nodes || solved.scale.size() != nodes ||
+        !(dt > 0.0f)) {
+        rt.pose = solved;
+        return rt.pose;
+    }
+    if (!layout_is_current(sb, skeleton)) make_layout("spring_bones_step_pose", sb, skeleton);
+    bool moved = false, settled = true;
+    if (rt.strands.empty() || !simulate_strands(rt, *skeleton, solved, toWorld, dt, moved, settled)) {
+        rt.pose = solved;
+    } else {
+        const bool wasAsleep = rt.asleep;
+        rt.asleep = settled && !moved;
+        if (rt.asleep != wasAsleep) refresh_status(sb);
+    }
+    return rt.pose;
+}
 
 std::vector<SpringIssue> spring_bones_check(const Json& chains, const Json& colliders, const SkeletonAsset* skeleton) {
     std::vector<SpringIssue> issues;
@@ -628,10 +671,16 @@ std::vector<SpringIssue> spring_bones_check(const Json& chains, const Json& coll
 void update_spring_bones(World& world, float dt) {
     if (!(dt > 0.0f)) return;
     for (Entity e : world.entities_with(&World::type_of<SpringBones>())) {
-        if (!world.alive(e) || !world.active_in_hierarchy(e)) continue;
+        if (!world.alive(e)) continue;
         SpringBones* sb = world.get<SpringBones>(e);
         Animator* an = world.get<Animator>(e);
         if (!sb || !an || !an->rt.skeleton) continue;
+        if (!world.active_in_hierarchy(e)) {
+            // A deactivated entity gives the animated pose back (its Animator may be still, and would keep the swung palette).
+            const Pose& solved = solved_pose(*an);
+            if (sb->rt.started && solved.rotation.size() == an->rt.skeleton->nodes.size()) release(*an, solved, *sb);
+            continue;
+        }
         step_entity(world, e, *sb, *an, dt);
     }
 }
