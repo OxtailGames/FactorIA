@@ -186,7 +186,7 @@ std::string make_fix_dir(const std::string& dir) {
         highest = std::max(highest, std::stol(name.substr(4)));
     }
     for (int attempt = 1; attempt <= 100; ++attempt) {  // another process may take the number at the same time
-        char buf[32];  // "fix-" + any long + NUL: GCC checks the widest case
+        char buf[32];                                   // "fix-" + any long + NUL: GCC checks the widest case
         std::snprintf(buf, sizeof buf, "fix-%04ld", highest + attempt);
         std::error_code createEc;
         if (stdfs::create_directory(root / buf, createEc)) return std::string(".factoria/review/") + buf;

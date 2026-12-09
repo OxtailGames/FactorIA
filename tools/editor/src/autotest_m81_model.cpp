@@ -238,6 +238,9 @@ void Editor::at_section_M6(AtScript& at) {
     // (the command's teaching message). The command runs in a child factoria like the variants; without one the message is checked.
     step(2, [this, ks, dir, doc] {
         ks->undo = undo_depth();
+        // The Variants run opened the sheet in the Review window, which sits over the Model panel and takes the clicks meant
+        // for the Compare form (with no factoria executable no sheet opens, which is why it passed there).
+        review_.show = false;
         const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
         at_check(b != nullptr, "the kit has a mesh to draw a reference from");
         if (!b) return;
