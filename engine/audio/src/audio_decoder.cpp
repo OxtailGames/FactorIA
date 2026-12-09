@@ -386,6 +386,39 @@ void Resampler::refill(std::size_t used) {
     if (got == 0) done_ = true;
 }
 
+void Resampler::skip(std::uint64_t frames) {
+    const double exact = double(frames) * ratio_;
+    std::uint64_t target = exact >= 1.8e19 ? ~std::uint64_t(0) : std::uint64_t(exact);
+    const std::uint64_t total = dec_->frames();
+    if (total > 0) {
+        if (loop_)
+            target %= total;
+        else if (target >= total) {
+            count_ = 0;
+            phase_ = 0.0;
+            done_ = true;
+            return;
+        }
+    }
+    count_ = 0;
+    phase_ = 0.0;
+    done_ = false;
+    if (target == 0) return;
+    if (dec_->seek(target)) return;
+    // No seek in this format: read and drop the frames before the target (what a player waits for to start late in a stream).
+    const std::size_t ch = std::size_t(channels_);
+    std::vector<float> scratch(4096 * ch);
+    for (std::uint64_t left = target; left > 0;) {
+        const std::size_t got = dec_->read(scratch.data(), std::size_t(std::min<std::uint64_t>(left, 4096)));
+        if (got == 0) {
+            done_ =
+                !loop_ || !dec_->rewind();  // the length was unknown and the clip was shorter: start at its beginning
+            return;
+        }
+        left -= got;
+    }
+}
+
 std::size_t Resampler::pull(float* out, std::size_t frames) {
     const std::size_t ch = std::size_t(channels_);
     std::size_t made = 0;

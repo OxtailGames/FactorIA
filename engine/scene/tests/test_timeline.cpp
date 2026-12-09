@@ -4,11 +4,14 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/scene/anim_clip.h"
 #include "fa/scene/components.h"
 #include "fa/scene/timeline.h"
 #include "fa/scene/world.h"
@@ -573,6 +576,113 @@ struct TempDir {
 };
 }  // namespace
 
+TEST_CASE("timeline: every limit is an error with the count, at the array that is too long") {
+    {
+        Json tracks = Json::array();
+        for (int i = 0; i < kTimelineMaxTracks + 1; ++i) tracks.push_back(Json::parse(R"({"kind": "card"})"));
+        Json doc = Json::parse(R"({"format": "factoria.timeline/1", "duration": 10})");
+        doc["tracks"] = tracks;
+        fails_at(doc, "/tracks", "at most 64 tracks, this one has 65", "Merge tracks");
+    }
+    {
+        Json items = Json::array();
+        for (int i = 0; i < kTimelineMaxItems + 1; ++i) items.push_back(Json::parse(R"({"at": 1, "name": "x"})"));
+        Json track = Json::parse(R"({"kind": "event"})");
+        track["items"] = items;
+        fails_at(one_track(track.dump()), "/tracks/0/items", "at most 2000 items, this one has 2001", "Split");
+    }
+    {
+        Json keys = Json::array();
+        for (int i = 0; i < kTimelineMaxKeys + 1; ++i) keys.push_back(Json::object({{"t", i * 0.0004}, {"value", 1}}));
+        Json track =
+            Json::parse(R"({"kind": "property", "entity": "a", "component": "Transform", "field": "rotation.z"})");
+        track["keys"] = keys;
+        fails_at(one_track(track.dump()), "/tracks/0/keys", "at most 20000 keys, this one has 20001", "Fewer keys");
+    }
+    {
+        Json markers = Json::array();
+        for (int i = 0; i < kTimelineMaxMarkers + 1; ++i)
+            markers.push_back(Json::object({{"t", i * 0.001}, {"name", "m" + std::to_string(i)}}));
+        Json doc = one_track(R"({"kind": "card"})");
+        doc["markers"] = markers;
+        fails_at(doc, "/markers", "at most 1000 markers, this one has 1001", "Keep the markers");
+    }
+    // the words of a card, and the text of a card, a word and the words joined
+    const std::string card = R"({"kind": "card", "items": [)";
+    {
+        Json words = Json::array();
+        for (int i = 0; i < kTimelineMaxWords + 1; ++i)
+            words.push_back(Json::object({{"t", i * 0.001}, {"text", "w"}}));
+        Json item = Json::object({{"at", 1}, {"duration", 2}, {"words", words}});
+        fails_at(one_track(card + item.dump() + "]}"), "/tracks/0/items/0/words", "at most 400 words, this one has 401",
+                 "two cards");
+    }
+    const std::string big(std::size_t(kTimelineMaxTextBytes) + 1, 'x');
+    fails_at(one_track(card + R"({"at": 1, "duration": 2, "text": ")" + big + R"("}]})"), "/tracks/0/items/0/text",
+             "text is 4001 bytes, a card holds at most 4000", "several cards");
+    fails_at(one_track(card + R"({"at": 1, "duration": 2, "words": [{"t": 0, "text": ")" + big + R"("}]}]})"),
+             "/tracks/0/items/0/words/0/text", "a word is 4001 bytes", "several cards");
+    {
+        Json words = Json::array();  // 100 words of 49 bytes: each is small, the joined text is 5000 bytes
+        for (int i = 0; i < 100; ++i) words.push_back(Json::object({{"t", i * 0.01}, {"text", std::string(49, 'y')}}));
+        Json item = Json::object({{"at", 1}, {"duration", 2}, {"words", words}});
+        std::vector<TimelineIssue> issues;
+        auto r = parse_timeline(one_track(card + item.dump() + "]}"), "t.timeline.json", &issues);
+        CHECK_FALSE(r.ok());
+        const TimelineIssue* i = find_issue(issues, "/tracks/0/items/0/words");
+        REQUIRE(i != nullptr);
+        CHECK(i->message.find("joined are 4999 bytes") != std::string::npos);
+        CHECK_FALSE(i->hint.empty());
+    }
+    // at the limit it parses
+    {
+        Json words = Json::array();
+        for (int i = 0; i < kTimelineMaxWords; ++i) words.push_back(Json::object({{"t", i * 0.001}, {"text", "w"}}));
+        Json item = Json::object({{"at", 1}, {"duration", 2}, {"words", words}});
+        std::vector<TimelineIssue> issues;
+        auto r = parse_timeline(one_track(card + item.dump() + "]}"), "t.timeline.json", &issues);
+        CHECK_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+    }
+}
+
+TEST_CASE("timeline: `at` that is infinite, NaN or negative is refused at the item") {
+    const std::string evt = R"({"kind": "event", "items": [)";
+    for (const double bad : {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN(), -0.5, 10.5}) {
+        Json item = Json::parse(R"({"name": "x"})");
+        item["at"] = bad;
+        Json doc = one_track(evt + item.dump() + "]}");
+        if (!std::isfinite(bad))
+            doc["tracks"][0]["items"][0]["at"] = bad;  // dump() would write null: set it after parsing
+        std::vector<TimelineIssue> issues;
+        auto r = parse_timeline(doc, "t.timeline.json", &issues);
+        CHECK_FALSE(r.ok());
+        const TimelineIssue* i = find_issue(issues, "/tracks/0/items/0/at");
+        REQUIRE_MESSAGE(i != nullptr, "at " << bad);
+        CHECK(i->message.find("at must be a number of seconds") != std::string::npos);
+        CHECK_FALSE(i->hint.empty());
+    }
+    // 1e999 in the text of the file is infinity for the parser: the same error
+    auto parsed = parse_json(
+        R"({"format": "factoria.timeline/1", "duration": 10, "tracks": [{"kind": "event", "items": [{"at": 1e999, "name": "x"}]}]})",
+        "t.timeline.json");
+    if (parsed.ok()) {
+        std::vector<TimelineIssue> issues;
+        CHECK_FALSE(parse_timeline(*parsed, "t.timeline.json", &issues).ok());
+        CHECK(find_issue(issues, "/tracks/0/items/0/at") != nullptr);
+    }
+}
+
+TEST_CASE("timeline: a track without a name is called after its kind and position; a clash points at the right place") {
+    // track 0 is called "card1" explicitly, the second card (position 1) would get the default "card1": the error is on the track
+    // that has no name, and says why it is called that
+    const Json doc = one_track(R"({"kind": "card", "name": "card1"}, {"kind": "card"})");
+    fails_at(doc, "/tracks/1", "has no `name`, so it is called 'card1'", "Give this track a `name`");
+    // with a name written for both, the pointer is the `name`
+    fails_at(one_track(R"({"kind": "card", "name": "a"}, {"kind": "card", "name": "a"})"), "/tracks/1/name",
+             "two tracks are called 'a'");
+}
+
 TEST_CASE("timeline: load_timeline reads a file once and again after it changes") {
     TempDir tmp("fa_timeline");
     const std::string path = tmp.file("a.timeline.json");
@@ -596,6 +706,26 @@ TEST_CASE("timeline: load_timeline reads a file once and again after it changes"
     REQUIRE_FALSE(missing.ok());
     CHECK(missing.error().message.find("cannot read the timeline") != std::string::npos);
     CHECK(missing.error().hint.find("timeline.json") != std::string::npos);
+
+    // a file that changes to a text of the same size is read again: the cache compares the content, not only the size and time
+    {
+        const std::string one = one_track(R"({"kind": "event", "items": [{"at": 1, "name": "aaa"}]})").dump();
+        std::string two = one;
+        two.replace(two.find("aaa"), 3, "bbb");
+        REQUIRE(two.size() == one.size());
+        REQUIRE(fs::write_text(path, one).ok());
+        auto first = load_timeline(path);
+        REQUIRE(first.ok());
+        CHECK((*first)->tracks[0].items[0].name == "aaa");
+        // the same size and the same modification time (a coarse file clock, or an editor that restores it): only the content
+        // tells, and a file this fresh is compared, not trusted
+        const auto stamp = std::filesystem::last_write_time(fs::path_from_utf8(path));
+        REQUIRE(fs::write_text(path, two).ok());
+        std::filesystem::last_write_time(fs::path_from_utf8(path), stamp);
+        auto second = load_timeline(path);
+        REQUIRE(second.ok());
+        CHECK((*second)->tracks[0].items[0].name == "bbb");
+    }
 
     REQUIRE(fs::write_text(path, one_track(R"({"kind": "event", "items": [{"at": 1}]})").dump()).ok());
     std::vector<TimelineIssue> issues;
@@ -657,6 +787,27 @@ TEST_CASE("timeline: the schema file lists every key the parser accepts") {
     keys_of("musicItem", {"at", "music", "volume", "fadeIn", "fadeOut", "duration"});
     keys_of("eventItem", {"at", "name", "data"});
     keys_of("commandItem", {"at", "command", "args"});
+    // the easings of a key's `interp` are the clip reader's (clip_ease_names(), "linear" is in the first list with step and bezier)
+    {
+        REQUIRE(defs.contains("key"));
+        const Json& any = defs["key"]["properties"]["interp"]["anyOf"];
+        REQUIRE(any.size() == 2);
+        std::set<std::string> listedEases;
+        for (const Json& n : any[1]["enum"]) listedEases.insert(n.get<std::string>());
+        std::set<std::string> eases(clip_ease_names().begin(), clip_ease_names().end());
+        eases.erase("linear");
+        CHECK(listedEases == eases);
+        std::set<std::string> basic;
+        for (const Json& n : any[0]["enum"]) basic.insert(n.get<std::string>());
+        CHECK(basic == std::set<std::string>{"linear", "step", "bezier"});
+    }
+    // a card needs `text` or `words`
+    {
+        const Json& anyOf = defs["cardItem"]["anyOf"];
+        REQUIRE(anyOf.size() == 2);
+        CHECK(anyOf[0]["required"] == Json::parse(R"(["text"])"));
+        CHECK(anyOf[1]["required"] == Json::parse(R"(["words"])"));
+    }
     // the commands the schema lists are the ones the parser allows
     std::vector<std::string> listed;
     for (const Json& c : defs["commandItem"]["properties"]["command"]["enum"]) listed.push_back(c.get<std::string>());
@@ -676,6 +827,7 @@ struct Rec {
     std::map<std::string, std::shared_ptr<const TimelineDoc>> docs;
     int presents = 0;
     float lastGain = -1.0f;
+    std::vector<double> musicStarts;  // the start offset each play_music got
     std::size_t lastCards = 0, lastFades = 0;
     TimelineHost host() {
         TimelineHost h;
@@ -683,8 +835,9 @@ struct Rec {
             log.push_back("sound " + f + " " + bus + " " + std::to_string(int(v * 100)));
             return true;
         };
-        h.play_music = [this](Entity, const std::string& f, float g) {
+        h.play_music = [this](Entity, const std::string& f, float g, double start) {
             log.push_back("music " + f + " " + std::to_string(int(g * 100)));
+            musicStarts.push_back(start);
             return true;
         };
         h.set_music_gain = [this](Entity, float g) {
@@ -900,11 +1053,15 @@ TEST_CASE("timeline: timeline_play, timeline_stop and timeline_seek") {
     update_timeline(s.w, 0.2f, host);
     CHECK(game_events(s.w, "three") == 1);  // 2.9 .. 3.1 crosses 3 by playing, not by the seek
     CHECK(game_events(s.w, "one") == 1);
+    CHECK(count_of(s.rec.log, "music m.ogg 50") ==
+          2);  // the seek landed inside the music item: it starts again where the picture is
+    REQUIRE(s.rec.musicStarts.size() == 2);
+    CHECK(s.rec.musicStarts[1] == doctest::Approx(3.1));
     // stop: the music and the cards go, nothing fires again, no ended event
     timeline_stop(s.w, s.director);
     update_timeline(s.w, 0.2f, host);
     CHECK_FALSE(s.tl->playing);
-    CHECK(count_of(s.rec.log, "stop_music") == 1);
+    CHECK(count_of(s.rec.log, "stop_music") == 2);  // one for the seek, one for the stop
     CHECK(s.rec.lastCards == 0);
     CHECK(game_events(s.w, "timeline.ended") == 0);
     // the errors teach
@@ -1048,4 +1205,55 @@ TEST_CASE("timeline: its music is silenced while the clock does not move and com
     for (int i = 0; i < 40 && s.tl->playing; ++i) update_timeline(s.w, 0.5f, host);
     CHECK_FALSE(s.tl->playing);
     CHECK(count_of(s.rec.log, "stop_music") == 2);
+}
+
+TEST_CASE("timeline: music starts as far into its file as the picture is after a seek, a `from`, or being switched on "
+          "again") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 20, "tracks": [
+        {"kind": "music", "name": "m", "items": [{"at": 2, "duration": 10, "music": "a.ogg"}, {"at": 14, "music": "b.ogg"}]}]})"));
+    Scene s(doc);
+    s.tl->playing = true;
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 1.0f, host);  // 1 s: no music yet
+    CHECK(s.rec.musicStarts.empty());
+    update_timeline(s.w, 1.5f, host);  // 2.5 s: the item began on its own, 0.5 s ago: from its beginning
+    REQUIRE(s.rec.musicStarts.size() == 1);
+    CHECK(s.rec.musicStarts[0] == doctest::Approx(0.0));
+    update_timeline(s.w, 0.5f, host);  // a step inside the item starts nothing
+    CHECK(s.rec.musicStarts.size() == 1);
+    // a seek inside the item that plays: stopped and started again 4 s into the file (the item began at 2)
+    s.tl->time = 6.0f;
+    update_timeline(s.w, 0.5f, host);  // the step runs on to 6.5
+    REQUIRE(s.rec.musicStarts.size() == 2);
+    CHECK(s.rec.musicStarts[1] == doctest::Approx(4.5));  // where the clock is after the step: 6.5 - 2
+    CHECK(count_of(s.rec.log, "stop_music") == 1);
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.musicStarts.size() == 2);  // no second restart
+    // a seek into the other item: it starts there, 1 s in (the item at 14: 15 - 14)
+    s.tl->time = 14.5f;
+    update_timeline(s.w, 0.5f, host);
+    REQUIRE(s.rec.musicStarts.size() == 3);
+    CHECK(s.rec.musicStarts[2] == doctest::Approx(1.0));
+    CHECK(count_of(s.rec.log, "music b.ogg") == 1);
+    // a seek out of every item ends the music
+    s.tl->time = 0.5f;
+    update_timeline(s.w, 0.25f, host);
+    CHECK(count_of(s.rec.log, "stop_music") == 3);
+    CHECK(s.rec.musicStarts.size() == 3);
+    // a paused timeline that is seeked starts the music where it is when it plays again
+    s.tl->playing = false;
+    s.tl->time = 8.0f;
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.musicStarts.size() == 3);
+    s.tl->playing = true;
+    update_timeline(s.w, 0.5f, host);
+    REQUIRE(s.rec.musicStarts.size() == 4);
+    CHECK(s.rec.musicStarts[3] == doctest::Approx(6.5));
+    // switched off and on again: the music starts where the picture is
+    s.w.set_active(s.director, false);
+    update_timeline(s.w, 0.5f, host);
+    s.w.set_active(s.director, true);
+    update_timeline(s.w, 0.5f, host);
+    REQUIRE(s.rec.musicStarts.size() == 5);
+    CHECK(s.rec.musicStarts[4] > 6.0);
 }

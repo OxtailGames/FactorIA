@@ -11611,7 +11611,7 @@ declare module "factoria" {
      */
     playing: boolean;
     /**
-     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts from its beginning.
+     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`.
      * @since unreleased
      */
     time: number;

@@ -417,6 +417,53 @@ TEST_CASE("timeline cards: a style background is a Panel one layer below the tex
     e.shutdown();
 }
 
+TEST_CASE("timeline cards: the background is measured and padded at the text size and the interface scale the text is "
+          "drawn at") {
+    // The panel is in UI units: at ui.scale 2 the text is laid out in the same UI units (drawn twice as big), so the panel stays the
+    // size it has at ui.scale 1; at text size 2 the text and its margin (0.4 / 0.2 of the font size as drawn) are twice as big.
+    struct Size {
+        Vec2 panel, text;
+        float fontSize;
+    };
+    const auto run = [](float uiScale, float textScale) {
+        TempProject p(kDirectorScene);
+        p.put("assets/timelines/show.timeline.json", kShowClip);
+        p.put("assets/music/test.song.json", kSongFile);
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+        e.set_ui_scale(uiScale);
+        e.set_text_scale(textScale);
+        e.step(16);
+        const Entity card = find_named(e.world(), "timeline card");
+        const Entity box = find_named(e.world(), "timeline card box");
+        REQUIRE_FALSE(card.is_null());
+        REQUIRE_FALSE(box.is_null());
+        const Text* t = e.world().get<Text>(card);
+        const Panel* pn = e.world().get<Panel>(box);
+        REQUIRE(t);
+        REQUIRE(pn);
+        Size s{pn->size, e.text_measurer()->measure_text(*t), t->fontSize};
+        e.shutdown();
+        return s;
+    };
+    const Size base = run(1.0f, 1.0f);
+    const Size ui2 = run(2.0f, 1.0f);
+    const Size big = run(1.0f, 2.0f);
+    // the panel is the measured text plus the margin, at every scale
+    CHECK(base.panel.x == doctest::Approx(base.text.x + 0.8f * base.fontSize).epsilon(0.001));
+    CHECK(base.panel.y == doctest::Approx(base.text.y + 0.4f * base.fontSize).epsilon(0.001));
+    CHECK(ui2.panel.x == doctest::Approx(ui2.text.x + 0.8f * ui2.fontSize).epsilon(0.001));
+    // text size 2: the text is twice as big and so is the margin (0.4 and 0.2 of the font size as drawn, not of `fontSize`)
+    CHECK(big.panel.x - 1.6f * big.fontSize ==
+          doctest::Approx(2.0f * (base.panel.x - 0.8f * base.fontSize)).epsilon(0.05));
+    CHECK(big.panel.y - 0.8f * big.fontSize ==
+          doctest::Approx(2.0f * (base.panel.y - 0.4f * base.fontSize)).epsilon(0.05));
+    // ui.scale does not change the size in UI units (the glyphs are rasterized finer, a few per cent at most)
+    CHECK(ui2.panel.x == doctest::Approx(base.panel.x).epsilon(0.1));
+    CHECK(ui2.panel.y == doctest::Approx(base.panel.y).epsilon(0.1));
+}
+
 TEST_CASE("timeline: the ended event reaches a script, end to end") {
     TempProject p;
     Engine e;

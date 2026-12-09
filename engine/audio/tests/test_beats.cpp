@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <span>
 #include <vector>
 
 #include "fa/audio/analysis.h"
@@ -26,10 +28,10 @@ struct Lcg {
 };
 
 // A drum-like burst: a decaying sine of `hz`, `amp` loud, starting at `start` seconds.
-void add_hit(std::vector<float>& out, double start, double hz, double amp) {
-    const std::size_t first = std::size_t(std::llround(start * kRate));
-    for (std::size_t i = 0; i < std::size_t(0.12 * kRate) && first + i < out.size(); ++i) {
-        const double t = double(i) / kRate;
+void add_hit(std::vector<float>& out, double start, double hz, double amp, int rate = kRate) {
+    const std::size_t first = std::size_t(std::llround(start * rate));
+    for (std::size_t i = 0; i < std::size_t(0.12 * rate) && first + i < out.size(); ++i) {
+        const double t = double(i) / rate;
         out[first + i] += float(amp * std::exp(-t / 0.015) * std::sin(2.0 * std::numbers::pi * hz * t));
     }
 }
@@ -41,17 +43,17 @@ struct Track {
 
 // Hits every 60/bpm seconds from `offset`. With `perBar` > 0 the first hit of each bar is a louder low one.
 Track make_track(double bpm, double seconds, double offset = 0.0, int perBar = 0, double jitter = 0.0,
-                 double noise = 0.0) {
+                 double noise = 0.0, int rate = kRate) {
     Track t;
-    t.samples.assign(std::size_t(seconds * kRate), 0.0f);
+    t.samples.assign(std::size_t(seconds * rate), 0.0f);
     Lcg rng;
     const double period = 60.0 / bpm;
     int n = 0;
     for (double at = offset; at < seconds - 0.2; at += period, ++n) {
         const double actual = std::max(0.0, at + jitter * rng.next());
         const bool accent = perBar > 0 && n % perBar == 0;
-        add_hit(t.samples, actual, accent ? 90.0 : 1000.0, accent ? 0.9 : 0.35);
-        if (accent) add_hit(t.samples, actual, 1000.0, 0.4);
+        add_hit(t.samples, actual, accent ? 90.0 : 1000.0, accent ? 0.9 : 0.35, rate);
+        if (accent) add_hit(t.samples, actual, 1000.0, 0.4, rate);
         t.beats.push_back(actual);
     }
     if (noise > 0.0)
@@ -71,8 +73,8 @@ void check_beats(const BeatGrid& g, const Track& truth, double tolerance = 0.015
     CHECK(g.beats.size() <= truth.beats.size() + 2);
 }
 
-BeatGrid detect(const Track& t, BeatOptions o = {}) {
-    auto r = detect_beats(t.samples, 1, kRate, o);
+BeatGrid detect(const Track& t, BeatOptions o = {}, int rate = kRate) {
+    auto r = detect_beats(t.samples, 1, rate, o);
     REQUIRE_MESSAGE(bool(r), (r ? "" : r.error().message));
     return *r;
 }
@@ -196,7 +198,7 @@ TEST_CASE("detect_beats: a long file is cut at maxSeconds with a message") {
     const BeatGrid g = detect(t, o);
     CHECK(g.truncated);
     CHECK(g.seconds == doctest::Approx(12.0));
-    CHECK(g.message.find("first 12 s") != std::string::npos);
+    CHECK(g.message.find("first 12 s of more than 12 s") != std::string::npos);
     CHECK(g.beats.back() < 12.0);
     CHECK(g.bpm == doctest::Approx(120.0).epsilon(0.01));
 }
@@ -251,4 +253,109 @@ TEST_CASE("song_beat_times: the grid of a song is exact to the tick") {
         REQUIRE(g.downbeats.size() == 4);
         CHECK(g.downbeats[1] == g.beats[2]);
     }
+}
+
+// White noise is the hardest input to refuse: every frame has onsets and the tempo search always finds a best lag. Its
+// confidence (the autocorrelation at the beat period over the one at lag 0) measured 0.27 to 0.32 over 6 seeds at 8000,
+// 22050, 44100 and 48000 Hz; a click track measured 0.8 to 1.0, and one under noise as loud as 0.2 about 0.5.
+TEST_CASE("detect_beats: white noise says there is no steady beat, at any rate and any seed") {
+    for (int rate : {8000, 22050, 44100, 48000}) {
+        for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+            CAPTURE(rate);
+            CAPTURE(seed);
+            Lcg rng;
+            rng.state = seed * 7919;
+            std::vector<float> noise(std::size_t(30 * rate));
+            for (float& s : noise) s = float(0.3 * rng.next());
+            auto r = detect_beats(noise, 1, rate);
+            REQUIRE(bool(r));
+            CHECK(r->beats.empty());
+            CHECK(r->bpm == 0.0);
+            CHECK(r->message.find("No steady beat") != std::string::npos);
+        }
+    }
+    const Track t = make_track(120.0, 20.0);
+    CHECK(detect(t).confidence > 0.7);
+    const Track noisy = make_track(120.0, 20.0, 0.0, 0, 0.0, 0.2);  // a beat under a hiss is still found
+    const BeatGrid g = detect(noisy);
+    CHECK(g.bpm == doctest::Approx(120.0).epsilon(0.01));
+    CHECK(g.confidence > 0.4);
+}
+
+TEST_CASE("detect_beats: the rates of 8000, 22050 and 48000 Hz find the same tempo") {
+    for (int rate : {8000, 22050, 48000}) {
+        CAPTURE(rate);
+        const Track t = make_track(110.0, 20.0, 0.0, 0, 0.0, 0.0, rate);
+        const BeatGrid g = detect(t, {}, rate);
+        CHECK(g.bpm == doctest::Approx(110.0).epsilon(0.01));
+        REQUIRE_MESSAGE(!g.beats.empty(), g.message);
+        for (double b : t.beats) {
+            double best = 1e9;
+            for (double d : g.beats) best = std::min(best, std::abs(d - b));
+            CHECK_MESSAGE(best <= 0.02, "no beat near ", b, " s (nearest ", best, ")");
+        }
+    }
+}
+
+TEST_CASE("detect_beats: a NaN or infinite sample reads as silence and never spoils the grid") {
+    Track t = make_track(120.0, 20.0);
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    for (std::size_t i = 100; i < t.samples.size(); i += 7001) t.samples[i] = (i / 7001) % 2 ? nan : inf;
+    t.samples[0] = -inf;
+    const BeatGrid g = detect(t);
+    CHECK(g.bpm == doctest::Approx(120.0).epsilon(0.01));
+    CHECK(std::isfinite(g.confidence));
+    for (double b : g.beats) CHECK(std::isfinite(b));
+    // nothing but bad values is silence
+    const std::vector<float> all(std::size_t(10 * kRate), nan);
+    auto r = detect_beats(all, 1, kRate);
+    REQUIRE(bool(r));
+    CHECK(r->beats.empty());
+    CHECK(r->message.find("silent") != std::string::npos);
+    // stereo too
+    std::vector<float> stereo;
+    for (float s : t.samples) {
+        stereo.push_back(s);
+        stereo.push_back(s);
+    }
+    auto rs = detect_beats(stereo, 2, kRate);
+    REQUIRE(bool(rs));
+    CHECK(rs->bpm == doctest::Approx(120.0).epsilon(0.01));
+}
+
+TEST_CASE("detect_beats: a sample rate above 384000 Hz is refused with a hint, 384000 Hz is not") {
+    const std::vector<float> s(std::size_t(384001), 0.0f);
+    auto r = detect_beats(s, 1, 384001);
+    REQUIRE_FALSE(bool(r));
+    CHECK(r.error().message.find("384001 Hz") != std::string::npos);
+    CHECK(r.error().hint.find("384000") != std::string::npos);
+    CHECK_FALSE(bool(detect_beats(s, 1, 1000000)));
+    CHECK_FALSE(bool(detect_beats(s, 1, 7999)));
+    auto ok = detect_beats(std::span<const float>(s.data(), 384000), 1, 384000);
+    REQUIRE(bool(ok));
+    CHECK(ok->message.find("silent") != std::string::npos);
+}
+
+TEST_CASE("detect_beats: the meter that was asked is kept when no beat is found") {
+    const std::vector<float> silence(std::size_t(10 * kRate), 0.0f);
+    BeatOptions o;
+    o.meter = 3;
+    auto r = detect_beats(silence, 1, kRate, o);
+    REQUIRE(bool(r));
+    CHECK(r->beats.empty());
+    CHECK(r->meter == 3);
+    CHECK(r->beatsPerBar == 3);
+    o.meter = 0;  // guess: 4 until there is a pulse to guess from
+    auto g = detect_beats(silence, 1, kRate, o);
+    REQUIRE(bool(g));
+    CHECK(g->beatsPerBar == 4);
+    CHECK(g->meterGuess == 0);
+    Lcg rng;
+    std::vector<float> noise(std::size_t(20 * kRate));
+    for (float& v : noise) v = float(0.3 * rng.next());
+    o.meter = 6;
+    auto n = detect_beats(noise, 1, kRate, o);
+    REQUIRE(bool(n));
+    CHECK(n->beats.empty());
+    CHECK(n->beatsPerBar == 6);
 }
