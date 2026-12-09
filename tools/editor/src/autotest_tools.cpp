@@ -301,6 +301,9 @@ void Editor::at_build_tools_script() {
             showProject_ = showHierarchy_ = showInspector_ = true;
             if (showAnimation_ || anim_.posed)
                 anim_unpose();  // sections B2 and C2: the panels, the pose and the tools are not carried over
+            timeline_unpose();  // section U2: the Timeline panel, its file and its pose are not carried over
+            timeline_ = TimelineUi{};
+            showTimeline_ = false;
             anim_ = AnimUi{};
             bone_ = BoneUi{};
             terrain_ = TerrainUi{};  // section T3: the terrain tool is not carried over
@@ -513,6 +516,8 @@ void Editor::at_build_tools_script() {
     at_section_P5(at);
     section("T4");
     at_section_T4(at);
+    section("U2");
+    at_section_U2(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

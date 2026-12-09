@@ -535,6 +535,7 @@ void Editor::draw_viewport() {
         dl->AddRect(marquee_.start, marquee_.now, IM_COL32(120, 190, 255, 230), 0.0f, 0, 1.0f);
     }
     anim_draw_record_frame(dl, imgMin, sz);
+    timeline_draw_overlay(dl, imgMin, sz);
     dl->PopClipRect();
 
     ImGui::End();

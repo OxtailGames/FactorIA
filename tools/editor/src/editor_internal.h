@@ -68,6 +68,7 @@
 #include "anim_ui.h"
 #include "foliage_ui.h"
 #include "terrain_ui.h"
+#include "timeline_ui.h"
 #include "editor_tools.h"
 #include "export_job.h"
 #include "phone_model.h"
@@ -531,6 +532,42 @@ public:
     float anim_time_to_x(double t) const { return anim_.timeX0 + float((t - anim_.viewStart) * double(anim_.pps)); }
     bool anim_recording() const { return anim_.recording && showAnimation_; }
     AnimUi anim_;
+    // Timeline panel (timeline_panel.cpp; View > Timeline): the *.timeline.json of the selected entity's Timeline component, or one
+    // opened by hand, as a ruler, one row per track and an inspector. Every edit is a timeline.* command run by timeline_edit(), so the
+    // Console and the AI see the same calls; a timeline file is not part of the scene, so its undo steps are entries of the editor's own
+    // stack ({"$timeline": timeline.restore arguments}). Scrubbing writes the sampled values into the world WITHOUT marking it
+    // changed and timeline_unpose() puts the rest values back (before a save, a scene edit, Play, closing the panel).
+    void draw_timeline_panel();
+    void draw_timeline_toolbar();
+    void draw_timeline_tracks();
+    void draw_timeline_bottom();
+    void draw_timeline_inspector();
+    void draw_timeline_check();
+    bool open_timeline_document(const std::string& rel);  // *.timeline.json; false and a toast on failure
+    void timeline_switch(const std::string& rel, bool pinned);
+    void timeline_refresh_file();
+    void timeline_reload();
+    Entity timeline_root();  // the entity whose Timeline plays the open file ("" entities of its tracks are this one)
+    bool timeline_edit(const std::string& key, const std::vector<ModelCall>& calls, std::string* error = nullptr);
+    void timeline_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a timeline file
+    void timeline_set_playhead(double t);
+    void timeline_pose();    // writes the sampled values into the world (edit mode, no dirty mark)
+    void timeline_unpose();  // puts the rest values back
+    void timeline_audio_step(double from, double dt,
+                             bool loop);                     // the sounds and music of one Play step of the preview
+    void timeline_stop_audio(bool letSoundsFinish = false);  // silences the preview (Stop, a scrub, closing the panel)
+    void timeline_close();                                   // the panel was closed: no preview, no pose, no sound
+    void timeline_run_check();
+    void timeline_select_issue(const TimelineUi::Issue& issue);
+    void timeline_draw_overlay(ImDrawList* dl, ImVec2 imgMin,
+                               ImVec2 size);  // cards and fades at the playhead, over the viewport
+    double timeline_x_to_time(float x) const {
+        return timeline_.viewStart + double(x - timeline_.timeX0) / double(timeline_.pps);
+    }
+    float timeline_time_to_x(double t) const {
+        return timeline_.timeX0 + float((t - timeline_.viewStart) * double(timeline_.pps));
+    }
+    TimelineUi timeline_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
     // Animation panel, 3D mode (anim3d_panel.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
@@ -1426,6 +1463,7 @@ public:
     bool showViewport_ = true;
     bool showConsole_ = true, showAi_ = true, showFeedback_ = true, showAudio_ = false, showProfiler_ = false,
          showProject_ = true;
+    bool showTimeline_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false;
     bool showLevelGen_ = false;
     LevelGenSession levelGen_;
@@ -2128,6 +2166,7 @@ public:
     void at_section_P4(AtScript& at);  // autotest_editing.cpp
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
+    void at_section_U2(AtScript& at);  // autotest_timeline.cpp
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);

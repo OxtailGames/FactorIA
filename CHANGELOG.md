@@ -6,6 +6,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- **Timeline panel (M86).** View > Timeline edits a `*.timeline.json`: a ruler with a scrubbable playhead, one row per track (property keys,
+  cards, fades, sounds, music, events, commands), drag to move keys and items, add and delete, an inspector for the selected key or item, and
+  Check (`timeline.check`, a click selects the track it names). Every edit is a `timeline.*` command with undo; scrubbing poses the scene
+  without marking it changed and shows cards and fades over the viewport. The ruler code is shared with the Animation panel. Play also sounds the sound items and the music (the mixer starts a music file from its beginning); events, commands, songs and animation items are not previewed.
 - **Timeline documents (M86).** A `*.timeline.json` (`factoria.timeline/1`, `schemas/timeline.schema.json`, asset type `timeline`) puts
   property tracks (entity and camera moves), animation starts, text cards with per-word timing, fades, sounds, music, events for scripts and
   a few allowed commands on one clock, parsed with errors that name the JSON pointer and the fix. A new `Timeline` component names the file.
