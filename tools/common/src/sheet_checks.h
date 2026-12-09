@@ -29,8 +29,10 @@ InkBox ink_box(const Image& im);
 
 // The warning for a looping clip whose seam shows (the last frame differs from the first much more than the frames differ
 // from each other) or stops (the last frame repeats the first); nullopt when the seam is fine or the clip has under three
-// frames. `label` is "" or ` of clip "name"`.
-std::optional<std::string> loop_seam_warning(const std::vector<const Image*>& frames, const std::string& label);
+// frames. `label` is "" or ` of clip "name"`. `fix` (default: the advice for a sheet drawn frame by frame, "draw frame i at
+// progress = frame / frames") says how to mend the loop when that advice does not apply, e.g. a clip of a glTF.
+std::optional<std::string> loop_seam_warning(const std::vector<const Image*>& frames, const std::string& label,
+                                             const std::string& fix = {});
 
 // The warning for a sheet of `columns` x `rows` cells (frame size plus `padding` on every side) whose width or height is not a multiple of 4:
 // on a mobile platform the texture is GPU-compressed on export, which needs both sides to be multiples of 4, so it ships as an uncompressed

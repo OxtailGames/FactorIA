@@ -62,7 +62,7 @@ The module runs in a sandboxed QuickJS context: the language only (Math, JSON, A
 
 Not released yet (on main after 0.49.0).
 
-Bake a 3D model (a model document with knobs, or a glTF with clips) from 4, 8 or 16 compass directions into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
+Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
 
 Capabilities: read, writeProject
 

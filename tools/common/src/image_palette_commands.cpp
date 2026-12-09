@@ -2,6 +2,7 @@
 // .pal, GIMP .gpl, .hex, a picture), as the "#rrggbb" lists every command that takes a palette accepts; and
 // image.palette.generate, which builds colour ramps by parameters (fa/tooling/palette_ramps.h).
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 
@@ -114,7 +115,7 @@ Json palette_import(const std::string& projectDir, const Json& a) {
 // A number argument at `pointer`, or `def` when absent.
 double num_arg(const char* cmd, const Json& obj, const char* key, const std::string& pointer, double def) {
     if (!obj.contains(key) || obj[key].is_null()) return def;
-    if (!obj[key].is_number()) arg_error(cmd, pointer, "must be a number.", "Example: " + std::to_string(def) + ".");
+    if (!obj[key].is_number()) arg_error(cmd, pointer, "must be a number.", std::format("Example: {}.", def));
     return obj[key].get<double>();
 }
 
@@ -208,6 +209,14 @@ Json palette_generate(const std::string& projectDir, const Json& a) {
         if (format.empty()) format = "hex";
         std::string stem = name;
         std::replace(stem.begin(), stem.end(), ' ', '_');
+        // The names Windows keeps for devices (CON, NUL, COM1, ...) cannot be a file name there, with any extension.
+        const std::string lowerStem = to_lower(stem);
+        const bool reserved = lowerStem == "con" || lowerStem == "prn" || lowerStem == "aux" || lowerStem == "nul" ||
+                              ((lowerStem.starts_with("com") || lowerStem.starts_with("lpt")) &&
+                               lowerStem.size() == 4 && lowerStem[3] >= '1' && lowerStem[3] <= '9');
+        if (reserved)
+            arg_error(cmd, "/name", "'" + name + "' is a device name Windows does not allow as a file name.",
+                      "Pick another `name` (\"" + name + "_colours\"), or give the file with `out`.");
         outRel = "assets/palettes/" + stem + "." + format;
     }
     check_write_target(projectDir, outRel, cmd, "out");

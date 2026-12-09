@@ -756,7 +756,8 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                            "and sub-scores. Each "
                            "review is saved in <project>/.factoria/ai/reviews/ and returned: {reviews:[{id, path, "
                            "persona, score, subScores, "
-                           "summary, text}], averageScore, costUsd, errors}. Only a person asks for reviews: the "
+                           "summary, text, and for a pixel-art game's art critique pixelArt: {rule: {score, note}}}], "
+                           "averageScore, costUsd, errors}. Only a person asks for reviews: the "
                            "orchestrator is told not to call "
                            "this. The roles artCritic and reviewer of ~/.factoria/ai.json choose the models. Example: "
                            "{\"kind\":\"game\",\"count\":3,\"focus\":\"the first five minutes\"}";

@@ -64,7 +64,8 @@ InkBox ink_box(const Image& im) {
     return box;
 }
 
-std::optional<std::string> loop_seam_warning(const std::vector<const Image*>& frames, const std::string& label) {
+std::optional<std::string> loop_seam_warning(const std::vector<const Image*>& frames, const std::string& label,
+                                             const std::string& fix) {
     if (frames.size() < 3) return std::nullopt;
     double consecutive = 0;
     for (std::size_t f = 1; f < frames.size(); ++f) consecutive += frame_difference(*frames[f - 1], *frames[f]);
@@ -72,15 +73,21 @@ std::optional<std::string> loop_seam_warning(const std::vector<const Image*>& fr
     const double wrap = frame_difference(*frames.back(), *frames.front());
     if (wrap > 0.004 && wrap > 2.5 * consecutive)
         return std::format("The loop{} jumps: its last frame differs from the first {:.1f} times more than the frames "
-                           "differ from each other, so a pop shows when it repeats. "
-                           "Let the last frame lead into the first: draw frame i at progress = frame / frames (it "
-                           "reaches 1 only after the last frame), or set loop: false.",
-                           label, consecutive > 0 ? wrap / consecutive : 99.0);
+                           "differ from each other, so a pop shows when it repeats. {}",
+                           label, consecutive > 0 ? wrap / consecutive : 99.0,
+                           fix.empty()
+                               ? std::string("Let the last frame lead into the first: draw frame i at progress = "
+                                             "frame / frames (it reaches 1 only after the last frame), or set "
+                                             "loop: false.")
+                               : fix);
     if (consecutive > 0.004 && wrap < 0.1 * consecutive)
         return std::format("The loop{} stops for a frame: its last frame is the same as the first, shown twice when it "
-                           "repeats. Draw frame i at progress = frame / frames, "
-                           "so the end is the frame after the last.",
-                           label);
+                           "repeats. {}",
+                           label,
+                           fix.empty()
+                               ? std::string("Draw frame i at progress = frame / frames, so the end is the frame "
+                                             "after the last.")
+                               : fix);
     return std::nullopt;
 }
 

@@ -39,15 +39,17 @@ Result<ImportOutput> import_gif(const ImportRequest& request) {
     const std::string file = fs::path_to_utf8(request.source.filename());
     const std::string timing = request.timing.empty() ? "exact" : request.timing;
     if (timing != "exact" && timing != "average")
-        return make_error(std::format("assets.import_gif /timing: '{}' is not a timing.", timing),
-                          "Use \"exact\" (a frame that shows longer is repeated) or \"average\" (every frame once, at the "
-                          "average speed).");
+        return make_error(
+            std::format("assets.import_gif /timing: '{}' is not a timing.", timing),
+            "Use \"exact\" (a frame that shows longer is repeated) or \"average\" (every frame once, at the "
+            "average speed).");
     auto bytes = read_bytes(request.source);
     if (!bytes.ok()) return bytes.error();
     auto decoded = decode_gif(*bytes, request.limits, file);
     if (!decoded.ok()) return decoded.error();
     const GifAnimation& gif = *decoded;
     ImportOutput out;
+    out.warnings = gif.warnings;
     const int count = int(gif.frames.size());
 
     // The delays as browsers show them: 0 and 10 ms mean "as fast as possible", and every browser draws that at 100 ms.
@@ -59,9 +61,10 @@ Result<ImportOutput> import_gif(const ImportRequest& request) {
             ++slowed;
         }
     if (slowed > 0)
-        out.warnings.push_back(std::format("{} of the {} frames have a delay of 10 ms or less; browsers show those at 100 ms, so "
-                                           "the sheet does the same.",
-                                           slowed, count));
+        out.warnings.push_back(
+            std::format("{} of the {} frames have a delay of 10 ms or less; browsers show those at 100 ms, so "
+                        "the sheet does the same.",
+                        slowed, count));
     const bool constant = std::all_of(delays.begin(), delays.end(), [&](int d) { return d == delays[0]; });
     long long totalMs = 0;
     for (int d : delays) totalMs += d;
@@ -80,25 +83,30 @@ Result<ImportOutput> import_gif(const ImportRequest& request) {
             const auto [lo, hi] = std::minmax_element(delays.begin(), delays.end());
             out.warnings.push_back(
                 timing == "exact"
-                    ? std::format("The frames show for {} to {} ms and playing that exactly takes {} frames (more than {}), so "
-                                  "the sheet has every frame once and plays them all at the average speed of {} fps.",
-                                  *lo, *hi, total, kMaxExactFrames, round3(fps))
-                    : std::format("The frames show for {} to {} ms; the sheet has every frame once and plays them all at the "
-                                  "average speed of {} fps (timing \"exact\" repeats the frames that show longer).",
-                                  *lo, *hi, round3(fps)));
+                    ? std::format(
+                          "The frames show for {} to {} ms and playing that exactly takes {} frames (more than {}), so "
+                          "the sheet has every frame once and plays them all at the average speed of {} fps.",
+                          *lo, *hi, total, kMaxExactFrames, round3(fps))
+                    : std::format(
+                          "The frames show for {} to {} ms; the sheet has every frame once and plays them all at the "
+                          "average speed of {} fps (timing \"exact\" repeats the frames that show longer).",
+                          *lo, *hi, round3(fps)));
         }
     }
     int cells = 0;
     for (int r : repeat) cells += r;
 
-    const int columns = request.columns > 0 ? std::min(request.columns, cells) : int(std::ceil(std::sqrt(double(cells))));
+    const int columns =
+        request.columns > 0 ? std::min(request.columns, cells) : int(std::ceil(std::sqrt(double(cells))));
     const int rows = (cells + columns - 1) / columns;
-    const long long sheetW = static_cast<long long>(columns) * gif.width, sheetH = static_cast<long long>(rows) * gif.height;
+    const long long sheetW = static_cast<long long>(columns) * gif.width,
+                    sheetH = static_cast<long long>(rows) * gif.height;
     if (sheetW > kMaxSheetSide || sheetH > kMaxSheetSide)
-        return make_error(std::format("{}: the sheet would be {}x{} px ({} frames of {}x{}, {} columns), more than the {} px a "
-                                      "texture can have.",
-                                      file, sheetW, sheetH, cells, gif.width, gif.height, columns, kMaxSheetSide),
-                          "Pass a `columns` that makes the sheet closer to square, or use a GIF with fewer or smaller frames.");
+        return make_error(
+            std::format("{}: the sheet would be {}x{} px ({} frames of {}x{}, {} columns), more than the {} px a "
+                        "texture can have.",
+                        file, sheetW, sheetH, cells, gif.width, gif.height, columns, kMaxSheetSide),
+            "Pass a `columns` that makes the sheet closer to square, or use a GIF with fewer or smaller frames.");
     if (auto fit = check_image_size(request.limits, sheetW, sheetH, file); !fit.ok()) return fit.error();
     Image sheet;
     sheet.width = int(sheetW);
@@ -115,7 +123,8 @@ Result<ImportOutput> import_gif(const ImportRequest& request) {
         }
 
     SheetClip clip;
-    clip.name = request.clipName.empty() ? safe_file_name(fs::path_to_utf8(request.source.stem()), "gif") : request.clipName;
+    clip.name =
+        request.clipName.empty() ? safe_file_name(fs::path_to_utf8(request.source.stem()), "gif") : request.clipName;
     clip.firstFrame = 0;
     clip.lastFrame = cells - 1;
     clip.fps = round3(fps);
@@ -123,9 +132,10 @@ Result<ImportOutput> import_gif(const ImportRequest& request) {
     if (!clip.loop)
         out.warnings.push_back("The GIF has no loop extension, so it plays once: the clip has loop false.");
     else if (gif.loopCount > 0)
-        out.warnings.push_back(std::format("The GIF repeats {} times; the clip loops for ever (SpriteAnimator.mode \"once\" plays "
-                                           "it once).",
-                                           gif.loopCount));
+        out.warnings.push_back(
+            std::format("The GIF repeats {} times; the clip loops for ever (SpriteAnimator.mode \"once\" plays "
+                        "it once).",
+                        gif.loopCount));
     out.sheet = sheet_entry(columns, rows, gif.width, gif.height, cells, {clip});
     out.files.push_back({request.dest, encode_png(sheet)});
     Json durations = Json::array();
@@ -139,9 +149,10 @@ Result<ImportOutput> import_gif(const ImportRequest& request) {
                                 {"loopCount", gif.loopCount},
                                 {"clip", clip.name}});
     out.nextSteps = sheet_next_steps(request.dest, out.sheet, clip.fps);
-    out.nextSteps.push_back(std::format("Edit the frames in the sheet (image.* commands, or an image editor), then play it out "
-                                        "again as a GIF with assets.export_gif {{\"sheet\": \"{}\", \"clip\": \"{}\"}}.",
-                                        request.dest, clip.name));
+    out.nextSteps.push_back(
+        std::format("Edit the frames in the sheet (image.* commands, or an image editor), then play it out "
+                    "again as a GIF with assets.export_gif {{\"sheet\": \"{}\", \"clip\": \"{}\"}}.",
+                    request.dest, clip.name));
     return out;
 }
 
@@ -176,14 +187,16 @@ Json export_gif(const std::string& projectDir, const Json& a) {
     const std::string clipArg = tooling_detail::arg_string(a, "clip", false);
     const std::string paletteArg = tooling_detail::arg_string(a, "palette", false, "global");
     if (paletteArg != "global" && paletteArg != "perFrame")
-        arg_error(kExport, "/palette", "'" + paletteArg + "' is not a palette mode.",
-                  "Use \"global\" (one colour table for the whole GIF: no flicker) or \"perFrame\" (a table per frame: more "
-                  "colours over a long animation).");
+        arg_error(
+            kExport, "/palette", "'" + paletteArg + "' is not a palette mode.",
+            "Use \"global\" (one colour table for the whole GIF: no flicker) or \"perFrame\" (a table per frame: more "
+            "colours over a long animation).");
     const std::string align = tooling_detail::arg_string(a, "align", false, "none");
     if (align != "baseline" && align != "none")
-        arg_error(kExport, "/align", "'" + align + "' is not an alignment.",
-                  "Use \"none\" (the frames as the sheet has them) or \"baseline\" (every frame lined up on one baseline and "
-                  "one column, so a jittering character stands still).");
+        arg_error(
+            kExport, "/align", "'" + align + "' is not an alignment.",
+            "Use \"none\" (the frames as the sheet has them) or \"baseline\" (every frame lined up on one baseline and "
+            "one column, so a jittering character stands still).");
     const int scale = int_arg(a, "scale", 1, 1, 16);
     const bool hasLoop = a.contains("loop") && !a["loop"].is_null();
     const int loopArg = int_arg(a, "loop", 0, -1, 65535);
@@ -233,15 +246,16 @@ Json export_gif(const std::string& projectDir, const Json& a) {
     const int frameH = entry->frameHeight > 0 ? entry->frameHeight : img.height / rows - 2 * padding;
     if (frameW < 1 || frameH < 1)
         fail("invalid_argument",
-             std::format("The grid {}x{} with padding {} leaves no room for a frame in the {}x{} image.", columns, rows, padding,
-                         img.width, img.height),
+             std::format("The grid {}x{} with padding {} leaves no room for a frame in the {}x{} image.", columns, rows,
+                         padding, img.width, img.height),
              "Fix the `sheet` entry of assets.json (columns, rows, frameWidth, frameHeight, padding).");
     const long long cellW = frameW + 2LL * padding, cellH = frameH + 2LL * padding;
     if (cellW * columns > img.width || cellH * rows > img.height)
         fail("invalid_argument",
-             std::format("The grid does not match the image: {} columns x {} rows of {}x{} cells is {}x{} px, but the image is "
-                         "{}x{} px.",
-                         columns, rows, cellW, cellH, cellW * columns, cellH * rows, img.width, img.height),
+             std::format(
+                 "The grid does not match the image: {} columns x {} rows of {}x{} cells is {}x{} px, but the image is "
+                 "{}x{} px.",
+                 columns, rows, cellW, cellH, cellW * columns, cellH * rows, img.width, img.height),
              "Fix the `sheet` entry of assets.json (assets.slice_sheet records it again).");
     const int capacity = columns * rows;
     const int frames = std::min(entry->frames > 0 ? entry->frames : capacity, capacity);
@@ -266,23 +280,35 @@ Json export_gif(const std::string& projectDir, const Json& a) {
     if (first < 0 || first > last || last >= frames)
         fail("invalid_argument",
              std::format("{} runs from frame {} to {}, but the sheet has {} frames (0..{}).",
-                         clip ? "Clip \"" + clip->name + "\"" : std::string("The sheet"), first, last, frames, frames - 1),
+                         clip ? "Clip \"" + clip->name + "\"" : std::string("The sheet"), first, last, frames,
+                         frames - 1),
              "Fix the `frames` and the clip ranges in the `sheet` entry of assets.json.");
     const long long count = static_cast<long long>(last) - first + 1;
     if (count > static_cast<long long>(kMaxGifFrames))
         fail("too_large", std::format("{} frames are more than the {} a GIF is written with.", count, kMaxGifFrames),
              "Export one clip, or a shorter one.");
     const bool looping = clip ? clip->loop : true;
-    double fps = fpsArg > 0 ? fpsArg : (clip ? double(clip->fps) : 10.0);
     std::vector<std::string> warnings;
+    double fps = fpsArg > 0 ? fpsArg : (clip ? double(clip->fps) : 10.0);
+    if (!std::isfinite(fps) ||
+        fps < 0.1) {  // a clip recorded with fps 0, a negative or a NaN (assets.json written by hand)
+        const double used = std::isfinite(fps) && fps > 0 ? 0.1 : 10.0;
+        warnings.push_back(
+            std::format("The clip's fps in assets.json is {}, which a GIF cannot play at: it is written at {} fps. "
+                        "Pass `fps` (0.1 to 100) or fix the clip's `fps` in the `sheet` entry.",
+                        fps, used));
+        fps = used;
+    }
     if (fps > 100) {
-        warnings.push_back(std::format("The clip plays at {} fps, but a GIF counts hundredths of a second: it is written at 100 fps.", fps));
+        warnings.push_back(std::format(
+            "The clip plays at {} fps, but a GIF counts hundredths of a second: it is written at 100 fps.", fps));
         fps = 100;
     }
     if (fps > 50)
-        warnings.push_back(std::format("{} fps is a delay under 20 ms per frame, which browsers show at 100 ms (10 fps). Pass "
-                                       "`fps` 50 or less for a GIF that plays at the same speed everywhere.",
-                                       fps));
+        warnings.push_back(
+            std::format("{} fps is a delay under 20 ms per frame, which browsers show at 100 ms (10 fps). Pass "
+                        "`fps` 50 or less for a GIF that plays at the same speed everywhere.",
+                        fps));
 
     // The size, before any frame is cut out: the sum of the frames must stay within what one picture may hold.
     const long long outW = static_cast<long long>(frameW) * scale, outH = static_cast<long long>(frameH) * scale;
@@ -293,7 +319,8 @@ Json export_gif(const std::string& projectDir, const Json& a) {
 
     std::vector<Image> pictures;
     for (int f = first; f <= last; ++f)
-        pictures.push_back(crop_image(img, int(padding + (f % columns) * cellW), int(padding + (f / columns) * cellH), frameW, frameH));
+        pictures.push_back(crop_image(img, int(padding + (f % columns) * cellW), int(padding + (f / columns) * cellH),
+                                      frameW, frameH));
 
     Json alignment;
     if (align == "baseline") {
@@ -304,8 +331,9 @@ Json export_gif(const std::string& projectDir, const Json& a) {
         auto fixed = fix_sheet(pictures, fix);
         if (!fixed.ok()) fail("invalid_argument", "align \"baseline\": " + fixed.error().message, fixed.error().hint);
         if (std::max(fixed->report.cellWidth, fixed->report.cellHeight) * static_cast<long long>(scale) > 65535)
-            fail("too_large", "Lined up on one baseline the frames need a cell of " + std::to_string(fixed->report.cellWidth) + "x" +
-                                  std::to_string(fixed->report.cellHeight) + " px: too big for a GIF at this scale.",
+            fail("too_large",
+                 "Lined up on one baseline the frames need a cell of " + std::to_string(fixed->report.cellWidth) + "x" +
+                     std::to_string(fixed->report.cellHeight) + " px: too big for a GIF at this scale.",
                  "Use a smaller `scale`.");
         pictures = std::move(fixed->frames);
         alignment = Json::object({{"cellWidth", fixed->report.cellWidth},
@@ -333,10 +361,11 @@ Json export_gif(const std::string& projectDir, const Json& a) {
             if (colours.size() > 256) break;
         }
         if (colours.size() > 255)
-            warnings.push_back(std::string("The frames use more than 255 colours; a GIF colour table holds 256 (one is kept for "
-                                           "transparency), so similar colours are merged (no dithering).") +
-                               (paletteArg == "global" ? " palette \"perFrame\" gives every frame a table of its own."
-                                                       : " Each frame keeps its own 255."));
+            warnings.push_back(
+                std::string("The frames use more than 255 colours; a GIF colour table holds 256 (one is kept for "
+                            "transparency), so similar colours are merged (no dithering).") +
+                (paletteArg == "global" ? " palette \"perFrame\" gives every frame a table of its own."
+                                        : " Each frame keeps its own 255."));
     }
 
     GifAnimation gif;
@@ -355,7 +384,8 @@ Json export_gif(const std::string& projectDir, const Json& a) {
     auto bytes = encode_gif(gif, options);
     if (!bytes.ok()) fail("failed", bytes.error().message, bytes.error().hint);
     std::string err;
-    if (!tooling_detail::write_file(outFile, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &err))
+    if (!tooling_detail::write_file(
+            outFile, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &err))
         fail("failed", err);
 
     long long totalMs = 0;
@@ -375,8 +405,9 @@ Json export_gif(const std::string& projectDir, const Json& a) {
     if (!alignment.is_null()) result["alignment"] = alignment;
     if (!warnings.empty()) result["warnings"] = warnings;
     result["nextSteps"] = Json::array(
-        {std::format("The GIF is at {}. Post it, or bring it back as a sheet with assets.import_gif {{\"path\": \"{}\"}}.", outRel,
-                     outRel),
+        {std::format(
+             "The GIF is at {}. Post it, or bring it back as a sheet with assets.import_gif {{\"path\": \"{}\"}}.",
+             outRel, outRel),
          std::string("`loop` is the NETSCAPE2.0 repeat count: 0 plays for ever, -1 once.")});
     return result;
 }
@@ -395,17 +426,21 @@ void register_gif_commands(CommandRegistry& registry, const std::string& project
             "Cuts the frames of `sheet` with the grid of its `sheet` entry in assets.json (assets.slice_sheet, "
             "assets.bake_sheet, assets.animate_svg or assets.import_gif record it), takes the frames of `clip` at the "
             "clip's fps (no `clip`: the only clip of the sheet, or every frame when it has none; several clips need a "
-            "name) and writes an animated GIF next to the sheet (`out` names another file; assets.json is not changed). "
+            "name) and writes an animated GIF next to the sheet (`out` names another file; assets.json is not "
+            "changed). "
             "`palette` \"global\" (default) is one colour table for the whole animation, \"perFrame\" one per frame; "
             "`scale` enlarges the pixels by a whole number; `align` \"baseline\" lines the frames up on one baseline. "
             "A looping clip gets the loop-seam check of assets.preview_sheet as a warning. Example: "
             "{\"sheet\":\"assets/hero.png\",\"clip\":\"walk\",\"scale\":4,\"align\":\"baseline\"}. Details: "
             "docs/assets/ASSETS_REVIEW.md, \"Playing a clip out as a GIF\"." FA_COMMAND_DETAILS
-            " Colours are merged without dithering, a pixel under 50% alpha is transparent (`transparent` false ignores "
+            " Colours are merged without dithering, a pixel under 50% alpha is transparent (`transparent` false "
+            "ignores "
             "alpha), and each frame is stored as the rectangle that changed. `align` \"baseline\" is image.sheet_fix's "
-            "\"feet\" pivot, keeping a walk's real motion, so a sprite that jitters in the sheet stands still in the GIF; "
+            "\"feet\" pivot, keeping a walk's real motion, so a sprite that jitters in the sheet stands still in the "
+            "GIF; "
             "the default \"none\" writes the frames as the sheet has them. A GIF counts hundredths of a second: delays "
-            "are rounded on the running total so the clip keeps its length, and the result warns above 50 fps (browsers "
+            "are rounded on the running total so the clip keeps its length, and the result warns above 50 fps "
+            "(browsers "
             "draw a delay under 20 ms at 100 ms). `loop` is the repeat count stored in the file (0 for ever, -1 none). "
             "The GIF replaces a file that is there.";
         info.inputSchema = Json::parse(R"({
@@ -431,20 +466,30 @@ void register_gif_commands(CommandRegistry& registry, const std::string& project
         info.name = kImport;
         info.category = "assets";
         info.readOnly = false;
-        info.summary = "Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept.";
-        info.description =
-            "Reads the GIF at `path` (an absolute path on this machine, or relative to the project) with the engine's own "
-            "decoder (disposal methods, local colour tables, transparency, interlacing) and writes the frames as ONE PNG sprite "
-            "sheet in a grid (`columns` per row, default ceil(sqrt(frames))) with a `sheet` entry in assets.json: one clip named "
-            "`name` (default the file's name), looping unless the GIF has no loop extension. GIF delays are per frame, a "
-            "sheet clip has one fps: when the delays are all equal that is the fps; otherwise `timing` \"exact\" (default) "
-            "repeats a frame that shows longer (its delay divided by the greatest common step, so the sheet plays the same "
-            "at one fps; at most 1024 cells, else the result falls back to \"average\" and warns) and \"average\" keeps every frame "
-            "once at the average speed. A delay of 10 ms or less is read as 100 ms, as browsers do. The result lists the "
-            "original delays (`details.frameDurationsMs`) and the Sprite and SpriteAnimator settings that play the sheet. "
-            "It is the importer of assets.import for a .gif (the same options, plus `license`, `author`, `sourceUrl`, `ai`, "
-            "`overwrite`). Bring a sheet back out with assets.export_gif. Example: "
-            "{\"path\":\"C:/art/walk.gif\",\"out\":\"assets/hero_walk.png\",\"name\":\"walk\"}.";
+        info.summary =
+            "Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept.";
+        info.description = "Reads the GIF at `path` (an absolute path on this machine, or relative to the project) "
+                           "with the engine's own "
+                           "decoder (disposal methods, local colour tables, transparency, interlacing) and writes the "
+                           "frames as ONE PNG sprite "
+                           "sheet in a grid (`columns` per row, default ceil(sqrt(frames))) with a `sheet` entry in "
+                           "assets.json: one clip named "
+                           "`name` (default the file's name), looping unless the GIF has no loop extension. GIF delays "
+                           "are per frame, a "
+                           "sheet clip has one fps: when the delays are all equal that is the fps; otherwise `timing` "
+                           "\"exact\" (default) "
+                           "repeats a frame that shows longer (its delay divided by the greatest common step, so the "
+                           "sheet plays the same "
+                           "at one fps; at most 1024 cells, else the result falls back to \"average\" and warns) and "
+                           "\"average\" keeps every frame "
+                           "once at the average speed. A delay of 10 ms or less is read as 100 ms, as browsers do. The "
+                           "result lists the "
+                           "original delays (`details.frameDurationsMs`) and the Sprite and SpriteAnimator settings "
+                           "that play the sheet. "
+                           "It is the importer of assets.import for a .gif (the same options, plus `license`, "
+                           "`author`, `sourceUrl`, `ai`, "
+                           "`overwrite`). Bring a sheet back out with assets.export_gif. Example: "
+                           "{\"path\":\"C:/art/walk.gif\",\"out\":\"assets/hero_walk.png\",\"name\":\"walk\"}.";
         info.inputSchema = Json::parse(R"({
           "type":"object","required":["path"],"additionalProperties":false,
           "properties":{
@@ -467,9 +512,12 @@ void register_gif_commands(CommandRegistry& registry, const std::string& project
             // The same importer as assets.import: its `source` is this command's `path`, its `path` the PNG.
             Json forward = Json::object();
             for (const auto& [key, value] : args.items()) {
-                if (key == "path") forward["source"] = value;
-                else if (key == "out") forward["path"] = value;
-                else forward[key] = value;
+                if (key == "path")
+                    forward["source"] = value;
+                else if (key == "out")
+                    forward["path"] = value;
+                else
+                    forward[key] = value;
             }
             return import_asset_file(projectDir, forward);
         });

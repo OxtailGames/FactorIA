@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -20,6 +21,8 @@ namespace fa {
 
 // The most frames decode_gif reads and encode_gif writes (a safety cap on the work, not on time).
 inline constexpr std::size_t kMaxGifFrames = 4096;
+// The most entries decode_gif puts in GifAnimation::warnings (the rest are dropped, so a damaged file stays small).
+inline constexpr std::size_t kMaxGifWarnings = 16;
 
 struct GifAnimation {
     int width = 0;  // the canvas ("logical screen"), 1..65535
@@ -30,13 +33,18 @@ struct GifAnimation {
     // As stored in the NETSCAPE2.0 extension: 0 = loops forever, N = N repeats, -1 = the file has no such extension (a
     // player shows it once).
     int loopCount = 0;
+    // What decode_gif forgave the way browsers do: a picture that sticks out of the canvas (only the part inside is drawn) and
+    // picture data that ends early (the pixels it did not reach keep what was there). At most kMaxGifWarnings. Only
+    // decode_gif fills it; encode_gif ignores it.
+    std::vector<std::string> warnings;
 
     bool empty() const { return frames.empty(); }
 };
 
 // Reads a GIF held in memory. The canvas is checked against `limits` (maxImageSide, maxImagePixels, and all the frames
 // together against maxImagePixels: they become one sprite sheet) before any pixel is allocated. A transparent pixel is
-// RGBA (0, 0, 0, 0); every other one is opaque. Errors say what is wrong and at which byte of the file (`file` names the
+// RGBA (0, 0, 0, 0); every other one is opaque. A file browsers show is read like a browser reads it (see
+// GifAnimation::warnings); a file that is damaged beyond that is an error. Errors say what is wrong and at which byte of the file (`file` names the
 // file; empty: "the GIF").
 Result<GifAnimation> decode_gif(const std::uint8_t* data, std::size_t size, const ImportLimits& limits = {},
                                 std::string_view file = {});

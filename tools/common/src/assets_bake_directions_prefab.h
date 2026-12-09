@@ -29,10 +29,11 @@ std::string directions_prefab_path(const DirectionsPrefabOptions& options, const
 // What the recipe of a sheet records as `prefab`: the options as resolved, with this sheet's own prefab path.
 Json directions_prefab_recipe(const DirectionsPrefabOptions& options, const std::string& path);
 
-// Throws when the model has no footprint to make a collider from (a flat or a thin model), before anything is drawn.
+// Throws when the model has no footprint to make a collider from (a flat or a thin model, or an isometric one seen from so low
+// an `angle` that its depth is foreshortened to nothing), before anything is drawn.
 void check_directions_prefab_footprint(const char* command, const DirectionsPrefabOptions& options,
                                        const std::array<double, 3>& lo, const std::array<double, 3>& hi,
-                                       const std::string& model);
+                                       const std::string& model, double angle);
 
 // The prefab document (format factoria.prefab/1) of one baked sheet. `unitsPerPixel`: world units per texel (1 / the style's texelsPerUnit,
 // 1 without one). Notes for the result go to `warnings`.

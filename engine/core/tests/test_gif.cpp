@@ -151,6 +151,7 @@ public:
         out.push_back(0x3B);
         return out;
     }
+    void min_code(int m) { minCode_ = m; }  // the LZW minimum code size of the pictures added from now on
 
 private:
     void add(const char* s) {
@@ -482,4 +483,165 @@ TEST_CASE("gif: limits and bad arguments") {
     a = walking_square(2);
     a.width = 70000;
     CHECK_FALSE(encode_gif(a).ok());
+}
+
+namespace {
+
+// The LZW data of the first picture of a GIF (its sub-blocks joined) and its minimum code size.
+std::vector<std::uint8_t> first_lzw_data(const std::vector<std::uint8_t>& gif, int& minCode) {
+    std::size_t pos = 13;
+    if (gif[10] & 0x80) pos += (std::size_t(2) << (gif[10] & 7)) * 3;
+    std::vector<std::uint8_t> data;
+    while (pos < gif.size()) {
+        const std::uint8_t kind = gif[pos++];
+        if (kind == 0x21) {
+            ++pos;
+            while (gif[pos] != 0) pos += std::size_t(gif[pos]) + 1;
+            ++pos;
+        } else if (kind == 0x2C) {
+            const int flags = gif[pos + 8];
+            pos += 9;
+            if (flags & 0x80) pos += (std::size_t(2) << (flags & 7)) * 3;
+            minCode = gif[pos++];
+            while (gif[pos] != 0) {
+                data.insert(data.end(), gif.begin() + std::ptrdiff_t(pos + 1),
+                            gif.begin() + std::ptrdiff_t(pos + 1 + gif[pos]));
+                pos += std::size_t(gif[pos]) + 1;
+            }
+            return data;
+        } else {
+            break;
+        }
+    }
+    return data;
+}
+
+// What a strict reader does: it widens its codes after every code it reads (the first one after a clear adds no entry) and needs
+// the end code to be there, in the bits the writer wrote, with less than a byte of padding after it.
+bool strict_reader_finds_end_code(const std::vector<std::uint8_t>& data, int minCode) {
+    const int clear = 1 << minCode, eoi = clear + 1;
+    int size = minCode + 1, next = eoi + 1;
+    bool first = true;
+    std::size_t bitPos = 0;
+    const std::size_t total = data.size() * 8;
+    for (;;) {
+        if (bitPos + std::size_t(size) > total) return false;
+        int code = 0;
+        for (int b = 0; b < size; ++b)
+            code |= ((data[(bitPos + std::size_t(b)) / 8] >> ((bitPos + std::size_t(b)) % 8)) & 1) << b;
+        bitPos += std::size_t(size);
+        if (code == eoi) return total - bitPos < 8;
+        if (code == clear) {
+            size = minCode + 1;
+            next = eoi + 1;
+            first = true;
+            continue;
+        }
+        if (first) {
+            first = false;
+            continue;
+        }
+        if (next < 4096) {
+            ++next;
+            if (next == (1 << size) && size < 12) ++size;
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("gif: the end code is written as wide as a strict reader reads it, for every picture length") {
+    int checked = 0;
+    for (int w = 1; w <= 700; ++w) {
+        Image img = blank(w, 1);
+        std::uint32_t s = std::uint32_t(w) * 2654435761u;
+        for (int x = 0; x < w; ++x) {
+            s = s * 1664525u + 1013904223u;
+            const int v = int((s >> 24) % 5) * 50;  // a few colours: the table grows through every code size
+            put(img, x, 0, std::uint8_t(v), std::uint8_t(255 - v), 7);
+        }
+        GifAnimation a;
+        a.width = w;
+        a.height = 1;
+        a.frames.push_back(std::move(img));
+        a.delaysMs.push_back(100);
+        GifEncodeOptions options;
+        options.loop = -1;
+        auto bytes = encode_gif(a, options);
+        REQUIRE(bytes.ok());
+        int minCode = 0;
+        const auto data = first_lzw_data(*bytes, minCode);
+        INFO("width " << w);
+        CHECK(strict_reader_finds_end_code(data, minCode));
+        ++checked;
+    }
+    CHECK(checked == 700);
+}
+
+TEST_CASE("gif: the reader forgives what browsers forgive (a picture past the canvas, data that ends early, min code "
+          "size 1)") {
+    const std::vector<std::array<int, 3>> palette = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}};
+    {
+        // a 3 x 3 picture at (1, 1) on a 2 x 2 canvas: only its first pixel is inside
+        HandGif g(2, 2, palette);
+        g.control(0, 10, -1);
+        g.picture(0, 0, 2, 2, {0, 0, 0, 0});
+        g.control(0, 10, -1);
+        g.picture(1, 1, 3, 3, {2, 1, 1, 1, 1, 1, 1, 1, 1});
+        auto back = decode_gif(g.finish());
+        REQUIRE(back.ok());
+        REQUIRE(back->frames.size() == 2);
+        CHECK(px(back->frames[1], 1, 1) == std::array<int, 4>{0, 0, 255, 255});
+        CHECK(px(back->frames[1], 0, 0) == std::array<int, 4>{255, 0, 0, 255});
+        REQUIRE(back->warnings.size() == 1);
+        CHECK(back->warnings[0].find("does not fit") != std::string::npos);
+    }
+    {
+        // a picture wholly outside the canvas draws nothing
+        HandGif g(2, 2, palette);
+        g.control(0, 10, -1);
+        g.picture(0, 0, 2, 2, {0, 0, 0, 0});
+        g.control(2, 10, -1);
+        g.picture(5, 5, 2, 2, {1, 1, 1, 1});
+        g.control(0, 10, -1);
+        g.picture(0, 0, 1, 1, {2});
+        auto back = decode_gif(g.finish());
+        REQUIRE(back.ok());
+        REQUIRE(back->frames.size() == 3);
+        CHECK(back->frames[1].rgba == back->frames[0].rgba);
+        CHECK(back->warnings.size() == 1);
+    }
+    {
+        // 4 pixels declared, 2 coded: the rest keeps what the canvas held, and the file says so
+        HandGif g(2, 2, palette);
+        g.control(0, 10, -1);
+        g.picture(0, 0, 2, 2, {2, 1});
+        auto back = decode_gif(g.finish());
+        REQUIRE(back.ok());
+        CHECK(px(back->frames[0], 0, 0) == std::array<int, 4>{0, 0, 255, 255});
+        CHECK(px(back->frames[0], 1, 0) == std::array<int, 4>{0, 255, 0, 255});
+        CHECK(px(back->frames[0], 0, 1) == std::array<int, 4>{0, 0, 0, 0});
+        REQUIRE(back->warnings.size() == 1);
+        CHECK(back->warnings[0].find("ends after 2 of 4") != std::string::npos);
+    }
+    {
+        // LZW minimum code size 1 (two colours): browsers read it
+        HandGif g(2, 1, {{255, 0, 0}, {0, 255, 0}});
+        g.min_code(1);
+        g.control(0, 10, -1);
+        g.picture(0, 0, 2, 1, {1, 0});
+        auto back = decode_gif(g.finish());
+        REQUIRE(back.ok());
+        CHECK(px(back->frames[0], 0, 0) == std::array<int, 4>{0, 255, 0, 255});
+        CHECK(px(back->frames[0], 1, 0) == std::array<int, 4>{255, 0, 0, 255});
+        CHECK(back->warnings.empty());
+    }
+    {
+        // a damaged code is still an error
+        HandGif g(2, 1, palette);
+        g.min_code(9);
+        g.control(0, 10, -1);
+        g.picture(0, 0, 2, 1, {0, 0});
+        CHECK_FALSE(decode_gif(g.finish()).ok());
+    }
 }

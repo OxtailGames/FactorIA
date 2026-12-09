@@ -216,6 +216,13 @@ Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string
         std::shared_ptr<const MeshGeometry> geometry;
         ImportLimits limits;
         bool primitive = false;
+        // A glTF is served from the cache only while the file keeps its size and modification time: a model imported or
+        // saved again in a long-lived process (the editor, the MCP server) is read again. A file cached while its time was
+        // still within a file system's coarse step of the clock (a rewrite in the same step would keep it) is never served
+        // from the cache.
+        std::int64_t mtime = -1;
+        std::int64_t size = -1;
+        bool racy = false;
     };
     static std::map<std::string, Entry> cache;
     if (mesh.empty())
@@ -224,8 +231,11 @@ Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string
                               ") or a .gltf/.glb path, usually the same value as the entity's MeshRenderer.mesh.");
     const std::string key = mesh_key(mesh);
     if (auto it = cache.find(key); it != cache.end()) {
-        if (it->second.primitive || it->second.limits == limits) return it->second.geometry;
-        cache.erase(it);  // read under other limits: never served, also when the new read fails
+        if (it->second.primitive) return it->second.geometry;
+        if (it->second.limits == limits && !it->second.racy && it->second.mtime == fs::modified_time(mesh) &&
+            it->second.size == fs::file_size(mesh))
+            return it->second.geometry;
+        cache.erase(it);  // read under other limits or changed on disk: never served, also when the new read fails
     }
     Result<std::shared_ptr<const MeshGeometry>> out = std::shared_ptr<const MeshGeometry>();
     const bool primitive = is_primitive_mesh(mesh);
@@ -246,7 +256,17 @@ Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string
         }
         out = load_gltf_geometry(mesh, limits);
     }
-    if (out) cache[key] = Entry{out.value(), limits, primitive};
+    if (out) {
+        Entry entry{out.value(), limits, primitive};
+        if (!primitive) {
+            entry.mtime = fs::modified_time(mesh);
+            entry.size = fs::file_size(mesh);
+            constexpr std::int64_t kRacyWindowNs = 2'000'000'000;  // as in load_skeleton (skeleton.cpp)
+            entry.racy = entry.mtime < 0 ||
+                         fs::file_time_ns(std::filesystem::file_time_type::clock::now()) - entry.mtime < kRacyWindowNs;
+        }
+        cache[key] = std::move(entry);
+    }
     return out;
 }
 
