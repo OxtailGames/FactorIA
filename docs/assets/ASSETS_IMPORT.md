@@ -334,6 +334,17 @@ FBX is a closed format, so FactorIA converts it with a program that reads it. Ne
 When neither is found the error says so and links both. The converted `.glb` has meshes and materials; skins and
 animations are not used by the engine yet. Check scale and orientation with `game.screenshot`.
 
+### Checking a model file: assets.validate_model
+
+`assets.validate_model {path, ignore?, samples?}` reads a `.glb` or `.gltf` and reports what is wrong with it, even when
+the importer would refuse it: accessors that leave their buffer, indices past the last vertex, NaN positions, normals
+that are not unit, joints and weights that do not fit the skin, a missing `TEXCOORD`, degenerate or mirrored triangles, a
+model in millimetres or Z-up, and data nothing uses. Each finding has a `code`, a `severity` (`error`, `warning`,
+`info`), the places (JSON pointers in `samples`) and a `hint` with the fix. Views compressed with
+`EXT_meshopt_compression` are not decoded: they are an `info` finding and the checks that need their data skip them.
+`assets.import` of a model runs it too: errors and warnings become warnings of the result, and `details.validate` has all
+the findings.
+
 ### Video
 
 The engine plays one video format on every platform: MPEG-1 video with MP2 sound in an `.mpg` file (decoded on the CPU by

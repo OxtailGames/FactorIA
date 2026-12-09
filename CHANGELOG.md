@@ -6,6 +6,13 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
 
 ## Unreleased
 
+- **Model file check (M88).** `assets.validate_model {path}` reads a `.glb` or `.gltf` the way the importer does, but reports
+  what is wrong instead of refusing it: accessors that leave their buffer, indices past the last vertex, NaN positions,
+  normals that are not unit, joints and weights that do not fit the skin, missing UVs and tangents, degenerate and
+  mirrored triangles, a wrong unit or up axis, unused data, and `EXT_meshopt_compression` views (opaque: an info finding).
+  Each finding has a code, a severity, where (JSON pointers), and a hint with the fix. `assets.import` of a model
+  adds the same findings as warnings and in `details.validate`.
+
 ## 0.53.0
 
 AI that remembers and works safely beside others (M87): a project memory the assistant reads and writes, with a Memory window to see, edit, tidy and undo what it holds; a role that keeps failing is run again on a stronger model, and agents may start agents up to a depth limit; file and entity revisions so an edit made from a stale read is refused instead of overwriting; a lock per folder for chats that write there; `project.graph` says who uses an asset and what a move would break; and a check of how the game's menus look.

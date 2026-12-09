@@ -3951,6 +3951,24 @@ Good for placeholders and simple effects; for richer sounds import a CC0 kit (do
 | `seconds` | number | no | Length in seconds: the whole sound (envelopes, sweeps) is stretched to it. Default: the preset's own length. |
 | `overwrite` | boolean | no | Replace the file when it already exists. Default false. |
 
+### `assets.validate_model`
+
+Not released yet (on main after 0.53.0).
+
+Check a .glb or .gltf of the project for faults in the file itself (broken accessors, indices out of range, NaN, bad normals, skin weights and joints, missing UVs, degenerate triangles, units, axes, unused data), each finding with where, what and how to fix it.
+
+Capabilities: read
+
+Reads a .glb or .gltf and reports what is wrong with it instead of refusing it: a file the game would refuse to load (an accessor past the end of its buffer) is reported, never read out of bounds. Every finding has `code`, `severity` (error, warning, info), `message`, `hint` (the fix, naming the command that does it when there is one), `count` and `samples` (JSON pointers into the file). assets.import runs the same check and appends the errors and warnings to its `warnings`, with all the findings in `details.validate`. Example: {"path":"assets/models/robot.glb"}
+
+Errors: `unreadable`, `buffer_missing`, `accessor_bounds`, `accessor_alignment`, `attribute_count`, `index_out_of_range`, `non_finite` (NaN or infinity in positions, normals or UVs), `joint_out_of_range`, `node_cycle`. Warnings: `bounds_mismatch` (accessor min/max against the data), `normals_not_unit`, `weights_not_normalised` (the loader renormalises them), `texcoord_missing` (a textured material on a primitive with no UVs), `degenerate` triangles, `mirrored_node` (negative scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 128: drawn in bind pose). Information: `tangents_missing`, `skin_joints_heavy` (over 64), `root_scale`, `up_axis` (probably Z-up), unused meshes, materials, textures, images, accessors and buffer views, and `compressed_data` / `sparse_skipped`: buffer views compressed with EXT_meshopt_compression and sparse accessors are opaque to this check (their element checks are skipped; the file is not reported as broken for using them, nor for KHR_mesh_quantization). `ignore` lists codes not to report (e.g. ["unused_images"]); `samples` is how many places are listed per finding (default 6). `ok` is false when there is an error. `model` has the counts and the world bounds of the shown meshes. Nothing is written. Details: docs/assets/ASSETS_IMPORT.md, "Checking a model file: assets.validate_model".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model: a project-relative .glb or .gltf, e.g. "assets/models/robot.glb". Path the command reads. |
+| `ignore` | array | no | Finding codes not to report, e.g. ["unused_images"]. |
+| `samples` | number | no | Places (JSON pointers) listed per finding. Default 6. |
+
 ### `audio.bake` (modifies state)
 
 Since 0.16.0.

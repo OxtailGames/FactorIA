@@ -26,6 +26,7 @@
 #include "fa/core/math.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/scene/gltf_validate.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_uv.h"
 #include "fa/tooling/validate.h"
@@ -238,6 +239,10 @@ void register_model_import_clean_command(
 ModelKnobValues model_knobs_arg(const char* command, const Json& a);
 // The document's knobs as JSON for the model.* results: name, type, default, value, range, choices, doc and where each is used.
 Json model_knobs_json(const ModelDoc& doc);
+// assets.validate_model (assets_validate_model.cpp): a glTF/GLB file checked for faults, each finding with a fix.
+void register_validate_model_command(CommandRegistry& registry, const std::string& projectDir);
+// The findings and counts of a validation as JSON ({errors, warnings, infos, findings}), for the command and for the import's `details`.
+Json gltf_validate_json(const GltfValidateReport& report);
 void register_model_impostor_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.bake_impostor (model_impostor.cpp)
 Json model_uv_report_json(
