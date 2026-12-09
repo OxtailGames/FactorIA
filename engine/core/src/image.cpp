@@ -425,6 +425,23 @@ std::uint32_t png_be32(const std::uint8_t* p) {
     return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | std::uint32_t(p[3]);
 }
 
+// The four letters of a chunk type for a message: a byte that is not a letter (a damaged file) is shown as \xNN.
+std::string png_chunk_name(const PngChunk& c) {
+    std::string out;
+    for (char ch : c.type) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        if ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z')) {
+            out.push_back(ch);
+        } else {
+            static const char hex[] = "0123456789abcdef";
+            out += "\\x";
+            out.push_back(hex[u >> 4]);
+            out.push_back(hex[u & 15]);
+        }
+    }
+    return out;
+}
+
 // The chunks of `png` in order, up to and including IEND. `error` says why not when the bytes are not a whole PNG
 // (the chunks found so far stay in `out`). Lengths are checked against the bytes in 64 bits before anything is read.
 bool walk_png_chunks(std::span<const std::uint8_t> png, std::vector<PngChunk>& out, std::string& error) {
@@ -445,7 +462,7 @@ bool walk_png_chunks(std::span<const std::uint8_t> png, std::vector<PngChunk>& o
         const std::uint64_t len = png_be32(png.data() + pos);
         std::memcpy(c.type, png.data() + pos + 4, 4);
         if (len > 0x7FFFFFFFu || len + 12 > std::uint64_t(png.size() - pos)) {
-            error = "a chunk '" + std::string(c.type, 4) + "' says it has " + std::to_string(len) +
+            error = "a chunk '" + png_chunk_name(c) + "' says it has " + std::to_string(len) +
                     " bytes but the file ends first (it is cut short)";
             return false;
         }
@@ -461,6 +478,7 @@ bool walk_png_chunks(std::span<const std::uint8_t> png, std::vector<PngChunk>& o
 }
 
 bool png_chunk_crc_ok(std::span<const std::uint8_t> png, const PngChunk& c) {
+    if (c.size > 0x7FFFFFF0u) return false;  // the CRC routine counts bytes in an int: type + data must fit
     const std::uint32_t crc =
         std::uint32_t(stbiw__crc32(const_cast<std::uint8_t*>(png.data()) + c.start + 4, int(c.size + 4)));
     return crc == png_be32(png.data() + c.data + c.size);

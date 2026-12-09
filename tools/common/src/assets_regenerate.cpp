@@ -233,6 +233,7 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
 
     std::string wanted;
     Json pngRecipe;  // the recipe inside the picture of `path`, used when assets.json has none for it
+    std::vector<std::string> ignoredClaims;  // `ai`, `author` or `license` of that recipe, which are not run
     if (!pathArg.empty()) {
         auto norm = fs::normalize_checked(pathArg);
         if (!norm.ok() || norm->empty())
@@ -262,6 +263,13 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
                                wanted +
                                "\"}; if it is yours, run its command by hand, or make the picture "
                                "again with the maker.");
+            // Who made the file, whether an AI did and under which license are claims the project records itself: a recipe taken from a
+            // picture cannot write them into assets.json.
+            for (const char* key : {"ai", "author", "license"})
+                if (pngRecipe["args"].contains(key)) {
+                    pngRecipe["args"].erase(key);
+                    ignoredClaims.push_back(key);
+                }
         } else if (it == assetsJson.end()) {
             std::vector<std::string> keys;
             for (const auto& [k, v] : assetsJson.items())
@@ -295,6 +303,16 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
             "assets.json has no recipe for '" + wanted +
             "': the recipe comes from the text chunk inside the picture itself. Read it first (assets.inspect) "
             "when the file does not come from this project.");
+        if (!ignoredClaims.empty())
+            warnings.push_back("The recipe inside '" + wanted + "' carried " +
+                               [&] {
+                                   std::string list;
+                                   for (const std::string& k : ignoredClaims)
+                                       list += (list.empty() ? "`" : ", `") + k + "`";
+                                   return list;
+                               }() +
+                               ", which were ignored: the provenance of this file (who made it, whether an AI did, "
+                               "its license) is not taken from a picture. Set them with assets.set_provenance.");
     }
     std::map<std::string, std::size_t> producer;  // asset path -> group
     for (std::size_t i = 0; i < groups.size(); ++i)
@@ -462,7 +480,9 @@ void register_regenerate_command(CommandRegistry& registry, const std::string& p
         "trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless "
         "its "
         "command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no "
-        "`prefab` or `layers`), draw_icon or image.bake, it has only that command's arguments, the files the maker "
+        "`prefab` or `layers`), draw_icon, bake_directions, image.bake or image.tileset.extract, it has only that "
+        "command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance "
+        "with assets.set_provenance), the files the maker "
         "would write (worked out from the arguments, defaults included) are the file you asked for and others that do "
         "not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never "
         "run from a picture: the error prints their arguments to run by hand. An entry that says the file was "

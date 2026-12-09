@@ -1046,3 +1046,208 @@ TEST_CASE(
     CHECK(many.error().message.find("65536") != std::string::npos);
     CHECK(many.error().hint.find("bigger tileSize") != std::string::npos);
 }
+
+// ---- the caps are counts, and lowering them reaches the error without a huge picture ----------------------------------------------
+
+TEST_CASE("extract_tiles: the work and the memory caps are counts of pixels and bytes, with a message that says what "
+          "to change") {
+    Image img = picture_of(mixed_grid(true));
+    img.rgba[0] = std::uint8_t(img.rgba[0] + 1);  // a little noise, so the tolerance search has work to do
+    ExtractOptions o;
+    o.tileWidth = o.tileHeight = 4;
+    o.tolerance = 2;
+    o.rotations = true;
+    // the default caps are far above this picture
+    auto fine = extract_tiles(img, o);
+    REQUIRE(fine.ok());
+    CHECK(fine->tiles.size() == 3);
+
+    o.maxWork = 100;  // 16 pixels per comparison: the seventh one is over
+    auto slow = extract_tiles(img, o);
+    REQUIRE_FALSE(slow.ok());
+    CHECK(slow.error().message.find("100 pixel comparisons") != std::string::npos);
+    CHECK(slow.error().hint.find("every machine") != std::string::npos);
+    CHECK(extract_tiles(img, o).error().message == slow.error().message);  // the same call fails the same way
+
+    o.maxWork = ExtractOptions().maxWork;
+    o.tolerance = 0;
+    o.maxBytes = 1000;  // one unique tile with its 8 orientations takes 16 * 4 * 9 + 64 * 8 = 1088 bytes
+    auto big = extract_tiles(img, o);
+    REQUIRE_FALSE(big.ok());
+    CHECK(big.error().message.find("1000 bytes") != std::string::npos);
+    CHECK(big.error().hint.find("bigger tileSize") != std::string::npos);
+    o.maxBytes = 1 << 20;
+    CHECK(extract_tiles(img, o).ok());
+    o.maxBytes = 100;  // two cells' worth of bytes in the cap is not a MB: the unit follows the size
+    CHECK(extract_tiles(img, o).error().message.find("100 bytes") != std::string::npos);
+}
+
+TEST_CASE(
+    "extract_tiles: a tolerance finds the repeats that are mirrored and turned as well, and the grid stays within it") {
+    Image img = picture_of(mixed_grid(true));
+    // the cell 8 is tile 0 turned; one channel of it is 2 off
+    const std::size_t at = (std::size_t(8) * img.width + 8) * 4 + 1;
+    img.rgba[at] = std::uint8_t(img.rgba[at] + 2);
+    ExtractOptions o;
+    o.tileWidth = o.tileHeight = 4;
+    o.rotations = true;
+    CHECK(extract_tiles(img, o)->tiles.size() == 4);  // exact: the noisy copy is a tile of its own
+    o.tolerance = 2;
+    auto r = extract_tiles(img, o);
+    REQUIRE(r.ok());
+    CHECK(r->tiles.size() == 3);
+    const Image back = compose_tiles(r->tiles, r->grid, r->gridWidth, r->gridHeight);
+    int worst = 0;
+    for (std::size_t i = 0; i < back.rgba.size(); ++i)
+        worst = std::max(worst, std::abs(int(back.rgba[i]) - int(img.rgba[i])));
+    CHECK(worst == 2);
+    CHECK(r->transformed > 0);
+}
+
+namespace {
+
+void write_picture(const AssetsProject& p, const std::string& rel, const Image& img) {
+    std::filesystem::create_directories(p.file(rel).parent_path());
+    const auto png = encode_png(img);
+    std::ofstream f(p.file(rel), std::ios::binary);
+    f.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+}
+
+bool any_contains(const Json& list, const std::string& text) {
+    if (!list.is_array()) return false;
+    for (const Json& v : list)
+        if (v.is_string() && v.get<std::string>().find(text) != std::string::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("image.tileset.extract: crop warns, offset and columns reach the grid and the sheet, a big grid is not "
+          "returned inline") {
+    AssetsProject p;
+    write_picture(p, "assets/art/wide.png", make_image(10, 8, {10, 200, 30, 255}));
+    // 10 px from the offset 1 is 9: two whole tiles of 4 and a remainder of 1
+    const Json cropped =
+        p.ok("image.tileset.extract",
+             {{"image", "assets/art/wide.png"}, {"tileSize", 4}, {"offset", Json::array({1, 0})}, {"crop", true}});
+    CHECK(cropped["grid"]["width"] == 2);
+    CHECK(cropped["grid"]["height"] == 2);
+    CHECK(cropped["tiles"] == 1);
+    CHECK(any_contains(cropped["warnings"], "cropped"));
+    const auto fits =
+        p.call("image.tileset.extract", {{"image", "assets/art/wide.png"}, {"tileSize", 4}, {"overwrite", true}});
+    REQUIRE_FALSE(fits.ok);
+    CHECK(error_of(fits).find("fit") != std::string::npos);
+
+    // `columns` sets the sheet's width
+    write_picture(p, "assets/art/mix.png", picture_of(mixed_grid(false)));
+    const Json cols = p.ok("image.tileset.extract", {{"image", "assets/art/mix.png"}, {"tileSize", 4}, {"columns", 2}});
+    CHECK(cols["columns"] == 2);
+    CHECK(cols["tiles"] == 3);
+    const std::string sheetBytes = read_all(p.file("assets/art/mix_tiles.png"));
+    auto sheet = decode_image(reinterpret_cast<const std::uint8_t*>(sheetBytes.data()), sheetBytes.size());
+    REQUIRE(sheet.ok());
+    CHECK(sheet->width == 8);
+    CHECK(sheet->height == 8);
+
+    // 65 x 64 cells: more than the 4096 the result carries, so the grid is only in the file
+    write_picture(p, "assets/art/large.png", make_image(65, 64, {200, 10, 10, 255}));
+    const Json large = p.ok("image.tileset.extract", {{"image", "assets/art/large.png"}, {"tileSize", 1}});
+    CHECK(large["cells"] == 4160);
+    CHECK_FALSE(large.contains("tilemap"));
+    CHECK(any_contains(large["nextSteps"], "4096"));
+    const Json filed = p.ok("image.tileset.extract", {{"image", "assets/art/large.png"},
+                                                      {"tileSize", 1},
+                                                      {"tilemap", "assets/art/large.tilemap.json"},
+                                                      {"overwrite", true}});
+    CHECK_FALSE(filed.contains("tilemap"));
+    CHECK(filed["tilemapFile"] == "assets/art/large.tilemap.json");
+    const Json map = parse_json(read_all(p.file("assets/art/large.tilemap.json")), "map").value();
+    CHECK(map["tiles"].size() == 64);
+    CHECK(map["extractedBy"] == "image.tileset.extract");
+}
+
+TEST_CASE("image.tileset.extract: the result's tilemap is exactly the fields of a Tilemap, and the file's own mark "
+          "stays in the file") {
+    AssetsProject p;
+    write_picture(p, "assets/art/mix.png", picture_of(mixed_grid(false)));
+    const Json r = p.ok("image.tileset.extract",
+                        {{"image", "assets/art/mix.png"}, {"tileSize", 4}, {"tilemap", "assets/art/mix.tilemap.json"}});
+    REQUIRE(r.contains("tilemap"));
+    CHECK_FALSE(r["tilemap"].contains("extractedBy"));
+    const std::set<std::string> fields = {"tileset", "tileSize", "columns", "width", "height", "tiles"};
+    std::set<std::string> got;
+    for (const auto& [key, v] : r["tilemap"].items()) got.insert(key);
+    CHECK(got == fields);
+    const Json file = parse_json(read_all(p.file("assets/art/mix.tilemap.json")), "map").value();
+    CHECK(file["extractedBy"] == "image.tileset.extract");
+    Json withoutMark = file;
+    withoutMark.erase("extractedBy");
+    CHECK(withoutMark == r["tilemap"]);
+}
+
+TEST_CASE(
+    "image.tileset.extract: maxError counts a fully transparent pixel as the colour 0 the cells were compared with") {
+    AssetsProject p;
+    Image img = make_image(8, 4, {0, 0, 0, 0});
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x)
+            std::copy_n(std::array<std::uint8_t, 4>{30, 60, 90, 255}.data(), 4,
+                        &img.rgba[(std::size_t(y) * 8 + x) * 4]);
+    // an invisible pixel with a colour, in the opaque tile and in the one that is only transparent but for one pixel
+    std::copy_n(std::array<std::uint8_t, 4>{200, 10, 10, 0}.data(), 4, &img.rgba[(std::size_t(1) * 8 + 1) * 4]);
+    std::copy_n(std::array<std::uint8_t, 4>{250, 250, 250, 0}.data(), 4, &img.rgba[(std::size_t(0) * 8 + 5) * 4]);
+    std::copy_n(std::array<std::uint8_t, 4>{1, 2, 3, 255}.data(), 4, &img.rgba[(std::size_t(2) * 8 + 6) * 4]);
+    write_picture(p, "assets/art/inv.png", img);
+    for (const int tolerance : {0, 3}) {
+        const Json r =
+            p.ok("image.tileset.extract",
+                 {{"image", "assets/art/inv.png"}, {"tileSize", 4}, {"tolerance", tolerance}, {"overwrite", true}});
+        CHECK_MESSAGE(r["tiles"] == 2, "tolerance " << tolerance);
+        CHECK_MESSAGE(r["maxError"] == 0, "tolerance " << tolerance);
+        CHECK_MESSAGE(r["exact"] == true, "tolerance " << tolerance);
+        CHECK_FALSE(r.contains("warnings"));
+    }
+}
+
+TEST_CASE("image.tileset.extract: a sheet over the project's image size is refused, and so is every project document "
+          "as the tilemap") {
+    AssetsProject p;
+    write_all(p.file("factoria.json"), R"({"name": "Limits", "importLimits": {"maxImageSide": 64}})");
+    // 32 different 4 x 4 tiles in a picture of 16 x 2 cells (64 x 8 pixels, within the limit): one row of them is a sheet of 128
+    Image img = make_image(64, 8, {0, 0, 0, 255});
+    for (int i = 0; i < 32; ++i)
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x) {
+                std::uint8_t* px = &img.rgba[((std::size_t(i / 16) * 4 + y) * 64 + std::size_t(i % 16) * 4 + x) * 4];
+                px[0] = std::uint8_t(i * 7);
+                px[1] = std::uint8_t(x * 40);
+                px[2] = std::uint8_t(y * 40 + i / 16);
+            }
+    write_picture(p, "assets/art/strip.png", img);
+    const auto wide =
+        p.call("image.tileset.extract", {{"image", "assets/art/strip.png"}, {"tileSize", 4}, {"columns", 32}});
+    REQUIRE_FALSE(wide.ok);
+    CHECK(error_of(wide).find("128 x 4") != std::string::npos);
+    CHECK(error_of(wide).find("import limit") != std::string::npos);
+    CHECK_FALSE(p.exists("assets/art/strip_tiles.png"));
+    CHECK(p.call("image.tileset.extract", {{"image", "assets/art/strip.png"}, {"tileSize", 4}, {"columns", 16}})
+              .ok);  // 64 x 8
+
+    // the project's own files are never a tilemap, whatever `overwrite` says
+    write_all(p.file("factoria.json"), R"({"name": "Limits"})");
+    write_picture(p, "assets/art/mix.png", picture_of(mixed_grid(false)));
+    write_all(p.file("assets/art/x.anim.json"), "{\"keep\":1}");
+    write_all(p.file("assets/art/x.tileset.json"), "{\"keep\":2}");
+    for (const char* target : {"factoria.json", "assets/art/x.anim.json", "assets/art/x.tileset.json",
+                               "sub/Factoria.JSON", "assets/art/y.image.json"}) {
+        const auto r =
+            p.call("image.tileset.extract",
+                   {{"image", "assets/art/mix.png"}, {"tileSize", 4}, {"tilemap", target}, {"overwrite", true}});
+        CHECK_MESSAGE(!r.ok, target);
+        if (!r.ok) CHECK_MESSAGE(error_of(r).find("/tilemap") != std::string::npos, target);
+    }
+    CHECK(read_all(p.file("factoria.json")) == R"({"name": "Limits"})");
+    CHECK(read_all(p.file("assets/art/x.anim.json")) == "{\"keep\":1}");
+    CHECK(read_all(p.file("assets/art/x.tileset.json")) == "{\"keep\":2}");
+}

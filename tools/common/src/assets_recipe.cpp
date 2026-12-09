@@ -239,6 +239,15 @@ PngRecipeKeys png_recipe_keys(std::string_view command) {
                 {"layers", "prefab"}};
     if (command == "assets.draw_icon") return {{"background", "layers", "path", "foreground"}, {}};
     if (command == "image.bake") return {{"path", "onlyIfNeeded"}, {}};
+    // `prefab` writes one more file, which files_written lists (so a picture cannot make it replace a file that exists)
+    if (command == "assets.bake_directions")
+        return {{"model", "out", "directions", "angle", "projection", "clips", "fps", "size", "pixelSize", "palette",
+                 "knobs", "variants", "prefab", "overwrite", "ai", "author", "license"},
+                {}};
+    if (command == "image.tileset.extract")
+        return {{"image", "tileSize", "offset", "flips", "rotations", "tolerance", "crop", "columns", "out", "tilemap",
+                 "overwrite"},
+                {}};
     return {};
 }
 
@@ -246,8 +255,9 @@ namespace {
 
 // The keys of a maker's arguments that name a project file, at any depth (a text layer's font, a logo's image).
 bool is_path_key(const std::string& key) {
-    static const char* const keys[] = {"path", "source", "prefab", "scene", "keyArt", "foreground", "folder",
-                                       "out",  "table",  "atlas",  "image", "font",   "palette",    "ramp"};
+    static const char* const keys[] = {"path",    "source", "prefab", "scene",  "keyArt", "foreground",
+                                       "folder",  "out",    "table",  "atlas",  "image",  "font",
+                                       "palette", "ramp",   "model",  "tilemap"};
     return std::find_if(std::begin(keys), std::end(keys), [&](const char* k) { return key == k; }) != std::end(keys);
 }
 
@@ -320,6 +330,27 @@ std::vector<Written> files_written(const std::string& projectDir, const std::str
         const std::vector<std::string> files = draw_icon_outputs(projectDir, args);
         std::vector<Written> out{{"/args/path", files[0]}};
         if (files.size() > 1) out.push_back({"/args/foreground", files[1]});
+        return out;
+    }
+    if (command == "assets.bake_directions") {
+        std::vector<Written> out;
+        for (auto& [pointer, path] : directions_files_written(args)) out.push_back({"/args" + pointer, path});
+        return out;
+    }
+    if (command == "image.tileset.extract") {
+        const ExtractPaths p = tileset_extract_paths(args);
+        std::vector<Written> out{{"/args/out", p.out}};
+        // the tilemap file is the command's own to rewrite when it carries its mark; any other file stays
+        if (!p.tilemap.empty()) {
+            bool ours = false;
+            std::error_code ec;
+            if (auto file = resolve_project_path(projectDir, p.tilemap); file.ok() && stdfs::exists(*file, ec))
+                if (auto text = tooling_detail::read_file(*file))
+                    if (auto old = parse_json(*text, p.tilemap); old.ok() && old->is_object())
+                        ours = old->contains(kTilesetExtractMarker) && (*old)[kTilesetExtractMarker].is_string() &&
+                               (*old)[kTilesetExtractMarker].get<std::string>() == "image.tileset.extract";
+            if (!ours) out.push_back({"/args/tilemap", p.tilemap});
+        }
         return out;
     }
     if (command == "image.bake") {

@@ -9,8 +9,10 @@
 #include <string>
 
 #include "asset_test_helpers.h"
+#include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
@@ -752,4 +754,111 @@ TEST_CASE("assets.bake_directions: a capsule wider than deep and a circle in an 
     CommandResult c = p.reg.call("assets.bake_directions", drum);
     REQUIRE_MESSAGE(c.ok, c.error.dump());
     CHECK(has_warning(c.result, "circle collider"));
+}
+
+// ---- the sheets carry their recipe (assets.inspect reads it, assets.regenerate runs it when assets.json has none) ----
+
+static std::string chunk_text(const std::string& bytes) {
+    return png_text_get(
+               std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()),
+               "factoria.recipe")
+        .value_or("<none>");
+}
+
+TEST_CASE("assets.bake_directions: the files a recipe of it would write are the sheets and the prefabs, with the "
+          "maker's defaults") {
+    using assets_detail::directions_files_written;
+    auto paths = [](const Json& args) {
+        std::vector<std::string> out;
+        for (const auto& [pointer, path] : directions_files_written(args)) out.push_back(pointer + "=" + path);
+        return out;
+    };
+    const Json one = Json{{"model", "assets/models/man.model.json"}, {"out", "assets/sprites/man.png"}, {"size", 32}};
+    CHECK(paths(one) == std::vector<std::string>{"/out=assets/sprites/man.png"});
+    Json withPrefab = one;
+    withPrefab["prefab"] = true;
+    CHECK(paths(withPrefab) ==
+          std::vector<std::string>{"/out=assets/sprites/man.png", "/prefab=assets/sprites/man.prefab.json"});
+    withPrefab["prefab"] = Json{{"out", "assets/prefabs/hero.prefab.json"}};
+    CHECK(paths(withPrefab) ==
+          std::vector<std::string>{"/out=assets/sprites/man.png", "/prefab=assets/prefabs/hero.prefab.json"});
+    Json variants = one;
+    variants["variants"] = Json::array({Json{{"name", "short"}}, Json{{"name", "tall"}}});
+    variants["prefab"] = true;
+    CHECK(paths(variants) == std::vector<std::string>{"/variants/0=assets/sprites/man_short.png",
+                                                      "/prefab=assets/sprites/man_short.prefab.json",
+                                                      "/variants/1=assets/sprites/man_tall.png",
+                                                      "/prefab=assets/sprites/man_tall.prefab.json"});
+    // an argument that is not valid is the same teaching error the command gives
+    CHECK_THROWS_AS(directions_files_written(Json::array()), CommandError);
+    CHECK_THROWS_AS(directions_files_written(Json{{"model", "assets/models/man.model.json"}, {"size", 32}}),
+                    CommandError);
+}
+
+TEST_CASE("assets.regenerate: a recipe of assets.bake_directions taken from a picture may not write a prefab that "
+          "exists (no GPU needed)") {
+    DirProject p;
+    p.put("assets/victim.prefab.json", "{\"mine\":true}");
+    const Json recipe = Json{
+        {"command", "assets.bake_directions"},
+        {"args", Json{{"model", "assets/models/man.model.json"},
+                      {"out", "assets/sprites/m.png"},
+                      {"size", 32},
+                      {"prefab", Json{{"kind", "side"}, {"collider", "box"}, {"out", "assets/victim.prefab.json"}}}}},
+        {"inputs", Json::array()}};
+    std::vector<std::uint8_t> bytes = encode_png(make_image(8, 8, {7, 7, 7, 255}));
+    REQUIRE(png_text_set(bytes, "factoria.recipe", recipe.dump()).ok());
+    write_all(p.file("assets/sprites/m.png"), std::string(bytes.begin(), bytes.end()));
+    const CommandResult r = p.reg.call("assets.regenerate", Json{{"path", "assets/sprites/m.png"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "unsafe_recipe");
+    CHECK(message(r).find("/args/prefab") != std::string::npos);
+    CHECK(read_all(p.file("assets/victim.prefab.json")) == "{\"mine\":true}");
+}
+
+TEST_CASE("assets.bake_directions: every sheet carries the recipe assets.json records, and one is made again from the "
+          "picture alone") {
+    DirProject p;
+    Json args = Json{{"model", "assets/models/man.model.json"},
+                     {"out", "assets/sprites/kit.png"},
+                     {"directions", 2},
+                     {"size", 32},
+                     {"variants", Json::array({Json{{"name", "short"}, {"knobs", Json{{"height", 0.6}}}},
+                                               Json{{"name", "tall"}, {"knobs", Json{{"height", 2.4}}}}})}};
+    CommandResult r = p.reg.call("assets.bake_directions", args);
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json manifest = p.manifest();
+    for (const char* sheet : {"assets/sprites/kit_short.png", "assets/sprites/kit_tall.png"}) {
+        const std::string bytes = read_all(p.file(sheet));
+        const auto chunk = png_text_get(
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()),
+            "factoria.recipe");
+        REQUIRE_MESSAGE(chunk.has_value(), sheet);
+        CHECK_MESSAGE(parse_json(*chunk, "chunk").value() == manifest["assets"][sheet]["provenance"]["recipe"], sheet);
+        CHECK(decode_image(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()).ok());
+        CommandResult seen = p.reg.call("assets.inspect", Json{{"path", sheet}});
+        REQUIRE_MESSAGE(seen.ok, seen.error.dump());
+        CHECK(seen.result["recipeSource"] == "png");
+        CHECK(seen.result["matchesAssetsJson"] == true);
+    }
+    // assets.json forgets the sheet: the recipe inside the picture makes it again (the bytes are the ones it had)
+    const std::string tall = read_all(p.file("assets/sprites/kit_tall.png"));
+    write_all(p.file("assets.json"), Json{{"format", "factoria.assets/1"}, {"assets", Json::object()}}.dump(2));
+    write_all(p.file("assets/sprites/kit_tall.png"), "spoiled");
+    CommandResult again = p.reg.call("assets.regenerate", Json{{"path", "assets/sprites/kit_tall.png"}});
+    // `spoiled` is not a PNG, so there is no recipe to run: say so rather than guess
+    REQUIRE_FALSE(again.ok);
+    write_all(p.file("assets/sprites/kit_tall.png"), tall);
+    again = p.reg.call("assets.regenerate", Json{{"path", "assets/sprites/kit_tall.png"}});
+    REQUIRE_MESSAGE(again.ok, again.error.dump());
+    const std::string remade = read_all(p.file("assets/sprites/kit_tall.png"));
+    // the same recipe and the same pixels (the maker writes the license of its recipe at another place of the arguments)
+    CHECK(nlohmann::json::parse(chunk_text(remade)) == nlohmann::json::parse(chunk_text(tall)));
+    const auto pixels = [](const std::string& bytes) {
+        return decode_image(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+    };
+    REQUIRE(pixels(remade).ok());
+    REQUIRE(pixels(tall).ok());
+    CHECK(pixels(remade)->rgba == pixels(tall)->rgba);
 }

@@ -556,6 +556,39 @@ TEST_CASE("png_text_get reads a tEXt chunk (Latin-1) and skips a chunk with a wr
     CHECK(png_text_get(bad, "k") == std::optional<std::string>("value"));  // the other chunks still read
 }
 
+TEST_CASE("png_text: the chunk type of a damaged file is shown escaped in the error, never as raw bytes") {
+    const std::vector<std::uint8_t> png = encode_png(solid(4, 4, 9, 9, 9, 255));
+    // the chunk after IHDR starts at byte 33: its length points past the end and its type is not letters
+    std::vector<std::uint8_t> bad = png;
+    bad[33] = 0x00;
+    bad[34] = 0xFF;
+    bad[35] = 0xFF;
+    bad[36] = 0xFF;
+    bad[37] = 0x01;  // a control character
+    bad[38] = 'a';
+    bad[39] = 0xFF;  // not ASCII
+    bad[40] = '\n';
+    const std::vector<std::uint8_t> before = bad;
+    const auto r = png_text_set(bad, "k", "v");
+    REQUIRE_FALSE(r.ok());
+    const std::string& message = r.error().message;
+    CHECK(message.find("\\x01a\\xff\\x0a") != std::string::npos);
+    CHECK(message.find('\x01') == std::string::npos);
+    CHECK(message.find('\xFF') == std::string::npos);
+    CHECK(message.find('\n') == std::string::npos);
+    CHECK(bad == before);
+    // letters stay as they are
+    std::vector<std::uint8_t> letters = png;
+    letters[33] = 0x00;
+    letters[34] = 0xFF;
+    letters[35] = 0xFF;
+    letters[36] = 0xFF;
+    const auto named = png_text_set(letters, "k", "v");
+    REQUIRE_FALSE(named.ok());
+    CHECK(named.error().message.find("a chunk '" + std::string(reinterpret_cast<const char*>(&png[37]), 4) + "'") !=
+          std::string::npos);
+}
+
 TEST_CASE("png_text: bytes that are not a whole PNG, a bad key and a bad value are errors, never out-of-bounds reads") {
     std::vector<std::uint8_t> png = encode_png(solid(4, 4, 9, 9, 9, 255));
     REQUIRE(png_text_set(png, "k", "some text that is a little longer").ok());

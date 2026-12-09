@@ -20,6 +20,7 @@
 // The sheet holds the tiles in slot order (fa/scene/autotile.h: slot s of variation v is tile s * variations + v), row by row.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -84,6 +85,11 @@ struct ExtractOptions {
     bool rotations = false;             // a tile may be reused turned by 90, 180 or 270 degrees (square tiles only)
     int tolerance = 0;  // the largest difference of any channel that still makes two pixels equal (0 to 255)
     bool crop = false;  // a picture that is not a whole number of tiles loses its right and bottom remainder
+    // Safety caps, counts and never times (the result must not depend on the machine); the defaults are what the command uses,
+    // tests lower them to reach the error without a huge picture.
+    std::uint64_t maxWork = std::uint64_t(1)
+                            << 29;  // pixel comparisons of the tolerance search (tiles x orientations x pixels)
+    std::uint64_t maxBytes = std::uint64_t(1) << 30;  // bytes the unique tiles and their matching copies may take
 };
 
 struct ExtractResult {
@@ -99,8 +105,9 @@ struct ExtractResult {
 
 // Splits `image` into tiles and the grid that rebuilds it: a cell equal to an earlier tile (within `tolerance`, under a flip or a turn
 // when allowed) reuses it, a fully transparent cell is -1, any other cell is a new tile. Fails with the size that would fit when the picture
-// is not a whole number of tiles (and `crop` is off), and when the work (cells x tiles x orientations x pixels) would be more than
-// 2^31 comparisons: the result never depends on the speed of the machine.
+// is not a whole number of tiles (and `crop` is off), when the work (cells x tiles x orientations x pixels) would be more than
+// `maxWork` pixel comparisons, and when the unique tiles with their matching copies would take more than `maxBytes`: the result never
+// depends on the speed of the machine.
 Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& options);
 
 // Draws a grid from its tiles (the inverse of extract_tiles): `gridWidth` x `gridHeight` cells of tileWidth x tileHeight.
