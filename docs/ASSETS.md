@@ -72,7 +72,7 @@ The file is optional; the assets.* commands create and update it. Schema: `schem
   every reference that would point nowhere afterwards, with its file and pointer or line. A rename also lists `fixes` (broken
   references that already name `to`) and `toExists`. Renaming a script (or a folder with scripts) to another folder also lists,
   with kind `outgoing`, the script's own relative imports (`./lib/x.js`) and `"./x"` literals that stop reaching their file
-  (`names` is that file). No command moves a file and updates the references to it today
+  (`names` is that file); a relative path that still names the same file from the new folder is not listed. No command moves a file and updates the references to it today
   (`fixedByCommand` is `false`): move the file, then edit each listed reference and run `project.validate`.
 - With no argument it gives the totals and the `caseMismatches`.
 

@@ -283,6 +283,31 @@ TEST_CASE("project.graph: renaming a script reports its own relative imports and
     CHECK(r.result["breaks"]["items"][0]["names"] == "scripts/lib/helper.js");
 }
 
+TEST_CASE("project.graph: a move breaks a relative path only when it stops naming the same file from the new folder") {
+    testing::TempDir tmp;
+    make_project(tmp);
+    put(tmp, "scripts/a/m.js",
+        "import { helper } from \"../lib/helper.js\";\nimport \"../lib/helper\";\nconst p = \"../data.json\";\n");
+    put(tmp, "scripts/data.json", "{}");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+    const auto breaks = [&](const char* args) {
+        auto r = call(registry, args);
+        REQUIRE(r.ok);
+        return r.result["breaks"]["total"].get<int>();
+    };
+    // a sibling folder at the same depth: "../lib/helper.js" and "../data.json" still name the same files
+    CHECK(breaks(R"({"rename":{"from":"scripts/a/m.js","to":"scripts/b/m.js"}})") == 0);
+    // the folder itself renamed next to its old place
+    CHECK(breaks(R"({"rename":{"from":"scripts/a","to":"scripts/a2"}})") == 0);
+    // one level deeper: "../lib/helper.js" would name scripts/b/lib/helper.js, and the other two paths break the same way
+    CHECK(breaks(R"({"rename":{"from":"scripts/a/m.js","to":"scripts/b/c/m.js"}})") == 3);
+    // one level up: "../lib/helper.js" would climb out of the project root
+    CHECK(breaks(R"({"rename":{"from":"scripts/a/m.js","to":"m.js"}})") == 3);
+    // the same depth, but under another top folder: "../lib/helper.js" names other/lib/helper.js
+    CHECK(breaks(R"({"rename":{"from":"scripts/a/m.js","to":"other/a/m.js"}})") == 3);
+}
+
 TEST_CASE("project.graph: glTF uris, an OBJ's mtllib and an MTL's textures are edges") {
     testing::TempDir tmp;
     make_project(tmp);
