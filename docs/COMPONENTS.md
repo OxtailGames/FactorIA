@@ -3636,6 +3636,26 @@ Example: assets.list {"folder":"assets","extension":".png"}
 | `folder` | string | no | Project-relative folder. Default "assets". |
 | `extension` | string | no | Only files with this extension, e.g. .png |
 
+### `assets.optimize_report`
+
+Not released yet (on main after 0.53.0).
+
+Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory.
+
+Capabilities: read
+
+Reads every texture and glTF model of the project (or `folder`) and says, per platform, what each costs on disk and in video memory, what to change (`findings`: `kind`, `file`, `platforms`, `fix`, `saved`) and how much it saves, against the `budgets` of factoria.json. All numbers are ESTIMATES. Nothing is written. Details and example: docs/performance/PERFORMANCE_BUDGETS.md.
+
+Reads every texture and glTF model of the project (or `folder`) and, for each platform (windows, macos, linux, ios, android, web), works out the video memory it takes there: textures by their size and the format the export gives them (RGBA8, or UASTC/ETC1S block formats on phones and by import setting; never on the web), meshes by the renderer's vertex layout (52 bytes a vertex, 4 an index). `findings` lists what to fix, biggest saving first, each with `kind` (texture_oversized, texture_not_block_sized, texture_uncompressed, texture_duplicate, mesh_over_budget, texture_memory_over_budget, mesh_memory_over_budget), the `file`, the `platforms` it applies to, `fix` (the command or import setting to use) and `saved` {platform: {diskBytes, memoryBytes}}. The limits are the `budgets` of factoria.json (maxTextureSize, textureMemoryMB, meshMemoryMB, sceneMemoryMB, modelTriangles; a number or one per platform), else the engine's defaults and the model budgets of model.check; `deviceBudgets` is the table of device classes. With `scene` it also estimates the GPU memory of that scene (its textures, meshes, environment map, lightmaps, shadow atlas and render targets) per platform and says which device classes it fits; `measure` runs perf.measure on it and puts the measured texture memory beside the estimate. Every number is an ESTIMATE (the result says so and how it was made); nothing is written. Example: {"platforms":["android","web"],"largest":10,"scene":"scenes/main.scene.json"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `platforms` | array | no | The platforms to report. Default: all six. |
+| `folder` | string | no | Project-relative folder to look at (default: the whole project). Use it on a big project to read one part at a time. Path the command reads. |
+| `largest` | integer | no | How many findings, textures and meshes to list (the biggest first). Default 20. |
+| `scene` | string | no | A scene or prefab file: estimate its GPU memory per platform (textures, meshes, environment map, lightmaps, shadow atlas, render targets). Path the command reads. |
+| `measure` | boolean | no | With `scene`: run perf.measure on it (30 frames) and report the measured texture memory beside the estimate. Needs a GPU for a useful number. Default false. |
+
 ### `assets.pack_atlas` (modifies state)
 
 Since 0.3.0.

@@ -200,6 +200,8 @@ struct ProjectSettings {
     double uploadBudgetMB = 16.0;
     // "runtime": {"scriptMemoryMB", "scriptFrameBudgetMs"}: each a number or {"default": n, "<platform>": n}. load_project only
     // checks them; the script system resolves the value for its platform from `raw` (fa/script/script_budget.h).
+    // "budgets": {"textureMemoryMB", ...} (project_budget_keys()): each a number or {"default": n, "<platform>": n}. load_project
+    // only checks them; assets.optimize_report resolves them per platform from `raw` (resolve_per_platform_number).
     Json raw;  // the whole file, for fields the engine does not model yet
 
     // The icon file the window of THIS platform shows: `export.<platform>.icon` of the file (windows | macos | linux |
@@ -226,6 +228,16 @@ Json project_json_schema();
 const char* runtime_platform();
 // The platform names (windows, macos, linux, ios, android, web), in that order.
 const std::vector<std::string>& platform_names();
+
+// One key of the "budgets" object of factoria.json: a number, or {"default": n, "<platform>": n} (docs/performance/PERFORMANCE_BUDGETS.md).
+struct BudgetKey {
+    const char* name;
+    double lo, hi;  // the accepted range
+    double example;
+    const char* unit;
+    const char* doc;
+};
+const std::vector<BudgetKey>& project_budget_keys();
 
 // scaleMode spellings: "fit" | "stretch" | "expand" | "pixel-perfect" (parsing is case-insensitive and also
 // accepts "pixelPerfect" / "pixel_perfect"). scale_mode_name returns the canonical spelling.

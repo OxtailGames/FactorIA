@@ -1,0 +1,62 @@
+// assets.optimize_report (M88.1): what the textures and meshes of a project cost on each platform, what to change and how
+// much it saves, and an estimate of the GPU memory a scene needs. docs/performance/PERFORMANCE_BUDGETS.md.
+//
+// Everything here is an ESTIMATE made from file headers and the engine's own layouts, without a GPU: the numbers say so
+// (`estimate: true`), and `measure` on the command puts the measured texture memory beside them.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/json.h"
+
+namespace fa {
+
+class CommandRegistry;
+
+// A class of device a game plans its memory for. `gpuMemoryMB` is what a game may plan to use for its textures, meshes and
+// render targets together (a planning figure, below the device's total memory), not a limit the hardware reports.
+struct DeviceBudget {
+    std::string id;                      // "phone-low", "phone-mid", ...
+    std::string name;                    // "Low-end phone (2 GB RAM)"
+    std::vector<std::string> platforms;  // the export platforms the class runs
+    double gpuMemoryMB = 0;
+    std::string doc;
+};
+const std::vector<DeviceBudget>& device_budgets();
+// The class `platform` is judged against when the project sets no `budgets.sceneMemoryMB` for it.
+const DeviceBudget& default_device_budget(std::string_view platform);
+
+// How a texture is held in GPU memory on a platform: "rgba8" (4 bytes a pixel) or "uastc"/"etc1s" (the engine transcodes both
+// to the GPU's block format, 16 bytes per 4x4 block).
+// `compression` is the texture's import setting (auto, none, uastc, etc1s; "" = auto). Compression applies to the mobile
+// platforms under `auto` and to any platform under an explicit setting, except the web (WebGL2 has no guaranteed compressed
+// format) and a texture whose size is not a whole number of 4x4 blocks (those stay PNG).
+std::string texture_memory_format(std::string_view platform, std::string_view compression, int width, int height);
+// Bytes in GPU memory with the whole mip chain: RGBA8 is w*h*4 per level; a block format rounds each level up to whole blocks.
+std::uint64_t texture_memory_bytes(int width, int height, std::string_view format);
+// The bytes of a mesh in the renderer's buffers: 52 bytes per vertex (MeshVertex) and 4 per index (32-bit indices). Skin
+// weights (20 bytes per vertex) and second UV sets are not counted: the real number is a little higher.
+std::uint64_t mesh_memory_bytes(std::uint64_t vertices, std::uint64_t indices);
+
+// One fix that saves something, as a finding lists it.
+struct OptimizeFix {
+    std::string command;  // the command or setting that does it ("model.generate_lods")
+    std::string text;     // the sentence that says what to do
+    std::uint64_t savedDiskBytes = 0;
+    std::uint64_t savedMemoryBytes = 0;
+};
+struct MeshReportInfo {
+    std::string path;
+    std::uint64_t vertices = 0, triangles = 0, fileBytes = 0;
+};
+// THE HOOK for the fixes that only the export can do for a mesh (geometry compression, `export.meshes`): the fixes a mesh
+// can have on `platform` beyond simplifying it. It returns nothing until the export step exists; the report adds whatever
+// it returns to the mesh's findings. Keep this function the one place that knows about them.
+std::vector<OptimizeFix> optimize_extra_mesh_fixes(const MeshReportInfo& mesh, std::string_view platform);
+
+void register_optimize_report_command(CommandRegistry& registry, const std::string& projectDir);
+
+}  // namespace fa

@@ -1383,6 +1383,7 @@
     "assets.import_gif": "0.51.0",
     "assets.inspect": "0.51.0",
     "assets.list": "0.1.0",
+    "assets.optimize_report": "unreleased",
     "assets.pack_atlas": "0.3.0",
     "assets.pick": "0.18.0",
     "assets.preload": "0.19.0",
