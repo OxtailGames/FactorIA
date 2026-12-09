@@ -254,3 +254,22 @@ walking distance is visible. `yaw` -90 shows a character that faces +Z from the 
 (`overwrite` replaces one). `yaws` is a list of 1 to 6 angles (degrees, 0 = front, 90 = the character's left; at most 48 poses in all) and makes a filmstrip: one row of cells per angle, the same times in
 every row (give `yaws` or `yaw`, not both), so a gait is seen from the side, the front and the back at once; the Animation panel's
 **Filmstrip** button calls it with `[-70, 0, 90]`. A bad rig, a clip that drives bones the rig lacks or a missing file is an error that says which.
+
+## Checking a 3D clip
+
+`anim.check {path, rig?}` takes a 3D bone clip as well as a 2D one (`entity` and `clip` are for 2D clips: a 3D clip is never posed). Its findings
+are `{kind, severity, clip, track?, part?, message, hint}`:
+
+- `no_change`: a track (`<bone>.<channel>`) whose keys all hold one value.
+- `loop_jump`: a looping clip whose last key differs from its first (rotations by more than half a degree, translations and scales by more
+  than 2% of the track's range), so it snaps back every cycle.
+- `unknown_part`: a track that drives a bone the rig lacks (needs the rig).
+- `foot_skate`: a foot that slides while the clip's `contacts` say it is planted (the measure of `foot_skate` in fa/scene/anim3d_clean.h: the
+  ground moves under the character at the clip's `groundSpeed`). One finding per contact, naming the foot and the time range. The severity
+  is the largest slide of the foot over the contact relative to the length of its leg (foot to shin to thigh at rest): a `warning` from 5%,
+  an `error` from 25%. The hint is the call that fixes it: `anim3d.clean {path, out, lockFeet: true}` writes a cleaned copy and leaves the
+  original alone.
+
+The rig is `rig`, else the clip's own `rig` (a `.rig.json` stands for the `.rig.glb` next to it), else the `Animator.model` of `entity`.
+Without a rig only `no_change` and `loop_jump` run and `notes` says so. A contact on a bone the rig lacks cannot be measured: `notes` names
+the bone and the contact is left out of `foot_skate`.

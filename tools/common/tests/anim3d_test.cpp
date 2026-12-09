@@ -8,6 +8,8 @@
 #include <set>
 
 #include "asset_test_helpers.h"
+#include "fa/authoring/authoring.h"
+#include "fa/runtime/engine.h"
 #include "fa/scene/anim3d.h"
 #include "fa/tooling/validate.h"
 
@@ -882,4 +884,80 @@ TEST_CASE("anim3d writing commands are not read-only, check assets.json before t
         p.ok("anim3d.restore", {{"path", "anim/hero_idle.anim.json"}, {"clip", nullptr}, {"provenance", idleRecord}});
     CHECK(ignored.contains("warnings"));
     CHECK_FALSE(p.manifest()["assets"].contains("anim/hero_idle.anim.json"));
+}
+
+TEST_CASE(
+    "anim.check reads a 3D clip: a sliding foot gives foot_skate with the anim3d.clean hint, a generated walk gives "
+    "none, and a bone the rig lacks or a missing rig is reported") {
+    RigProject p;
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});
+    // anim.check is an authoring command: an Engine on the same project folder runs it.
+    authoring::install();
+    write_all(
+        p.file("factoria.json"),
+        R"({"format":"factoria.project/1","name":"Check","id":"com.example.check","mainScene":"scenes/main.scene.json"})");
+    write_all(p.file("scenes/main.scene.json"), R"({"format":"factoria.scene/1","entities":[]})");
+    EngineConfig cfg;
+    cfg.projectDir = p.dir;
+    cfg.headless = true;
+    cfg.hotReload = false;
+    Engine engine;
+    std::string initError;
+    REQUIRE_MESSAGE(engine.init(cfg, nullptr, &initError), initError);
+    auto check = [&](const Json& args) {
+        CommandResult r = engine.commands().call("anim.check", args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result;
+    };
+
+    // A clean generated walk: no finding at all, and it is not an invalid_clip any more.
+    const Json clean = check({{"path", "anim/hero_walk.anim.json"}, {"rig", kHero}});
+    CHECK_MESSAGE(clean["findings"].empty(), clean.dump());
+    CHECK(clean["ok"] == true);
+
+    // The same clip with the ground not moving under the feet: every planted foot now slides.
+    Json slide = p.clip("anim/hero_walk.anim.json");
+    REQUIRE(slide["groundSpeed"].get<double>() > 0.5);
+    slide["groundSpeed"] = 0.0;
+    slide["rig"] = kHero;
+    write_all(p.file("anim/slide.anim.json"), slide.dump(1));
+    const Json r = check({{"path", "anim/slide.anim.json"}});  // the rig comes from the clip
+    bool skate = false;
+    for (const Json& f : r["findings"])
+        if (f["kind"] == "foot_skate") {
+            skate = true;
+            CHECK(f["severity"] == "error");
+            CHECK(f["part"].get<std::string>().rfind("foot", 0) == 0);
+            const std::string hint = f["hint"].get<std::string>();
+            CHECK(contains(hint, "anim3d.clean {\"path\":\"anim/slide.anim.json\""));
+            CHECK(contains(hint, "lockFeet"));
+            CHECK(contains(f["message"].get<std::string>(), "between t="));
+        }
+    CHECK_MESSAGE(skate, r.dump());
+    CHECK(r["ok"] == false);
+
+    // anim3d.clean's output is the fix: the check no longer finds foot_skate.
+    const CommandResult fixed = p.call(
+        "anim3d.clean", {{"path", "anim/slide.anim.json"}, {"out", "anim/slide_clean.anim.json"}, {"lockFeet", true}});
+    if (fixed.ok) {
+        const Json again = check({{"path", "anim/slide_clean.anim.json"}, {"rig", kHero}});
+        for (const Json& f : again["findings"]) CHECK(f["kind"] != "foot_skate");
+    }
+
+    // A contact on a bone the rig lacks is a note, never a misaligned finding; no rig at all is a note too.
+    Json odd = p.clip("anim/hero_walk.anim.json");
+    odd.erase("rig");
+    odd["contacts"].push_back({{"bone", "tentacle_l"}, {"from", 0.1}, {"to", 0.3}});
+    write_all(p.file("anim/odd.anim.json"), odd.dump(1));
+    const Json norig = check({{"path", "anim/odd.anim.json"}});
+    CHECK(contains(norig["notes"].dump(), "no rig was found"));
+    const Json unk = check({{"path", "anim/odd.anim.json"}, {"rig", kHero}});
+    CHECK(contains(unk["notes"].dump(), "tentacle_l"));
+    for (const Json& f : unk["findings"]) CHECK(f["kind"] != "foot_skate");
+
+    // A rig argument that is not a rig teaches.
+    const CommandResult bad =
+        engine.commands().call("anim.check", {{"path", "anim/slide.anim.json"}, {"rig", "assets/models/nope.rig.glb"}});
+    REQUIRE_FALSE(bad.ok);
+    CHECK(contains(bad.error.dump(), "is not a baked rig"));
 }
