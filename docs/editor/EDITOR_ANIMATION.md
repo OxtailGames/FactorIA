@@ -150,7 +150,7 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   gravity are those of the `SpringBones` of the selected entity (or of its nearest parent that has one), else the defaults;
   the **Springs** section of the inspector edits them as normal `scene.set_component` commands (one Undo step per drag), and the
   chains keep swinging while a slider moves. Scrubbing or jumping the playhead starts the chains from the pose again; playing runs
-  one step per 1/60 s of clip time. Chain bones are listed under their chain in the bone list and drawn in a colour of their own.
+  one step per 1/60 s of clip time (a slower play speed swings them slower, whatever the frame rate). Chain bones are listed under their chain in the bone list and drawn in a colour of their own.
   The mesh and the bones show the swung pose, but nothing is keyed: the clip stays the animated pose. **Add chain...** opens a
   small form (part, start bone, bones, name) that calls `rig.add_chain` on the rig's `*.rig.json` and reads the rig again.
   **Filmstrip** with the toggle on calls `anim3d.preview` with `springs`.

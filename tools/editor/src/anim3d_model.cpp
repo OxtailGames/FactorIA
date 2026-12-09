@@ -290,7 +290,7 @@ const Pose& Anim3DModel::springs_step(double t, double seconds, const Pose* held
     constexpr float kStep = 1.0f / 60.0f;
     constexpr int kMaxFollowSteps = 15, kMaxStillSteps = 6;
     if (!rig_ || !rig_->skeleton) {
-        springPose_ = pose_at(t);
+        springPose_ = held ? *held : pose_at(t);
         return springPose_;
     }
     if (springRevision_ != revision_ || springRig_ != rigRel_) {
@@ -299,28 +299,40 @@ const Pose& Anim3DModel::springs_step(double t, double seconds, const Pose* held
         springStarted_ = false;
     }
     const double duration = clip_ ? double(clip_->duration) : 0.0;
-    int steps = 1;
+    // The simulation runs at the fixed 1/60 s: `springAcc_` collects the time that passed in steps (the real time when the playhead is
+    // still or a pose is held, the clip's time when it plays) and keeps what is left of a step for the next call, so the speed does not
+    // depend on the frame rate. What a cap drops is dropped, not carried.
+    int steps = 0, cap = kMaxStillSteps;
     double from = t;  // the clip time the steps start from
-    if (springStarted_) {
-        if (held) {
-            steps = int(std::clamp(std::lround(std::max(seconds, 0.0) * 60.0), 0L, long(kMaxStillSteps)));
+    if (!springStarted_) {
+        steps = 1;
+        springAcc_ = 0;
+    } else if (held || std::fabs(t - springT_) <= 1e-9) {
+        springAcc_ += std::max(seconds, 0.0) * 60.0;
+        if (!held && springs_settled()) springAcc_ = 0;
+    } else {
+        double delta = t - springT_;
+        if (delta < 0.0 && clip_ && clip_->loop && duration > 0.0) delta += duration;  // the loop wrapped
+        if (delta > 0.0 && delta <= 0.25) {
+            springAcc_ += delta * 60.0;
+            from = springT_;
+            cap = kMaxFollowSteps;
         } else {
-            double delta = t - springT_;
-            if (delta < 0.0 && clip_ && clip_->loop && duration > 0.0) delta += duration;  // the loop wrapped
-            if (std::fabs(t - springT_) <= 1e-9) {
-                steps = int(std::clamp(std::lround(std::max(seconds, 0.0) * 60.0), 0L, long(kMaxStillSteps)));
-            } else if (delta > 0.0 && delta <= 0.25) {
-                steps = int(std::clamp(std::lround(delta * 60.0), 1L, long(kMaxFollowSteps)));
-                from = springT_;
-            } else {
-                springStarted_ = false;  // a scrub or a jump: the chains start from the pose again
-                steps = 1;
-            }
+            springStarted_ = false;  // a scrub or a jump: the chains start from the pose again
+            steps = 1;
+            springAcc_ = 0;
         }
-        if (springStarted_ && steps > 0 && !held && std::fabs(t - springT_) <= 1e-9 && springs_settled()) steps = 0;
+    }
+    if (springStarted_) {
+        steps = int(std::min(std::floor(springAcc_), double(cap)));
+        springAcc_ = std::max(springAcc_ - std::floor(springAcc_), 0.0);
     }
     if (steps > 0) {
-        if (!springStarted_) spring_.rt = {};
+        if (!springStarted_) {
+            const bool warned = spring_.rt.warned;  // an invalid SpringBones warns once, not at every scrub
+            spring_.rt = {};
+            spring_.rt.warned = warned;
+        }
         const double span = (from == t) ? 0.0 : (t - from + (t < from ? duration : 0.0));
         for (int i = 0; i < steps; ++i) {
             Pose solved;
@@ -335,6 +347,15 @@ const Pose& Anim3DModel::springs_step(double t, double seconds, const Pose* held
         }
         springStarted_ = true;
         ++springSerial_;
+    } else if (springPose_.rotation.size() == rig_->skeleton->nodes.size()) {
+        // No step is due: the bones outside the chains follow the pose now (a drag, the playhead), the chains keep their swing.
+        const Pose anim = held ? *held : pose_at(t);
+        for (std::size_t n = 0; n < springPose_.rotation.size(); ++n) {
+            if (!chain_of(int(n)).empty()) continue;
+            springPose_.rotation[n] = anim.rotation[n];
+            springPose_.translation[n] = anim.translation[n];
+            springPose_.scale[n] = anim.scale[n];
+        }
     }
     springT_ = t;
     if (springPose_.rotation.size() != rig_->skeleton->nodes.size()) springPose_ = held ? *held : pose_at(t);

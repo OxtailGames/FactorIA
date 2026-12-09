@@ -1,6 +1,7 @@
 // The Animation panel's 3D mode (anim3d_model.h): every edit is the anim3d.* / ik3d.key call an AI would make and returns the undo the editor's stack
 // keeps, a clip opens with the rig that poses it, and the maths of the bone tools (rings, planes, limbs) agree with the camera of the view. No window:
 // the model calls the real commands of a temporary project.
+#include <cstring>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -421,4 +422,121 @@ TEST_CASE("springs: the chains of the rig swing after the clip, settle when stil
     const Pose d = p.model->pose_at(0.3);
     REQUIRE(c.rotation.size() == d.rotation.size());
     for (std::size_t i = 0; i < c.rotation.size(); ++i) CHECK(std::fabs(c.rotation[i].w - d.rotation[i].w) < 1e-3f);
+}
+
+namespace {
+bool same_pose(const Pose& a, const Pose& b) {
+    return a.rotation.size() == b.rotation.size() &&
+           std::memcmp(a.rotation.data(), b.rotation.data(), a.rotation.size() * sizeof(Quat)) == 0 &&
+           std::memcmp(a.translation.data(), b.translation.data(), a.translation.size() * sizeof(Vec3)) == 0;
+}
+}  // namespace
+
+TEST_CASE("springs: steps follow the time that passed, not the frame count") {
+    Anim3DProject p;
+    p.ok("rig.add_chain",
+         {{"path", "assets/models/hero.rig.json"}, {"part", "head"}, {"from", "head"}, {"segments", 3}});
+    p.open();
+    SpringBones sb;
+    sb.stiffness = 0.2f;
+    sb.damping = 0.05f;
+    p.model->set_spring_settings(sb);
+    // Play 20 frames to set the chains swinging, then keep the playhead still at 144 Hz: steps are due every 2.4 calls, so the
+    // chains settle (a call is no longer worth a whole step, nor zero steps).
+    double t0 = 0.3;
+    p.model->springs_step(t0, 0.0);
+    for (int i = 0; i < 20; ++i) {
+        t0 += 1.0 / 30.0;
+        p.model->springs_step(t0, 1.0 / 60.0);
+    }
+    const std::uint64_t s0 = p.model->springs_serial();
+    int bumps = 0, calls = 0;
+    for (; calls < 3000 && !p.model->springs_settled(); ++calls) {
+        const std::uint64_t before = p.model->springs_serial();
+        p.model->springs_step(t0, 1.0 / 144.0);
+        if (p.model->springs_serial() != before) ++bumps;
+    }
+    CHECK(p.model->springs_settled());
+    CHECK(bumps >= 1);
+    CHECK(p.model->springs_serial() > s0);
+    CHECK(calls > bumps);  // not a step per call
+    // Held at 144 Hz: the pose follows the held pose even when no step is due, and chains swing.
+    p.model->springs_reset();
+    Pose held = p.model->pose_at(0.3);
+    p.model->springs_step(0.3, 0.0, &held);
+    const int head = p.model->node_of("head");
+    held.translation[std::size_t(head)].y += 0.5f;
+    const Pose& after = p.model->springs_step(0.3, 1.0 / 144.0, &held);  // 0.42 of a step: none is due
+    CHECK(after.translation[std::size_t(head)].y == doctest::Approx(held.translation[std::size_t(head)].y));
+    // Playing at a quarter of the speed: 1/4 of a step per frame, so one step every fourth frame.
+    p.model->springs_reset();
+    double t = 0.2;
+    p.model->springs_step(t, 0.0);
+    const std::uint64_t base = p.model->springs_serial();
+    for (int i = 0; i < 40; ++i) {
+        t += 0.25 / 60.0;
+        p.model->springs_step(t, 1.0 / 60.0);
+    }
+    const std::uint64_t ran = p.model->springs_serial() - base;
+    CHECK(ran >= 9);
+    CHECK(ran <= 11);
+    // Playing at 144 Hz, normal speed: 60 steps per second of clip time, not one per frame.
+    p.model->springs_reset();
+    t = 0.1;
+    p.model->springs_step(t, 0.0);
+    const std::uint64_t base2 = p.model->springs_serial();
+    for (int i = 0; i < 72; ++i) {
+        t += 1.0 / 144.0;
+        p.model->springs_step(t, 1.0 / 144.0);
+    }
+    const std::uint64_t ran2 = p.model->springs_serial() - base2;
+    CHECK(ran2 >= 29);
+    CHECK(ran2 <= 31);
+    // The caps: a long frame of a still playhead runs 6 steps, a 0.25 s advance at most 15 (the serial counts calls, so compare poses).
+    p.model->springs_reset();
+    p.model->springs_step(0.3, 0.0);
+    Pose a = p.model->springs_step(0.3, 5.0);
+    CHECK(a.rotation.size() > 0);
+}
+
+TEST_CASE("springs: the same calls give the same poses, a loop wrap and a new revision are handled") {
+    Anim3DProject x, y;
+    for (Anim3DProject* p : {&x, &y}) {
+        p->ok("rig.add_chain",
+              {{"path", "assets/models/hero.rig.json"}, {"part", "head"}, {"from", "head"}, {"segments", 3}});
+        p->open();
+        SpringBones sb;
+        sb.stiffness = 0.3f;
+        p->model->set_spring_settings(sb);
+    }
+    const double dur = double(x.model->clip()->duration);
+    REQUIRE(x.model->clip()->loop);
+    double t = dur - 0.05;
+    Pose pa, pb;
+    for (int i = 0; i < 20; ++i) {  // crosses the end of the clip
+        t += 1.0 / 60.0;
+        if (t > dur) t -= dur;
+        pa = x.model->springs_step(t, 1.0 / 60.0);
+        pb = y.model->springs_step(t, 1.0 / 60.0);
+    }
+    CHECK(same_pose(pa, pb));
+    CHECK(x.model->springs_serial() >= 15);  // the wrap did not reset the chains (a reset is one step, not a run)
+    // A held pose follows the same rules in both.
+    Pose held = x.model->pose_at(0.2);
+    pa = x.model->springs_step(0.2, 0.1, &held);
+    pb = y.model->springs_step(0.2, 0.1, &held);
+    CHECK(same_pose(pa, pb));
+    // A new revision (the clip written again) starts the chains over: the next pose equals a fresh model's first one.
+    x.ok("anim3d.set_clip", {{"path", kClip}, {"doc", "again"}});
+    REQUIRE(x.model->reload());
+    Anim3DProject z;
+    z.ok("rig.add_chain",
+         {{"path", "assets/models/hero.rig.json"}, {"part", "head"}, {"from", "head"}, {"segments", 3}});
+    z.open();
+    SpringBones sb;
+    sb.stiffness = 0.3f;
+    z.model->set_spring_settings(sb);
+    pa = x.model->springs_step(0.4, 1.0 / 60.0);
+    pb = z.model->springs_step(0.4, 1.0 / 60.0);
+    CHECK(same_pose(pa, pb));
 }

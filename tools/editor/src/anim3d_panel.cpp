@@ -1724,8 +1724,9 @@ void Editor::anim3d_inspector() {
                     if (!u.chainName.empty()) args["name"] = u.chainName;
                     const std::string clipPath = m.path();
                     const CommandResult r = engine_->commands().call("rig.add_chain", args);
-                    if (!m.is_open() || m.path() != clipPath) return;  // the panel moved on while the command ran
-                    if (!r.ok) {
+                    if (!m.is_open() || m.path() != clipPath) {
+                        // the panel moved on while the command ran: its result is not for this clip
+                    } else if (!r.ok) {
                         u.chainError = "rig.add_chain: " + command_error_text(r.error);
                     } else {
                         u.chainError.clear();

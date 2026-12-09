@@ -652,7 +652,13 @@ const Pose& spring_bones_step_pose(SpringBones& sb, const std::shared_ptr<const 
     }
     if (!layout_is_current(sb, skeleton)) make_layout("spring_bones_step_pose", sb, skeleton);
     bool moved = false, settled = true;
-    if (rt.strands.empty() || !simulate_strands(rt, *skeleton, solved, toWorld, dt, moved, settled)) rt.pose = solved;
+    if (rt.strands.empty() || !simulate_strands(rt, *skeleton, solved, toWorld, dt, moved, settled)) {
+        rt.pose = solved;
+    } else {
+        const bool wasAsleep = rt.asleep;
+        rt.asleep = settled && !moved;
+        if (rt.asleep != wasAsleep) refresh_status(sb);
+    }
     return rt.pose;
 }
 

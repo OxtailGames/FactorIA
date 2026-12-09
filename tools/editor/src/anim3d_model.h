@@ -114,8 +114,9 @@ public:
     void set_spring_settings(const SpringBones& settings);
     void springs_reset();  // the next step puts the chains on the animated pose
     // The pose at time `t` with the chains swung. `seconds` is the real time since the last call. With `held` (a live drag) that pose
-    // is simulated instead of the clip's. Playing forward (t advances by 0.25 s or less, the loop wrap included) runs one step per
-    // 1/60 s of clip time, at most 15; a still `t` runs `seconds` of steps (at most 6) so the chains settle; any other jump of `t`, a
+    // is simulated instead of the clip's. Playing forward (t advances by 0.25 s or less, the loop wrap included) collects the clip's
+    // time it moved and runs one step per whole 1/60 s of it (at most 15 a call, the rest of a step waits for the next call); a still
+    // `t`, or a `held` pose, does the same with the real `seconds` (at most 6) so the chains settle at any frame rate; any other jump of `t`, a
     // new revision or another rig resets. The reference stays valid until the next call.
     const Pose& springs_step(double t, double seconds, const Pose* held = nullptr);
     bool springs_settled() const;
@@ -160,7 +161,7 @@ private:
     SpringBones spring_;  // the settings and the particles of the simulation
     Pose springPose_;
     bool springStarted_ = false;
-    double springT_ = 0;
+    double springT_ = 0, springAcc_ = 0;  // the playhead of the last call; the part of a 1/60 s step not yet run
     std::uint64_t springRevision_ = 0, springSerial_ = 0;
     std::string springRig_;
 };
