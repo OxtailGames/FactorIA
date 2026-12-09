@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- `review.compare {reference, scene?, at?, size?}` captures the game headless at the given engine seconds next to a reference (a project picture, an `.mpg` video frame at the same moment, or the style reference that rules an authority) and lists the biggest differences per dimension (palette with the colours the game lacks, value, saturation, silhouette, UI scale), each with both numbers, a severity, a summary and a fix hint, plus a game | reference picture stored as a review sheet. It measures and shows only; `compare_images` (`fa/tooling/image_compare.h`) is the C++ API.
+
 ## 0.49.0
 
 Tests that read like a play session (M83): `play.to_test` turns a recorded session into a `factoria:test` file that replays it headless, with one step per input, a `game.settle` after each and the state it reached checked with `game.expectSeen`; it stops at the first step that never settles and names it. `game.settle` waits until the game is still (no tweens, no changing state) instead of a guessed frame count, `game.observe` captures what a step saw with a picture when it fails, `ui.state {within}` lists one widget and the widgets under it, and `ui.state` and `game.state` say whether the list is `complete`.

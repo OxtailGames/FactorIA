@@ -20,6 +20,7 @@
 #include "fa/tooling/review.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
+#include "fa_test_paths.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -1516,4 +1517,104 @@ TEST_CASE("review.sheet: scene, 2D and 3D prefabs and effects (plain stage and a
     for (stdfs::directory_iterator it(p.file(".factoria/tmp"), ec), end; !ec && it != end; it.increment(ec))
         ++leftovers;
     CHECK(leftovers == 0);
+}
+
+// ---- review.compare ---------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+void write_compare_scene(const ReviewProject& p) {
+    write_all(p.file("scenes/level.scene.json"), R"({"format":"factoria.scene/1","entities":[
+      {"id":"cam","components":{"Transform":{},"Camera":{"orthoSize":100,"clearColor":[0.1,0.1,0.15,1]}}},
+      {"id":"hero","components":{"Transform":{"position":[-50,0,0]},"Shape2D":{"shape":"rectangle","size":[40,40],"color":[0,0,1,1]}}}]})");
+    Image ref = make_image(160, 90, {200, 190, 160, 255});
+    fill_rect(ref, 20, 20, 40, 40, {200, 40, 40, 255});
+    write_png(p.file("references/mood.png"), ref);
+}
+
+}  // namespace
+
+TEST_CASE("review.compare: the arguments are checked before the game starts, and every error teaches") {
+    ReviewProject p;
+    write_compare_scene(p);
+    write_all(p.file("assets/video/clip.mpg"), read_all(FA_VIDEO_FIXTURE));
+    auto fails = [&](const Json& args, const std::string& needle) {
+        CommandResult r = p.call("review.compare", args);
+        REQUIRE_FALSE(r.ok);
+        CHECK_MESSAGE(contains(message(r), needle), message(r));
+        CHECK_FALSE(p.exists(".factoria/review/sheet-0001"));
+    };
+    fails(Json::object(), "reference");
+    fails(Json{{"reference", "references/mod.png"}}, "references/mood.png");  // did you mean
+    fails(Json{{"reference", "palette"}}, "no style reference rules \"palette\"");
+    fails(Json{{"reference", "references/mood.png"}, {"scene", "scenes/levl.scene.json"}}, "scenes/level.scene.json");
+    fails(Json{{"reference", "references/mood.png"}, {"at", Json::array({0, -1})}}, "/at/1");
+    fails(Json{{"reference", "references/mood.png"}, {"at", 1e6}}, "/at");
+    fails(Json{{"reference", "references/mood.png"}, {"size", 5}}, "/size");
+    fails(Json{{"reference", "references/mood.png"}, {"scne", "x"}}, "scne");
+    fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, 500})}}, "/at/1");
+    fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, 500})}}, "past the end");
+}
+
+TEST_CASE("review.compare: the game against a picture, stored as a sheet, the same numbers twice") {
+    ReviewProject p;
+    write_compare_scene(p);
+    Json args =
+        Json{{"reference", "references/mood.png"}, {"scene", "scenes/level.scene.json"}, {"at", Json::array({0, 0.5})}};
+    CommandResult r = p.call("review.compare", args);
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["id"] == "sheet-0001");
+    CHECK(r.result["complete"] == true);
+    CHECK_FALSE(r.result.contains("missing"));
+    REQUIRE(r.result["pairs"].size() == 2);
+    CHECK(r.result["pairs"][1]["at"] == 0.5);
+    REQUIRE(r.result["differences"].size() == 5);
+    for (std::size_t i = 1; i < 5; ++i)
+        CHECK(r.result["differences"][i - 1]["severity"].get<double>() >=
+              r.result["differences"][i]["severity"].get<double>());
+    CHECK(r.result["differences"][0]["fix"].get<std::string>().size() > 10);
+    CHECK(r.result["reference"]["kind"] == "image");
+    // the picture and the pair pictures are in the store, and the sheet is a sheet for review.list and review.info
+    const std::string dir = r.result["dir"].get<std::string>();
+    CHECK(p.exists(dir + "/sheet.png"));
+    CHECK(p.exists(r.result["pairs"][0]["game"].get<std::string>()));
+    CHECK(p.exists(r.result["pairs"][0]["reference"].get<std::string>()));
+    const Image sheet = read_png(p.file(dir + "/sheet.png"));
+    CHECK(sheet.width == r.result["picture"]["width"].get<int>());
+    CHECK(p.ok("review.list", Json::object())["sheets"][0]["meta"]["kind"] == "compare");
+    CHECK(p.ok("review.info", Json{{"sheet", "latest"}})["items"].size() == 2);
+    // the game's blue hero is in the captured picture
+    const Image game = read_png(p.file(r.result["pairs"][0]["game"].get<std::string>()));
+    int blue = 0;
+    for (int y = 0; y < game.height; ++y)
+        for (int x = 0; x < game.width; ++x)
+            if (near_color(game, x, y, 0, 0, 255, 40)) ++blue;
+    CHECK(blue > 50);
+    // deterministic: another call measures the same
+    CommandResult again = p.call("review.compare", args);
+    REQUIRE_MESSAGE(again.ok, again.error.dump());
+    CHECK(again.result["id"] == "sheet-0002");
+    CHECK(again.result["differences"] == r.result["differences"]);
+    CHECK(again.result["pairs"][1]["differences"] == r.result["pairs"][1]["differences"]);
+    CHECK(p.ok("review.cleanup", Json{{"dryRun", true}})["skipped"].empty());
+}
+
+TEST_CASE("review.compare: a video gives the frame at the same moment, an authority name picks the style reference") {
+    ReviewProject p;
+    write_compare_scene(p);
+    write_all(p.file("assets/video/clip.mpg"), read_all(FA_VIDEO_FIXTURE));
+    write_all(p.file("assets.json"), R"({"style":{"references":["assets/video/clip.mpg"]}})");
+    CommandResult r =
+        p.call("review.compare",
+               Json{{"reference", "look"}, {"scene", "scenes/level.scene.json"}, {"at", Json::array({0, 0.3})}});
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["reference"]["kind"] == "video");
+    CHECK(r.result["reference"]["authority"] == "look");
+    CHECK(r.result["reference"]["path"] == "assets/video/clip.mpg");
+    REQUIRE(r.result["pairs"].size() == 2);
+    // two different moments of a video are two different frames
+    CHECK(read_all(p.file(r.result["pairs"][0]["reference"].get<std::string>())) !=
+          read_all(p.file(r.result["pairs"][1]["reference"].get<std::string>())));
 }

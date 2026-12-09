@@ -147,6 +147,8 @@ void register_bake_sheet_command(CommandRegistry& registry, const std::string& p
 void register_contact_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.contact_sheet
 void register_review_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // review.sheet, review.pick, review.list, review.info
+void register_review_compare_command(CommandRegistry& registry,
+                                     const std::string& projectDir);  // review.compare (review_compare.cpp)
 void register_preview_scene_command(CommandRegistry& registry,
                                     const std::string& projectDir);  // assets.preview_in_scene
 void register_music_commands(

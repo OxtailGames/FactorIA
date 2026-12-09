@@ -9244,6 +9244,25 @@ review.sheet runs it by itself after each new sheet; call it to see what it woul
 | `orphanMinutes` | integer | no | Remove a sheet folder without a manifest once nothing in it changed for this many minutes. 0: leave them. Default 60. |
 | `dryRun` | boolean | no | Report what would be removed and remove nothing. Default false. |
 
+### `review.compare` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Capture the game next to a reference picture or video and list the biggest differences: palette, value, saturation, silhouette and UI scale.
+
+Capabilities: read, writeProject
+
+Measures and shows; it changes nothing in the game. The game is started headless (fixed steps, engine time), loaded at `scene` and captured after each moment of `at` (engine seconds after the scene loads); each capture is paired with the reference: a picture is used for every moment, a video (.mpg) gives the frame at the same `at`, and an authority name (look, palette, ui, motion, camera) picks the style reference (style.references in assets.json) that rules it. Each pair is measured on both pictures: palette (the dominant colours matched one by one in OKLab, and the reference colours the game lacks), value (median lightness and the 5th to 95th percentile range), saturation (median chroma and spread), silhouette (edge density and foreground coverage) and uiScale (the game's widgets from ui.state; the reference side is never guessed from pixels, so it is reported measured:false with the reason). Every difference has the numbers of both sides, a `severity` from 0 to 1 (how each is scaled is in the doc of compare_images, fa/tooling/image_compare.h), a one-line `summary` and a `fix` hint; the list is sorted, biggest first, and averages the measured pairs. The pictures are stored as a review sheet (.factoria/review/sheet-NNNN/): sheet.png shows game | reference for every pair with the top differences under it, and each pair's two pictures are kept next to it; review.list, review.info and review.cleanup see it. Nothing of the reference is copied into the game. `complete` is false when a moment could not be captured or a video frame was missing (`missing` says which): the numbers then cover only the pairs listed, never read a missing pair as a match. Result: {id, dir, picture: {path, width, height}, reference: {path, kind, authority?, duration?}, scene, size, pairs: [{at, game, reference, differences}], differences: [{dimension, measured, game, reference, severity, summary, fix, details}], complete, missing?, warnings, nextSteps, $image}. Needs a graphics device (from the editor it runs in a child process). Example: review.compare {"reference":"references/mood.png","at":[0,3]}
+
+Errors name the argument by JSON pointer: an unknown reference (with the closest pictures, videos and authority names), an authority no style reference rules, a moment past the end of the video, a scene that does not exist.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reference` | string | yes | The picture (PNG, JPG, BMP, TGA) or .mpg video of the project to compare the game with, or one of look, palette, ui, motion, camera: the first style reference that rules that authority. Path the command reads. |
+| `scene` | string | no | Project path of the scene to capture. Default: the project's mainScene. Path the command reads. |
+| `at` | any | no | Engine seconds after the scene loads at which the game is captured: a number or a list of up to 8. A video reference gives the frame at the same time. Default [0]. |
+| `size` | integer | no | The longer side, in pixels, the pictures are compared and shown at (default 256). Pictures of other sizes are resampled to it. |
+
 ### `review.info`
 
 Since 0.18.0.

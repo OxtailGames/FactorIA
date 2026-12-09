@@ -344,3 +344,16 @@ review.pick {"sheet":"latest","n":2}                                            
     do not call a pick yourself, a second pick of an answered sheet fails;
   - otherwise wait until they tell you the number in the conversation, and only then call `review.pick {"sheet":..., "n":...}`, or
     `assets.pick {"slot":..., "n":...}` for a sheet of asset candidates (never `review.pick` on those: it refuses them).
+
+#### Compare with a reference
+
+When the game must look like something (a picture or a video in the project, listed in `style.references`), do not judge it by eye
+alone: `review.compare {"reference":"references/mood.png","at":[0,3]}` starts the game headless, captures it after each moment of
+`at` (engine seconds after the scene loads), puts each capture next to the reference (a video gives its frame at the same `at`) and
+lists the differences per dimension, biggest first: `palette` (and the reference colours the game lacks), `value`, `saturation`,
+`silhouette` and `uiScale`. Every difference has both numbers, a `severity` from 0 to 1, a one-line `summary` and a `fix` hint. The
+picture (game | reference per pair) is a review sheet: show it. For the artCritic the loop is: compare, **fix the biggest difference
+first** (the first of `differences`, with its `fix`), compare again and stop when the top severity is small; a result with
+`complete: false` lists in `missing` what could not be compared, so never read it as a match. It measures and shows only: nothing of
+the reference is copied into the game, and `uiScale` has no number for the reference side (a picture has no widgets to measure).
+`reference` may also be an authority name (`look`, `palette`, `ui`, `motion`, `camera`): the style reference that rules it.

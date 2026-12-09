@@ -2122,6 +2122,7 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
                                             {"review.cleanup", capability_sets::writes_project()},
                                             {"review.list", capability_sets::reads()},
                                             {"review.info", capability_sets::reads()}});
+    register_review_compare_command(registry, projectDir);
 }
 
 }  // namespace fa::assets_detail
