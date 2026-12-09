@@ -1489,6 +1489,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_model_hair_commands(registry, projectDir);
     register_model_import_clean_command(registry, projectDir);
     register_model_impostor_command(registry, projectDir);
+    register_validate_model_command(registry, projectDir);
     {
         CommandInfo info;
         info.name = "model.game_ready";

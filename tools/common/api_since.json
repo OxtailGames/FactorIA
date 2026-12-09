@@ -1397,6 +1397,7 @@
     "assets.spectrogram": "0.16.0",
     "assets.subset_font": "0.3.0",
     "assets.synth_sound": "0.3.0",
+    "assets.validate_model": "unreleased",
     "audio.bake": "0.16.0",
     "audio.beats": "0.52.0",
     "audio.bus": "0.3.0",

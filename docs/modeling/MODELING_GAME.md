@@ -105,6 +105,11 @@ A workflow that needs no eyes on the screen: `model.create` or `model.edit`, the
 unexpected, then `model.preview` with `mode: "shaded_wireframe"` to see the triangles, and `model.bake`. A model whose check is
 clean can still look wrong: the picture is the check for how it looks.
 
+`model.check` measures a model document. A `.glb` or `.gltf` you got from outside is checked by `assets.validate_model
+{path}` (docs/assets/ASSETS_IMPORT.md, "Checking a model file: assets.validate_model"): it reports broken accessors, NaN,
+wrong joints, missing UVs, a wrong unit or up axis and the like with a hint each, and `model.import_clean` then cleans a
+mesh that loads.
+
 ## Compare with a reference picture: `model.compare_reference`
 
 When a model is meant to look like a picture (a concept drawing, a photo, a sprite sheet cell), `model.compare_reference` draws the
