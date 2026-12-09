@@ -580,6 +580,12 @@ struct HeadlessRunOptions {
     // Called after each frame is written to the video, with the frames written so far and the frames the run was asked
     // for (a run that quits early ends below the total). The CLI prints it as progress lines.
     std::function<void(int written, int total)> videoProgress;
+    // A timeline document (*.timeline.json) to play: it starts at frame 0 of the run (timeline.play), so a recording (videoOutPath)
+    // shows the trailer or cut-scene as a player sees it. With `framesFromTimeline` the run ends when the timeline does,
+    // whatever `frames` says; the entities it names are checked first and a wrong one is an error with
+    // "did you mean". The report has "timeline": {path, duration, ended}.
+    std::string timeline;
+    bool framesFromTimeline = false;
     bool failOnScriptError = true;
     // The script watchdog stopped a callback (ScriptSystem::watchdog_cuts): the run is not valid (its result depends on the
     // machine's speed), so the exit code is 1 and the report has "watchdogCuts" and "replayValid": false. Only a tool that

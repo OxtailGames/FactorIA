@@ -6,13 +6,13 @@
 // errors that name the file and the JSON pointer and say how to fix it (parse_timeline, load_timeline cached by path, time and size,
 // like vfx.h). sample_timeline() and step_timeline() are PURE functions of the document and a time: they say what is on screen and
 // what starts when, they touch no world and use no clock or random numbers. update_timeline() is the system that applies them to a
-// World once per FIXED step (implemented with the runtime, fa_runtime), so the same timeline at the same steps does the same on every
+// World once per FIXED step (in this module; the engine fills TimelineHost, timeline_commands.cpp of fa_runtime), so the same timeline at the same steps does the same on every
 // run and platform, and a recording is exactly what a player sees.
 //
 // ---- The commands this milestone (M86) adds, by name, so every package agrees ----
 //   runtime (engine/runtime):   timeline.play {entity | path, ...}   timeline.stop   timeline.seek {t}   timeline.state
 //                               (the JS API fa.timeline.play / stop / seek calls them)
-//   authoring (tools/authoring): timeline.create   timeline.set (duration, doc, markers)   timeline.add_track   timeline.remove_track   timeline.set_track
+//   authoring (tools/authoring): timeline.create   timeline.add_track   timeline.remove_track   timeline.set_track
 //                               timeline.set_keys   timeline.remove_keys   timeline.move_keys   timeline.add_item
 //                               timeline.set_item   timeline.remove_item   timeline.restore (the undo payload)
 //                               timeline.check   timeline.snap (beat / bar snapping, M86.3)
@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,7 +58,7 @@ namespace fa {
 // ------------------------------------------------------------------------------------------------------------ limits --
 constexpr double kTimelineMaxDuration = 3600.0;  // seconds: the longest a timeline may last
 constexpr double kTimelineMinLoop =
-    0.1;  // a looping timeline shorter than this is an error (it would restart every step)
+    0.1;  // a timeline shorter than this does not loop (update_timeline plays it once and says so in the log)
 constexpr int kTimelineMaxTracks = 64;
 constexpr int kTimelineMaxItems = 2000;  // items in ONE track
 constexpr int kTimelineMaxKeys = 20000;  // keys in ONE property track
@@ -251,7 +252,9 @@ struct TimelineStep {
 // fires nothing: set the time and call the next step without `fromStart`. A looping timeline wraps when the new time reaches
 // `duration` or more: it fires (time, duration] and then [0, rest] (an item at 0 fires again at each lap), up to kTimelineMaxWraps
 // laps per call (a dt longer than that many laps keeps the rest of the time modulo the duration and fires no more: a count, not a
-// clock). A non-looping timeline fires up to `duration` and reports `ended`. Muted tracks fire nothing.
+// clock). A non-looping timeline fires up to `duration` and reports `ended`. Muted tracks fire nothing. A NaN or infinite `dt` or
+// `time` counts as 0. The window is exact only when each step starts at the `time` the step before returned, bit for bit: a caller
+// keeps that time as a double (update_timeline: TimelineRuntime::clock) and never reads it back from a float.
 TimelineStep step_timeline(const TimelineDoc& doc, double time, double dt, bool loop, bool fromStart = false);
 
 // ------------------------------------------------------------------------------------------------------------ system --
@@ -259,27 +262,50 @@ TimelineStep step_timeline(const TimelineDoc& doc, double time, double dt, bool 
 struct TimelineHost {
     // Plays a one-shot sound; returns false when it could not start (logged by the caller once).
     std::function<bool(const std::string& file, float volume, const std::string& bus)> play_sound;
-    // Starts a music file or song; `gain` follows the item's fades, and is set again by update_timeline while the music plays.
-    std::function<bool(const std::string& file, float gain)> play_music;
-    std::function<void(float gain)> set_music_gain;
-    std::function<void()> stop_music;
+    // Music of the Timeline `timeline` (each Timeline has its own: a song of its own, and the one music track of the mixer when it is
+    // the last to start a music file). play_music starts a music file or song; `gain` follows the item's fades, and
+    // set_music_gain sets it again every step while the music plays (0 while the timeline does not advance: paused, time.scale 0,
+    // `playing` false). stop_music ends the music this Timeline started. The mixer has no start position for music: it always
+    // starts from its beginning, however late in the item the timeline is when it starts the music (after a seek or `from`).
+    std::function<bool(Entity timeline, const std::string& file, float gain)> play_music;
+    std::function<void(Entity timeline, float gain)> set_music_gain;
+    std::function<void(Entity timeline)> stop_music;
+    // Called at the start of every update_timeline: drops what the host holds for Timeline entities that are gone (destroyed, or
+    // the scene was reloaded): their overlay entities and their music.
+    std::function<void()> sweep;
     // Starts an animation clip on an entity (the Animator's play, with the item's speed and loop).
     std::function<bool(Entity entity, const std::string& clip, float speed, bool loop)> play_animation;
     // Calls a command; returns "" when it worked, else what went wrong.
     std::function<std::string(const std::string& command, const Json& args)> call;
-    // Sends the game event `name` with `data` (the item's data plus {timeline, entity, time}) to the scripts.
+    // Sends the game event `name` with `data` (the item's data plus {timeline: the entity's id, time}; "timeline.ended" carries {id, path, time}) to the scripts. Unset (the game): update_timeline
+    // pushes it to world.events().game itself, which is where scripts hear it.
     std::function<void(const std::string& name, const Json& data)> send_event;
-    // Every step, with what is on screen (cards and fades): the renderer or the recorder draws it as an overlay.
+    // Every step that changes the picture, with what is on screen (cards and fades); an EMPTY sample means "remove them". The game
+    // draws it as an overlay of entities (timeline_commands.cpp), so a recording shows exactly what a player sees.
     std::function<void(Entity timeline, const TimelineSample& sample)> present;
     // Where the documents come from. Unset (the game): load_timeline. The editor sets it to play the document it is editing from
     // memory. An empty pointer is a document that cannot be read (logged once, nothing plays).
     std::function<std::shared_ptr<const TimelineDoc>(const std::string& path)> load;
 };
 
-// Advances every playing Timeline by `dt` seconds (dt 0: only a change of `playing` or `path` applies) with the world's clock only:
-// loads its document, steps it (step_timeline, dt times Timeline.speed), writes the property tracks into the world (the reflected
-// fields, so a camera track moves the Camera component, never the renderer), and sends the one-shot items and the sampled cards and
-// fades to the host. At the end it clears `playing`. Run once per FIXED step, like update_vfx. Declared here and defined in fa_runtime, so scene code can name it without depending on the runtime.
+// Advances every playing Timeline by `dt` seconds (dt 0: only a change of `playing`, `path` or `time` applies) with the world's clock
+// only: loads its document, steps it (step_timeline, dt times Timeline.speed) from TimelineRuntime::clock (a double; Timeline.time is
+// its float mirror, and a `time` somebody assigned is a seek: the clock jumps there and nothing fires), writes the property tracks
+// into the world (the reflected fields, so a camera track moves the Camera component, never the renderer), and sends the one-shot
+// items and the sampled cards and fades to the host. At the end it sends the game event "timeline.ended" {id, path, time} and clears
+// `playing`; the last picture stays (fades hold) until the timeline plays again or is stopped. Run once per FIXED step, like
+// update_vfx, after the animators, the sprite animators and the particles (a track wins over a clip that animates the same field).
+// A Timeline whose entity is not active in the hierarchy does not advance and shows nothing (its music stops, its cards and fades go).
+// Defined in fa_scene (timeline.cpp).
 void update_timeline(World& world, float dt, const TimelineHost& host);
+
+// What the commands and scripts do to a Timeline component. All act on the component and take effect at the next update_timeline.
+// play: loads the document now (errors name the file and JSON pointer), starts from `from` seconds (clamped to the duration; the
+// items before it do not fire, the one at `from` does), `loop` (when set) replaces Timeline.loop. A Timeline playing already starts
+// over. stop: ends it where it is, stops its music and removes its cards and fades. seek: moves to `t` seconds (clamped), applies
+// the property tracks there and fires nothing; a timeline that had ended and is sought before its end can play on.
+Result<void> timeline_play(World& world, Entity e, double from = 0.0, std::optional<bool> loop = {});
+void timeline_stop(World& world, Entity e);
+Result<void> timeline_seek(World& world, Entity e, double t);
 
 }  // namespace fa

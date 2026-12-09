@@ -515,6 +515,10 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`render.reset_post_history`](commands/game.md#renderreset_post_history-modifies-state): Start again the history of the custom post passes that read their own output of the frame before (fa_history). _Since 0.32.0._
 - [`render.supports`](commands/game.md#rendersupports): What this renderer can do on this graphics backend and GPU: float targets, linear colour, HDR output, post effects. _Since 0.31.0._
 - [`render.upscaler`](commands/game.md#renderupscaler-modifies-state): Reads or changes the upscaler setting: how a picture drawn at a lower resolution reaches the screen. _Since 0.36.0._
+- [`timeline.play`](commands/game.md#timelineplay-modifies-state): Play a timeline document (*.timeline.json) from its start, or from `from` seconds. _Not released yet._
+- [`timeline.seek`](commands/game.md#timelineseek-modifies-state): Move a timeline to a time and show the picture there; nothing fires. _Not released yet._
+- [`timeline.state`](commands/game.md#timelinestate): Which timelines play, and where they are. _Not released yet._
+- [`timeline.stop`](commands/game.md#timelinestop-modifies-state): Stop a playing timeline where it is. _Not released yet._
 - [`vfx.budget`](commands/game.md#vfxbudget): What an effect document costs on a phone: live particles and the screen they cover, with the fixes. _Since 0.17.0._
 - [`vfx.check`](commands/game.md#vfxcheck): Read an effect document (*.vfx.json) and list every problem, with its JSON pointer and the fix. _Since 0.17.0._
 - [`vfx.filmstrip`](commands/game.md#vfxfilmstrip-modifies-state): Film an effect playing in the game: one picture with a grid of frames, to see its timing and look at once. _Since 0.17.0._

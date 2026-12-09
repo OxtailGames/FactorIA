@@ -3632,6 +3632,68 @@
     },
     {
      "kind": "interface",
+     "name": "TimelineState",
+     "doc": "One Timeline component as timeline.state() and the other timeline calls report it.",
+     "members": [
+      {
+       "sig": "id: string",
+       "doc": "The entity's id."
+      },
+      {
+       "sig": "path: string",
+       "doc": "The document the Timeline plays."
+      },
+      {
+       "sig": "playing: boolean",
+       "doc": "True while it advances."
+      },
+      {
+       "sig": "ended: boolean",
+       "doc": "True when a timeline that does not loop reached its end and has not played since."
+      },
+      {
+       "sig": "time: number",
+       "doc": "Seconds into the timeline (rounded to milliseconds)."
+      },
+      {
+       "sig": "duration: number",
+       "doc": "Length of the document in seconds; 0 until the first step after it was started."
+      },
+      {
+       "sig": "loop: boolean",
+       "doc": "Whether it starts again at the end."
+      },
+      {
+       "sig": "speed: number",
+       "doc": "Timeline.speed."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "TimelineAPI",
+     "doc": "Timeline documents (*.timeline.json, docs/animation/ANIMATION_TIMELINE.md): tracks on one time line (entity and camera moves, cards, fades, sounds, music, events, commands). The same as the timeline.* commands; the timeline follows the game clock in fixed steps.",
+     "members": [
+      {
+       "sig": "play(target?: Entity | string, options?: { from?: number; loop?: boolean }): TimelineState",
+       "doc": "Plays a timeline from its start (or from `options.from` seconds; its items at that time fire, the ones before do not). `target` is an Entity with a Timeline component (or its id), or the path of a document (a string ending in \".timeline.json\"): a path plays it on the Timeline entity that already has it, or on one the call makes. Without a target it is the only Timeline of the scene. `loop` replaces Timeline.loop. The file is read and checked now: an unreadable or invalid one throws with the JSON pointer of the problem. At its end it sends the game event \"timeline.ended\" {id, path, time}, so a script can wait for it with world.on."
+      },
+      {
+       "sig": "stop(entity?: Entity | string): void",
+       "doc": "Stops a timeline where it is (every playing one without an argument): its music stops and its cards and fades go. What its property tracks wrote stays. No \"timeline.ended\" event."
+      },
+      {
+       "sig": "seek(t: number, entity?: Entity | string): TimelineState",
+       "doc": "Moves a timeline to `t` seconds (clamped to its length). Its property tracks, cards and fades show that time at the next step; no sound, event or command of the time skipped fires."
+      },
+      {
+       "sig": "state(entity?: Entity | string): TimelineState[]",
+       "doc": "The Timeline components of the scene (or of `entity`): id, path, playing, ended, time, duration, loop, speed."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "UiEvent",
      "doc": "What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).",
      "members": [
@@ -5245,6 +5307,12 @@
      "name": "vfx",
      "type": "VfxAPI",
      "doc": "Effect documents (*.vfx.json): several emitters, a light flash, sounds and commands on one timeline, played with one call."
+    },
+    {
+     "kind": "const",
+     "name": "timeline",
+     "type": "TimelineAPI",
+     "doc": "Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call."
     },
     {
      "kind": "const",

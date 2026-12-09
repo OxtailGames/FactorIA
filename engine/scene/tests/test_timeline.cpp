@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -72,9 +73,11 @@ void fails_at(const Json& j, const std::string& pointer, const std::string& mess
     const TimelineIssue* i = find_issue(issues, pointer);
     REQUIRE_MESSAGE(i != nullptr, "no issue at " << pointer << " in: " << j.dump());
     CHECK_MESSAGE(i->error, pointer);
-    CHECK_MESSAGE(i->message.find(message) != std::string::npos, pointer << ": '" << i->message << "' lacks '" << message << "'");
+    CHECK_MESSAGE(i->message.find(message) != std::string::npos,
+                  pointer << ": '" << i->message << "' lacks '" << message << "'");
     CHECK_MESSAGE(!i->hint.empty(), pointer << " has no hint");
-    CHECK_MESSAGE(i->hint.find(hint) != std::string::npos, pointer << ": hint '" << i->hint << "' lacks '" << hint << "'");
+    CHECK_MESSAGE(i->hint.find(hint) != std::string::npos,
+                  pointer << ": hint '" << i->hint << "' lacks '" << hint << "'");
     if (!r.ok()) CHECK_MESSAGE(r.error().message.find("t.timeline.json") != std::string::npos, r.error().message);
 }
 
@@ -155,100 +158,144 @@ TEST_CASE("timeline: errors name the file, the JSON pointer, and say how to fix 
     // the file
     fails_at(Json::array(), "", "must be a JSON object", "factoria.timeline/1");
     fails_at(Json::parse(R"({"duration": 5, "tracks": []})"), "/format", "missing `format`", "Add \"format\"");
-    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "tracks": []})"), "/duration", "missing `duration`", "\"duration\": 30");
-    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 0, "tracks": []})"), "/duration", "above 0", "duration");
-    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 9000, "tracks": []})"), "/duration", "up to 3600");
-    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 5})"), "/tracks", "missing `tracks`", "\"tracks\": []");
-    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 5, "tracks": [], "track": []})"), "/track", "unknown key", "tracks");
+    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "tracks": []})"), "/duration", "missing `duration`",
+             "\"duration\": 30");
+    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 0, "tracks": []})"), "/duration", "above 0",
+             "duration");
+    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 9000, "tracks": []})"), "/duration",
+             "up to 3600");
+    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 5})"), "/tracks", "missing `tracks`",
+             "\"tracks\": []");
+    fails_at(Json::parse(R"({"format": "factoria.timeline/1", "duration": 5, "tracks": [], "track": []})"), "/track",
+             "unknown key", "tracks");
     // a track
     fails_at(one_track(R"(5)"), "/tracks/0", "must be an object", "kind");
     fails_at(one_track(R"({"items": []})"), "/tracks/0/kind", "needs a `kind`", "property");
     fails_at(one_track(R"({"kind": "cards"})"), "/tracks/0/kind", "unknown track kind", "card");
     fails_at(one_track(R"({"kind": "card", "keys": []})"), "/tracks/0/keys", "unknown key", "property track");
-    fails_at(one_track(R"({"kind": "sound", "entity": "x"})"), "/tracks/0/entity", "unknown key", "Only property and animation");
-    fails_at(one_track(R"({"kind": "property", "component": "Transform", "field": "position", "items": []})"), "/tracks/0/items",
-             "unknown key", "`keys`");
-    fails_at(one_track(R"({"kind": "card", "name": "a"}, {"kind": "fade", "name": "a"})"), "/tracks/1/name", "two tracks are called 'a'", "own `name`");
+    fails_at(one_track(R"({"kind": "sound", "entity": "x"})"), "/tracks/0/entity", "unknown key",
+             "Only property and animation");
+    fails_at(one_track(R"({"kind": "property", "component": "Transform", "field": "position", "items": []})"),
+             "/tracks/0/items", "unknown key", "`keys`");
+    fails_at(one_track(R"({"kind": "card", "name": "a"}, {"kind": "fade", "name": "a"})"), "/tracks/1/name",
+             "two tracks are called 'a'", "own `name`");
     fails_at(one_track(R"({"kind": "card", "muted": 1})"), "/tracks/0/muted", "true or false");
     fails_at(one_track(R"({"kind": "card", "items": 3})"), "/tracks/0/items", "must be an array");
-    fails_at(one_track(R"({"kind": "property", "entity": "a//b", "field": "position", "keys": [{"t": 0, "value": [0, 0, 0]}]})"),
-             "/tracks/0/entity", "empty name", "single '/'");
+    fails_at(
+        one_track(
+            R"({"kind": "property", "entity": "a//b", "field": "position", "keys": [{"t": 0, "value": [0, 0, 0]}]})"),
+        "/tracks/0/entity", "empty name", "single '/'");
     // property tracks use the clip reader: its pointers, under the track
-    fails_at(one_track(R"({"kind": "property", "field": "position", "keys": [{"t": 0, "value": [0, 0, 0]}, {"t": 99, "value": [0, 0, 0]}]})"),
-             "/tracks/0/keys/1/t", "past the clip's duration", "Raise");
-    fails_at(one_track(R"({"kind": "property", "field": "pos", "keys": [{"t": 0, "value": 1}]})"), "/tracks/0/field", "no field 'pos'", "position");
-    fails_at(one_track(R"({"kind": "property", "component": "Sprit", "field": "color", "keys": [{"t": 0, "value": 1}]})"),
-             "/tracks/0/component", "unknown component", "Sprite");
+    fails_at(
+        one_track(
+            R"({"kind": "property", "field": "position", "keys": [{"t": 0, "value": [0, 0, 0]}, {"t": 99, "value": [0, 0, 0]}]})"),
+        "/tracks/0/keys/1/t", "past the clip's duration", "Raise");
+    fails_at(one_track(R"({"kind": "property", "field": "pos", "keys": [{"t": 0, "value": 1}]})"), "/tracks/0/field",
+             "no field 'pos'", "position");
+    fails_at(
+        one_track(R"({"kind": "property", "component": "Sprit", "field": "color", "keys": [{"t": 0, "value": 1}]})"),
+        "/tracks/0/component", "unknown component", "Sprite");
     fails_at(one_track(R"({"kind": "property", "entity": "a", "field": "rotation.z", "keys": [{"t": 0, "value": 1}]},
                           {"kind": "property", "entity": "a", "field": "rotation.z", "keys": [{"t": 0, "value": 2}]})"),
              "/tracks/1/field", "already driven");
     // items
-    fails_at(one_track(R"({"kind": "event", "items": [{"name": "x"}]})"), "/tracks/0/items/0/at", "needs `at`", "Example");
-    fails_at(one_track(R"({"kind": "event", "items": [{"at": 11, "name": "x"}]})"), "/tracks/0/items/0/at", "0 to the timeline's duration");
-    fails_at(one_track(R"({"kind": "event", "items": [{"at": 1, "name": "x", "clip": "walk"}]})"), "/tracks/0/items/0/clip",
-             "unknown key", "animation track");
-    fails_at(one_track(R"({"kind": "event", "items": [{"at": 1}]})"), "/tracks/0/items/0/name", "`name` is missing", "world.on");
-    fails_at(one_track(R"({"kind": "event", "items": [{"at": 1, "name": "x", "data": []}]})"), "/tracks/0/items/0/data", "must be an object");
+    fails_at(one_track(R"({"kind": "event", "items": [{"name": "x"}]})"), "/tracks/0/items/0/at", "needs `at`",
+             "Example");
+    fails_at(one_track(R"({"kind": "event", "items": [{"at": 11, "name": "x"}]})"), "/tracks/0/items/0/at",
+             "0 to the timeline's duration");
+    fails_at(one_track(R"({"kind": "event", "items": [{"at": 1, "name": "x", "clip": "walk"}]})"),
+             "/tracks/0/items/0/clip", "unknown key", "animation track");
+    fails_at(one_track(R"({"kind": "event", "items": [{"at": 1}]})"), "/tracks/0/items/0/name", "`name` is missing",
+             "world.on");
+    fails_at(one_track(R"({"kind": "event", "items": [{"at": 1, "name": "x", "data": []}]})"), "/tracks/0/items/0/data",
+             "must be an object");
     fails_at(one_track(R"({"kind": "event", "items": [7]})"), "/tracks/0/items/0", "must be an object");
-    fails_at(one_track(R"({"kind": "animation", "items": [{"at": 1}]})"), "/tracks/0/items/0/clip", "`clip` is missing", "Animator");
-    fails_at(one_track(R"({"kind": "animation", "items": [{"at": 1, "clip": "a", "speed": 99}]})"), "/tracks/0/items/0/speed", "0.05 to 20");
-    fails_at(one_track(R"({"kind": "sound", "items": [{"at": 1}]})"), "/tracks/0/items/0/sound", "`sound` is missing", "whoosh");
-    fails_at(one_track(R"({"kind": "sound", "items": [{"at": 1, "sound": "a.wav", "volume": 2}]})"), "/tracks/0/items/0/volume", "0 to 1");
-    fails_at(one_track(R"({"kind": "sound", "items": [{"at": 1, "sound": "a.wav", "bus": ""}]})"), "/tracks/0/items/0/bus", "mixer bus", "sfx");
+    fails_at(one_track(R"({"kind": "animation", "items": [{"at": 1}]})"), "/tracks/0/items/0/clip", "`clip` is missing",
+             "Animator");
+    fails_at(one_track(R"({"kind": "animation", "items": [{"at": 1, "clip": "a", "speed": 99}]})"),
+             "/tracks/0/items/0/speed", "0.05 to 20");
+    fails_at(one_track(R"({"kind": "sound", "items": [{"at": 1}]})"), "/tracks/0/items/0/sound", "`sound` is missing",
+             "whoosh");
+    fails_at(one_track(R"({"kind": "sound", "items": [{"at": 1, "sound": "a.wav", "volume": 2}]})"),
+             "/tracks/0/items/0/volume", "0 to 1");
+    fails_at(one_track(R"({"kind": "sound", "items": [{"at": 1, "sound": "a.wav", "bus": ""}]})"),
+             "/tracks/0/items/0/bus", "mixer bus", "sfx");
     // cards
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "text": "x"}]})"), "/tracks/0/items/0/duration", "needs `duration`", "seconds");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 0, "text": "x"}]})"), "/tracks/0/items/0/duration", "above 0");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 9, "duration": 3, "text": "x"}]})"), "/tracks/0/items/0/duration",
-             "after the timeline's duration", "at most 1.00 s");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2}]})"), "/tracks/0/items/0/text", "needs `text`", "words");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "fadeIn": 1.5, "fadeOut": 1.5}]})"),
-             "/tracks/0/items/0/fadeOut", "longer than the card's duration", "Shorten");
+    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "text": "x"}]})"), "/tracks/0/items/0/duration",
+             "needs `duration`", "seconds");
+    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 0, "text": "x"}]})"),
+             "/tracks/0/items/0/duration", "above 0");
+    fails_at(one_track(R"({"kind": "card", "items": [{"at": 9, "duration": 3, "text": "x"}]})"),
+             "/tracks/0/items/0/duration", "after the timeline's duration", "at most 1.00 s");
+    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2}]})"), "/tracks/0/items/0/text",
+             "needs `text`", "words");
+    fails_at(
+        one_track(
+            R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "fadeIn": 1.5, "fadeOut": 1.5}]})"),
+        "/tracks/0/items/0/fadeOut", "longer than the card's duration", "Shorten");
     fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "style": {"size": 5}}]})"),
              "/tracks/0/items/0/style/size", "fraction of the screen height");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "style": {"align": "middle"}}]})"),
+    fails_at(one_track(
+                 R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "style": {"align": "middle"}}]})"),
              "/tracks/0/items/0/style/align", "left", "center");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "style": {"colour": "red"}}]})"),
-             "/tracks/0/items/0/style/colour", "unknown key", "color");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "style": {"color": "notacolor"}}]})"),
-             "/tracks/0/items/0/style/color", "not a colour", "#rrggbb");
+    fails_at(
+        one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "style": {"colour": "red"}}]})"),
+        "/tracks/0/items/0/style/colour", "unknown key", "color");
+    fails_at(
+        one_track(
+            R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "style": {"color": "notacolor"}}]})"),
+        "/tracks/0/items/0/style/color", "not a colour", "#rrggbb");
     fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "x", "position": [2, 0.5]}]})"),
              "/tracks/0/items/0/position", "from 0 to 1", "bottom centre");
     // per-word timing
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "words": [{"t": 1, "text": "a"}, {"t": 0.5, "text": "b"}]}]})"),
-             "/tracks/0/items/0/words/1/t", "before the previous word", "ascending");
+    fails_at(
+        one_track(
+            R"({"kind": "card", "items": [{"at": 1, "duration": 2, "words": [{"t": 1, "text": "a"}, {"t": 0.5, "text": "b"}]}]})"),
+        "/tracks/0/items/0/words/1/t", "before the previous word", "ascending");
     fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "words": [{"t": 3, "text": "a"}]}]})"),
              "/tracks/0/items/0/words/0/t", "card's duration");
     fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "words": [{"text": "a"}]}]})"),
              "/tracks/0/items/0/words/0/t", "needs `t`");
     fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "words": [{"t": 0}]}]})"),
              "/tracks/0/items/0/words/0/text", "`text` is missing");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "words": []}]})"), "/tracks/0/items/0/words", "at least one word");
-    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "Hello", "words": [{"t": 0, "text": "Bye"}]}]})"),
-             "/tracks/0/items/0/text", "say different things", "Leave `text` out");
+    fails_at(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 2, "words": []}]})"),
+             "/tracks/0/items/0/words", "at least one word");
+    fails_at(
+        one_track(
+            R"({"kind": "card", "items": [{"at": 1, "duration": 2, "text": "Hello", "words": [{"t": 0, "text": "Bye"}]}]})"),
+        "/tracks/0/items/0/text", "say different things", "Leave `text` out");
     // fades and music do not overlap
-    fails_at(one_track(R"({"kind": "fade", "items": [{"at": 1, "duration": 3}, {"at": 2, "duration": 1}]})"), "/tracks/0/items/1/at",
-             "two fades cannot overlap", "another fade track");
-    fails_at(one_track(R"({"kind": "music", "items": [{"at": 1, "music": "a.ogg", "duration": 3}, {"at": 2, "music": "b.ogg"}]})"),
-             "/tracks/0/items/1/at", "one song at a time", "second music track");
+    fails_at(one_track(R"({"kind": "fade", "items": [{"at": 1, "duration": 3}, {"at": 2, "duration": 1}]})"),
+             "/tracks/0/items/1/at", "two fades cannot overlap", "another fade track");
+    fails_at(
+        one_track(
+            R"({"kind": "music", "items": [{"at": 1, "music": "a.ogg", "duration": 3}, {"at": 2, "music": "b.ogg"}]})"),
+        "/tracks/0/items/1/at", "one song at a time", "second music track");
     fails_at(one_track(R"({"kind": "music", "items": [{"at": 1, "music": "a.ogg"}, {"at": 5, "music": "b.ogg"}]})"),
              "/tracks/0/items/1/at", "has no duration and plays");
     fails_at(one_track(R"({"kind": "music", "items": [{"at": 1, "music": "a.ogg", "fadeIn": 6, "fadeOut": 6}]})"),
              "/tracks/0/items/0/fadeOut", "time the music plays");
-    fails_at(one_track(R"({"kind": "fade", "items": [{"at": 1, "duration": 1, "from": 2}]})"), "/tracks/0/items/0/from", "0 (clear) to 1");
+    fails_at(one_track(R"({"kind": "fade", "items": [{"at": 1, "duration": 1, "from": 2}]})"), "/tracks/0/items/0/from",
+             "0 (clear) to 1");
     // commands
-    fails_at(one_track(R"({"kind": "command", "items": [{"at": 1, "command": "assets.import"}]})"), "/tracks/0/items/0/command",
-             "may not call 'assets.import'", "event");
-    fails_at(one_track(R"({"kind": "command", "items": [{"at": 1, "command": "feel.shak"}]})"), "/tracks/0/items/0/command", "may not call", "feel.shake");
-    fails_at(one_track(R"({"kind": "command", "items": [{"at": 1, "command": "feel.shake", "args": 3}]})"), "/tracks/0/items/0/args", "must be an object");
+    fails_at(one_track(R"({"kind": "command", "items": [{"at": 1, "command": "assets.import"}]})"),
+             "/tracks/0/items/0/command", "may not call 'assets.import'", "event");
+    fails_at(one_track(R"({"kind": "command", "items": [{"at": 1, "command": "feel.shak"}]})"),
+             "/tracks/0/items/0/command", "may not call", "feel.shake");
+    fails_at(one_track(R"({"kind": "command", "items": [{"at": 1, "command": "feel.shake", "args": 3}]})"),
+             "/tracks/0/items/0/args", "must be an object");
     // markers
-    fails_at(one_track(R"({"kind": "card"})", R"("markers": [{"t": 99, "name": "x"}])"), "/markers/0/t", "0 to the timeline's duration");
-    fails_at(one_track(R"({"kind": "card"})", R"("markers": [{"t": 1}])"), "/markers/0/name", "`name` is missing", "drop");
+    fails_at(one_track(R"({"kind": "card"})", R"("markers": [{"t": 99, "name": "x"}])"), "/markers/0/t",
+             "0 to the timeline's duration");
+    fails_at(one_track(R"({"kind": "card"})", R"("markers": [{"t": 1}])"), "/markers/0/name", "`name` is missing",
+             "drop");
     fails_at(one_track(R"({"kind": "card"})", R"("markers": 4)"), "/markers", "must be an array");
 }
 
 TEST_CASE("timeline: several problems are all listed, and the Error counts the rest") {
     std::vector<TimelineIssue> issues;
-    auto r = parse_timeline(one_track(R"({"kind": "event", "items": [{"at": 1}, {"at": 2}, {"name": "x"}]})"), "t.timeline.json", &issues);
+    auto r = parse_timeline(one_track(R"({"kind": "event", "items": [{"at": 1}, {"at": 2}, {"name": "x"}]})"),
+                            "t.timeline.json", &issues);
     REQUIRE_FALSE(r.ok());
     CHECK(find_issue(issues, "/tracks/0/items/0/name") != nullptr);
     CHECK(find_issue(issues, "/tracks/0/items/1/name") != nullptr);
@@ -276,11 +323,13 @@ TEST_CASE("timeline: the command whitelist is the effects' plus fade, vfx.play a
 
 TEST_CASE("timeline: the missing files are named with their pointer") {
     auto doc = parse_ok(trailer());
-    auto missing = timeline_missing_assets(*doc, [](const std::string& f) { return f != "assets/sfx/whoosh.wav" && f != "ui.ttf"; });
+    auto missing = timeline_missing_assets(
+        *doc, [](const std::string& f) { return f != "assets/sfx/whoosh.wav" && f != "ui.ttf"; });
     REQUIRE(missing.size() == 1);
     CHECK(missing[0].pointer == "/tracks/5/items/0/sound");
     CHECK(timeline_missing_assets(*doc, [](const std::string&) { return true; }).empty());
-    auto music = timeline_missing_assets(*doc, [](const std::string& f) { return f.find("theme") == std::string::npos; });
+    auto music =
+        timeline_missing_assets(*doc, [](const std::string& f) { return f.find("theme") == std::string::npos; });
     REQUIRE(music.size() == 1);
     CHECK(music[0].pointer == "/tracks/6/items/0/music");
 }
@@ -294,7 +343,8 @@ TEST_CASE("timeline: the entities of a document resolve below the Timeline's ent
     w.add<Camera>(cam);
     Entity hero = w.create("hero", "hero_id");
     w.set_parent(hero, root);
-    auto doc = parse_ok(one_track(R"({"kind": "property", "entity": "cam", "component": "Camera", "field": "fov", "keys": [{"t": 0, "value": 1}]},
+    auto doc = parse_ok(one_track(
+        R"({"kind": "property", "entity": "cam", "component": "Camera", "field": "fov", "keys": [{"t": 0, "value": 1}]},
                                      {"kind": "property", "entity": "hero_id", "component": "Camera", "field": "fov", "keys": [{"t": 0, "value": 1}]},
                                      {"kind": "animation", "entity": "heroo", "items": [{"at": 1, "clip": "a"}, {"at": 2, "clip": "b", "entity": "hero"}]})"));
     CHECK(*resolve_timeline_entity(w, root, "") == root);
@@ -317,9 +367,9 @@ TEST_CASE("timeline: property tracks sample like clip tracks") {
     CHECK(s.properties[0].track == 0);
     CHECK(s.properties[0].value[0] > 0.0f);  // quadOut: the camera moved
     CHECK(s.properties[0].value[0] < 20.0f);
-    CHECK(s.properties[1].value[0] == doctest::Approx(180.0f));  // half of the 4 s spin
+    CHECK(s.properties[1].value[0] == doctest::Approx(180.0f));                            // half of the 4 s spin
     CHECK(sample_timeline(*doc, 15.0).properties[1].value[0] == doctest::Approx(360.0f));  // held after the last key
-    CHECK(sample_timeline(*doc, -3.0).properties[0].value[2] == doctest::Approx(10.0f));    // clamped to the start
+    CHECK(sample_timeline(*doc, -3.0).properties[0].value[2] == doctest::Approx(10.0f));   // clamped to the start
 }
 
 TEST_CASE("timeline: a card is shown from at up to, not including, at + duration, with a linear fade in and out") {
@@ -351,7 +401,8 @@ TEST_CASE("timeline: the words of a card appear at their time and stay") {
     CHECK(sample_timeline(*doc, 10.5).cards[0].text == "Find the light");
     CHECK(sample_timeline(*doc, 10.5).cards[0].wordsShown == 3);
     // a card whose first word starts later shows no text yet
-    auto late = parse_ok(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 3, "words": [{"t": 1, "text": "x"}]}]})"));
+    auto late = parse_ok(
+        one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 3, "words": [{"t": 1, "text": "x"}]}]})"));
     auto s = sample_timeline(*late, 1.5);
     REQUIRE(s.cards.size() == 1);
     CHECK(s.cards[0].text.empty());
@@ -359,7 +410,8 @@ TEST_CASE("timeline: the words of a card appear at their time and stay") {
 }
 
 TEST_CASE("timeline: cards may overlap") {
-    auto doc = parse_ok(one_track(R"({"kind": "card", "items": [{"at": 1, "duration": 4, "text": "a"}, {"at": 2, "duration": 4, "text": "b"}]})"));
+    auto doc = parse_ok(one_track(
+        R"({"kind": "card", "items": [{"at": 1, "duration": 4, "text": "a"}, {"at": 2, "duration": 4, "text": "b"}]})"));
     CHECK(sample_timeline(*doc, 3.0).cards.size() == 2);
 }
 
@@ -369,7 +421,7 @@ TEST_CASE("timeline: a fade runs from `from` to `to`, then holds `to` until the 
     REQUIRE(s.fades.size() == 1);
     CHECK(s.fades[0].color.a == doctest::Approx(1.0f));  // from black
     CHECK(sample_timeline(*doc, 1.0).fades[0].color.a == doctest::Approx(0.5f));
-    CHECK(sample_timeline(*doc, 2.0).fades.empty());  // fully clear: left out
+    CHECK(sample_timeline(*doc, 2.0).fades.empty());   // fully clear: left out
     CHECK(sample_timeline(*doc, 17.9).fades.empty());  // holds 0 between the fades
     CHECK(sample_timeline(*doc, 19.0).fades[0].color.a == doctest::Approx(0.5f));
     CHECK(sample_timeline(*doc, 20.0).fades[0].color.a == doctest::Approx(1.0f));  // the fade to black holds at the end
@@ -380,7 +432,8 @@ TEST_CASE("timeline: a fade runs from `from` to `to`, then holds `to` until the 
     CHECK(sample_timeline(*two, 1.0).fades.size() == 2);
     CHECK(sample_timeline(*two, 1.0).fades[1].track == 1);
     // a colour's own alpha scales the opacity
-    auto tint = parse_ok(one_track(R"({"kind": "fade", "items": [{"at": 0, "duration": 2, "color": [0, 0, 0, 0.5], "from": 1, "to": 1}]})"));
+    auto tint = parse_ok(one_track(
+        R"({"kind": "fade", "items": [{"at": 0, "duration": 2, "color": [0, 0, 0, 0.5], "from": 1, "to": 1}]})"));
     CHECK(sample_timeline(*tint, 1.0).fades[0].color.a == doctest::Approx(0.5f));
 }
 
@@ -391,7 +444,8 @@ TEST_CASE("timeline: music has a gain from its fades while it plays") {
     CHECK(sample_timeline(*doc, 10.0).music[0].gain == doctest::Approx(0.8));
     CHECK(sample_timeline(*doc, 18.5).music[0].gain == doctest::Approx(0.4));
     CHECK(sample_timeline(*doc, 20.0).music.empty());
-    auto short_music = parse_ok(one_track(R"({"kind": "music", "items": [{"at": 2, "music": "a.ogg", "duration": 3}]})"));
+    auto short_music =
+        parse_ok(one_track(R"({"kind": "music", "items": [{"at": 2, "music": "a.ogg", "duration": 3}]})"));
     CHECK(sample_timeline(*short_music, 1.9).music.empty());
     CHECK(sample_timeline(*short_music, 4.9).music.size() == 1);
     CHECK(sample_timeline(*short_music, 5.0).music.empty());
@@ -407,8 +461,10 @@ TEST_CASE("timeline: a muted track does nothing") {
 
 // ------------------------------------------------------------------------------------------------------------ crossing --
 
-TEST_CASE("timeline: a one-shot item fires when its time is in (time, time + dt]: at the end of a step, never at its start") {
-    auto doc = parse_ok(one_track(R"({"kind": "event", "items": [{"at": 1, "name": "a"}, {"at": 2, "name": "b"}, {"at": 3, "name": "c"}]})"));
+TEST_CASE(
+    "timeline: a one-shot item fires when its time is in (time, time + dt]: at the end of a step, never at its start") {
+    auto doc = parse_ok(one_track(
+        R"({"kind": "event", "items": [{"at": 1, "name": "a"}, {"at": 2, "name": "b"}, {"at": 3, "name": "c"}]})"));
     // exactly at t1 (the new time): fires now
     TimelineStep s = step_timeline(*doc, 0.5, 0.5, false);
     REQUIRE(s.fires.size() == 1);
@@ -440,7 +496,8 @@ TEST_CASE("timeline: a one-shot item fires when its time is in (time, time + dt]
 }
 
 TEST_CASE("timeline: the first step of a play includes time 0; a seek fires nothing") {
-    auto doc = parse_ok(one_track(R"({"kind": "sound", "items": [{"at": 0, "sound": "a.wav"}, {"at": 1, "sound": "b.wav"}]})"));
+    auto doc = parse_ok(
+        one_track(R"({"kind": "sound", "items": [{"at": 0, "sound": "a.wav"}, {"at": 1, "sound": "b.wav"}]})"));
     CHECK(step_timeline(*doc, 0.0, 0.5, false, true).fires.size() == 1);  // fromStart: [0, 0.5]
     CHECK(step_timeline(*doc, 0.0, 0.5, false, false).fires.empty());     // (0, 0.5]
     CHECK(step_timeline(*doc, 0.0, 0.0, false, true).fires.size() == 1);  // dt 0 still plays the item at 0
@@ -449,7 +506,8 @@ TEST_CASE("timeline: the first step of a play includes time 0; a seek fires noth
 }
 
 TEST_CASE("timeline: a timeline that does not loop ends at its duration, items at the very end included") {
-    auto doc = parse_ok(one_track(R"({"kind": "event", "items": [{"at": 10, "name": "end"}, {"at": 9, "name": "near"}]})"));
+    auto doc =
+        parse_ok(one_track(R"({"kind": "event", "items": [{"at": 10, "name": "end"}, {"at": 9, "name": "near"}]})"));
     TimelineStep s = step_timeline(*doc, 9.5, 5.0, false);
     CHECK(s.ended);
     CHECK(s.time == 10.0);
@@ -463,7 +521,8 @@ TEST_CASE("timeline: a timeline that does not loop ends at its duration, items a
 }
 
 TEST_CASE("timeline: a looping timeline wraps, and an item at 0 fires again at each lap") {
-    auto doc = parse_ok(one_track(R"({"kind": "event", "items": [{"at": 0, "name": "start"}, {"at": 4, "name": "mid"}, {"at": 10, "name": "end"}]})"));
+    auto doc = parse_ok(one_track(
+        R"({"kind": "event", "items": [{"at": 0, "name": "start"}, {"at": 4, "name": "mid"}, {"at": 10, "name": "end"}]})"));
     TimelineStep s = step_timeline(*doc, 9.0, 2.0, true);
     CHECK_FALSE(s.ended);
     CHECK(s.wraps == 1);
@@ -547,7 +606,8 @@ TEST_CASE("timeline: load_timeline reads a file once and again after it changes"
 
 // ------------------------------------------------------------------------------------------------- the component, schema --
 
-TEST_CASE("timeline: the Timeline component is registered, with a doc string on every field, and runtime state is not saved") {
+TEST_CASE("timeline: the Timeline component is registered, with a doc string on every field, and runtime state is not "
+          "saved") {
     ensure_builtin_components();
     const TypeInfo* t = TypeRegistry::global().find("Timeline");
     REQUIRE(t != nullptr);
@@ -574,15 +634,17 @@ TEST_CASE("timeline: the schema file lists every key the parser accepts") {
     auto schema = parse_json(*text, "timeline.schema.json");
     REQUIRE(schema.ok());
     const Json& top = (*schema)["properties"];
-    for (const char* k : {"$schema", "format", "doc", "duration", "tracks", "markers"}) CHECK_MESSAGE(top.contains(k), k);
+    for (const char* k : {"$schema", "format", "doc", "duration", "tracks", "markers"})
+        CHECK_MESSAGE(top.contains(k), k);
     CHECK((*schema)["properties"]["tracks"]["items"]["oneOf"].size() == 8);
     const Json& defs = (*schema)["$defs"];
     auto keys_of = [&](const char* def, std::initializer_list<const char*> keys) {
         REQUIRE_MESSAGE(defs.contains(def), std::string(def));
         for (const char* k : keys) {
             REQUIRE_MESSAGE(defs[def]["properties"].contains(k), (std::string(def) + "." + k));
-            const bool described = defs[def]["properties"][k].contains("description") || defs[def]["properties"][k].contains("$ref") ||
-                                  defs[def]["properties"][k].contains("const");
+            const bool described = defs[def]["properties"][k].contains("description") ||
+                                   defs[def]["properties"][k].contains("$ref") ||
+                                   defs[def]["properties"][k].contains("const");
             CHECK_MESSAGE(described, (std::string(def) + "." + k));
         }
     };
@@ -602,4 +664,388 @@ TEST_CASE("timeline: the schema file lists every key the parser accepts") {
     std::sort(listed.begin(), listed.end());
     std::sort(allowed.begin(), allowed.end());
     CHECK(listed == allowed);
+}
+
+// ------------------------------------------------------------------------------------------------------------ system --
+
+namespace {
+
+// A host that records what update_timeline asked for, in order. Documents come from memory (`docs`), so no project is needed.
+struct Rec {
+    std::vector<std::string> log;
+    std::map<std::string, std::shared_ptr<const TimelineDoc>> docs;
+    int presents = 0;
+    float lastGain = -1.0f;
+    std::size_t lastCards = 0, lastFades = 0;
+    TimelineHost host() {
+        TimelineHost h;
+        h.play_sound = [this](const std::string& f, float v, const std::string& bus) {
+            log.push_back("sound " + f + " " + bus + " " + std::to_string(int(v * 100)));
+            return true;
+        };
+        h.play_music = [this](Entity, const std::string& f, float g) {
+            log.push_back("music " + f + " " + std::to_string(int(g * 100)));
+            return true;
+        };
+        h.set_music_gain = [this](Entity, float g) {
+            ++gainCalls;
+            lastGain = g;
+        };
+        h.stop_music = [this](Entity) { log.push_back("stop_music"); };
+        h.play_animation = [this](Entity, const std::string& clip, float speed, bool loop) {
+            log.push_back("anim " + clip + " " + std::to_string(int(speed * 10)) + (loop ? " loop" : ""));
+            return true;
+        };
+        h.call = [this](const std::string& c, const Json& a) {
+            log.push_back("call " + c + " " + a.dump());
+            return std::string();
+        };
+        h.present = [this](Entity, const TimelineSample& s) {
+            ++presents;
+            lastCards = s.cards.size();
+            lastFades = s.fades.size();
+        };
+        h.load = [this](const std::string& p) -> std::shared_ptr<const TimelineDoc> {
+            auto it = docs.find(p);
+            return it == docs.end() ? nullptr : it->second;
+        };
+        return h;
+    }
+    int gainCalls = 0;
+};
+
+std::size_t count_of(const std::vector<std::string>& log, const std::string& prefix) {
+    return std::size_t(
+        std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.rfind(prefix, 0) == 0; }));
+}
+
+std::size_t game_events(World& w, const std::string& name) {
+    std::size_t n = 0;
+    for (const GameEvent& e : w.events().game)
+        if (e.name == name) ++n;
+    return n;
+}
+
+// A scene with a Timeline entity "director" (the only one) and a "hero" below it.
+struct Scene {
+    World w;
+    Entity director, hero;
+    Rec rec;
+    Timeline* tl = nullptr;
+    explicit Scene(const std::shared_ptr<const TimelineDoc>& doc, const char* path = "t.timeline.json") {
+        ensure_builtin_components();
+        director = w.create("director", "director");
+        hero = w.create("hero", "hero");
+        w.set_parent(hero, director);
+        w.add<Transform>(director);
+        w.add<Transform>(hero);
+        tl = &w.add<Timeline>(director);
+        tl->path = path;
+        rec.docs[path] = doc;
+    }
+};
+
+const char* kCues =
+    R"({"kind": "sound", "name": "s", "items": [{"at": 0.1, "sound": "a.wav"}, {"at": 0.35, "sound": "b.wav"}]},
+                       {"kind": "event", "name": "e", "items": [{"at": 0, "name": "go"}, {"at": 1.7, "name": "late", "data": {"n": 1}}]},
+                       {"kind": "animation", "name": "a", "items": [{"at": 0.5, "clip": "wave", "entity": "hero", "speed": 1.5}]},
+                       {"kind": "property", "name": "move", "entity": "hero", "component": "Transform", "field": "position",
+                        "keys": [{"t": 0, "value": [0, 0, 0]}, {"t": 2, "value": [20, 10, 0]}]})";
+
+}  // namespace
+
+TEST_CASE(
+    "timeline: update_timeline plays a document with the world clock: tracks written, items fired once, then ended") {
+    Scene s(parse_ok(
+        Json::parse(R"({"format": "factoria.timeline/1", "duration": 2, "tracks": [)" + std::string(kCues) + "]}")));
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 1.0f / 60.0f, host);
+    CHECK_FALSE(s.tl->playing);  // not playing: waits for play / autoplay
+    CHECK(s.rec.log.empty());
+    s.tl->playing = true;
+    update_timeline(s.w, 1.0f / 60.0f, host);  // the first step includes time 0
+    CHECK(game_events(s.w, "go") == 1);
+    CHECK(s.tl->duration == doctest::Approx(2.0f));
+    for (int i = 0; i < 60; ++i) update_timeline(s.w, 1.0f / 60.0f, host);  // about 1 s in
+    CHECK(s.tl->time == doctest::Approx(61.0f / 60.0f).epsilon(0.001));
+    CHECK(count_of(s.rec.log, "sound a.wav sfx 100") == 1);
+    CHECK(count_of(s.rec.log, "sound b.wav") == 1);
+    CHECK(count_of(s.rec.log, "anim wave 15") == 1);
+    // the property track wrote the hero's position at the time of the last step
+    const Vec3 p = s.w.get<Transform>(s.hero)->position;
+    CHECK(p.x == doctest::Approx(20.0f * s.tl->time / 2.0f).epsilon(0.001));
+    CHECK(p.y == doctest::Approx(10.0f * s.tl->time / 2.0f).epsilon(0.001));
+    CHECK(s.tl->playing);
+    for (int i = 0; i < 70; ++i) update_timeline(s.w, 1.0f / 60.0f, host);  // past the end (2 s)
+    CHECK_FALSE(s.tl->playing);
+    CHECK(s.tl->time == doctest::Approx(2.0f));
+    CHECK(game_events(s.w, "late") == 1);
+    CHECK(game_events(s.w, "timeline.ended") == 1);
+    CHECK(s.w.get<Transform>(s.hero)->position.x == doctest::Approx(20.0f));
+    const std::size_t before = s.rec.log.size();
+    for (int i = 0; i < 10; ++i) update_timeline(s.w, 1.0f / 60.0f, host);
+    CHECK(s.rec.log.size() == before);  // it stays ended: nothing again, and no second ended event
+    CHECK(game_events(s.w, "timeline.ended") == 1);
+    // the event carries its item's data plus the timeline entity and the time
+    bool found = false;
+    for (const GameEvent& e : s.w.events().game)
+        if (e.name == "late") {
+            found = true;
+            CHECK(e.data.value("n", 0) == 1);
+            CHECK(e.data.value("timeline", std::string()) == "director");
+            CHECK(e.data.value("time", 0.0) == doctest::Approx(1.7));
+        }
+    CHECK(found);
+}
+
+TEST_CASE("timeline: many small steps at awkward times fire every item exactly once (the clock is a double)") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 30, "tracks": [
+        {"kind": "event", "name": "e", "items": [{"at": 0.1, "name": "a"}, {"at": 7.3, "name": "b"}, {"at": 29.99, "name": "c"},
+                                                  {"at": 30, "name": "d"}]}]})"));
+    for (float dt : {1.0f / 60.0f, 0.007f, 1.0f / 50.0f, 0.0133f}) {
+        Scene s(doc);
+        s.tl->playing = true;
+        const TimelineHost host = s.rec.host();
+        int steps = 0;
+        while (s.tl->playing && steps < 20000) {
+            update_timeline(s.w, dt, host);
+            ++steps;
+        }
+        CHECK_MESSAGE(!s.tl->playing, "dt " << dt);
+        for (const char* n : {"a", "b", "c", "d", "timeline.ended"})
+            CHECK_MESSAGE(game_events(s.w, n) == 1, "dt " << dt << " event " << n);
+        CHECK(s.tl->time == doctest::Approx(30.0f));
+    }
+}
+
+TEST_CASE("timeline: a NaN or infinite dt or time moves nothing and fires nothing new") {
+    auto doc =
+        parse_ok(one_track(R"({"kind": "event", "items": [{"at": 0, "name": "zero"}, {"at": 5, "name": "five"}]})"));
+    const double nan = std::nan(""), inf = HUGE_VAL;
+    TimelineStep s = step_timeline(*doc, 2.0, nan, false);
+    CHECK(s.time == 2.0);
+    CHECK(s.fires.empty());
+    CHECK_FALSE(s.ended);
+    s = step_timeline(*doc, 2.0, inf, false);  // an infinite dt is 0 too, not "the whole timeline"
+    CHECK(s.time == 2.0);
+    CHECK(s.fires.empty());
+    s = step_timeline(*doc, nan, 1.0, false);  // a NaN time restarts at 0
+    CHECK(s.time == 1.0);
+    s = step_timeline(*doc, -inf, 0.0, false);
+    CHECK(s.time == 0.0);
+    // the system: a NaN dt and a NaN Timeline.time do not poison the clock
+    Scene sc(doc);
+    sc.tl->playing = true;
+    const TimelineHost host = sc.rec.host();
+    update_timeline(sc.w, 0.5f, host);
+    CHECK(game_events(sc.w, "zero") == 1);
+    update_timeline(sc.w, float(nan), host);
+    CHECK(sc.tl->time == doctest::Approx(0.5f));
+    sc.tl->time = float(nan);
+    update_timeline(sc.w, 0.5f, host);
+    CHECK(std::isfinite(sc.tl->time));
+    CHECK(sc.tl->time == doctest::Approx(0.5f));  // seeked to 0, then 0.5 s on
+    CHECK(game_events(sc.w, "zero") == 1);        // the seek fired nothing
+}
+
+TEST_CASE("timeline: assigning Timeline.time seeks: the tracks jump, nothing in between fires") {
+    auto doc = parse_ok(
+        Json::parse(R"({"format": "factoria.timeline/1", "duration": 10, "tracks": [)" + std::string(kCues) + "]}"));
+    Scene s(doc);
+    s.tl->playing = true;
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 0.1f, host);
+    s.tl->time = 8.0f;
+    update_timeline(s.w, 0.1f, host);
+    CHECK(s.tl->time == doctest::Approx(8.1f));
+    CHECK(count_of(s.rec.log, "sound") == 1);  // the first (0.1 s): the ones between 0.1 and 8 were skipped
+    CHECK(game_events(s.w, "late") == 0);
+    CHECK(s.w.get<Transform>(s.hero)->position.x == doctest::Approx(20.0f));  // held after the last key
+    // a paused timeline that is seeked shows that time too
+    s.tl->playing = false;
+    s.tl->time = 1.0f;
+    update_timeline(s.w, 0.1f, host);
+    CHECK(s.w.get<Transform>(s.hero)->position.x == doctest::Approx(10.0f));
+    CHECK(s.tl->time == doctest::Approx(1.0f));
+}
+
+TEST_CASE("timeline: timeline_play, timeline_stop and timeline_seek") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 4, "tracks": [
+        {"kind": "event", "name": "e", "items": [{"at": 0, "name": "zero"}, {"at": 1, "name": "one"}, {"at": 3, "name": "three"}]},
+        {"kind": "card", "name": "c", "items": [{"at": 0, "duration": 4, "text": "Hi"}]},
+        {"kind": "music", "name": "m", "items": [{"at": 0, "music": "m.ogg", "volume": 0.5}]}]})"));
+    // timeline_play reads the file itself (load_timeline), so the document is a file
+    TempDir tmp("fa_timeline_play");
+    const std::string file = tmp.file("clip.timeline.json");
+    REQUIRE(fs::write_text(file, R"({"format": "factoria.timeline/1", "duration": 4, "tracks": [
+        {"kind": "event", "name": "e", "items": [{"at": 0, "name": "zero"}, {"at": 1, "name": "one"}, {"at": 3, "name": "three"}]},
+        {"kind": "card", "name": "c", "items": [{"at": 0, "duration": 4, "text": "Hi"}]},
+        {"kind": "music", "name": "m", "items": [{"at": 0, "music": "m.ogg", "volume": 0.5}]}]})")
+                .ok());
+    Scene s(doc, file.c_str());
+    const TimelineHost host = s.rec.host();
+    s.rec.docs.clear();  // the host has no copy: the commands read the file, and update_timeline uses what they read
+    // play from 1 s: the item at 1 fires, the one at 0 does not
+    REQUIRE(timeline_play(s.w, s.director, 1.0).ok());
+    CHECK(s.tl->playing);
+    CHECK(s.tl->time == doctest::Approx(1.0f));
+    CHECK(s.tl->duration == doctest::Approx(4.0f));
+    update_timeline(s.w, 1.0f / 60.0f, host);
+    CHECK(game_events(s.w, "zero") == 0);
+    CHECK(game_events(s.w, "one") == 1);
+    CHECK(s.rec.lastCards == 1);
+    CHECK(count_of(s.rec.log, "music m.ogg 50") == 1);
+    // seek: shows, fires nothing, keeps playing from there
+    REQUIRE(timeline_seek(s.w, s.director, 2.9).ok());
+    update_timeline(s.w, 0.2f, host);
+    CHECK(game_events(s.w, "three") == 1);  // 2.9 .. 3.1 crosses 3 by playing, not by the seek
+    CHECK(game_events(s.w, "one") == 1);
+    // stop: the music and the cards go, nothing fires again, no ended event
+    timeline_stop(s.w, s.director);
+    update_timeline(s.w, 0.2f, host);
+    CHECK_FALSE(s.tl->playing);
+    CHECK(count_of(s.rec.log, "stop_music") == 1);
+    CHECK(s.rec.lastCards == 0);
+    CHECK(game_events(s.w, "timeline.ended") == 0);
+    // the errors teach
+    auto bad = timeline_play(s.w, s.director, -1.0);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("`from`") != std::string::npos);
+    s.tl->path = tmp.file("missing.timeline.json");
+    auto gone = timeline_play(s.w, s.director);
+    REQUIRE_FALSE(gone.ok());
+    CHECK(gone.error().message.find("missing.timeline") != std::string::npos);
+    s.tl->path.clear();
+    CHECK_FALSE(timeline_seek(s.w, s.director, 1.0).ok());
+    // playing again from the end starts over
+    s.tl->path = file;
+    REQUIRE(timeline_play(s.w, s.director).ok());
+    for (int i = 0; i < 300 && s.tl->playing; ++i) update_timeline(s.w, 0.05f, host);
+    CHECK(game_events(s.w, "timeline.ended") == 1);
+    REQUIRE(timeline_play(s.w, s.director).ok());
+    CHECK(s.tl->playing);
+    update_timeline(s.w, 0.05f, host);
+    CHECK(s.tl->time == doctest::Approx(0.05f));
+    CHECK(game_events(s.w, "zero") == 2);
+}
+
+TEST_CASE("timeline: autoplay starts it once, a looping one shorter than kTimelineMinLoop plays once") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 1, "tracks": [
+        {"kind": "event", "name": "e", "items": [{"at": 0, "name": "start"}]}]})"));
+    Scene s(doc);
+    s.tl->autoplay = true;
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 0.25f, host);
+    CHECK(s.tl->playing);
+    CHECK(game_events(s.w, "start") == 1);
+    for (int i = 0; i < 10; ++i) update_timeline(s.w, 0.25f, host);
+    CHECK_FALSE(s.tl->playing);  // ended at 1 s; autoplay does not start it again
+    CHECK(game_events(s.w, "start") == 1);
+    // a loop shorter than the minimum would restart every step
+    auto tiny = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 0.05, "tracks": [
+        {"kind": "event", "name": "e", "items": [{"at": 0, "name": "tick"}]}]})"));
+    Scene t(tiny);
+    t.tl->playing = true;
+    t.tl->loop = true;
+    const TimelineHost th = t.rec.host();
+    for (int i = 0; i < 20; ++i) update_timeline(t.w, 0.05f, th);
+    CHECK(game_events(t.w, "tick") == 1);
+    CHECK(game_events(t.w, "timeline.ended") == 1);
+    // a normal loop wraps and fires its item at 0 at each lap
+    Scene l(doc);
+    l.tl->playing = true;
+    l.tl->loop = true;
+    const TimelineHost lh = l.rec.host();
+    for (int i = 0; i < 40; ++i) update_timeline(l.w, 0.25f, lh);  // 10 s of a 1 s loop
+    CHECK(l.tl->playing);
+    CHECK(game_events(l.w, "start") == 11);  // at the play, and at each of the 10 laps
+    CHECK(game_events(l.w, "timeline.ended") == 0);
+}
+
+TEST_CASE("timeline: cards and fades go to the host, the music follows its item, a command goes through the host") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 6, "tracks": [
+        {"kind": "card", "name": "c", "items": [{"at": 1, "duration": 2, "text": "Title"}]},
+        {"kind": "fade", "name": "f", "items": [{"at": 0, "duration": 1, "from": 1, "to": 0}]},
+        {"kind": "music", "name": "m", "items": [{"at": 2, "duration": 2, "music": "m.ogg", "volume": 0.8}]},
+        {"kind": "command", "name": "k", "items": [{"at": 4, "command": "feel.shake", "args": {"amount": 0.5}}]}]})"));
+    Scene s(doc);
+    s.tl->playing = true;
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 0.5f, host);  // 0.5: the fade shows
+    CHECK(s.rec.lastFades == 1);
+    CHECK(s.rec.lastCards == 0);
+    update_timeline(s.w, 1.0f, host);  // 1.5: the card shows, the fade is over
+    CHECK(s.rec.lastCards == 1);
+    CHECK(s.rec.lastFades == 0);
+    update_timeline(s.w, 1.0f, host);  // 2.5: music starts, the card still shows
+    CHECK(count_of(s.rec.log, "music m.ogg 80") == 1);
+    update_timeline(s.w, 0.25f, host);
+    CHECK(count_of(s.rec.log, "music") == 1);  // the same item only retunes the gain
+    CHECK(s.rec.gainCalls >= 1);
+    update_timeline(s.w, 1.5f, host);  // 4.25: the music item ended, the command fired
+    CHECK(count_of(s.rec.log, "stop_music") == 1);
+    CHECK(count_of(s.rec.log, "call feel.shake {\"amount\":0.5}") == 1);
+    update_timeline(s.w, 2.0f, host);  // the end
+    CHECK_FALSE(s.tl->playing);
+    CHECK(s.rec.lastCards == 0);
+}
+
+TEST_CASE("timeline: a timeline on an inactive entity waits, and a track that names no entity is logged, not fatal") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 2, "tracks": [
+        {"kind": "property", "name": "p", "entity": "nobody", "component": "Transform", "field": "position", "keys": [{"t": 0, "value": [1, 2, 3]}]},
+        {"kind": "event", "name": "e", "items": [{"at": 0.5, "name": "half"}]}]})"));
+    Scene s(doc);
+    s.tl->playing = true;
+    s.w.set_active(s.director, false);
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 1.0f, host);
+    CHECK(s.tl->time == 0.0f);
+    s.w.set_active(s.director, true);
+    update_timeline(s.w, 1.0f, host);
+    CHECK(game_events(s.w, "half") == 1);  // the rest played
+    CHECK(s.tl->time == doctest::Approx(1.0f));
+}
+
+TEST_CASE("timeline: its music is silenced while the clock does not move and comes back, and a switched-off entity "
+          "shows nothing") {
+    auto doc = parse_ok(Json::parse(R"({"format": "factoria.timeline/1", "duration": 6, "tracks": [
+        {"kind": "card", "name": "c", "items": [{"at": 0, "duration": 6, "text": "Title"}]},
+        {"kind": "music", "name": "m", "items": [{"at": 0, "duration": 5, "music": "m.ogg", "volume": 0.8}]}]})"));
+    Scene s(doc);
+    s.tl->playing = true;
+    const TimelineHost host = s.rec.host();
+    update_timeline(s.w, 0.5f, host);
+    CHECK(count_of(s.rec.log, "music m.ogg 80") == 1);
+    CHECK(s.rec.lastGain == doctest::Approx(-1.0f));  // started, not retuned yet
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.8f));
+    // time.scale 0: dt is 0, the music goes silent and the clock stays
+    update_timeline(s.w, 0.0f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.0f));
+    CHECK(s.tl->time == doctest::Approx(1.0f));
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.8f));  // it plays again: the volume is back
+    // `playing` false is a pause too
+    s.tl->playing = false;
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.0f));
+    const int calls = s.rec.gainCalls;
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.gainCalls == calls);  // silenced once, not every step
+    s.tl->playing = true;
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastGain == doctest::Approx(0.8f));
+    // switched off: the card and the music go; switched on, they start again
+    s.w.set_active(s.director, false);
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastCards == 0);
+    CHECK(count_of(s.rec.log, "stop_music") == 1);
+    s.w.set_active(s.director, true);
+    update_timeline(s.w, 0.5f, host);
+    CHECK(s.rec.lastCards == 1);
+    CHECK(count_of(s.rec.log, "music m.ogg 80") == 2);
+    // the end of the timeline stops the music the item had not ended yet (it lasts to the end of its item at 5 s: the timeline is 6 s)
+    for (int i = 0; i < 40 && s.tl->playing; ++i) update_timeline(s.w, 0.5f, host);
+    CHECK_FALSE(s.tl->playing);
+    CHECK(count_of(s.rec.log, "stop_music") == 2);
 }
