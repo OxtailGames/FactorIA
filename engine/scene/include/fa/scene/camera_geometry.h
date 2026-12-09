@@ -68,6 +68,9 @@ struct CameraGeometry {
 
     // `target` is the size of the target in pixels (CameraTarget::width/height).
     Vec2 world_to_screen(Vec3 p, Vec2 target) const;
+    // False for a point of a perspective camera that is not in front of it (at or behind the near plane): world_to_screen of such a
+    // point is mirrored, not a place on the screen. An orthographic camera has no behind: true.
+    bool in_front(Vec3 p) const;
     void screen_ray(Vec2 screen, Vec2 target, Vec3& origin, Vec3& dir) const;
     Vec3 screen_to_world(Vec2 screen, Vec2 target, float planeDepth) const;
 };

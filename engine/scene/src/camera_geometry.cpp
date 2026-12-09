@@ -165,6 +165,12 @@ Vec2 CameraGeometry::world_to_screen(Vec3 p, Vec2 target) const {
             (viewport.y + (1.0f - (ny * 0.5f + 0.5f)) * viewport.h) * target.y};
 }
 
+bool CameraGeometry::in_front(Vec3 p) const {
+    if (!perspective) return true;
+    const Vec4 c = queryViewProj * Vec4{p, 1.0f};
+    return std::isfinite(c.w) && c.w > std::max(nearPlane, 1e-6f);
+}
+
 void CameraGeometry::screen_ray(Vec2 s, Vec2 target, Vec3& origin, Vec3& dir) const {
     const float nx = ((s.x / target.x - viewport.x) / viewport.w) * 2.0f - 1.0f;
     const float ny = 1.0f - ((s.y / target.y - viewport.y) / viewport.h) * 2.0f;

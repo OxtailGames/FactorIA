@@ -1361,6 +1361,10 @@ Vec2 Renderer::world_to_screen(Vec3 p, Entity camera) const {
         impl_->camera_for(camera, nullptr).world_to_screen(p, Vec2{float(impl_->targetW), float(impl_->targetH)}));
 }
 
+bool Renderer::in_front_of_camera(Vec3 p, Entity camera) const {
+    return impl_ && impl_->camera_for(camera, nullptr).in_front(p);
+}
+
 void Renderer::screen_ray(Vec2 s, Vec3& origin, Vec3& dir, Entity camera) const {
     origin = {};
     dir = kForward;

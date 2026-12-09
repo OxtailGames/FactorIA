@@ -733,6 +733,36 @@ TEST_CASE("play.auto closeUps: at most 8 per picture, a budget of its own that t
     CHECK_FALSE(refused.error().hint.empty());
 }
 
+TEST_CASE("play.auto closeUps: a 3D character in front of a perspective camera gets a crop, one behind it none") {
+    AutoProject p;
+    p.write("scenes/main.scene.json",
+            R"({"format":"factoria.scene/1","entities":[
+        {"id":"cam","components":{"Transform":{"position":[0,1,10]},"Camera":{"projection":"perspective","fov":60}}},
+        {"id":"front","tags":["enemy"],"components":{"Transform":{"position":[0,1,0]},"CharacterController3D":{}}},
+        {"id":"behind","tags":["enemy"],"components":{"Transform":{"position":[0,1,20]},"CharacterController3D":{}}}]})");
+    PlayAutoOptions o;
+    o.seconds = 1;
+    o.stuckSeconds = 1;
+    o.closeUps = true;
+    auto result = play_auto(p.config(true), o);
+    REQUIRE(result.ok());
+    const Json r = result.value();
+    if (notes_contain(r, "No screenshots")) {
+        MESSAGE("no graphics device on this machine: the close-up checks are skipped");
+        return;
+    }
+    const Json& ups = r["endCloseUps"];
+    REQUIRE(ups.size() == 1);
+    CHECK(ups[0]["entity"] == "front");
+    // On the optical axis: the crop is centred on the screen (128 x 128 view).
+    const int x = ups[0]["rect"][0].get<int>(), y = ups[0]["rect"][1].get<int>(), w = ups[0]["rect"][2].get<int>(),
+              h = ups[0]["rect"][3].get<int>();
+    CHECK(x < 64);
+    CHECK(x + w > 64);
+    CHECK(y < 64);
+    CHECK(y + h > 64);
+}
+
 TEST_CASE("play.auto: the names of automatic sessions, and the pruning keeps the newest and never touches a person's "
           "sessions") {
     CHECK(is_auto_play_session_name("20260131-142500-auto"));

@@ -384,12 +384,13 @@ std::vector<CloseUpTarget> close_up_targets(Engine& engine, World& w, Vec2 view)
         }
         const Vec3 pos = w.world_position(e);
         std::vector<Vec3> points;
-        if (box) {
+        if (box)
             points = {{box->x, box->y, pos.z},
                       {box->x + box->w, box->y, pos.z},
                       {box->x, box->y + box->h, pos.z},
                       {box->x + box->w, box->y + box->h, pos.z}};
-        } else if (w.has<CharacterController3D>(e) || w.has<MeshRenderer>(e)) {
+        if (w.has<CharacterController3D>(e) ||
+            w.has<MeshRenderer>(e)) {  // the capsule, joined with any 2D child (a label)
             float radius = 0.4f, height = 1.8f;
             Vec3 centre = pos;
             if (const CharacterController3D* cc = w.get<CharacterController3D>(e)) {
@@ -399,15 +400,27 @@ std::vector<CloseUpTarget> close_up_targets(Engine& engine, World& w, Vec2 view)
             }
             for (float sx : {-1.0f, 1.0f})
                 for (float sy : {-1.0f, 1.0f})
-                    points.push_back({centre.x + sx * radius, centre.y + sy * height * 0.5f, centre.z});
-        } else {
-            continue;
+                    for (float sz : {-1.0f, 1.0f})
+                        points.push_back(
+                            {centre.x + sx * radius, centre.y + sy * height * 0.5f, centre.z + sz * radius});
         }
+        if (points.empty()) continue;
         float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
         bool finite = true;
         for (const Vec3& p : points) {
-            const Vec2 s = renderer->world_to_screen(p);
-            if (!std::isfinite(s.x) || !std::isfinite(s.y)) finite = false;
+            if (!renderer->in_front_of_camera(
+                    p)) {  // behind a perspective camera the projection is mirrored: not on the screen
+                finite = false;
+                break;
+            }
+            // world_to_screen answers in the player's pointer space; capture_region draws the view, which is the same unless a
+            // low-resolution picture is placed with bars (hud native, stretch): design_to_view maps one into the other.
+            const std::optional<Vec2> inView = renderer->design_to_view(renderer->world_to_screen(p));
+            if (!inView || !std::isfinite(inView->x) || !std::isfinite(inView->y)) {
+                finite = false;
+                break;
+            }
+            const Vec2 s = *inView;
             x0 = std::min(x0, s.x);
             y0 = std::min(y0, s.y);
             x1 = std::max(x1, s.x);
@@ -627,9 +640,10 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
     // The crops of the characters on screen next to the picture `file` just taken: the files go next to it, the entries are returned.
     int closeUpCount = 0;
     bool closeUpCapNoted = false;
+    bool closeUpsFailed = false;  // a crop could not be made or saved: no more are tried in this run
     auto shoot_close_ups = [&](const std::string& file) -> Json {
         Json list = Json::array();
-        if (!opt.closeUps || !canShoot || file.empty()) return list;
+        if (!opt.closeUps || !canShoot || closeUpsFailed || file.empty()) return list;
         const Vec2 view = engine.design_size();
         const std::string stem = file.size() > 4 && file.ends_with(".png") ? file.substr(0, file.size() - 4) : file;
         int n = 0;
@@ -647,12 +661,14 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
             Image img;
             std::string err;
             if (!engine.capture_region(img, region, zoom, &err)) {
-                note("A close-up failed, the rest were not tried: " + err);
+                note("A close-up failed, so no more are taken in this run: " + err);
+                closeUpsFailed = true;
                 break;
             }
             const std::string crop = std::format("{}-close-{}.png", stem, ++n);
             if (auto saved = save_png(img, scratch.rel + "/" + crop); !saved.ok()) {
-                note("A close-up could not be saved, the rest were not tried: " + saved.error().message);
+                note("A close-up could not be saved, so no more are taken in this run: " + saved.error().message);
+                closeUpsFailed = true;
                 break;
             }
             ++closeUpCount;
