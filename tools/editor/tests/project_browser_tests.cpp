@@ -183,7 +183,7 @@ TEST_CASE("project browser: the Delete scan handle finishes, can be taken once, 
         DeleteScanHandle a;
         a.start(project, "assets/bg.png");
         DeleteScanHandle b(std::move(a));
-        CHECK_FALSE(a.valid());
+        CHECK_FALSE(a.valid());  // NOLINT(bugprone-use-after-move): the moved-from state is what is checked
         REQUIRE(b.valid());
         REQUIRE(wait_ready(b));
         CHECK(b.take().ok);

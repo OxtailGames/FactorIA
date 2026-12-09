@@ -36,7 +36,9 @@ void Editor::at_section_M7(AtScript& at) {
         });
     };
     auto memory_file = [project_file]() { return read_file(project_file(".factoria/ai/memory.json")); };
-    auto entry = [this](const std::string& id) -> const ai::MemoryEntry* { return aiMemory_ ? aiMemory_->find(id) : nullptr; };
+    auto entry = [this](const std::string& id) -> const ai::MemoryEntry* {
+        return aiMemory_ ? aiMemory_->find(id) : nullptr;
+    };
     auto removed_has = [this](const std::string& id) {
         if (!aiMemory_) return false;
         for (const ai::MemoryDeleted& d : aiMemory_->removed())
@@ -61,18 +63,20 @@ void Editor::at_section_M7(AtScript& at) {
             auto r = ai::memory_upsert(projectDir_, std::move(e));
             at_check(r.ok(), "the test memory entry is written: " + (r.ok() ? std::string() : r.error().to_string()));
         };
-        put("fact", "The player is a small cat", "ai");                      // mem-1
-        put("decision", "Levels use a 16 px grid", "user", {"mem-1"});       // mem-2
-        put("fact", "Ten levels, no more", "ai");                           // mem-3
-        put("fact", "ten levels, no more", "ai");                           // mem-4: the same sentence, for Tidy
+        put("fact", "The player is a small cat", "ai");                 // mem-1
+        put("decision", "Levels use a 16 px grid", "user", {"mem-1"});  // mem-2
+        put("fact", "Ten levels, no more", "ai");                       // mem-3
+        put("fact", "ten levels, no more", "ai");                       // mem-4: the same sentence, for Tidy
     });
     click("menu:ai");
     click("menu:ai-memory");
-    wait_until([this] { return at_visible("mem:row:mem-4") && at_visible("mem:row:mem-2"); }, "the Memory window to list the entries");
+    wait_until([this] { return at_visible("mem:row:mem-4") && at_visible("mem:row:mem-2"); },
+               "the Memory window to list the entries");
     step(2, [this, entry] {
         at_check(showAiMemory_, "AI > Memory... opens the window");
         at_check(aiMemory_ && aiMemory_->entries().size() == 4, "it lists the four entries of the file");
-        at_check(at_visible("mem:group:fact") && at_visible("mem:group:decision") && !at_visible("mem:group:preference"),
+        at_check(at_visible("mem:group:fact") && at_visible("mem:group:decision") &&
+                     !at_visible("mem:group:preference"),
                  "they are grouped by kind (no preference, no group)");
         at_check(entry("mem-2") && entry("mem-2")->source == "user" && entry("mem-1")->source == "ai",
                  "the rows know who wrote them");
@@ -93,7 +97,8 @@ void Editor::at_section_M7(AtScript& at) {
         at_check(e && e->text == "Pixel font for menus" && e->kind == "fact" && e->source == "user",
                  "the entry is stored without the <private> text, as a fact, signed user (it is: " +
                      (e ? e->text + " / " + e->source : std::string("missing")) + ")");
-        at_check(memory_file().find("sk-secret-123") == std::string::npos, "...and the private text is nowhere in the file");
+        at_check(memory_file().find("sk-secret-123") == std::string::npos,
+                 "...and the private text is nowhere in the file");
         at_check(aiMemoryUi_.addText.empty(), "...and the add box is empty again");
         at_check(aiMemory_->can_undo(), "...and the window can take it back");
     });
@@ -106,8 +111,10 @@ void Editor::at_section_M7(AtScript& at) {
         at_check(aiMemoryUi_.editId == "mem-1" && aiMemoryUi_.editText == "The player is a small cat",
                  "Edit opens the entry's text in place");
     });
-    type(" black");  // the box has the keyboard focus: an active ImGui input keeps its own copy of the text, so the test types
-    wait_until([this] { return aiMemoryUi_.editText.find("black") != std::string::npos; }, "the typed word in the edit box");
+    type(
+        " black");  // the box has the keyboard focus: an active ImGui input keeps its own copy of the text, so the test types
+    wait_until([this] { return aiMemoryUi_.editText.find("black") != std::string::npos; },
+               "the typed word in the edit box");
     wait_until([this] { return at_visible("mem:edit:save:mem-1"); }, "Save");
     click("mem:edit:save:mem-1");
     wait_until([entry] { return entry("mem-1") && entry("mem-1")->text.find("black") != std::string::npos; },
@@ -123,9 +130,8 @@ void Editor::at_section_M7(AtScript& at) {
     click("mem:undo");
     wait_until([entry] { return entry("mem-1") && entry("mem-1")->text == "The player is a small cat"; },
                "Undo to put the old text back");
-    step(3, [this, entry] {
-        at_check(entry("mem-1")->source == "ai", "Undo puts the old text and the old source back");
-    });
+    step(3,
+         [this, entry] { at_check(entry("mem-1")->source == "ai", "Undo puts the old text and the old source back"); });
     click("mem:undo");
     wait_until([entry] { return entry("mem-5") == nullptr; }, "the second Undo to remove the added entry");
     step(3, [this, removed_has] { at_check(removed_has("mem-5"), "an undone add is under Recently removed"); });
@@ -137,29 +143,31 @@ void Editor::at_section_M7(AtScript& at) {
     click("mem:restore:mem-5");
     wait_until([entry] { return entry("mem-5") != nullptr; }, "Restore to bring mem-5 back");
     step(3, [this, entry] {
-        at_check(entry("mem-5") && entry("mem-5")->text == "Pixel font for menus", "Restore brings the entry back with its text");
+        at_check(entry("mem-5") && entry("mem-5")->text == "Pixel font for menus",
+                 "Restore brings the entry back with its text");
     });
 
     // ---- a link chip jumps into a group that is collapsed
     wait_until([this] { return at_visible("mem:group:fact"); }, "the Facts header");
     click("mem:group:fact");
-    wait_until([this] { return !at_visible("mem:row:mem-1") && at_visible("mem:link:mem-2:mem-1"); }, "the Facts group to collapse");
+    wait_until([this] { return !at_visible("mem:row:mem-1") && at_visible("mem:link:mem-2:mem-1"); },
+               "the Facts group to collapse");
     click("mem:link:mem-2:mem-1");
     wait_until([this] { return at_visible("mem:row:mem-1"); }, "the link to open the group of mem-1");
-    step(3, [this] {
-        at_check(aiMemoryUi_.highlight == "mem-1", "the entry the link names is highlighted");
-    });
+    step(3, [this] { at_check(aiMemoryUi_.highlight == "mem-1", "the entry the link names is highlighted"); });
 
     // ---- the search
     click("mem:search");
     type("grid");
-    wait_until([this] { return aiMemoryUi_.search == "grid" && !at_visible("mem:row:mem-1") && at_visible("mem:row:mem-2"); },
-               "the search to narrow the list to the grid decision");
+    wait_until(
+        [this] { return aiMemoryUi_.search == "grid" && !at_visible("mem:row:mem-1") && at_visible("mem:row:mem-2"); },
+        "the search to narrow the list to the grid decision");
     for (int i = 0; i < 4; ++i) {  // the search box is active: it is emptied with the keys, as a person would
         step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_BACKSPACE); });
         step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_BACKSPACE); });
     }
-    wait_until([this] { return at_visible("mem:row:mem-1") && at_visible("mem:row:mem-3"); }, "the full list after the search is cleared");
+    wait_until([this] { return at_visible("mem:row:mem-1") && at_visible("mem:row:mem-3"); },
+               "the full list after the search is cleared");
 
     // ---- delete asks first
     wait_until([this] { return at_visible("mem:delete:mem-2"); }, "Delete of mem-2");
@@ -190,8 +198,12 @@ void Editor::at_section_M7(AtScript& at) {
         at_check(at_visible("mem:tidy:summary") && at_visible("mem:tidy:apply"), "...with an Apply button");
     });
     click("mem:tidy:apply");
-    wait_until([this] { return aiMemory_ && !aiMemory_->tidy_running() && aiMemory_->tidy_report() && !aiMemory_->tidy_report()->dryRun; },
-               "Apply to finish");
+    wait_until(
+        [this] {
+            return aiMemory_ && !aiMemory_->tidy_running() && aiMemory_->tidy_report() &&
+                   !aiMemory_->tidy_report()->dryRun;
+        },
+        "Apply to finish");
     step(3, [this, entry, removed_has, project_file] {
         at_check(aiMemory_->tidy_report()->ok, "Apply ran: " + aiMemory_->tidy_report()->error);
         at_check(entry("mem-3") != nullptr && entry("mem-4") == nullptr, "the older copy stays, the newer is gone");
