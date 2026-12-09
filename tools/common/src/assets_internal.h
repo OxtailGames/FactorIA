@@ -154,7 +154,9 @@ void register_style_commands(CommandRegistry& registry,
 void register_reference_brief_command(
     CommandRegistry& registry,
     const std::string& projectDir);  // style.reference_brief (style_reference_brief.cpp)
-void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);     // assets.bake_sheet
+void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.bake_sheet
+void register_bake_directions_command(CommandRegistry& registry,
+                                      const std::string& projectDir);  // assets.bake_directions
 void register_contact_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.contact_sheet
 void register_review_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // review.sheet, review.pick, review.list, review.info

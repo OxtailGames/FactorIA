@@ -417,7 +417,7 @@ assets.bake_sheet {"path":"assets/fx/boss.png","scene":"scenes/boss.scene.json",
   the entity was, set `Sprite.pivot` to `[x, 1 - y]`.
 - **From the editor or MCP.** A process has one graphics device, so when this one already uses it (the editor, an MCP session
   with graphics) the bake runs in a child `factoria call` process of the same installation; from a terminal it just runs.
-  `factoria call assets.bake_sheet` and a batch whose commands are all `perf.*` or `assets.bake_sheet` start no graphics of
+  `factoria call assets.bake_sheet` and a batch whose commands are all `perf.*`, `assets.bake_sheet` or `assets.bake_directions` start no graphics of
   their own.
 
 ### Sprite sheets: assets.slice_sheet

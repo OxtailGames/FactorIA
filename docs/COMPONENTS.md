@@ -2932,6 +2932,37 @@ The module runs in a sandboxed QuickJS context: the language only (Math, JSON, A
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
 
+### `assets.bake_directions` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Bake a 3D model (a model document with knobs, or a glTF with clips) from 4, 8 or 16 compass directions into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
+
+Capabilities: read, writeProject
+
+Draws the model with the engine's own renderer (its real materials, one directional light, the glTF's animation clips) from `directions` compass directions and writes one PNG sprite sheet per variant under assets/, with its `sheet` entry, provenance and recipe in assets.json. The model turns and the camera stays, so the light stays on the same side of the picture, as in a real 2D game; direction s shows the model's +Z side to the camera, e turns it to face the right of the picture, n away from the camera, w to the left. Example: {"model":"assets/models/knight.glb","out":"assets/sprites/knight.png","directions":8,"angle":30,"size":64,"pixelSize":2,"palette":"pc16"}
+
+Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 = the 16-wind names in lower case (s, sse, se, ese, e, ene, ne, nne, n, nnw, nw, wnw, w, wsw, sw, ssw). Each (clip, direction) is a clip of the sheet entry named <clip>_<direction> (a clip with several frames starts on a new row), and the entry gains `directions` (the names) and `baked` ({from, angle, projection, knobs}). A glTF bakes every clip it has (`clips` picks some; frames = duration x `fps`); a model document, or a glTF with no clips, bakes one still frame named idle. `angle` is the camera's elevation: 0 = side view, 30 = default, 90 = straight down. One camera zoom and one look-at point are fitted to everything the variant draws (every clip, direction and frame), so the sprite keeps its size while it turns; the cell is size x size pixels and the ground point of the model is the sheet's `pivot`. With `pixelSize` the model is drawn at size x pixelSize, reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel; `palette` (a built-in name, a project file or "style") limits the colours to it. The light comes from the style guide's lightDirection (default 135, upper left). `variants` bakes a kit: one sheet per variant, <out without .png>_<name>.png, the document's knobs overridden by `knobs` and then by the variant's. Needs a GPU, like assets.bake_sheet, and runs in a child process when this one already holds the graphics device. The result lists `sheets` ({path, clips, directions, cell, pivot, frames, variant?}) and `warnings` (a direction that draws nothing, a model that touches the cell edge, a clip whose loop shows a seam).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `model` | string | yes | The model to bake, project-relative: a model document (.model.json) or a glTF (.glb, .gltf). Path the command reads. |
+| `out` | string | yes | Where to write the PNG sheet, under assets/ and ending in .png. With `variants` each sheet is <out without .png>_<variant name>.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `directions` | integer [1,2,4,8,16] | no | How many compass directions: 1 = s, 2 = e and w, 4 = s e n w, 8 adds the diagonals, 16 the 16 winds. Default 8. |
+| `angle` | number | no | Camera elevation in degrees: 0 = side view, 30 = a typical 2D RPG, 45 = isometric-like, 90 = straight down. Default 30. |
+| `projection` | string ["orthographic","perspective"] | no | orthographic keeps parallel lines parallel (isometric art); perspective shrinks what is far. Default "orthographic". |
+| `clips` | array | no | The clips of the glTF to bake. Absent: all of them (one still frame "idle" when it has none); [] bakes the still frame. |
+| `fps` | number | no | Frames per second of the clips (at most the project's fixed rate, 60 by default); also the clips' speed in the sheet. Default 12. |
+| `size` | integer | yes | Pixels on a side of one cell (a square), the size of the final sprite. |
+| `pixelSize` | integer | no | Pixel-art mode: the model is drawn at size x pixelSize and reduced to size by area, then given hard edges (alpha 0 or 255), so one texel is one pixel. size x pixelSize is at most 2048. |
+| `palette` | string | no | Limits the colours: a built-in palette name (pc16, grey8...), the project path of a palette file or image, or "style" for the palette of assets.json style. |
+| `knobs` | object | no | A model document's knob values {name: value}; the same for every variant unless it overrides them. |
+| `variants` | array | no | A kit: one sheet per variant of the model document. |
+| `overwrite` | boolean | no | Replace the sheets when they already exist. Default false. |
+| `ai` | boolean | no | Override the AI disclosure. Default: true when the model is recorded as AI-made in assets.json. |
+| `author` | string | no | Who gets the credit in the provenance record. |
+| `license` | string | no | License of the sheets for the provenance record. Default "CC0-1.0". |
+
 ### `assets.bake_sheet` (modifies state)
 
 Since 0.6.0.

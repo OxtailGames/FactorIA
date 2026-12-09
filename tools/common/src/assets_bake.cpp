@@ -16,6 +16,7 @@
 #include <format>
 #include <set>
 
+#include "assets_bake_shared.h"
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/process.h"
@@ -40,7 +41,6 @@ constexpr int kStartCanvas =
     512;  // the square the first attempt draws into (pixels); doubled while the animation touches its edge
 constexpr int kMaxCanvas = 4096;
 constexpr double kMinScale = 0.01, kMaxScale = 32;
-constexpr int kBleedAlpha = 48;  // pixels with less alpha than this take the colour of the solid pixels around them
 const char* const kCameraId = "bake_camera";
 const char* const kDefaultTargetId = "bake_target";
 
@@ -418,12 +418,6 @@ Json camera_scene(const Json* entity, double orthoSize) {
 
 // ---- one run of the animation ---------------------------------------------------------------------------------------------
 
-struct Crop {  // the pixels a frame drew (premultiplied, as the GPU left them) and where they sit on the canvas
-    int x0 = 0, y0 = 0, w = 0, h = 0;
-    std::vector<std::uint8_t> rgba;
-    bool empty() const { return w == 0; }
-};
-
 struct ClipFrames {
     std::vector<Crop> frames;
 };
@@ -481,38 +475,6 @@ std::string trigger_code(const Source& src, const ClipSpec& clip) {
     return "(world.emit(" + Json(clip.event).dump() + ", " +
            (clip.eventData.is_null() ? std::string("{}") : clip.eventData.dump()) + "), {ok: true})";
 }
-
-void tight_crop(const Image& img, Crop& out) {
-    int x0 = img.width, y0 = img.height, x1 = 0, y1 = 0;
-    for (int y = 0; y < img.height; ++y) {
-        const std::uint8_t* row = &img.rgba[std::size_t(y) * img.width * 4];
-        for (int x = 0; x < img.width; ++x) {
-            const std::uint8_t* p = row + x * 4;
-            if (p[3] == 0 && p[0] == 0 && p[1] == 0 && p[2] == 0) continue;
-            x0 = std::min(x0, x);
-            x1 = std::max(x1, x + 1);
-            y0 = std::min(y0, y);
-            y1 = std::max(y1, y + 1);
-        }
-    }
-    if (x1 <= x0 || y1 <= y0) return;
-    out.x0 = x0;
-    out.y0 = y0;
-    out.w = x1 - x0;
-    out.h = y1 - y0;
-    out.rgba.resize(std::size_t(out.w) * out.h * 4);
-    for (int y = 0; y < out.h; ++y)
-        std::copy_n(&img.rgba[(std::size_t(y0 + y) * img.width + x0) * 4], std::size_t(out.w) * 4,
-                    &out.rgba[std::size_t(y) * out.w * 4]);
-}
-
-struct TempScene {
-    stdfs::path file;
-    ~TempScene() {
-        std::error_code ec;
-        if (!file.empty()) stdfs::remove(file, ec);
-    }
-};
 
 // Plays the clip `clip.clip` of the baked entity's Animator from its time 0, with no cross-fade, and says how many frames it
 // takes and whether it loops. The Animator's state machine is switched off (it would leave the clip), its layers stay. The first
@@ -840,49 +802,6 @@ double fit_scale(const Pass& pass, const Spec& spec) {
 
 // ---- pixels ---------------------------------------------------------------------------------------------------------------------------
 
-// Premultiplied RGBA (what the GPU leaves on a transparent clear) to straight alpha. Additive blending adds light to the colour
-// and leaves the alpha, so a pixel brighter than its alpha takes the brightest channel as its alpha (a glow stays visible).
-void unpremultiply(const std::uint8_t* in, std::uint8_t* out) {
-    const int r = in[0], g = in[1], b = in[2], a0 = in[3];
-    const int a = std::max({a0, r, g, b});
-    if (a == 0) {
-        out[0] = out[1] = out[2] = out[3] = 0;
-        return;
-    }
-    out[0] = std::uint8_t(std::min(255, (r * 255 + a / 2) / a));
-    out[1] = std::uint8_t(std::min(255, (g * 255 + a / 2) / a));
-    out[2] = std::uint8_t(std::min(255, (b * 255 + a / 2) / a));
-    out[3] = std::uint8_t(a);
-}
-
-// A pixel with little alpha cannot hold its colour in 8 premultiplied bits, so it comes out dark and, filtered with its solid
-// neighbours, draws a dark halo. Those pixels (and the empty ones next to them) take the average colour of the solid pixels
-// within two pixels instead; their alpha is kept.
-void bleed_colour(Image& img) {
-    const Image src = img;
-    for (int y = 0; y < img.height; ++y)
-        for (int x = 0; x < img.width; ++x) {
-            std::uint8_t* p = &img.rgba[(std::size_t(y) * img.width + x) * 4];
-            if (p[3] >= kBleedAlpha) continue;
-            long sumR = 0, sumG = 0, sumB = 0, sumW = 0;
-            for (int dy = -2; dy <= 2; ++dy)
-                for (int dx = -2; dx <= 2; ++dx) {
-                    const int nx = x + dx, ny = y + dy;
-                    if (nx < 0 || ny < 0 || nx >= img.width || ny >= img.height) continue;
-                    const std::uint8_t* q = &src.rgba[(std::size_t(ny) * img.width + nx) * 4];
-                    if (q[3] < kBleedAlpha) continue;
-                    sumR += long(q[0]) * q[3];
-                    sumG += long(q[1]) * q[3];
-                    sumB += long(q[2]) * q[3];
-                    sumW += q[3];
-                }
-            if (sumW == 0) continue;
-            p[0] = std::uint8_t((sumR + sumW / 2) / sumW);
-            p[1] = std::uint8_t((sumG + sumW / 2) / sumW);
-            p[2] = std::uint8_t((sumB + sumW / 2) / sumW);
-        }
-}
-
 void put_background(Image& img, const Color& bg) {
     const double br = bg.r * 255.0, bgc = bg.g * 255.0, bb = bg.b * 255.0, ba = bg.a;
     for (std::size_t i = 0; i < img.rgba.size(); i += 4) {
@@ -916,51 +835,6 @@ Image render_cell(const Crop& crop, const Layout& l, int canvas, const std::opti
     return cell;
 }
 
-double round6(double v) { return std::round(v * 1e6) / 1e6; }
-
-// ---- the child process ----------------------------------------------------------------------------------------------------
-
-// A process has one graphics device and this one already has it: the same command in a `factoria call` child, which has its own.
-Json bake_in_child(const std::string& projectDir, const Json& args) {
-    stdfs::path exe = executable_path();
-    if (!exe.empty() && exe.stem() != "factoria") {  // the editor or a game: the command line tool sits next to it
-        stdfs::path sibling = exe.parent_path() / ("factoria" + exe.extension().string());
-        std::error_code ec;
-        exe = stdfs::exists(sibling, ec) ? sibling : stdfs::path();
-    }
-    if (exe.empty())
-        fail("gpu_busy",
-             "This process already uses the graphics card (the editor, a window or a session with graphics), and "
-             "baking needs a second device; the factoria executable could not be located to run it in a child process.",
-             "Run it from a terminal: factoria call assets.bake_sheet '{...}'.");
-    ProcessOptions po;
-    po.argv = {fs::path_to_utf8(exe), "call",   "--project", projectDir,
-               "--no-graphics",       "--json", kCommand,    args.dump()};
-    po.workingDir = projectDir;
-    po.timeoutSeconds = 900;
-    auto run = run_process(po);
-    if (!run.ok())
-        fail("failed", "Cannot start " + fs::path_to_utf8(exe) + " to bake in a child process: " + run.error().message,
-             run.error().hint);
-    auto out = parse_json(run->stdoutText, "<assets.bake_sheet in a child process>");
-    if (!out.ok()) {
-        const std::string tail =
-            run->stderrText.size() > 600 ? run->stderrText.substr(run->stderrText.size() - 600) : run->stderrText;
-        fail("failed",
-             std::format(
-                 "The child process that bakes (exit code {}) printed no result. Its error output ended with: {}",
-                 run->exitCode, tail),
-             "Run the command from a terminal to see it: factoria call assets.bake_sheet '{...}'.");
-    }
-    if (out->is_object() && out->contains("ok") && (*out)["ok"] == false) {
-        const Json err = out->value("error", Json::object());
-        throw CommandError(err.value("code", std::string("failed")),
-                           err.value("message", std::string("The child process failed.")),
-                           err.value("hint", std::string()));
-    }
-    return *out;
-}
-
 // ---- the command ------------------------------------------------------------------------------------------------------------------------
 
 Json bake_sheet(const std::string& projectDir, const Json& a) {
@@ -973,7 +847,7 @@ Json bake_sheet(const std::string& projectDir, const Json& a) {
     ProjectRootGuard root(projectDir);
     require_usable_manifest(projectDir);
     const Source src = load_source(projectDir, spec);
-    if (gfx_device_active()) return bake_in_child(projectDir, a);
+    if (gfx_device_active()) return bake_in_child(projectDir, a, kCommand);
 
     // ---- draw the animation, large enough that nothing touches the edge of the canvas
     int canvas = kStartCanvas;

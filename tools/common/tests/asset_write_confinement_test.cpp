@@ -340,6 +340,7 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "assets.import_gif",
                              "assets.export_gif",
                              "assets.bake_sheet",
+                             "assets.bake_directions",
                              "assets.regenerate",
                              "assets.analyze_audio",
                              "assets.subset_font",

@@ -16,6 +16,12 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   differ are kept by repeating the frames that show longer (`timing` `"exact"`) or averaged (`"average"`), and the
   original delays are in `details.frameDurationsMs`. The codec is `fa/core/gif.h` (`decode_gif`, `encode_gif`), with its
   own LZW; a malformed file is an error that names the byte it fails at.
+- `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?}`
+  (M85) draws a 3D model (a `.model.json` with its knobs, or a `.glb` / `.gltf` with its animation clips) from 1, 2, 4, 8 or 16 compass
+  directions into a sprite sheet, for 2D, top-down and isometric games. The model turns and the camera and the light stay, one zoom is
+  fitted to every clip, direction and frame, `pixelSize` and `palette` give pixel art, and `variants` bakes a kit of knob values, one
+  sheet each. The sheet entry gains `directions` and `baked {from, angle, projection, knobs}`, its clips are named `<clip>_<direction>`, and
+  the recipe is recorded for `assets.regenerate`.
 - `play.best_window {session, seconds?, frames?}` (M84) finds the most eventful stretch of a recorded play session: it
   replays the session headless, scores every second (inputs, entities spawned, destroyed and moved, state and widget
   changes, screen change, marks) with weights named in the result, and returns the best window as a grid of frames saved

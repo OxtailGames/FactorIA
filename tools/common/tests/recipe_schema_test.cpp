@@ -21,7 +21,8 @@ namespace {
 
 // Recipe commands this test does not run, and why.
 const std::set<std::string> kNeedsOwnSetup = {
-    "assets.bake_sheet",  // renders a prefab: needs a GPU (assets_recipe_test.cpp skips without one)
+    "assets.bake_sheet",       // renders a prefab: needs a GPU (assets_recipe_test.cpp skips without one)
+    "assets.bake_directions",  // renders a model: needs a GPU (assets_bake_directions_test.cpp skips without one)
 };
 
 const char* kSvg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'><rect x='0' "
