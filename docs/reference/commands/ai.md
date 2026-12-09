@@ -78,7 +78,7 @@ Try a hook before relying on it: runs the handlers configured for `event` whose 
 
 ## `ai.memory`
 
-Not released yet (on main after 0.52.0).
+Since 0.53.0.
 
 List the project memory: the facts, decisions and preferences the AI keeps about this project.
 
@@ -95,7 +95,7 @@ The AI keeps short entries about THIS project between chats in .factoria/ai/memo
 
 ## `ai.memory_consolidate` (modifies state)
 
-Not released yet (on main after 0.52.0).
+Since 0.53.0.
 
 Tidy the project memory: merge duplicates, drop facts about things that are gone, link related entries.
 
@@ -110,7 +110,7 @@ One pass over .factoria/ai/memory.json. Rules, no model: entries of the same kin
 
 ## `ai.memory_delete` (modifies state)
 
-Not released yet (on main after 0.52.0).
+Since 0.53.0.
 
 Delete an entry of the project memory (and the links to it); it can be restored.
 
@@ -124,7 +124,7 @@ Removes the entry `id` from .factoria/ai/memory.json and the links other entries
 
 ## `ai.memory_set` (modifies state)
 
-Not released yet (on main after 0.52.0).
+Since 0.53.0.
 
 Remember a fact, decision or preference about this project, edit an entry of the memory, or restore a deleted one.
 

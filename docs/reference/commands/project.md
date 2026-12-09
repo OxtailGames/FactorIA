@@ -256,7 +256,7 @@ Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, r
 
 ## `project.graph`
 
-Not released yet (on main after 0.52.0).
+Since 0.53.0.
 
 Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks.
 

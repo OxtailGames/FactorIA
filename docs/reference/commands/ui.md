@@ -68,7 +68,7 @@ TouchStick and TouchButton with touchOnly (the default) are drawn only while the
 
 ## `ui.lint`
 
-Not released yet (on main after 0.52.0).
+Since 0.53.0.
 
 Find the generic look in game menus: default font, one text size, identical buttons, low contrast, uneven spacing, colours outside the palette.
 

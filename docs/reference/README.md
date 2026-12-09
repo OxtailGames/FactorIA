@@ -117,10 +117,10 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`ai.extensions`](commands/ai.md#aiextensions): Show the extensions (plugins, skills, hooks) AI runs load, per role, and what stops one from loading. _Since 0.11.0._
 - [`ai.hooks`](commands/ai.md#aihooks): List the hooks (programs and JavaScript modules run on events) and the recent runs of every hook. _Since 0.11.0._
 - [`ai.hooks_test`](commands/ai.md#aihooks_test-modifies-state): Run the configured hooks of one event with a sample input and show what they decide. _Since 0.11.0._
-- [`ai.memory`](commands/ai.md#aimemory): List the project memory: the facts, decisions and preferences the AI keeps about this project. _Not released yet._
-- [`ai.memory_consolidate`](commands/ai.md#aimemory_consolidate-modifies-state): Tidy the project memory: merge duplicates, drop facts about things that are gone, link related entries. _Not released yet._
-- [`ai.memory_delete`](commands/ai.md#aimemory_delete-modifies-state): Delete an entry of the project memory (and the links to it); it can be restored. _Not released yet._
-- [`ai.memory_set`](commands/ai.md#aimemory_set-modifies-state): Remember a fact, decision or preference about this project, edit an entry of the memory, or restore a deleted one. _Not released yet._
+- [`ai.memory`](commands/ai.md#aimemory): List the project memory: the facts, decisions and preferences the AI keeps about this project. _Since 0.53.0._
+- [`ai.memory_consolidate`](commands/ai.md#aimemory_consolidate-modifies-state): Tidy the project memory: merge duplicates, drop facts about things that are gone, link related entries. _Since 0.53.0._
+- [`ai.memory_delete`](commands/ai.md#aimemory_delete-modifies-state): Delete an entry of the project memory (and the links to it); it can be restored. _Since 0.53.0._
+- [`ai.memory_set`](commands/ai.md#aimemory_set-modifies-state): Remember a fact, decision or preference about this project, edit an entry of the memory, or restore a deleted one. _Since 0.53.0._
 - [`ai.models`](commands/ai.md#aimodels-modifies-state): List the models each AI provider offers (the values for roles.<role>.model).
 - [`ai.plugin_install`](commands/ai.md#aiplugin_install-modifies-state): Install a Claude Code marketplace plugin (the user's action) and add it to ai.json extensions. _Since 0.11.0._
 - [`ai.providers`](commands/ai.md#aiproviders): List configured AI providers and roles, or diagnose which ones are usable (doctor).
@@ -610,7 +610,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.create_storage_secret`](commands/project.md#projectcreate_storage_secret-modifies-state): Create the random secret that makes storage.set(..., {encrypt: true}) work, in factoria.json. _Since 0.30.0._
 - [`project.examples`](commands/project.md#projectexamples-modifies-state): List the example games of the installed FactorIA version: what each shows and the docs to read first. _Since 0.30.0._
 - [`project.export`](commands/project.md#projectexport-modifies-state): Package the game for a platform: a desktop bundle, an Android APK/AAB, an iOS project, or a web page (HTML5). _Since 0.1.2._
-- [`project.graph`](commands/project.md#projectgraph): Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks. _Not released yet._
+- [`project.graph`](commands/project.md#projectgraph): Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks. _Since 0.53.0._
 - [`project.graphics`](commands/project.md#projectgraphics-modifies-state): Reads or writes the graphics preset, the upscaler, the dynamic resolution, the low-latency mode, the frame generation, the ray tracing, the path tracer, the low resolution and the display screen a game starts with, in factoria.json. _Since 0.36.0._
 - [`project.info`](commands/project.md#projectinfo): Show the project settings, input actions, current scene, scenes and scripts.
 - [`project.keys`](commands/project.md#projectkeys-modifies-state): The release keys of this project (pack key and pack-signing key): where they are, make the missing ones, write them as CI variables. _Since 0.43.0._
@@ -740,7 +740,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`ui.check_layout`](commands/ui.md#uicheck_layout-modifies-state): Load each screen in each language and text size and list every text that overflows its box, overlaps another text or leaves the screen. _Since 0.2.0._
 - [`ui.clear_captions`](commands/ui.md#uiclear_captions-modifies-state): Remove every subtitle from the screen now. _Since 0.2.0._
 - [`ui.force_touch`](commands/ui.md#uiforce_touch-modifies-state): Show the touch interface on a desktop: the touch-only controls are drawn and the last input device reads touch. _Since 0.23.0._
-- [`ui.lint`](commands/ui.md#uilint): Find the generic look in game menus: default font, one text size, identical buttons, low contrast, uneven spacing, colours outside the palette. _Not released yet._
+- [`ui.lint`](commands/ui.md#uilint): Find the generic look in game menus: default font, one text size, identical buttons, low contrast, uneven spacing, colours outside the palette. _Since 0.53.0._
 - [`ui.reset_layout_positions`](commands/ui.md#uireset_layout_positions-modifies-state): Migrate a scene saved before 0.30: set Transform.position x and y to 0 on the laid-out children whose position holds the old layout result. _Since 0.30.0._
 - [`ui.set_mirror_rtl`](commands/ui.md#uiset_mirror_rtl-modifies-state): Turn the mirroring of the screen-space UI in a right-to-left language on or off. _Since 0.3.0._
 - [`ui.set_scale`](commands/ui.md#uiset_scale-modifies-state): Set the interface scale: every screen-space widget and Text gets bigger or smaller. _Since 0.3.0._
