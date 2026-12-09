@@ -1057,6 +1057,7 @@ Result<AiConfig> parse_config(const Json& j, std::string_view sourceName) {
             cfg.limits.maxAssetCostPerDayUsd = num(*ac, "perDay", cfg.limits.maxAssetCostPerDayUsd);
         }
         cfg.limits.askAboveUsd = num(*l, "askAboveUsd", cfg.limits.askAboveUsd);
+        if (const Json* fl = child(*l, "folderLocks"); fl && fl->is_boolean()) cfg.limits.folderLocks = fl->get<bool>();
         if (cfg.limits.maxConcurrentRuns < 1 || cfg.limits.maxConcurrentRuns > kMaxConcurrentRunsCap) {
             cfg.warnings.push_back(std::string(sourceName) + ": limits.maxConcurrentRuns is " +
                                    std::to_string(cfg.limits.maxConcurrentRuns) + "; the editor runs between 1 and " +
@@ -1331,6 +1332,7 @@ Json config_to_json(const AiConfig& cfg, bool redactKeys) {
                                   {"maxTotalTokens", cfg.limits.maxTotalTokens},
                                   {"stuckAfterSeconds", cfg.limits.stuckAfterSeconds},
                                   {"maxConcurrentRuns", cfg.limits.maxConcurrentRuns},
+                                  {"folderLocks", cfg.limits.folderLocks},
                                   {"maxAssetCostUsd", Json::object({{"perRun", cfg.limits.maxAssetCostPerRunUsd},
                                                                     {"perDay", cfg.limits.maxAssetCostPerDayUsd}})},
                                   {"askAboveUsd", cfg.limits.askAboveUsd}});

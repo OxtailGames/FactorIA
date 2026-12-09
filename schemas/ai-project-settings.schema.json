@@ -28,6 +28,7 @@
         "maxTotalTokens": { "type": "integer", "minimum": 0, "description": "0 = unlimited." },
         "stuckAfterSeconds": { "type": "integer", "minimum": 0, "description": "0 = never warn." },
         "maxConcurrentRuns": { "type": "integer", "minimum": 1 },
+        "folderLocks": { "type": "boolean", "description": "false = chats may write in the same folder at the same time (ai.json's limits.folderLocks)." },
         "maxAssetCostUsd": {
           "type": "object",
           "description": "The most the asset providers may charge in this project, in estimated US dollars (the same keys as ai.json's limits.maxAssetCostUsd). A call that would pass it is refused before it is paid. The project can set one of the two and keep the other from ai.json.",

@@ -179,9 +179,20 @@ chats, since they are the provider's.
   scene), both transcripts get an amber note: `Chat "Fix the menu" is running at the same time and also changed
   scripts/menu.js. ...`. The editor sees a file changed through the editor's commands, through Claude Code's own Write / Edit
   tools, and, when a run ends, through the checkpoint (a file a shell command wrote is credited to the run that has no other
-  claim on it). Each pair of runs is told once per file. Two runs writing the same
-  file is not prevented: the later write wins, and the note is there so you check the result.
-  A chat can protect itself: `fs.read` returns a `revision` (16 hex characters of the sha256 of the file's bytes) and
+  claim on it). Each pair of runs is told once per file.
+- **A lock per folder:** the note above comes after the fact, so a run also takes a lock on the folder of each project file
+  it writes (`scripts/`, `scenes/`; a file in the project root locks the root, which is a folder of its own and not the
+  parent of the others) the first time a command of that run writes there. Until the run ends, is stopped or fails, another
+  chat's run that writes into the same folder gets an error from its command call (`folder_locked`) that names the chat, the
+  folder and what to do: work in another folder, wait for that chat to finish, or ask you to release the lock. The call is
+  not queued: the agent decides what to do next, and nothing was changed. The status line of a running chat lists the folders
+  it holds, each with a **Release** button that gives that folder back (the run takes it again the next time it writes there,
+  if nobody else has it by then). What you do in the editor yourself never takes a lock and is never refused; reading never
+  locks. Claude Code's own Write / Edit tools and shell commands are not stopped (they do not go through the editor's
+  commands), but a file they write takes the lock too when it is free. `limits.folderLocks` (default `true`, `ai.json` or the
+  project's AI settings) set to `false` turns locks off: two runs may then write the same file, the later write wins, and the
+  amber note is there so you check the result.
+- **Revisions:** a chat can also protect itself: `fs.read` returns a `revision` (16 hex characters of the sha256 of the file's bytes) and
   `fs.write`, `fs.edit` and `fs.delete` take it as `expectedRevision`; if the file changed since, the call fails with
   `stale_revision` and the hint holds the file's current first 2 KB, so the chat re-reads and re-applies its change.
   `expectedRevision: null` on `fs.write` means "create only": it fails if the file exists. Without `expectedRevision`

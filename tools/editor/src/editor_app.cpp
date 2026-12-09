@@ -1004,6 +1004,12 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         promise->set_value(std::move(r));
     };
 
+    // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
+    // is refused before it runs. The person's own actions have no tag and never take or hit a lock.
+    if (const std::string tag = queue_.current_tag(); !tag.empty()) {
+        if (std::optional<CommandResult> refused = ai_folder_lock_check(tag, name, args)) return refused;
+    }
+
     // game.step with many frames: run it in slices of ~8 ms, one slice per UI frame. A first {frames:0} call applies
     // press/release (and reports bad input at once); the last one builds the same state summary a single call would,
     // with the new-error/warning counters measured from before the first slice.

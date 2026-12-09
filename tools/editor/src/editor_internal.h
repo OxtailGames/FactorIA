@@ -1259,6 +1259,12 @@ public:
     void ai_note_command(const std::string& chatId, const std::string& name, const Json& args,
                          const CommandResult& result);
     void ai_note_files(const std::string& chatId, const std::vector<std::string>& files);
+    // The project files a command writes (as ai_note_command sees them; `result` may be null before the call).
+    std::vector<std::string> ai_command_files(const std::string& name, const Json& args, const Json& result);
+    // limits.folderLocks (ai_runs.h, FolderLocks): before a command of an AI run (`chatId`) runs on the main thread, takes the lock of
+    // the folder of each file it writes; the refusal (code folder_locked) when another live run holds one. nullopt = go ahead.
+    std::optional<CommandResult> ai_folder_lock_check(const std::string& chatId, const std::string& name,
+                                                      const Json& args);
     void
     ai_warn_conflicts(const std::vector<FileConflict>& conflicts);  // queues them; ai_flush_conflicts tells the chats
     void ai_flush_conflicts();
@@ -1857,8 +1863,9 @@ public:
     std::set<u64> aiCardNotified_;           // cards of other chats the user was told about
     std::vector<FileConflict> aiConflicts_;  // same-file conflicts found this frame, not yet written into the chats
     RunTouchTracker
-        aiTouch_;   // main thread: which files each running chat changed (the same-file warning, Revert's scope)
-    AiChats chat_;  // the conversations (tabs); the active one is chat_.current()
+        aiTouch_;          // main thread: which files each running chat changed (the same-file warning, Revert's scope)
+    FolderLocks aiLocks_;  // main thread: which running chat holds which folder (limits.folderLocks)
+    AiChats chat_;         // the conversations (tabs); the active one is chat_.current()
     // The world as it was when a checkpoint was taken (before a run) or replaced (before a revert), by checkpoint id: restoring
     // that checkpoint puts the world back as ONE undo step. Memory only; after a restart the scene is read from disk instead.
     struct SceneAtCheckpoint {
