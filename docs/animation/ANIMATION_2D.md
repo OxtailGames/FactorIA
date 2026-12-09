@@ -468,6 +468,11 @@ ancestor.
 - `status` reports `{bones, active}` (`active` is false once the chain hangs still). The editor's bone tools solve `IK2D` alone and
   never run the spring, so the pose you edit is the animated one. Deterministic: `fa::det` trigonometry, the fixed step, no wall
   clock, the same scene gives the same bits.
+- Things to know: the rest pose is the angle each bone has when the chain starts (after a reload, a bone that nothing animates and
+  that was saved swung becomes its rest, so animate the bones or save the scene before they swing); bone k+1 is assumed to start
+  at the tip of bone k (put its `Transform.position` at `(length, 0)` of bone k); `IK2D` on the same bones reads the sprung angle,
+  because the spring runs after it in the same step. Deactivating the entity of the component gives the animated angles back;
+  removing the component leaves the last written angles until a clip or IK2D sets them (set `enabled` to false first).
 
 ### Scripts, debugging and cost
 

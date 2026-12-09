@@ -144,6 +144,16 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   every machine, in a headless run too), with the rig's bones over it. Drag on empty space (or with the right button) to orbit, the wheel
   zooms, **Ortho** and **Reset view** change the camera, **Bones** and **Mesh** hide a layer. Scrubbing (a click on the ruler), the
   frame buttons and **Play** pose the model; Space plays and stops.
+- **Springs.** The **Springs** toggle next to **Mesh** plays the viewport with the spring simulation of the game
+  (`SpringBones`, [ANIMATION_3D.md](../animation/ANIMATION_3D.md), "Spring bones"): the chain bones (hair, a tail, a cape,
+  made by `rig.add_chain` or a template) swing behind the clip and settle when the playhead stops. The stiffness, damping and
+  gravity are those of the `SpringBones` of the selected entity (or of its nearest parent that has one), else the defaults;
+  the **Springs** section of the inspector edits them as normal `scene.set_component` commands (one Undo step per drag), and the
+  chains keep swinging while a slider moves. Scrubbing or jumping the playhead starts the chains from the pose again; playing runs
+  one step per 1/60 s of clip time (a slower play speed swings them slower, whatever the frame rate). Chain bones are listed under their chain in the bone list and drawn in a colour of their own.
+  The mesh and the bones show the swung pose, but nothing is keyed: the clip stays the animated pose. **Add chain...** opens a
+  small form (part, start bone, bones, name) that calls `rig.add_chain` on the rig's `*.rig.json` and reads the rig again.
+  **Filmstrip** with the toggle on calls `anim3d.preview` with `springs`.
 - **Picking a bone.** Click its row in the bone list (the number is how many keys the clip has on it) or its joint in the viewport.
 - **Rotate tool.** The picked bone gets three rings (X red, Y green, Z blue) about the axes of its parent's frame, the frame its
   rotation numbers are measured in; a root bone, and any bone the clip gives a position track, gets arrows (a translation) too. Drag a ring and the model follows live. Letting go

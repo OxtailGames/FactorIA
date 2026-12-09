@@ -2498,6 +2498,43 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 | `feel` | any | no | Game feel action(s) to run, each {action: shake\|hitStop\|flash\|knockback\|push\|squash\|spawn\|sound, ...options}; on set_event they replace the old ones, null or [] removes them. |
 | `extendDuration` | boolean | no | Lengthen the clip when t is past its end. |
 
+### `anim3d.clean` (modifies state)
+
+Not released yet (on main after 0.47.0).
+
+Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip.
+
+Capabilities: read, writeProject
+
+Writes a new `factoria.anim3d/1` clip and leaves the source alone. `path` is a 3D .anim.json, or a skinned .glb with `clip` naming one of its glTF animations; `rig` defaults to the clip's own rig, or the .glb itself. Result: `report` (keys before and after, rotation error, foot skate before and after, contacts) and `$image`, a before/after sheet (source above, cleaned below; `previewOut` keeps it as a PNG). Refuses to replace a file unless `overwrite`. Deterministic. Steps, options and example: docs/animation/ANIMATION_3D.md, "Cleaning an imported clip".
+
+Steps, in order: `jitter` smooths every track; `detectContacts` finds when each foot stands (`contactHeight`, `contactSpeed`, `minContactTime`) and writes the contacts; `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`; `rootOverFeet` (needs `lockFeet`) pulls the root back over the planted feet (`supportMargin`); then keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units. A glTF animation has no contacts, so `lockFeet` needs `detectContacts` there. `out` defaults to `<stem>_clean.anim.json` beside the clip, or `anim/<glb name>_<clip>.anim.json` for a .glb; the recipe is recorded, so assets.regenerate makes it again. Example: {"path":"assets/models/hero.glb","clip":"Walk","jitter":0.4,"detectContacts":true,"lockFeet":true} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A 3D clip (.anim.json) or a skinned .glb with `clip`. Project-relative. Path the command reads. |
+| `clip` | string | no | The name of the glTF animation to clean (only with a .glb as `path`). |
+| `rig` | string | no | The baked rig or skinned .glb whose bones the clip drives (default: the rig recorded in the clip, or the .glb itself). Path the command reads. |
+| `out` | string | no | Where to write the cleaned clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `jitter` | number | no | Smoothing strength from 0 (none, default) to 1 (a Gaussian of 3 frames). |
+| `lockFeet` | boolean | no | Hold each foot still on the ground while its contact lasts (needs contacts). |
+| `rootOverFeet` | boolean | no | Keep the root over the planted feet (needs lockFeet). |
+| `detectContacts` | boolean | no | Find the foot contacts from the motion and write them into the clip. |
+| `mergeContacts` | boolean | no | With detectContacts: keep the contacts the clip already has too (default true). |
+| `errorBudget` | number | no | Degrees a rotation may differ after key reduction (default 0.5). |
+| `translationBudget` | number | no | Model units a translation or scale may differ after key reduction (default 0.002). |
+| `fps` | number | no | Frames per second of the work grid (default 30). |
+| `contactHeight` | number | no | Model units from its lowest height within which a foot is on the ground (default 0.03). |
+| `contactSpeed` | number | no | Fastest a planted foot may move relative to the ground, units per second (default 0.3). |
+| `minContactTime` | number | no | Seconds a foot must stay down to count as a contact (default 0.1). |
+| `blendFrames` | number | no | Frames a foot lock takes to blend in and out (default 3). |
+| `supportMargin` | number | no | Units the root may stray from the box around the planted feet (default 0.4). |
+| `frames` | number | no | Poses per row of the before/after sheet, 2 to 12 (default 6). |
+| `cell` | number | no | Pixels per side of each pose (default 128). |
+| `yaw` | number | no | The side to look from in degrees: 0 the front, 90 the character's left, -90 its right (default -70). |
+| `previewOut` | string | no | Keep the before/after sheet as a PNG at this project-relative path. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace the files at `out` and `previewOut` if they exist. |
+
 ### `anim3d.create` (modifies state)
 
 Since 0.16.0.
@@ -2640,7 +2677,7 @@ Draw a 3D bone clip as a filmstrip: the baked rig posed at evenly spaced times, 
 
 Capabilities: read, state
 
-The way to SEE a clip without a window. It poses the rig's skin with the clip at `frames` times (a looping clip does not repeat its first pose at the end) and draws each with the software renderer of model.preview (no graphics device, the same pixels on every machine), all framed the same way so the motion reads across the strip. Under each pose: its time and the bones the clip's contacts say are on the ground. The mesh is skinned with the vertex weights stored in the .glb (rigid per bone as rig.bake writes them). `yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to keep it. Nothing in the project changes otherwise. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb","frames":8}
+The way to SEE a clip without a window. It poses the rig's skin with the clip at `frames` times (a looping clip does not repeat its first pose at the end) and draws each with the software renderer of model.preview (no graphics device, the same pixels on every machine), all framed the same way so the motion reads across the strip. Under each pose: its time and the bones the clip's contacts say are on the ground. The mesh is skinned with the vertex weights stored in the .glb (rigid per bone as rig.bake writes them). `yaw` picks the side (default -70: from the character's right and a little in front); `yaws` (a list, e.g. [-70, 0, 90]) draws one row of poses per side in one sheet, which is how a pose is checked from several angles at once; the picture is returned as $image in a temporary file, pass `out` (a .png) to keep it. Nothing in the project changes otherwise. `springs` draws the chains the rig marks (rig.add_chain, the tail and chain templates) swung by the spring simulation of the SpringBones component instead of straight, so hair, a tail or a cape can be judged without a game. Example: {"path":"anim/hero_walk.anim.json","rig":"assets/models/hero.rig.glb","frames":8}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2651,6 +2688,7 @@ The way to SEE a clip without a window. It poses the rig's skin with the clip at
 | `yaw` | number | no | The side to look from in degrees: 0 the front (+Z), 90 the character's left (+X), -90 its right (default -70). |
 | `yaws` | array | no | Several sides in one sheet: one row of `frames` poses per angle (instead of `yaw`), at most 6 angles and 48 poses. Example [-70, 0, 90]. |
 | `pitch` | number | no | Degrees above the horizon (default 10). |
+| `springs` | any | no | true, or an object with the values of a SpringBones component, draws the spring chains of the model (hair, a tail, a cape) swung by the engine's own simulation instead of straight: it runs at 1/60 s from time 0 through the last pose (at most 7200 steps) and each pose shows the chains at that moment. Left out or false: the animated poses only. |
 | `out` | string | no | Keep the picture as a PNG at this project-relative path (needs the writeProject capability). Left out, it is a temporary file under .factoria/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. |
 

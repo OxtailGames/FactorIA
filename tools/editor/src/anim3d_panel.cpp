@@ -79,6 +79,17 @@ bool put_texture(Anim3DUi::Texture& slot, std::vector<Anim3DUi::Dead>& graveyard
     return true;
 }
 
+// The colour of a chain's bones (hair, a tail, a cape) in the viewport and the bone list: one hue per chain, so they read apart from the limbs.
+ImU32 chain_color(const Anim3DModel& m, int node, ImU32 limb) {
+    const std::string chain = m.chain_of(node);
+    if (chain.empty()) return limb;
+    static const ImU32 kHues[] = {IM_COL32(110, 225, 140, 230), IM_COL32(235, 130, 215, 230),
+                                  IM_COL32(240, 215, 100, 230), IM_COL32(150, 150, 250, 230)};
+    const std::vector<std::string> names = m.chain_names();
+    const auto it = std::find(names.begin(), names.end(), chain);
+    return kHues[std::size_t(it - names.begin()) % 4];
+}
+
 ImU32 axis_color(int axis, bool hot) {
     const int a = hot ? 255 : 190;
     return axis == 0 ? IM_COL32(235, 80, 80, a) : axis == 1 ? IM_COL32(90, 205, 100, a) : IM_COL32(90, 140, 245, a);
@@ -509,7 +520,7 @@ void Editor::anim3d_toolbar() {
     at_track("a3:filmstrip", m.has_rig());
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("anim3d.preview with several angles: the clip posed at six times, seen from the right, the "
-                          "front and the left.");
+                          "front and the left. With Springs on, the chains are drawn swung.");
     ImGui::SameLine();
     const bool hasDoc = !rig_document_of(projectDir_, m.rig_path()).empty();
     ImGui::BeginDisabled(!hasDoc);
@@ -538,17 +549,41 @@ void Editor::anim3d_bone_list() {
         return;
     }
     ImGui::BeginChild("##a3_boneRows", ImVec2(0, 0));
-    for (const Anim3DBoneRow& r : m.rows()) {
+    const std::vector<Anim3DBoneRow> rows = m.rows();
+    auto bone_row = [&](const Anim3DBoneRow& r, int depth) {
         ImGui::PushID(r.node);
-        ImGui::Dummy(ImVec2(float(r.depth) * 10.0f, 0));
+        ImGui::Dummy(ImVec2(float(depth) * 10.0f, 0));
         ImGui::SameLine(0, 0);
         const std::string label = r.keys > 0 ? std::format("{}  ({})", r.name, r.keys) : r.name;
+        const bool chain = !m.chain_of(r.node).empty();
+        if (chain) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(chain_color(m, r.node, 0)));
         if (ImGui::Selectable(label.c_str(), u.bone == r.name)) {
             u.bone = r.name;
             if (u.onlyBone) u.selection.clear();
         }
+        if (chain) ImGui::PopStyleColor();
         at_track("a3:bone:" + r.name);
         ImGui::PopID();
+    };
+    for (const Anim3DBoneRow& r : rows)
+        if (m.chain_of(r.node).empty()) bone_row(r, r.depth);
+    // The chain bones, grouped under their chain (what rig.add_chain made, or the tail and chain templates): name, bones.
+    for (const std::string& chain : m.chain_names()) {
+        ImGui::Spacing();
+        const ImU32 col = [&] {
+            for (const Anim3DBoneRow& r : rows)
+                if (m.chain_of(r.node) == chain) return chain_color(m, r.node, 0);
+            return ImU32(0);
+        }();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(col), "%s", chain.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("chain, %d bones", m.chain_bone_count(chain));
+        int first = -1;
+        for (const Anim3DBoneRow& r : rows)
+            if (m.chain_of(r.node) == chain) {
+                if (first < 0) first = r.depth;
+                bone_row(r, r.depth - first + 1);
+            }
     }
     ImGui::EndChild();
 }
@@ -620,6 +655,14 @@ void Editor::anim3d_viewport() {
     ImGui::Checkbox("Mesh", &u.showMesh);
     at_track("a3:showmesh");
     ImGui::SameLine();
+    if (ImGui::Checkbox("Springs", &u.springs)) u.model->springs_reset();
+    at_track("a3:springs");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Plays the rig's chains (hair, a tail, a cape: rig.add_chain) with the spring simulation the game runs: "
+            "they swing after the clip and settle.\nThe values are those of the SpringBones of the selected "
+            "entity, or the defaults. Scrubbing starts them from the pose again.");
+    ImGui::SameLine();
     ImGui::Checkbox("Ortho", &u.orthographic);
     ImGui::SameLine();
     if (ImGui::Button("Reset view")) {
@@ -645,6 +688,14 @@ void Editor::anim3d_viewport() {
     const int w = std::clamp(int(avail.x), 64, 1400), h = std::clamp(int(avail.y), 64, 1000);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const Pose pose = u.live ? u.livePose : m.pose_at(u.playhead);
+    Pose swung;  // the pose with the chains swung (Springs on); the picture and the bone overlay show it
+    if (u.springs) {
+        const Entity springOwner = anim3d_spring_entity();
+        const SpringBones* component = springOwner.is_null() ? nullptr : world().get<SpringBones>(springOwner);
+        m.set_spring_settings(component ? *component : SpringBones{});
+        swung = m.springs_step(u.playhead, double(ImGui::GetIO().DeltaTime), u.live ? &pose : nullptr);
+    }
+    const Pose& shown = u.springs ? swung : pose;
     ModelViewOptions o;
     o.width = w;
     o.height = h;
@@ -664,6 +715,7 @@ void Editor::anim3d_viewport() {
     mix(m.revision());
     mix(std::uint64_t(key3d_ms(u.playhead)));
     mix(u.live ? u.liveSerial + 1 : 0);
+    mix(u.springs ? m.springs_serial() + 1 : 0);
     mix(std::uint64_t(std::llround(double(u.yaw) * 10)));
     mix(std::uint64_t(std::llround(double(u.pitch) * 10)));
     mix(std::uint64_t(std::llround(double(u.zoom) * 100)));
@@ -673,7 +725,7 @@ void Editor::anim3d_viewport() {
         MeshData mesh;
         std::vector<ModelViewItem> items;
         if (u.showMesh) {
-            mesh = m.skin(pose);
+            mesh = m.skin(shown);
             ModelViewItem item;
             item.mesh = &mesh;
             items.push_back(item);
@@ -709,7 +761,7 @@ void Editor::anim3d_viewport() {
     };
     auto S = [&](const Scr& s) { return ImVec2(p0.x + float(s.x), p0.y + float(s.y)); };
     const std::vector<Anim3DBoneRow> rows = m.rows();
-    const PoseFrame frame = pose_frame(*rig->skeleton, pose);
+    const PoseFrame frame = pose_frame(*rig->skeleton, shown);
     const Rig3D& r3 = rig->rig;
     std::vector<Scr> heads(rows.size()), tails(rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -1005,7 +1057,7 @@ void Editor::anim3d_viewport() {
         for (std::size_t i = 0; i < rows.size(); ++i) {
             if (!heads[i].ok) continue;
             const bool picked = rows[i].name == u.bone, hot = int(i) == hoverBone;
-            const ImU32 col = picked ? pickCol : hot ? hoverCol : boneCol;
+            const ImU32 col = picked ? pickCol : hot ? hoverCol : chain_color(m, rows[i].node, boneCol);
             if (tails[i].ok) dl->AddLine(S(heads[i]), S(tails[i]), col, picked ? 3.0f : 1.8f);
             dl->AddCircleFilled(S(heads[i]), picked ? 5.0f : 3.2f, col);
             ++u.bonesDrawn;
@@ -1546,6 +1598,12 @@ void Editor::anim3d_dopesheet() {
 }
 
 // ------------------------------------------------------------------------------------------------------------- inspector --
+Entity Editor::anim3d_spring_entity() {
+    for (Entity e = selected(); !e.is_null() && world().alive(e); e = world().parent(e))
+        if (world().has<SpringBones>(e)) return e;
+    return kNullEntity;
+}
+
 void Editor::anim3d_inspector() {
     Anim3DUi& u = anim3d_;
     Anim3DModel& m = *u.model;
@@ -1570,6 +1628,117 @@ void Editor::anim3d_inspector() {
                 else
                     ImGui::Text("rotation  %.1f %.1f %.1f deg", v[0], v[1], v[2]);
                 ImGui::Text("position  %+.3f %+.3f %+.3f", t.x, t.y, t.z);
+            }
+        }
+    }
+
+    // ---- the chains: what the Springs toggle simulates, the values of the SpringBones in the scene, and a form that adds a chain
+    if (ImGui::CollapsingHeader("Springs", ImGuiTreeNodeFlags_DefaultOpen)) {
+        const std::vector<std::string> chains = m.chain_names();
+        const std::string pickedChain = rig ? m.chain_of(m.node_of(u.bone)) : std::string();
+        if (chains.empty()) {
+            ImGui::TextWrapped("This rig marks no chain bones (hair, a tail, a cape). Add one below.");
+        } else if (!pickedChain.empty()) {
+            ImGui::Text("Chain: %s, %d bones", pickedChain.c_str(), m.chain_bone_count(pickedChain));
+        } else {
+            ImGui::TextDisabled("Chains: %zu (pick one of their bones).", chains.size());
+        }
+        const Entity owner = anim3d_spring_entity();
+        SpringBones* sb = owner.is_null() ? nullptr : world().get<SpringBones>(owner);
+        if (sb) {
+            ImGui::TextDisabled("SpringBones of '%s'", world().info(owner).name.c_str());
+            const std::string id = world().id_of(owner);
+            auto edit_float = [&](const char* label, const char* field, float value, float speed) {
+                float v = value;
+                ImGui::SetNextItemWidth(-90);
+                if (ImGui::DragFloat((std::string(label) + "##a3_sb_" + field).c_str(), &v, speed, 0.0f, 1.0f,
+                                     "%.2f") &&
+                    v != value) {
+                    std::string err;
+                    const CommandResult r =
+                        edit_command(std::string("a3:spring:") + field, "scene.set_component",
+                                     field_edit_args(id, "SpringBones", field, Json(double(v))), &err);
+                    if (!r.ok) u.status = "SpringBones: " + err;
+                }
+                at_track(std::string("a3:spring:") + field);
+            };
+            edit_float("stiffness", "stiffness", sb->stiffness, 0.005f);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "0 to 1: how hard a chain returns to the animated pose. The view follows the slider.");
+            edit_float("damping", "damping", sb->damping, 0.005f);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("0 to 1: the share of its speed a bone loses in 1/60 s.");
+            float g[3] = {sb->gravity.x, sb->gravity.y, sb->gravity.z};
+            ImGui::SetNextItemWidth(-90);
+            if (ImGui::DragFloat3("gravity##a3_sb_gravity", g, 0.05f)) {
+                std::string err;
+                const CommandResult r =
+                    edit_command("a3:spring:gravity", "scene.set_component",
+                                 field_edit_args(id, "SpringBones", "gravity", Json::array({g[0], g[1], g[2]})), &err);
+                if (!r.ok) u.status = "SpringBones: " + err;
+            }
+            at_track("a3:spring:gravity");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("World acceleration of the chains, units per second squared.");
+        } else {
+            ImGui::TextWrapped("Select an entity that has a SpringBones (or whose parent has) to tune its values here. "
+                               "Without one the view uses the defaults.");
+        }
+        if (ImGui::Button("Add chain...")) {
+            u.addChainOpen = !u.addChainOpen;
+            if (u.chainFrom.empty()) u.chainFrom = u.bone;
+        }
+        at_track("a3:addchain");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "rig.add_chain: bones along a part of the model, from a bone of the rig, bound to the part's "
+                "vertices. The rig is baked again; rig.remove_chain takes the chain away.");
+        if (u.addChainOpen) {
+            const std::string doc = rig_document_of(projectDir_, m.rig_path());
+            if (doc.empty()) {
+                ImGui::TextWrapped(
+                    "The rig document (name.rig.json) that bakes %s is not next to it, so a chain cannot be "
+                    "added from here.",
+                    m.rig_path().c_str());
+            } else {
+                ImGui::SetNextItemWidth(-90);
+                ImGui::InputText("part##a3_chainpart", &u.chainPart);
+                at_track("a3:chainpart");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("The model part the chain hangs from (model.info lists the parts).");
+                ImGui::SetNextItemWidth(-90);
+                ImGui::InputText("from##a3_chainfrom", &u.chainFrom);
+                at_track("a3:chainfrom");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("The bone the chain starts at (head for hair); empty = the root.");
+                ImGui::SetNextItemWidth(-90);
+                ImGui::InputInt("bones##a3_chainsegs", &u.chainSegments);
+                u.chainSegments = std::clamp(u.chainSegments, 1, 16);
+                ImGui::SetNextItemWidth(-90);
+                ImGui::InputText("name##a3_chainname", &u.chainName);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Optional: the chain's name (default: the part's).");
+                ImGui::BeginDisabled(u.chainPart.empty());
+                if (ImGui::Button("Add##a3_chainadd")) {
+                    Json args = Json::object({{"path", doc}, {"part", u.chainPart}, {"segments", u.chainSegments}});
+                    if (!u.chainFrom.empty()) args["from"] = u.chainFrom;
+                    if (!u.chainName.empty()) args["name"] = u.chainName;
+                    const std::string clipPath = m.path();
+                    const CommandResult r = engine_->commands().call("rig.add_chain", args);
+                    if (!m.is_open() || m.path() != clipPath) {
+                        // the panel moved on while the command ran: its result is not for this clip
+                    } else if (!r.ok) {
+                        u.chainError = "rig.add_chain: " + command_error_text(r.error);
+                    } else {
+                        u.chainError.clear();
+                        u.addChainOpen = false;
+                        m.set_rig(m.rig_path());  // reads the rig again, with the new bones
+                        u.springs = true;
+                        project_files_changed();
+                    }
+                }
+                at_track("a3:chainadd", !u.chainPart.empty());
+                ImGui::EndDisabled();
+                if (!u.chainError.empty()) ImGui::TextColored(kWarn, "%s", u.chainError.c_str());
             }
         }
     }
@@ -1931,8 +2100,20 @@ void Editor::anim3d_show_filmstrip() {
     }
     const std::string clipPath = m.path();
     const std::uint64_t revision = m.revision();
-    const Json args = Json::object(
+    Json args = Json::object(
         {{"path", clipPath}, {"rig", m.rig_path()}, {"frames", 6}, {"cell", 150}, {"yaws", Json::array({-70, 0, 90})}});
+    if (u.springs) {  // the chains swung, with the values of the SpringBones in the scene (or the defaults)
+        Json springs = Json::object({{"settle", 0.5}});
+        const Entity owner = anim3d_spring_entity();
+        if (const SpringBones* sb = owner.is_null() ? nullptr : world().get<SpringBones>(owner)) {
+            springs["stiffness"] = sb->stiffness;
+            springs["damping"] = sb->damping;
+            springs["gravity"] = Json::array({sb->gravity.x, sb->gravity.y, sb->gravity.z});
+            springs["chains"] = sb->chains;
+            springs["colliders"] = sb->colliders;
+        }
+        args["springs"] = springs;
+    }
     CommandResult r = engine_->commands().call("anim3d.preview", args);
     // The command is synchronous: the clip on show is the one it drew (checked all the same, as a result that outlives its clip would mislead).
     if (!m.is_open() || m.path() != clipPath || m.revision() != revision) return;

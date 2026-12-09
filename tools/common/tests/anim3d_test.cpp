@@ -4,6 +4,8 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <format>
 #include <set>
 
@@ -75,12 +77,12 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
                                          "crouch", "death", "fall", "wave", "climb", "sit", "turn", "push"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
-    for (const char* cmd : {"anim3d.create",       "anim3d.info",        "anim3d.set_keys",  "anim3d.remove_track",
-                            "anim3d.generate",     "anim3d.retarget",    "anim3d.preview",   "ik3d.check",
-                            "ik3d.solve",          "anim3d.restore",     "anim3d.move_keys", "anim3d.remove_keys",
-                            "anim3d.set_interp",   "anim3d.set_clip",    "anim3d.add_event", "anim3d.set_event",
-                            "anim3d.remove_event", "anim3d.mirror_pose", "ik3d.key",         "anim3d.pose",
-                            "anim3d.poses"}) {
+    for (const char* cmd :
+         {"anim3d.create",    "anim3d.info",      "anim3d.set_keys",     "anim3d.remove_track", "anim3d.generate",
+          "anim3d.retarget",  "anim3d.clean",     "anim3d.preview",      "ik3d.check",          "ik3d.solve",
+          "anim3d.restore",   "anim3d.move_keys", "anim3d.remove_keys",  "anim3d.set_interp",   "anim3d.set_clip",
+          "anim3d.add_event", "anim3d.set_event", "anim3d.remove_event", "anim3d.mirror_pose",  "ik3d.key",
+          "anim3d.pose",      "anim3d.poses"}) {
         REQUIRE(p.registry.has(cmd));
         CHECK_FALSE(p.registry.info(cmd)->description.empty());
         CHECK_FALSE(p.registry.info(cmd)->summary.empty());
@@ -307,6 +309,65 @@ TEST_CASE("anim3d.retarget carries a walk to a bigger rig, scales the root motio
     CHECK(contains(p.error_text("anim3d.retarget",
                                 {{"path", "anim/blank.anim.json"}, {"to", kGiant}, {"out", "anim/z.anim.json"}}),
                    "from"));
+}
+
+TEST_CASE(
+    "anim3d.preview with springs draws the chains swung, deterministically, and refuses what it cannot simulate") {
+    AssetsProject p;
+    write_all(p.file("assets/models/tail.model.json"),
+              R"({"format":"factoria.model/1","nodes":[
+  {"op":"box","size":[0.2,0.2,0.4],"position":[0,0.5,0.2],"part":"body"},
+  {"op":"box","size":[0.1,0.1,2.0],"position":[0,0.5,-1.0],"part":"tail"}]})");
+    p.ok("rig.create", {{"path", "assets/models/tail.rig.json"},
+                        {"model", "assets/models/tail.model.json"},
+                        {"template", "tail"},
+                        {"options", {{"segments", 4}}}});
+    const char* rig = "assets/models/tail.rig.glb";
+    p.ok("anim3d.create", {{"path", "anim/still.anim.json"}, {"duration", 1.0}, {"rig", rig}});
+    const Json plain = p.ok("anim3d.preview", {{"path", "anim/still.anim.json"}, {"frames", 4}, {"cell", 128}});
+    CHECK_FALSE(plain.contains("springs"));
+    const Json sprung = p.ok("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                                {"frames", 4},
+                                                {"cell", 128},
+                                                {"springs", {{"stiffness", 0.0}, {"damping", 0.3}, {"settle", 2.0}}}});
+    REQUIRE(sprung.contains("springs"));
+    CHECK(sprung["springs"]["chains"].size() == 1);
+    CHECK(sprung["springs"]["chains"][0]["name"] == "tail");
+    CHECK(sprung["springs"]["steps"] == 2 * 60 + 61);
+    // the tail hangs instead of pointing straight back: other pixels
+    CHECK(read_all(sprung["$image"]["path"].get<std::string>()) !=
+          read_all(plain["$image"]["path"].get<std::string>()));
+    const Json again = p.ok("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                               {"frames", 4},
+                                               {"cell", 128},
+                                               {"springs", {{"stiffness", 0.0}, {"damping", 0.3}, {"settle", 2.0}}}});
+    CHECK(read_all(again["$image"]["path"].get<std::string>()) ==
+          read_all(sprung["$image"]["path"].get<std::string>()));
+    // `true` takes the defaults; `false` is the plain strip
+    CHECK(p.ok("anim3d.preview", {{"path", "anim/still.anim.json"}, {"frames", 2}, {"springs", true}})
+              .contains("springs"));
+    CHECK_FALSE(p.ok("anim3d.preview", {{"path", "anim/still.anim.json"}, {"frames", 2}, {"springs", false}})
+                    .contains("springs"));
+
+    // mistakes name their JSON pointer
+    auto err = [&](const char* name, const Json& args) {
+        const CommandResult r = p.call(name, args);
+        REQUIRE_FALSE(r.ok);
+        return r.error.dump();
+    };
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                          {"springs", {{"chains", Json::array({{{"root", "tial"}}})}}}}),
+                   "/springs/chains/0/root"));
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"}, {"springs", {{"stifness", 0.5}}}}),
+                   "stiffness"));
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"}, {"springs", {{"gravity", 3}}}}),
+                   "/springs/gravity"));
+    p.ok("anim3d.create", {{"path", "anim/long.anim.json"}, {"duration", 300.0}, {"rig", rig}});
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/long.anim.json"}, {"springs", true}}), "7200"));
+    // a root that is neither a chain nor a bone
+    CHECK(contains(err("anim3d.preview", {{"path", "anim/still.anim.json"},
+                                          {"springs", {{"chains", Json::array({{{"root", "nobody"}}})}}}}),
+                   "neither a chain nor a bone"));
 }
 
 TEST_CASE("anim3d.preview draws the filmstrip: deterministic, one picture, the poses differ, and it can keep a PNG") {
@@ -939,7 +1000,8 @@ TEST_CASE(
     // anim3d.clean's output is the fix: the check no longer finds foot_skate.
     const CommandResult fixed = p.call(
         "anim3d.clean", {{"path", "anim/slide.anim.json"}, {"out", "anim/slide_clean.anim.json"}, {"lockFeet", true}});
-    if (fixed.ok) {  // TODO(K3b merged): this is a REQUIRE once anim3d.clean exists in this branch
+    REQUIRE_MESSAGE(fixed.ok, fixed.error.dump());
+    {
         const Json again = check({{"path", "anim/slide_clean.anim.json"}, {"rig", kHero}});
         for (const Json& f : again["findings"]) CHECK(f["kind"] != "foot_skate");
     }
@@ -1072,4 +1134,219 @@ TEST_CASE("anim.check on 3D clips: loop_jump across +-180 and with a flipped qua
             CHECK(call["rig"] == kHero);  // the rig that was measured, since the clip names none
             CHECK(call["lockFeet"] == true);
         }
+
+namespace {
+
+std::uint32_t read32(const std::string& s, std::size_t at) {
+    std::uint32_t v = 0;
+    for (int i = 3; i >= 0; --i) v = (v << 8) | std::uint8_t(s[at + std::size_t(i)]);
+    return v;
+}
+void write32(std::string& s, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) s.push_back(char((v >> (8 * i)) & 0xff));
+}
+void write_floats(std::string& bin, const std::vector<float>& values) {
+    for (float f : values) {
+        std::uint32_t bits;
+        std::memcpy(&bits, &f, 4);
+        write32(bin, bits);
+    }
+}
+
+// A copy of a baked rig .glb that also carries one glTF animation: a noisy 1 s swing of both thighs (30 fps, a rotation about X
+// with noise of about a degree) and a root that bobs. Nodes are found by their names, which rig.bake sets to the bone names.
+void add_gltf_walk(const std::string& from, const std::string& to, const std::string& animName) {
+    const std::string glb = read_all(from);
+    REQUIRE(glb.size() > 28);
+    const std::uint32_t jsonLen = read32(glb, 12);
+    Json doc = parse_json(glb.substr(20, jsonLen), "rig.glb").value();
+    const std::size_t binAt = 20 + jsonLen;
+    REQUIRE(binAt + 8 <= glb.size());
+    const std::uint32_t binLen = read32(glb, binAt);
+    std::string bin = glb.substr(binAt + 8, binLen);
+    auto node_of = [&](const std::string& name) {
+        for (std::size_t i = 0; i < doc["nodes"].size(); ++i)
+            if (doc["nodes"][i].value("name", std::string()) == name) return int(i);
+        FAIL("no node " << name);
+        return -1;
+    };
+    const int frames = 31;
+    std::vector<float> times, thighL, thighR, rootPos;
+    for (int i = 0; i < frames; ++i) {
+        const float t = float(i) / 30.0f;
+        times.push_back(t);
+        const float noiseL = 0.017f * std::sin(float(i) * 7.3f), noiseR = 0.017f * std::cos(float(i) * 5.1f);
+        const float aL = 0.5f * std::sin(t * 6.2831853f) + noiseL, aR = -0.5f * std::sin(t * 6.2831853f) + noiseR;
+        thighL.insert(thighL.end(), {std::sin(aL / 2), 0, 0, std::cos(aL / 2)});
+        thighR.insert(thighR.end(), {std::sin(aR / 2), 0, 0, std::cos(aR / 2)});
+        const float y = 0.02f * std::sin(t * 12.566371f);
+        rootPos.insert(rootPos.end(), {0, y, 0});
+    }
+    Json animation = {{"name", animName}, {"channels", Json::array()}, {"samplers", Json::array()}};
+    auto add_accessor = [&](const std::vector<float>& values, const char* type, int comps) {
+        while (bin.size() % 4) bin.push_back('\0');
+        doc["bufferViews"].push_back({{"buffer", 0}, {"byteOffset", bin.size()}, {"byteLength", values.size() * 4}});
+        write_floats(bin, values);
+        doc["accessors"].push_back({{"bufferView", doc["bufferViews"].size() - 1},
+                                    {"componentType", 5126},
+                                    {"count", values.size() / std::size_t(comps)},
+                                    {"type", type}});
+        return int(doc["accessors"].size() - 1);
+    };
+    const int timeAcc = add_accessor(times, "SCALAR", 1);
+    auto add_channel = [&](const std::string& bone, const char* path, const std::vector<float>& values,
+                           const char* type, int comps) {
+        const int out = add_accessor(values, type, comps);
+        animation["samplers"].push_back({{"input", timeAcc}, {"output", out}, {"interpolation", "LINEAR"}});
+        animation["channels"].push_back(
+            {{"sampler", animation["samplers"].size() - 1}, {"target", {{"node", node_of(bone)}, {"path", path}}}});
+    };
+    add_channel("thigh_l", "rotation", thighL, "VEC4", 4);
+    add_channel("thigh_r", "rotation", thighR, "VEC4", 4);
+    const Json rest = doc["nodes"][std::size_t(node_of("root"))];
+    std::vector<float> rootAbs;
+    for (std::size_t i = 0; i < rootPos.size(); i += 3) {
+        const Json t = rest.value("translation", Json::array({0, 0, 0}));
+        rootAbs.insert(rootAbs.end(),
+                       {t[0].get<float>() + rootPos[i], t[1].get<float>() + rootPos[i + 1], t[2].get<float>()});
+    }
+    add_channel("root", "translation", rootAbs, "VEC3", 3);
+    doc["animations"] = Json::array({animation});
+    if (!doc.contains("buffers") || doc["buffers"].empty()) doc["buffers"] = Json::array({Json::object()});
+    while (bin.size() % 4) bin.push_back('\0');
+    doc["buffers"][0] = {{"byteLength", bin.size()}};
+    std::string json = doc.dump();
+    while (json.size() % 4) json.push_back(' ');
+    std::string out = "glTF";
+    write32(out, 2);
+    write32(out, std::uint32_t(12 + 8 + json.size() + 8 + bin.size()));
+    write32(out, std::uint32_t(json.size()));
+    write32(out, 0x4E4F534Au);
+    out += json;
+    write32(out, std::uint32_t(bin.size()));
+    write32(out, 0x004E4942u);
+    out += bin;
+    write_all(to, out);
+}
+
+}  // namespace
+
+TEST_CASE("anim3d.clean cleans a noisy clip file: a report, a clip that reads back, the same bytes twice, undo and "
+          "regenerate") {
+    RigProject p;
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});
+    Json noisy = p.clip("anim/hero_walk.anim.json");
+    int n = 0;
+    for (Json& track : noisy["tracks"])
+        if (track.value("channel", std::string("rotation")) == "rotation")
+            for (Json& key : track["keys"])
+                for (Json& v : key["value"]) v = v.get<double>() + 1.2 * std::sin(double(++n) * 1.7);
+    write_all(p.file("anim/noisy.anim.json"), noisy.dump());
+
+    const Json r = p.ok(
+        "anim3d.clean",
+        {{"path", "anim/noisy.anim.json"}, {"rig", kHero}, {"jitter", 0.6}, {"lockFeet", true}, {"errorBudget", 1.0}});
+    CHECK(r["path"] == "anim/noisy_clean.anim.json");
+    CHECK(r["report"]["keysBefore"].get<int>() > 0);
+    CHECK(r["report"]["keysAfter"].get<int>() > 0);
+    CHECK(r["report"].contains("footSkateBefore"));
+    REQUIRE(r.contains("$image"));
+    const Image pic = read_png(r["$image"]["path"].get<std::string>());
+    CHECK(pic.width == r["picture"]["width"].get<int>());
+    CHECK(pic.height == r["picture"]["height"].get<int>());
+    CHECK(p.clip("anim/noisy_clean.anim.json")["rig"] == kHero);
+    CHECK(p.manifest()["assets"]["anim/noisy_clean.anim.json"]["provenance"]["recipe"]["command"] == "anim3d.clean");
+
+    // the same call writes the same bytes (and the picture is the same too)
+    const std::string first = read_all(p.file("anim/noisy_clean.anim.json"));
+    const Json again = p.ok("anim3d.clean", {{"path", "anim/noisy.anim.json"},
+                                             {"rig", kHero},
+                                             {"jitter", 0.6},
+                                             {"lockFeet", true},
+                                             {"errorBudget", 1.0},
+                                             {"overwrite", true}});
+    CHECK(read_all(p.file("anim/noisy_clean.anim.json")) == first);
+    CHECK(read_all(again["$image"]["path"].get<std::string>()) == read_all(r["$image"]["path"].get<std::string>()));
+    CHECK(contains(p.error_text("anim3d.clean", {{"path", "anim/noisy.anim.json"}, {"rig", kHero}}), "overwrite"));
+
+    // the recipe makes it again
+    write_all(p.file("anim/noisy_clean.anim.json"), "spoiled");
+    p.ok("assets.regenerate", {{"path", "anim/noisy_clean.anim.json"}});
+    CHECK(read_all(p.file("anim/noisy_clean.anim.json")) == first);
+
+    // undo of a first write deletes the file
+    const Json fresh =
+        p.ok("anim3d.clean", {{"path", "anim/noisy.anim.json"}, {"rig", kHero}, {"out", "anim/other.anim.json"}});
+    CHECK(p.exists("anim/other.anim.json"));
+    p.ok(fresh["undo"]["command"].get<std::string>(), fresh["undo"]["args"]);
+    CHECK_FALSE(p.exists("anim/other.anim.json"));
+
+    // a clip with no contacts cannot lock feet; a glb needs `clip`; a clip file does not take one
+    p.ok("anim3d.create", {{"path", "anim/blank.anim.json"}, {"rig", kHero}});
+    CHECK(contains(p.error_text("anim3d.clean", {{"path", "anim/blank.anim.json"}, {"lockFeet", true}}), "contact"));
+    CHECK(contains(p.error_text("anim3d.clean", {{"path", kHero}}), "clip"));
+    CHECK(contains(p.error_text("anim3d.clean", {{"path", "anim/noisy.anim.json"}, {"clip", "Walk"}}), "clip"));
+}
+
+TEST_CASE("anim3d.clean turns a glTF animation of a .glb into a clip, with a teaching error for a wrong name") {
+    RigProject p;
+    add_gltf_walk(p.file(kHero), p.file("assets/models/hero_anim.glb"), "Walk");
+    const std::string glb = "assets/models/hero_anim.glb";
+    const Json r = p.ok("anim3d.clean", {{"path", glb}, {"clip", "Walk"}, {"jitter", 0.4}, {"errorBudget", 1.0}});
+    CHECK(r["path"] == "anim/hero_anim_Walk.anim.json");
+    CHECK(r["rotation"] == "quat");
+    CHECK(r["report"]["keysBefore"].get<int>() >= 3 * 31);  // 2 thigh tracks of 31 keys, the root's translation, ...
+    CHECK(r["report"]["keysAfter"].get<int>() < r["report"]["keysBefore"].get<int>());
+    const Json clip = p.clip("anim/hero_anim_Walk.anim.json");
+    CHECK(clip["rotation"] == "quat");
+    CHECK(clip["rig"] == glb);
+    REQUIRE(r.contains("$image"));
+    CHECK_FALSE(read_all(r["$image"]["path"].get<std::string>()).empty());
+
+    const std::string first = read_all(p.file("anim/hero_anim_Walk.anim.json"));
+    p.ok("anim3d.clean", {{"path", glb}, {"clip", "Walk"}, {"jitter", 0.4}, {"errorBudget", 1.0}, {"overwrite", true}});
+    CHECK(read_all(p.file("anim/hero_anim_Walk.anim.json")) == first);
+    write_all(p.file("anim/hero_anim_Walk.anim.json"), "spoiled");
+    p.ok("assets.regenerate", {{"path", "anim/hero_anim_Walk.anim.json"}});
+    CHECK(read_all(p.file("anim/hero_anim_Walk.anim.json")) == first);
+
+    // the animation name is checked with did-you-mean and the list of animations
+    const std::string wrong = p.error_text("anim3d.clean", {{"path", glb}, {"clip", "Wlak"}});
+    CHECK(contains(wrong, "Walk"));
+    // a glTF animation has no contacts: locking feet asks for detectContacts
+    CHECK(contains(p.error_text("anim3d.clean",
+                                {{"path", glb}, {"clip", "Walk"}, {"lockFeet", true}, {"out", "anim/z.anim.json"}}),
+                   "detectContacts"));
+}
+
+TEST_CASE(
+    "anim3d.clean reads the animation from `path` and carries it onto another baked rig (`rig`), recipe included") {
+    RigProject p;
+    add_gltf_walk(p.file(kHero), p.file("assets/models/hero_anim.glb"), "Walk");
+    const std::string glb = "assets/models/hero_anim.glb";
+    // the giant's .glb has no animations: the clip is found in `path` all the same
+    const Json r = p.ok("anim3d.clean", {{"path", glb},
+                                         {"rig", kGiant},
+                                         {"clip", "Walk"},
+                                         {"out", "anim/giant_walk.anim.json"},
+                                         {"jitter", 0.4},
+                                         {"errorBudget", 1.0},
+                                         {"frames", 3}});
+    const Json clip = p.clip("anim/giant_walk.anim.json");
+    CHECK(clip["rig"] == kGiant);
+    CHECK(clip["rotation"] == "quat");
+    CHECK(r["report"]["keysBefore"].get<int>() >= 3 * 31);
+    {
+        const Json m = p.manifest();  // kept alive: a range-for over a part of a temporary would dangle
+        std::set<std::string> inputs;
+        for (const Json& in : m["assets"]["anim/giant_walk.anim.json"]["provenance"]["recipe"]["inputs"])
+            inputs.insert(in["path"].get<std::string>());
+        CHECK(inputs == std::set<std::string>{glb, kGiant});  // the .glb and the target rig are both inputs
+    }
+    CHECK(p.manifest().dump().find("previewOut") == std::string::npos);
+    CHECK(p.manifest().dump().find("\"frames\"") == std::string::npos);
+    const std::string first = read_all(p.file("anim/giant_walk.anim.json"));
+    write_all(p.file("anim/giant_walk.anim.json"), "spoiled");
+    p.ok("assets.regenerate", {{"path", "anim/giant_walk.anim.json"}});
+    CHECK(read_all(p.file("anim/giant_walk.anim.json")) == first);
 }
