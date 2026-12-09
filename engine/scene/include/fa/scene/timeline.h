@@ -12,7 +12,7 @@
 // ---- The commands this milestone (M86) adds, by name, so every package agrees ----
 //   runtime (engine/runtime):   timeline.play {entity | path, ...}   timeline.stop   timeline.seek {t}   timeline.state
 //                               (the JS API fa.timeline.play / stop / seek calls them)
-//   authoring (tools/authoring): timeline.create   timeline.add_track   timeline.remove_track   timeline.set_track
+//   authoring (tools/authoring): timeline.create   timeline.set (duration, doc, markers)   timeline.add_track   timeline.remove_track   timeline.set_track
 //                               timeline.set_keys   timeline.remove_keys   timeline.move_keys   timeline.add_item
 //                               timeline.set_item   timeline.remove_item   timeline.restore (the undo payload)
 //                               timeline.check   timeline.snap (beat / bar snapping, M86.3)
@@ -56,14 +56,16 @@ namespace fa {
 
 // ------------------------------------------------------------------------------------------------------------ limits --
 constexpr double kTimelineMaxDuration = 3600.0;  // seconds: the longest a timeline may last
-constexpr double kTimelineMinLoop = 0.1;         // a looping timeline shorter than this is an error (it would restart every step)
+constexpr double kTimelineMinLoop =
+    0.1;  // a looping timeline shorter than this is an error (it would restart every step)
 constexpr int kTimelineMaxTracks = 64;
-constexpr int kTimelineMaxItems = 2000;   // items in ONE track
-constexpr int kTimelineMaxKeys = 20000;   // keys in ONE property track
+constexpr int kTimelineMaxItems = 2000;  // items in ONE track
+constexpr int kTimelineMaxKeys = 20000;  // keys in ONE property track
 constexpr int kTimelineMaxMarkers = 1000;
-constexpr int kTimelineMaxWords = 400;    // words of one card
+constexpr int kTimelineMaxWords = 400;       // words of one card
 constexpr int kTimelineMaxTextBytes = 4000;  // text of one card
-constexpr int kTimelineMaxWraps = 16;     // step_timeline fires the items of at most this many laps of a looping timeline per call
+constexpr int kTimelineMaxWraps =
+    16;  // step_timeline fires the items of at most this many laps of a looping timeline per call
 
 enum class TimelineTrackKind { Property, Animation, Card, Fade, Sound, Music, Event, Command };
 const char* timeline_track_kind_name(TimelineTrackKind k);  // "property", "animation", "card", ...
@@ -89,22 +91,25 @@ struct TimelineWord {
 
 // One thing a non-property track does. Which fields are used depends on the track's kind; the rest keep their defaults.
 struct TimelineItem {
-    int source = 0;       // index in the file's "items" (items are sorted by `at`, issues and commands point at the file's order)
+    int source =
+        0;  // index in the file's "items" (items are sorted by `at`, issues and commands point at the file's order)
     double at = 0.0;      // seconds from the start of the timeline
     double duration = 0;  // card, fade: seconds shown (> 0); music: seconds it plays (0 = until the timeline ends)
 
     // animation
-    std::string clip;      // clip / Animator state name
-    std::string entity;    // animation: the item's entity, or the track's when the item has none ("" = the Timeline's own entity)
-    float speed = 1.0f;    // animation: playback speed
-    bool loop = false;     // animation: repeat the clip
+    std::string clip;  // clip / Animator state name
+    std::string
+        entity;  // animation: the item's entity, or the track's when the item has none ("" = the Timeline's own entity)
+    float speed = 1.0f;  // animation: playback speed
+    bool loop = false;   // animation: repeat the clip
 
     // card
-    std::string text;                // the whole text (joined from `words` when only those are given)
+    std::string text;  // the whole text (joined from `words` when only those are given)
     TimelineCardStyle style;
-    Vec2 position{0.5f, 0.85f};      // anchor of the text, fractions of the screen from the top left; `align` says which side of it
-    double fadeIn = 0.0;             // card, music: seconds of fade in from `at`
-    double fadeOut = 0.0;            // card, music: seconds of fade out before its end
+    Vec2 position{
+        0.5f, 0.85f};  // anchor of the text, fractions of the screen from the top left; `align` says which side of it
+    double fadeIn = 0.0;              // card, music: seconds of fade in from `at`
+    double fadeOut = 0.0;             // card, music: seconds of fade out before its end
     std::vector<TimelineWord> words;  // card: optional per-word timing, ascending in t
 
     // fade
@@ -113,7 +118,7 @@ struct TimelineItem {
     float to = 1.0f;          // fade: opacity at the end, held until the next fade
 
     // sound, music
-    std::string file;         // the sound file, or the music file / .song.json
+    std::string file;  // the sound file, or the music file / .song.json
     float volume = 1.0f;
     std::string bus = "sfx";  // sound: mixer bus
 
@@ -173,7 +178,8 @@ Result<std::shared_ptr<const TimelineDoc>> parse_timeline(const Json& json, std:
 // version it started with). A file touched in the last two seconds is also compared by content (a file's time moves in steps), and a
 // file the backend gives no time for is always compared by content. An unreadable or invalid file is an Error; the cache keeps the
 // last good version. Passing `issues` always parses (to list every problem).
-Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view path, std::vector<TimelineIssue>* issues = nullptr);
+Result<std::shared_ptr<const TimelineDoc>> load_timeline(std::string_view path,
+                                                         std::vector<TimelineIssue>* issues = nullptr);
 void clear_timeline_cache();  // forgets every cached document (tests)
 
 // The files a document names that `exists` says are not there (sounds, music, card fonts), as errors with the JSON pointer and the
@@ -233,9 +239,9 @@ struct TimelineFire {
     double at = 0.0;
 };
 struct TimelineStep {
-    double time = 0.0;  // where the timeline is now (0 .. duration; a non-looping timeline stops at `duration`)
-    bool ended = false; // a non-looping timeline reached its end
-    int wraps = 0;      // laps a looping timeline completed in this step
+    double time = 0.0;   // where the timeline is now (0 .. duration; a non-looping timeline stops at `duration`)
+    bool ended = false;  // a non-looping timeline reached its end
+    int wraps = 0;       // laps a looping timeline completed in this step
     std::vector<TimelineFire> fires;  // the one-shot items crossed, in time order (then track order)
 };
 // Advances `time` by `dt` seconds of timeline time (the caller multiplies by Timeline.speed and the game clock) and lists the one-shot

@@ -14,6 +14,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   piece of music in seconds: exact from the data for a `.song.json`, estimated for a .wav, .ogg, .mp3 or .qoa file (onset
   strength, tempo by autocorrelation, beats by dynamic programming, bars by accent), with a `confidence` and a message for
   silence or music with no steady beat. The engine library has `song_beat_times` and `detect_beats` (`fa/audio/analysis.h`).
+  `docs.read animation-timeline` describes the format. The commands `timeline.create`, `timeline.set`, `timeline.add_track`,
+  `timeline.set_track`, `timeline.remove_track`, `timeline.set_keys`, `timeline.remove_keys`, `timeline.move_keys`, `timeline.add_item`,
+  `timeline.set_item`, `timeline.remove_item`, `timeline.restore` (undo) and `timeline.check` make, edit and check one: every edit is
+  checked with the game's parser, written atomically and returns its undo, and `factoria validate` reports a broken `*.timeline.json`.
 - **Pixel-art rules skill (M85).** The engine skill `pixel-art-rules` (with `checklist.md`) says in short, concrete rules what
   makes pixel art read well (silhouette and 1x, outlines, clusters, ramps with hue shifting, banding, pillow shading,
   dithering, hand anti-aliasing, animation timing) and which command checks each one. It is offered to the artist and,
