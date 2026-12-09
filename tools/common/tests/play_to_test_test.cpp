@@ -567,6 +567,80 @@ TEST_CASE("play.to_test: a click on a slider is by id near its centre and by pos
     CHECK(contains(js, "game.click({ x: "));
 }
 
+TEST_CASE("play.to_test emit: U+2028 in a value the test writes is escaped, not a raw line separator") {
+    TestSpec spec;
+    spec.name = "t";
+    spec.scene = "scenes/main.scene.json";
+    spec.steps.push_back(observed_step(
+        "load", {}, "[{\"id\":\"a\",\"text\":\"x\\u2028y\\u2029z\",\"visible\":true,\"interactable\":false}]"));
+    const std::string js = emit_play_test(spec);
+    CAPTURE(js);
+    CHECK(contains(js, "x\\u2028y\\u2029z"));
+    CHECK_FALSE(contains(js, "\xE2\x80\xA8"));
+    CHECK_FALSE(contains(js, "\xE2\x80\xA9"));
+}
+
+TEST_CASE("play.to_test: an incomplete step in the middle stops the run there; the inputs after it are left out") {
+    MenuProject p;
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {}, "Script": { "path": "scripts/busy.js" } } },
+    { "id": "play", "components": { "Button": { "text": "Play", "size": [100, 30] } } }
+  ]
+})");
+    p.write("scripts/busy.js",
+            "import { Behaviour, ui, world } from \"factoria\";\nexport default class Busy extends Behaviour {\n"
+            "  onStart() { this.n = 0; this.go = false; ui.on(\"click\", \"play\", () => { this.go = true; }); }\n"
+            "  onUpdate() { if (this.go) world.find(\"play\").get(\"Button\").text = \"n\" + (this.n++); }\n}\n");
+    const Vec2 c = p.centre_of("play");
+    p.session("mid", frames({{"2", mouse(c.x, c.y, "left", true)},
+                             {"3", mouse(c.x, c.y, "left", false)},
+                             {"8", Json::object({{"back", true}})},
+                             {"12", Json::object({{"back", true}})}}));
+    CommandResult r = p.to_test(Json::object({{"session", "mid"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["recordedInputs"] == 3);
+    CHECK(r.result["stoppedAt"] == 1);
+    CHECK(r.result["steps"] == 1);
+    CHECK(r.result["incomplete"] == 1);
+    const std::string js = slurp(p.dir.path / "tests/mid.test.js");
+    CAPTURE(js);
+    CHECK(contains(js, "// 1: click \"play\" (incomplete)"));
+    CHECK_FALSE(contains(js, "// 2:"));
+    CHECK_FALSE(contains(js, "pressBack"));
+}
+
+TEST_CASE(
+    "play.to_test: an error message cut at 160 bytes is cut between characters, and more than 8 errors are said") {
+    MenuProject p;
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {}, "Script": { "path": "scripts/many.js" } } }
+  ]
+})");
+    std::string accents;
+    for (int i = 0; i < 90; ++i)
+        accents +=
+            "\xC3\xA9";  // 180 bytes; the number before them has 1 or 2 digits, so the cut at 160 splits a pair for one of them
+    p.write("scripts/many.js",
+            "import { Behaviour } from \"factoria\";\nexport default class Many extends Behaviour {\n"
+            "  onStart() { this.n = 0; }\n  onUpdate() { if (this.n < 12) throw new Error((this.n++) + \"" +
+                accents + "\"); }\n}\n");
+    p.session("many", frames({{"2", Json::object({{"back", true}})}}));
+    CommandResult r = p.to_test(Json::object({{"session", "many"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const std::string js = slurp(p.dir.path / "tests/many.test.js");
+    CAPTURE(js);
+    CHECK_FALSE(contains(js, "\xEF\xBF\xBD"));  // no replacement character: the text is a part of the real message
+    CHECK(contains(js, "game.expectErrors("));
+    bool capped = false;
+    for (const Json& n : r.result["nextSteps"])
+        capped = capped || contains(n.get<std::string>(), "more than 8 different errors");
+    CHECK(capped);
+}
+
 TEST_CASE("play.to_test: errors the game logs while it is replayed become game.expectErrors, and nextSteps say so") {
     MenuProject p;
     p.write("scenes/main.scene.json", R"({

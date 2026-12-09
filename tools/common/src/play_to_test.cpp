@@ -888,7 +888,8 @@ private:
 struct Generated {
     TestSpec spec;
     int byId = 0, byPosition = 0, incomplete = 0;
-    int errorsLogged = 0;  // errors the replay logged
+    bool errorsCapped = false;  // more than 8 different errors: the file expects only the first 8
+    int errorsLogged = 0;       // errors the replay logged
     int stoppedAt =
         -1;  // the step where the run stopped because it was incomplete (later inputs are not played); -1 = none
 };
@@ -959,12 +960,18 @@ Generated generate(const std::string& projectDir, const std::string& scene, cons
         const std::size_t take = std::min(errorsSeen, logs.size());
         for (std::size_t i = logs.size() - take; i < logs.size(); ++i) {
             std::string line = logs[i].message.substr(0, logs[i].message.find_first_of("\r\n"));
-            if (line.size() > 160) line.resize(160);  // may cut a UTF-8 sequence: js_string replaces it
-            if (!line.empty() &&
-                std::find(g.spec.expectedErrors.begin(), g.spec.expectedErrors.end(), line) ==
-                    g.spec.expectedErrors.end() &&
-                g.spec.expectedErrors.size() < 8)
+            if (line.size() > 160) {
+                std::size_t cut = 160;  // never inside a UTF-8 sequence: the text must stay a part of the real message
+                while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0) == 0x80) --cut;
+                line.resize(cut);
+            }
+            if (line.empty() || std::find(g.spec.expectedErrors.begin(), g.spec.expectedErrors.end(), line) !=
+                                    g.spec.expectedErrors.end())
+                continue;
+            if (g.spec.expectedErrors.size() < 8)
                 g.spec.expectedErrors.push_back(line);
+            else
+                g.errorsCapped = true;
         }
         g.errorsLogged = static_cast<int>(std::min<std::size_t>(errorsSeen, 1000000));
     }
@@ -1167,6 +1174,10 @@ Json run_play_to_test(const Json& a, const std::string& projectDir) {
             "file has game.expectErrors(...) for them (the first line of each message). Fix the game and delete "
             "those lines, or keep them if the errors are the point of the test; an expected error that never comes "
             "fails the test too.");
+    if (g.errorsCapped)
+        next.push_back(
+            "The game logged more than 8 different errors and the file expects only the first 8, so the test still "
+            "fails on the others: fix the game, or add game.expectErrors(...) for them by hand.");
     if (!rec.skipped.empty()) next.push_back("Left out of the test: " + joined(rec.skipped) + ".");
     if (keys.empty())
         next.push_back("The test checks the scene, the widgets and the error count only; pass keys (game.state keys "
