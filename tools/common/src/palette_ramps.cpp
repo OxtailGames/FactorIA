@@ -79,7 +79,8 @@ Result<std::vector<Ramp>> generate_ramps(const RampSpec& spec) {
     if (spec.steps < kMinRampSteps || spec.steps > kMaxRampSteps)
         return bad("/steps", std::format("{} steps per ramp is outside 2 to 16.", spec.steps), "Use 2 to 16.");
     if (!std::isfinite(spec.hueShift) || std::abs(spec.hueShift) > 180.0)
-        return bad("/hueShift", "the hue shift is a number of degrees from -180 to 180.", "Typical values are 10 to 30.");
+        return bad("/hueShift", "the hue shift is a number of degrees from -180 to 180.",
+                   "Typical values are 10 to 30.");
     auto unit = [](double v) { return std::isfinite(v) && v >= 0.0 && v <= 1.0; };
     if (!unit(spec.satEnds) || !unit(spec.satMiddle))
         return bad("/saturation", "saturation is 0 to 1.", "Use a number, or {\"min\":0.4,\"max\":0.9}.");
@@ -132,10 +133,10 @@ std::vector<RampWarning> check_ramps(const std::vector<Ramp>& ramps) {
             w.otherRamp = int(r);
             w.otherStep = int(s + 1);
             w.value = round3(ratio);
-            w.message = std::format(
-                "ramp {} steps {} and {} are too close (contrast {:.2f}, at least {:.2f} reads as two shades): use fewer "
-                "steps or a wider value range.",
-                r + 1, s + 1, s + 2, ratio, kRampMinContrast);
+            w.message = std::format("ramp {} steps {} and {} are too close (contrast {:.2f}, at least {:.2f} reads as "
+                                    "two shades): use fewer "
+                                    "steps or a wider value range.",
+                                    r + 1, s + 1, s + 2, ratio, kRampMinContrast);
             out.push_back(std::move(w));
         }
     }
@@ -159,10 +160,10 @@ std::vector<RampWarning> check_ramps(const std::vector<Ramp>& ramps) {
             w.otherRamp = where[j].first;
             w.otherStep = where[j].second;
             w.value = round3(d);
-            w.message = std::format(
-                "{} and {} are almost the same colour (distance {:.3f}, at least {:.2f} keeps them apart): move the hues "
-                "apart or lower the step count.",
-                label(w.ramp, w.step), label(w.otherRamp, w.otherStep), d, kRampMinDistance);
+            w.message = std::format("{} and {} are almost the same colour (distance {:.3f}, at least {:.2f} keeps them "
+                                    "apart): move the hues "
+                                    "apart or lower the step count.",
+                                    label(w.ramp, w.step), label(w.otherRamp, w.otherStep), d, kRampMinDistance);
             out.push_back(std::move(w));
         }
     return out;

@@ -104,8 +104,9 @@ Json bake_in_child(const std::string& projectDir, const Json& args, const char* 
         const std::string tail =
             run->stderrText.size() > 600 ? run->stderrText.substr(run->stderrText.size() - 600) : run->stderrText;
         fail("failed",
-             std::format("The child process that bakes (exit code {}) printed no result. Its error output ended with: {}",
-                         run->exitCode, tail),
+             std::format(
+                 "The child process that bakes (exit code {}) printed no result. Its error output ended with: {}",
+                 run->exitCode, tail),
              std::string("Run the command from a terminal to see it: factoria call ") + command + " '{...}'.");
     }
     if (out->is_object() && out->contains("ok") && (*out)["ok"] == false) {
