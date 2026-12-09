@@ -12,7 +12,10 @@ std::vector<std::string> gltf_animation_names(const SkeletonAsset& skeleton) { r
 
 Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view animation) {
     if (!rig.skeleton) return make_error("the rig has no skeleton", "Load a skinned .glb first.");
-    const SkeletonAsset& sk = *rig.skeleton;
+    return anim3d_from_gltf(*rig.skeleton, rig, animation);
+}
+
+Result<GltfClipResult> anim3d_from_gltf(const SkeletonAsset& sk, const Rig3D& rig, std::string_view animation) {
     const int index = sk.find_clip(animation);
     if (index < 0) {
         const std::vector<std::string> names = gltf_animation_names(sk);
@@ -34,8 +37,9 @@ Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view anima
     clip.templateName = rig.templateName;
     bool cubic = false, closed = true;
     for (const AnimChannel& ch : src.channels) {
-        if (!rig.is_bone(ch.node)) {
-            const std::string& name = sk.nodes[std::size_t(ch.node)].name;
+        const std::string& name = sk.nodes[std::size_t(ch.node)].name;
+        const int bone = rig.find(name);
+        if (bone < 0) {
             if (std::find(out.skippedNodes.begin(), out.skippedNodes.end(), name) == out.skippedNodes.end())
                 out.skippedNodes.push_back(name);
             continue;
@@ -45,12 +49,13 @@ Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view anima
         if (ch.times.empty() || ch.values.size() < ch.times.size() * perKey * comps) continue;
         cubic = cubic || ch.interp == AnimInterp::CubicSpline;
         Anim3DTrack track;
-        track.bone = sk.nodes[std::size_t(ch.node)].name;
+        track.bone = name;
         track.channel = ch.path == AnimPath::Rotation      ? Anim3DChannel::Rotation
                         : ch.path == AnimPath::Translation ? Anim3DChannel::Translation
                                                            : Anim3DChannel::Scale;
         const std::size_t n = std::size_t(ch.node);
-        const Quat restInv = rig.rest.rotation[n].conjugate();
+        const SkelNode& restNode = sk.nodes[n];
+        const Quat restInv = restNode.rotation.conjugate();
         Quat prev{0, 0, 0, 1};
         for (std::size_t k = 0; k < ch.times.size(); ++k) {
             const float* v = ch.values.data() + (k * perKey + (perKey == 3 ? 1 : 0)) * comps;
@@ -63,10 +68,10 @@ Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view anima
                 prev = q;
                 key.value = {q.x, q.y, q.z, q.w};
             } else if (ch.path == AnimPath::Translation) {
-                const Vec3 r = rig.rest.translation[n];
+                const Vec3 r = restNode.translation;
                 key.value = {v[0] - r.x, v[1] - r.y, v[2] - r.z, 0};
             } else {
-                const Vec3 r = rig.rest.scale[n];
+                const Vec3 r = restNode.scale;
                 key.value = {r.x != 0 ? v[0] / r.x : 1.0f, r.y != 0 ? v[1] / r.y : 1.0f, r.z != 0 ? v[2] / r.z : 1.0f,
                              0};
             }
@@ -82,15 +87,15 @@ Result<GltfClipResult> anim3d_from_gltf(const Rig3D& rig, std::string_view anima
         std::string bones;
         for (std::size_t i = 0; i < out.skippedNodes.size() && i < 6; ++i)
             bones += (bones.empty() ? "" : ", ") + out.skippedNodes[i];
-        return make_error(std::format("animation '{}' of '{}' drives no bone of the rig{}", animation, sk.path,
+        return make_error(std::format("animation '{}' of '{}' drives no bone of the rig by name{}", animation, sk.path,
                                       bones.empty() ? std::string() : " (it animates " + bones + ")"),
                           "Use the .glb whose skin the animation was made for as `rig`, or rig.bake the model first.");
     }
     clip.loop = closed;
     if (cubic) out.notes.push_back("CUBICSPLINE channels were kept as their key values with linear interpolation.");
     if (!out.skippedNodes.empty())
-        out.notes.push_back(
-            std::format("{} animated node(s) are not bones of the rig and were skipped.", out.skippedNodes.size()));
+        out.notes.push_back(std::format("{} animated node(s) have no bone of that name in the rig and were skipped.",
+                                        out.skippedNodes.size()));
     clip.generated = Json();
     return out;
 }

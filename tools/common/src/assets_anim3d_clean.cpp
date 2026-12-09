@@ -9,6 +9,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d_clean.h"
 #include "fa/scene/anim3d_gltf.h"
+#include "fa/scene/skeleton.h"
 #include "fa/tooling/project_fs.h"
 #include "util.h"
 
@@ -42,12 +43,14 @@ Json clean_report_json(const CleanReport& r) {
     return j;
 }
 
-// The part of a clip name that is safe in a file name.
+// The part of a clip name that is safe in a file name: UTF-8 bytes (accents, Japanese...) stay as they are, every other ASCII
+// character than letters, digits, `_` and `-` becomes `_` (so "walk 1" and "walk_1" share a file name: pass `out` to tell them apart).
 std::string file_part(const std::string& name) {
     std::string out;
     for (char c : name) {
-        const bool ok =
-            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+        const auto u = static_cast<unsigned char>(c);
+        const bool ok = u >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                        c == '_' || c == '-';
         out.push_back(ok ? c : '_');
     }
     return out.empty() ? std::string("clip") : out;
@@ -186,10 +189,23 @@ Json anim3d_clean_command(const std::string& projectDir, const Json& a) {
         source = read_clip(projectDir, rel);
         rig = rig_for_clip(kName, projectDir, a, *source);
     } else {
-        rig = load_rig_arg(kName, projectDir,
-                           a.contains("rig") && a["rig"].is_string() ? a["rig"].get<std::string>() : rel,
-                           a.contains("rig") && a["rig"].is_string() ? "rig" : "path");
-        auto made = anim3d_from_gltf(rig.rig, clipName);
+        const bool hasRig = a.contains("rig") && a["rig"].is_string() && !a["rig"].get<std::string>().empty();
+        rig = load_rig_arg(kName, projectDir, hasRig ? a["rig"].get<std::string>() : rel, hasRig ? "rig" : "path");
+        // The animation is read from the .glb in `path`, whatever rig it is carried onto.
+        std::shared_ptr<const SkeletonAsset> sourceSkeleton;
+        if (!hasRig || rig.path == rel) {
+            sourceSkeleton = rig.skeleton;
+        } else {
+            std::error_code ec;
+            if (!stdfs::exists(project_file(projectDir, rel), ec))
+                fail("not_found", std::string(kName) + ": '" + rel + "' does not exist.",
+                     "Give the .glb that holds the animation as `path`.");
+            ProjectRootGuard root(projectDir);
+            auto sk = load_skeleton(rel, assets_detail::project_import_limits_or_default(projectDir));
+            if (!sk.ok()) fail("invalid_document", std::string(kName) + ": " + sk.error().message, sk.error().hint);
+            sourceSkeleton = *sk;
+        }
+        auto made = anim3d_from_gltf(*sourceSkeleton, rig.rig, clipName);
         if (!made.ok()) fail("invalid_argument", std::string(kName) + ": " + made.error().message, made.error().hint);
         made->clip.rig = rig.path;
         importNotes = made->notes;
@@ -198,13 +214,53 @@ Json anim3d_clean_command(const std::string& projectDir, const Json& a) {
     }
 
     auto cleaned = clean_anim3d(*source, rig.rig, o);
-    if (!cleaned.ok()) fail("failed", std::string(kName) + ": " + cleaned.error().message, cleaned.error().hint);
+    if (!cleaned.ok()) {
+        // clean_anim3d points at /options/<name>; the arguments of this command are at the root.
+        auto at_root = [](std::string text) {
+            for (std::size_t at; (at = text.find("/options/")) != std::string::npos;) text.erase(at, 8);
+            return text;
+        };
+        fail("failed", std::string(kName) + ": " + at_root(cleaned.error().message), at_root(cleaned.error().hint));
+    }
     CleanResult result = std::move(*cleaned);
     result.clip.rig = rig.path;
     if (result.clip.templateName.empty()) result.clip.templateName = rig.rig.templateName;
     const Json json = anim3d_to_json(result.clip);
     parse_clip_or_fail(json, out);  // what was made reads back
     const Json before = clip_before(projectDir, out);
+    // The before/after filmstrip: the source above, the cleaned clip below, same times and side.
+    Json steps = Json::array();
+    std::string pictureSkipped;
+    stdfs::path imageFile;
+    bool temporary = true;
+    std::optional<Image> sheet;
+    std::vector<float> times;
+    try {
+        const std::shared_ptr<Anim3DRigModel> model = rig_model_arg(kName, projectDir, rig.path, "rig");
+        const std::vector<double> yaws{yaw};
+        const Anim3DFilmstrip top = draw_anim3d_filmstrip(*model, *source, "before: " + rel, frames, yaws, cell, 10);
+        const Anim3DFilmstrip bottom =
+            draw_anim3d_filmstrip(*model, result.clip, "after: " + out, frames, yaws, cell, 10);
+        sheet = stack_sheets(top.image, bottom.image);
+        times = bottom.times;
+    } catch (const CommandError& e) {
+        pictureSkipped = e.what();
+        steps.push_back("No before/after picture: " + std::string(e.what()));
+    }
+    if (sheet) {
+        if (!previewRel.empty()) {
+            const std::vector<std::uint8_t> png = encode_png(*sheet);
+            std::string err;
+            if (!tooling_detail::write_file(
+                    previewFile, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
+                fail("failed", err);
+            imageFile = previewFile;
+            temporary = false;
+        } else {
+            imageFile = write_temporary_picture(projectDir, *sheet, "anim3d");
+        }
+    }
+    // (a failure to write the PNG stops here, before anything of the clip is written)
     Json recipeSet = Json::object({{"path", recipe_path(rel)}, {"out", out}});
     std::vector<std::string> inputs{recipe_path(rel)};
     if (isGltf) {
@@ -218,7 +274,11 @@ Json anim3d_clean_command(const std::string& projectDir, const Json& a) {
         projectDir, "anim3d.clean",
         recipe_args(a, {{"path", recipeSet["path"]},
                         {"out", recipeSet["out"]},
-                        {"rig", recipeSet.contains("rig") ? recipeSet["rig"] : Json()}}),
+                        {"rig", recipeSet.contains("rig") ? recipeSet["rig"] : Json()},
+                        {"previewOut", Json()},  // a picture of one run: regenerate neither draws nor overwrites it
+                        {"frames", Json()},
+                        {"cell", Json()},
+                        {"yaw", Json()}}),
         inputs, "Cleaned from " + rel + (isGltf ? " (animation " + clipName + ")" : std::string()) + ".");
     const Json prevProv = write_clip_json(projectDir, out, json, recorded);
 
@@ -232,39 +292,16 @@ Json anim3d_clean_command(const std::string& projectDir, const Json& a) {
     r["notes"] = string_list(importNotes);
     if (!skippedNodes.empty()) r["skippedNodes"] = string_list(skippedNodes);
 
-    // The before/after filmstrip: the source above, the cleaned clip below, same times and side.
-    Json steps = Json::array();
-    std::optional<Image> sheet;
-    std::vector<float> times;
-    try {
-        const std::shared_ptr<Anim3DRigModel> model = rig_model_arg(kName, projectDir, rig.path, "rig");
-        const std::vector<double> yaws{yaw};
-        const Anim3DFilmstrip top = draw_anim3d_filmstrip(*model, *source, "before: " + rel, frames, yaws, cell, 10);
-        const Anim3DFilmstrip bottom =
-            draw_anim3d_filmstrip(*model, result.clip, "after: " + out, frames, yaws, cell, 10);
-        sheet = stack_sheets(top.image, bottom.image);
-        times = bottom.times;
-    } catch (const CommandError& e) {
-        r["pictureSkipped"] = e.what();
-        steps.push_back("No before/after picture: " + std::string(e.what()));
-    }
     if (sheet) {
-        if (!previewRel.empty()) {
-            const std::vector<std::uint8_t> png = encode_png(*sheet);
-            std::string err;
-            if (!tooling_detail::write_file(
-                    previewFile, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &err))
-                fail("failed", err);
-            r["written"] = previewRel;
-            r["$image"] = image_member(previewFile, false);
-        } else {
-            r["$image"] = image_member(write_temporary_picture(projectDir, *sheet, "anim3d"), true);
-        }
+        if (!previewRel.empty()) r["written"] = previewRel;
+        r["$image"] = image_member(imageFile, temporary);
         Json timeList = Json::array();
         for (float t : times) timeList.push_back(round_to(t, 4));
         r["picture"] = obj({{"width", sheet->width}, {"height", sheet->height}, {"times", timeList}, {"yaw", yaw}});
         steps.push_back(
             "The sheet has two rows at the same times: the source (before) above, the cleaned clip (after) below.");
+    } else if (!pictureSkipped.empty()) {
+        r["pictureSkipped"] = pictureSkipped;
     }
     steps.push_back("anim3d.preview {\"path\":\"" + out + "\",\"rig\":\"" + rig.path +
                     "\"} draws the result from other sides.");

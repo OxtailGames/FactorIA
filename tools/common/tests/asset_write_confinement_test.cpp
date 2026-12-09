@@ -114,8 +114,9 @@ const std::vector<Writer>& project_writers() {
         {"assets.rasterize_svg", "path", [](const std::string& p) { return Json{{"path", p}, {"svg", kSvg}}; }},
         {"music.create", "path",
          [](const std::string& p) { return Json{{"path", p}, {"picture", false}, {"arpeggio", false}}; }},
+        // `out` must end in .anim.json to get as far as the confinement check
         {"anim3d.clean", "out",
-         [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"out", p}}; }},
+         [](const std::string& p) { return Json{{"path", "assets/anim/walk.anim.json"}, {"out", p + ".anim.json"}}; }},
     };
     return list;
 }

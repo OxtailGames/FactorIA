@@ -1069,3 +1069,29 @@ TEST_CASE("anim3d.clean turns a glTF animation of a .glb into a clip, with a tea
                                 {{"path", glb}, {"clip", "Walk"}, {"lockFeet", true}, {"out", "anim/z.anim.json"}}),
                    "detectContacts"));
 }
+
+TEST_CASE(
+    "anim3d.clean reads the animation from `path` and carries it onto another baked rig (`rig`), recipe included") {
+    RigProject p;
+    add_gltf_walk(p.file(kHero), p.file("assets/models/hero_anim.glb"), "Walk");
+    const std::string glb = "assets/models/hero_anim.glb";
+    // the giant's .glb has no animations: the clip is found in `path` all the same
+    const Json r = p.ok("anim3d.clean", {{"path", glb},
+                                         {"rig", kGiant},
+                                         {"clip", "Walk"},
+                                         {"out", "anim/giant_walk.anim.json"},
+                                         {"jitter", 0.4},
+                                         {"errorBudget", 1.0},
+                                         {"frames", 3}});
+    const Json clip = p.clip("anim/giant_walk.anim.json");
+    CHECK(clip["rig"] == kGiant);
+    CHECK(clip["rotation"] == "quat");
+    CHECK(r["report"]["keysBefore"].get<int>() >= 3 * 31);
+    CHECK(p.manifest().dump().find("hero_anim.glb") != std::string::npos);  // the .glb is an input of the recipe
+    CHECK(p.manifest().dump().find("previewOut") == std::string::npos);
+    CHECK(p.manifest().dump().find("\"frames\"") == std::string::npos);
+    const std::string first = read_all(p.file("anim/giant_walk.anim.json"));
+    write_all(p.file("anim/giant_walk.anim.json"), "spoiled");
+    p.ok("assets.regenerate", {{"path", "anim/giant_walk.anim.json"}});
+    CHECK(read_all(p.file("anim/giant_walk.anim.json")) == first);
+}

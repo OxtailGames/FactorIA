@@ -251,8 +251,10 @@ A clip from a motion-capture export, a glTF animation or a hand-keyed pass has n
 more keys than it needs. `anim3d.clean {path, clip?, rig?, out?, ...}` writes a cleaned `factoria.anim3d/1` clip and leaves the source
 alone. `path` is a 3D `.anim.json`, or a skinned `.glb` with `clip` naming one of its glTF animations (a wrong name lists the
 animations with a did-you-mean). The bones are matched to the rig by name: `rig` defaults to the clip's own `rig`, or to the `.glb`
-itself. A glTF animation becomes a clip of quaternion rotations from the rest pose; channels on nodes that are not bones of the skin
-are listed in `skippedNodes`, and CUBICSPLINE channels keep their key values with linear interpolation (said in `notes`).
+itself. The animation of a `.glb` is always read from that file (its own skeleton and rest pose), even when `rig` is another baked
+rig: its channels go onto the rig's bones by node name, rotations as `source rest^-1 * q` (the Animator applies them on the rig's
+own rest), translations as `t - source rest` unscaled, and the rig's bones the animation lacks stay at rest. A glTF animation
+becomes a clip of quaternion rotations from the rest pose; channels on nodes the rig has no bone for are listed in `skippedNodes`, and CUBICSPLINE channels keep their key values with linear interpolation (said in `notes`).
 
 The steps run in this order, each only when asked for:
 
