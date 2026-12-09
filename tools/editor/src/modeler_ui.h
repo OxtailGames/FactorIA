@@ -71,6 +71,24 @@ struct ModelerUi {
     std::string variantsMessage;
     bool variantsBad = false;
 
+    // ---- compare with a reference picture (modeler_compare_panel.cpp)
+    struct CompareChoice {
+        std::string image;  // project-relative reference picture ("" = none picked)
+        int view = 0;       // index into the view names model.compare_reference accepts (front first)
+    };
+    std::map<std::string, CompareChoice>
+        compareChoice;                      // document path -> what was picked for it (kept while the editor runs)
+    bool compareOpen = false;               // the "Compare with reference..." section
+    bool compareRunning = false;            // model.compare_reference runs in a child factoria
+    std::string compareDoc;                 // the document the running or shown comparison is for
+    std::string compareImage, compareView;  // what it compared (the picks can change while it runs)
+    std::uint64_t compareRev = 0;           // doc_revision() of the document when it started
+    Json compareResult;                     // the command's result (null: none yet)
+    std::string compareMessage;             // a teaching error, or "cancelled"
+    bool compareBad = false;
+    Texture comparePic;              // the difference picture
+    std::uint64_t compareCount = 0;  // results taken so far (the autotest waits for it to change)
+
     // ---- the last model.check
     Json check;
     std::string checkError;

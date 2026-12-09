@@ -222,6 +222,29 @@ TEST_CASE("the style of assets.json: prompt, references and palette lock") {
     CHECK_FALSE(game.exists("assets/m.png"));
 }
 
+TEST_CASE("the generators send only the style references that rule look or palette, and name the ones left out") {
+    Game game(fake_config());
+    game.put("art/pal.png", png_bytes(8, 8, 200, 30, 30));
+    game.put("art/cam.png", png_bytes(8, 8, 30, 200, 30));
+    game.put("art/free.png", png_bytes(8, 8, 30, 30, 200));
+    game.put("assets.json", R"({"format":"factoria.assets/1","style":{"references":[
+        {"path":"art/pal.png","authority":["palette"]},
+        {"path":"art/cam.png","authority":["camera"]},
+        {"path":"art/clip.mpg"},
+        "art/free.png"]}})");
+
+    const Json out = game.ok("assets.generate_image",
+                             {{"prompt", "a potion"}, {"path", "assets/potion.png"}, {"width", 16}, {"height", 16}});
+    CHECK(game.provenance("assets/potion.png")["references"] == Json::array({"art/pal.png", "art/free.png"}));
+    REQUIRE(out.contains("warnings"));
+    std::string warned;
+    for (const Json& w : out["warnings"]) warned += w.get<std::string>() + "\n";
+    CHECK(warned.find("'art/cam.png' was not sent: it rules only camera") != std::string::npos);
+    CHECK(warned.find("'art/clip.mpg' was not sent: it is a video") != std::string::npos);
+    CHECK(warned.find("art/pal.png' was not sent") == std::string::npos);
+    CHECK(warned.find("art/free.png' was not sent") == std::string::npos);
+}
+
 TEST_CASE("the palette can be an image; a palette of more than 256 colours is refused before anything is paid for") {
     Game game(fake_config());
     Image swatches;

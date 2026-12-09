@@ -143,10 +143,15 @@ void register_preview_sheet_command(CommandRegistry& registry, const std::string
 void register_check_art_command(CommandRegistry& registry, const std::string& projectDir);      // assets.check_art
 void register_style_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // style.ignore, style.set_role (style_commands.cpp)
+void register_reference_brief_command(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // style.reference_brief (style_reference_brief.cpp)
 void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);     // assets.bake_sheet
 void register_contact_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.contact_sheet
 void register_review_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // review.sheet, review.pick, review.list, review.info
+void register_review_compare_command(CommandRegistry& registry,
+                                     const std::string& projectDir);  // review.compare (review_compare.cpp)
 void register_preview_scene_command(CommandRegistry& registry,
                                     const std::string& projectDir);  // assets.preview_in_scene
 void register_music_commands(
@@ -195,6 +200,21 @@ struct ModelThumbnail {
 };
 ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
                                       int side);
+// The mesh the game gets from the document of `a.path` (or `a.document`, with `a.knobs`), as model.preview draws it: the evaluated
+// document with its gameReady origin and merge applied. `command` names the caller in errors. A CommandError when the document cannot
+// be built (invalid_argument, invalid_document, failed, not_found).
+struct LoadedModelMesh {
+    std::string label;  // the path, or "document"
+    MeshData mesh;
+    Json knobs;            // {name: value} of every knob of the document, as drawn (null when it has none)
+    bool shipped = false;  // the mesh is the one the document's gameReady settings give
+};
+LoadedModelMesh load_model_mesh(const char* command, const std::string& projectDir, const Json& a);
+// model.compare_reference itself (`a` as the command's arguments), for a command that measures a model as part of its work.
+Json model_compare_reference_json(const std::string& projectDir, const Json& a);
+void register_model_compare_command(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // model.compare_reference (assets_model_compare.cpp)
 void register_model_hair_commands(CommandRegistry& registry,
                                   const std::string& projectDir);  // model.hair_cards (assets_model_hair.cpp)
 void register_model_variants_command(CommandRegistry& registry,

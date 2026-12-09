@@ -344,3 +344,50 @@ review.pick {"sheet":"latest","n":2}                                            
     do not call a pick yourself, a second pick of an answered sheet fails;
   - otherwise wait until they tell you the number in the conversation, and only then call `review.pick {"sheet":..., "n":...}`, or
     `assets.pick {"slot":..., "n":...}` for a sheet of asset candidates (never `review.pick` on those: it refuses them).
+
+#### Compare with a reference
+
+When the game must look like something (a picture or a video in the project, listed in `style.references`), do not judge it by eye
+alone: `review.compare {"reference":"references/mood.png","at":[0,3]}` starts the game headless, captures it after each moment of
+`at` (engine seconds after the scene loads), puts each capture next to the reference (a video gives its frame at the same `at`) and
+lists the differences per dimension, biggest first: `palette` (and the reference colours the game lacks), `value`, `saturation`,
+`silhouette` and `uiScale`. Every difference has both numbers, a `severity` from 0 to 1, a one-line `summary` and a `fix` hint. The
+picture (game | reference per pair) is a review sheet: show it. For the artCritic the loop is: compare, **fix the biggest difference
+first** (the first of `differences`, with its `fix`), compare again and stop when the top severity is small; a result with
+`complete: false` lists in `missing` what could not be compared, so never read it as a match. It measures and shows only: nothing of
+the reference is copied into the game, and `uiScale` has no number for the reference side (a picture has no widgets to measure).
+`reference` may also be an authority name (`look`, `palette`, `ui`, `motion`, `camera`): the style reference that rules it.
+
+`review.fix_step {"reference":"references/mood.png","at":1,"dimension":"value"}` does one turn of that loop for you: it measures
+with `review.compare`, lets the artCritic word one fix for the biggest difference (or for `dimension`), has the artist role apply
+it behind a checkpoint, captures the game again and asks a blind A/B (`blind_ab`): the critic sees the reference and the two
+pictures, never which is the earlier one, and is asked twice with the order swapped (the order is a fixed function of the three
+pictures, so a rerun with the same pictures asks the same questions). The change stays only when both answers pick the new picture (`outcome: "kept"`);
+a split answer is a `tie`, an earlier-looking winner is `worse`, and both put the project back as the checkpoint had it (the
+artist's version stays as `safetyCheckpoint`). Other outcomes: `budget` (the artist ran out of turns or `maxCostUsd`),
+`artist_failed`, `after_failed` (the second capture failed) and `nothing_to_fix` (no measured difference). `at` is one moment
+here (a number), not a list. The result records `before` and `after` (compare ids, differences, pictures), the `judge` answers
+and the cost; both pictures are kept in `.factoria/review/fix-NNNN/` (a restore does not touch `.factoria/`), and the `$image`
+is the new picture. Call it again for the next difference, and stop when it says `nothing_to_fix` or two steps in a row are not
+kept. It needs the artist role enabled and a vision model for the artCritic; it spends money (the capability `Spend`), so give it
+a `maxCostUsd`: it covers the critic's wording and the artist's run, but not the two judge calls, and the artist's last call can pass it.
+
+`review.build_to {"reference":"references/mood.png","maxSteps":4,"maxCostUsd":3}` runs that loop for you, to build a scene or change
+one towards a reference (a gameplay video gives layout, camera, HUD and motion through its brief; nothing of the reference is
+copied). It first makes the checkpoint "review.build_to start" (`startCheckpoint`: `checkpoint.restore {"id": ...}` undoes the whole
+run), then calls `review.fix_step` up to `maxSteps` times (default 6, at most 14: a run makes at most 1 + 2 x `maxSteps` checkpoints
+and the project keeps the newest 30). After a step that was not kept the next one fixes the next biggest difference, not the same
+one. After each step the total of the measured severities is compared with the one before; the run stops (`stoppedBecause`) at
+`max_steps`, when the cost budget is spent (`budget`), at a `plateau` (the total did not fall for 2 kept steps in a row, or 3 steps
+in a row were not kept), at `nothing_to_fix`, at a failed step (`step_failed`, with its `error`) or when cancelled: the project is
+then the state after the last kept step, unless the restore of the step failed (error code `restore_failed`): then it holds the
+artist's edit, the state after the last kept step is the step's checkpoint named in `error`, and `startCheckpoint` undoes the run. What
+a failed or cancelled step spent counts in `totalCostUsd` and in the budget. The result lists every step (`dimension`, `outcome`, `kept`, `totalBefore`, `totalAfter`,
+`costUsd`, `picture`), the `start` and `final` pictures with their differences, the cost, and saves `sheet.png` (the reference, the
+start, then the game after each step) and `build.json` in `.factoria/review/build-NNNN/`: show the sheet. Before it starts it
+estimates its cost (`maxSteps` x one step). Above `limits.askAboveUsd`, or with a model whose price is not known (whatever `maxCostUsd` is), it returns
+`{needsApproval, message, plan, next}` and does nothing, like the paid asset commands: tell the user the plan, and call it again
+with `approved:true` only when they say yes (in the editor a card asks them). An estimate above `limits.maxCostUsd` is an error;
+`maxCostUsd` caps what the critic and the artist spend in the whole run (a step's judge answers are not counted inside that step's own cap, but count in `totalCostUsd` and in what the next steps get; the artist's last call
+can pass it, so the run may cost a little more), and a model whose price is not known counts as 0, so then only `maxSteps` bounds it.
+`review.cleanup` removes the `fix-NNNN` and `build-NNNN` folders after 30 days (`runFolderDays`).

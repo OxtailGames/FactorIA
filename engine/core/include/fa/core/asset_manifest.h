@@ -2,7 +2,7 @@
 // (schemas/assets.schema.json).
 //
 //   {"format": "factoria.assets/1",
-//    "style":    {"prompt": "...", "palette": [...], "references": [...]},      // assets.generate_image house style
+//    "style":    {"prompt": "...", "palette": [...], "references": [...]},      // house style; a reference is "path" or {path, authority, note}
 //    "defaults": {"texture": {...}, "audio": {...}},                           // import settings per kind
 //    "assets":   {"assets/hero.png": {"import": {...}, "provenance": {...}, "sheet": {...}, "analysis": {...}}}}
 //

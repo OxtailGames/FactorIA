@@ -41,6 +41,11 @@ using Style = StyleGuide;
 Style load_house_style();
 // The reference images at these project-relative paths (a CommandError for one that is not an image or cannot be read).
 std::vector<ReferenceImage> load_reference_images(const std::vector<std::string>& paths);
+// The style references an image generation sends: the ones that rule `look` or `palette`, as pictures (a video reference
+// is read by the review tools, a provider takes no video; one that rules only ui, motion or camera is not sent).
+// `leftOut`, when given, gets a sentence per reference left out and why.
+std::vector<std::string> style_generation_references(const StyleGuide& style,
+                                                     std::vector<std::string>* leftOut = nullptr);
 // The paths normalized and without repeats.
 std::vector<std::string> normalized_unique_paths(const std::vector<std::string>& raw);
 // The provenance record assets.json keeps for a generated image, and storing it for `path`.

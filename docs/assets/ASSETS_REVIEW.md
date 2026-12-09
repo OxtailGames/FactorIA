@@ -143,6 +143,43 @@ it was made) is listed by `review.list` as an `orphan` and removed by `review.cl
 **Over MCP and the CLI nothing asks the person: `review.pick` must get the number THEY gave you.** Never choose for them: ask in the conversation, show the sheet,
 wait for the number.
 
+### Comparing with a reference: review.compare
+
+`review.compare {"reference":"references/mood.png","scene":"scenes/level1.scene.json","at":[0,3],"size":256}` captures the game
+(headless, fixed steps, engine time: the same call gives the same numbers) after each moment of `at` (engine seconds after the scene
+loads, up to 8, default `[0]`; `scene` defaults to the main scene) and compares each capture with the reference: a project picture
+(PNG, JPG, BMP, TGA, the same for every moment), an `.mpg` video (the frame at the same `at`; a moment at or past its end is an error, `/at/<i>`), or
+an authority name (`look`, `palette`, `ui`, `motion`, `camera`) that picks the style reference ruling it (`style.references` in
+assets.json). Both pictures are resampled to `size` pixels on the longer side (32 to 512, default 256) and measured:
+
+| Dimension | `game` and `reference` are | Also in `details` |
+|---|---|---|
+| `palette` | mean distance of each side's dominant colours to the nearest dominant colour of the other (OKLab, lightness weighted 0.3) | the dominant colours with their share, and the reference colours the game lacks |
+| `value` | the median lightness (OKLab L) | 5th and 95th percentile and the contrast between them |
+| `saturation` | the median chroma | the spread (90th minus 10th percentile) |
+| `silhouette` | edge density: share of pixels where the lightness changes by 0.08 or more between neighbours | foreground coverage |
+| `uiScale` | the game's median widget height as a share of the picture height (from `ui.state`); `reference` is always unmeasured | `reason` |
+
+A dimension that cannot be measured has `measured: false`, severity 0 and the `reason`: a number is never made up. `severity` (0 to
+1) ranks the differences and `fix` says what to change from the numbers ("the game is darker: raise the mid tones"). The result has
+`id` (the review sheet that holds the picture: game | reference per pair with the top differences under it, plus each pair's two
+pictures), `pairs` (`at`, `game`, `reference`, `differences` of each moment), `differences` (the mean of the measured pairs, biggest
+first) and `complete`: false when a moment or a video frame could not be captured (`missing` lists them), and then the numbers cover
+only the pairs listed. The moments of one call may add up to 900 game seconds (a count of engine time, not of the clock): one that
+would go over is not simulated and is listed in `missing` with the reason. A script that fails while the game runs to a moment is
+named in `warnings`, because the picture may then be empty or half made. A cancelled request stops between steps and writes
+nothing. `review.list`, `review.info` and `review.cleanup` treat it like any sheet (its `meta.kind` is `compare`). It
+needs a graphics device (`no_gpu` otherwise; from the editor it runs in a child process). It measures and shows; the loop that acts
+on it is in [AI_GUIDE.md](../AI_GUIDE.md), "Compare with a reference".
+
+`review.fix_step {"reference":...,"at":1,"dimension":"value","maxCostUsd":0.5}` runs one turn of that loop (measure, one fix worded
+by the artCritic, applied by the artist role behind a checkpoint, captured again) and keeps the change only when both orders of a
+blind A/B ("which of these two is closer to the reference?", before and after in a fixed order the critic is not told) pick the new
+picture; a tie, a worse picture, an exhausted budget or a failed capture restores the checkpoint. The pictures and the judge's
+answers are in `.factoria/review/fix-NNNN/` and in the result ("Compare with a reference" in the AI guide has the outcomes).
+`review.build_to` loops it under a budget of steps and money, behind one start checkpoint, and saves a contact sheet of the steps in
+`.factoria/review/build-NNNN/`.
+
 ### Candidates for one asset: assets.generate_image count and assets.pick
 
 `assets.generate_image {"prompt":"a red potion bottle","path":"assets/items/potion.png","width":64,"height":64,"count":3}` makes
@@ -261,7 +298,7 @@ sky-hopper adopts it as the example: its `assets.json` `style` sets `texelsPerUn
 as a set) is the optional last look of the loop *make, preview, check, fix*: one call to a vision model, made by the AI that is
 building the game (the user-only art critics of `ai.review` are a different, costlier thing). It is **grounded**: it first runs
 `assets.check_art` on the same pictures, then sends the model the check's numbers (every rule with value, threshold, verdict and
-hint), the `style` of `assets.json` as written, the `style.references` images (the first 3 that exist), the pictures (a file over
+hint), the `style` of `assets.json` as written, the `style.references` pictures that rule `look` or `palette` (the first 3 that exist; a video or a reference that rules only `ui`, `motion` or `camera` is left out and named in `warnings`), the pictures (a file over
 1 MB is shrunk to 1024 px on its long side) and the annotated picture of the check. The model is asked what numbers cannot say:
 does it match the references and the style, does it read at its on-screen size, does it suit its use, are there artifacts.
 

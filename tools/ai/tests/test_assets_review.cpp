@@ -76,6 +76,32 @@ struct Fixture {
 
 }  // namespace
 
+TEST_CASE("assets.review: only the references that rule look or palette are sent, and the notes say why") {
+    Fixture f;
+    write_png(f.dir.path / "art/pal.png", 16, 16, 120);
+    write_png(f.dir.path / "art/cam.png", 16, 16, 150);
+    write_png(f.dir.path / "art/all.png", 16, 16, 170);
+    std::ofstream(f.dir.path / "assets.json") << R"({"style":{"references":[
+            {"path":"art/pal.png","authority":["palette"],"note":"dusk colours"},
+            {"path":"art/cam.png","authority":["camera"]},
+            {"path":"art/clip.mpg","authority":["look"]},
+            "art/all.png"]}})";
+    f.provider->script = {text_response(std::string("```json\n") + kGood + "\n```")};
+    auto r = f.registry.call("assets.review", Json::object({{"path", "assets/knight.png"}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    REQUIRE(f.provider->requests.size() == 1);
+    // pal, all, the picture, the annotated picture: the camera-only picture and the video are not sent
+    CHECK(f.provider->requests[0].messages[0].images.size() == 4);
+    const std::string text = f.provider->requests[0].messages[0].text;
+    CHECK(text.find("art/pal.png (dusk colours), art/all.png") != std::string::npos);
+    const std::string warnings = r.result["warnings"].dump();
+    CHECK(warnings.find("art/cam.png") != std::string::npos);
+    CHECK(warnings.find("rules only camera") != std::string::npos);
+    CHECK(warnings.find("art/clip.mpg") != std::string::npos);
+    CHECK(warnings.find("video") != std::string::npos);
+}
+
 TEST_CASE("assets.review: the model gets the check's numbers, the style rules and the pictures; the reply is parsed") {
     Fixture f;
     f.provider->script = {text_response(std::string("Here you go:\n```json\n") + kGood + "\n```")};

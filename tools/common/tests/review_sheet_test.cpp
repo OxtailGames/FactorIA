@@ -3,6 +3,7 @@
 // device and skip (with a message) where the engine finds none. No golden hashes: structure, sizes and a few pixels with tolerance.
 #include <doctest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -10,16 +11,20 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <thread>
 
 #ifndef _WIN32
 #include <unistd.h>
 #endif
 
 #include "fa/core/fs.h"
+#include "fa/core/import_limits.h"
+#include "fa/core/video.h"
 #include "asset_test_helpers.h"
 #include "fa/tooling/review.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
+#include "fa_test_paths.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -1151,6 +1156,40 @@ TEST_CASE("review.cleanup: dropped candidates expire after a week, chosen files 
     CHECK(contains(message(p.call("review.cleanup", Json{{"orphanMinutes", 1e9}})), "/orphanMinutes"));
 }
 
+TEST_CASE(
+    "review.cleanup: the fix-NNNN and build-NNNN folders go after a month, nothing else with a similar name does") {
+    ReviewProject p;
+    write_all(p.file(".factoria/review/fix-0001/before.png"), "x");
+    write_all(p.file(".factoria/review/fix-0001/fix.json"), "{}");
+    write_all(p.file(".factoria/review/build-0002/sheet.png"), "x");
+    write_all(p.file(".factoria/review/fixture-0003/keep.txt"), "x");  // not a run folder
+    write_all(p.file(".factoria/review/fix-abc/keep.txt"), "x");
+    write_all(p.file(".factoria/review/build-0004"), "a file, not a folder");
+    Json r = p.ok("review.cleanup", Json::object());
+    CHECK(r["runFoldersRemoved"].empty());  // today they are new
+    CHECK(r["runFolderDays"] == kReviewRunFolderDays);
+    {
+        ClockAhead twentyNine(29);
+        CHECK(p.ok("review.cleanup", Json::object())["runFoldersRemoved"].empty());
+    }
+    ClockAhead thirtyOne(31);
+    r = p.ok("review.cleanup", Json{{"dryRun", true}});
+    REQUIRE(r["runFoldersRemoved"].size() == 2);
+    CHECK(r["runFoldersRemoved"][0] == "build-0002");
+    CHECK(r["runFoldersRemoved"][1] == "fix-0001");
+    CHECK(p.exists(".factoria/review/fix-0001/before.png"));  // a dry run removes nothing
+    CHECK(p.ok("review.cleanup", Json{{"runFolderDays", 0}})["runFoldersRemoved"].empty());  // 0 keeps them for ever
+    CHECK(p.exists(".factoria/review/build-0002/sheet.png"));
+    r = p.ok("review.cleanup", Json::object());
+    CHECK(r["runFoldersRemoved"].size() == 2);
+    CHECK_FALSE(p.exists(".factoria/review/fix-0001"));
+    CHECK_FALSE(p.exists(".factoria/review/build-0002"));
+    CHECK(p.exists(".factoria/review/fixture-0003/keep.txt"));
+    CHECK(p.exists(".factoria/review/fix-abc/keep.txt"));
+    CHECK(p.exists(".factoria/review/build-0004"));
+    CHECK(contains(message(p.call("review.cleanup", Json{{"runFolderDays", -1}})), "/runFolderDays"));
+}
+
 TEST_CASE("review.cleanup: a hand-edited atUnix that is huge, negative or not a number never overflows") {
     ReviewProject p;
     p.ok("review.sheet", Json{{"candidates", true}, {"items", images3()}});
@@ -1516,4 +1555,192 @@ TEST_CASE("review.sheet: scene, 2D and 3D prefabs and effects (plain stage and a
     for (stdfs::directory_iterator it(p.file(".factoria/tmp"), ec), end; !ec && it != end; it.increment(ec))
         ++leftovers;
     CHECK(leftovers == 0);
+}
+
+// ---- review.compare ---------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+void write_compare_scene(const ReviewProject& p) {
+    write_all(p.file("scenes/level.scene.json"), R"({"format":"factoria.scene/1","entities":[
+      {"id":"cam","components":{"Transform":{},"Camera":{"orthoSize":100,"clearColor":[0.1,0.1,0.15,1]}}},
+      {"id":"hero","components":{"Transform":{"position":[-50,0,0]},"Shape2D":{"shape":"rectangle","size":[40,40],"color":[0,0,1,1]}}}]})");
+    Image ref = make_image(160, 90, {200, 190, 160, 255});
+    fill_rect(ref, 20, 20, 40, 40, {200, 40, 40, 255});
+    write_png(p.file("references/mood.png"), ref);
+}
+
+}  // namespace
+
+TEST_CASE("review.compare: the arguments are checked before the game starts, and every error teaches") {
+    ReviewProject p;
+    write_compare_scene(p);
+    write_all(p.file("assets/video/clip.mpg"), read_all(FA_VIDEO_FIXTURE));
+    auto fails = [&](const Json& args, const std::string& needle) {
+        CommandResult r = p.call("review.compare", args);
+        REQUIRE_FALSE(r.ok);
+        CHECK_MESSAGE(contains(message(r), needle), message(r));
+        CHECK_FALSE(p.exists(".factoria/review/sheet-0001"));
+    };
+    fails(Json::object(), "reference");
+    fails(Json{{"reference", "references/mod.png"}}, "references/mood.png");  // did you mean
+    fails(Json{{"reference", "palette"}}, "no style reference rules \"palette\"");
+    fails(Json{{"reference", "references/mood.png"}, {"scene", "scenes/levl.scene.json"}}, "scenes/level.scene.json");
+    fails(Json{{"reference", "references/mood.png"}, {"at", Json::array({0, -1})}}, "/at/1");
+    fails(Json{{"reference", "references/mood.png"}, {"at", 1e6}}, "/at");
+    fails(Json{{"reference", "references/mood.png"}, {"size", 5}}, "/size");
+    fails(Json{{"reference", "references/mood.png"}, {"scne", "x"}}, "scne");
+    fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, 500})}}, "/at/1");
+    fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, 500})}}, "past the end");
+    // the very end of the video has no frame to seek to: refused with the others, never a silently missing pair
+    {
+        auto bytes = std::make_shared<const std::vector<std::uint8_t>>([] {
+            const std::string text = read_all(FA_VIDEO_FIXTURE);
+            return std::vector<std::uint8_t>(text.begin(), text.end());
+        }());
+        auto decoder = VideoDecoder::open(bytes, "clip.mpg", ImportLimits{});
+        REQUIRE(decoder.ok());
+        fails(Json{{"reference", "assets/video/clip.mpg"}, {"at", Json::array({0, decoder.value()->info().duration})}},
+              "/at/1");
+    }
+    // a picture format the compare does not read says which ones it does
+    write_all(p.file("references/mood.webp"), "RIFF");
+    fails(Json{{"reference", "references/mood.webp"}}, "PNG, JPG, BMP or TGA");
+}
+
+TEST_CASE("review.compare: the game against a picture, stored as a sheet, the same numbers twice") {
+    ReviewProject p;
+    write_compare_scene(p);
+    Json args =
+        Json{{"reference", "references/mood.png"}, {"scene", "scenes/level.scene.json"}, {"at", Json::array({0, 0.5})}};
+    CommandResult r = p.call("review.compare", args);
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["id"] == "sheet-0001");
+    CHECK(r.result["complete"] == true);
+    CHECK_FALSE(r.result.contains("missing"));
+    REQUIRE(r.result["pairs"].size() == 2);
+    CHECK(r.result["pairs"][1]["at"] == 0.5);
+    REQUIRE(r.result["differences"].size() == 5);
+    for (std::size_t i = 1; i < 5; ++i)
+        CHECK(r.result["differences"][i - 1]["severity"].get<double>() >=
+              r.result["differences"][i]["severity"].get<double>());
+    CHECK(r.result["differences"][0]["fix"].get<std::string>().size() > 10);
+    CHECK(r.result["reference"]["kind"] == "image");
+    // the picture and the pair pictures are in the store, and the sheet is a sheet for review.list and review.info
+    const std::string dir = r.result["dir"].get<std::string>();
+    CHECK(p.exists(dir + "/sheet.png"));
+    CHECK(p.exists(r.result["pairs"][0]["game"].get<std::string>()));
+    CHECK(p.exists(r.result["pairs"][0]["reference"].get<std::string>()));
+    const Image sheet = read_png(p.file(dir + "/sheet.png"));
+    CHECK(sheet.width == r.result["picture"]["width"].get<int>());
+    CHECK(p.ok("review.list", Json::object())["sheets"][0]["meta"]["kind"] == "compare");
+    CHECK(p.ok("review.info", Json{{"sheet", "latest"}})["items"].size() == 2);
+    // the game's blue hero is in the captured picture
+    const Image game = read_png(p.file(r.result["pairs"][0]["game"].get<std::string>()));
+    int blue = 0;
+    for (int y = 0; y < game.height; ++y)
+        for (int x = 0; x < game.width; ++x)
+            if (near_color(game, x, y, 0, 0, 255, 40)) ++blue;
+    CHECK(blue > 50);
+    // deterministic: another call measures the same
+    CommandResult again = p.call("review.compare", args);
+    REQUIRE_MESSAGE(again.ok, again.error.dump());
+    CHECK(again.result["id"] == "sheet-0002");
+    CHECK(again.result["differences"] == r.result["differences"]);
+    CHECK(again.result["pairs"][1]["differences"] == r.result["pairs"][1]["differences"]);
+    CHECK(p.ok("review.cleanup", Json{{"dryRun", true}})["skipped"].empty());
+}
+
+TEST_CASE("review.compare: a video gives the frame at the same moment, an authority name picks the style reference") {
+    ReviewProject p;
+    write_compare_scene(p);
+    write_all(p.file("assets/video/clip.mpg"), read_all(FA_VIDEO_FIXTURE));
+    write_all(p.file("assets.json"), R"({"style":{"references":["assets/video/clip.mpg"]}})");
+    // the fixture (engine/core/tests/data/colors.mpg) is 1.2 s: red, then green, then blue
+    CommandResult r =
+        p.call("review.compare",
+               Json{{"reference", "look"}, {"scene", "scenes/level.scene.json"}, {"at", Json::array({0.1, 0.9})}});
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["reference"]["kind"] == "video");
+    CHECK(r.result["reference"]["authority"] == "look");
+    CHECK(r.result["reference"]["path"] == "assets/video/clip.mpg");
+    REQUIRE(r.result["pairs"].size() == 2);
+    // two different moments of a video are two different frames: red at 0.1 s, blue at 0.9 s
+    const Image first = read_png(p.file(r.result["pairs"][0]["reference"].get<std::string>()));
+    const Image last = read_png(p.file(r.result["pairs"][1]["reference"].get<std::string>()));
+    const Rgba a = get(first, first.width / 2, first.height / 2), b = get(last, last.width / 2, last.height / 2);
+    CHECK_MESSAGE((a.r > 150 && a.g < 90 && a.b < 90), "at 0.1 s: ", int(a.r), ",", int(a.g), ",", int(a.b));
+    CHECK_MESSAGE((b.b > 150 && b.r < 90 && b.g < 90), "at 0.9 s: ", int(b.r), ",", int(b.g), ",", int(b.b));
+}
+
+TEST_CASE("review.compare: a cancel while the game runs ends it with `cancelled` and writes no sheet") {
+    ReviewProject p;
+    write_compare_scene(p);
+    // The request is cancelled 20 ms in; the first moment alone is 36000 fixed steps, far more than that, and the check between the
+    // moments (or inside the steps) sees the flag. (A flag set before the call is refused by the registry before the command runs.)
+    std::atomic<bool> cancel{false};
+    std::thread canceller([&cancel] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        cancel.store(true);
+    });
+    CommandResult r;
+    {
+        CommandCancelScope scope(&cancel);
+        r = p.call("review.compare", Json{{"reference", "references/mood.png"},
+                                          {"scene", "scenes/level.scene.json"},
+                                          {"at", Json::array({600, 300})}});
+    }
+    canceller.join();
+    REQUIRE_FALSE(r.ok);
+    if (no_gpu(r)) return;  // no graphics device here: the command stops earlier, with its own error
+    INFO(r.error.dump());
+    CHECK(r.error["code"] == "cancelled");
+    // (on a slow VM the flag can be set before the registry runs the command: then it says "was not run", still a cancel)
+    CHECK((contains(message(r), "nothing was written") || contains(message(r), "cancelled")));
+    CHECK_FALSE(p.exists(".factoria/review/sheet-0001"));
+    CHECK(p.ok("review.list", Json::object())["total"] == 0);
+}
+
+TEST_CASE("review.compare: a script that fails is named in the warnings, and a moment over the budget is missing") {
+    ReviewProject p;
+    write_compare_scene(p);
+    write_all(p.file("scenes/broken.scene.json"), R"({"format":"factoria.scene/1","entities":[
+      {"id":"cam","components":{"Transform":{},"Camera":{"orthoSize":100},"Script":{"path":"scripts/boom.js"}}}]})");
+    write_all(p.file("scripts/boom.js"),
+              "import { Behaviour } from \"factoria\";\nexport default class Boom extends Behaviour {\n"
+              "  onStart() { throw new Error(\"boom in start\"); }\n}\n");
+    CommandResult r = p.call("review.compare", Json{{"reference", "references/mood.png"},
+                                                    {"scene", "scenes/broken.scene.json"},
+                                                    {"at", Json::array({0, 0.2})}});
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE_MESSAGE(r.result["warnings"].size() >= 1, r.result.dump());
+    CHECK(contains(r.result["warnings"][0].get<std::string>(), "boom in start"));
+    // the script fails again when the scene is loaded for the second moment: the same error is named once, at the first moment
+    CHECK(r.result["warnings"].size() == 1);
+    INFO(r.result["warnings"].dump());
+    CHECK(contains(r.result["warnings"][0].get<std::string>(), "boom in start"));
+    bool told = false;
+    for (const Json& n : r.result["nextSteps"]) told = told || contains(n.get<std::string>(), "script failed");
+    CHECK(told);
+    CHECK(p.manifest("sheet-0001")["warnings"] == r.result["warnings"]);
+    // a scene that runs cleanly has none
+    CommandResult clean =
+        p.call("review.compare", Json{{"reference", "references/mood.png"}, {"scene", "scenes/level.scene.json"}});
+    REQUIRE_MESSAGE(clean.ok, clean.error.dump());
+    CHECK(clean.result["warnings"].empty());
+
+    // the moments of a call add up to at most 900 game seconds: the second of these would make 1000
+    CommandResult budget = p.call("review.compare", Json{{"reference", "references/mood.png"},
+                                                         {"scene", "scenes/level.scene.json"},
+                                                         {"at", Json::array({600, 400, 1})}});
+    REQUIRE_MESSAGE(budget.ok, budget.error.dump());
+    CHECK(budget.result["complete"] == false);
+    REQUIRE(budget.result["missing"].size() == 1);
+    CHECK(budget.result["missing"][0]["at"] == 400);
+    CHECK(contains(budget.result["missing"][0]["why"].get<std::string>(), "900 game seconds"));
+    CHECK(budget.result["pairs"].size() == 2);
+    CHECK(budget.result["pairs"][1]["at"] == 1);
 }

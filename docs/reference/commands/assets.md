@@ -2286,6 +2286,29 @@ Every finding has `message` (what is wrong, with the parts and bounds), `hint` (
 | `ignore` | array | no | Check codes not to report, e.g. ["open_edges"] for a surface that is meant to be open. |
 | `samples` | number | no | Sample positions listed per finding. Default 6.0. |
 
+## `model.compare_reference` (modifies state)
+
+Since 0.50.0.
+
+Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ.
+
+Capabilities: read, state
+
+Draws the model document from `view` (the side the REFERENCE `image` was drawn from; no camera is estimated), takes the reference's silhouette (its alpha, or else every pixel unlike the border's background colour; the largest shape), scales both to one height and measures. It never gives one score: `silhouette` (overlap, modelOnly, referenceOnly), `contour` (outline distance as a fraction of the height), `regions` (overlap and outline direction per band of the height) and a difference picture (orange model only, blue reference only, light grey both). `complete` is false, with a `reason`, when nothing could be measured: never a pass. Nothing in the project changes unless `out` keeps the picture. Example: {"path":"assets/models/door.model.json","image":"references/door.png","view":"front"} Details: docs/modeling/MODELING_GAME.md, "Compare with a reference picture".
+
+`view` is a name ("front" (the default), "back", "left", "right", "three_quarter", "top") or {yaw, pitch, orthographic?}: the model is drawn exactly from that side (orthographic by default; yaw 0 looks at the model's +Z side, 90 at its +X side, which is the model's left; "right" is yaw -90), so a reference seen from another angle or with strong perspective will not match however good the model is. The model is the mesh the game gets (the `gameReady` origin and merge applied). The reference's silhouette comes from its alpha channel when at least 1% of the picture (or of its border) is transparent (pixels at alpha 128 or more are shape); otherwise from the background colour, the per-channel median of the border pixels (every pixel within 32 levels of it is background; a border that is not a flat colour, and a shape that covers 99% of the picture, are reported, not guessed: leave a margin of background around the shape). Only the largest connected shape is kept (`reference.otherShapesIgnored` counts the rest). The bounding boxes are scaled to one height and centred (`alignment` lists the scales). `silhouette.overlap` is the intersection over the union of the two silhouettes; `modelOnly` and `referenceOnly` are the shares of the union only one covers (the three add up to 1). `contour.meanDistance` and `maxDistance` are the distance between the outlines (each outline pixel to the nearest pixel of the other, in both directions; the mean of the two means, and the largest) as a fraction of the silhouette height. `regions` are horizontal bands of the height (default head 0-0.2, upper 0.2-0.55, lower 0.55-0.85, feet 0.85-1, or your own `regions` [{name, from, to}], 0 the top), each with `overlap` (intersection over union inside the band) and `contourAngleDeg` (the mean angle between the two outlines' directions in the band: 0 = they run the same way, 90 = across; left out, with `angleMeasured: false`, when no direction could be told there). The picture comes back as $image in a temporary file; `out` (a project .png, `overwrite` to replace one) keeps it. The reference is read, never imported. `knobs` ({name: value}) compares the document with other values of its knobs; the result lists the knobs used.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
+| `document` | object | no | The document itself, as JSON, instead of a file (format is filled in). |
+| `image` | string | yes | The reference picture, project-relative (PNG, JPG, BMP or TGA): a transparent background (alpha) or a flat-coloured one, with one shape. It is read and measured, never imported. Path the command reads. |
+| `view` | any | no | From where the reference was drawn: a name (front, back, left, right, three_quarter, top) or {yaw, pitch, orthographic}: yaw in degrees (0 looks at the model's +Z side, 90 at its +X side), pitch degrees above the horizon (-89 to 89), orthographic true by default. Default "front". There is no camera estimation. |
+| `regions` | array | no | Bands of the silhouette's height to measure, each {name, from, to} with from and to 0 (top) to 1 (bottom). Default: head 0-0.2, upper 0.2-0.55, lower 0.55-0.85, feet 0.85-1. At most 16. |
+| `knobs` | object | no | Values for the document's knobs, {name: value}, replacing their defaults for this comparison. Nothing is written. |
+| `out` | string | no | Keep the difference picture as a PNG at this project-relative path (ending in .png; needs the writeProject capability, never inside .git or .factoria). Left out, it is a temporary file. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace the file at `out` if it exists. Default false. |
+
 ## `model.create` (modifies state)
 
 Since 0.16.0.
@@ -3520,6 +3543,22 @@ Moves the weights of each vertex towards the average of the vertices that share 
 | `iterations` | integer | no | Passes, 1 to 50 (default 1). |
 | `strength` | number | no | How far each pass moves a vertex to its neighbours' average, 0 to 1 (default 0.5). |
 
+## `style.add_reference` (modifies state)
+
+Since 0.50.0.
+
+Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated.
+
+Capabilities: read, writeProject
+
+Writes an entry of `style.references` in assets.json. A reference is a picture (png, jpg, webp, gif) or an .mpg video (other video formats are imported to .mpg by assets.import) that stays in the project folder: it is read, measured and shown, never copied into the game. `authority` names the dimensions it rules: look (how it is drawn), palette (its colours), ui (the interface), motion (how things move and how fast it cuts), camera (the framing); without it the reference rules all five. Each tool sends only the references that rule what it judges or makes: assets.review and the image generators use look and palette. `note` says what to take from it. An entry with the same path is updated, so call it again to change the authority; with neither authority nor note the entry is written as a plain path string. Example: {"path":"assets/style/mood.png","authority":["palette"],"note":"the colours of the dusk, not the shapes"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative picture (png, jpg, webp, gif) or .mpg video that exists in the project. |
+| `authority` | array | no | The dimensions this reference rules: look, palette, ui, motion, camera. Omit for all of them. |
+| `note` | string | no | What to take from the reference, in your words (shown to the AI critic). |
+
 ## `style.ignore` (modifies state)
 
 Since 0.23.0.
@@ -3535,6 +3574,24 @@ Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets
 | `path` | string | yes | Project-relative file, folder ending in a slash, or glob (* and ? stay inside a folder, ** crosses folders). |
 | `rules` | array | no | Rules to skip: outline, outline.color, outline.width, value, value.min, value.max, saturation, saturation.min, saturation.max, lightDirection, texelsPerUnit, pixelArt, pixelArt.edges, pixelArt.colours, palette, palette.offShare, maxColorsPerSprite. Omit for every rule. |
 | `remove` | boolean | no | Take the entry back (with `rules`: only those rules). Default false. |
+
+## `style.reference_brief` (modifies state)
+
+Since 0.50.0.
+
+Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm.
+
+Capabilities: read, writeProject
+
+For one reference of `style.references` (`path`) or all of them, writes `.factoria/references/<name>-<hash>/` with `sheet.png` and `brief.json` ({path, frames:[{at, picture}], palette, cuts:{count, perMinute, medianShotSeconds, measured}, summary}). A video (.mpg; assets.import converts other formats) is sampled at `frames` moments spread evenly (default 12) onto a sheet with the time under each cell; its palette is measured over all of them, and its cuts over every frame (at most 3000 frames; a longer video is compared every n-th frame).
+
+A cut is a jump of the mean colour difference between consecutive frames that is at least 0.12 (of 1) and at least four times the median jump of the 12 frames around it. A still picture is one frame with the same palette and no cuts. The `summary` is plain text written from the numbers (palette in words and hex, value range, cut rhythm); the authority and the note are fields of brief.json next to it, and the prompts print them beside the summary; no model is called. The artist and the art critic roles list the references with their authority and this summary. A brief that is up to date (same file size and time, `frames`, authority and note) is reused (`reused: true`) unless `overwrite`. References are read, never copied into the game. Example: {"path":"assets/style/trailer.mpg","frames":16}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | A path listed in style.references (style.add_reference adds one). Omit to brief every reference; one that cannot be read is listed under `skipped`. |
+| `frames` | integer | no | How many frames of a video are sampled onto the sheet. A picture is one frame. Default 12. |
+| `overwrite` | boolean | no | Measure again even when the brief is up to date. Default false. |
 
 ## `style.set_role` (modifies state)
 

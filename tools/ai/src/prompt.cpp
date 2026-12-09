@@ -6,9 +6,11 @@
 
 #include "fa/ai/session.h"
 #include "fa/ai/skills.h"
+#include "fa/core/command.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/skills.h"
+#include "fa/tooling/style_guide.h"
 #include "util.h"
 
 namespace fa::ai {
@@ -199,6 +201,63 @@ std::string craft_guide(const PromptContext& ctx, const char* skill, const char*
 std::string reviewable(const PromptContext& ctx) {
     if (ctx.skillsKnown || has_skill(ctx, "review-ready")) return {};
     return engine_body("review-ready");
+}
+
+// The style references the artist and the art critic compare with: each with the dimensions it rules and, when
+// style.reference_brief wrote one, the summary of its brief. At most 8 references, 700 characters of each summary.
+std::string clip_utf8(std::string s, std::size_t max) {
+    if (s.size() <= max) return s;
+    std::size_t cut = max;
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;  // never inside a character
+    s.resize(cut);
+    return s + "...";
+}
+
+std::string read_head(const fsys::path& p, std::size_t maxBytes);
+
+// The section as it goes into the prompt: a line of rules, then the references as project content (the marker outside the fence,
+// the lines inside it, a note that tries to close the fence stays in).
+std::string style_references_section(const fsys::path& root) {
+    const StyleParse parsed = load_style_guide(root.string());
+    if (parsed.guide.references.empty()) return {};
+    constexpr std::size_t kMaxRefs = 8, kMaxSummary = 700;
+    std::string out;
+    std::size_t shown = 0, withoutBrief = 0;
+    for (const StyleReference& r : parsed.guide.references) {
+        if (++shown > kMaxRefs) break;
+        std::string line = "- " + r.path + " (rules: ";
+        if (r.authority.empty()) line += "all of look, palette, ui, motion, camera";
+        for (std::size_t i = 0; i < r.authority.size(); ++i) line += (i ? ", " : "") + r.authority[i];
+        line += ")";
+        if (!r.note.empty()) line += ": " + clip_utf8(r.note, 300);
+        std::string summary;
+        {
+            // brief.json is a file of the project (anyone can edit it): read at most 64 KB of it
+            const std::string text =
+                read_head(root / fsys::path(reference_brief_dir(r.path)) / "brief.json", 64 * 1024);
+            const Json j = Json::parse(text, nullptr, false);
+            if (j.is_object() && j.contains("summary") && j["summary"].is_string())
+                summary = clip_utf8(j["summary"].get<std::string>(), kMaxSummary);
+        }
+        if (summary.empty()) {
+            ++withoutBrief;
+            line += "\n  brief: none yet";
+        } else {
+            line += "\n  brief: " + summary;
+        }
+        out += line + "\n";
+    }
+    if (parsed.guide.references.size() > kMaxRefs)
+        out += "- ... and " + std::to_string(parsed.guide.references.size() - kMaxRefs) +
+               " more (assets.json style.references)\n";
+    std::string section =
+        "\nStyle references (assets.json style.references). Each rules only the dimensions listed: take "
+        "nothing else from it.\n" +
+        wrap_content_for_model(project_content_marker(), out) + "\n";
+    if (withoutBrief > 0)
+        section += "A reference with no brief has not been measured: style.reference_brief {\"path\":...} samples a "
+                   "video's frames, measures its palette and cuts and writes the brief.\n";
+    return section;
 }
 
 std::string read_head(const fsys::path& p, std::size_t maxBytes) {
@@ -462,6 +521,9 @@ std::string build_system_prompt(const PromptContext& ctx) {
         if (!manifest.empty()) out += "\nfactoria.json:\n" + fence_content(manifest) + "\n";
         out += "\nFiles:\n" + fence_content(file_listing(root, 150));
         out += "\n" + fence_content(feedback_summary(root)) + "\n";
+        if (ctx.role == kRoleArtist || ctx.role == kRoleArtCritic) {
+            out += style_references_section(root);
+        }
         if (is_review_role(ctx.role)) {
             std::string note = read_head(root / "REVIEW.md", 12000);
             out += note.empty() ? "\nREVIEW.md: not found (the team has not written the review note yet).\n"

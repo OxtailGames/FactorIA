@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "fa/ai/text_model.h"
+#include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/asset_import.h"
@@ -24,6 +25,12 @@ namespace {
 
 constexpr std::size_t kMaxPaths = 4;
 constexpr std::size_t kMaxReferences = 3;
+
+std::string join_authority(const StyleReference& r) {
+    std::string out;
+    for (const std::string& a : r.authority) out += (out.empty() ? "" : ", ") + a;
+    return out;
+}
 
 const char* kSystem =
     "You review pictures made for a game, as the art director of its style. You are given: the house style rules of "
@@ -197,7 +204,20 @@ void register_assets_review(CommandRegistry& registry, std::function<Result<AiCo
         const ImportLimits limits = import_limits_of_project(dir);
         std::size_t refCount = 0;
         std::ostringstream refNames;
-        for (const std::string& ref : style.guide.references) {
+        for (const StyleReference& reference : style.guide.references) {
+            const std::string& ref = reference.path;
+            if (!reference.rules("look") && !reference.rules("palette")) {
+                warnings.push_back("Style reference '" + ref + "' was not sent: it rules only " +
+                                   join_authority(reference) + ", and an art review judges look and palette.");
+                continue;
+            }
+            const std::string ext = fs::extension(ref);
+            if (ext == ".mpg") {
+                warnings.push_back("Style reference '" + ref +
+                                   "' was not sent: it is a video, and a review sends pictures. review.compare reads "
+                                   "videos; to review against it, add a still of it as a picture reference.");
+                continue;
+            }
             if (refCount >= kMaxReferences) {
                 warnings.push_back("Only the first " + std::to_string(kMaxReferences) + " style references were sent.");
                 break;
@@ -209,6 +229,7 @@ void register_assets_review(CommandRegistry& registry, std::function<Result<AiCo
             }
             images.push_back(*img);
             refNames << (refCount ? ", " : "") << ref;
+            if (!reference.note.empty()) refNames << " (" << reference.note << ")";
             ++refCount;
         }
         const std::size_t refImages = images.size();

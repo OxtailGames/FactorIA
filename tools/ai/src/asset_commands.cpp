@@ -221,6 +221,31 @@ std::vector<std::string> unique_paths(const std::vector<std::string>& raw) {
     return out;
 }
 
+// The style references a generation sends: the ones that rule `look` or `palette`, as pictures. `leftOut`, when given,
+// gets one sentence per reference not sent and why (a video, or a reference that rules other dimensions only).
+std::vector<std::string> generation_references(const StyleGuide& style, std::vector<std::string>* leftOut = nullptr) {
+    std::vector<std::string> out;
+    for (const StyleReference& r : style.references) {
+        if (fs::extension(r.path) == ".mpg") {
+            if (leftOut)
+                leftOut->push_back("Style reference '" + r.path +
+                                   "' was not sent: it is a video, and an image provider takes pictures. "
+                                   "review.compare reads videos; to send a look of it, add a still as a picture "
+                                   "reference.");
+            continue;
+        }
+        if (r.rules("look") || r.rules("palette")) {
+            out.push_back(r.path);
+        } else if (leftOut) {
+            std::string rules;
+            for (const std::string& a : r.authority) rules += (rules.empty() ? "" : ", ") + a;
+            leftOut->push_back("Style reference '" + r.path + "' was not sent: it rules only " + rules +
+                               ", and an image generation follows look and palette.");
+        }
+    }
+    return out;
+}
+
 std::vector<ReferenceImage> load_references(const std::vector<std::string>& paths) {
     std::vector<ReferenceImage> out;
     for (const std::string& path : paths) {
@@ -339,6 +364,7 @@ struct ImagePlan {
     Style style;
     AssetRequest request;
     std::vector<std::string> referencePaths;
+    std::vector<std::string> styleLeftOut;  // the style references not sent, each with the reason
 };
 
 ImagePlan plan_image(const Ctx& ctx, const Json& args, const ImageJob& job) {
@@ -357,7 +383,10 @@ ImagePlan plan_image(const Ctx& ctx, const Json& args, const ImageJob& job) {
     request.transparent = job.transparent;
     request.seed = seed_arg(args);
     std::vector<std::string> referencePaths = string_list(args, "references");
-    referencePaths.insert(referencePaths.end(), plan.style.references.begin(), plan.style.references.end());
+    {
+        const std::vector<std::string> styled = generation_references(plan.style, &plan.styleLeftOut);
+        referencePaths.insert(referencePaths.end(), styled.begin(), styled.end());
+    }
     plan.referencePaths = unique_paths(referencePaths);
     request.references = load_references(plan.referencePaths);
     return plan;
@@ -415,6 +444,8 @@ WrittenImage write_image(const ImageJob& job, const ImagePlan& plan, const Asset
 }
 
 void warn_unsent_references(std::vector<std::string>& warnings, const ImagePlan& plan, const AssetResult& made) {
+    for (const std::string& why : plan.styleLeftOut)  // a call with several candidates asks once per candidate
+        if (std::find(warnings.begin(), warnings.end(), why) == warnings.end()) warnings.push_back(why);
     if (!plan.request.references.empty() && !made.usedReferences) {
         warnings.push_back(std::format("The provider '{}' cannot take reference images, so the {} reference(s) were "
                                        "not sent (the style prompt was).",
@@ -2312,6 +2343,9 @@ ProjectScope::~ProjectScope() {
 StyleGuide load_house_style() { return load_style(); }
 std::vector<ReferenceImage> load_reference_images(const std::vector<std::string>& paths) {
     return load_references(paths);
+}
+std::vector<std::string> style_generation_references(const StyleGuide& style, std::vector<std::string>* leftOut) {
+    return generation_references(style, leftOut);
 }
 std::vector<std::string> normalized_unique_paths(const std::vector<std::string>& raw) { return unique_paths(raw); }
 Json image_provenance(const Json& args, const ProviderConfig& provider, const AssetResult& made,

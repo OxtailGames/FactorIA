@@ -10,13 +10,19 @@
 //
 // manifest.json: { format, id, label, createdAt ("2026-11-06T12:00:00.000Z", from the engine's clock), createdUnix (seconds),
 //   engineVersion, columns, rows, thumbSize, picture: {path, width, height}, dropDir, items: [{n (1-based, the number printed
-//   on the sheet), type (image|scene|prefab|level|vector|vfx|model), label, source (the project file, "" for a level), candidate
+//   on the sheet), type (image|scene|prefab|level|vector|vfx|model|compare), label, source (the project file, "" for a level and for a
+//   compare pair), candidate
 //   (true: review.pick moves `source` away when another item is picked), ok, error?, info (the line under the thumbnail),
 //   numbers {...} (the same facts as numbers), thumb (path inside the sheet folder), cell {x,y,w,h}, picture {x,y,w,h} (pixels
 //   of sheet.png), spec (the item as it was asked, a level with its seed filled in)}], picked: null | {n, at, atUnix, who, note,
 //   drop, dropped: [{n, label, from, to, status}], spec}, warnings, meta (the free object review.sheet was given, {} when none:
 //   a caller's own key such as the slot the choice is for, stored and returned untouched) }. A dropped entry's status is "moved",
 //   or "expired" once review_cleanup deleted the file after kReviewDroppedDays.
+//
+// A review.compare sheet (meta.kind "compare") has one item per moment, type "compare", source "" and candidate false (there is nothing to
+// pick or move): its `thumb` is the whole row (the game and the reference side by side with the top differences under them), so it is
+// wider than thumbSize (up to 2 x thumbSize + 24 pixels), and its meta also has `reference` and `scene`. A reader must not assume that a
+// thumbnail fits in thumbSize or that an item has a source file.
 //
 // The files are written by this module only: the sheet folder is complete when manifest.json exists (it is written last), and
 // every change of an existing manifest (review.pick) happens under the repo's cross-process lock (ShareLock in
@@ -47,6 +53,8 @@ inline constexpr int kReviewDroppedDays =
     7;  // review_cleanup deletes the files a pick dropped this many days after the pick
 inline constexpr int kReviewOrphanMinutes =
     60;  // and the folders of a sheet whose manifest was never written, this long after their last change
+inline constexpr int kReviewRunFolderDays =
+    30;  // and the fix-NNNN / build-NNNN folders review.fix_step and review.build_to keep (pictures, fix.json), this long after their last change
 inline constexpr int kReviewCleanupMax =
     200;  // sheets one review_cleanup changes (the oldest first; the next call goes on)
 inline constexpr int kReviewMetaMaxBytes = 4096;  // the most a sheet's `meta` object may take written as JSON
@@ -150,6 +158,7 @@ std::string review_path_key(const std::string& rel);
 struct ReviewCleanupOptions {
     int droppedDays = kReviewDroppedDays;      // 0: keep the dropped files for ever
     int orphanMinutes = kReviewOrphanMinutes;  // 0: leave the orphaned sheet folders
+    int runFolderDays = kReviewRunFolderDays;  // 0: keep the fix-NNNN / build-NNNN folders for ever
     bool dryRun = false;                       // report what would be removed and remove nothing
 };
 // Housekeeping under the review lock, never touching a chosen file or an unanswered sheet:
@@ -158,8 +167,12 @@ struct ReviewCleanupOptions {
 //    sheet's empty drop folder goes. Only the file `<dropDir>/<id>/<NN>_<name>` a pick recorded is ever deleted.
 //  - a sheet folder with no manifest (the process died between review_reserve and review_commit) is removed once nothing in it has
 //    changed for `orphanMinutes` minutes (file times), so a sheet that is being made right now is never taken.
-// At most kReviewCleanupMax sheets are CHANGED per call (`more`: there are others, call again). value: {droppedExpired: [{sheet, files: [...]}],
-// orphansRemoved: [ids], skipped: [{sheet, reason}], examined, more, dryRun, droppedDays, orphanMinutes}. A busy lock is code "busy" and
+//  - the folders `.factoria/review/fix-NNNN` (review.fix_step) and `.factoria/review/build-NNNN` (review.build_to), with their pictures
+//    and fix.json, are removed once nothing in them has changed for `runFolderDays` days (file times). Only a plain folder with exactly
+//    that name is taken (never a link or anything else), and the project's own files are not in them.
+// At most kReviewCleanupMax sheets or run folders are CHANGED per call (`more`: there are others, call again). value: {droppedExpired: [{sheet, files: [...]}],
+// orphansRemoved: [ids], runFoldersRemoved: [names], skipped: [{sheet, reason}], examined, more, dryRun, droppedDays, orphanMinutes,
+// runFolderDays}. A busy lock is code "busy" and
 // nothing changes. Orphans are listed by review_list under `orphans`.
 ReviewOutcome review_cleanup(const std::string& projectDir, const ReviewCleanupOptions& options);
 

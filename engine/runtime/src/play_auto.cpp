@@ -15,9 +15,12 @@
 #include "engine_impl.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/core/image.h"
 #include "fa/core/perf.h"
 #include "fa/core/strings.h"
+#include "fa/render/renderer.h"
 #include "fa/runtime/play_session.h"
+#include "fa/scene/bounds.h"
 #include "fa/ui/ui.h"
 
 #if defined(_WIN32)
@@ -329,6 +332,132 @@ std::string shell_word(const std::string& text) {
 
 std::string describe_pos(const Vec3& p) { return std::format("({:.1f}, {:.1f}, {:.1f})", p.x, p.y, p.z); }
 
+// ---- close-ups (play.auto {closeUps})
+// A character is the player (as take_snapshot finds it), an entity tagged enemy, character or npc, or one with a CharacterController3D.
+bool is_character(World& w, Entity e) {
+    if (w.has<CharacterController3D>(e)) return true;
+    const EntityInfo& info = w.info(e);
+    if (info.id == "player" || info.name == "player") return true;
+    for (const std::string& t : info.tags)
+        if (t == "player" || t == "enemy" || t == "character" || t == "npc") return true;
+    return false;
+}
+
+struct CloseUpTarget {
+    Entity entity;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // the character on the screen, design pixels, clamped to the view
+    float distance2 = 0;                   // squared, from the centre of the view
+    std::string id;
+};
+
+// The characters on screen: the 2D visuals of the entity and its children (entity.bounds() of each, the union) projected through the
+// camera; a 3D character (CharacterController3D or MeshRenderer) is its capsule (1.8 x 0.8 m without a controller) around the origin.
+std::vector<CloseUpTarget> close_up_targets(Engine& engine, World& w, Vec2 view) {
+    std::vector<CloseUpTarget> found;
+    const Renderer* renderer = engine.renderer();
+    if (!renderer || !(view.x > 0.0f) || !(view.y > 0.0f)) return found;
+    VisualMeasure measure;
+    measure.textureSize = [](const std::string& path) {
+        Vec2 size{32.0f, 32.0f};  // the missing-texture checker, as entity.bounds() does
+        if (auto ts = texture_size(path); ts.ok()) size = {float(ts->width), float(ts->height)};
+        return size;
+    };
+    measure.textSize = [renderer](const Text& text) { return renderer->measure_text(text); };
+    for (Entity e : w.entities()) {
+        if (!w.alive(e) || !w.active_in_hierarchy(e) || !is_character(w, e)) continue;
+        std::optional<Rect> box;
+        std::vector<Entity> stack{e};
+        while (!stack.empty()) {
+            const Entity c = stack.back();
+            stack.pop_back();
+            if (const std::optional<Rect> b = entity_world_rect(w, c, measure)) {
+                if (!box) {
+                    box = *b;
+                } else {
+                    const float bx0 = std::min(box->x, b->x), by0 = std::min(box->y, b->y);
+                    const float bx1 = std::max(box->x + box->w, b->x + b->w);
+                    const float by1 = std::max(box->y + box->h, b->y + b->h);
+                    box = Rect{bx0, by0, bx1 - bx0, by1 - by0};
+                }
+            }
+            for (Entity ch : w.children(c)) stack.push_back(ch);
+        }
+        const Vec3 pos = w.world_position(e);
+        std::vector<Vec3> points;
+        if (box)
+            points = {{box->x, box->y, pos.z},
+                      {box->x + box->w, box->y, pos.z},
+                      {box->x, box->y + box->h, pos.z},
+                      {box->x + box->w, box->y + box->h, pos.z}};
+        if (w.has<CharacterController3D>(e) ||
+            w.has<MeshRenderer>(e)) {  // the capsule, joined with any 2D child (a label)
+            float radius = 0.4f, height = 1.8f;
+            Vec3 centre = pos;
+            if (const CharacterController3D* cc = w.get<CharacterController3D>(e)) {
+                radius = cc->radius;
+                height = cc->height;
+                centre = {pos.x + cc->center.x, pos.y + cc->center.y, pos.z + cc->center.z};
+            }
+            for (float sx : {-1.0f, 1.0f})
+                for (float sy : {-1.0f, 1.0f})
+                    for (float sz : {-1.0f, 1.0f})
+                        points.push_back(
+                            {centre.x + sx * radius, centre.y + sy * height * 0.5f, centre.z + sz * radius});
+        }
+        if (points.empty()) continue;
+        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+        bool finite = true;
+        for (const Vec3& p : points) {
+            if (!renderer->in_front_of_camera(
+                    p)) {  // behind a perspective camera the projection is mirrored: not on the screen
+                finite = false;
+                break;
+            }
+            // world_to_screen answers in the player's pointer space; capture_region draws the view, which is the same unless a
+            // low-resolution picture is placed with bars (hud native, stretch): design_to_view maps one into the other.
+            const std::optional<Vec2> inView = renderer->design_to_view(renderer->world_to_screen(p));
+            if (!inView || !std::isfinite(inView->x) || !std::isfinite(inView->y)) {
+                finite = false;
+                break;
+            }
+            const Vec2 s = *inView;
+            x0 = std::min(x0, s.x);
+            y0 = std::min(y0, s.y);
+            x1 = std::max(x1, s.x);
+            y1 = std::max(y1, s.y);
+        }
+        if (!finite || x1 <= 0.0f || y1 <= 0.0f || x0 >= view.x || y0 >= view.y) continue;  // not on the screen
+        CloseUpTarget t;
+        t.entity = e;
+        t.x0 = std::max(x0, 0.0f);
+        t.y0 = std::max(y0, 0.0f);
+        t.x1 = std::min(x1, view.x);
+        t.y1 = std::min(y1, view.y);
+        if (!(t.x1 > t.x0) || !(t.y1 > t.y0)) continue;  // a line with no area is nothing to look at
+        const float dx = (t.x0 + t.x1) * 0.5f - view.x * 0.5f, dy = (t.y0 + t.y1) * 0.5f - view.y * 0.5f;
+        t.distance2 = dx * dx + dy * dy;
+        t.id = w.info(e).id;
+        found.push_back(std::move(t));
+    }
+    std::sort(found.begin(), found.end(), [](const CloseUpTarget& a, const CloseUpTarget& b) {
+        return a.distance2 != b.distance2 ? a.distance2 < b.distance2 : a.id < b.id;
+    });
+    if (found.size() > std::size_t(kPlayAutoMaxCloseUpsPerPicture))
+        found.resize(std::size_t(kPlayAutoMaxCloseUpsPerPicture));
+    return found;
+}
+
+// The region of a crop in design pixels: the character padded 15% on every side (of its size), at least 64 px each way (grown around
+// its centre), kept inside the view.
+Rect close_up_region(const CloseUpTarget& t, Vec2 view) {
+    const float cx = (t.x0 + t.x1) * 0.5f, cy = (t.y0 + t.y1) * 0.5f;
+    const float w = std::min(std::max((t.x1 - t.x0) * 1.3f, 64.0f), view.x);
+    const float h = std::min(std::max((t.y1 - t.y0) * 1.3f, 64.0f), view.y);
+    const float x = std::clamp(std::floor(cx - w * 0.5f), 0.0f, std::max(0.0f, view.x - w));
+    const float y = std::clamp(std::floor(cy - h * 0.5f), 0.0f, std::max(0.0f, view.y - h));
+    return Rect{x, y, std::ceil(w), std::ceil(h)};
+}
+
 }  // namespace
 
 Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt) {
@@ -344,6 +473,10 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         return make_error(std::format("stuckSeconds must be between 0 and {} game seconds, got {}.",
                                       kPlayAutoMaxSeconds, opt.stuckSeconds),
                           "10 is the default.");
+
+    if (opt.closeUps && !opt.screenshots)
+        return make_error("/closeUps: close-ups are crops of the screenshots, and screenshots is false.",
+                          "Leave screenshots out (it is on by default), or set closeUps to false.");
 
     EngineConfig config = configIn;
     config.headless = true;
@@ -504,6 +637,55 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         return file;
     };
 
+    // The crops of the characters on screen next to the picture `file` just taken: the files go next to it, the entries are returned.
+    int closeUpCount = 0;
+    bool closeUpCapNoted = false;
+    bool closeUpsFailed = false;  // a crop could not be made or saved: no more are tried in this run
+    auto shoot_close_ups = [&](const std::string& file) -> Json {
+        Json list = Json::array();
+        if (!opt.closeUps || !canShoot || closeUpsFailed || file.empty()) return list;
+        const Vec2 view = engine.design_size();
+        const std::string stem = file.size() > 4 && file.ends_with(".png") ? file.substr(0, file.size() - 4) : file;
+        int n = 0;
+        for (const CloseUpTarget& t : close_up_targets(engine, world, view)) {
+            if (closeUpCount >= kPlayAutoMaxCloseUps) {
+                if (!closeUpCapNoted)
+                    note(std::format("The run took {} close-ups, the most a session keeps: later pictures have none.",
+                                     kPlayAutoMaxCloseUps));
+                closeUpCapNoted = true;
+                break;
+            }
+            const Rect region = close_up_region(t, view);
+            const double zoom =
+                std::clamp(double(kPlayAutoCloseUpSide) / double(std::max(region.w, region.h)), 0.25, 32.0);
+            Image img;
+            std::string err;
+            if (!engine.capture_region(img, region, zoom, &err)) {
+                note("A close-up failed, so no more are taken in this run: " + err);
+                closeUpsFailed = true;
+                break;
+            }
+            const std::string crop = std::format("{}-close-{}.png", stem, ++n);
+            if (auto saved = save_png(img, scratch.rel + "/" + crop); !saved.ok()) {
+                note("A close-up could not be saved, so no more are taken in this run: " + saved.error().message);
+                closeUpsFailed = true;
+                break;
+            }
+            ++closeUpCount;
+            taken.push_back(crop);
+            const EntityInfo& info = world.info(t.entity);
+            Json tags = Json::array();
+            for (const std::string& tag : info.tags) tags.push_back(tag);
+            list.push_back(
+                Json::object({{"entity", info.id},
+                              {"name", info.name},
+                              {"tags", tags},
+                              {"rect", Json::array({int(region.x), int(region.y), int(region.w), int(region.h)})},
+                              {"picture", crop}}));
+        }
+        return list;
+    };
+
     // ---- phases
     struct PendingPicture {
         std::size_t phase;
@@ -530,13 +712,16 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         s.phases.push_back(std::move(p));
         if (scenePhase)
             pendingPictures.push_back({s.phases.size() - 1, steps + std::int64_t(std::ceil(kScenePictureDelay * hz))});
-        else
+        else {
             s.phases.back().screenshot = shoot(std::format("phase-{}.png", s.phases.size()));
+            s.phases.back().closeUps = shoot_close_ups(s.phases.back().screenshot);
+        }
     };
     auto take_due_pictures = [&](bool all) {
         for (auto it = pendingPictures.begin(); it != pendingPictures.end();) {
             if (all || steps >= it->dueStep) {
                 s.phases[it->phase].screenshot = shoot(std::format("phase-{}.png", it->phase + 1));
+                s.phases[it->phase].closeUps = shoot_close_ups(s.phases[it->phase].screenshot);
                 it = pendingPictures.erase(it);
             } else {
                 ++it;
@@ -611,6 +796,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         m.step = steps;
         m.note = text;
         m.screenshot = shoot(std::format("mark-{}.png", s.marks.size() + 1));
+        m.closeUps = shoot_close_ups(m.screenshot);
         s.marks.push_back(std::move(m));
         if (ended.empty()) {
             ended = endedAs;
@@ -834,6 +1020,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
     engine.render_now();
     take_due_pictures(true);
     s.endScreenshot = shoot("end.png");
+    s.endCloseUps = shoot_close_ups(s.endScreenshot);
     if (!taken
              .empty()) {  // the session is complete: the pictures move to its folder (a picture that cannot is dropped from the session)
         std::error_code ec;
@@ -857,7 +1044,24 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
             for (PlayMark& m : s.marks)
                 if (lost.count(m.screenshot)) m.screenshot.clear();
             if (lost.count(s.endScreenshot)) s.endScreenshot.clear();
-            pictures -= int(lost.size());
+            auto drop_lost = [&](Json& list) {  // a crop that could not be moved is not listed
+                if (!list.is_array()) return;
+                Json kept = Json::array();
+                for (const Json& c : list) {
+                    if (lost.count(c.value("picture", std::string())))
+                        --closeUpCount;
+                    else
+                        kept.push_back(c);
+                }
+                list = kept;
+            };
+            for (PlayPhase& p : s.phases) drop_lost(p.closeUps);
+            for (PlayMark& m : s.marks) drop_lost(m.closeUps);
+            drop_lost(s.endCloseUps);
+            int lostCloseUps = 0;
+            for (const std::string& f : lost)
+                if (f.find("-close-") != std::string::npos) ++lostCloseUps;
+            pictures -= int(lost.size()) - lostCloseUps;
             note(std::format("{} screenshot(s) could not be moved into the session's folder and were dropped.",
                              lost.size()));
         }
@@ -936,18 +1140,24 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
 
     Json phases = Json::array();
     int n = 0;
-    for (const PlayPhase& p : s.phases)
-        phases.push_back(Json::object(
-            {{"n", ++n}, {"name", p.name}, {"kind", p.kind}, {"time", round3(p.time)}, {"screenshot", p.screenshot}}));
+    for (const PlayPhase& p : s.phases) {
+        Json phase = Json::object(
+            {{"n", ++n}, {"name", p.name}, {"kind", p.kind}, {"time", round3(p.time)}, {"screenshot", p.screenshot}});
+        if (p.closeUps.is_array() && !p.closeUps.empty()) phase["closeUps"] = p.closeUps;
+        phases.push_back(std::move(phase));
+    }
     Json problems = Json::array();
     n = 0;
-    for (const PlayMark& m : s.marks)
-        problems.push_back(Json::object({{"n", ++n},
-                                         {"kind", m.kind},
-                                         {"step", m.step},
-                                         {"time", round3(m.time)},
-                                         {"note", m.note},
-                                         {"screenshot", m.screenshot}}));
+    for (const PlayMark& m : s.marks) {
+        Json problem = Json::object({{"n", ++n},
+                                     {"kind", m.kind},
+                                     {"step", m.step},
+                                     {"time", round3(m.time)},
+                                     {"note", m.note},
+                                     {"screenshot", m.screenshot}});
+        if (m.closeUps.is_array() && !m.closeUps.empty()) problem["closeUps"] = m.closeUps;
+        problems.push_back(std::move(problem));
+    }
     Json out = Json::object();
     out["session"] = name;
     out["dir"] = absDir;
@@ -968,6 +1178,10 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
     out["avgFrameMs"] = std::round(s.perf.avgMs * 10.0) / 10.0;
     out["maxFrameMs"] = std::round(s.perf.maxMs * 10.0) / 10.0;
     out["screenshots"] = pictures;  // shoot() counts the end picture too
+    if (opt.closeUps) {
+        out["closeUps"] = closeUpCount;  // the crops, a budget of their own (kPlayAutoMaxCloseUps)
+        out["endCloseUps"] = s.endCloseUps.is_array() ? s.endCloseUps : Json::array();
+    }
     out["endScreenshot"] = s.endScreenshot.empty() ? std::string() : absDir + "/" + s.endScreenshot;
     out["replay"] = replayCommand;
     out["next"] = "play.report {\"session\":\"" + name +

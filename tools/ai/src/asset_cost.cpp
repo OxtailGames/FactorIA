@@ -876,4 +876,78 @@ AssetCostGuard AssetCostGuard::begin(const Limits& limits, const AssetCall& call
     return g;
 }
 
+SpendDecision ask_to_spend(const Limits& limits, const SpendCall& call, bool approved) {
+    SpendDecision d;
+    const bool unknown = !call.usd;
+    const double amount = round6(call.usd.value_or(0.0));
+    if (!unknown && amount <= limits.askAboveUsd + kEpsilon) {
+        d.go = true;
+        return d;
+    }
+    AssetApprover approver = call.approver ? call.approver : tApprover;
+    if (!approver) {
+        std::lock_guard<std::mutex> lock(gApproverMu);
+        approver = approver_slot();
+    }
+    Json plan = Json::object({{"command", call.command},
+                              {"what", call.what},
+                              {"kind", call.kind},
+                              {"provider", call.provider},
+                              {"count", std::max(1, call.count)},
+                              {"estimatedCostUsd", unknown ? Json(nullptr) : Json(round4(amount))},
+                              {"basis", call.basis}});
+    if (!call.model.empty()) plan["model"] = call.model;
+    if (call.extra.is_object())
+        for (auto it = call.extra.begin(); it != call.extra.end(); ++it) plan[it.key()] = it.value();
+    if (!approver) {
+        if (approved) {
+            d.go = true;
+            return d;
+        }
+        const std::string message =
+            unknown ? std::format("{} has an unknown price, so it needs the user's approval before anything is paid.",
+                                  call.what)
+                    : std::format("{} is estimated at {}, above the {} the project asks about (limits.askAboveUsd), so "
+                                  "it needs the user's approval before anything is paid.",
+                                  call.what, format_usd(amount), format_usd(limits.askAboveUsd));
+        d.needsApproval = Json::object(
+            {{"needsApproval", true},
+             {"started", false},
+             {"message", message},
+             {"plan", std::move(plan)},
+             {"next",
+              "Nothing was started or paid. Tell the user what will be done, how many steps, with which models and the "
+              "estimate above (a rough one: the run stops when its budget is spent), and ask whether to go ahead. Only "
+              "if "
+              "the user says yes, call the same command again with the same arguments and approved:true. Never set "
+              "approved:true on your own."}});
+        return d;
+    }
+    if (approved) {
+        d.warnings.push_back("The approved argument was ignored: in the editor the user answers the card themselves, "
+                             "an AI cannot answer "
+                             "for them.");
+    }
+    const AssetDecision answer =
+        approver(AssetApprovalRequest{call.runKey.empty() ? asset_run_key() : call.runKey, plan, call.cancel});
+    if (answer == AssetDecision::Stopped) {
+        throw CommandError(
+            "cancelled",
+            std::format("The run was stopped while {} waited for the user's approval: nothing was started "
+                        "or paid",
+                        call.what),
+            "The user stopped the run. Do not start the call again unless they ask for it.",
+            Json::object({{"plan", plan}}));
+    }
+    if (answer == AssetDecision::Cancel) {
+        throw CommandError("spend_declined",
+                           std::format("The user did not approve {}: nothing was started or paid", call.what),
+                           "Do not ask for the same thing again. Continue without it, or ask the user what they want "
+                           "instead.",
+                           Json::object({{"plan", plan}}));
+    }
+    d.go = true;
+    return d;
+}
+
 }  // namespace fa::ai

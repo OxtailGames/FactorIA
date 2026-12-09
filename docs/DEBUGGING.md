@@ -293,6 +293,41 @@ The expectations are what the game showed when the file was written, not what it
 widgets that do not matter, run `factoria test`, then change the game: the failing step is named by its number and label
 (`3: click "play"`).
 
+## The best stretch of a session
+
+`play.best_window` (MCP `play_best_window`, `factoria call play.best_window`) finds the most eventful seconds of a recorded
+session and shows them as a grid of pictures: what the art critic should look at, and where a trailer should cut.
+
+```
+factoria call --project games/x play.best_window '{"session":"20260301-101500","seconds":6,"frames":12}'
+```
+
+It replays the session in a headless engine (the recorded input applied before each frame, which runs the fixed steps it ran when recorded: the replay's `timing`,
+one step per frame without it, so every time in the result is engine time; scene props the player changed, typed text
+and the mouse wheel are not reproduced) and scores every
+second of engine time as a weighted sum: inputs x1, entities spawned x1 and destroyed x1 (compared between samples, ten per
+second), distinct entities that moved x0.5, scene and `game.state` changes x3, widgets whose text or value changed x3,
+screen change x20 (the mean absolute difference of two pictures a quarter of a second apart at 64x36, as a fraction of
+full scale) and the session's marks and phases x5. The window is the `seconds` in a row (default 5, at most the session)
+with the highest total; on a tie the earliest. It then replays the session again and takes `frames` pictures (default 12,
+4 to 36) evenly spaced in the window, laid out in a grid with each cell's time in milliseconds, saved as
+`best-window-<from>-<to>.png` in the session's folder. The same session on the same machine and graphics device gives the same window.
+Each part counts at most 20 in a second of the score (the screen change at most one full-screen change), so a scene that loads
+a hundred entities does not outweigh everything; `parts` reports the raw counts. What the world holds after the first frame is
+the baseline (loading is not activity), and a scene change resets it: the old scene's entities are not "destroyed" and the new
+one's are not "spawned" (the change itself counts as a state change). When nothing measurable happened, the window is the first
+seconds and `notes` says so.
+
+The result is `{ from, to, activity, parts, picture, frames, complete, notes }`: `activity` is the score of each second,
+`parts` names each part with its weight, its total, what falls in the window and its value per second, and `frames` lists
+the time of each cell. The pictures and the screen-change part need a graphics device: without one `picture` is `null`,
+`parts.screenChange.measured` is `false` with the reason, and the window is chosen from the other parts (`notes` says so).
+`complete` is `false`, with `incomplete` saying why, when the game asked to quit before the session ended, the session
+was longer than `maxSeconds` (default 1800, at most 7200; only that many seconds, cut at exactly that many fixed steps, are replayed)
+or the pictures could not be taken. If the pictures of the screen change stop working half way, it counts for no second (`notes`
+says from which). The command reports progress, stops when cancelled, and checks the session folder is writable before the
+second replay.
+
 ## Let the game play itself
 
 `play.auto` (MCP `play_auto`, `factoria call play.auto`) plays the game with a bot, headless, for a number of GAME seconds, and writes a
@@ -319,6 +354,7 @@ factoria call --project games/x play.report '{}'
 | `stuckSeconds` | Game seconds without any change before the run is stuck (default 10, or half of `seconds` when the run is shorter than 20; at most `seconds`). |
 | `bot` | `auto` (default: the hook if `scripts/autoplay.js` exists, else the explorer), `hook` (an error without the file) or `explorer` (ignore the hook). |
 | `screenshots` | `false` takes no pictures. |
+| `closeUps` | `true` (default `false`) adds a crop of every character on screen next to each picture (below). An error with `screenshots` false. |
 
 The hook is the game's own `scripts/autoplay.js` ([SCRIPTING.md](scripting/SCRIPTING_TESTS_TOOLS.md#the-bot-gameautoplay)); without one a generic explorer presses
 the declared input actions in patterns drawn from `seed`. Draw from `bot.rng` (not `Math.random`, which would move the
@@ -331,6 +367,15 @@ The result and the session hold:
   something fell out of the world), `quit` (the game asked to close) or `aborted`. `score` is the last score the hook reported.
 - `phases`: the scenes the run loaded and the `game.phase(name)` marks, each with its game time and a screenshot; `end.png` is the picture when it ended.
   A session keeps at most 60 phases and 40 pictures; the notes say when it dropped some.
+- With `closeUps: true`, under each picture (a phase, a problem, and `endCloseUps` for `end.png`) a list `closeUps`: `[{entity, name, tags, rect, picture}]`.
+  A character is the player (tag, id or name `player`), an entity tagged `enemy`, `character` or `npc`, or one with a `CharacterController3D`; it is listed when
+  its bounds are on the screen, at most 8 per picture, nearest the centre first (ties by id). A 2D character is the union of the visuals (Sprite, Shape2D,
+  Text, Tilemap) of the entity and its children; a 3D one without a controller is a 1.8 x 0.8 m capsule around its origin, so its crop is approximate. The
+  crop is the character padded 15% and at least 64 px (design pixels, `rect` is `[x, y, w, h]`), drawn again at a size whose longest side is 256 px,
+  so lines and text are sharp (above 4x zoom, as for a pixel-art sprite, the pixels are enlarged without smoothing), and saved as
+  `<picture stem>-close-<n>.png` in the session folder. They count against a budget of their own, 160 per run (the pictures keep theirs, 40); the
+  notes say when it was reached. `play.report` lists them with their picture as absolute paths, so the art critic can look at a character
+  at a readable size instead of at a speck in the whole screen.
 - The frame times, the slowest frames, the warnings, errors and script errors, as in an editor session. The frame times are the engine's simulation
   and script time per frame: a run draws only when it takes a picture (nobody watches), so they do not include rendering; measure that with
   `perf.measure`.

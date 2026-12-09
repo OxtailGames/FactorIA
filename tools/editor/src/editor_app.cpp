@@ -664,7 +664,9 @@ bool Editor::boot(const std::string& dirIn) {
         sound_release_textures();
         anim3d_release_textures();
         anim3d_.model.reset();
-        modeler_cancel_variants();  // the child factoria of a Variants run is killed
+        modeler_cancel_variants();       // the child factoria of a Variants run is killed
+        modeler_cancel_compare();        // ...and the one of a comparison with a reference
+        modeler_.compareChoice.clear();  // the picks are the old project's pictures
         modeler_release_textures();
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
@@ -1919,6 +1921,7 @@ void Editor::build_ui() {
     poll_auto_play();
     poll_review();
     modeler_poll_variants();  // section M6: the Model panel's Variants run (model.variants, then review.sheet)
+    modeler_poll_compare();   // section M6: the Model panel's comparison with a reference picture
     poll_platform_settings();
     poll_setup();
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once

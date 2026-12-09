@@ -344,6 +344,7 @@ void Editor::at_build_tools_script() {
             music_.model.reset();
             music_ = MusicUi{};
             modeler_cancel_variants();
+            modeler_cancel_compare();
             modeler_close_document();  // section N3: the Model panel and its document are not carried over
             modeler_release_textures();
             modeler_.model.reset();

@@ -2,21 +2,86 @@
 
 # Commands: review
 
+## `review.build_to` (modifies state)
+
+Since 0.50.0.
+
+Build or change a scene towards a reference picture or video: a loop of review.fix_step, each step kept only if it wins a blind A/B, under a budget, until the differences stop falling.
+
+Capabilities: read, writeProject, network, process, spend
+
+Spends model calls and changes the project (docs/ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md, "Compare with a reference"). The reference is a target for look and layout: nothing of it is copied into the game. A checkpoint "review.build_to start" is made first, then up to maxSteps times review.fix_step runs (each step has its own checkpoint and a blind A/B that keeps or restores it). Above limits.askAboveUsd, or with a price that is not known, and without `approved`, it returns {needsApproval, message, plan, next} and does nothing: show the plan to the user and pass approved:true only when they say yes.
+
+Each step: review.compare measures, the artCritic words ONE fix, the artist applies it. After a step that was not kept the next one fixes the next biggest difference instead of the same one. The run stops when maxSteps are done (stoppedBecause max_steps), the budget is spent (budget), the total of the measured severities did not fall for 2 kept steps in a row or 3 steps in a row were not kept (plateau), nothing measurable is left to fix (nothing_to_fix), a step failed (step_failed, its error in `error`) or the run was cancelled (cancelled): the project is then the state after the last kept step, except when the restore of the step failed (error code restore_failed): the project then holds the artist's edit, the state after the last kept step is the step's checkpoint named in `error` and startCheckpoint undoes the run. What a failed or cancelled step spent counts in totalCostUsd and in the budget. The estimate (maxSteps x a step: the critic's wording, two judge answers and the artist's turns) above limits.maxCostUsd is an error. In the editor the user answers a card instead of `approved`. A run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30, so maxSteps is at most 14: the start checkpoint is never evicted by its own run. A gameplay video reference gives layout, camera, HUD and motion through its brief. Arguments: reference (a project picture or .mpg video, or an authority name; as review.compare), scene, at (ONE moment in engine seconds, default 0), maxSteps (1..14, default 6), maxCostUsd (the most the whole run may spend; each step gets what is left; a step's two judge answers are not counted inside that step's own cap, but they count in totalCostUsd and in what the next steps get; the artist's last call can pass it, so the run can cost a little more; 0 or none: the project's limit, else only maxSteps bounds the run; a model whose price is not known counts as 0, so then only maxSteps does), maxTurns (the artist's per step, default 12), approved. Result: {steps:[{i, dimension, outcome, kept, totalBefore, totalAfter (the project's total after the step: the same as totalBefore when it was not kept), attemptedTotal, costUsd, picture, instruction, fixDir, checkpoint}], stoppedBecause, startCheckpoint, totalCostUsd, estimate:{usd, basis}, reference, start:{picture, differences, total}, final:{picture, differences, total}, dir (.factoria/review/build-NNNN/ with sheet.png: the reference and the game at the start and after each step, tiles numbered 0 = start, 1.. = steps, and build.json), warnings, nextSteps, $image}. totalBefore/After is the sum of the severities (0..1 each) review.compare measured; a dimension it could not measure counts nothing. TO UNDO THE WHOLE RUN: checkpoint.restore {"id": startCheckpoint} (it restores every project file except .factoria/). Progress is reported once per step. One run at a time per process. Not tested against a real model: what the critic words and the judge picks depend on it. Example: {"reference":"references/mood.png","maxSteps":4,"maxCostUsd":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reference` | string | yes | The picture (PNG, JPG, BMP, TGA) or .mpg video of the project the game should look like, or one of look, palette, ui, motion, camera: the first style reference that rules it. Same as review.compare. |
+| `scene` | string | no | Project path of the scene to build or change. Default: the project's mainScene. |
+| `at` | number | no | The moment compared at every step, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0. |
+| `maxSteps` | integer | no | Most review.fix_step rounds. Default 6. At most 14: a run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30. |
+| `maxCostUsd` | number | no | Most US dollars the critic and the artist may spend in the whole run; a step's two judge answers (vision calls) are not counted inside that step's own cap but count in totalCostUsd and in what the next steps get, and the artist's last call can pass it, so the run can cost a little more. Default: the project's limits.maxCostUsd, and without one only maxSteps bounds the run. |
+| `maxTurns` | integer | no | Most turns of the artist's run in each step. Default 12. |
+| `approved` | boolean | no | The USER said yes to this run, after a needsApproval answer showed them the plan and the estimate. Never set it unless the user approved this run in this conversation. In the editor the user answers a card and this is ignored. Default false. |
+
 ## `review.cleanup` (modifies state)
 
 Since 0.18.0.
 
-Delete the candidate files a review pick moved away long ago, and the folders of sheets that were never finished.
+Delete the candidate files a review pick moved away long ago, the folders of sheets that were never finished and the old fix-step and build folders.
 
 Capabilities: read, writeProject
 
-review.sheet runs it by itself after each new sheet; call it to see what it would do (dryRun) or to use other ages. Two things only: (1) the files review.pick MOVED to a sheet's drop folder are deleted `droppedDays` days after the pick (the clock against the pick's time in the manifest); the manifest entry becomes status "expired" ("gone" when the file was already moved back or removed) and the empty folder goes. Nothing else is ever deleted there: only the files named `<NN>_<name>` that the pick put in <dropDir>/<sheet id>/. (2) a sheet folder with no manifest.json (the process died between starting the sheet and writing it; review.list shows these as `orphans`) is removed once nothing in it changed for `orphanMinutes` minutes. A sheet nobody has answered, the files of the picked item and every chosen file are never touched. At most 200 sheets are changed per call (`more` says there are others: call again). A file that is open in another program is kept and tried again next time. Runs under the project's review lock; busy when another process holds it (nothing changed). Result: {droppedExpired: [{sheet, files}], orphansRemoved: [ids], skipped: [{sheet, reason}], examined, more, dryRun, droppedDays, orphanMinutes}. Example: review.cleanup {"dryRun":true}.
+review.sheet runs it by itself after each new sheet; call it to see what it would do (dryRun) or to use other ages. Three things only: (1) the files review.pick MOVED to a sheet's drop folder are deleted `droppedDays` days after the pick (the clock against the pick's time in the manifest); the manifest entry becomes status "expired" ("gone" when the file was already moved back or removed) and the empty folder goes. Nothing else is ever deleted there: only the files named `<NN>_<name>` that the pick put in <dropDir>/<sheet id>/. (2) a sheet folder with no manifest.json (the process died between starting the sheet and writing it; review.list shows these as `orphans`) is removed once nothing in it changed for `orphanMinutes` minutes. (3) the folders .factoria/review/fix-NNNN (review.fix_step) and build-NNNN (review.build_to), with their before/after pictures and fix.json, are removed once nothing in them changed for `runFolderDays` days (30 by default; only a plain folder with exactly that name is taken).
+
+A sheet nobody has answered, the files of the picked item and every chosen file are never touched. At most 200 sheets or run folders are changed per call (`more` says there are others: call again). A file that is open in another program is kept and tried again next time. Runs under the project's review lock; busy when another process holds it (nothing changed). Result: {droppedExpired: [{sheet, files}], orphansRemoved: [ids], runFoldersRemoved: [names], skipped: [{sheet, reason}], examined, more, dryRun, droppedDays, orphanMinutes, runFolderDays}. Example: review.cleanup {"dryRun":true}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `droppedDays` | integer | no | Delete a dropped candidate this many days after the pick. 0: keep them for ever. Default 7. |
 | `orphanMinutes` | integer | no | Remove a sheet folder without a manifest once nothing in it changed for this many minutes. 0: leave them. Default 60. |
+| `runFolderDays` | integer | no | Remove a fix-NNNN or build-NNNN folder (review.fix_step, review.build_to) once nothing in it changed for this many days. 0: keep them for ever. Default 30. |
 | `dryRun` | boolean | no | Report what would be removed and remove nothing. Default false. |
+
+## `review.compare` (modifies state)
+
+Since 0.50.0.
+
+Capture the game next to a reference picture or video and list the biggest differences: palette, value, saturation, silhouette and UI scale.
+
+Capabilities: read, writeProject
+
+Measures and shows; it changes nothing in the game. Captures the game headless after each moment of `at` and compares each capture with a reference picture, .mpg video frame or style authority: palette, value, saturation, silhouette and uiScale, each with both numbers, a severity, a summary and a fix hint, biggest first. The picture is a review sheet. Details: docs/assets/ASSETS_REVIEW.md, "Comparing with a reference: review.compare".
+
+The game is started headless (fixed steps, engine time), loaded at `scene` and captured after each moment of `at` (engine seconds after the scene loads); each capture is paired with the reference: a picture is used for every moment, a video (.mpg) gives the frame at the same `at`, and an authority name (look, palette, ui, motion, camera) picks the style reference (style.references in assets.json) that rules it. Each pair is measured on both pictures: palette (the dominant colours matched one by one in OKLab, and the reference colours the game lacks), value (median lightness and the 5th to 95th percentile range), saturation (median chroma and spread), silhouette (edge density and foreground coverage) and uiScale (the game's widgets from ui.state; the reference side is never guessed from pixels, so it is reported measured:false with the reason). `severity` is 0 to 1 (how each is scaled is in fa/tooling/image_compare.h); the list averages the measured pairs. The pictures are stored as a review sheet (.factoria/review/sheet-NNNN/); review.list, review.info and review.cleanup see it. `complete` is false when a moment could not be captured or a video frame was missing (`missing` says which): never read a missing pair as a match. Result: {id, dir, picture: {path, width, height}, reference: {path, kind, authority?, duration?}, scene, size, pairs: [{at, game, reference, differences}], differences: [{dimension, measured, game, reference, severity, summary, fix, details}], complete, missing?, warnings, nextSteps, $image}. Needs a graphics device (from the editor it runs in a child process). Errors name the argument by JSON pointer: an unknown reference (with the closest pictures, videos and authority names), an authority no style reference rules, a moment at or past the end of the video, a scene that does not exist. A script that fails while the game runs to a moment is named in `warnings` (the picture may be empty or half made). The moments of one call may add up to 900 game seconds; one that would go over is not simulated and is listed under `missing`. A cancelled request stops between steps and writes nothing. Example: review.compare {"reference":"references/mood.png","at":[0,3]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reference` | string | yes | The picture (PNG, JPG, BMP, TGA) or .mpg video of the project to compare the game with, or one of look, palette, ui, motion, camera: the first style reference that rules that authority. Path the command reads. |
+| `scene` | string | no | Project path of the scene to capture. Default: the project's mainScene. Path the command reads. |
+| `at` | any | no | Engine seconds after the scene loads at which the game is captured: a number or a list of up to 8. A video reference gives the frame at the same time. Default [0]. |
+| `size` | integer | no | The longer side, in pixels, the pictures are compared and shown at (default 256). Pictures of other sizes are resampled to it. |
+
+## `review.fix_step` (modifies state)
+
+Since 0.50.0.
+
+One round of making the game closer to a reference: the art critic words a fix for the biggest measured difference, the artist applies it, and the change stays only if it wins a blind A/B.
+
+Capabilities: read, writeProject, network, process, spend
+
+Spends model calls and may change the project (docs/ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md, "Compare with a reference"). 1) review.compare measures the game against `reference`. 2) The art critic (role artCritic, one vision call with the reference, the game picture and the numbers) words ONE concrete fix for the biggest measured difference, or for `dimension`. 3) A checkpoint is made, and the artist role (ai.run) carries the fix out. 4) review.compare measures again. 5) A blind A/B (the critic sees the reference and the two pictures unlabelled, in a hashed order, asked twice with the order swapped) decides: the change is KEPT only when both answers pick the new picture; a tie, a worse picture, a picture that cannot be captured, an artist that runs out of turns or budget, or a cancel RESTORES the checkpoint. The reference is a target for look and layout: nothing of it is copied into the game.
+
+Arguments: reference (a project picture or .mpg video, or an authority name; same as review.compare), scene, at (ONE moment in engine seconds, default 0), dimension (palette, value, saturation, silhouette or uiScale; default: the biggest measured severity; one review.compare could not measure is refused), maxTurns (the artist's, default 12), maxCostUsd (the most the critic's wording and the artist's run may cost together; the two judge calls (vision calls with three pictures each) come on top and are not counted, and the artist's last call can pass it too, because a call is only checked once it has been made; 0 or none: the project's limits). Result: {outcome (kept, tie, worse, budget, artist_failed, after_failed, nothing_to_fix), kept, restored, dimension, instruction, reference, before and after ({compareId, picture, referencePicture, differences}), judge ({winner: before|after|tie, answers, why, costUsd}), artist ({stopReason, turns, costUsd, finalText}), checkpoint, safetyCheckpoint, dir, costUsd, turns, warnings, nextSteps, $image}. `dir` (.factoria/review/fix-NNNN/) holds before.png, after.png and fix.json; what restore puts back is every project file except .factoria/, so those pictures stay. An error after money was spent (cancelled, judge_failed, review_failed, restore_failed) carries data {costUsd, checkpoint}; restore_failed means the artist's edit is still in the project and `checkpoint` holds the state before it (the project keeps only the newest 30 checkpoints, so after many other checkpoints it may have been pruned: then the project's own history or version control is the way back). One step at a time per process. Not tested against a real model: the critic's and judge's answers depend on it. Example: {"reference":"references/mood.png","dimension":"value"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reference` | string | yes | The picture (PNG, JPG, BMP, TGA) or .mpg video of the project the game should look like, or one of look, palette, ui, motion, camera: the first style reference that rules it. Same as review.compare. |
+| `scene` | string | no | Project path of the scene to capture. Default: the project's mainScene. |
+| `at` | number | no | The moment compared, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0. |
+| `dimension` | string ["palette","value","saturation","silhouette","uiScale"] | no | The difference to fix. Default: the measured one with the biggest severity. |
+| `maxTurns` | integer | no | Most turns of the artist's run. Default 12. |
+| `maxCostUsd` | number | no | Most US dollars the critic's fix and the artist's run may cost together (the artist gets what the critic left). The two judge calls are not counted, and the artist's last call can pass it. Default: the project's limit. |
 
 ## `review.info`
 

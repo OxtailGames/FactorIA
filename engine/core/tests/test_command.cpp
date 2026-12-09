@@ -1064,8 +1064,9 @@ TEST_CASE("project content as data: the set is sorted and unique, the fence beat
     CHECK_FALSE(fa::command_carries_project_content("fs.write"));
     CHECK_FALSE(fa::command_carries_project_content("docs.read"));
     CHECK_FALSE(fa::command_carries_project_content(""));
-    for (const char* n : {"fs.read", "fs.list", "script.eval", "game.state", "feedback.verdicts",
-                          "feedback.share_preview", "project.validate", "ai.run", "ai.review", "play.to_test"})
+    for (const char* n :
+         {"fs.read", "fs.list", "script.eval", "game.state", "feedback.verdicts", "feedback.share_preview",
+          "project.validate", "ai.run", "ai.review", "play.to_test", "review.fix_step", "review.build_to"})
         CHECK_MESSAGE(fa::command_carries_project_content(n), n);
 
     const std::string text = "a ````` b `` c";

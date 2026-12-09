@@ -5,9 +5,11 @@
 // (docs/ASSETS.md, "House style"). Only the rules the project wrote are set; a check never judges a rule left out.
 #pragma once
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -41,10 +43,25 @@ struct StyleIgnoreRule {
     std::vector<std::string> rules;  // rule names (see style_rule_names)
 };
 
+// The dimensions of a picture (or a video) a style reference can rule: how it is drawn (look), its colours (palette), the
+// interface (ui), how things move and how fast it cuts (motion) and the framing (camera).
+inline constexpr std::array<std::string_view, 5> kReferenceAuthorities{"look", "palette", "ui", "motion", "camera"};
+
+// One style.references entry: a project-relative picture, or a video (.mpg, the format the engine decodes; other formats
+// are imported to .mpg by assets.import). Written as a path string (it rules every dimension) or as
+// {"path", "authority": [...], "note": "..."}.
+struct StyleReference {
+    std::string path;                    // project-relative, normalized
+    std::vector<std::string> authority;  // the dimensions it rules (kReferenceAuthorities); empty = all of them
+    std::string note;                    // what to take from it, in the author's words (may be empty)
+    // True when this reference rules `dimension` (an empty authority rules every dimension).
+    bool rules(std::string_view dimension) const;
+};
+
 struct StyleGuide {
-    std::string prompt;                   // appended to every image prompt
-    std::vector<std::string> references;  // project-relative images sent with every image request
-    std::optional<RgbPalette> palette;    // the colours of the style (also the palette lock of assets.generate_image)
+    std::string prompt;                      // appended to every image prompt
+    std::vector<StyleReference> references;  // pictures and videos the art is compared with (see StyleReference)
+    std::optional<RgbPalette> palette;  // the colours of the style (also the palette lock of assets.generate_image)
     std::optional<StyleOutline> outline;
     std::optional<double>
         lightDirection;  // degrees: direction TOWARDS the light, counter-clockwise from +x (right), [0, 360)
@@ -67,6 +84,10 @@ struct StyleGuide {
     // True when `path` (project-relative) is named by `ignore` (every rule skipped).
     bool ignores(const std::string& path) const;
 };
+
+// The references of `guide` that rule `dimension` (a name of kReferenceAuthorities), in file order. The pointers stay valid
+// as long as the guide does.
+std::vector<const StyleReference*> references_for(const StyleGuide& guide, std::string_view dimension);
 
 // The roles an asset can have (provenance.role, or a glob of style.roles), the style rules that do not apply to each, and the rule
 // names `style.ignore` accepts. A name matches a rule of its own and every rule under it: "outline" is outline.color and outline.width.
@@ -97,6 +118,16 @@ std::string light_direction_label(double degrees);
 // Parses the `style` object of assets.json. A palette that is an image path is read through fa::fs (the VFS project root).
 // Never throws: every mistake is a StyleProblem with its pointer ("/style/outline/width"), a fix and a "did you mean".
 StyleParse parse_style(const Json& style);
+
+// The key two project-relative reference paths are compared by: the path itself on Linux (a case-sensitive file system, where
+// `Art/A.png` and `art/a.png` are two files) and lower case on Windows and macOS (their default volumes, where they are one file; only
+// ASCII letters fold). style.add_reference and the parser's duplicate check both use it.
+std::string style_reference_key(const std::string& normalizedPath);
+
+// The project-relative folder where style.reference_brief writes the brief of the reference `path` (a normalized project-relative
+// path): ".factoria/references/<file name without extension, at most 40 characters>-<8 hex digits of the FNV-1a hash of the
+// path>" (the hash is of the whole path, so a clipped name stays unique). It holds brief.json and sheet.png.
+std::string reference_brief_dir(const std::string& path);
 
 // The style of the project whose root is the VFS project root (assets.json, or an empty guide when there is no `style`).
 StyleParse load_style_guide();

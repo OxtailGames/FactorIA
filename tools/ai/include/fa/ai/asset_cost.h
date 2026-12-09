@@ -195,4 +195,32 @@ private:
 // True when the result of a command is a "needsApproval" answer (the editor's agent proxy and the tests look at this).
 bool is_needs_approval(const Json& result);
 
+// ---- a run of model calls (not an asset) -------------------------------------------------------------------------------------
+
+// What a command that spends on MODEL calls (the critic, the artist, the judge: review.build_to) is about to do. Its money is not an
+// asset's: it is not counted in the asset totals nor held to limits.maxAssetCostUsd, but the question to the user is the same one, with
+// the same answer shape and the same approver.
+struct SpendCall {
+    std::string command;                 // "review.build_to"
+    std::string what;                    // one line for the person: "up to 6 fix steps towards references/mood.png"
+    std::optional<double> usd;           // the estimate of the whole run; empty = not known (always asks)
+    std::string basis;                   // how the estimate was made, or why it is unknown
+    std::string kind = "model calls";    // what the card calls one unit
+    std::string provider, model;         // the main model that spends (the artist's)
+    int count = 1;                       // how many units (steps)
+    Json extra = Json::object();         // more fields of the plan
+    const CancelFlag* cancel = nullptr;  // the run's cancel flag: waiting for the user's yes ends when it is set
+    std::string runKey;                  // the run the approver's card belongs to (asset_run_key() when empty)
+    AssetApprover approver;              // this registry's approver; empty = this thread's, else the process's
+};
+struct SpendDecision {
+    bool go = false;
+    Json needsApproval;  // the answer to return when go is false (needsApproval, message, plan, next)
+    std::vector<std::string> warnings;
+};
+// Asks when the estimate is above limits.askAboveUsd or unknown. With an approver the person answers (the approved argument is
+// ignored, and a warning says so); without one a call that needs the yes returns needsApproval, and `approved` (the command's
+// argument, what the user told the AI) is the yes. Throws CommandError "cancelled" (stopped while waiting) or "spend_declined".
+SpendDecision ask_to_spend(const Limits& limits, const SpendCall& call, bool approved);
+
 }  // namespace fa::ai

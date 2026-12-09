@@ -173,9 +173,28 @@
         "references": {
           "type": "array",
           "items": {
-            "type": "string"
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "A project-relative picture or .mpg video; it rules every dimension."
+              },
+              {
+                "type": "object",
+                "required": ["path"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string", "description": "Project-relative picture (png, jpg, webp, gif) or .mpg video." },
+                  "authority": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["look", "palette", "ui", "motion", "camera"], "description": "A dimension this reference rules." },
+                    "description": "The dimensions the reference rules; omit for all five."
+                  },
+                  "note": { "type": "string", "description": "What to take from the reference." }
+                }
+              }
+            ]
           },
-          "description": "Project-relative images passed to the provider as style references with every image request (providers that accept them)."
+          "description": "Pictures and videos the art is compared with. The image providers receive the pictures that rule look or palette with every image request (providers that accept them); assets.review sends the same; review tools read the others (docs/assets/ASSETS_GENERATE.md, House style)."
         },
         "outline": {
           "type": "object",

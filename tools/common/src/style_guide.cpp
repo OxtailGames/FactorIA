@@ -209,6 +209,81 @@ struct Parser {
         if (ok) out.guide.audio = a;
     }
 
+    // "assets/style/hero.png" (rules every dimension) or {"path": ..., "authority": ["palette"], "note": "..."}.
+    void parse_reference(const Json& e, const std::string& pointer) {
+        StyleGuide& g = out.guide;
+        const std::string example =
+            R"("assets/style/hero.png" or {"path": "assets/style/mood.mpg", "authority": ["motion", "camera"], "note": "the pacing"})";
+        StyleReference ref;
+        bool bad =
+            false;  // a mistake in `authority`: the entry is left out (a half-read authority would rule too much)
+        if (e.is_string()) {
+            ref.path = fs::normalize(e.get<std::string>());
+        } else if (!e.is_object()) {
+            problem(pointer,
+                    "A reference must be a path string or {path, authority, note}, got " + describe_json_value(e),
+                    "Write " + example + ".");
+            return;
+        } else {
+            unknown_keys(e, pointer, {"path", "authority", "note"});
+            if (!e.contains("path") || !e["path"].is_string() || fs::normalize(e["path"].get<std::string>()).empty()) {
+                problem(pointer + "/path", "A reference needs a `path` (a project-relative picture or .mpg video).",
+                        "Write " + example + ".");
+                return;
+            }
+            ref.path = fs::normalize(e["path"].get<std::string>());
+            if (e.contains("note")) {
+                if (e["note"].is_string())
+                    ref.note = e["note"].get<std::string>();
+                else
+                    problem(pointer + "/note",
+                            "A reference note must be a string, got " + describe_json_value(e["note"]),
+                            "Write \"note\": \"take the colours, not the shapes\".");
+            }
+            if (e.contains("authority")) {
+                const Json& au = e["authority"];
+                const std::vector<std::string> known(kReferenceAuthorities.begin(), kReferenceAuthorities.end());
+                if (!au.is_array()) {
+                    bad = true;
+                    problem(pointer + "/authority",
+                            "`authority` must be a list of dimensions, got " + describe_json_value(au),
+                            "Write \"authority\": [\"look\", \"palette\"]; valid: look, palette, ui, motion, camera. "
+                            "Leave it "
+                            "out to rule every dimension.");
+                } else {
+                    for (std::size_t k = 0; k < au.size(); ++k) {
+                        const std::string at = pointer + "/authority/" + std::to_string(k);
+                        if (!au[k].is_string()) {
+                            bad = true;
+                            problem(at, "An authority must be a string, got " + describe_json_value(au[k]),
+                                    "Valid: look, palette, ui, motion, camera.");
+                            continue;
+                        }
+                        const std::string name = au[k].get<std::string>();
+                        if (std::find(known.begin(), known.end(), name) == known.end()) {
+                            bad = true;
+                            problem(at, "Unknown authority '" + name + "'.",
+                                    did_you_mean(name, known) + " Valid: look, palette, ui, motion, camera.");
+                        } else if (std::find(ref.authority.begin(), ref.authority.end(), name) == ref.authority.end())
+                            ref.authority.push_back(name);
+                    }
+                }
+            }
+        }
+        if (bad) return;
+        if (ref.path.empty()) {
+            problem(pointer, "A reference path is empty.", "Write " + example + ".");
+            return;
+        }
+        for (const StyleReference& other : g.references)
+            if (style_reference_key(other.path) == style_reference_key(ref.path)) {
+                problem(pointer, "The reference '" + ref.path + "' is listed twice.",
+                        "Keep one entry per path and give it every authority it has.");
+                return;
+            }
+        g.references.push_back(std::move(ref));
+    }
+
     void parse(const Json& style) {
         static const std::vector<std::string> known = {
             "prompt", "references", "palette", "outline", "lightDirection", "texelsPerUnit",     "pixelArt",
@@ -231,17 +306,11 @@ struct Parser {
             const Json& r = style["references"];
             if (!r.is_array()) {
                 problem("/style/references",
-                        "style.references must be a list of image paths, got " + describe_json_value(r),
+                        "style.references must be a list of paths or {path, authority}, got " + describe_json_value(r),
                         "Write [\"assets/style/hero.png\"].");
             } else {
-                for (std::size_t i = 0; i < r.size(); ++i) {
-                    if (r[i].is_string())
-                        g.references.push_back(r[i].get<std::string>());
-                    else
-                        problem("/style/references/" + std::to_string(i),
-                                "A reference must be a path string, got " + describe_json_value(r[i]),
-                                "Write [\"assets/style/hero.png\"].");
-                }
+                for (std::size_t i = 0; i < r.size(); ++i)
+                    parse_reference(r[i], "/style/references/" + std::to_string(i));
             }
         }
         if (style.contains("palette")) {
@@ -393,6 +462,45 @@ std::string light_direction_label(double degrees) {
         }
     }
     return best->first;
+}
+
+std::string style_reference_key(const std::string& normalizedPath) {
+#if defined(_WIN32) || defined(__APPLE__)
+    return to_lower(normalizedPath);
+#else
+    return normalizedPath;
+#endif
+}
+
+std::string reference_brief_dir(const std::string& path) {
+    const auto slash = path.find_last_of('/');
+    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (const auto dot = name.find_last_of('.'); dot != std::string::npos && dot > 0) name.resize(dot);
+    constexpr std::size_t kMaxStem = 40;  // the hash after it keeps two long names apart
+    for (char& c : name) {
+        const bool ok =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        if (!ok) c = '_';
+    }
+    if (name.size() > kMaxStem) name.resize(kMaxStem);  // after the mapping: every character is one ASCII byte
+    if (name.empty()) name = "reference";
+    std::uint32_t h = 2166136261u;
+    for (unsigned char c : path) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return ".factoria/references/" + name + "-" + std::format("{:08x}", h);
+}
+
+bool StyleReference::rules(std::string_view dimension) const {
+    return authority.empty() || std::find(authority.begin(), authority.end(), dimension) != authority.end();
+}
+
+std::vector<const StyleReference*> references_for(const StyleGuide& guide, std::string_view dimension) {
+    std::vector<const StyleReference*> out;
+    for (const StyleReference& r : guide.references)
+        if (r.rules(dimension)) out.push_back(&r);
+    return out;
 }
 
 bool StyleGuide::has_art_rules() const {
