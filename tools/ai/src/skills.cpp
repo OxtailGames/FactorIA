@@ -216,6 +216,7 @@ std::vector<std::string> engine_skill_default_roles(std::string_view name) {
     static const std::map<std::string, std::vector<std::string>, std::less<>> table = {
         {"review-ready", {"orchestrator", "worker", "artist", "audio"}},
         {"make-art", {"orchestrator", "artist"}},
+        {"pixel-art-rules", {"orchestrator", "artist", "artCritic"}},
         {"make-audio", {"orchestrator", "audio"}},
         {"custom-shaders", {"orchestrator", "worker", "artist"}},
         {"glow-and-effects", {"orchestrator", "worker", "artist"}},
@@ -338,6 +339,7 @@ std::vector<SkillBrief> skills_for_prompt(const std::vector<SkillInfo>& all, std
     std::vector<SkillBrief> out;
     for (const SkillInfo* s : skills_for_role(all, role)) {
         if (role == "orchestrator" && s->is_engine() && s->name == "make-art" && !off("artist")) continue;
+        if (role == "orchestrator" && s->is_engine() && s->name == "pixel-art-rules" && !off("artist")) continue;
         if (role == "orchestrator" && s->is_engine() && s->name == "make-audio" && !off("audio")) continue;
         out.push_back({s->name, s->description, is_project_own(*s)});
     }

@@ -174,6 +174,7 @@ void Editor::ai_review_tick() {
     review.summary = parsed.summary;
     review.score = parsed.score;
     review.subScores = parsed.subScores;
+    review.pixelArt = parsed.pixelArt;
     review.costUsd = std::max(0.0, chat->costUsd - aiReview_.costBefore);
     auto saved = ai::save_review(projectDir_, review);
     if (saved) {

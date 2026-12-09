@@ -6,6 +6,12 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- **Pixel-art rules skill (M85).** The engine skill `pixel-art-rules` (with `checklist.md`) says in short, concrete rules what
+  makes pixel art read well (silhouette and 1x, outlines, clusters, ramps with hue shifting, banding, pillow shading,
+  dithering, hand anti-aliasing, animation timing) and which command checks each one. It is offered to the artist and,
+  as the one skill of its kind, to the art critic. When the project's style says `pixelArt`, the art critic's prompt asks
+  it to grade the checklist and to add a `pixelArt` object ({rule: {score, note}}) to its closing json; the saved review,
+  `ai.reviews` and `Review` carry it, and an answer without it parses as before.
 - **GIF in and out (M85).** `assets.export_gif {sheet, clip?, out?, palette?, loop?, scale?, align?, fps?, transparent?}`
   plays a clip of a sprite sheet out into an animated GIF: one colour table for the whole animation (`palette`
   `"global"`) or one per frame (`"perFrame"`), a pixel under 50% alpha transparent, each frame stored as the rectangle

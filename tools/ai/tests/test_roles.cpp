@@ -257,6 +257,37 @@ TEST_CASE("review report: the last fenced json block is the score, the rest is t
     CHECK(twice.score == doctest::Approx(9));  // the last one counts
 }
 
+TEST_CASE("review report: a pixelArt object is kept clamped, an old answer has none") {
+    auto p = parse_review_report(
+        "Text.\n```json\n{\"score\": 6, \"pixelArt\": {\"outlines\": {\"score\": 15, \"note\": \"sel-out\"}, "
+        "\"bad\": 3, \"ramps\": {\"note\": \"no score\"}}}\n```");
+    REQUIRE(p.pixelArt.is_object());
+    CHECK(p.pixelArt.size() == 1);
+    CHECK(p.pixelArt["outlines"]["score"].get<double>() == doctest::Approx(10));
+    CHECK(p.pixelArt["outlines"]["note"] == "sel-out");
+    auto old = parse_review_report("Text.\n```json\n{\"score\": 6, \"subScores\": {\"direction\": 6}}\n```");
+    CHECK(old.score == doctest::Approx(6));
+    CHECK(old.pixelArt.is_null());
+    CHECK(parse_review_report("```json\n{\"score\": 6, \"pixelArt\": 5}\n```").pixelArt.is_null());
+    Review r;
+    r.pixelArt = p.pixelArt;
+    CHECK(Review::from_json(r.to_json()).pixelArt == p.pixelArt);
+    CHECK_FALSE(Review().to_json().contains("pixelArt"));
+}
+
+TEST_CASE("system prompts: the art critic grades the pixel-art checklist only for a pixel-art style") {
+    TempDir plain, pixel;
+    std::ofstream(plain.path / "factoria.json") << R"({"name":"g"})";
+    std::ofstream(pixel.path / "factoria.json") << R"({"name":"g"})";
+    std::ofstream(pixel.path / "assets.json") << R"({"style":{"pixelArt":true}})";
+    const std::string no = build_system_prompt(PromptContext{plain.str(), "artCritic", false, ""});
+    const std::string yes = build_system_prompt(PromptContext{pixel.str(), "artCritic", false, ""});
+    CHECK(no.find("pixel-art checklist") == std::string::npos);
+    CHECK(yes.find("pixel-art checklist") != std::string::npos);
+    CHECK(yes.find("`pixelArt` object") != std::string::npos);
+    CHECK(yes.find("silhouette") != std::string::npos);  // skills not looked for: the rules are inline
+}
+
 TEST_CASE("reviews are saved with their metadata and listed newest first") {
     TempDir dir;
     std::ofstream(dir.path / "factoria.json") << R"({"name":"space-dodge","version":"0.4.2"})";

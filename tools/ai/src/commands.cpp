@@ -133,6 +133,7 @@ Json review_json(const Review& r, bool withText) {
                            {"score", r.score < 0 ? Json(nullptr) : Json(r.score)},
                            {"subScores", sub},
                            {"summary", r.summary}});
+    if (r.pixelArt.is_object()) j["pixelArt"] = r.pixelArt;
     if (withText) j["text"] = r.text;
     return j;
 }
@@ -823,6 +824,7 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                 review.summary = parsed.summary;
                 review.score = parsed.score;
                 review.subScores = parsed.subScores;
+                review.pixelArt = parsed.pixelArt;
                 review.costUsd = r.costUsd;
                 auto saved = save_review(dir, review);
                 if (saved)
@@ -896,11 +898,13 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
         info.category = "ai";
         info.summary =
             "List the saved reviews of the art critics and the game reviewers, newest first, with their scores.";
-        info.description = "Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, "
-                           "engineVersion, gameVersion, "
-                           "score (0 to 10, null when none), subScores and summary; `text` (the report) only with "
-                           "includeText. Use it to see "
-                           "how the score changes between builds. Example: {\"kind\":\"game\",\"limit\":10}";
+        info.description =
+            "Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, "
+            "engineVersion, gameVersion, "
+            "score (0 to 10, null when none), subScores, summary and, for a pixel-art game's art critique, pixelArt "
+            "({rule: {score, note}}); `text` (the report) only with "
+            "includeText. Use it to see "
+            "how the score changes between builds. Example: {\"kind\":\"game\",\"limit\":10}";
         info.inputSchema = Json::parse(R"({"type":"object","properties":{
             "kind":{"type":"string","enum":["art","game"],"description":"Only the art critiques or only the game reviews. Omit for both."},
             "limit":{"type":"integer","minimum":1,"description":"At most this many (newest first)."},
