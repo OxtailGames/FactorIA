@@ -50,7 +50,7 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   `project.graph` lists a relative path only when it stops naming the same file from the new folder. `fs.write` refuses to replace a
   `factoria.json` it cannot read (the hidden storage secret could not be kept). A recursive `fs.delete` of a file locks its folder, not
   the file, and a sliced `game.step` or `project.test` that fails gives its folder locks back. Closing the Project panel while a Delete
-  scan runs no longer waits for the scan. The Memory window drops a Tidy preview when the file changes (Apply is replaced by "run
+  scan runs no longer waits for the scan. The Memory window marks a Tidy preview out of date when the entries change, not when a chat run only counts itself in the file (Apply is replaced by "run
   Tidy again"), its Undo refuses when the entry is gone or was changed since your step and says that a deleted entry's links did not
   come back, Refresh waits while Tidy runs, a file that cannot be read is not shown as "Nothing is remembered yet", and the top bar
   wraps in a narrow window.

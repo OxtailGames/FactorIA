@@ -168,11 +168,11 @@ struct DeleteBreaks {
 };
 
 // The graph scan of one Delete confirmation, on its own thread. The thread owns a share of the state, so the panel never waits for
-// it: cancel() (another file, another project) sets `cancel`, which build_project_graph checks between files, and the thread ends by
-// itself. Destroying the handle (the project closes, the editor quits) also waits, up to kCloseWaitMs, for the thread to finish, like
-// GraphPreview's destructor: a thread still running while the process tears down its statics (the type registry, the option tables
-// build_project_graph reads) would crash at exit, and a cancelled scan ends within a file or two. A scan that outlasts the wait is
-// let go and ends by itself.
+// it: cancel() (another file, another project, and the move-assignment that replaces a handle) sets `cancel`, which
+// build_project_graph checks between files, and the thread ends by itself without anyone waiting. Only the destructor waits, up to
+// kCloseWaitMs, like GraphPreview's: a thread still running while the process tears down its statics (the type registry, the option
+// tables build_project_graph reads) would crash at exit, and a cancelled scan ends within a file or two. A handle that is a member (the panel's `deleteJob`) is
+// destroyed with its owner, so quitting waits that long at most; a scan that outlasts the wait is let go and ends by itself.
 struct DeleteScan {
     std::atomic<bool> cancel{false};
     std::atomic<bool> done{false};  // `result` is complete (it is written before this is set)

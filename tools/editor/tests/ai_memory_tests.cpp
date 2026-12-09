@@ -485,3 +485,37 @@ TEST_CASE("memory window model: an unreadable file is told apart from an empty m
     CHECK(m.add("fact", "A new start"));
     CHECK(m.entries().size() == 1);
 }
+
+TEST_CASE("memory window model: an outside change to an entry survives the second Undo (the step below is not "
+          "re-stamped blindly)") {
+    TempProject p;
+    AiMemoryModel m(p.path(), options());
+    REQUIRE(ai::memory_upsert(p.path(), entry("", "fact", "A original", "ai")).ok());
+    REQUIRE(ai::memory_upsert(p.path(), entry("", "fact", "B original", "ai")).ok());
+    m.refresh();
+    REQUIRE(m.edit("mem-1", "fact", "A edited here"));
+    REQUIRE(m.edit("mem-2", "fact", "B edited here"));
+    REQUIRE(ai::memory_upsert(p.path(), entry("mem-1", "fact", "A rewritten by the assistant", "ai")).ok());
+    CHECK(m.undo());  // B goes back
+    CHECK(m.find("mem-2")->text == "B original");
+    CHECK_FALSE(m.undo());  // A changed outside: refused
+    CHECK(m.error().find("was changed since") != std::string::npos);
+    CHECK(m.find("mem-1")->text == "A rewritten by the assistant");
+}
+
+TEST_CASE("memory window model: a preview stays valid when only a finished run counted itself in the file") {
+    TempProject p;
+    AiMemoryModel m(p.path(), options());
+    REQUIRE(ai::memory_upsert(p.path(), entry("", "fact", "Ten levels, no more", "ai")).ok());
+    REQUIRE(ai::memory_upsert(p.path(), entry("", "fact", "ten levels, no more", "ai")).ok());
+    m.refresh();
+    REQUIRE(m.start_tidy(true, false));
+    m.wait_tidy();
+    REQUIRE(m.poll_tidy());
+    CHECK_FALSE(m.tidy_preview_stale());
+    CHECK_FALSE(ai::memory_note_run(p.path(), 1000));  // rewrites the file (runsSinceConsolidation), no entry changes
+    CHECK(m.changed_on_disk());
+    m.refresh();
+    CHECK_FALSE(m.tidy_preview_stale());
+    CHECK(m.tidy_report().has_value());
+}

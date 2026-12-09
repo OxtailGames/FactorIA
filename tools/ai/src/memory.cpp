@@ -42,6 +42,9 @@ public:
             return make_error(
                 "Cannot change the project memory: the lock file " + lock_.path() + " cannot be made in its folder",
                 "Check that .factoria/ai exists in the project and that your account may create files in it.");
+        if (lock_.error().rfind("Another FactorIA process", 0) != 0)  // not the busy case: say what went wrong
+            return make_error("Cannot change the project memory: " + lock_.error(),
+                              "Check the folder of " + lock_.path() + " and try again.");
         return make_error(
             "Cannot change the project memory: another FactorIA program (the editor, an agent's `factoria`) holds "
             "the lock file " +

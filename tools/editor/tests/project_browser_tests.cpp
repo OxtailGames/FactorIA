@@ -188,7 +188,8 @@ TEST_CASE("project browser: the Delete scan handle finishes, can be taken once, 
         REQUIRE(wait_ready(b));
         CHECK(b.take().ok);
     }
-    stdfs::remove_all(dir);
+    std::error_code removeEc;  // a scan still reading on a slow VM may hold a file: never throw from the cleanup
+    stdfs::remove_all(dir, removeEc);
 }
 
 TEST_CASE("project browser: small helpers") {

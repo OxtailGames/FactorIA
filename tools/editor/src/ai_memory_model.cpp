@@ -220,7 +220,6 @@ void AiMemoryModel::record_after(MemoryUndoStep& step) const {
 
 void AiMemoryModel::refresh() {
     stamp_ = stamp_of_file();
-    if (report_ && report_->ok && report_->dryRun && !(report_->stamp == stamp_)) previewStale_ = true;
     entries_.clear();
     removed_.clear();
     readError_.clear();
@@ -240,7 +239,20 @@ void AiMemoryModel::refresh() {
             m.reason = json_text(j, "reason");
             removed_.push_back(std::move(m));
         }
+    // A preview is out of date when the entries changed, not when the file did: every finished chat run counts itself in the file
+    // (runsSinceConsolidation) without touching an entry.
+    if (report_ && report_->ok && report_->dryRun && report_->entriesHash != entries_hash()) previewStale_ = true;
     // The undo steps name entries that may be gone after an outside change: a step that cannot work says why when it is used.
+}
+
+std::size_t AiMemoryModel::entries_hash() const {
+    std::string text;
+    for (const ai::MemoryEntry& e : entries_) {
+        text += e.id + '\x1f' + e.kind + '\x1f' + e.text + '\x1f' + e.source + '\x1f';
+        for (const std::string& l : e.links) text += l + ',';
+        text += '\x1e';
+    }
+    return std::hash<std::string>{}(text);
 }
 
 const ai::MemoryEntry* AiMemoryModel::find(std::string_view id) const {
@@ -430,8 +442,23 @@ bool AiMemoryModel::undo() {
         drop_preview();
     }
     refresh();
-    // The step now on top expects the entries as they are after it: an undo changed the entry it may name.
-    if (ok && !undo_.empty()) record_after(undo_.back());
+    // The step now on top expects the entry as it was left after that step. Our own undo changed it (the same entry's text
+    // went back, the links to a deleted entry were stripped), so the step is re-recorded, but only when the entry is what the step
+    // recorded apart from that. Anything else is somebody else's change: the step keeps its record and its Undo refuses.
+    if (ok && !undo_.empty()) {
+        MemoryUndoStep& below = undo_.back();
+        const ai::MemoryEntry* now = find(below.id);
+        if (now && below.hasAfter) {
+            const bool sameId = below.id == s.id;
+            const auto without = [&](std::vector<std::string> links) {
+                std::erase(links, s.id);
+                return links;
+            };
+            if (now->text == below.after.text && now->kind == below.after.kind &&
+                (sameId || now->lastSeen == below.after.lastSeen) && without(now->links) == without(below.after.links))
+                record_after(below);
+        }
+    }
     return ok;
 }
 
@@ -445,10 +472,11 @@ bool AiMemoryModel::start_tidy(bool dryRun, bool useModel) {
     notice_.clear();
     report_.reset();
     previewStale_ = false;
-    const MemoryStamp stampAtStart = stamp_of_file();
-    tidyThread_ = std::thread([this, dryRun, useModel, stampAtStart] {
+    if (changed_on_disk()) refresh();  // the entries the pass starts from are the ones the preview is compared with
+    const std::size_t hashAtStart = entries_hash();
+    tidyThread_ = std::thread([this, dryRun, useModel, hashAtStart] {
         MemoryTidyReport rep;
-        rep.stamp = stampAtStart;
+        rep.entriesHash = hashAtStart;
         rep.dryRun = dryRun;
         rep.useModel = useModel;
         rep.project = projectDir_;
@@ -478,7 +506,8 @@ bool AiMemoryModel::poll_tidy() {
     if (!done) return false;
     if (tidyThread_.joinable() && !tidyRunning_) tidyThread_.join();
     report_ = std::move(done);
-    previewStale_ = report_->ok && report_->dryRun && !(report_->stamp == stamp_of_file());  // changed while it ran
+    previewStale_ = false;
+    if (changed_on_disk()) refresh();  // changed while it ran: refresh() marks the preview when an entry differs
     if (!report_->ok)
         error_ = "Tidy failed: " + report_->error;
     else if (!report_->dryRun) {

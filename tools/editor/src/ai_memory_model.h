@@ -78,7 +78,8 @@ struct MemoryTidyReport {
     Json result;        // ai.memory_consolidate's answer (when ok)
     std::string error;  // message and hint when not ok
     std::string project;
-    MemoryStamp stamp;  // the file when the pass started: a preview of a file that changed since is out of date
+    std::size_t entriesHash =
+        0;  // the entries the pass started from: a preview of entries that changed since is out of date
 };
 
 class AiMemoryModel {
@@ -131,7 +132,7 @@ public:
         report_.reset();
         previewStale_ = false;
     }
-    // A Tidy preview whose memory file changed after it was made (an agent wrote it, or a change from this window): its Apply would
+    // A Tidy preview whose entries changed after it was made (an agent wrote them, or a change from this window; a finished run that only counts itself in the file does not count): its Apply would
     // not do what the preview says, so the window offers a new Tidy instead. Set by refresh(), which the window runs when the file's
     // stamp changes.
     bool tidy_preview_stale() const { return previewStale_; }
@@ -144,6 +145,7 @@ private:
     CommandResult call(const std::string& name, const Json& args);
     bool fail(const CommandResult& r, const std::string& what);
     MemoryStamp stamp_of_file() const;
+    std::size_t entries_hash() const;  // of the entries read, not of the file's counters
     void drop_preview();  // a change made in the window: the dry run on screen no longer describes the file
     void record_after(MemoryUndoStep& step) const;
 

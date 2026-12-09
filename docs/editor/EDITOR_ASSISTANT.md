@@ -193,7 +193,7 @@ source `user`.
 - **Tidy** runs `ai.memory_consolidate` as a dry run on a worker thread and lists what it would merge, drop and link, with the reason of
   each, and what a model proposal it ignored. Nothing is written until **Apply**; Apply keeps the old file as `memory.json.bak` and
   what a merge replaces under Recently removed. **Dismiss** closes the preview. A preview belongs to the file it was made from:
-  a change of your own drops it, and a change by somebody else (the file's size or time moved) replaces **Apply** with "The memory
+  a change of your own drops it, and a change by somebody else to the entries (not a chat run that only counts itself in the file) replaces **Apply** with "The memory
   changed since this preview: run Tidy again". The box **Ask the AI model too** is off: with it off the
   pass is the rules only (free); with it on a text model of the `fast` role is asked too, which uses tokens and can answer differently
   when you apply than it did in the preview. While Tidy runs the other buttons wait (Refresh too), and the model refuses an
