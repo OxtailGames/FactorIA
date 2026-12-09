@@ -28,6 +28,11 @@ inline constexpr int kPlayAutoMaxPhases = 60;          // phases a session lists
 // Automatic sessions kept under .factoria/sessions: a run deletes the oldest ones beyond this once its own session is written.
 inline constexpr int kPlayAutoKeepSessions = 30;
 inline constexpr int kPlayAutoMaxPictures = 40;  // screenshots one run takes (phases + problems), the end one apart
+// closeUps: the crops of one run (a budget of its own, 4 per picture of the cap), at most this many per picture, and the longest
+// side of a crop in pixels.
+inline constexpr int kPlayAutoMaxCloseUps = 4 * kPlayAutoMaxPictures;
+inline constexpr int kPlayAutoMaxCloseUpsPerPicture = 8;
+inline constexpr int kPlayAutoCloseUpSide = 256;
 
 struct PlayAutoOptions {
     double seconds = 60.0;       // game seconds to play at most (the run ends "timeout" then)
@@ -36,7 +41,13 @@ struct PlayAutoOptions {
     double stuckSeconds = 10.0;  // game seconds without a change before the run is called stuck
     bool useHook = true;         // false: ignore scripts/autoplay.js and play with the generic explorer
     bool screenshots = true;     // false: no pictures (the session says so in its notes)
-    std::string sessionName;     // folder name under .factoria/sessions ("" = the clock, then "-auto")
+    // true: next to each picture, a crop of every character on screen (the player, entities tagged enemy, character or npc, and
+    // entities with a CharacterController3D): at most kPlayAutoMaxCloseUpsPerPicture per picture, nearest the screen centre first,
+    // padded 15% and at least 64 px, drawn again at a size whose longest side is kPlayAutoCloseUpSide px. Files
+    // `<picture stem>-close-<n>.png` in the session folder, listed as `closeUps` of the phase, mark or end picture. Needs
+    // `screenshots` (an error otherwise).
+    bool closeUps = false;
+    std::string sessionName;  // folder name under .factoria/sessions ("" = the clock, then "-auto")
     bool hookRequired =
         false;  // true (bot "hook"): a project whose scripts/autoplay.js registers no bot ends "broken" instead of using the explorer
     double wallSecondsCap =

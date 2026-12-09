@@ -65,24 +65,29 @@ Json play_session_json(const PlaySession& s) {
             {{"n", ++n}, {"frame", m.frame}, {"time", round1(m.time)}, {"note", m.note}, {"screenshot", m.screenshot}});
         if (!m.kind.empty()) mark["kind"] = m.kind;
         if (m.step >= 0) mark["step"] = m.step;
+        if (m.closeUps.is_array() && !m.closeUps.empty()) mark["closeUps"] = m.closeUps;
         marks.push_back(std::move(mark));
     }
     j["marks"] = marks;
     if (!s.source.empty()) {
         j["source"] = s.source;
         Json phases = Json::array();
-        for (const PlayPhase& p : s.phases)
-            phases.push_back(Json::object({{"name", p.name},
-                                           {"kind", p.kind},
-                                           {"scene", p.scene},
-                                           {"frame", p.frame},
-                                           {"time", round1(p.time)},
-                                           {"screenshot", p.screenshot}}));
+        for (const PlayPhase& p : s.phases) {
+            Json phase = Json::object({{"name", p.name},
+                                       {"kind", p.kind},
+                                       {"scene", p.scene},
+                                       {"frame", p.frame},
+                                       {"time", round1(p.time)},
+                                       {"screenshot", p.screenshot}});
+            if (p.closeUps.is_array() && !p.closeUps.empty()) phase["closeUps"] = p.closeUps;
+            phases.push_back(std::move(phase));
+        }
         j["phases"] = phases;
         j["score"] = s.score;
         j["ended"] = s.ended;
         j["endedWhy"] = s.endedWhy;
         j["endScreenshot"] = s.endScreenshot;
+        if (s.endCloseUps.is_array() && !s.endCloseUps.empty()) j["endCloseUps"] = s.endCloseUps;
         j["notes"] = s.notes;
         j["scriptErrors"] = s.scriptErrors;
         if (s.autoInfo.is_object()) j["auto"] = s.autoInfo;
@@ -290,7 +295,10 @@ void register_play_session_commands(Engine&, Engine::Impl& I) {
          "frame, time, note and screenshot path, 1-based `n`; for a play.auto session (`source` \"auto\") "
          "also `kind` and `step` of each problem the bot found, `phases` (scenes and game.phase marks with "
          "their time and screenshot), `score`, `ended` (won, lost, timeout, stuck, broken, quit, aborted) "
-         "with `endedWhy`, `endScreenshot`, `notes` and `auto` (seed, speed, bot, stuckSeconds)), `replay` "
+         "with `endedWhy`, `endScreenshot`, `notes` and `auto` (seed, speed, bot, stuckSeconds); a session played with "
+         "play.auto {closeUps:true} also lists under each picture (a phase, a mark, and `endCloseUps` for the end "
+         "one) `closeUps`: [{entity, name, tags, rect:[x,y,w,h] in design pixels, picture (absolute path of the "
+         "crop)}]), `replay` "
          "(the input file, absolute path) and `replayHow`. The result carries ONE picture ($image): the "
          "screenshot of mark `mark` (default 1) or, with `phase`, of that phase; a play.auto session "
          "without marks shows the picture taken when the run ended. Call again with mark 2, 3... or phase "
@@ -341,18 +349,29 @@ void register_play_session_commands(Engine&, Engine::Impl& I) {
                     holder[key] = absDir + "/" + holder[key].get<std::string>();
             };
             std::string picture;
+            // The crops of play.auto {closeUps} sit under their picture: each one gets its absolute file.
+            auto absolute_close_ups = [&](Json& holder, const char* key) {
+                if (!holder.contains(key) || !holder[key].is_array()) return;
+                for (Json& c : holder[key]) absolute(c, "picture");
+            };
             auto exists = [](const std::string& path) {
                 std::error_code ec;
                 return !path.empty() && std::filesystem::exists(fs::os_path(fs::path_from_utf8(path)), ec);
             };
             if (out.contains("marks") && out["marks"].is_array()) {
-                for (Json& m : out["marks"]) absolute(m, "screenshot");
+                for (Json& m : out["marks"]) {
+                    absolute(m, "screenshot");
+                    absolute_close_ups(m, "closeUps");
+                }
                 const std::size_t want = std::size_t(std::max<std::int64_t>(1, a.value("mark", std::int64_t(1))));
                 if (!a.contains("phase") && want <= out["marks"].size())
                     picture = out["marks"][want - 1].value("screenshot", std::string());
             }
             if (out.contains("phases") && out["phases"].is_array()) {
-                for (Json& p : out["phases"]) absolute(p, "screenshot");
+                for (Json& p : out["phases"]) {
+                    absolute(p, "screenshot");
+                    absolute_close_ups(p, "closeUps");
+                }
                 if (a.contains("phase")) {
                     const std::size_t want = std::size_t(std::max<std::int64_t>(1, a.value("phase", std::int64_t(1))));
                     if (want > out["phases"].size())
@@ -364,6 +383,7 @@ void register_play_session_commands(Engine&, Engine::Impl& I) {
                 }
             }
             absolute(out, "endScreenshot");
+            absolute_close_ups(out, "endCloseUps");
             if (picture.empty() && !a.contains("mark") && !a.contains("phase") && out.contains("endScreenshot") &&
                 out["endScreenshot"].is_string())
                 picture = out["endScreenshot"].get<std::string>();  // a bot session without problems: how it ended
