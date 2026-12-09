@@ -1498,6 +1498,29 @@ Without `palette` and `ramps` it only reads: every colour with its index, the ch
 | `ramps` | any | no | New ramps: [[colour, colour, ...], ...] darkest first, colours by index, name or "#rrggbb"; null removes them. |
 | `bake` | boolean | no | Also draw the PNG (default true). False only writes the document. Default true. |
 
+## `image.palette.generate` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Build a palette of colour ramps by parameters (hues, shades per ramp, hue shift, saturation, value), check it and save it as a palette file.
+
+Capabilities: read, writeProject
+
+Makes `hues` (or `count` hues spread evenly) ramps of `steps` shades each, darkest first, the way pixel artists build a palette: the shades are evenly spaced in perceived lightness (OKLab), `hueShift` degrees turn the hue from the darkest to the lightest shade (toward yellow by default: cool shadows, warm lights), and the saturation swells toward the middle of each ramp; every colour is a valid sRGB colour. Warns when two neighbouring shades of a ramp are too close to read as two (WCAG contrast under 1.15) and when two colours of the palette, in one ramp or two, are almost the same (OKLab distance under 0.03). Saves the palette as a hex list or a GIMP .gpl at `out` (default assets/palettes/<name>.<format>), a file every palette argument and image.palette.import reads. Refuses to replace a file unless overwrite is true. Returns the colours, the ramps and the warnings. Example: {"hues":[25,140,260],"steps":5,"hueShift":20,"name":"forest"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `hues` | array | no | The hue of each ramp, 1 to 16. Give this or `count`. |
+| `count` | integer | no | How many ramps, their hues spread evenly round the wheel (default 4 when `hues` is absent). With `hues` it must equal their number. |
+| `steps` | integer | no | Shades per ramp, darkest first (default 5). |
+| `hueShift` | number | no | Degrees the hue turns from the darkest to the lightest shade: positive toward yellow (cool shadows, warm lights), negative the other way (default 20). |
+| `saturation` | any | no | How colourful, 0 to 1, as a share of the most colourful sRGB colour of that lightness. A number, or {min, max}: min at the two ends of a ramp, max in the middle (default {min 0.45, max 0.85}). |
+| `value` | object | no | OKLab lightness of the darkest and the lightest shade, 0 to 1 (default {min 0.2, max 0.92}). |
+| `name` | string | no | The palette's name: letters, digits, space, '-' and '_' (default ramps). Names the file when `out` is absent. |
+| `out` | string | no | Project-relative .hex or .gpl path to write (default assets/palettes/<name>.<format>). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `format` | string ["hex","gpl"] | no | The file format: hex (one #rrggbb per line, default) or gpl (GIMP palette). Must match the extension of `out`. |
+| `overwrite` | boolean | no | Replace the file when it exists. Default false. |
+
 ## `image.palette.import` (modifies state)
 
 Since 0.46.0.

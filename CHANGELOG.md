@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- `image.palette.generate {hues | count, steps?, hueShift?, saturation?, value?, name?, out?, format?}` (M85) builds a palette of colour ramps by parameters: shades evenly spaced in OKLab lightness, the hue turning toward the light's warm side, every colour inside sRGB. It warns about neighbouring shades too close to read apart and colours that collide, and saves a `.hex` or `.gpl` file that `image.palette.import` and every palette argument read. docs/images/IMAGES_PIXEL_ART.md, "Dither methods, palettes and colour limits".
 - `play.best_window {session, seconds?, frames?}` (M84) finds the most eventful stretch of a recorded play session: it
   replays the session headless, scores every second (inputs, entities spawned, destroyed and moved, state and widget
   changes, screen change, marks) with weights named in the result, and returns the best window as a grid of frames saved
