@@ -982,6 +982,194 @@ Json tileset_check(const std::string& projectDir, const Json& a) {
 
 // ---- registration ---------------------------------------------------------------------------------------------------
 
+// ---- image.tileset.extract -----------------------------------------------------------------------------------------
+
+// `key` as {w, h}: one whole number (square) or [w, h], each from lo to hi.
+std::pair<int, int> pair_arg(const Json& a, const char* command, const char* key, int lo, int hi,
+                             std::pair<int, int> def) {
+    auto it = a.find(key);
+    if (it == a.end() || it->is_null()) return def;
+    const std::string ptr = std::string("/") + key;
+    auto one = [&](const Json& v, const std::string& at) {
+        if (!v.is_number_integer() || v.get<long long>() < lo || v.get<long long>() > hi)
+            arg_error(command, at,
+                      "`" + std::string(key) + "` holds whole numbers from " + std::to_string(lo) + " to " +
+                          std::to_string(hi) + ", got " + describe_json_value(v) + ".",
+                      "Example: [16, 16].");
+        return int(v.get<long long>());
+    };
+    if (it->is_number()) {
+        const int v = one(*it, ptr);
+        return {v, v};
+    }
+    if (!it->is_array() || it->size() != 2)
+        arg_error(command, ptr,
+                  "`" + std::string(key) + "` must be a number or [x, y], got " + describe_json_value(*it) + ".",
+                  "Example: [16, 16].");
+    return {one((*it)[0], ptr + "/0"), one((*it)[1], ptr + "/1")};
+}
+
+std::string png_rel_arg(const Json& a, const char* cmd, const char* key, const std::string& def) {
+    std::string raw = a.contains(key) && a[key].is_string() ? a[key].get<std::string>() : def;
+    auto norm = fs::normalize_checked(raw);
+    if (!norm.ok() || norm->empty())
+        arg_error(cmd, std::string("/") + key, "'" + raw + "' is not a path inside the project.",
+                  "Example: \"assets/art/level_tiles.png\".");
+    return *norm;
+}
+
+Json tileset_extract(const std::string& projectDir, const Json& a) {
+    const char* cmd = "image.tileset.extract";
+    check_arg_keys(
+        cmd, a, "",
+        {"image", "tileSize", "offset", "flips", "rotations", "tolerance", "crop", "columns", "out", "tilemap"});
+    const std::string imageRel = png_rel_arg(a, cmd, "image", arg_string(a, "image", true));
+    ExtractOptions o;
+    const auto size = pair_arg(a, cmd, "tileSize", 1, 1024, {0, 0});
+    if (!a.contains("tileSize") || a["tileSize"].is_null())
+        arg_error(cmd, "/tileSize", "`tileSize` is missing.",
+                  "Give the size of one tile in pixels, for example [16, 16].");
+    o.tileWidth = size.first;
+    o.tileHeight = size.second;
+    const auto offset = pair_arg(a, cmd, "offset", 0, 65536, {0, 0});
+    o.offsetX = offset.first;
+    o.offsetY = offset.second;
+    o.flips = arg_bool(a, "flips", true);
+    o.rotations = arg_bool(a, "rotations", false);
+    o.crop = arg_bool(a, "crop", false);
+    o.tolerance = int_arg(a, cmd, "tolerance", 0, 255, 0);
+    const int columnsArg = int_arg(a, cmd, "columns", 1, 256, 0);
+    if (o.rotations && o.tileWidth != o.tileHeight)
+        arg_error(
+            cmd, "/rotations",
+            std::format("Tiles of {} x {} pixels are not square, so they cannot be turned.", o.tileWidth, o.tileHeight),
+            "Set rotations to false (flips still work), or give a square tileSize.");
+    std::string stem = imageRel;
+    if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".png") == 0) stem.resize(stem.size() - 4);
+    const std::string outRel = png_rel_arg(a, cmd, "out", stem + "_tiles.png");
+    if (outRel.size() < 5 || outRel.compare(outRel.size() - 4, 4, ".png") != 0)
+        arg_error(cmd, "/out", "'" + outRel + "' is not a .png path.", "Example: \"assets/art/level_tiles.png\".");
+    if (outRel == imageRel)
+        arg_error(cmd, "/out", "`out` is the picture being cut, which the tileset would replace.",
+                  "Give another file, for example \"" + stem + "_tiles.png\".");
+    check_write_target(projectDir, outRel, cmd, "out");
+    std::string mapRel;
+    if (a.contains("tilemap") && !a["tilemap"].is_null()) {
+        mapRel = png_rel_arg(a, cmd, "tilemap", "");
+        if (mapRel.size() < 6 || mapRel.compare(mapRel.size() - 5, 5, ".json") != 0)
+            arg_error(cmd, "/tilemap", "'" + mapRel + "' is not a .json path.",
+                      "The tilemap is written as the fields of a Tilemap component, for example "
+                      "\"assets/levels/level1.tilemap.json\".");
+        if (mapRel == outRel || mapRel == imageRel)
+            arg_error(cmd, "/tilemap", "`tilemap` is the same file as `image` or `out`.",
+                      "Give the tilemap its own .json path.");
+        check_write_target(projectDir, mapRel, cmd, "tilemap");
+    }
+    require_usable_manifest(projectDir);
+
+    auto src = read_project_picture(projectDir, imageRel, assets_detail::project_import_limits_or_default(projectDir));
+    if (!src.ok()) fail("invalid_argument", "/image: " + src.error().message, src.error().hint);
+    auto extracted = extract_tiles(*src, o);
+    if (!extracted.ok()) fail("invalid_argument", extracted.error().message, extracted.error().hint);
+    const ExtractResult& r = *extracted;
+    if (r.tiles.empty())
+        fail("invalid_argument", "The picture has no tile: every cell is fully transparent.",
+             "Check `image`, `offset` and `tileSize`.");
+    const int count = int(r.tiles.size());
+    const int columns = columnsArg > 0 ? std::min(columnsArg, count) : std::min(count, 8);
+    const int sheetRows = (count + columns - 1) / columns;
+    Image sheet;
+    sheet.width = columns * o.tileWidth;
+    sheet.height = sheetRows * o.tileHeight;
+    sheet.rgba.assign(std::size_t(sheet.width) * sheet.height * 4, 0);
+    for (int i = 0; i < count; ++i)
+        for (int y = 0; y < o.tileHeight; ++y)
+            std::copy_n(&r.tiles[i].rgba[std::size_t(y) * o.tileWidth * 4], std::size_t(o.tileWidth) * 4,
+                        &sheet.rgba[(std::size_t((i / columns) * o.tileHeight + y) * sheet.width +
+                                     std::size_t(i % columns) * o.tileWidth) *
+                                    4]);
+    write_png_file(projectDir, outRel, sheet);
+    {
+        assets_detail::ProjectRootGuard root(projectDir);
+        auto updated = assets::update_entry(outRel, [&](Json& e) {
+            e.erase("analysis");
+            e["provenance"] = Json::object(
+                {{"origin", "original"},
+                 {"ai", false},
+                 {"provider", "factoria " + std::string(cmd)},
+                 {"kind", "image"},
+                 {"source", imageRel},
+                 {"notes", "The " + std::to_string(count) + " unique " + std::to_string(o.tileWidth) + " x " +
+                               std::to_string(o.tileHeight) + " tiles of '" + imageRel + "', cut by " + cmd + "."},
+                 {"date", assets::today()}});
+        });
+        if (!updated.ok())
+            fail("failed", "The tileset was written, but assets.json was not updated: " + updated.error().message,
+                 updated.error().hint);
+    }
+
+    Json rowsJson = Json::array();
+    for (int y = 0; y < r.gridHeight; ++y) {
+        Json row = Json::array();
+        for (int x = 0; x < r.gridWidth; ++x) row.push_back(r.grid[std::size_t(y) * r.gridWidth + x]);
+        rowsJson.push_back(row);
+    }
+    Json tilemap = Json::object({{"tileset", outRel},
+                                 {"tileSize", Json::array({o.tileWidth, o.tileHeight})},
+                                 {"columns", columns},
+                                 {"width", r.gridWidth},
+                                 {"height", r.gridHeight},
+                                 {"tiles", rowsJson}});
+    if (!mapRel.empty()) {
+        auto path = resolve_project_path(projectDir, mapRel);
+        if (!path.ok()) fail("invalid_argument", path.error().message, path.error().hint);
+        std::string err;
+        if (!tooling_detail::write_file(*path, dump_json(tilemap), &err))
+            fail("failed", "Cannot write '" + mapRel + "': " + err, "Check that the folder is writable.");
+    }
+    // how well the grid rebuilds the picture: the largest channel difference over the cells that were cut
+    const Image rebuilt = compose_tiles(r.tiles, r.grid, r.gridWidth, r.gridHeight);
+    int maxError = 0;
+    for (int y = 0; y < rebuilt.height; ++y)
+        for (int x = 0; x < rebuilt.width; ++x)
+            for (int c = 0; c < 4; ++c) {
+                const std::size_t k = (std::size_t(y) * rebuilt.width + x) * 4 + c;
+                const std::size_t sk = (std::size_t(o.offsetY + y) * src->width + o.offsetX + x) * 4 + c;
+                if (c < 3 && src->rgba[sk - c + 3] == 0 && rebuilt.rgba[k - c + 3] == 0)
+                    continue;  // no colour under 0 alpha
+                maxError = std::max(maxError, std::abs(int(rebuilt.rgba[k]) - int(src->rgba[sk])));
+            }
+    const int cells = r.gridWidth * r.gridHeight;
+    Json result = Json::object({{"tileset", outRel},
+                                {"tiles", count},
+                                {"cells", cells},
+                                {"grid", Json::object({{"width", r.gridWidth}, {"height", r.gridHeight}})},
+                                {"emptyCells", r.emptyCells},
+                                {"reusedCells", r.reused},
+                                {"transformedCells", r.transformed},
+                                {"maxError", maxError},
+                                {"exact", maxError == 0},
+                                {"tileSize", Json::array({o.tileWidth, o.tileHeight})},
+                                {"columns", columns}});
+    if (!mapRel.empty()) result["tilemapFile"] = mapRel;
+    if (cells <= 4096) result["tilemap"] = tilemap;
+    Json warnings = Json::array();
+    if (maxError > 0)
+        warnings.push_back(std::format(
+            "The grid rebuilds the picture within {} per channel, not exactly (tolerance {}).", maxError, o.tolerance));
+    if (o.crop && (src->width - o.offsetX) % o.tileWidth + (src->height - o.offsetY) % o.tileHeight != 0)
+        warnings.push_back("The right and bottom remainder of the picture was cropped.");
+    if (!warnings.empty()) result["warnings"] = warnings;
+    result["nextSteps"] = Json::array(
+        {"Use it: set Tilemap.tileset \"" + outRel + "\", tileSize [" + std::to_string(o.tileWidth) + ", " +
+         std::to_string(o.tileHeight) + "], columns " + std::to_string(columns) + " and the `tiles` of " +
+         (mapRel.empty()
+              ? std::string("the result's `tilemap` (cells above 4096 are only returned with `tilemap` set to a path)")
+              : "'" + mapRel + "'") +
+         " (flip and turn flags are in the tile values, docs.read COMPONENTS Tilemap)."});
+    return result;
+}
+
 void register_tile_commands(CommandRegistry& registry, const std::string& projectDir) {
     const std::string pathDoc =
         "The image document, project-relative, ending in .image.json, e.g. 'assets/art/ground.image.json'.";
@@ -1117,6 +1305,54 @@ void register_tile_commands(CommandRegistry& registry, const std::string& projec
             "exists and is not this layer's.\"},"
             "\"bake\":{\"type\":\"boolean\",\"default\":true,\"description\":\"Also draw the PNG (default true).\"}}}",
         tileset_build, false);
+
+    add("image.tileset.extract",
+        "Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it.",
+        "Cuts the PNG `image` into tiles of `tileSize` (from `offset`), keeps each different tile once (in order of "
+        "first "
+        "appearance) and writes them as a tileset sheet PNG `out` (recorded in assets.json), and the grid that "
+        "rebuilds "
+        "the picture: tile values with the flip and turn flags of the Tilemap component (a cell that is an earlier "
+        "tile "
+        "mirrored with `flips`, or turned with `rotations`, reuses it). A fully transparent cell is -1 (no tile). "
+        "`tolerance` is the largest difference of any channel (0 to 255) that still makes two pixels equal, so a "
+        "mock-up with "
+        "a little noise or anti-aliasing still finds its repeats; the first tile that matches wins, so the result is "
+        "the "
+        "same on every machine. A picture whose size from the offset is not a whole number of tiles is an error that "
+        "says "
+        "the size that fits, unless `crop` is true. With `tilemap` (a .json path) the grid is also written as the "
+        "fields "
+        "of a Tilemap component (tileset, tileSize, columns, width, height, tiles as rows). Returns the tile count, "
+        "the "
+        "cells, how many reuse an earlier tile (`reusedCells`, `transformedCells`), `maxError` (0 and `exact` true "
+        "when the "
+        "grid rebuilds the picture exactly) and, for up to 4096 cells, the `tilemap` fields. Example: "
+        "{\"image\":\"assets/art/mockup.png\",\"tileSize\":[16,16],\"tilemap\":\"assets/levels/mockup.tilemap.json\"}",
+        "{\"type\":\"object\",\"required\":[\"image\",\"tileSize\"],\"properties\":{"
+        "\"image\":{\"type\":\"string\",\"x-fa-path\":\"read\",\"description\":\"The picture to cut, a "
+        "project-relative PNG.\"},"
+        "\"tileSize\":{\"description\":\"One tile in pixels: a number (square) or [width, height].\",\"oneOf\":["
+        "{\"type\":\"integer\",\"minimum\":1,\"maximum\":1024},{\"type\":\"array\",\"minItems\":2,\"maxItems\":2,"
+        "\"items\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1024}}]},"
+        "\"offset\":{\"type\":\"array\",\"minItems\":2,\"maxItems\":2,\"items\":{\"type\":\"integer\",\"minimum\":0},"
+        "\"description\":\"[x, y] of the first tile; the pixels left of and above it are ignored. Default [0, 0].\"},"
+        "\"flips\":{\"type\":\"boolean\",\"default\":true,\"description\":\"A tile may be reused mirrored "
+        "(flipX, flipY).\"},"
+        "\"rotations\":{\"type\":\"boolean\",\"default\":false,\"description\":\"A tile may be reused turned by 90, "
+        "180 "
+        "or 270 degrees (square tiles only).\"},"
+        "\"tolerance\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":255,\"default\":0,\"description\":\"The largest "
+        "difference of any channel that still makes two pixels the same. 0 = exact copies.\"},"
+        "\"crop\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Drop the right and bottom remainder of a "
+        "picture that is not a whole number of tiles instead of failing.\"},"
+        "\"columns\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":256,\"description\":\"Tiles per row of the sheet. "
+        "Default 8 (fewer when there are fewer tiles).\"},"
+        "\"out\":{\"type\":\"string\",\"x-fa-path\":\"write\",\"description\":\"The tileset sheet PNG to write; an "
+        "existing file is replaced. Default: <image>_tiles.png.\"},"
+        "\"tilemap\":{\"type\":\"string\",\"x-fa-path\":\"write\",\"description\":\"A .json file to write the grid to, "
+        "as Tilemap component fields. Default: not written (the result carries them for up to 4096 cells).\"}}}",
+        tileset_extract, false);
 
     add("image.tileset.info",
         "Explain the parts of an autotile tileset and list its tiles (slot, neighbours, position in the sheet).",

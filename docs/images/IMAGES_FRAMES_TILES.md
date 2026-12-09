@@ -249,6 +249,27 @@ than variations repeats an earlier one, and the result warns with the tiles affe
 Tile `s * variations + v` of the sheet is variation `v` of slot `s`, row by row, left to right: the numbering of the `Tilemap`
 autotile rules (docs/AI_GUIDE.md, section 9.8).
 
+### Cutting a picture into tiles: `image.tileset.extract`
+
+The other way round: a mock-up, a level screenshot or a picture an AI drew becomes a tileset and the tilemap that rebuilds it.
+`image.tileset.extract {"image": "assets/art/mock.png", "tileSize": [16, 16], "tilemap": "assets/art/mock.tilemap.json"}` cuts the
+PNG into tiles of `tileSize` (starting at `offset`, `[0, 0]` by default), keeps every different tile once, in order of first
+appearance, and writes:
+
+- the tileset sheet `out` (default `<image>_tiles.png`, `columns` tiles per row, 8 by default), with its `assets.json` entry;
+- the grid, as tile values of the `Tilemap` component. A cell that is an earlier tile mirrored (`flips`, on by default) or turned
+  by 90, 180 or 270 degrees (`rotations`, off by default, square tiles only) reuses it, with the flip bits that `make_tile` writes
+  (`docs.components`, Tilemap field `tiles`). A fully transparent cell is `-1`. With `tilemap` the grid is written to that .json file
+  as the fields of a Tilemap component (`tileset`, `tileSize`, `columns`, `width`, `height`, `tiles` as rows); the result also
+  carries them when the map has up to 4096 cells.
+
+`tolerance` (0 to 255, default 0) is the largest difference of any channel that still makes two pixels equal, for a mock-up
+with noise or anti-aliasing; the first tile that matches wins, so the result is the same on every machine (a tolerance that
+would need more than 2^31 pixel comparisons is an error, never a slow run). A picture whose size from the offset is not a
+whole number of tiles is an error that names the size that fits, unless `crop` is true. The result reports `tiles`, `cells`,
+`reusedCells`, `transformedCells`, `emptyCells` and `maxError` (the largest channel difference between the picture and the
+grid drawn from the tiles; `exact` is true when it is 0, always so with tolerance 0).
+
 ### Fixing a rough sheet
 
 A sheet that came from an AI image, a video or a hand-cut grid usually plays with a wobble: the feet sit on a different row

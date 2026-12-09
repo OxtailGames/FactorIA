@@ -1528,6 +1528,7 @@
     "image.tile.set": "0.16.0",
     "image.tileset.build": "0.16.0",
     "image.tileset.check": "0.16.0",
+    "image.tileset.extract": "unreleased",
     "image.tileset.info": "0.16.0",
     "image.tileset.rules": "0.16.0",
     "image.to_pixel_art": "0.16.0",

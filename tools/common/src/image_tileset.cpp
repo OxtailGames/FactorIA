@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <cstdlib>
 #include <set>
+#include <unordered_map>
 
 #include "fa/scene/autotile.h"
+#include "fa/scene/tilemap.h"
 
 namespace fa {
 
@@ -320,6 +323,194 @@ Json tileset_terrain_json(const TilesetSpec& spec, const std::string& fallbackNa
 Json tileset_rules_file_json(const TilesetSpec& spec, const std::string& fallbackName) {
     return Json::object(
         {{"format", kTerrainsFormat}, {"terrains", Json::array({tileset_terrain_json(spec, fallbackName)})}});
+}
+
+}  // namespace fa
+
+// ---- image.tileset.extract: the pure part ----------------------------------------------------------------------------------------
+
+namespace fa {
+
+namespace {
+
+struct Orientation {
+    bool transpose, flipX, flipY;
+    int flags() const { return (transpose ? kTileTranspose : 0) | (flipX ? kTileFlipX : 0) | (flipY ? kTileFlipY : 0); }
+};
+
+// One pixel of `src` as a tile value says to draw it: the image is transposed first, then mirrored in x, then in y
+// (fa/scene/tilemap.h).
+Image oriented(const Image& src, const Orientation& o) {
+    Image out = src;
+    for (int y = 0; y < src.height; ++y)
+        for (int x = 0; x < src.width; ++x) {
+            int sx = x, sy = y;
+            if (o.flipY) sy = src.height - 1 - sy;
+            if (o.flipX) sx = src.width - 1 - sx;
+            if (o.transpose) std::swap(sx, sy);
+            std::copy_n(&src.rgba[(std::size_t(sy) * src.width + sx) * 4], 4,
+                        &out.rgba[(std::size_t(y) * src.width + x) * 4]);
+        }
+    return out;
+}
+
+// A fully transparent pixel has no colour: its RGB is zeroed so that two such pixels compare equal.
+void normalize_transparent(Image& img) {
+    for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4)
+        if (img.rgba[i + 3] == 0) img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = 0;
+}
+
+bool all_transparent(const Image& img) {
+    for (std::size_t i = 3; i < img.rgba.size(); i += 4)
+        if (img.rgba[i] != 0) return false;
+    return true;
+}
+
+bool within(const Image& a, const Image& b, int tolerance) {
+    for (std::size_t i = 0; i < a.rgba.size(); ++i)
+        if (std::abs(int(a.rgba[i]) - int(b.rgba[i])) > tolerance) return false;
+    return true;
+}
+
+std::string bytes_of(const Image& img) {
+    return std::string(reinterpret_cast<const char*>(img.rgba.data()), img.rgba.size());
+}
+
+}  // namespace
+
+Result<ExtractResult> extract_tiles(const Image& image, const ExtractOptions& o) {
+    if (o.tileWidth < 1 || o.tileHeight < 1)
+        return make_error("tileSize must be at least 1 x 1 pixels, got " + std::to_string(o.tileWidth) + " x " +
+                              std::to_string(o.tileHeight) + ".",
+                          "Give the size of one tile, for example [16, 16].");
+    if (o.rotations && o.tileWidth != o.tileHeight)
+        return make_error(std::format("/rotations: tiles of {} x {} pixels are not square, so they cannot be turned.",
+                                      o.tileWidth, o.tileHeight),
+                          "Set rotations to false (flips still work), or cut the picture into square tiles.");
+    if (o.tolerance < 0 || o.tolerance > 255)
+        return make_error("/tolerance: " + std::to_string(o.tolerance) + " is not between 0 and 255.",
+                          "Use 0 for exact copies; a few units (2 to 8) for pictures with a little noise.");
+    if (o.offsetX < 0 || o.offsetY < 0 || o.offsetX >= image.width || o.offsetY >= image.height)
+        return make_error(std::format("/offset: [{}, {}] is outside the picture, which is {} x {} pixels.", o.offsetX,
+                                      o.offsetY, image.width, image.height),
+                          "The offset is where the first tile starts, inside the picture.");
+    const int usableW = image.width - o.offsetX, usableH = image.height - o.offsetY;
+    const int cols = usableW / o.tileWidth, rows = usableH / o.tileHeight;
+    if (!o.crop && (usableW % o.tileWidth != 0 || usableH % o.tileHeight != 0))
+        return make_error(
+            std::format("The picture is {} x {} pixels from the offset ({}, {}), which is not a whole number of tiles "
+                        "of {} x {}.",
+                        usableW, usableH, o.offsetX, o.offsetY, o.tileWidth, o.tileHeight),
+            std::format("A size that fits is {} x {} pixels (crop the picture to it, or set crop: true to drop the "
+                        "remainder, or fix tileSize / offset).",
+                        std::max(cols, 1) * o.tileWidth, std::max(rows, 1) * o.tileHeight));
+    if (cols < 1 || rows < 1)
+        return make_error(
+            std::format("The picture ({} x {} pixels from the offset) is smaller than one tile of {} x {}.", usableW,
+                        usableH, o.tileWidth, o.tileHeight),
+            "Give a smaller tileSize.");
+
+    std::vector<Orientation> orients = {{false, false, false}};
+    if (o.rotations) {
+        orients.push_back({true, true, false});  // 90 clockwise
+        orients.push_back({false, true, true});  // 180
+        orients.push_back({true, false, true});  // 270
+        if (o.flips) {
+            orients.push_back({false, true, false});
+            orients.push_back({false, false, true});
+            orients.push_back({true, false, false});
+            orients.push_back({true, true, true});
+        }
+    } else if (o.flips) {
+        orients.push_back({false, true, false});
+        orients.push_back({false, false, true});
+        orients.push_back({false, true, true});
+    }
+
+    ExtractResult r;
+    r.gridWidth = cols;
+    r.gridHeight = rows;
+    r.grid.assign(std::size_t(cols) * rows, -1);
+    // exact matching: every orientation of every stored tile, by its bytes (first writer wins, so the order is deterministic)
+    std::unordered_map<std::string, int> known;
+    const std::uint64_t kMaxWork = std::uint64_t(1) << 31;
+    std::uint64_t work = 0;
+    const std::uint64_t tilePixels = std::uint64_t(o.tileWidth) * o.tileHeight * 4;
+    for (int cy = 0; cy < rows; ++cy)
+        for (int cx = 0; cx < cols; ++cx) {
+            Image cell;
+            cell.width = o.tileWidth;
+            cell.height = o.tileHeight;
+            cell.rgba.resize(std::size_t(o.tileWidth) * o.tileHeight * 4);
+            for (int y = 0; y < o.tileHeight; ++y)
+                std::copy_n(&image.rgba[(std::size_t(o.offsetY + cy * o.tileHeight + y) * image.width + o.offsetX +
+                                         std::size_t(cx) * o.tileWidth) *
+                                        4],
+                            std::size_t(o.tileWidth) * 4, &cell.rgba[std::size_t(y) * o.tileWidth * 4]);
+            const std::size_t slot = std::size_t(cy) * cols + cx;
+            if (all_transparent(cell)) {
+                ++r.emptyCells;
+                continue;
+            }
+            normalize_transparent(cell);
+            int found = -1;
+            if (o.tolerance == 0) {
+                auto it = known.find(bytes_of(cell));
+                if (it != known.end()) found = it->second;
+            } else {
+                for (std::size_t t = 0; t < r.tiles.size() && found < 0; ++t)
+                    for (const Orientation& ori : orients) {
+                        work += tilePixels;
+                        if (work > kMaxWork)
+                            return make_error(
+                                std::format("Matching the tiles with tolerance {} would take more than {} comparisons "
+                                            "({} cells, {} unique tiles so far).",
+                                            o.tolerance, kMaxWork, std::size_t(cols) * rows, r.tiles.size()),
+                                "Use tolerance 0, larger tiles, or a smaller picture: the limit is a count, so the "
+                                "same "
+                                "call fails on every machine.");
+                        if (within(cell, oriented(r.tiles[t], ori), o.tolerance)) {
+                            found = int(std::size_t(t) | std::size_t(ori.flags()));
+                            break;
+                        }
+                    }
+            }
+            if (found >= 0) {
+                r.grid[slot] = found;
+                ++r.reused;
+                if (tile_flags(found) != 0) ++r.transformed;
+                continue;
+            }
+            const int index = int(r.tiles.size());
+            r.grid[slot] = index;
+            if (o.tolerance == 0)
+                for (const Orientation& ori : orients)
+                    known.emplace(bytes_of(oriented(cell, ori)), index | ori.flags());
+            r.tiles.push_back(std::move(cell));
+        }
+    return r;
+}
+
+Image compose_tiles(const std::vector<Image>& tiles, const std::vector<int>& grid, int gridWidth, int gridHeight) {
+    Image out;
+    if (tiles.empty() || gridWidth < 1 || gridHeight < 1) return out;
+    const int tw = tiles[0].width, th = tiles[0].height;
+    out.width = gridWidth * tw;
+    out.height = gridHeight * th;
+    out.rgba.assign(std::size_t(out.width) * out.height * 4, 0);
+    for (int cy = 0; cy < gridHeight; ++cy)
+        for (int cx = 0; cx < gridWidth; ++cx) {
+            const int v = grid[std::size_t(cy) * gridWidth + cx];
+            const int index = tile_index(v);
+            if (index < 0 || index >= int(tiles.size())) continue;
+            const int f = tile_flags(v);
+            const Image t =
+                oriented(tiles[index], {(f & kTileTranspose) != 0, (f & kTileFlipX) != 0, (f & kTileFlipY) != 0});
+            for (int y = 0; y < th; ++y)
+                std::copy_n(&t.rgba[std::size_t(y) * tw * 4], std::size_t(tw) * 4,
+                            &out.rgba[(std::size_t(cy * th + y) * out.width + std::size_t(cx) * tw) * 4]);
+        }
+    return out;
 }
 
 }  // namespace fa

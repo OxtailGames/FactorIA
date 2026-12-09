@@ -2,11 +2,13 @@
 // generator (image.tileset.*): exact mask -> tile mapping of the 16 and 47 sets, seed variations, rules file, staleness.
 #include <doctest.h>
 
+#include <fstream>
 #include <set>
 
 #include "asset_test_helpers.h"
 #include "fa/core/json_schema.h"
 #include "fa/scene/autotile.h"
+#include "fa/scene/tilemap.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/image_tile.h"
 #include "fa/tooling/image_tileset.h"
@@ -780,4 +782,191 @@ TEST_CASE("image schema: the tile key and the tileset layer, as the code writes 
     Json badSet = built;
     badSet["layers"][0]["mode"] = "blob48";
     CHECK_FALSE(validate_json(*schema, badSet).empty());
+}
+
+// ---- image.tileset.extract ------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A 4 x 4 tile with no symmetry: its eight orientations are eight different pictures.
+Image asym_tile(int seed) {
+    Image t;
+    t.width = t.height = 4;
+    t.rgba.resize(4 * 4 * 4);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            std::uint8_t* px = &t.rgba[(std::size_t(y) * 4 + x) * 4];
+            px[0] = std::uint8_t((seed * 70 + x * 17) % 256);
+            px[1] = std::uint8_t((seed * 50 + y * 31) % 256);
+            px[2] = std::uint8_t((seed * 20 + x * y * 7 + x) % 256);
+            px[3] = 255;
+        }
+    return t;
+}
+
+// 3 unique tiles repeated, mirrored (cells with flipX / flipY) and turned (turns): 4 x 3 cells
+std::vector<int> mixed_grid(bool turns) {
+    return {make_tile(0),
+            make_tile(1),
+            make_tile(0, 0, true),
+            make_tile(2),
+            make_tile(1, 0, false, true),
+            make_tile(2, 0, true, true),
+            make_tile(0),
+            make_tile(1, 0, true),
+            make_tile(turns ? 0 : 2, turns ? 1 : 0),
+            make_tile(2),
+            make_tile(turns ? 1 : 0, turns ? 3 : 0),
+            make_tile(0, turns ? 2 : 0)};
+}
+
+Image picture_of(const std::vector<int>& grid) {
+    return compose_tiles({asym_tile(0), asym_tile(1), asym_tile(2)}, grid, 4, 3);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "extract_tiles: repeated, flipped and turned tiles give the unique ones, and rebuilding gives the same pixels") {
+    ExtractOptions o;
+    o.tileWidth = o.tileHeight = 4;
+    const Image flat = picture_of(mixed_grid(false));
+    auto r = extract_tiles(flat, o);  // flips on, rotations off
+    REQUIRE(r.ok());
+    CHECK(r->tiles.size() == 3);
+    CHECK(r->gridWidth == 4);
+    CHECK(r->gridHeight == 3);
+    CHECK(r->transformed > 0);
+    CHECK(compose_tiles(r->tiles, r->grid, r->gridWidth, r->gridHeight).rgba == flat.rgba);
+    // the same picture with flips off needs a tile for every mirrored copy
+    o.flips = false;
+    auto noFlips = extract_tiles(flat, o);
+    REQUIRE(noFlips.ok());
+    CHECK(noFlips->tiles.size() > 3);
+    CHECK(compose_tiles(noFlips->tiles, noFlips->grid, 4, 3).rgba == flat.rgba);
+
+    // turned tiles need rotations
+    const Image turned = picture_of(mixed_grid(true));
+    o.flips = true;
+    auto without = extract_tiles(turned, o);
+    REQUIRE(without.ok());
+    CHECK(without->tiles.size() > 3);
+    o.rotations = true;
+    auto with = extract_tiles(turned, o);
+    REQUIRE(with.ok());
+    CHECK(with->tiles.size() == 3);
+    CHECK(compose_tiles(with->tiles, with->grid, 4, 3).rgba == turned.rgba);
+    // rotations only (no flips) also rebuilds exactly
+    o.flips = false;
+    auto only = extract_tiles(turned, o);
+    REQUIRE(only.ok());
+    CHECK(compose_tiles(only->tiles, only->grid, 4, 3).rgba == turned.rgba);
+}
+
+TEST_CASE("extract_tiles: tolerance joins tiles that differ by noise, an empty cell is -1") {
+    Image img = picture_of(mixed_grid(false));
+    // noise of 2 in one channel of a copy of tile 0 (cell 6 is tile 0)
+    img.rgba[(std::size_t(8) * img.width + 0) * 4] = std::uint8_t(img.rgba[(std::size_t(8) * img.width + 0) * 4] + 2);
+    // cell (3, 2) becomes empty
+    for (int y = 8; y < 12; ++y)
+        for (int x = 12; x < 16; ++x) std::fill_n(&img.rgba[(std::size_t(y) * img.width + x) * 4], 4, std::uint8_t(0));
+    ExtractOptions o;
+    o.tileWidth = o.tileHeight = 4;
+    auto exact = extract_tiles(img, o);
+    REQUIRE(exact.ok());
+    CHECK(exact->tiles.size() == 4);
+    CHECK(exact->emptyCells == 1);
+    CHECK(exact->grid[11] == -1);
+    o.tolerance = 2;
+    auto near = extract_tiles(img, o);
+    REQUIRE(near.ok());
+    CHECK(near->tiles.size() == 3);
+    o.tolerance = 1;
+    CHECK(extract_tiles(img, o)->tiles.size() == 4);
+}
+
+TEST_CASE(
+    "extract_tiles: a size that is not a whole number of tiles says what fits, crop drops the rest, offset skips") {
+    Image img;
+    img.width = 10;
+    img.height = 8;
+    img.rgba.assign(10 * 8 * 4, 255);
+    ExtractOptions o;
+    o.tileWidth = o.tileHeight = 4;
+    auto bad = extract_tiles(img, o);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("10 x 8") != std::string::npos);
+    CHECK(bad.error().hint.find("8 x 8") != std::string::npos);
+    o.crop = true;
+    auto cropped = extract_tiles(img, o);
+    REQUIRE(cropped.ok());
+    CHECK(cropped->gridWidth == 2);
+    CHECK(cropped->tiles.size() == 1);
+    o.crop = false;
+    o.offsetX = 2;
+    auto shifted = extract_tiles(img, o);
+    REQUIRE(shifted.ok());
+    CHECK(shifted->gridWidth == 2);
+    o.tileHeight = 3;
+    o.rotations = true;
+    CHECK_FALSE(extract_tiles(img, o).ok());
+}
+
+TEST_CASE("image.tileset.extract: writes the tileset, the tilemap fields and the asset entry; errors teach") {
+    AssetsProject p;
+    const Image picture = picture_of(mixed_grid(true));
+    const auto png = encode_png(picture);
+    std::filesystem::create_directories(p.file("assets/art"));
+    {
+        std::ofstream f(p.file("assets/art/mock.png"), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    }
+    Json args = {{"image", "assets/art/mock.png"},
+                 {"tileSize", Json::array({4, 4})},
+                 {"rotations", true},
+                 {"tilemap", "assets/art/mock.tilemap.json"}};
+    const Json r = p.ok("image.tileset.extract", args);
+    CHECK(r["tiles"] == 3);
+    CHECK(r["cells"] == 12);
+    CHECK(r["exact"] == true);
+    CHECK(r["tileset"] == "assets/art/mock_tiles.png");
+    CHECK(r["tilemap"]["tiles"].size() == 3);
+    CHECK(r["transformedCells"].get<int>() > 0);
+    // the tileset sheet and the tilemap file rebuild the picture
+    const std::string sheetBytes = read_all(p.file("assets/art/mock_tiles.png"));
+    auto sheet = decode_image(reinterpret_cast<const std::uint8_t*>(sheetBytes.data()), sheetBytes.size());
+    REQUIRE(sheet.ok());
+    CHECK(sheet->width == 12);
+    const Json map = parse_json(read_all(p.file("assets/art/mock.tilemap.json")), "map").value();
+    CHECK(map["tileset"] == "assets/art/mock_tiles.png");
+    CHECK(map["columns"] == 3);
+    std::vector<Image> tiles;
+    for (int i = 0; i < 3; ++i) {
+        Image t;
+        t.width = t.height = 4;
+        t.rgba.resize(64);
+        for (int y = 0; y < 4; ++y)
+            std::copy_n(&sheet->rgba[(std::size_t(y) * sheet->width + i * 4) * 4], 16, &t.rgba[std::size_t(y) * 16]);
+        tiles.push_back(t);
+    }
+    std::vector<int> grid;
+    for (const Json& row : map["tiles"])
+        for (const Json& v : row) grid.push_back(v.get<int>());
+    CHECK(compose_tiles(tiles, grid, 4, 3).rgba == picture.rgba);
+    CHECK(p.manifest()["assets"]["assets/art/mock_tiles.png"]["provenance"]["kind"] == "image");
+
+    // a size that does not fit, a tile size missing, the source as the output
+    Json bad = args;
+    bad["tileSize"] = 5;
+    auto e = p.call("image.tileset.extract", bad);
+    REQUIRE_FALSE(e.ok);
+    CHECK(error_of(e).find("fits") != std::string::npos);
+    bad = args;
+    bad.erase("tileSize");
+    CHECK_FALSE(p.call("image.tileset.extract", bad).ok);
+    bad = args;
+    bad["out"] = "assets/art/mock.png";
+    e = p.call("image.tileset.extract", bad);
+    REQUIRE_FALSE(e.ok);
+    CHECK(error_of(e).find("/out") != std::string::npos);
 }

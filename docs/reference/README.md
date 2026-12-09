@@ -276,6 +276,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`image.tile.set`](commands/assets.md#imagetileset-modifies-state): Turn tile mode (wrap-around editing) on or off for an image document. _Since 0.16.0._
 - [`image.tileset.build`](commands/assets.md#imagetilesetbuild-modifies-state): Make an autotile tileset (16 or 47 tiles) from a few parts (inside, edge, corner), bake the sheet and write the Tilemap rules. _Since 0.16.0._
 - [`image.tileset.check`](commands/assets.md#imagetilesetcheck): Check an autotile tileset: every part is one tile big, and every pair of tiles that can touch in a map fits. _Since 0.16.0._
+- [`image.tileset.extract`](commands/assets.md#imagetilesetextract-modifies-state): Split a mock-up or level picture into its unique tiles and the tilemap that rebuilds it. _Not released yet._
 - [`image.tileset.info`](commands/assets.md#imagetilesetinfo): Explain the parts of an autotile tileset and list its tiles (slot, neighbours, position in the sheet). _Since 0.16.0._
 - [`image.tileset.rules`](commands/assets.md#imagetilesetrules-modifies-state): Write the Tilemap autotile rules file of a tileset layer (the recipe command that keeps it current). _Since 0.16.0._
 - [`image.to_pixel_art`](commands/assets.md#imageto_pixel_art-modifies-state): Turn a painted, generated or imported picture (a layer or a PNG) into palette-exact pixel art: area-aware downscale, quantize, clean up, into an indexed layer. _Since 0.16.0._
