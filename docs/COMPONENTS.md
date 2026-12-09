@@ -1388,6 +1388,22 @@ A visual effect placed in the scene, like a prefab (docs/PARTICLES.md, "Effect d
 | `time` | float | `0.0` | Runtime: seconds into the effect (before `speed`: the document's own clock). Assign to seek forward. Range 0.0..1000000.0. Runtime-only (not saved). |
 | `duration` | float | `0.0` | Runtime: length of the effect in seconds, from the document; 0 until the document is read. Read-only. Runtime-only (not saved). |
 
+### Timeline
+
+Not released yet (on main after 0.49.0).
+
+A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. Property tracks move any field of any entity (a camera track moves the Camera component), animation items start clips, and cards (text), fades, sounds, music, events for scripts and a few commands happen at their time. `autoplay` starts it when the scene starts, or set `playing` to true (also `timeline.play`, and `fa.timeline.play()` in scripts); `factoria run --record-video` records it. Entity names in the document are resolved from this entity down (or by id). The time follows the game clock (it pauses with time.scale 0) and uses no clock or random numbers of its own: the same timeline at the same steps does the same on every run.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `path` | asset (timeline) | `""` | Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it starts that timeline from the beginning. A file that is missing or has errors is logged once with the JSON pointer of the first problem (`timeline.check` lists them all) and nothing plays. |
+| `autoplay` | bool | `false` | True: the timeline starts by itself the first time the system sees this entity (scene start, or spawn). False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true. |
+| `loop` | bool | `false` | True: at the end the timeline starts again from the beginning (the items at time 0 fire again). False (default): it ends, holds its last frame and `playing` becomes false. |
+| `speed` | float | `1.0` | Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. Range 0.05..20.0. |
+| `playing` | bool | `false` | Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause. Becomes false when a timeline that does not loop ends. Runtime-only (not saved). |
+| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek: the property tracks jump there and no sound, event or command in between fires. Range 0.0..1000000.0. Runtime-only (not saved). |
+| `duration` | float | `0.0` | Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only. Runtime-only (not saved). |
+
 ## UI
 
 ### CameraView
@@ -24042,6 +24058,49 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
+   * A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. Property tracks move any field of any entity (a camera track moves the Camera component), animation items start clips, and cards (text), fades, sounds, music, events for scripts and a few commands happen at their time. `autoplay` starts it when the scene starts, or set `playing` to true (also `timeline.play`, and `fa.timeline.play()` in scripts); `factoria run --record-video` records it. Entity names in the document are resolved from this entity down (or by id). The time follows the game clock (it pauses with time.scale 0) and uses no clock or random numbers of its own: the same timeline at the same steps does the same on every run.
+   * 
+   * Category: 2D
+   * @since unreleased
+   */
+  export interface TimelineComponent {
+    /**
+     * Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it starts that timeline from the beginning. A file that is missing or has errors is logged once with the JSON pointer of the first problem (`timeline.check` lists them all) and nothing plays. (asset path: timeline)
+     * @since unreleased
+     */
+    path: string;
+    /**
+     * True: the timeline starts by itself the first time the system sees this entity (scene start, or spawn). False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true.
+     * @since unreleased
+     */
+    autoplay: boolean;
+    /**
+     * True: at the end the timeline starts again from the beginning (the items at time 0 fire again). False (default): it ends, holds its last frame and `playing` becomes false.
+     * @since unreleased
+     */
+    loop: boolean;
+    /**
+     * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed.
+     * @since unreleased
+     */
+    speed: number;
+    /**
+     * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause. Becomes false when a timeline that does not loop ends.
+     * @since unreleased
+     */
+    playing: boolean;
+    /**
+     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek: the property tracks jump there and no sound, event or command in between fires.
+     * @since unreleased
+     */
+    time: number;
+    /**
+     * Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only.
+     * @since unreleased
+     */
+    readonly duration: number;
+  }
+  /**
    * A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. The camera is rendered into an image of the size of the rectangle (its aspect follows it; Camera.viewport is ignored) before the frame's UI is drawn, then that image is drawn in the rectangle. Give the camera primary = false, or it also draws in the main view; the camera and the widget must both be active. The background is drawn at `layer`, the picture at `layer` + 1: a widget meant to sit over the picture needs a layer of at least `layer` + 2. Camera.lighting = "studio" lights it with its own key, fill and rim lights, wherever it stands. bloom and colorFilter of the camera's PostProcess are ignored (the frame has one set of post effects). A pointer press, drag, release and the wheel over it are the game event `ui.viewPointer` ({id, phase, x, y, u, v, dx, dy, wheel}; `ui.on("viewPointer", fn)` in scripts) so a script can turn what it shows. It is a widget for hit-testing (it blocks clicks to the world below it) but is not focusable. Costs one more render pass per view per frame, and the image per view: keep it as small as the picture needs (see `resolution`). Defaults: 320 x 240, no background colour.
    * 
    * Category: UI
@@ -25756,6 +25815,7 @@ declare module "factoria" {
     Captions: CaptionsComponent;
     Video: VideoComponent;
     Vfx: VfxComponent;
+    Timeline: TimelineComponent;
     CameraView: CameraViewComponent;
     Chart: ChartComponent;
     Script: ScriptComponent;
@@ -25829,6 +25889,7 @@ declare module "factoria" {
     Captions: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; maxLines?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; font?: string; fontSize?: number; textColor?: ColorLike; speakerColor?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; spacing?: number };
     Video: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; path?: string; autoplay?: boolean; loop?: boolean; volume?: number; bus?: string; fit?: "contain" | "cover" | "stretch"; tint?: ColorLike; playing?: boolean; time?: number };
     Vfx: { effect?: string; autoplay?: boolean; playing?: boolean; loop?: boolean; autoDestroy?: boolean; speed?: number; time?: number };
+    Timeline: { path?: string; autoplay?: boolean; loop?: boolean; speed?: number; playing?: boolean; time?: number };
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };

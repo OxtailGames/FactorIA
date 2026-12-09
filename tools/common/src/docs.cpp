@@ -196,6 +196,10 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi})},
         {"animation-tweens", "Animation pages: tween() and ease, two worked examples, what is not there yet.",
          aud({kGameAi})},
+        {"animation-timeline",
+         "Animation pages: *.timeline.json documents (the Timeline component): tracks, items, the format and its "
+         "errors.",
+         aud({kGameAi})},
         {"assets", "Generate, import and ship textures, models, sounds and other assets.", aud({kGameAi, kUser})},
         {"assets-generate", "Assets without a provider: house style, sounds, materials and SVG pictures.",
          aud({kGameAi, kUser})},

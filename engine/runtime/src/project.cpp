@@ -29,6 +29,7 @@ std::string asset_type_of(std::string_view path) {
     if (ends_with(p, ".prefab.json")) return "prefab";
     if (ends_with(p, ".material.json")) return "material";
     if (ends_with(p, ".vfx.json")) return "vfx";
+    if (ends_with(p, ".timeline.json")) return "timeline";
     const auto dot = p.rfind('.');
     const auto slash = p.find_last_of('/');
     if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "other";
