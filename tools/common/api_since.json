@@ -1504,6 +1504,7 @@
     "image.normal.generate": "0.34.0",
     "image.paint": "0.16.0",
     "image.palette": "0.16.0",
+    "image.palette.generate": "unreleased",
     "image.palette.import": "0.46.0",
     "image.palette.list": "0.46.0",
     "image.palette.move": "0.16.0",
