@@ -7027,7 +7027,7 @@ Every finding has `message` (what is wrong, with the parts and bounds), `hint` (
 
 ### `model.compare_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ.
 
@@ -8251,7 +8251,7 @@ The run ends with `ended`: "won" or "lost" (the hook returned { end } or the gam
 
 ### `play.best_window` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers).
 
@@ -9273,7 +9273,7 @@ The renderer draws "stretch", "spatial" (an edge-adaptive upscale and a contrast
 
 ### `review.build_to` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Build or change a scene towards a reference picture or video: a loop of review.fix_step, each step kept only if it wins a blind A/B, under a budget, until the differences stop falling.
 
@@ -9281,7 +9281,7 @@ Capabilities: read, writeProject, network, process, spend
 
 Spends model calls and changes the project (docs/ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md, "Compare with a reference"). The reference is a target for look and layout: nothing of it is copied into the game. A checkpoint "review.build_to start" is made first, then up to maxSteps times review.fix_step runs (each step has its own checkpoint and a blind A/B that keeps or restores it). Above limits.askAboveUsd, or with a price that is not known, and without `approved`, it returns {needsApproval, message, plan, next} and does nothing: show the plan to the user and pass approved:true only when they say yes.
 
-Each step: review.compare measures, the artCritic words ONE fix, the artist applies it. After a step that was not kept the next one fixes the next biggest difference instead of the same one. The run stops when maxSteps are done (stoppedBecause max_steps), the budget is spent (budget), the total of the measured severities did not fall for 2 kept steps in a row or 3 steps in a row were not kept (plateau), nothing measurable is left to fix (nothing_to_fix), a step failed (step_failed, its error in `error`) or the run was cancelled (cancelled): the project is then the state after the last kept step, except when the restore of the step failed (error code restore_failed): the project then holds the artist's edit, the state after the last kept step is the step's checkpoint named in `error` and startCheckpoint undoes the run. What a failed or cancelled step spent counts in totalCostUsd and in the budget. The estimate (maxSteps x a step: the critic's wording, two judge answers and the artist's turns) above limits.maxCostUsd is an error. In the editor the user answers a card instead of `approved`. A run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30, so maxSteps is at most 14: the start checkpoint is never evicted by its own run. A gameplay video reference gives layout, camera, HUD and motion through its brief. Arguments: reference (a project picture or .mpg video, or an authority name; as review.compare), scene, at (ONE moment in engine seconds, default 0), maxSteps (1..14, default 6), maxCostUsd (the most the whole run may spend; each step gets what is left; the two judge answers of every step are NOT counted against it and the artist's last call can pass it, so the run can cost a little more; 0 or none: the project's limit, else only maxSteps bounds the run; a model whose price is not known counts as 0, so then only maxSteps does), maxTurns (the artist's per step, default 12), approved. Result: {steps:[{i, dimension, outcome, kept, totalBefore, totalAfter (the project's total after the step: the same as totalBefore when it was not kept), attemptedTotal, costUsd, picture, instruction, fixDir, checkpoint}], stoppedBecause, startCheckpoint, totalCostUsd, estimate:{usd, basis}, reference, start:{picture, differences, total}, final:{picture, differences, total}, dir (.factoria/review/build-NNNN/ with sheet.png: the reference and the game at the start and after each step, tiles numbered 0 = start, 1.. = steps, and build.json), warnings, nextSteps, $image}. totalBefore/After is the sum of the severities (0..1 each) review.compare measured; a dimension it could not measure counts nothing. TO UNDO THE WHOLE RUN: checkpoint.restore {"id": startCheckpoint} (it restores every project file except .factoria/). Progress is reported once per step. One run at a time per process. Not tested against a real model: what the critic words and the judge picks depend on it. Example: {"reference":"references/mood.png","maxSteps":4,"maxCostUsd":3}
+Each step: review.compare measures, the artCritic words ONE fix, the artist applies it. After a step that was not kept the next one fixes the next biggest difference instead of the same one. The run stops when maxSteps are done (stoppedBecause max_steps), the budget is spent (budget), the total of the measured severities did not fall for 2 kept steps in a row or 3 steps in a row were not kept (plateau), nothing measurable is left to fix (nothing_to_fix), a step failed (step_failed, its error in `error`) or the run was cancelled (cancelled): the project is then the state after the last kept step, except when the restore of the step failed (error code restore_failed): the project then holds the artist's edit, the state after the last kept step is the step's checkpoint named in `error` and startCheckpoint undoes the run. What a failed or cancelled step spent counts in totalCostUsd and in the budget. The estimate (maxSteps x a step: the critic's wording, two judge answers and the artist's turns) above limits.maxCostUsd is an error. In the editor the user answers a card instead of `approved`. A run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30, so maxSteps is at most 14: the start checkpoint is never evicted by its own run. A gameplay video reference gives layout, camera, HUD and motion through its brief. Arguments: reference (a project picture or .mpg video, or an authority name; as review.compare), scene, at (ONE moment in engine seconds, default 0), maxSteps (1..14, default 6), maxCostUsd (the most the whole run may spend; each step gets what is left; a step's two judge answers are not counted inside that step's own cap, but they count in totalCostUsd and in what the next steps get; the artist's last call can pass it, so the run can cost a little more; 0 or none: the project's limit, else only maxSteps bounds the run; a model whose price is not known counts as 0, so then only maxSteps does), maxTurns (the artist's per step, default 12), approved. Result: {steps:[{i, dimension, outcome, kept, totalBefore, totalAfter (the project's total after the step: the same as totalBefore when it was not kept), attemptedTotal, costUsd, picture, instruction, fixDir, checkpoint}], stoppedBecause, startCheckpoint, totalCostUsd, estimate:{usd, basis}, reference, start:{picture, differences, total}, final:{picture, differences, total}, dir (.factoria/review/build-NNNN/ with sheet.png: the reference and the game at the start and after each step, tiles numbered 0 = start, 1.. = steps, and build.json), warnings, nextSteps, $image}. totalBefore/After is the sum of the severities (0..1 each) review.compare measured; a dimension it could not measure counts nothing. TO UNDO THE WHOLE RUN: checkpoint.restore {"id": startCheckpoint} (it restores every project file except .factoria/). Progress is reported once per step. One run at a time per process. Not tested against a real model: what the critic words and the judge picks depend on it. Example: {"reference":"references/mood.png","maxSteps":4,"maxCostUsd":3}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9289,7 +9289,7 @@ Each step: review.compare measures, the artCritic words ONE fix, the artist appl
 | `scene` | string | no | Project path of the scene to build or change. Default: the project's mainScene. |
 | `at` | number | no | The moment compared at every step, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0. |
 | `maxSteps` | integer | no | Most review.fix_step rounds. Default 6. At most 14: a run makes at most 1 + 2 x maxSteps checkpoints and the project keeps the newest 30. |
-| `maxCostUsd` | number | no | Most US dollars the critic and the artist may spend in the whole run; the judge answers (two vision calls per step) are not counted and the artist's last call can pass it, so the run can cost a little more. Default: the project's limits.maxCostUsd, and without one only maxSteps bounds the run. |
+| `maxCostUsd` | number | no | Most US dollars the critic and the artist may spend in the whole run; a step's two judge answers (vision calls) are not counted inside that step's own cap but count in totalCostUsd and in what the next steps get, and the artist's last call can pass it, so the run can cost a little more. Default: the project's limits.maxCostUsd, and without one only maxSteps bounds the run. |
 | `maxTurns` | integer | no | Most turns of the artist's run in each step. Default 12. |
 | `approved` | boolean | no | The USER said yes to this run, after a needsApproval answer showed them the plan and the estimate. Never set it unless the user approved this run in this conversation. In the editor the user answers a card and this is ignored. Default false. |
 
@@ -9314,7 +9314,7 @@ A sheet nobody has answered, the files of the picked item and every chosen file 
 
 ### `review.compare` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Capture the game next to a reference picture or video and list the biggest differences: palette, value, saturation, silhouette and UI scale.
 
@@ -9333,7 +9333,7 @@ The game is started headless (fixed steps, engine time), loaded at `scene` and c
 
 ### `review.fix_step` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 One round of making the game closer to a reference: the art critic words a fix for the biggest measured difference, the artist applies it, and the change stays only if it wins a blind A/B.
 
@@ -10534,7 +10534,7 @@ Shows what `storage.get/set` keeps for this project: each key with `inMemory`, `
 
 ### `style.add_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated.
 
@@ -10566,7 +10566,7 @@ Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets
 
 ### `style.reference_brief` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm.
 

@@ -2288,7 +2288,7 @@ Every finding has `message` (what is wrong, with the parts and bounds), `hint` (
 
 ## `model.compare_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure how a model document's silhouette matches a reference picture seen from the same side: overlap, outline distance, and both per band of the height, with a picture of where they differ.
 
@@ -3545,7 +3545,7 @@ Moves the weights of each vertex towards the average of the vertices that share 
 
 ## `style.add_reference` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Add a reference picture or video to the house style (assets.json style.references), with the dimensions it rules and a note; an entry with the same path is updated.
 
@@ -3577,7 +3577,7 @@ Adds {path, rules} to `style.ignore` of assets.json, so the style checks (assets
 
 ## `style.reference_brief` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Measure a style reference (a picture or an .mpg video) into a contact sheet and a short brief the artist and the critic read: palette, value range and, for a video, its cut rhythm.
 

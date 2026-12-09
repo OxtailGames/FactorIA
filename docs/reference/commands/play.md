@@ -27,7 +27,7 @@ The run ends with `ended`: "won" or "lost" (the hook returned { end } or the gam
 
 ## `play.best_window` (modifies state)
 
-Not released yet (on main after 0.49.0).
+Since 0.50.0.
 
 Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers).
 
