@@ -129,7 +129,8 @@ TEST_CASE("skills: every engine skill is a valid skill whose folder is its name"
     const std::vector<std::string> names = engine_skill_names();
     REQUIRE(names.size() >= 11);
     CHECK(std::is_sorted(names.begin(), names.end()));
-    for (const char* expected : {"make-art", "make-audio", "review-ready", "custom-shaders", "tile-levels"})
+    for (const char* expected :
+         {"make-art", "make-audio", "review-ready", "custom-shaders", "tile-levels", "pixel-art-rules"})
         CHECK(std::find(names.begin(), names.end(), expected) != names.end());
     for (const std::string& name : names) {
         CAPTURE(name);
@@ -144,6 +145,7 @@ TEST_CASE("skills: every engine skill is a valid skill whose folder is its name"
         CHECK(fm->description.size() <= 160);  // one line of every prompt
         CHECK_FALSE(trim(fm->body).empty());
     }
+    CHECK(engine_skill_read("pixel-art-rules", "checklist.md").has_value());
     CHECK(engine_skill_files("no-such-skill").empty());
     CHECK_FALSE(engine_skill_read("no-such-skill").has_value());
     CHECK(engine_skill_read("review-ready", "review-md-template.md").has_value());

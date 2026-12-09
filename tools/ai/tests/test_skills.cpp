@@ -158,7 +158,10 @@ TEST_CASE("skills: engine skills go to the roles whose work they are about") {
     CHECK(contains(names_for(all, "worker"), "review-ready"));
     CHECK(names_for(all, "fast").empty());      // tiny edits need no guide
     CHECK(names_for(all, "reviewer").empty());  // the critics and reviewers only look
-    CHECK(names_for(all, "artCritic").empty());
+    CHECK(contains(names_for(all, "artist"), "pixel-art-rules"));
+    CHECK(contains(names_for(all, "artCritic"), "pixel-art-rules"));  // the only skill the critic is offered
+    CHECK_FALSE(contains(names_for(all, "artCritic"), "make-art"));
+    CHECK_FALSE(contains(names_for(all, "reviewer"), "pixel-art-rules"));
     for (const std::string& name : fa::engine_skill_names()) {
         CAPTURE(name);
         CHECK_FALSE(engine_skill_default_roles(name).empty());

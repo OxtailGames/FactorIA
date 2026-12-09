@@ -46,6 +46,8 @@ struct Review {
     std::string summary;  // one sentence (from the block)
     double score = -1;    // 0..10; < 0 = the reviewer gave none
     std::vector<std::pair<std::string, double>> subScores;
+    // The art critic's per-rule grades of a pixel-art game ({rule: {score, note}}); null when the report has none.
+    Json pixelArt;
     double costUsd = 0;
     Json to_json() const;
     static Review from_json(const Json& j);
@@ -56,6 +58,7 @@ struct ParsedReport {
     std::string summary;
     double score = -1;  // clamped to 0..10; -1 when the block is missing or has no number
     std::vector<std::pair<std::string, double>> subScores;
+    Json pixelArt;  // the block's `pixelArt` object when it is one, else null (older answers have none)
 };
 // Splits a reviewer's final message into its text and the last fenced ```json block ({score, subScores, summary}).
 ParsedReport parse_review_report(std::string_view finalText);
