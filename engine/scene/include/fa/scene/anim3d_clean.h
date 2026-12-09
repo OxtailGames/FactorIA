@@ -7,7 +7,7 @@
 // quaternions, so no gimbal flips); (2) the stretches where a foot stands are found from the data (`detectContacts`): its height is
 // near its lowest and its horizontal speed, relative to the ground (the clip's `groundSpeed`), is under a limit for a minimum time;
 // (3) the root is pulled back to the box around the planted feet where it strays (`rootOverFeet`); (4) each foot is held where it
-// landed (the average planted position) with the two-bone solver of ik3d.h, blended in and out over a few frames (`lockFeet`);
+// stood before the root moved (the average planted position) with the two-bone solver of ik3d.h, blended in and out over a few frames (`lockFeet`);
 // (5) keys are removed while the curve stays within `errorBudget` degrees (rotations) and `translationBudget` units (translations
 // and scales). The result is a clip of linear keys; the first and last frame, the frames of the events and the edges of the
 // contacts are always kept.
@@ -25,8 +25,9 @@ namespace fa {
 struct CleanOptions {
     float jitter =
         0.0f;  // 0..1: strength of the smoothing (0 = none; 1 = a Gaussian of 3 frames, which also rounds real peaks)
-    bool lockFeet = false;        // hold each foot still on the ground while its contact lasts (needs contacts)
-    bool rootOverFeet = false;    // keep the root over the planted feet (no floating or sliding pelvis; needs contacts)
+    bool lockFeet = false;  // hold each foot still on the ground while its contact lasts (needs contacts)
+    bool rootOverFeet =
+        false;  // keep the root over the planted feet (no floating or sliding pelvis; needs contacts and lockFeet, which puts the feet back where they stood)
     bool detectContacts = false;  // find the foot contacts from the motion and put them in the clip
     bool mergeContacts =
         true;  // with detectContacts: keep the contacts the clip already has too (false = replace them)
@@ -38,7 +39,8 @@ struct CleanOptions {
     float contactSpeed = 0.3f;    // model units per second: the fastest a planted foot may move relative to the ground
     float minContactTime = 0.1f;  // seconds a foot must stay down to count as a contact
     int blendFrames = 3;          // frames a lock takes to blend in and out at the ends of a contact
-    float supportMargin = 0.2f;   // model units the root may stray from the box around the planted feet (rootOverFeet)
+    float supportMargin =
+        0.4f;  // model units the root may stray from the box around the planted feet (rootOverFeet); a walk's heel strike has the foot ~0.35 ahead of the pelvis
 };
 
 struct CleanTrackReport {
@@ -51,7 +53,9 @@ struct CleanTrackReport {
 };
 
 struct CleanReport {
-    int keysBefore = 0, keysAfter = 0;
+    int keysBefore = 0,
+        keysAfter =
+            0;  // keysBefore counts the keys of the tracks that play: a repeated bone and channel counts once (the last)
     float maxRotationError =
         0.0f;  // degrees, over every rotation track and frame: how far the result is from the source
     float footSkateBefore = 0.0f,
@@ -81,8 +85,9 @@ struct FootSkateReport {
         float slidePerSecond =
             0.0f;  // model units per second: the horizontal path of the foot over the contact / its length
         float worstSlide = 0.0f;  // model units, the largest horizontal distance from where the contact began
+        bool known = true;        // false: the rig has no bone `bone`, so the contact was not measured (slide 0)
     };
-    std::vector<Foot> feet;  // one entry per contact of the clip, in the clip's order
+    std::vector<Foot> feet;  // one entry per contact of the clip, in the clip's order (also the ones of unknown bones)
     std::string worstBone;   // the foot of the largest worstSlide ("" = no contacts)
     float worstSlide = 0.0f;
 };

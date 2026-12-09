@@ -9,6 +9,7 @@
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_clean.h"
 #include "fa/scene/anim3d_gen.h"
+#include "fa/scene/ik3d.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/rig_doc.h"
@@ -179,7 +180,11 @@ TEST_CASE("anim3d_clean: a noisy walk with a sliding foot comes out smooth, plan
     INFO("rms before " << before << " after " << after);
     CHECK(after < 0.8f * before);
     // The feet lock re-solves the legs but keeps them within a few tens of degrees of the noisy source.
-    CHECK(r->report.maxRotationError < 25.0f);  // the knees: a 3 cm pelvis drift and noise on nearly straight legs
+    bool worstNote = false;  // the report names the track that changed most
+    for (const std::string& n : rep.notes)
+        worstNote = worstNote || n.find("changed most from the source") != std::string::npos;
+    CHECK(worstNote);
+    CHECK(r->report.maxRotationError < 10.0f);  // the knees: noise on nearly straight legs and a 3 cm pelvis drift
 
     // Contacts match the generator's.
     for (const Anim3DContact& t : truth.contacts) {
@@ -313,4 +318,295 @@ TEST_CASE("anim3d_clean: the ground speed is measured from the planted feet when
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
     CHECK(r->clip.groundSpeed == doctest::Approx(truthSpeed).epsilon(0.05));
     CHECK(r->report.feet.size() == 2);
+}
+
+namespace {
+
+float wrap_near(float v, float ref) {
+    while (v - ref > 180.0f) v -= 360.0f;
+    while (v - ref < -180.0f) v += 360.0f;
+    return v;
+}
+
+Anim3DTrack& track_of(Anim3DClip& c, const char* bone, Anim3DChannel ch) {
+    for (Anim3DTrack& t : c.tracks)
+        if (t.bone == bone && t.channel == ch) return t;
+    c.tracks.push_back({bone, ch, {}});
+    Anim3DTrack& t = c.tracks.back();
+    if (!c.tracks.empty() && c.tracks.size() > 1)
+        for (const ClipKey& k : c.tracks.front().keys) {
+            ClipKey z;
+            z.t = k.t;
+            t.keys.push_back(z);
+        }
+    return t;
+}
+
+Vec3 foot_at(const Anim3DClip& c, const Baked& b, const char* bone, float t) {
+    const Anim3DBinding bind = bind_anim3d(c, *b.sk);
+    Pose pose = b.rig.rest;
+    sample_anim3d(c, bind, *b.sk, t, pose);
+    return pose_frame(*b.sk, pose).pos[std::size_t(b.sk->find_node(bone))];
+}
+
+// A dense walk whose root drifts `dx` along x while the feet stay where they were in the world (the legs are re-solved).
+Anim3DClip drifted(const Baked& b, const Anim3DClip& dense, float dx) {
+    Anim3DClip out = dense;
+    const SkeletonAsset& sk = *b.sk;
+    const Anim3DBinding bind = bind_anim3d(dense, sk);
+    const int root = sk.find_node("root");
+    REQUIRE(root >= 0);
+    Anim3DTrack& rt = track_of(out, "root", Anim3DChannel::Translation);
+    const std::size_t n = dense.tracks.front().keys.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const float t = dense.tracks.front().keys[i].t;
+        Pose pose = b.rig.rest;
+        sample_anim3d(dense, bind, sk, t, pose);
+        const PoseFrame f0 = pose_frame(sk, pose);
+        pose.translation[std::size_t(root)] = pose.translation[std::size_t(root)] + Vec3{dx, 0.0f, 0.0f};
+        for (const char* side : {"_l", "_r"}) {
+            const int th = sk.find_node(std::string("thigh") + side), sh = sk.find_node(std::string("shin") + side),
+                      ft = sk.find_node(std::string("foot") + side);
+            const PoseFrame f = pose_frame(sk, pose);
+            auto sol = solve_two_bone(sk, pose, th, sh, ft, f0.pos[std::size_t(ft)], f.pos[std::size_t(sh)], 1.0f,
+                                      f0.rot[std::size_t(ft)]);
+            REQUIRE(sol.ok());
+            for (int nd : {th, sh, ft}) {
+                Anim3DTrack& tr = track_of(out, sk.nodes[std::size_t(nd)].name.c_str(), Anim3DChannel::Rotation);
+                const Vec3 e =
+                    normalize(sk.nodes[std::size_t(nd)].rotation.conjugate() * pose.rotation[std::size_t(nd)])
+                        .to_euler_deg();
+                ClipKey& k = tr.keys[i];
+                k.value = {wrap_near(e.x, k.value[0]), wrap_near(e.y, k.value[1]), wrap_near(e.z, k.value[2]), 0.0f};
+            }
+        }
+        const Vec3 tv = pose.translation[std::size_t(root)] - sk.nodes[std::size_t(root)].translation;
+        rt.keys[i].value = {tv.x, tv.y, tv.z, 0.0f};
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("anim3d_clean: a root that drifted out of the support comes back over the feet and the feet stay put") {
+    const Baked& p = *person();
+    const Anim3DClip walk = dense_copy(generate(p, "walk"), 30.0f);
+    const Anim3DClip far = drifted(p, walk, 0.4f);
+    // The drifted clip has the feet where they were, the root 0.4 away.
+    const float tc =
+        walk.contacts[0].from + 0.5f * (walk.contacts[0].to - walk.contacts[0].from +
+                                        (walk.contacts[0].to < walk.contacts[0].from ? walk.duration : 0.0f));
+    const float t0 = std::fmod(tc, walk.duration);
+    const char* footBone = walk.contacts[0].bone.c_str();
+    const Vec3 before = foot_at(walk, p, footBone, t0), driftedFoot = foot_at(far, p, footBone, t0);
+    REQUIRE(std::fabs(before.x - driftedFoot.x) < 0.08f);
+
+    CleanOptions opt;
+    opt.lockFeet = true;
+    opt.rootOverFeet = true;
+    opt.supportMargin = 0.05f;
+    opt.errorBudget = 0.0f;
+    opt.translationBudget = 0.0f;
+    auto r = clean_anim3d(far, p.rig, opt);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    bool pulled = false;
+    for (const std::string& n : r->report.notes) pulled = pulled || n.find("pulled the root back") != std::string::npos;
+    CHECK(pulled);
+
+    // Mid-contact the root is back within the margin of the planted feet, and the foot has not moved with it.
+    const Vec3 after = foot_at(r->clip, p, footBone, t0);
+    const Vec3 rootAfter = foot_at(r->clip, p, "root", t0), rootFar = foot_at(far, p, "root", t0);
+    INFO("root " << rootFar.x << " -> " << rootAfter.x << ", foot " << before.x << " -> " << after.x);
+    CHECK(std::fabs(after.x - driftedFoot.x) < 0.03f);
+    CHECK(std::fabs(rootFar.x - rootAfter.x) > 0.1f);
+    CHECK(std::fabs(rootAfter.x - after.x) < 0.3f);
+    CHECK(r->report.worstSlideAfter < 0.05f);
+}
+
+TEST_CASE("anim3d_clean: rootOverFeet without lockFeet is refused with a pointer") {
+    const Baked& p = *person();
+    CleanOptions opt;
+    opt.rootOverFeet = true;
+    auto r = clean_anim3d(generate(p, "walk"), p.rig, opt);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/options/rootOverFeet") != std::string::npos);
+    CHECK(r.error().hint.find("lockFeet") != std::string::npos);
+}
+
+TEST_CASE("anim3d_clean: a clip that floats or holds its feet up gets no contact") {
+    const Baked& p = *person();
+    Anim3DClip fly = dense_copy(generate(p, "walk"), 30.0f);
+    fly.contacts.clear();
+    Anim3DTrack& rt = track_of(fly, "root", Anim3DChannel::Translation);
+    for (ClipKey& k : rt.keys) k.value[1] += 1.0f;  // the whole body a unit up: nothing stands on the ground
+    CleanOptions opt;
+    opt.detectContacts = true;
+    opt.lockFeet = true;
+    auto r = clean_anim3d(fly, p.rig, opt);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    CHECK(r->clip.contacts.empty());
+    bool said = false;
+    for (const std::string& n : r->report.notes) said = said || n.find("no contact for") != std::string::npos;
+    CHECK(said);
+}
+
+TEST_CASE("anim3d_clean: quaternion clips with opposite signs are smoothed along the short way") {
+    const Baked& p = *person();
+    Anim3DClip q = dense_copy(generate(p, "walk"), 30.0f);
+    q.quat = true;
+    std::uint32_t seed = 7;
+    for (Anim3DTrack& t : q.tracks) {
+        if (t.channel != Anim3DChannel::Rotation) continue;
+        int i = 0;
+        for (ClipKey& k : t.keys) {
+            const Quat r = Quat::from_euler_deg({k.value[0] + noise(seed), k.value[1], k.value[2]});
+            const float sign = (i++ % 3 == 1) ? -1.0f : 1.0f;  // q and -q are the same rotation
+            k.value = {sign * r.x, sign * r.y, sign * r.z, sign * r.w};
+        }
+    }
+    // The same rotations with every sign as the first key has it.
+    Anim3DClip same = q;
+    for (Anim3DTrack& t : same.tracks)
+        for (ClipKey& k : t.keys)
+            if (t.channel == Anim3DChannel::Rotation && k.value[3] < 0.0f)
+                k.value = {-k.value[0], -k.value[1], -k.value[2], -k.value[3]};
+    CleanOptions opt;
+    opt.jitter = 0.3f;
+    auto r = clean_anim3d(q, p.rig, opt);
+    auto rs = clean_anim3d(same, p.rig, opt);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    REQUIRE(rs.ok());
+    CHECK(r->clip.quat);
+    CHECK(r->report.maxRotationError == doctest::Approx(rs->report.maxRotationError).epsilon(0.02));
+    for (const Anim3DTrack& t : r->clip.tracks) {
+        if (t.channel != Anim3DChannel::Rotation) continue;
+        for (std::size_t i = 0; i < t.keys.size(); ++i) {
+            const auto& v = t.keys[i].value;
+            CHECK(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]) ==
+                  doctest::Approx(1.0f).epsilon(1e-3));
+            if (i > 0) {
+                const auto& u = t.keys[i - 1].value;
+                CHECK(u[0] * v[0] + u[1] * v[1] + u[2] * v[2] + u[3] * v[3] > 0.0f);
+            }
+        }
+    }
+}
+
+TEST_CASE("anim3d_clean: a looping clip is smoothed across its seam") {
+    const Baked& p = *person();
+    Anim3DClip loop = dense_copy(generate(p, "walk"), 30.0f);
+    REQUIRE(loop.loop);
+    std::uint32_t seed = 99;
+    for (Anim3DTrack& t : loop.tracks)
+        if (t.channel == Anim3DChannel::Rotation) {
+            for (ClipKey& k : t.keys)
+                for (std::size_t c = 0; c < 3; ++c) k.value[c] += 3.0f * noise(seed);
+            t.keys.back().value = t.keys.front().value;  // a closed loop
+        }
+    CleanOptions opt;
+    opt.jitter = 0.5f;
+    opt.errorBudget = 0.0f;
+    auto r = clean_anim3d(loop, p.rig, opt);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    bool seam = false;
+    for (const std::string& n : r->report.notes) seam = seam || n.find("across the loop seam") != std::string::npos;
+    CHECK(seam);
+    // The step over the seam is no larger than the steps beside it (the noise there was smoothed with its other side).
+    for (const Anim3DTrack& t : r->clip.tracks) {
+        if (t.channel != Anim3DChannel::Rotation || t.keys.size() < 8) continue;
+        CHECK(t.keys.front().value == t.keys.back().value);
+        const auto step = [&](std::size_t a, std::size_t b) {
+            float s = 0;
+            for (std::size_t c = 0; c < 3; ++c) s += std::fabs(t.keys[a].value[c] - t.keys[b].value[c]);
+            return s;
+        };
+        const std::size_t m = t.keys.size();
+        CHECK(step(m - 2, m - 1) < 12.0f);
+        CHECK(step(0, 1) < 12.0f);
+    }
+}
+
+TEST_CASE("anim3d_clean: short clips, a contact that starts the clip and a one-frame contact") {
+    const Baked& p = *person();
+    Anim3DClip walk = generate(p, "walk");
+    CleanOptions opt;
+    opt.lockFeet = true;
+    opt.rootOverFeet = true;
+
+    Anim3DClip start = walk;  // foot_l stands from the first frame
+    start.contacts = {{"foot_l", 0.0f, 0.3f}, {"foot_r", 0.5f, 0.8f}};
+    auto a = clean_anim3d(start, p.rig, opt);
+    REQUIRE_MESSAGE(a.ok(), (a.ok() ? std::string() : a.error().to_string()));
+    CHECK(a->report.worstSlideAfter <= a->report.worstSlideBefore + 0.003f);
+
+    Anim3DClip one = walk;  // a contact one frame long
+    one.contacts = {{"foot_l", 0.5f, 0.5f}};
+    auto b = clean_anim3d(one, p.rig, opt);
+    REQUIRE_MESSAGE(b.ok(), (b.ok() ? std::string() : b.error().to_string()));
+    CHECK(b->clip.contacts.size() == 1);
+
+    Anim3DClip shortClip;  // one tenth of a second: three frames
+    shortClip.duration = 0.1f;
+    shortClip.tracks.push_back({"thigh_l", Anim3DChannel::Rotation, {}});
+    for (float t : {0.0f, 0.1f}) {
+        ClipKey k;
+        k.t = t;
+        k.value = {t * 100.0f, 0.0f, 0.0f, 0.0f};
+        shortClip.tracks[0].keys.push_back(k);
+    }
+    CleanOptions plain;
+    plain.jitter = 0.5f;
+    auto c = clean_anim3d(shortClip, p.rig, plain);
+    REQUIRE_MESSAGE(c.ok(), (c.ok() ? std::string() : c.error().to_string()));
+    CHECK(c->clip.tracks.size() == 1);
+    CHECK(c->clip.tracks[0].keys.size() >= 2);
+}
+
+TEST_CASE("anim3d_clean: limits and bad options are teaching errors with a pointer") {
+    const Baked& p = *person();
+    Anim3DClip big = generate(p, "idle");
+    big.duration = 400.0f;  // 12000 frames at 30 fps
+    auto r = clean_anim3d(big, p.rig, CleanOptions{});
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/options/fps") != std::string::npos);
+    CHECK(r.error().hint.find("Lower fps") != std::string::npos);
+
+    const float nan = std::nanf("");
+    CleanOptions e;
+    e.errorBudget = nan;
+    auto a = clean_anim3d(generate(p, "idle"), p.rig, e);
+    REQUIRE_FALSE(a.ok());
+    CHECK(a.error().message.find("/options/errorBudget") != std::string::npos);
+    CleanOptions t;
+    t.translationBudget = -1.0f;
+    auto b = clean_anim3d(generate(p, "idle"), p.rig, t);
+    REQUIRE_FALSE(b.ok());
+    CHECK(b.error().message.find("/options/translationBudget") != std::string::npos);
+    CleanOptions h;
+    h.contactHeight = nan;
+    auto c = clean_anim3d(generate(p, "idle"), p.rig, h);
+    REQUIRE_FALSE(c.ok());
+}
+
+TEST_CASE("anim3d_clean: foot_skate keeps one entry per contact, flagged when the rig has no such bone; repeated "
+          "tracks count once") {
+    const Baked& p = *person();
+    Anim3DClip walk = generate(p, "walk");
+    walk.contacts.insert(walk.contacts.begin(), {"tail_9", 0.0f, 0.2f});
+    const FootSkateReport s = foot_skate(walk, p.rig);
+    REQUIRE(s.feet.size() == 3);
+    CHECK_FALSE(s.feet[0].known);
+    CHECK(s.feet[0].bone == "tail_9");
+    CHECK(s.feet[1].known);
+    CHECK(s.worstBone != "tail_9");
+
+    Anim3DClip idle = generate(p, "idle");
+    Anim3DTrack again = idle.tracks.front();  // the same bone and channel twice: the last one plays
+    again.keys.resize(2);
+    idle.tracks.push_back(again);
+    auto r = clean_anim3d(idle, p.rig, CleanOptions{});
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    int expect = 0;
+    for (std::size_t i = 1; i < idle.tracks.size(); ++i) expect += int(idle.tracks[i].keys.size());
+    CHECK(r->report.keysBefore == expect);
 }
