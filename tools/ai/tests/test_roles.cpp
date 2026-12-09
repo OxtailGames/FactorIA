@@ -288,6 +288,95 @@ TEST_CASE("system prompts: the art critic grades the pixel-art checklist only fo
     CHECK(yes.find("silhouette") != std::string::npos);  // skills not looked for: the rules are inline
 }
 
+TEST_CASE(
+    "review report: the pixelArt object is capped (16 rules, 40-byte names, 400-byte notes cut inside no character)") {
+    // 399 ASCII bytes and an e-acute (2 bytes): the cut at 400 would fall inside the character, so it goes back to 399
+    const std::string note = std::string(399, 'a') + "\xC3\xA9";
+    Json rules = Json::object();
+    for (int i = 0; i < 20; ++i)
+        rules["rule" + std::to_string(i)] = Json::object({{"score", 5}, {"note", i == 0 ? note : std::string("ok")}});
+    rules[std::string(41, 'k')] = Json::object({{"score", 5}});
+    const std::string block = "```json\n" + Json::object({{"score", 6}, {"pixelArt", rules}}).dump() + "\n```";
+    const auto p = parse_review_report(block);
+    REQUIRE(p.pixelArt.is_object());
+    CHECK(p.pixelArt.size() == 16);
+    CHECK_FALSE(p.pixelArt.contains(
+        std::string(41, 'k')));  // refused for its name (41 bytes), whatever its place in the key order
+    CHECK(p.pixelArt["rule0"]["note"].get<std::string>() == std::string(399, 'a'));
+    // a name of exactly 40 bytes stays, 41 does not
+    const auto names = parse_review_report("```json\n{\"score\":6,\"pixelArt\":{\"" + std::string(40, 'n') +
+                                           "\":{\"score\":3},\"" + std::string(41, 'm') + "\":{\"score\":3}}}\n```");
+    REQUIRE(names.pixelArt.is_object());
+    CHECK(names.pixelArt.size() == 1);
+    CHECK(names.pixelArt.contains(std::string(40, 'n')));
+    // a saved file edited by hand is held to the same limits when it is read back
+    Review r;
+    r.pixelArt = rules;
+    r.pixelArt[std::string(41, 'k')] = Json::object({{"score", 99}});
+    const Review back = Review::from_json(r.to_json());
+    CHECK(back.pixelArt.size() <= 16);
+    for (auto it = back.pixelArt.begin(); it != back.pixelArt.end(); ++it) {
+        CHECK(it.value()["score"].get<double>() <= 10.0);
+        CHECK(it.value()["note"].get<std::string>().size() <= 400);
+    }
+}
+
+TEST_CASE("system prompts: the pixel-art rules of the critic come from the skill, from a short list or inline") {
+    TempDir pixel;
+    std::ofstream(pixel.path / "factoria.json") << R"({"name":"g"})";
+    std::ofstream(pixel.path / "assets.json") << R"({"style":{"pixelArt":true}})";
+
+    PromptContext offered{pixel.str(), "artCritic", false, ""};
+    offered.skills = {SkillBrief{"pixel-art-rules", "The rules.", false}};
+    offered.skillsKnown = true;
+    const std::string pointer = build_system_prompt(offered);
+    CHECK(pointer.find("in the skill `pixel-art-rules`") != std::string::npos);
+    CHECK(pointer.find("checklist.md") != std::string::npos);
+    CHECK(pointer.find("hue-shifted ramps") == std::string::npos);
+
+    PromptContext switchedOff{pixel.str(), "artCritic", false, ""};  // skills were looked for and the critic has none
+    switchedOff.skillsKnown = true;
+    const std::string brief = build_system_prompt(switchedOff);
+    CHECK(brief.find("pixel-art checklist") != std::string::npos);
+    CHECK(brief.find("hue-shifted ramps") != std::string::npos);
+    CHECK(brief.find("in the skill `pixel-art-rules`") == std::string::npos);
+
+    PromptContext custom = offered;
+    custom.skillTool = "mcp__factoria__skills_read";
+    CHECK(build_system_prompt(custom).find("mcp__factoria__skills_read {\"name\": \"pixel-art-rules\"}") !=
+          std::string::npos);
+}
+
+TEST_CASE("ai.review of an art critic keeps the pixelArt object and ai.reviews returns it") {
+    TempDir dir;
+    std::ofstream(dir.path / "factoria.json") << R"({"name":"g","version":"1.0.0"})";
+    CommandRegistry registry = roles_registry();
+    auto provider = std::make_shared<FakeProvider>();
+    provider->script = {text_response(
+        "Crisp.\n```json\n{\"score\":7,\"pixelArt\":{\"outlines\":{\"score\":8,\"note\":\"selective\"}}}\n```")};
+    AiCommandOptions opt;
+    opt.loadConfig = [] { return Result<AiConfig>(default_config()); };
+    opt.projectDir = [&] { return dir.str(); };
+    opt.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+        return std::static_pointer_cast<ChatProvider>(provider);
+    };
+    register_ai_commands(registry, opt);
+    auto r = registry.call("ai.review", Json::object({{"kind", "art"}, {"count", 1}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(r.result["reviews"].size() == 1);
+    CHECK(r.result["reviews"][0]["pixelArt"]["outlines"]["score"] == 8);
+    auto list = registry.call("ai.reviews", Json::object({{"kind", "art"}}));
+    REQUIRE(list.ok);
+    REQUIRE(list.result["reviews"].size() == 1);
+    CHECK(list.result["reviews"][0]["pixelArt"]["outlines"]["note"] == "selective");
+    // a review without the object has no key
+    provider->calls = 0;
+    provider->script = {text_response("Plain.\n```json\n{\"score\":5}\n```")};
+    auto plain = registry.call("ai.review", Json::object({{"kind", "game"}, {"count", 1}}));
+    REQUIRE_MESSAGE(plain.ok, plain.error.dump());
+    CHECK_FALSE(plain.result["reviews"][0].contains("pixelArt"));
+}
+
 TEST_CASE("reviews are saved with their metadata and listed newest first") {
     TempDir dir;
     std::ofstream(dir.path / "factoria.json") << R"({"name":"space-dodge","version":"0.4.2"})";

@@ -12,9 +12,12 @@
 #include "assets_bake_directions.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <optional>
 #include <set>
 
 #include "assets_bake_directions_prefab.h"
@@ -35,6 +38,7 @@
 #include "fa/tooling/pixel_art.h"
 #include "fa/tooling/style_guide.h"
 #include "headless_run.h"
+#include "setup_internal.h"
 #include "sheet_checks.h"
 #include "util.h"
 
@@ -48,8 +52,12 @@ constexpr int kMaxCellsTotal = 4096;                   // cells of every sheet o
 constexpr int kMaxSheetSide = 16384;                   // pixels
 constexpr std::uint64_t kMaxSheetPixels = 1ull << 26;  // 64 million pixels (256 MB of RGBA) in one sheet
 constexpr std::uint64_t kMaxPassBytes = 512ull << 20;  // what one pass keeps of the pictures it drew
-constexpr int kMaxCanvas = 2048;                       // pixels drawn on a side: size * pixelSize
-constexpr int kMaxFitPasses = 6;                       // passes that measure and fit the zoom: a deterministic count
+// Pixels the call draws and reads back from the GPU in one pass, cells x canvas x canvas over every variant (the fit passes and the
+// kept one each draw them again): a count, so the time it takes does not depend on the machine, and far below what the 900 s of
+// the child process of a bake allows on a slow GPU.
+constexpr std::uint64_t kMaxCallPixels = 1ull << 29;
+constexpr int kMaxCanvas = 2048;  // pixels drawn on a side: size * pixelSize
+constexpr int kMaxFitPasses = 6;  // passes that measure and fit the zoom: a deterministic count
 constexpr double kPi = 3.14159265358979323846;
 const char* const kStillClip = "idle";
 
@@ -317,6 +325,47 @@ std::string tag_of(const std::string& text) {  // FNV-1a: a stable short name fo
     return std::format("{:08x}", std::uint32_t(h ^ (h >> 32)));
 }
 
+// A hash of everything of a mesh that is drawn (geometry, UVs, colours, submeshes and their materials): the temporary model of a
+// bake is named by it, so a mesh that differs never gets the name of another, and a mesh that repeats gets the same one.
+std::string mesh_hash(const MeshData& m) {
+    std::uint64_t h = 1469598103934665603ull;
+    auto bytes = [&h](const void* data, std::size_t n) {
+        const auto* b = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    };
+    auto vec = [&](const auto& v) {
+        const std::uint64_t n = v.size();
+        bytes(&n, sizeof n);
+        if (!v.empty()) bytes(v.data(), v.size() * sizeof(v[0]));
+    };
+    auto text = [&](const std::string& t) {
+        const std::uint64_t n = t.size();
+        bytes(&n, sizeof n);
+        bytes(t.data(), t.size());
+    };
+    vec(m.positions);
+    vec(m.normals);
+    vec(m.uvs);
+    vec(m.colors);
+    vec(m.indices);
+    for (const MeshSubmesh& sub : m.submeshes) {
+        const MeshMaterial& mat = sub.material;
+        text(mat.name);
+        text(mat.texture);
+        text(sub.part);
+        const float colour[8] = {mat.color.r,    mat.color.g,    mat.color.b,    mat.color.a,
+                                 mat.emissive.r, mat.emissive.g, mat.emissive.b, mat.alphaCutoff};
+        bytes(colour, sizeof colour);
+        const float mr[2] = {mat.metallic.value_or(-1.0f), mat.roughness.value_or(-1.0f)};
+        bytes(mr, sizeof mr);
+        const std::uint32_t range[2] = {sub.start, sub.count};
+        bytes(range, sizeof range);
+        const std::uint8_t flags[3] = {mat.doubleSided, mat.blend, mat.clip};
+        bytes(flags, sizeof flags);
+    }
+    return std::format("{:016x}", h);
+}
+
 void bounds_of(const std::vector<std::array<double, 3>>& points, Prepared& p) {
     p.lo = p.hi = points.front();
     for (const auto& q : points)
@@ -363,10 +412,12 @@ Prepared prepare_variant(const std::string& projectDir, const Spec& spec, const 
         if (loaded.knobs.is_array())
             for (const Json& k : loaded.knobs) p.knobs[k.value("name", std::string())] = k.value("value", Json());
         if (!merged.empty()) p.recipeKnobs = merged;
-        // The name holds a hash of the geometry: a process that bakes the same `out` again with other knobs must not get the mesh it cached.
-        std::string geometry(reinterpret_cast<const char*>(m.positions.data()), m.positions.size() * sizeof(float));
-        geometry.append(reinterpret_cast<const char*>(m.indices.data()), m.indices.size() * sizeof(std::uint32_t));
-        const std::string glb = std::format(".factoria/tmp/bake_directions_{}_{}_{}.glb", tag, index, tag_of(geometry));
+        // The name holds the process id (two child processes of one project never share a file) and a hash of the mesh (knobs,
+        // colours, UVs and submeshes included): a long-lived process (the editor, the MCP server) that bakes with other knobs gets
+        // another name, not the mesh the store cached under the old one, and the same bake twice reuses one name instead of a new
+        // cache entry per call.
+        const std::string glb = std::format(".factoria/tmp/bake_directions_{}_{}_p{}_{}.glb", tag, index,
+                                            setup_detail::current_process_id(), mesh_hash(m));
         auto saved = save_mesh_glb(m, glb);
         if (!saved.ok())
             fail("failed", "Cannot write the temporary model the bake draws: " + saved.error().message,
@@ -676,6 +727,7 @@ Image finish_cell(const Crop& crop, int canvas, const PixelRules& rules) {
 // ---- the whole bake ---------------------------------------------------------------------------------------------------------------------
 
 std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return (b != 0 && a > UINT64_MAX / b) ? UINT64_MAX : a * b; }
+std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
 
 std::optional<RgbPalette> load_palette_arg(const std::string& projectDir, const Spec& spec) {
     if (spec.palette.empty()) return std::nullopt;
@@ -749,7 +801,8 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
     for (std::size_t i = 0; i < plan.variants.size(); ++i)
         variants.push_back(prepare_variant(projectDir, spec, plan.variants[i], i, tag, temp));
 
-    for (const Prepared& v : variants) check_directions_prefab_footprint(kCommand, spec.prefab, v.lo, v.hi, spec.model);
+    for (const Prepared& v : variants)
+        check_directions_prefab_footprint(kCommand, spec.prefab, v.lo, v.hi, spec.model, spec.angle);
     const double texelsPerUnit = style.guide.texelsPerUnit.value_or(1.0);
     const double unitsPerPixel = texelsPerUnit > 0 ? 1.0 / texelsPerUnit : 1.0;
 
@@ -757,7 +810,7 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
     const std::vector<std::string> dirNames = direction_names(spec.directions);
     const std::vector<double> yaws = direction_yaws(spec.directions);
     const int canvas = spec.size * spec.pixelSize;
-    std::uint64_t cellsTotal = 0;
+    std::uint64_t cellsTotal = 0, drawnPixels = 0;
     for (const Prepared& v : variants) {
         std::uint64_t frames = 0;
         for (const ClipInfo& c : v.clips) frames += std::uint64_t(c.frames);
@@ -774,7 +827,15 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
                             canvas, canvas, kMaxPassBytes >> 20),
                 "Lower `size` or `pixelSize`, or bake fewer clips or directions.");
         cellsTotal += cells;
+        drawnPixels = sat_add(drawnPixels, sat_mul(cells, sat_mul(std::uint64_t(canvas), std::uint64_t(canvas))));
     }
+    if (drawnPixels > kMaxCallPixels)
+        bad("/size",
+            std::format(
+                "the call would draw {} cells of {} x {} pixels ({} million pixels in each of up to {} passes); the "
+                "most is {} million.",
+                cellsTotal, canvas, canvas, drawnPixels >> 20, kMaxFitPasses + 1, kMaxCallPixels >> 20),
+            "Lower `size` or `pixelSize`, or bake fewer variants, clips or directions per call.");
     if (cellsTotal > std::uint64_t(kMaxCellsTotal))
         bad("/variants",
             std::format("the call would draw {} cells in all; the most is {}.", cellsTotal, kMaxCellsTotal),
@@ -898,7 +959,9 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         sheet.rgba.assign(std::size_t(sheet.width) * sheet.height * 4, 0);
         std::vector<SheetClip> sheetClips;
         std::vector<std::string> clipNames;
-        std::vector<std::vector<Image>> entryCells(entries);
+        // Only what the checks after the loop need is kept: the frames of the first direction of each animated clip (the loop
+        // seam). Every other cell is in the sheet already and is let go at once, so the pictures never exist twice.
+        std::vector<std::vector<Image>> seamFrames(v.clips.size());
         std::vector<std::uint8_t> silhouette;  // where the first clip's first frame is solid, from any direction
         if (spec.prefab.enabled) silhouette.assign(std::size_t(spec.size) * std::size_t(spec.size), 0);
         std::vector<std::string> emptyEntries, edgeEntries;
@@ -924,7 +987,7 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
                     for (int y = 0; y < cell.height; ++y)
                         std::copy_n(&cell.rgba[std::size_t(y) * cell.width * 4], std::size_t(cell.width) * 4,
                                     &sheet.rgba[(std::size_t(cy + y) * sheet.width + cx) * 4]);
-                    entryCells[e].push_back(std::move(cell));
+                    if (di == 0 && v.clips[ci].animated) seamFrames[ci].push_back(std::move(cell));
                 }
                 kept.frames[e].clear();
                 kept.frames[e].shrink_to_fit();
@@ -940,11 +1003,16 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         for (std::size_t ci = 0; ci < v.clips.size(); ++ci) {
             if (!v.clips[ci].animated) continue;
             std::vector<const Image*> frames;
-            for (const Image& im : entryCells[ci * yaws.size()]) frames.push_back(&im);
-            if (auto w = loop_seam_warning(frames, " of clip \"" + v.clips[ci].name + "\""))
+            for (const Image& im : seamFrames[ci]) frames.push_back(&im);
+            // The frames of a glTF clip are drawn as the file animates them: the mending is in the model, not in a `progress`.
+            if (auto w =
+                    loop_seam_warning(frames, " of clip \"" + v.clips[ci].name + "\"",
+                                      "The clips of a glTF are drawn as the file animates them: make the last pose of "
+                                      "the clip lead into its first in the model, or play the sheet's clip once "
+                                      "(SpriteAnimator.mode \"once\") if it is not a cycle."))
                 result.warnings.push_back(*w);
         }
-        entryCells.clear();
+        seamFrames.clear();
 
         bool opaque = true;
         for (std::size_t i = 3; i < sheet.rgba.size() && opaque; i += 4) opaque = sheet.rgba[i] == 255;
@@ -978,12 +1046,10 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         }
         Json sheetEntry = sheet_entry(columns, rows, spec.size, spec.size, total, sheetClips, padding, info.pivot);
         sheetEntry["directions"] = dirNames;
-        sheetEntry["baked"] =
-            Json::object({{"from", spec.model},
-                          {"angle", spec.angle},
-                          {"projection", spec.perspective ? "orthographic_placeholder" : "orthographic"},
-                          {"knobs", v.knobs}});
-        sheetEntry["baked"]["projection"] = spec.perspective ? "perspective" : "orthographic";
+        sheetEntry["baked"] = Json::object({{"from", spec.model},
+                                            {"angle", spec.angle},
+                                            {"projection", spec.perspective ? "perspective" : "orthographic"},
+                                            {"knobs", v.knobs}});
         info.sheet = sheetEntry;
 
         const bool ai = a.contains("ai") ? tooling_detail::arg_bool(a, "ai", false) : [&] {
@@ -1043,7 +1109,7 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
             info.silhouette.clear();
             info.silhouette.shrink_to_fit();
         }
-        if (result.image.empty()) result.image = file.string();
+        if (result.image.empty()) result.image = fs::path_to_utf8(file);
         result.sheets.push_back(std::move(info));
     }
     return result;
@@ -1117,8 +1183,8 @@ void register_bake_directions_command(CommandRegistry& registry, const std::stri
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Bake a 3D model (a model document with knobs, or a glTF with clips) from 4, 8 or 16 compass "
-                   "directions into a sprite sheet: "
+    info.summary = "Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass "
+                   "directions (1, 2, 4, 8 or 16) into a sprite sheet: "
                    "for 2D, top-down and isometric games, with an optional pixel-art grid and palette.";
     info.description =
         "Draws the model with the engine's own renderer (its real materials, one directional light, the glTF's "

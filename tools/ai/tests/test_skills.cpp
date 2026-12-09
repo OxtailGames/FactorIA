@@ -162,6 +162,16 @@ TEST_CASE("skills: engine skills go to the roles whose work they are about") {
     CHECK(contains(names_for(all, "artCritic"), "pixel-art-rules"));  // the only skill the critic is offered
     CHECK_FALSE(contains(names_for(all, "artCritic"), "make-art"));
     CHECK_FALSE(contains(names_for(all, "reviewer"), "pixel-art-rules"));
+    // an orchestrator with an artist hands the pixel-art work over (no skill line); without one it makes the art itself
+    const auto brief = [&](const std::vector<std::string>& off) {
+        std::vector<std::string> names;
+        for (const SkillBrief& b : skills_for_prompt(all, "orchestrator", off)) names.push_back(b.name);
+        return names;
+    };
+    CHECK_FALSE(contains(brief({}), "pixel-art-rules"));
+    CHECK_FALSE(contains(brief({}), "make-art"));
+    CHECK(contains(brief({"artist"}), "pixel-art-rules"));
+    CHECK(contains(brief({"artist"}), "make-art"));
     for (const std::string& name : fa::engine_skill_names()) {
         CAPTURE(name);
         CHECK_FALSE(engine_skill_default_roles(name).empty());

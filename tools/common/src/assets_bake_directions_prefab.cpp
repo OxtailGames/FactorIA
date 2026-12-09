@@ -17,7 +17,8 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMinExtent = 1e-6;  // model units: a box thinner than this has no footprint
-constexpr double kMinShare = 0.002;  // ... nor one thinner than this share of its largest side (under a pixel of any cell)
+constexpr double kMinShare =
+    0.002;  // ... nor one thinner than this share of its largest side (under a pixel of any cell)
 constexpr double kRoundLimit =
     1.15;  // (x/a)^2 + (z/b)^2 of the vertices up to which a footprint is round (a cylinder 1, a box 2)
 constexpr double kStadiumLimit = 1.5;  // up to which it is a capsule's stadium (a box 2)
@@ -26,6 +27,9 @@ constexpr int kShadowRows = 8;         // rows of the silhouette the shadow poly
 double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
 
 Json num(double v) { return Json(round3(v)); }
+Json num6(double v) {
+    return Json(std::round(v * 1e6) / 1e6);
+}  // the pivot and the shadow polygon: a thousandth is a pixel on a big cell
 
 const std::vector<std::string> kKinds = {"topdown", "isometric", "side"};
 const std::vector<std::string> kColliders = {"auto", "box", "circle", "capsule", "none"};
@@ -158,12 +162,23 @@ Json directions_prefab_recipe(const DirectionsPrefabOptions& options, const std:
 
 void check_directions_prefab_footprint(const char* command, const DirectionsPrefabOptions& options,
                                        const std::array<double, 3>& lo, const std::array<double, 3>& hi,
-                                       const std::string& model) {
+                                       const std::string& model, double angle) {
     if (!options.enabled || options.collider == "none") return;
     const double x = hi[0] - lo[0], y = hi[1] - lo[1], z = hi[2] - lo[2];
     const bool side = options.kind == "side";
     const double least = std::max(kMinExtent, kMinShare * std::max({x, y, z}));
-    if (x > least && (side ? y : z) > least) return;
+    // The depth of an isometric collider is the one the camera sees: foreshortened by sin(angle), as build_directions_prefab does.
+    const double foreshortening = options.kind == "isometric" ? std::sin(angle * kPi / 180.0) : 1.0;
+    if (x > least && (side ? y : z * foreshortening) > least) return;
+    if (!side && z > least && x > least)
+        bad(command, "/prefab",
+            std::format(
+                "the isometric collider of '{}' would be {} deep: at a camera angle of {} degrees the ground is "
+                "foreshortened by sin(angle) = {} (the model is {} deep).",
+                model, round3(z * foreshortening), round3(angle), round3(foreshortening), round3(z)),
+            "Raise `angle` (an isometric view is 20 to 60 degrees), give the prefab kind \"topdown\" or \"side\", or "
+            "write "
+            "the prefab without a collider: \"collider\": \"none\".");
     bad(command, "/prefab",
         std::format(
             "the model '{}' has no footprint for a {} collider: it is {} wide, {} high and {} deep (model units).",
@@ -186,7 +201,7 @@ Json build_directions_prefab(const DirectionsPrefabOptions& options, const Direc
     const double pivotX = sheet.pivot[0], pivotY = 1.0 - sheet.pivot[1];
     components["Sprite"] = Json::object({{"texture", sheet.path},
                                          {"size", Json::array({num(w), num(h)})},
-                                         {"pivot", Json::array({num(pivotX), num(pivotY)})},
+                                         {"pivot", Json::array({num6(pivotX), num6(pivotY)})},
                                          {"layer", 0},
                                          {"pixelArt", sheet.pixelArt}});
     components["SpriteAnimator"] = Json::object({{"clip", sheet.clips.empty() ? std::string() : sheet.clips.front()}});
@@ -195,10 +210,13 @@ Json build_directions_prefab(const DirectionsPrefabOptions& options, const Direc
         std::string shape = options.collider;
         const double lowX = std::min(sheet.boundsMax[0] - sheet.boundsMin[0], sheet.boundsMax[2] - sheet.boundsMin[2]);
         const double highX = std::max(sheet.boundsMax[0] - sheet.boundsMin[0], sheet.boundsMax[2] - sheet.boundsMin[2]);
+        const bool isometric = options.kind == "isometric";
         if (shape == "auto") {
             const double ratio = highX > 0 ? lowX / highX : 0;
             if (side)
                 shape = "box";
+            else if (isometric)  // a round ground is an ellipse on screen: a circle would be narrower than the model
+                shape = sheet.footprintRoundness <= kStadiumLimit && ratio < 0.6 && fh > fw ? "capsule" : "box";
             else if (sheet.footprintRoundness <= kRoundLimit && ratio >= 0.75)
                 shape = "circle";
             else if (sheet.footprintRoundness <= kStadiumLimit && ratio < 0.6 && fh > fw)
@@ -208,6 +226,11 @@ Json build_directions_prefab(const DirectionsPrefabOptions& options, const Direc
         }
         Json collider = Json::object({{"shape", shape}});
         if (shape == "circle") {
+            if (isometric && fh < fw)
+                warnings.push_back(
+                    "The ground of an isometric picture is foreshortened, and a circle collider takes the shorter side "
+                    "of it as its diameter: it is narrower than the model is wide. Use collider \"box\" (or \"auto\") "
+                    "for the model's whole width.");
             collider["radius"] = num(std::min(fw, fh) / 2.0);
         } else if (shape == "capsule") {
             if (fw > fh)
@@ -230,8 +253,8 @@ Json build_directions_prefab(const DirectionsPrefabOptions& options, const Direc
     } else {
         Json points = Json::array();
         for (const auto& p : poly) {  // cell pixels from the top-left -> local units from the pivot, +y up
-            points.push_back(num((p[0] - pivotX * sheet.cellWidth) * unitsPerPixel));
-            points.push_back(num((sheet.pivot[1] * sheet.cellHeight - p[1]) * unitsPerPixel));
+            points.push_back(num6((p[0] - pivotX * sheet.cellWidth) * unitsPerPixel));
+            points.push_back(num6((sheet.pivot[1] * sheet.cellHeight - p[1]) * unitsPerPixel));
         }
         components["ShadowCaster2D"] = Json::object({{"shape", "polygon"}, {"points", points}});
     }

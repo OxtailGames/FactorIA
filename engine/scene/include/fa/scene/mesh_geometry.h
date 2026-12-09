@@ -27,6 +27,7 @@ struct MeshGeometry {
 // close one. A model over `limits` (the project's importLimits, fa/core/import_limits.h) is refused with the teaching message of
 // check_import_limit. A model is cached with the limits it was read under: asked again under other limits (the project's were
 // raised or lowered) it is read again, so one that was refused loads once they are raised and one over the lowered ones is refused.
+// A glTF that changes on disk (size or modification time) is read again, not served from the cache.
 Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string& mesh,
                                                                const ImportLimits& limits = {});
 

@@ -182,6 +182,30 @@ TEST_CASE("assets.bake_directions: arguments are checked with errors that teach 
     REQUIRE_FALSE(clip.ok);
     CHECK(message(clip).find("Did you mean 'Bend'") != std::string::npos);
 
+    // A model document has no animation clips.
+    Json docClips = ok;
+    docClips["clips"] = Json::array({"walk"});
+    CommandResult docClip = call(docClips);
+    REQUIRE_FALSE(docClip.ok);
+    CHECK(message(docClip).find("/clips") != std::string::npos);
+    CHECK(message(docClip).find("model document") != std::string::npos);
+
+    // The work of a call is capped by the pixels it draws (cells x canvas x canvas), not by time: 9 variants of 16 directions at 2048 x 2048.
+    Json heavy = Json{{"model", "assets/models/man.model.json"},
+                      {"out", "assets/sprites/heavy.png"},
+                      {"size", 1024},
+                      {"pixelSize", 2},
+                      {"directions", 16}};
+    Json kit = Json::array();
+    for (int i = 0; i < 9; ++i) kit.push_back(Json{{"name", "v" + std::to_string(i)}});
+    heavy["variants"] = kit;
+    CommandResult heavyCall = call(heavy);
+    REQUIRE_FALSE(heavyCall.ok);
+    CAPTURE(message(heavyCall));
+    CHECK(message(heavyCall).find("/size") != std::string::npos);
+    CHECK(message(heavyCall).find("million pixels") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(p.file("assets/sprites/heavy_v0.png")));
+
     Json twins = ok;
     twins["variants"] = Json::array({Json{{"name", "Tall"}}, Json{{"name", "tall"}}});
     CommandResult dup = call(twins);
@@ -234,8 +258,10 @@ TEST_CASE("assets.bake_directions: eight directions of a model document, the sam
     CHECK(sheet["clips"][6] == "idle_w");
     CHECK(sheet["directions"][1] == "se");
     CHECK(a.result["$image"]["mimeType"] == "image/png");
-    CHECK_FALSE(has_warning(a.result, "edge"));
-    CHECK_FALSE(has_warning(a.result, "nothing"));
+    // "reaches the edge of the picture the bake draws" is decided by the fit (one pixel of margin is kept), whatever the antialiasing of
+    // the GPU in use; "touches the edge of the cell" reads the soft pixels of the border and is not asserted.
+    CHECK_FALSE(has_warning(a.result, "reaches the edge"));
+    CHECK_FALSE(has_warning(a.result, "Nothing is drawn"));
 
     CommandResult b = p.reg.call("assets.bake_directions", man_args("assets/sprites/man.png", 8, 48));
     REQUIRE_MESSAGE(b.ok, b.error.dump());
@@ -505,6 +531,14 @@ TEST_CASE("assets.bake_directions: `prefab` is checked with errors that teach (n
     CHECK(message(flat).find("none") != std::string::npos);
     CHECK_FALSE(stdfs::exists(p.file("assets/sprites/m.png")));
 
+    // An isometric collider is foreshortened by sin(angle): from a camera at 0 degrees it has no depth left.
+    CommandResult flatIso = call(Json{{"kind", "isometric"}}, "assets/models/man.model.json", Json{{"angle", 0}});
+    REQUIRE_FALSE(flatIso.ok);
+    CAPTURE(message(flatIso));
+    CHECK(message(flatIso).find("/prefab") != std::string::npos);
+    CHECK(message(flatIso).find("foreshortened") != std::string::npos);
+    CHECK(message(flatIso).find("none") != std::string::npos);
+
     p.put("assets/sprites/m.prefab.json", "{}");
     CommandResult exists = call(Json(true));
     REQUIRE_FALSE(exists.ok);
@@ -529,7 +563,6 @@ TEST_CASE(
     CHECK(r.result["sheets"][0]["prefab"] == "assets/sprites/slab.prefab.json");
 
     const Image img = read_png(p.file("assets/sprites/slab.png"));
-    const int pitch = 66;
     LoadedPrefab lp;
     load_prefab(lp, p, "assets/sprites/slab.prefab.json");
     World& w = lp.world;
@@ -557,8 +590,8 @@ TEST_CASE(
     CHECK(shadow->shape == ShadowCaster2DShape::Polygon);
     CHECK(shadow->points.size() >= 6);
     CHECK(shadow->points.size() % 2 == 0);
+    CHECK(shadow->points.size() <= 40);  // up to 20 points
     for (std::size_t i = 0; i < shadow->points.size(); ++i) CHECK(std::abs(shadow->points[i]) <= 33.0f);
-    (void)pitch;
 
     // The prefab is part of the recipe: regenerating the sheet writes it again.
     const Json recipe = p.manifest()["assets"]["assets/sprites/slab.png"]["provenance"]["recipe"];
@@ -638,4 +671,85 @@ TEST_CASE("assets.bake_directions: isometric prefab: the depth is foreshortened 
             if (get(img, 1 + x, 1 + y).a > 8) bottom = y;
     REQUIRE(bottom >= 0);
     CHECK(std::abs((1.0 - sprite->pivot.y) * 64 - (bottom + 1)) <= 2.0);
+}
+
+TEST_CASE("assets.bake_directions: a kit of variants writes a prefab each, regenerate writes it again, overwrite "
+          "replaces both") {
+    DirProject p;
+    Json args = Json{{"model", "assets/models/man.model.json"},
+                     {"out", "assets/sprites/kit.png"},
+                     {"directions", 2},
+                     {"size", 32},
+                     {"prefab", true},
+                     {"variants", Json::array({Json{{"name", "short"}, {"knobs", Json{{"height", 0.6}}}},
+                                               Json{{"name", "tall"}, {"knobs", Json{{"height", 2.4}}}}})}};
+    CommandResult r = p.reg.call("assets.bake_directions", args);
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["sheets"][0]["prefab"] == "assets/sprites/kit_short.prefab.json");
+    CHECK(r.result["sheets"][1]["prefab"] == "assets/sprites/kit_tall.prefab.json");
+    LoadedPrefab tall;
+    load_prefab(tall, p, "assets/sprites/kit_tall.prefab.json");
+    const Sprite* sprite = tall.world.get<Sprite>(tall.root);
+    REQUIRE(sprite);
+    CHECK(sprite->texture == "assets/sprites/kit_tall.png");  // each prefab points at its own sheet
+    const std::string shortFirst = read_all(p.file("assets/sprites/kit_short.prefab.json"));
+
+    // The prefab is part of the recipe of the sheet it belongs to: regenerate writes that one alone.
+    stdfs::remove(p.file("assets/sprites/kit_short.prefab.json"));
+    stdfs::remove(p.file("assets/sprites/kit_tall.prefab.json"));
+    CommandResult again = p.reg.call("assets.regenerate", Json{{"path", "assets/sprites/kit_tall.png"}});
+    REQUIRE_MESSAGE(again.ok, again.error.dump());
+    CHECK(stdfs::exists(p.file("assets/sprites/kit_tall.prefab.json")));
+    CHECK_FALSE(stdfs::exists(p.file("assets/sprites/kit_short.prefab.json")));
+
+    // overwrite: true replaces the sheet and the prefab, and what was changed in the prefab by hand with it.
+    p.put("assets/sprites/kit_short.prefab.json", "{}");
+    p.put("assets/sprites/kit_tall.prefab.json", "{}");
+    CommandResult refused = p.reg.call("assets.bake_directions", args);
+    REQUIRE_FALSE(refused.ok);
+    CHECK(message(refused).find("overwrite") != std::string::npos);
+    CHECK(read_all(p.file("assets/sprites/kit_tall.prefab.json")) == "{}");
+    args["overwrite"] = true;
+    CommandResult over = p.reg.call("assets.bake_directions", args);
+    REQUIRE_MESSAGE(over.ok, over.error.dump());
+    CHECK(read_all(p.file("assets/sprites/kit_short.prefab.json")) == shortFirst);
+    CHECK(read_all(p.file("assets/sprites/kit_tall.prefab.json")) != "{}");
+}
+
+TEST_CASE("assets.bake_directions: a capsule wider than deep and a circle in an isometric picture are warned about") {
+    DirProject p;
+    p.put("assets/models/slab.model.json", kSlab);
+    p.put("assets/models/drum.model.json", kDrum);
+    Json slab = Json{{"model", "assets/models/slab.model.json"},
+                     {"out", "assets/sprites/slab.png"},
+                     {"directions", 1},
+                     {"size", 64},
+                     {"angle", 90},
+                     {"prefab", Json{{"collider", "capsule"}}}};
+    CommandResult r = p.reg.call("assets.bake_directions", slab);
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(has_warning(r.result, "capsule stands upright"));
+
+    // A drum from an isometric camera: `auto` does not pick a circle (the ground is an ellipse on screen), an explicit circle warns.
+    Json drum = Json{{"model", "assets/models/drum.model.json"},
+                     {"out", "assets/sprites/drum.png"},
+                     {"directions", 1},
+                     {"size", 64},
+                     {"angle", 30},
+                     {"prefab", true}};
+    CommandResult a = p.reg.call("assets.bake_directions", drum);
+    REQUIRE_MESSAGE(a.ok, a.error.dump());
+    CHECK_FALSE(has_warning(a.result, "circle collider"));
+    LoadedPrefab autoPrefab;
+    load_prefab(autoPrefab, p, "assets/sprites/drum.prefab.json");
+    const Collider2D* box = autoPrefab.world.get<Collider2D>(autoPrefab.root);
+    REQUIRE(box);
+    CHECK(box->shape == ColliderShape::Box);
+    drum["overwrite"] = true;
+    drum["prefab"] = Json{{"collider", "circle"}};
+    CommandResult c = p.reg.call("assets.bake_directions", drum);
+    REQUIRE_MESSAGE(c.ok, c.error.dump());
+    CHECK(has_warning(c.result, "circle collider"));
 }

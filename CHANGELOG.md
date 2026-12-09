@@ -23,6 +23,7 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   tile with `flips`, turned ones with `rotations`), `tolerance` joins tiles that differ by noise, and a picture that is not a
   whole number of tiles is an error naming the size that fits (or `crop`). The result reports the unique count, the reuse
   and how exactly the grid rebuilds the picture.
+  `ai.reviews` and `Review` carry it (at most 16 rules, names up to 40 bytes, notes up to 400), the editor's review window shows its scores and the notes in a tooltip, and an answer without it parses as before.
 - **GIF in and out (M85).** `assets.export_gif {sheet, clip?, out?, palette?, loop?, scale?, align?, fps?, transparent?}`
   plays a clip of a sprite sheet out into an animated GIF: one colour table for the whole animation (`palette`
   `"global"`) or one per frame (`"perFrame"`), a pixel under 50% alpha transparent, each frame stored as the rectangle
@@ -32,7 +33,11 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   tables, transparency, interlacing) into one PNG sprite sheet with its `sheet` entry and a clip; frame delays that
   differ are kept by repeating the frames that show longer (`timing` `"exact"`) or averaged (`"average"`), and the
   original delays are in `details.frameDurationsMs`. The codec is `fa/core/gif.h` (`decode_gif`, `encode_gif`), with its
-  own LZW; a malformed file is an error that names the byte it fails at.
+  own LZW; a malformed file is an error that names the byte it fails at, except where browsers show the picture anyway:
+  a frame that reaches outside the canvas is clipped (only the part inside is decoded), and a truncated stream keeps the
+  frames it has. Each of those is listed in `warnings` (`GifAnimation::warnings`, at most 16) and not an error. A picture
+  larger than `maxImagePixels` is refused, whatever the canvas. A minimum code size of 1, below the 2 the format names, is
+  also read.
 - `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?, prefab?}`
   (M85) draws a 3D model (a `.model.json` with its knobs, or a `.glb` / `.gltf` with its animation clips) from 1, 2, 4, 8 or 16 compass
   directions into a sprite sheet, for 2D, top-down and isometric games. The model turns and the camera and the light stay, one zoom is

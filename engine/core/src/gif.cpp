@@ -53,11 +53,14 @@ bool read_sub_blocks(const std::uint8_t* d, std::size_t n, std::size_t& pos, std
     }
 }
 
-// The LZW stream `in` as `count` colour indices. False when the codes are not valid or the data ends early (`why` says which).
+// The LZW stream `in` as up to `count` colour indices. False when the codes are not valid (`why` says which). A stream that
+// ends before `count` pixels is not an error (browsers show what is there): `out` is shorter than `count`.
 bool lzw_decode(const std::vector<std::uint8_t>& in, int minCode, std::size_t count, std::vector<std::uint8_t>& out,
                 std::string& why) {
     out.clear();
-    out.reserve(count);
+    // A code of 12 bits stands for at most 4095 pixels, so a stream cannot unpack to more than this: a picture that declares
+    // 65535 x 65535 pixels over a few bytes of data reserves nothing.
+    out.reserve(std::min<std::size_t>(count, in.size() * 4096));
     const int clear = 1 << minCode, eoi = clear + 1;
     std::array<std::uint16_t, 4096> prefix{};
     std::array<std::uint8_t, 4096> suffix{};
@@ -120,13 +123,9 @@ bool lzw_decode(const std::vector<std::uint8_t>& in, int minCode, std::size_t co
             prefix[std::size_t(next)] = std::uint16_t(prev);
             suffix[std::size_t(next)] = first;
             ++next;
-            if (next == (1 << size) && size < 12) ++size;
+            if (next >= (1 << size) && size < 12) ++size;  // ">=": a minimum code size of 1 starts the table at 4
         }
         prev = code;
-    }
-    if (out.size() < count) {
-        why = std::format("the picture data ends after {} of {} pixels", out.size(), count);
-        return false;
     }
     return true;
 }
@@ -218,11 +217,20 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
         PicRect r{int(le16(d + pos)), int(le16(d + pos + 2)), int(le16(d + pos + 4)), int(le16(d + pos + 6))};
         const int ipacked = d[pos + 8];
         pos += 9;
-        if (r.w < 1 || r.h < 1 || r.x + r.w > width || r.y + r.h > height)
-            return fail.at(blockAt,
-                           std::format("a picture of {} x {} pixels at ({}, {}) does not fit the {} x {} canvas", r.w,
-                                       r.h, r.x, r.y, width, height),
-                           "The file is damaged: its picture lies outside the canvas.");
+        if (r.w < 1 || r.h < 1)
+            return fail.at(blockAt, std::format("a picture of {} x {} pixels", r.w, r.h),
+                           "The file is damaged: a picture is at least 1 x 1.");
+        // Browsers draw the part of a picture that lies inside the canvas and ignore the rest.
+        const int clipW = std::max(0, std::min(r.w, width - r.x)), clipH = std::max(0, std::min(r.h, height - r.y));
+        if ((clipW < r.w || clipH < r.h) && anim.warnings.size() < kMaxGifWarnings)
+            anim.warnings.push_back(std::format(
+                "{}: picture {} of {} x {} pixels at ({}, {}) does not fit the {} x {} canvas; only the part inside is "
+                "drawn, as browsers do.",
+                fail.name(), anim.frames.size(), r.w, r.h, r.x, r.y, width, height));
+        if (auto ok = check_import_limit(limits, ImportLimit::ImagePixels, std::uint64_t(r.w) * std::uint64_t(r.h),
+                                         fail.name(), std::format("a picture of {} x {} pixels", r.w, r.h));
+            !ok.ok())
+            return ok.error();
         if (anim.frames.size() >= kMaxGifFrames)
             return fail.at(blockAt, std::format("more than {} pictures", kMaxGifFrames),
                            "Cut the animation to fewer frames (it becomes one sprite sheet).");
@@ -243,14 +251,35 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
         if (table.empty()) return fail.at(blockAt, "a picture has no colour table (neither a local nor a global one)");
         if (pos >= n) return fail.at(pos, "the file ends before the picture data");
         const int minCode = d[pos++];
-        if (minCode < 2 || minCode > 8)
-            return fail.at(pos - 1, std::format("the LZW minimum code size is {}, it must be 2..8", minCode));
+        if (minCode < 1 || minCode > 8)
+            return fail.at(pos - 1, std::format("the LZW minimum code size is {}, it must be 1..8", minCode));
         const std::size_t dataAt = pos;
         chunk.clear();
         if (!read_sub_blocks(d, n, pos, &chunk)) return fail.at(dataAt, "the file ends inside the picture data");
+        // Interlaced pictures store the rows in four passes: rowOf[stored row] = row of the picture.
+        const bool interlaced = (ipacked & 0x40) != 0;
+        std::vector<int> rowOf(std::size_t(r.h));
+        if (interlaced) {
+            int row = 0;
+            for (const auto [start, step] : {std::pair{0, 8}, std::pair{4, 8}, std::pair{2, 4}, std::pair{1, 2}})
+                for (int y = start; y < r.h; y += step) rowOf[std::size_t(row++)] = y;
+        } else {
+            for (int y = 0; y < r.h; ++y) rowOf[std::size_t(y)] = y;
+        }
+        // Only the stored rows that land inside the canvas are decoded (the last one of them ends the work): a picture that
+        // is mostly outside the canvas costs what its visible part costs, whatever the stream would expand to.
+        std::size_t storedRows = 0;
+        for (int sy = 0; sy < r.h; ++sy)
+            if (clipW > 0 && rowOf[std::size_t(sy)] < clipH) storedRows = std::size_t(sy) + 1;
+        const std::size_t declared = std::size_t(r.w) * std::size_t(r.h);
+        const std::size_t needed = std::size_t(r.w) * storedRows;
         std::string why;
-        if (!lzw_decode(chunk, minCode, std::size_t(r.w) * std::size_t(r.h), indices, why))
+        if (!lzw_decode(chunk, minCode, needed, indices, why))
             return fail.at(dataAt, "the picture data is damaged: " + why);
+        if (indices.size() < needed && anim.warnings.size() < kMaxGifWarnings)
+            anim.warnings.push_back(std::format("{}: the data of picture {} ends after {} of {} pixels; the rest is "
+                                                "left as it was, as browsers show it.",
+                                                fail.name(), anim.frames.size(), indices.size(), declared));
 
         // The last picture is disposed of before this one is drawn.
         if (!anim.frames.empty()) {
@@ -263,20 +292,15 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
             }
         }
         if (disposal == 3) saved = canvas;
-        // Interlaced pictures store the rows in four passes.
-        const bool interlaced = (ipacked & 0x40) != 0;
-        std::vector<int> rowOf(std::size_t(r.h));
-        if (interlaced) {
-            int row = 0;
-            for (const auto [start, step] : {std::pair{0, 8}, std::pair{4, 8}, std::pair{2, 4}, std::pair{1, 2}})
-                for (int y = start; y < r.h; y += step) rowOf[std::size_t(row++)] = y;
-        } else {
-            for (int y = 0; y < r.h; ++y) rowOf[std::size_t(y)] = y;
-        }
         for (int sy = 0; sy < r.h; ++sy) {
+            if (std::size_t(sy) * std::size_t(r.w) >= indices.size())
+                break;  // the data ended: the rows below are not drawn
             const int y = r.y + rowOf[std::size_t(sy)];
-            for (int x = 0; x < r.w; ++x) {
-                const int idx = indices[std::size_t(sy) * std::size_t(r.w) + std::size_t(x)];
+            if (y >= height) continue;  // outside the canvas: never decoded
+            for (int x = 0; x < clipW; ++x) {
+                const std::size_t at = std::size_t(sy) * std::size_t(r.w) + std::size_t(x);
+                if (at >= indices.size()) break;
+                const int idx = indices[at];
                 if (idx == transparent) continue;
                 std::uint8_t* p = &canvas[(std::size_t(y) * std::size_t(width) + std::size_t(r.x + x)) * 4];
                 if (std::size_t(idx) < table.size()) {
@@ -296,7 +320,7 @@ Result<GifAnimation> decode_gif(const std::uint8_t* d, std::size_t n, const Impo
         anim.frames.push_back(std::move(frame));
         anim.delaysMs.push_back(delayCs * 10);
         lastDisposal = disposal;
-        lastRect = r;
+        lastRect = PicRect{r.x, r.y, clipW, clipH};
         disposal = 0;
         delayCs = 0;
         transparent = -1;
@@ -389,6 +413,9 @@ std::vector<std::uint8_t> lzw_encode(const std::vector<std::uint8_t>& idx, int m
         prefix = c;
     }
     out.put(prefix, size);
+    // The decoder adds a table entry for that last code and widens its codes one step before this encoder does: the end code
+    // is read with the wider size, which a strict reader needs the bits of.
+    if (next == (1 << size) && size < 12) ++size;
     out.put(eoi, size);
     return out.finish();
 }

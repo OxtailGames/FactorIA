@@ -2,6 +2,7 @@
 // .pal, GIMP .gpl, .hex, a picture), as the "#rrggbb" lists every command that takes a palette accepts; and
 // image.palette.generate, which builds colour ramps by parameters (fa/tooling/palette_ramps.h).
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 
@@ -114,7 +115,7 @@ Json palette_import(const std::string& projectDir, const Json& a) {
 // A number argument at `pointer`, or `def` when absent.
 double num_arg(const char* cmd, const Json& obj, const char* key, const std::string& pointer, double def) {
     if (!obj.contains(key) || obj[key].is_null()) return def;
-    if (!obj[key].is_number()) arg_error(cmd, pointer, "must be a number.", "Example: " + std::to_string(def) + ".");
+    if (!obj[key].is_number()) arg_error(cmd, pointer, "must be a number.", std::format("Example: {}.", def));
     return obj[key].get<double>();
 }
 
@@ -128,6 +129,17 @@ std::pair<double, double> range_arg(const char* cmd, const Json& a, const char* 
         arg_error(cmd, pointer, "must be a number or {\"min\", \"max\"}.", "Example: {\"min\":0.4,\"max\":0.9}.");
     assets_detail::check_arg_keys(cmd, v, pointer, {"min", "max"});
     return {num_arg(cmd, v, "min", pointer + "/min", def.first), num_arg(cmd, v, "max", pointer + "/max", def.second)};
+}
+
+// The names Windows keeps for devices (CON, PRN, AUX, NUL, COM1-9, LPT1-9): a file or folder named so, with or without an
+// extension ("con.pal"), trailing dots or spaces included, cannot be made there. Only the part before the first dot counts.
+bool is_device_name(std::string part) {
+    part = part.substr(0, part.find('.'));
+    while (!part.empty() && part.back() == ' ') part.pop_back();
+    const std::string lower = to_lower(part);
+    if (lower == "con" || lower == "prn" || lower == "aux" || lower == "nul") return true;
+    return (lower.starts_with("com") || lower.starts_with("lpt")) && lower.size() == 4 && lower[3] >= '1' &&
+           lower[3] <= '9';
 }
 
 Json palette_generate(const std::string& projectDir, const Json& a) {
@@ -208,7 +220,22 @@ Json palette_generate(const std::string& projectDir, const Json& a) {
         if (format.empty()) format = "hex";
         std::string stem = name;
         std::replace(stem.begin(), stem.end(), ' ', '_');
+        if (is_device_name(stem))
+            arg_error(cmd, "/name", "'" + name + "' is a device name Windows does not allow as a file name.",
+                      "Pick another `name` (\"" + name + "_colours\"), or give the file with `out`.");
         outRel = "assets/palettes/" + stem + "." + format;
+    }
+    if (a.contains("out") && !a["out"].is_null()) {  // every folder and the file of a given path
+        std::size_t from = 0;
+        while (from <= outRel.size()) {
+            const std::size_t slash = outRel.find('/', from);
+            const std::string part = outRel.substr(from, slash == std::string::npos ? std::string::npos : slash - from);
+            if (is_device_name(part))
+                arg_error(cmd, "/out", "'" + part + "' in '" + outRel + "' is a device name Windows does not allow.",
+                          "Pick another name for that part of the path.");
+            if (slash == std::string::npos) break;
+            from = slash + 1;
+        }
     }
     check_write_target(projectDir, outRel, cmd, "out");
     auto path = resolve_project_path(projectDir, outRel);

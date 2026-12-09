@@ -27,7 +27,22 @@ assets.bake_directions {"model":"assets/models/crate.model.json","out":"assets/s
 | `pixelSize` | Pixel-art mode: the model is drawn at `size` x `pixelSize`, reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel of the sprite. `size` x `pixelSize` is at most 2048. |
 | `palette` | Limits the colours: a built-in name (`pc16`, `grey8`...), a project palette file or `"style"` (the palette of the `style` in `assets.json`). |
 | `prefab` | `true` or `{kind?, collider?, out?}`: also write a prefab per sheet (see "Prefabs for top-down and isometric games"). |
-| `knobs`, `variants` | For a model document: the knob values, and a kit of up to 24 `{name, knobs}` variants, one sheet each (the variant's knobs go over `knobs`). A glTF has neither. |
+| `knobs`, `variants` | For a model document: the knob values, and a kit of up to 24 `{name, knobs}` variants, one sheet each (the variant's knobs go over `knobs`). A glTF has neither: `knobs` or `variants` with a `.glb` / `.gltf` is an error (`/knobs`, `/variants`), and so is `clips` with a `.model.json` (`/clips`: a model document has no animation clips). |
+
+**Limits.** All of them are counts of work, checked before the GPU is asked, and each error names the field to change:
+
+| Limit | Value | Error pointer |
+|---|---|---|
+| Cells (frames x directions) of one sheet | 1024 | `/clips`, `/directions` (or lower `fps`) |
+| Cells of one call (all variants) | 4096 | `/variants` |
+| A side of a sheet | 16384 pixels (and 64 million pixels in all) | `/size` |
+| `size` x `pixelSize` (the picture drawn per cell) | 2048 | `/pixelSize` |
+| Pictures one variant keeps while it draws | 512 MB (cells x drawn pixels x 4) | `/size` |
+| Pixels drawn by a call: cells of every variant x drawn width x drawn height | 512 million (2^29) | `/size` |
+
+The camera is fitted in up to six measuring passes and one drawing pass, each of which draws every cell, so the last limit bounds the
+time of a call (a 2048 x 2048 drawing takes at most 128 cells). A bake that holds the graphics device runs in a child process that is
+stopped after 900 seconds; the limits keep a call far from it.
 
 How the picture is made:
 
@@ -45,7 +60,7 @@ How the picture is made:
   from the bottom-left, so set it to `[x, 1 - y]` to put the entity's position at the model's feet.
 
 The result lists `sheets` (`{path, clips, directions, cell: {w, h}, pivot, frames}` and the `variant` name) and `warnings`: a direction
-that draws nothing, a model that touches the edge of the cell, a clip whose loop shows a seam. It has a `$image` of the first sheet
+that draws nothing, a model that touches the edge of the cell, a clip whose loop shows a seam. The clips of a glTF are drawn as the file animates them and the sheet marks every clip `loop: true`: a clip that is not a cycle (an attack, a death) gets the seam warning, and the fix is in the model (make its last pose lead into its first) or to play it once (`SpriteAnimator.mode` `"once"`). It has a `$image` of the first sheet
 and `nextSteps` to play it. The recipe is recorded, so `assets.regenerate` makes the same bytes again after the model changes.
 
 Like `assets.bake_sheet`, it needs a GPU (a headless Linux needs Mesa's llvmpipe; without one the error code is `no_gpu`) and runs in a
@@ -64,20 +79,20 @@ sheet writes it again; `overwrite: true` (which regenerate passes) replaces the 
 | `Sprite` | The sheet, `size` = one cell, `pivot` = the model's ground point (the sheet's `pivot` flipped to count from the bottom-left), `layer` 0, `pixelArt` as baked. Sprites of one layer sort by `position.y` (lower on top): the entity stands on the middle of its footprint, so a character in front of a building (lower `y`) is drawn over it and one behind it is drawn under. |
 | `SpriteAnimator` | `clip` = the first clip of the sheet (`idle_s` for a still model). |
 | `Collider2D` | The model's footprint (below). It is a static collider: add a `RigidBody2D` for a body that moves. |
-| `ShadowCaster2D` | A `polygon` of about 16 points at most traced from the baked silhouette (the first clip's first frame, from every direction together), in local units from the pivot, so a `Light2D` with `castShadows` throws the shadow of the building. |
+| `ShadowCaster2D` | A `polygon` of up to 20 points traced from the baked silhouette (the first clip's first frame, from every direction together), in local units from the pivot, so a `Light2D` with `castShadows` throws the shadow of the building. |
 
 **Kind.** `kind` says how the camera sees the ground and defaults from `angle`: 60 degrees or more is `topdown`, 20 to 60 `isometric`,
 less `side`.
 
 - `topdown`: the collider is the ground rectangle of the model's box as it is drawn (x extent by z extent).
-- `isometric`: the same rectangle with its depth foreshortened by `sin(angle)`, as the camera sees the ground (a 2 x 1 slab at 30 degrees is 4 : 1).
+- `isometric`: the same rectangle with its depth foreshortened by `sin(angle)`, as the camera sees the ground (a 2 x 1 slab at 30 degrees is 4 : 1). A camera so low that the foreshortened depth is under 0.2% of the model's largest side (an `angle` near 0 with `kind: "isometric"`) has no footprint and is an error before anything is drawn; raise `angle` or pick another `kind`.
 - `side`: the body of the model, width by height, standing on the pivot (`offset.y` = half the height). For a platformer.
 
 **Collider.** `collider` is `auto` (default), `box`, `circle`, `capsule` or `none` (no collider; `polygon` does not exist: `Collider2D`
 has no polygon shape). `auto` picks a `circle` for a round, near-square footprint (the model's vertices lie on the ellipse of its box,
 as a cylinder's do, and its sides differ by less than a quarter), a `capsule` for a long round one that is deeper than wide (a
 `Collider2D` capsule stands upright), and a `box` otherwise (always in `side`). A circle takes the shorter side of the footprint as its
-diameter. The collider is measured with the model facing `s`: it does not turn with the directions. Sizes are in world units: texture
+diameter; in an `isometric` picture the ground is an ellipse on screen, so `auto` never picks a circle there (a `box`, or a `capsule` for a long deep model), and an explicit `circle` gets a warning (it is narrower than the model). The collider is measured with the model facing `s`: it does not turn with the directions. Sizes are in world units: texture
 pixels, or pixels divided by the style's `texelsPerUnit` when the project's `style` sets one. A model with no width or no depth fails
 before anything is drawn (`/prefab`, "footprint"); `collider: "none"` skips the check.
 

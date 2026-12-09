@@ -1052,7 +1052,7 @@ Json bake_sheet(const std::string& projectDir, const Json& a) {
                                 {"sheet", sheetEntry},
                                 {"provenance", provenance}});
     if (!warnings.empty()) result["warnings"] = warnings;
-    result["$image"] = Json::object({{"path", file.string()}, {"mimeType", "image/png"}});
+    result["$image"] = Json::object({{"path", fs::path_to_utf8(file)}, {"mimeType", "image/png"}});
     std::vector<std::string> next = sheet_next_steps(spec.path, sheetEntry, spec.fps);
     next.push_back(std::format("The entity's origin is the pivot [{}, {}] of every frame, counted from the top-left "
                                "corner of the frame. Sprite.pivot counts from the bottom-left corner: to keep the "

@@ -195,7 +195,7 @@ endpoint's request head: `parse_mcp_request_head`, the `Origin`/`Host` refusal a
 (`project.serve_web`'s request head, session cookie and access decision), `translations` (`read_csv`, `read_xliff`),
 `signature` (`parse_signature_file`, `ed25519_check` and `verify_detached` on a key, a signature and a message of any
 bytes) and the decoders of the files a project brings: `image` (`decode_image` and `image_size`: PNG, JPG, TGA, BMP,
-GIF...), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode
+GIF...), `gif` (`decode_gif` with narrow limits, and what decodes written again by `encode_gif` in both palette modes), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode
 of Basis Universal UASTC and ETC1S), `gltf` (`parse_skeleton` and `read_gltf_mesh_bytes` on a `.glb` or `.gltf`), `font`
 (`rasterize_text` with a TrueType font in memory), `audio` (`decode_audio`; the first input byte picks `.wav`, `.ogg`,
 `.mp3` or `.qoa`), `midi` (`parse_midi` and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note)

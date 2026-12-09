@@ -1995,7 +1995,7 @@ Ask the art critics (kind art) or the game reviewers (kind game) for their opini
 
 Capabilities: read, writeProject, network, process, spend
 
-Starts `count` read-only AI reviewers (1 to 5, one after the other, each with a different persona; the first is always the all-rounder, so the score of one reviewer stays comparable over time). They play the current build (REVIEW.md first), never change the project, and write a report with a score from 0 to 10 and sub-scores. Each review is saved in <project>/.factoria/ai/reviews/ and returned: {reviews:[{id, path, persona, score, subScores, summary, text}], averageScore, costUsd, errors}. Only a person asks for reviews: the orchestrator is told not to call this. The roles artCritic and reviewer of ~/.factoria/ai.json choose the models. Example: {"kind":"game","count":3,"focus":"the first five minutes"}
+Starts `count` read-only AI reviewers (1 to 5, one after the other, each with a different persona; the first is always the all-rounder, so the score of one reviewer stays comparable over time). They play the current build (REVIEW.md first), never change the project, and write a report with a score from 0 to 10 and sub-scores. Each review is saved in <project>/.factoria/ai/reviews/ and returned: {reviews:[{id, path, persona, score, subScores, summary, text, and for a pixel-art game's art critique pixelArt: {rule: {score, note}}}], averageScore, costUsd, errors}. Only a person asks for reviews: the orchestrator is told not to call this. The roles artCritic and reviewer of ~/.factoria/ai.json choose the models. Example: {"kind":"game","count":3,"focus":"the first five minutes"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2033,7 +2033,7 @@ List the saved reviews of the art critics and the game reviewers, newest first, 
 
 Capabilities: read
 
-Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, engineVersion, gameVersion, score (0 to 10, null when none), subScores and summary; `text` (the report) only with includeText. Use it to see how the score changes between builds. Example: {"kind":"game","limit":10}
+Reads <project>/.factoria/ai/reviews/. Each entry has id, path, role, persona, time, engineVersion, gameVersion, score (0 to 10, null when none), subScores, summary and, for a pixel-art game's art critique, pixelArt ({rule: {score, note}}); `text` (the report) only with includeText. Use it to see how the score changes between builds. Example: {"kind":"game","limit":10}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2936,7 +2936,7 @@ The module runs in a sandboxed QuickJS context: the language only (Math, JSON, A
 
 Not released yet (on main after 0.49.0).
 
-Bake a 3D model (a model document with knobs, or a glTF with clips) from 4, 8 or 16 compass directions into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
+Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette.
 
 Capabilities: read, writeProject
 
