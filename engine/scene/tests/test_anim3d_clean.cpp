@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 
@@ -688,4 +689,28 @@ TEST_CASE("anim3d_clean: foot_skate keeps one entry per contact, flagged when th
     int expect = 0;
     for (std::size_t i = 1; i < idle.tracks.size(); ++i) expect += int(idle.tracks[i].keys.size());
     CHECK(r->report.keysBefore == expect);
+}
+
+TEST_CASE("anim3d_clean: foot_skate measures at the clip's own key times, so a slide between two samples is found") {
+    const Baked& p = *person();
+    Anim3DClip clip = generate(p, "idle");
+    clip.groundSpeed = 0.0f;
+    clip.contacts = {{"foot_l", 0.0f, 0.3f}};
+    clip.duration = std::max(clip.duration, 0.5f);
+    Anim3DTrack& rt = track_of(clip, "root", Anim3DChannel::Translation);
+    rt.keys.clear();
+    // The root leaps one unit sideways for a thousandth of a second between the samples of 60 per second (0.1 and 0.1167).
+    const std::array<std::pair<float, float>, 5> spike{{{0.0f, 0.0f}, {0.1f, 0.0f}, {0.1005f, 1.0f}, {0.101f, 0.0f}, {clip.duration, 0.0f}}};
+    for (const auto& [t, x] : spike) {
+        ClipKey k;
+        k.t = t;
+        k.value = {x, 0.0f, 0.0f, 0.0f};
+        rt.keys.push_back(k);
+    }
+    for (Anim3DTrack& t : clip.tracks)
+        if (&t != &rt && t.channel == Anim3DChannel::Translation) t.keys.clear();
+    const FootSkateReport s = foot_skate(clip, p.rig);
+    REQUIRE(s.feet.size() == 1);
+    CHECK(s.feet[0].known);
+    CHECK(s.feet[0].worstSlide > 0.9f);
 }

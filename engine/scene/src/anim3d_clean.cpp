@@ -175,10 +175,26 @@ FootSkateReport skate_impl(const Anim3DClip& clip, const Rig3D& rig, float groun
         }
         const float len = c.from <= c.to ? c.to - c.from : clip.duration - c.from + c.to;
         const int steps = int(std::clamp(std::ceil(len * 60.0f), 1.0f, 6000.0f));
+        // 60 samples a second, plus every key time of the clip inside the contact: a slide that lives between two samples (a
+        // quick step of a clip with sparse keys, a key that jumps and comes back) is measured at its key.
+        std::vector<float> times;
+        for (int k = 0; k <= steps; ++k) times.push_back(c.from + len * float(k) / float(steps));
+        for (const Anim3DTrack& tr : clip.tracks)
+            for (const ClipKey& key : tr.keys) {
+                if (c.from <= c.to) {
+                    if (key.t >= c.from && key.t <= c.to) times.push_back(key.t);
+                } else if (key.t >= c.from) {
+                    times.push_back(key.t);
+                } else if (key.t <= c.to) {
+                    times.push_back(key.t + clip.duration);
+                }
+            }
+        std::sort(times.begin(), times.end());
+        times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return b - a < 1e-5f; }), times.end());
         float path = 0.0f;
         Vec3 first{}, prev{};
-        for (int k = 0; k <= steps; ++k) {
-            const float u = c.from + len * float(k) / float(steps);
+        for (std::size_t k = 0; k < times.size(); ++k) {
+            const float u = times[k];
             Pose pose = rig.rest;
             sample_anim3d(clip, bind, sk, u > clip.duration ? u - clip.duration : u, pose);
             const Vec3 p = pose_frame(sk, pose).pos[std::size_t(node)] + Vec3{0.0f, 0.0f, groundSpeed * u};

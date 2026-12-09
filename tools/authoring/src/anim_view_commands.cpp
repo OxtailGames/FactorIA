@@ -304,11 +304,13 @@ void check_clip_alone(const std::string& label, const ClipAsset& clip, std::vect
 
 // ---------------------------------------------------------------------------------------------------- 3D bone clips --
 
-// The length of the leg that ends in `bone` (the bone's head to its parent's, plus that one's to its parent's: foot - shin - thigh), the
-// yardstick a slide is judged by. Falls back to the foot's height above the floor, then to 1.
+// The length of the leg that ends in `bone` (the bone's head to its parent's, plus that one's to its parent's: foot - shin - thigh; a toe
+// counts from the foot it hangs from), the yardstick a slide is judged by. Falls back to the foot's height above the floor, then to 1.
 float leg_length(const Rig3D& rig, int node) {
     float len = 0.0f;
     int n = node;
+    // A contact on a toe stands on the foot's leg: start at the foot bone the toe hangs from.
+    if (rig.node(n).role == "toe" && rig.node(n).parent >= 0) n = rig.node(n).parent;
     for (int i = 0; i < 2 && n >= 0; ++i) {
         const int parent = rig.node(n).parent;
         if (parent < 0) break;

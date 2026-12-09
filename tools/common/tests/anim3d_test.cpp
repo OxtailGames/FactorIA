@@ -13,6 +13,8 @@
 #include "fa/authoring/authoring.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/rig3d.h"
+#include "fa/scene/skeleton.h"
 #include "fa/tooling/validate.h"
 
 using namespace fa;
@@ -1081,6 +1083,121 @@ TEST_CASE(
         engine.commands().call("anim.check", {{"path", "anim/slide.anim.json"}, {"rig", "assets/models/nope.rig.glb"}});
     REQUIRE_FALSE(bad.ok);
     CHECK(contains(bad.error.dump(), "is not a baked rig"));
+}
+
+TEST_CASE("anim.check foot_skate: a toe contact is judged by its leg, a contact across the loop end says so, the hint asks to "
+          "overwrite a cleaned file that exists, a .RIG.JSON resolves through its output path and a rig that fails to load is "
+          "named") {
+    RigProject p;
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/hero_walk.anim.json"}});
+    authoring::install();
+    write_all(
+        p.file("factoria.json"),
+        R"({"format":"factoria.project/1","name":"Check","id":"com.example.check","mainScene":"scenes/main.scene.json"})");
+    write_all(p.file("scenes/main.scene.json"),
+              R"({"format":"factoria.scene/1","entities":[{"id":"hero","name":"hero","components":{
+                  "Animator":{},"MeshRenderer":{"mesh":"assets/models/hero.rig.glb"}}}]})");
+    EngineConfig cfg;
+    cfg.projectDir = p.dir;
+    cfg.headless = true;
+    cfg.hotReload = false;
+    Engine engine;
+    std::string initError;
+    REQUIRE_MESSAGE(engine.init(cfg, nullptr, &initError), initError);
+    auto check = [&](const Json& args) {
+        CommandResult r = engine.commands().call("anim.check", args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result;
+    };
+    auto skates = [](const Json& r) {
+        std::vector<Json> out;
+        for (const Json& f : r["findings"])
+            if (f["kind"] == "foot_skate") out.push_back(f);
+        return out;
+    };
+
+    const std::string bytesText = read_all(p.file(kHero));
+    auto sk = parse_skeleton(std::vector<std::uint8_t>(bytesText.begin(), bytesText.end()), kHero);
+    REQUIRE(sk.ok());
+    const Rig3D rig = make_rig3d(*sk);
+    const int toe = rig.find("toe_l"), foot = rig.find("foot_l"), shin = rig.find("shin_l"), thigh = rig.find("thigh_l");
+    REQUIRE((toe >= 0 && foot >= 0 && shin >= 0 && thigh >= 0));
+    auto dist = [&](int a, int b) { return length(rig.rest_head(a) - rig.rest_head(b)); };
+    const double leg = double(dist(foot, shin) + dist(shin, thigh));
+
+    // The ground does not move under the feet: whatever the contact says, the bone slides.
+    Json slide = p.clip("anim/hero_walk.anim.json");
+    const double d = slide["duration"].get<double>();
+    slide["groundSpeed"] = 0.0;
+    slide["rig"] = kHero;
+    auto write_with = [&](const std::string& rel, const char* bone, double from, double to) {
+        Json c = slide;
+        c["contacts"] = Json::array({{{"bone", bone}, {"from", from}, {"to", to}}});
+        write_all(p.file(rel), c.dump(1));
+    };
+
+    // 1. A toe: the slide is a part of the whole leg (thigh, shin, foot), not of the toe and the shin.
+    write_with("anim/toe.anim.json", "toe_l", 0.0, d * 0.5);
+    const auto toeSkate = skates(check({{"path", "anim/toe.anim.json"}}));
+    REQUIRE(toeSkate.size() == 1);
+    const std::string msg = toeSkate[0]["message"].get<std::string>();
+    const std::size_t at = msg.find("slides up to ");
+    REQUIRE(at != std::string::npos);
+    double units = 0, percent = 0;
+    REQUIRE(std::sscanf(msg.c_str() + at, "slides up to %lf units (%lf%% of its leg)", &units, &percent) == 2);
+    REQUIRE(percent > 0.0);
+    CHECK(units / (percent / 100.0) == doctest::Approx(leg).epsilon(0.02));
+
+    // 2. A contact that runs across the loop end says so; one that does not, does not.
+    write_with("anim/wrap.anim.json", "foot_l", d * 0.8, d * 0.3);
+    const auto wrapSkate = skates(check({{"path", "anim/wrap.anim.json"}}));
+    REQUIRE(wrapSkate.size() == 1);
+    CHECK(contains(wrapSkate[0]["message"].get<std::string>(), "(the contact runs across the loop end)"));
+    write_with("anim/plain.anim.json", "foot_l", d * 0.1, d * 0.4);
+    const auto plainSkate = skates(check({{"path", "anim/plain.anim.json"}}));
+    REQUIRE(plainSkate.size() == 1);
+    CHECK_FALSE(contains(plainSkate[0]["message"].get<std::string>(), "loop end"));
+
+    // 3. The hint writes the cleaned copy next to the clip; once it exists the hint says `overwrite`.
+    CHECK_FALSE(contains(plainSkate[0]["hint"].get<std::string>(), "\"overwrite\""));
+    write_all(p.file("anim/plain_clean.anim.json"), "{}");
+    const auto again = skates(check({{"path", "anim/plain.anim.json"}}));
+    REQUIRE(again.size() == 1);
+    CHECK(contains(again[0]["hint"].get<std::string>(), "\"out\":\"anim/plain_clean.anim.json\""));
+    CHECK(contains(again[0]["hint"].get<std::string>(), "\"overwrite\":true"));
+
+    // 4. A rig document with the suffix in upper case resolves to the .rig.glb its `output.path` names.
+    write_all(p.file("assets/models/alt.RIG.JSON"),
+              R"({"format":"factoria.rig/1","model":"assets/models/hero.model.json","template":"humanoid","options":{},
+                  "output":{"path":"assets/models/hero.rig.glb"}})");
+    slide.erase("rig");
+    write_all(p.file("anim/norig.anim.json"), slide.dump(1));
+    {
+        Json c = slide;
+        c["contacts"] = Json::array({{{"bone", "foot_l"}, {"from", d * 0.1}, {"to", d * 0.4}}});
+        write_all(p.file("anim/norig.anim.json"), c.dump(1));
+    }
+    const Json viaDoc = check({{"path", "anim/norig.anim.json"}, {"rig", "assets/models/alt.RIG.JSON"}});
+    CHECK(viaDoc["notes"].empty());
+    CHECK(skates(viaDoc).size() == 1);
+
+    // 5. The rigs that are not asked for by name are tried in turn: one that fails to load is skipped for the next, and when none
+    // loads the note lists each of them with its reason.
+    {
+        Json c = slide;
+        c["rig"] = "assets/models/gone.rig.glb";
+        c["contacts"] = Json::array({{{"bone", "foot_l"}, {"from", d * 0.1}, {"to", d * 0.4}}});
+        write_all(p.file("anim/gone.anim.json"), c.dump(1));
+    }
+    const Json viaEntity = check({{"entity", "hero"}, {"path", "anim/gone.anim.json"}});
+    CHECK(viaEntity["notes"].empty());  // the entity's mesh took over from the clip's missing rig
+    CHECK(skates(viaEntity).size() == 1);
+    const Json none = check({{"path", "anim/gone.anim.json"}});
+    REQUIRE(none["notes"].size() == 1);
+    const std::string note = none["notes"][0].get<std::string>();
+    CHECK(contains(note, "no rig found"));
+    CHECK(contains(note, "assets/models/gone.rig.glb"));
+    CHECK(skates(none).empty());
 }
 
 TEST_CASE("anim.check on 3D clips: loop_jump across +-180 and with a flipped quaternion sign, no_change, unknown_part "
