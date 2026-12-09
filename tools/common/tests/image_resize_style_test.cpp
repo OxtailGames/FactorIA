@@ -479,3 +479,48 @@ TEST_CASE("style.ignore and style.set_role: only a `..` segment leaves the proje
         CHECK_FALSE_MESSAGE(r.ok, bad);
     }
 }
+
+TEST_CASE("style.add_reference: adds, updates by path, keeps the string form and teaches about a missing file") {
+    AssetsProject p;
+    write_style(p, Json::object({{"prompt", "flat"}}));
+    write_png(p.file("assets/style/mood.png"), make_image(4, 4, kRed));
+    write_all(p.file("assets/style/clip.mpg"), "not really a video");
+
+    Json r = p.ok("style.add_reference", {{"path", "assets/style/mood.png"}});
+    CHECK(r["added"] == true);
+    CHECK(p.manifest()["style"]["references"][0] == "assets/style/mood.png");  // no authority, no note: a plain string
+
+    r = p.ok("style.add_reference", {{"path", "./assets/style/mood.png"},
+                                     {"authority", Json::array({"palette", "palette", "look"})},
+                                     {"note", "the dusk"}});
+    CHECK(r["added"] == false);
+    CHECK(r["changed"] == true);
+    const Json refs = p.manifest()["style"]["references"];
+    REQUIRE(refs.size() == 1);
+    CHECK(refs[0]["path"] == "assets/style/mood.png");
+    CHECK(refs[0]["authority"] == Json::array({"palette", "look"}));
+    CHECK(refs[0]["note"] == "the dusk");
+    CHECK(p.manifest()["style"]["prompt"] == "flat");
+    // the same call again changes nothing
+    CHECK(p.ok("style.add_reference", {{"path", "assets/style/mood.png"},
+                                       {"authority", Json::array({"palette", "look"})},
+                                       {"note", "the dusk"}})["changed"] == false);
+    // a video is a reference too, and the style parser reads what the command wrote
+    p.ok("style.add_reference", {{"path", "assets/style/clip.mpg"}, {"authority", Json::array({"motion"})}});
+    const StyleParse parsed = load_style_guide(p.dir);
+    CHECK(parsed.problems.empty());
+    REQUIRE(parsed.guide.references.size() == 2);
+    CHECK(references_for(parsed.guide, "motion").size() == 1);
+    CHECK(references_for(parsed.guide, "palette").size() == 1);
+
+    // a missing file: the pointer and the closest project files
+    CommandResult bad = p.call("style.add_reference", {{"path", "assets/style/mod.png"}});
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error["message"].get<std::string>().find("/path") != std::string::npos);
+    CHECK(bad.error["message"].get<std::string>().find("assets/style/mood.png") != std::string::npos);
+    bad = p.call("style.add_reference", {{"path", "assets/style/mood.png"}, {"authority", Json::array({"palete"})}});
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error["message"].get<std::string>().find("/authority/0") != std::string::npos);
+    CHECK(bad.error.dump().find("palette") != std::string::npos);  // the schema's enum or the did-you-mean names it
+    CHECK_FALSE(p.call("style.add_reference", {{"path", "../x.png"}}).ok);
+}

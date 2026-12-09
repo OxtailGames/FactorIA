@@ -26,7 +26,18 @@ settings steer the generation of images; the others are rules that `assets.check
 
 - `prompt` is appended to the prompt of every image (`<your prompt>\n\nStyle: <style prompt>`). The provenance keeps the
   whole text that was sent.
-- `references` are project-relative images sent with every image request, next to the `references` of the call. Only some
+- `references` are the pictures (and videos) the art is compared with. An entry is a path string, which rules every
+  dimension, or `{"path": "assets/style/mood.mpg", "authority": ["motion", "camera"], "note": "the pacing"}`. `authority`
+  lists the dimensions the reference rules, from five: `look` (how it is drawn: shapes, shading, line), `palette` (its
+  colours), `ui` (the interface), `motion` (how things move and how fast it cuts) and `camera` (the framing); without it
+  the reference rules all five. `note` says what to take from it. A video is a `.mpg` (the format the engine decodes;
+  `assets.import` turns other video formats into `.mpg`). A reference stays where it is: it is read, measured and shown,
+  never copied into the game. Each tool uses only the references that rule what it judges or makes: the image
+  generators send the pictures that rule `look` or `palette` with every image request, next to the `references` of the
+  call, and `assets.review` sends those too (the first 3; its `warnings` name each one it left out and why, a video
+  among them, since a review sends pictures). `style.add_reference {path, authority?, note?}` adds an entry, or updates
+  the one with the same path, after checking that the file exists; a mistake written by hand is reported by
+  `project.validate` with its JSON pointer (`/style/references/1/authority/0`). Only some
   providers accept reference images (OpenAI does, through its image-edit endpoint, as PNG, JPEG or WebP; `fake` pretends
   to); with the others the call still works, the result has a `warning`, and the provenance lists no references.
 - `palette` locks the colours: after the picture is resized, every pixel takes the nearest colour of the palette (alpha is

@@ -94,6 +94,52 @@ TEST_CASE("style: every rule parses into the shared struct") {
     CHECK_FALSE(g.ignores("assets/hero.png"));
 }
 
+TEST_CASE("style: references are a string or {path, authority, note}; references_for picks by dimension") {
+    const StyleParse p = parse_style(Json::parse(R"({"references": [
+        "assets/style/a.png",
+        {"path": "./assets/style/b.png", "authority": ["palette", "ui", "palette"], "note": "the colours"},
+        {"path": "assets/style/c.mpg", "authority": ["motion", "camera"]}]})"));
+    CHECK(p.problems.empty());
+    const StyleGuide& g = p.guide;
+    REQUIRE(g.references.size() == 3);
+    CHECK(g.references[0].path == "assets/style/a.png");
+    CHECK(g.references[0].authority.empty());
+    CHECK(g.references[0].rules("camera"));  // no authority: every dimension
+    CHECK(g.references[1].path == "assets/style/b.png");
+    CHECK(g.references[1].authority == std::vector<std::string>{"palette", "ui"});
+    CHECK(g.references[1].note == "the colours");
+    CHECK_FALSE(g.references[1].rules("look"));
+    CHECK(references_for(g, "palette").size() == 2);
+    CHECK(references_for(g, "look").size() == 1);
+    REQUIRE(references_for(g, "motion").size() == 2);
+    CHECK(references_for(g, "motion")[1]->path == "assets/style/c.mpg");
+    CHECK(references_for(g, "ui").size() == 2);
+    CHECK(references_for(g, "nonsense").size() == 1);  // only the reference with no authority rules a name nobody ruled
+}
+
+TEST_CASE("style: a reference mistake names the pointer, the fix and the closest name") {
+    StyleParse p = parse_style(Json::parse(R"({"references": [
+        {"path": "a.png", "authority": ["palete"]},
+        {"authority": ["look"]},
+        {"path": "b.png", "colour": 1},
+        {"path": "c.png", "authority": "look"},
+        7,
+        {"path": "d.png"}, "d.png", ""]})"));
+    REQUIRE(p.problems.size() == 7);
+    CHECK(p.problems[0].pointer == "/style/references/0/authority/0");
+    CHECK(p.problems[0].hint.find("palette") != std::string::npos);
+    CHECK(p.problems[1].pointer == "/style/references/1/path");
+    CHECK(p.problems[2].pointer == "/style/references/2/colour");
+    CHECK(p.problems[3].pointer == "/style/references/3/authority");
+    CHECK(p.problems[4].pointer == "/style/references/4");
+    CHECK(p.problems[5].pointer == "/style/references/6");  // the duplicate path
+    CHECK(p.problems[6].pointer == "/style/references/7");  // the empty path
+    // an entry with a mistake in `authority` is left out; the one with only an unknown key is kept
+    CHECK(p.guide.references.size() == 2);
+    CHECK(p.guide.references[0].path == "b.png");
+    CHECK(p.guide.references[1].path == "d.png");
+}
+
 TEST_CASE("style: degrees and names both set the light direction; a project with only a prompt has no art rules") {
     CHECK(*guide_of(R"({"lightDirection": 45})").lightDirection == doctest::Approx(45.0));
     CHECK(*guide_of(R"({"lightDirection": -90})").lightDirection == doctest::Approx(270.0));

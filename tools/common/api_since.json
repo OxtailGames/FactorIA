@@ -1736,6 +1736,7 @@
     "skills.read": "0.11.0",
     "storage.clear": "0.4.0",
     "storage.list": "0.4.0",
+    "style.add_reference": "unreleased",
     "style.ignore": "0.23.0",
     "style.set_role": "0.23.0",
     "terrain.create": "0.35.0",

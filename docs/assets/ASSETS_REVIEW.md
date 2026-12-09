@@ -261,7 +261,7 @@ sky-hopper adopts it as the example: its `assets.json` `style` sets `texelsPerUn
 as a set) is the optional last look of the loop *make, preview, check, fix*: one call to a vision model, made by the AI that is
 building the game (the user-only art critics of `ai.review` are a different, costlier thing). It is **grounded**: it first runs
 `assets.check_art` on the same pictures, then sends the model the check's numbers (every rule with value, threshold, verdict and
-hint), the `style` of `assets.json` as written, the `style.references` images (the first 3 that exist), the pictures (a file over
+hint), the `style` of `assets.json` as written, the `style.references` pictures that rule `look` or `palette` (the first 3 that exist; a video or a reference that rules only `ui`, `motion` or `camera` is left out and named in `warnings`), the pictures (a file over
 1 MB is shrunk to 1024 px on its long side) and the annotated picture of the check. The model is asked what numbers cannot say:
 does it match the references and the style, does it read at its on-screen size, does it suit its use, are there artifacts.
 
