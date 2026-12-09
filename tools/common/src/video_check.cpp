@@ -508,10 +508,13 @@ void finish(Finding& f) {
 
 // ---- Sound -------------------------------------------------------------------------------------------------------------
 
-// The samples as a 16-bit PCM WAV in memory, so that the loudness and the decoding are the ones of the audio module.
+// The samples as a 16-bit PCM WAV in memory, so that the loudness and the decoding are the ones of the audio module. Only the
+// first two channels are written: the audio module hears no more (a copy of six channels would cost three times the memory). The
+// data is at most 2 channels x 2 bytes x what the reader allowed (the import limits' 1 GiB), so its size fits the header's 32 bits.
 std::vector<std::uint8_t> wav_of(const AviAudio& a, std::uint64_t frames) {
     std::vector<std::uint8_t> b;
-    const std::uint64_t dataBytes = frames * std::uint64_t(a.channels) * 2;
+    const std::uint64_t channels = std::uint64_t(std::min(a.channels, 2));
+    const std::uint64_t dataBytes = frames * channels * 2;
     b.reserve(std::size_t(dataBytes) + 44);
     auto u32 = [&](std::uint32_t v) {
         for (int i = 0; i < 4; ++i) b.push_back(std::uint8_t(v >> (8 * i)));
@@ -525,15 +528,16 @@ std::vector<std::uint8_t> wav_of(const AviAudio& a, std::uint64_t frames) {
     for (char c : {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '}) b.push_back(std::uint8_t(c));
     u32(16);
     u16(1);
-    u16(std::uint32_t(a.channels));
+    u16(std::uint32_t(channels));
     u32(std::uint32_t(a.rate));
-    u32(std::uint32_t(a.rate) * std::uint32_t(a.channels) * 2);
-    u16(std::uint32_t(a.channels) * 2);
+    u32(std::uint32_t(a.rate) * std::uint32_t(channels) * 2);
+    u16(std::uint32_t(channels) * 2);
     u16(16);
     for (char c : {'d', 'a', 't', 'a'}) b.push_back(std::uint8_t(c));
     u32(std::uint32_t(dataBytes));
-    for (std::uint64_t i = 0; i < frames * std::uint64_t(a.channels); ++i)
-        u16(std::uint16_t(a.samples[std::size_t(i)]));
+    for (std::uint64_t f = 0; f < frames; ++f)
+        for (std::uint64_t c = 0; c < channels; ++c)
+            u16(std::uint16_t(a.samples[std::size_t(f * std::uint64_t(a.channels) + c)]));
     return b;
 }
 
@@ -543,16 +547,22 @@ void check_sound(const AviAudio& pcm, const Options& o, const StoreTarget& store
         return;
     }
     std::uint64_t frames = pcm.frames();
-    const std::uint64_t cap = std::uint64_t(std::max(1.0, o.maxAudioSeconds) * double(pcm.rate));
-    if (frames > cap) {
-        report.notes.push_back("The sound was checked for its first " + num(o.maxAudioSeconds, 0) + " s of " +
-                               num(double(frames) / pcm.rate, 0) + " s (Options::maxAudioSeconds).");
-        frames = cap;
+    if (o.maxAudioSeconds > 0) {  // 0 = all of it
+        const std::uint64_t cap = std::uint64_t(std::min(o.maxAudioSeconds, 1e7) * double(pcm.rate));
+        if (frames > cap) {
+            report.notes.push_back("The sound was checked for its first " + num(o.maxAudioSeconds, 0) + " s of " +
+                                   num(double(frames) / pcm.rate, 0) + " s (Options::maxAudioSeconds).");
+            frames = std::max<std::uint64_t>(cap, 1);
+        }
     }
     const double seconds = double(frames) / double(pcm.rate);
-    const auto wav = wav_of(pcm, frames);
-    auto loud = measure_loudness(wav, ".wav");
-    auto decoded = decode_audio(wav, ".wav");
+    Result<Loudness> loud = make_error("not measured");
+    Result<DecodedAudio> decoded = make_error("not decoded");
+    {
+        const auto wav = wav_of(pcm, frames);  // freed before the findings are made
+        loud = measure_loudness(wav, ".wav");
+        decoded = decode_audio(wav, ".wav");
+    }
     if (!loud || !decoded) {
         report.notes.push_back("The sound could not be analysed: " +
                                (!loud ? loud.error().message : decoded.error().message));
@@ -740,8 +750,11 @@ Result<FrameSource> source_from_avi(AviReader& avi, double maxAudioSeconds) {
     s.frame = [reader](std::uint64_t i) { return reader->read_frame(i); };
     if (avi.info().hasAudio && maxAudioSeconds >= 0) {
         auto audio = avi.read_audio(maxAudioSeconds);
-        if (!audio) return audio.error();
-        s.audio = std::move(*audio);
+        if (audio)
+            s.audio = std::move(*audio);
+        else
+            s.notes.push_back("The sound was not checked: " + audio.error().message +
+                              (audio.error().hint.empty() ? std::string() : " " + audio.error().hint));
     }
     return s;
 }
@@ -753,9 +766,21 @@ Result<Report> check(const FrameSource& source, const Options& o) {
         for (const StoreTarget& s : kStores) ids.emplace_back(s.id);
         return make_error("Unknown store '" + o.store + "'.", did_you_mean(o.store, ids));
     }
-    if (o.maxFrames < 1)
-        return make_error("maxFrames must be at least 1 (it was " + std::to_string(o.maxFrames) + ").",
-                          "Use 3000 for a long recording.");
+    if (o.maxFrames < 1 || o.maxFrames > kMaxFramesLimit)
+        return make_error(
+            "maxFrames must be from 1 to " + std::to_string(kMaxFramesLimit) + " (it was " +
+                std::to_string(o.maxFrames) + ").",
+            "Use 3000 for a long recording: the check samples the pictures, it does not need every frame.");
+    if (o.textFrames > kMaxTextFrames)
+        return make_error("textFrames must be at most " + std::to_string(kMaxTextFrames) + " (it was " +
+                              std::to_string(o.textFrames) + ").",
+                          "Searching 24 pictures for text finds the text of a trailer; 0 turns the search off.");
+    if (!(o.maxAudioSeconds >= 0) || !std::isfinite(o.maxAudioSeconds))
+        return make_error("maxAudioSeconds must be 0 (all of the sound) or a number of seconds above 0.");
+    if (o.known.size() > kMaxKnownRects)
+        return make_error("There are " + std::to_string(o.known.size()) + " known rectangles; at most " +
+                              std::to_string(kMaxKnownRects) + " are checked.",
+                          "Pass the rectangles of the text that matters (cards, captions, the title).");
     if (o.sampleStep < 0)
         return make_error("sampleStep must be 0 (automatic) or more (it was " + std::to_string(o.sampleStep) + ").");
     if (!(source.fps > 0)) return make_error("The frame source has no frame rate.", "Set FrameSource::fps above 0.");
@@ -766,6 +791,7 @@ Result<Report> check(const FrameSource& source, const Options& o) {
                           std::to_string(source.count) + " frames.");
 
     Report report;
+    report.notes = source.notes;
     report.store = std::string(store->id);
     report.frames = source.count;
     report.duration = source.times.empty() ? double(source.count) / source.fps : source.times.back() + 1.0 / source.fps;
@@ -798,17 +824,33 @@ Result<Report> check(const FrameSource& source, const Options& o) {
     std::map<std::uint64_t, std::vector<std::size_t>> textAt;  // picture -> known rects checked there
     std::vector<std::uint64_t> detectAt;                       // pictures searched for text
     const bool detect = o.checkText && o.textFrames > 0;
-    if (detect)
-        for (int k = 0; k < o.textFrames; ++k)
-            detectAt.push_back(analysed[std::size_t(
-                o.textFrames == 1 ? 0 : std::uint64_t(k) * (analysed.size() - 1) / std::uint64_t(o.textFrames - 1))]);
+    if (detect) {
+        // spread over the analysed pictures, never more of them than there are (so no picture is listed twice)
+        const std::uint64_t n = std::min<std::uint64_t>(std::uint64_t(o.textFrames), analysed.size());
+        for (std::uint64_t k = 0; k < n; ++k)
+            detectAt.push_back(analysed[std::size_t(n == 1 ? 0 : k * (analysed.size() - 1) / (n - 1))]);  // ascending
+    }
     const bool knownChecked = o.checkText || o.checkSafeZones;
     if (knownChecked)
         for (std::size_t k = 0; k < o.known.size(); ++k) {
             const KnownRect& kr = o.known[k];
+            const std::string at = "/known/" + std::to_string(k);
+            auto fraction_ok = [](double v) { return std::isfinite(v) && std::fabs(v) <= 100.0; };
+            if (!fraction_ok(kr.x) || !fraction_ok(kr.y) || !fraction_ok(kr.w) || !fraction_ok(kr.h))
+                return make_error(
+                    at +
+                        ": x, y, w and h must be finite fractions of the frame, at most 100 away from "
+                        "it (they were " +
+                        num(kr.x, 3) + ", " + num(kr.y, 3) + ", " + num(kr.w, 3) + ", " + num(kr.h, 3) + ").",
+                    "Give them as fractions of the frame, 0 to 1 for a rectangle inside it: x 0.1, y 0.8, w "
+                    "0.8, h 0.1 is a caption along the bottom.");
+            if (!std::isfinite(kr.t0) || !std::isfinite(kr.t1) || std::fabs(kr.t0) > kMaxKnownTime ||
+                std::fabs(kr.t1) > kMaxKnownTime)
+                return make_error(at + ": t0 and t1 must be finite seconds (at most " + num(kMaxKnownTime, 0) +
+                                      " in size).",
+                                  "Give the time the text is on screen, in seconds from the start of the video.");
             if (!(kr.w > 0 && kr.h > 0) || kr.t1 < kr.t0 || (kr.kind != "text" && kr.kind != "ui"))
-                return make_error("known[" + std::to_string(k) +
-                                      "] is not a rectangle with a time range and a kind of \"text\" or \"ui\".",
+                return make_error(at + " is not a rectangle with a time range and a kind of \"text\" or \"ui\".",
                                   "Give x, y, w, h as fractions of the frame (w and h above 0), t0 <= t1, and kind "
                                   "\"text\" or \"ui\".");
             textAt[index_at((kr.t0 + kr.t1) / 2.0)].push_back(k);
@@ -869,7 +911,7 @@ Result<Report> check(const FrameSource& source, const Options& o) {
             havePrev = true;
         }
         const auto known = textAt.find(index);
-        const bool doDetect = detect && !black && std::find(detectAt.begin(), detectAt.end(), index) != detectAt.end();
+        const bool doDetect = detect && !black && std::binary_search(detectAt.begin(), detectAt.end(), index);
         if (known == textAt.end() && !doDetect) continue;
 
         const int W = im.width, H = im.height;

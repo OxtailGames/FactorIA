@@ -18,6 +18,14 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   `timeline.set_track`, `timeline.remove_track`, `timeline.set_keys`, `timeline.remove_keys`, `timeline.move_keys`, `timeline.add_item`,
   `timeline.set_item`, `timeline.remove_item`, `timeline.restore` (undo) and `timeline.check` make, edit and check one: every edit is
   checked with the game's parser, written atomically and returns its undo, and `factoria validate` reports a broken `*.timeline.json`.
+- **Checking a recording (M86).** `video.check {path, store?, intended?, maxFrames?, out?}` finds black and frozen stretches,
+  text that is hard to read (low contrast, too small at the size a store shows the video, cut off) or outside a store's safe
+  margins, and a soundtrack that is too loud, too quiet, clipping or silent, without anyone watching; each finding has its
+  time, the measured value against its limit, the fix and a PNG of the picture with its rectangle drawn. An `.avi` (the
+  `--record-video` recording) needs nothing; an `.mp4`, `.mov`, `.webm`, `.mkv` or `.m4v` goes through ffmpeg
+  (`factoria setup ffmpeg`). `play.check {session?, store?, replay?}` runs the picture checks on a play session's
+  screenshots, naming the mark each finding is in, and with `replay` also on a headless replay of its input. Only the
+  `broadcast` store has the numbers of a published standard; the others are conventions, as the docs say.
 - **Pixel-art rules skill (M85).** The engine skill `pixel-art-rules` (with `checklist.md`) says in short, concrete rules what
   makes pixel art read well (silhouette and 1x, outlines, clusters, ramps with hue shifting, banding, pillow shading,
   dithering, hand anti-aliasing, animation timing) and which command checks each one. It is offered to the artist and,

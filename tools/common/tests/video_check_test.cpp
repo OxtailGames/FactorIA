@@ -423,7 +423,7 @@ TEST_CASE("video_check: options that contradict the source are errors that teach
     known.known.push_back({0, 1, 0.1, 0.1, 0, 0.1, "text", ""});
     auto zero = check(src, known);
     REQUIRE_FALSE(zero.ok());
-    CHECK(zero.error().message.find("known[0]") != std::string::npos);
+    CHECK(zero.error().message.find("/known/0") != std::string::npos);
 
     FrameSource none;
     none.fps = 10;
@@ -548,4 +548,81 @@ TEST_CASE("video_check: the findings serialise to JSON with the documented field
     CHECK(f["kind"].get<std::string>() == "black");
     CHECK(f["t0"].get<double>() == doctest::Approx(0.0));
     CHECK(f["t1"].get<double>() == doctest::Approx(2.0));
+}
+
+TEST_CASE("video_check: a soundtrack is read only as far as asked, 0 reads all of it, and the result is the same") {
+    testing::TempDir tmp;
+    const std::string path = make_avi(tmp, "six.avi", 60, [](int i) { return moving(i); }, tone(0.2));  // 6 s of sound
+    auto avi = AviReader::open(path);
+    REQUIRE(avi.ok());
+    auto one = source_from_avi(*avi, 1.0);
+    REQUIRE(one.ok());
+    REQUIRE(one->audio.has_value());
+    CHECK(one->audio->frames() == std::uint64_t(kRate));
+    auto all = source_from_avi(*avi, 0.0);
+    REQUIRE(all.ok());
+    REQUIRE(all->audio.has_value());
+    CHECK(all->audio->frames() == std::uint64_t(kRate) * 6);
+    auto none = source_from_avi(*avi, -1.0);
+    REQUIRE(none.ok());
+    CHECK_FALSE(none->audio.has_value());
+    // A tenth of a second, less than one chunk of the file: still exactly that many samples.
+    auto tiny = source_from_avi(*avi, 0.1);
+    REQUIRE(tiny.ok());
+    REQUIRE(tiny->audio.has_value());
+    CHECK(tiny->audio->frames() == std::uint64_t(kRate / 10));
+    // The default Options check the first 300 s; 0 checks all of it.
+    CHECK(Options{}.maxAudioSeconds == doctest::Approx(300.0));
+}
+
+TEST_CASE(
+    "video_check: a known rectangle that is not finite or is far outside the frame is an error with its JSON pointer") {
+    FrameSource src = source_of(10, 10.0, [](std::uint64_t) { return flat(64, 36, 50, 50, 50); });
+    const double nan = std::nan("");
+    const double huge = 1e300;
+    struct Case {
+        KnownRect rect;
+        const char* pointer;
+    };
+    const Case cases[] = {
+        {{0, 1, nan, 0.1, 0.5, 0.1, "text", ""}, "/known/0"},    {{0, 1, 0.1, huge, 0.5, 0.1, "text", ""}, "/known/0"},
+        {{0, 1, 0.1, 0.1, 0.5, 1e9, "text", ""}, "/known/0"},    {{nan, 1, 0.1, 0.1, 0.5, 0.1, "text", ""}, "/known/0"},
+        {{0, huge, 0.1, 0.1, 0.5, 0.1, "text", ""}, "/known/0"},
+    };
+    for (const Case& c : cases) {
+        Options o;
+        o.known.push_back({0, 1, 0.1, 0.1, 0.5, 0.1, "text", "fine"});
+        o.known.push_back(c.rect);
+        auto r = check(src, o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/known/1") != std::string::npos);
+        CHECK_FALSE(r.error().hint.empty());
+    }
+    Options many;
+    for (std::size_t k = 0; k <= kMaxKnownRects; ++k) many.known.push_back({0, 1, 0.1, 0.1, 0.5, 0.1, "text", ""});
+    CHECK_FALSE(check(src, many).ok());
+}
+
+TEST_CASE(
+    "video_check: textFrames, maxFrames and maxAudioSeconds outside their ranges are errors that name the limit") {
+    FrameSource src = source_of(10, 10.0, [](std::uint64_t) { return flat(64, 36, 50, 50, 50); });
+    Options text;
+    text.textFrames = kMaxTextFrames + 1;
+    auto t = check(src, text);
+    REQUIRE_FALSE(t.ok());
+    CHECK(t.error().message.find(std::to_string(kMaxTextFrames)) != std::string::npos);
+    Options frames;
+    frames.maxFrames = kMaxFramesLimit + 1;
+    auto f = check(src, frames);
+    REQUIRE_FALSE(f.ok());
+    CHECK(f.error().message.find(std::to_string(kMaxFramesLimit)) != std::string::npos);
+    Options audio;
+    audio.maxAudioSeconds = -1;
+    CHECK_FALSE(check(src, audio).ok());
+    audio.maxAudioSeconds = std::nan("");
+    CHECK_FALSE(check(src, audio).ok());
+    Options ok;
+    ok.textFrames = kMaxTextFrames;
+    ok.maxFrames = kMaxFramesLimit;
+    CHECK(check(src, ok).ok());
 }

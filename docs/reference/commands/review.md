@@ -149,3 +149,23 @@ How each is drawn: images and vector art on the CPU as they are; a level on the 
 | `dropDir` | string | no | Project folder below .factoria/ that review.pick moves unpicked candidates into (a sub-folder per sheet). Not .factoria/tmp, not .factoria/review itself or another sheet's folder. Default .factoria/review/dropped. |
 | `meta` | object | no | Your own small object (e.g. {"slot":"hero"}, at most 4096 bytes as JSON), stored with the sheet and returned by review.pick, review.info and review.list. Default {}. |
 
+## `video.check` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a store's safe margins, a soundtrack too loud, too quiet, clipping or silent.
+
+Capabilities: read, state
+
+Reads an .avi (a `factoria run --headless --record-video x.avi` recording, which needs nothing) or an .mp4, .mov, .webm, .mkv or .m4v (turned into a temporary .avi by ffmpeg, `factoria setup ffmpeg` installs one) and returns findings, each with its time, the picture that shows it (a PNG with the problem's rectangle drawn, under .factoria/video-check/<name>/ or `out`), the measured value against its limit and the fix. `store` picks the margins, the size the video is seen at and the loudness target. Example: {"path":"trailer.avi","store":"steam","intended":[{"t0":0,"t1":1}]}. Heuristics, not verdicts: docs/DEBUGGING.md, "Checking a recording".
+
+Findings: black, frozen, low_contrast, text_too_small, text_cut_off, outside_title_safe, outside_action_safe, loudness_high, loudness_low, true_peak, clipping, silence. Stores: youtube, steam, app_store, google_play, tiktok, vertical, broadcast; only broadcast has the numbers of a published standard (the broadcast safe areas, action 93 % and titles 90 %, and EBU R128 loudness, -23 LUFS), the others are conventions for the player overlays and a store's own page is the last word. The text detector finds text-LIKE areas, so a busy HUD can be taken for text. `intended` lists the stretches that are meant to be black or still (fades, holds): nothing is reported inside them. The work is bounded by counts: at most maxFrames pictures are analysed (the step grows for a long video), 24 are searched for text, and at most 20 findings of one kind are listed (`notes` says how many more there were). The sound is checked up to its first 300 seconds. A video that is not an .avi is read by ffmpeg at up to 10 pictures a second (never more than maxFrames), scaled to at most 1280 px wide; the copy lives under .factoria/tmp and is deleted afterwards, and it needs the `process` capability. `out` is a project folder for the pictures (needs writeProject; it is not emptied); without it the folder of the same name from an earlier check is emptied first. Returns {path, store, verdict (clean or problems), findingCount, counts (per kind), findings: [{kind, t0, t1, frame, rect, value, limit, message, fix, picture}], integratedLufs, truePeakDb, duration, frames, framesAnalysed, sampleStep, notes, folder, $image (the first finding's picture)}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The recording: an .avi, .mp4, .mov, .webm, .mkv or .m4v, relative to the project or absolute. Path the command reads. |
+| `store` | string | no | Where the video goes: youtube, steam, app_store, google_play, tiktok, vertical or broadcast. Default "youtube". |
+| `intended` | array | no | Stretches (seconds) that are meant to be black or still: fades, cuts to black, holds. Nothing is reported inside them. |
+| `maxFrames` | integer | no | At most this many pictures are analysed; a longer video is sampled. Default 3000. |
+| `out` | string | no | Project folder for the finding pictures (needs writeProject, never inside .git or .factoria). Default .factoria/video-check/<name of the file>/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+

@@ -22,6 +22,7 @@
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/sign.h"
 #include "fa/tooling/validator.h"
+#include "fa/tooling/video_check.h"
 
 namespace fa {
 
@@ -54,6 +55,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_play_auto_commands(registry, projectDir);
     register_play_to_test_commands(registry, projectDir);
     register_play_best_window_commands(registry, projectDir);
+    register_video_check_commands(registry, projectDir);
     register_script_trace_commands(registry, projectDir);
     register_script_map_commands(registry, projectDir);
     register_checkpoint_commands(registry, projectDir);
