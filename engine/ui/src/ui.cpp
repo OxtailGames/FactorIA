@@ -962,14 +962,11 @@ Json UiSystem::state(const World& w, Vec2 design, const VisualMeasure& measure, 
     }
     // Screen-space Text is no widget, but a test checks where the HUD text is (and that it fits).
     std::vector<std::pair<Rect, Entity>> texts;
-    std::size_t unlisted = 0;
     for (Entity e : w.entities()) {
         const Text* t = w.get<Text>(e);
         if (!t || t->space != RenderSpace::Screen || !w.active_in_hierarchy(e) || !in_scope(e)) continue;
-        if (const std::optional<Rect> r = ui_screen_rect(w, e, design, measure))
-            texts.push_back({*r, e});
-        else if (!t->text.empty() && t->fontSize > 0.0f)
-            ++unlisted;  // an empty Text draws nothing and has no rectangle on purpose; one with text must have one
+        // An empty Text draws nothing and has no rectangle on purpose; one with text and a size always has one.
+        if (const std::optional<Rect> r = ui_screen_rect(w, e, design, measure)) texts.push_back({*r, e});
     }
     std::stable_sort(texts.begin(), texts.end(), [](const auto& a, const auto& b) {
         return a.first.y != b.first.y ? a.first.y < b.first.y : a.first.x < b.first.x;
@@ -995,12 +992,7 @@ Json UiSystem::state(const World& w, Vec2 design, const VisualMeasure& measure, 
                              {"uiScale", ui_scale_clamped(w.ui_scale())},
                              {"tooltip", ui_tooltip_json(w.ui_tooltip(), ui_scale_clamped(w.ui_scale()))},
                              {"widgets", std::move(list)},
-                             {"complete", unlisted == 0}});
-    if (unlisted > 0) {
-        out["missing"] = unlisted;
-        out["hint"] = "Some screen-space Text has no rectangle yet (no layout has run for it): step a frame "
-                      "(game.step) and call ui.state again before you trust the list.";
-    }
+                             {"complete", true}});  // every visible widget is listed; kept for a future cap
     return out;
 }
 

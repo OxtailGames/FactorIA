@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
@@ -268,6 +269,69 @@ TEST_CASE("ui.state within lists one widget and what is under it; a bad id teach
     CHECK(e.commands().call("game.state", Json::object()).result["complete"].get<bool>());
     CHECK_FALSE(
         e.commands().call("game.state", Json{{"entities", Json::array({"nope"})}}).result["complete"].get<bool>());
+    e.shutdown();
+}
+
+TEST_CASE("ui.state within: an inactive widget, a screen-space Text and a custom Interactable under the root") {
+    TempProject p("withinkinds");
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "grp", "components": {},
+      "children": [
+        { "id": "shown", "components": { "Button": { "text": "On", "size": [60, 20] } } },
+        { "id": "hidden", "active": false, "components": { "Button": { "text": "Off", "size": [60, 20] } } },
+        { "id": "caption", "components": { "Text": { "text": "Hello", "space": "screen" } } },
+        { "id": "custom", "components": { "Transform": { "position": [0, 0, 0] }, "Shape2D": { "size": [40, 20] },
+                                          "Interactable": { "kind": "toggle" } } }
+      ] },
+    { "id": "other", "components": { "Button": { "text": "Other", "size": [60, 20] } } }
+  ]
+})");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(2);
+    auto sub = e.commands().call("ui.state", Json{{"within", "grp"}});
+    REQUIRE_MESSAGE(sub.ok, sub.error.dump());
+    std::set<std::string> ids;
+    for (const Json& wj : sub.result["widgets"]) ids.insert(wj["id"].get<std::string>());
+    CHECK_MESSAGE(ids == std::set<std::string>({"shown", "caption", "custom"}), sub.result.dump());
+    CHECK(sub.result["complete"].get<bool>());
+    // an inactive widget is not listed, and naming it as the root is an error, not an empty list
+    auto off = e.commands().call("ui.state", Json{{"within", "hidden"}});
+    CHECK_FALSE(off.ok);
+    CHECK(off.error.dump().find("/within") != std::string::npos);
+    // a Text and a custom Interactable are roots too
+    for (const char* id : {"caption", "custom"}) {
+        auto one = e.commands().call("ui.state", Json{{"within", id}});
+        REQUIRE_MESSAGE(one.ok, one.error.dump());
+        REQUIRE(one.result["widgets"].size() == 1);
+        CHECK(one.result["widgets"][0]["id"] == id);
+    }
+    CHECK(e.commands().call("ui.state", Json{{"within", "custom"}}).result["widgets"][0]["interactableKind"] ==
+          "toggle");
+    e.shutdown();
+}
+
+TEST_CASE("ui.state within in a scene with no widgets gives a fixed hint; game.state entities must be strings") {
+    TempProject p("nowidgets");
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [ { "id": "cam", "components": { "Camera": {} } } ]
+})");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(1);
+    auto r = e.commands().call("ui.state", Json{{"within", "cam"}});
+    CHECK_FALSE(r.ok);
+    CHECK_MESSAGE(r.error.dump().find("no UI widgets") != std::string::npos, r.error.dump());
+    auto bad = e.commands().call("game.state", Json{{"entities", Json::array({"cam", 3})}});
+    CHECK_FALSE(bad.ok);
+    CHECK_MESSAGE(bad.error.dump().find("/entities/1") != std::string::npos, bad.error.dump());
+    CHECK(e.commands().call("game.state", Json{{"entities", Json::array({"cam"})}}).ok);
     e.shutdown();
 }
 

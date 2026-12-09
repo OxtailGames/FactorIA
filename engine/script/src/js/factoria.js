@@ -5248,7 +5248,8 @@
       const id = String(w.id);
       for (const f of ["rect", "text", "value", "visible", "interactable"]) things.set(`widget '${id}' ${f}`, JSON.stringify(roundJson(w[f])) ?? "undefined");
     }
-    const running = !tweens.allPaused && tweens.timeScale > 0;
+    // A game pause (time.scale 0) stops tween updates too (the timers do not tick), so no tween is going to move then.
+    const running = !tweens.allPaused && tweens.timeScale > 0 && N.timeInfo()[4] > 0;
     const blocking = [], endless = [], counts = new Map();
     for (const t of tweens.list) {
       if (!t.active) continue;
