@@ -16,8 +16,10 @@
 using namespace fa;
 using namespace fa::test;
 
-TEST_CASE("decode_gltf: a compressed, quantised cube has its positions placed, its normals read as xyz and its UVs in 0..1") {
-    std::ifstream in(std::filesystem::path(FA_REPO_ROOT) / "tools/fuzz/corpus/gltf/meshopt_quantised_cube.glb", std::ios::binary);
+TEST_CASE(
+    "decode_gltf: a compressed, quantised cube has its positions placed, its normals read as xyz and its UVs in 0..1") {
+    std::ifstream in(std::filesystem::path(FA_REPO_ROOT) / "tools/fuzz/corpus/gltf/meshopt_quantised_cube.glb",
+                     std::ios::binary);
     REQUIRE(in.good());
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 
@@ -51,4 +53,28 @@ TEST_CASE("decode_gltf: a compressed, quantised cube has its positions placed, i
     error.clear();
     CHECK_FALSE(fa::render::decode_gltf("assets/cube.glb", bytes.data(), bytes.size() / 2, cut, error));
     CHECK(error.find("assets/cube.glb") != std::string::npos);
+}
+
+TEST_CASE(
+    "decode_gltf: a picture in a buffer view that has no data is reported as missing, not read through a null buffer") {
+    // Buffer 1 has no uri and no data (the fallback buffer of a compressed file); the picture's view sits on it.
+    const std::string text = R"({"asset":{"version":"2.0"},
+      "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"},{"byteLength":8}],
+      "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":1,"byteLength":8}],
+      "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+      "images":[{"bufferView":1,"mimeType":"image/png"}],
+      "textures":[{"source":0}],
+      "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+      "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]})";
+    fa::render::PreparedMesh mesh;
+    std::string error;
+    const bool ok = fa::render::decode_gltf("assets/nodata.gltf", reinterpret_cast<const std::uint8_t*>(text.data()),
+                                            text.size(), mesh, error);
+    INFO(error);
+    REQUIRE(ok);
+    REQUIRE(mesh.parts.size() == 1);
+    CHECK(mesh.parts[0].base.kind == fa::render::PreparedTextureRef::Kind::Missing);
+    CHECK(mesh.parts[0].base.error.find("no data") != std::string::npos);
+    CHECK_FALSE(mesh.parts[0].base.hint.empty());
 }

@@ -351,10 +351,20 @@ bool read_primitive(const cgltf_primitive& prim, const Mat4& world, const Mat4& 
 PreparedTextureRef image_ref(const cgltf_image& img, const std::string& dir, const ImportLimits& limits) {
     PreparedTextureRef r;
     if (img.buffer_view) {
-        const auto* base = static_cast<const std::uint8_t*>(img.buffer_view->buffer->data);
-        auto decoded = decode_image(base + img.buffer_view->offset, img.buffer_view->size, limits,
-                                    img.name ? img.name : "<gltf-embedded>");
+        // cgltf_buffer_view_data: the decoded bytes of a compressed view, or NULL when its buffer has no data (the fallback buffer
+        // of a compressed file).
+        const auto* bytes = static_cast<const std::uint8_t*>(cgltf_buffer_view_data(img.buffer_view));
         std::string name = std::format("<gltf-embedded:{}>", img.name ? img.name : "image");
+        if (!bytes) {
+            r.kind = PreparedTextureRef::Kind::Missing;
+            r.name = std::move(name);
+            r.error = "the picture is stored in a buffer view that has no data";
+            r.hint = "A buffer view compressed with EXT_meshopt_compression holds vertex or index streams, not "
+                     "pictures. Store "
+                     "the picture in an uncompressed view or in its own file.";
+            return r;
+        }
+        auto decoded = decode_image(bytes, img.buffer_view->size, limits, img.name ? img.name : "<gltf-embedded>");
         if (!decoded) {
             r.kind = PreparedTextureRef::Kind::Missing;
             r.name = std::move(name);

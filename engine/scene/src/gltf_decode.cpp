@@ -20,10 +20,12 @@ namespace fa {
 
 namespace {
 
-// No stream decodes to more than this many bytes per byte it holds: a vertex block of 256 vertices costs at least 4 bytes per
-// byte column (64 : 1), a triangle at least one byte (12 : 1), an index of a sequence at least one byte (4 : 1). A view that
-// claims more cannot be valid, and is refused before the memory for it is asked for.
-constexpr std::uint64_t kMaxExpansion = 256;
+// No stream decodes to more than this many bytes per byte it holds. Vertex stream version 1 (the encoder's default) codes a block
+// of 256 vertices whose deltas are all zero with only its control bits: stride / 4 bytes for 256 * stride decoded ones, 1024 : 1
+// (a constant colour, joint, weight or a morph target of zeros). A triangle costs at least one byte (12 : 1), an index of a
+// sequence at least one byte (4 : 1). A view that claims more cannot be valid, and is refused before the memory for it is asked
+// for; kExpansionSlack covers the header and the first vertex of a stream.
+constexpr std::uint64_t kMaxExpansion = 1024;
 constexpr std::uint64_t kExpansionSlack = 4096;
 
 const char* mode_name(cgltf_meshopt_compression_mode m) {
@@ -42,15 +44,18 @@ Error refuse(std::string_view path, const std::string& pointer, const std::strin
 // What a stream may be, before anything is allocated. Returns the decoded size in bytes (count * stride).
 Result<std::uint64_t> check_view(const cgltf_buffer_view& view, std::string_view path, const std::string& pointer) {
     const cgltf_meshopt_compression& mc = view.meshopt_compression;
-    const std::string kEncoder = "Export the model again from the tool that made it (gltfpack, glTF-Transform, meshoptimizer).";
+    const std::string kEncoder =
+        "Export the model again from the tool that made it (gltfpack, glTF-Transform, meshoptimizer).";
     if (mc.mode != cgltf_meshopt_compression_mode_attributes && mc.mode != cgltf_meshopt_compression_mode_triangles &&
         mc.mode != cgltf_meshopt_compression_mode_indices)
         return refuse(path, pointer + "/mode", "the mode is missing or unknown",
                       "\"mode\" must be \"ATTRIBUTES\", \"TRIANGLES\" or \"INDICES\". " + kEncoder);
     if (!mc.buffer || !mc.buffer->data)
-        return refuse(path, pointer + "/buffer", "the buffer that holds the compressed stream is not in the file",
-                      "Point \"buffer\" at a buffer with data (the GLB chunk, a .bin file next to the model or a data: URI), "
-                      "not at the fallback buffer that has no uri. " + kEncoder);
+        return refuse(
+            path, pointer + "/buffer", "the buffer that holds the compressed stream is not in the file",
+            "Point \"buffer\" at a buffer with data (the GLB chunk, a .bin file next to the model or a data: URI), "
+            "not at the fallback buffer that has no uri. " +
+                kEncoder);
     const std::uint64_t bufferSize = mc.buffer->size;
     if (mc.offset > bufferSize || mc.size > bufferSize - mc.offset)
         return refuse(path, pointer,
@@ -64,7 +69,8 @@ Result<std::uint64_t> check_view(const cgltf_buffer_view& view, std::string_view
                       vertices ? "ATTRIBUTES needs a byteStride that is a multiple of 4 from 4 to 256."
                                : "TRIANGLES and INDICES need a byteStride of 2 or 4 (the size of one index).");
     if (mc.mode == cgltf_meshopt_compression_mode_triangles && mc.count % 3 != 0)
-        return refuse(path, pointer + "/count", std::format("{} indices are not a whole number of triangles", std::size_t(mc.count)),
+        return refuse(path, pointer + "/count",
+                      std::format("{} indices are not a whole number of triangles", std::size_t(mc.count)),
                       "A TRIANGLES stream holds a multiple of 3 indices.");
     if (!vertices && mc.filter != cgltf_meshopt_compression_filter_none)
         return refuse(path, pointer + "/filter", "a filter is only valid on ATTRIBUTES streams",
@@ -84,11 +90,12 @@ Result<std::uint64_t> check_view(const cgltf_buffer_view& view, std::string_view
                                   std::size_t(mc.count), stride, std::size_t(decoded), std::size_t(view.size)),
                       "Set the byteLength of the buffer view to count * byteStride, as the extension requires.");
     if (decoded > mc.size * kMaxExpansion + kExpansionSlack)
-        return refuse(path, pointer,
-                      std::format("{} bytes cannot be the decoded form of a stream of {} bytes (a stream expands at most "
-                                  "{} times)",
-                                  std::size_t(decoded), std::size_t(mc.size), kMaxExpansion),
-                      "The stream is cut short or the count is wrong. " + kEncoder);
+        return refuse(
+            path, pointer,
+            std::format("{} bytes cannot be the decoded form of a stream of {} bytes (a stream expands at most "
+                        "{} times)",
+                        std::size_t(decoded), std::size_t(mc.size), kMaxExpansion),
+            "The stream is cut short or the count is wrong. " + kEncoder);
     return decoded;
 }
 
@@ -117,8 +124,10 @@ Result<void> check_decoded_indices(const cgltf_data* data, std::string_view path
             const std::string pointer = std::format("/meshes/{}/primitives/{}/indices", m, p);
             const cgltf_size comp = cgltf_component_size(idx->component_type);
             if (idx->type != cgltf_type_scalar || (comp != 1 && comp != 2 && comp != 4) || idx->stride != comp)
-                return refuse(path, pointer, "the index accessor must be SCALAR with an unsigned 8, 16 or 32-bit component and no stride",
-                              "Export the model again from the tool that made it.");
+                return refuse(
+                    path, pointer,
+                    "the index accessor must be SCALAR with an unsigned 8, 16 or 32-bit component and no stride",
+                    "Export the model again from the tool that made it.");
             const cgltf_buffer_view& view = *idx->buffer_view;
             if (idx->offset > view.size || idx->count > (view.size - idx->offset) / comp)
                 return refuse(path, pointer, "the index accessor reaches past its buffer view",
@@ -145,11 +154,12 @@ Result<void> check_decoded_indices(const cgltf_data* data, std::string_view path
             }
             const cgltf_size vertices = prim.attributes_count ? prim.attributes[0].data->count : 0;
             if (idx->count != 0 && bound >= vertices)
-                return refuse(path, pointer,
-                              std::format("an index is {} but the primitive has {} vertices", std::size_t(bound),
-                                          std::size_t(vertices)),
-                              "The compressed index stream is damaged or does not belong to these vertices: export the model "
-                              "again from the tool that made it.");
+                return refuse(
+                    path, pointer,
+                    std::format("an index is {} but the primitive has {} vertices", std::size_t(bound),
+                                std::size_t(vertices)),
+                    "The compressed index stream is damaged or does not belong to these vertices: export the model "
+                    "again from the tool that made it.");
         }
     }
     return {};
@@ -174,13 +184,15 @@ Result<void> gltf_decode_compressed(cgltf_data* data, std::string_view path, con
         if (!size.ok()) return size.error();
         if (*size == 0) continue;
         total = *size > UINT64_MAX - total ? UINT64_MAX : total + *size;
-        if (auto fit = check_import_limit(limits, ImportLimit::DecompressedBytes, total, path,
-                                          std::format("{}: the compressed buffer views decode to {} bytes in all", pointer, total));
+        if (auto fit = check_import_limit(
+                limits, ImportLimit::DecompressedBytes, total, path,
+                std::format("{}: the compressed buffer views decode to {} bytes in all", pointer, total));
             !fit.ok())
             return fit;
         void* memory = data->memory.alloc_func(data->memory.user_data, std::size_t(*size));
         if (!memory)
-            return refuse(path, pointer, std::format("cannot allocate {} bytes for the decoded stream", std::size_t(*size)),
+            return refuse(path, pointer,
+                          std::format("cannot allocate {} bytes for the decoded stream", std::size_t(*size)),
                           "Free memory, or split the model into several files.");
         const auto* in = static_cast<const unsigned char*>(mc.buffer->data) + mc.offset;
         int rc = 0;
@@ -195,11 +207,12 @@ Result<void> gltf_decode_compressed(cgltf_data* data, std::string_view path, con
         }
         if (rc != 0) {
             data->memory.free_func(data->memory.user_data, memory);
-            return refuse(path, pointer,
-                          std::format("the {} stream of {} bytes is damaged or cut short (it does not decode to {} elements)",
-                                      mode_name(mc.mode), std::size_t(mc.size), std::size_t(mc.count)),
-                          "Export the model again from the tool that made it; if the file was copied or downloaded, copy it "
-                          "again.");
+            return refuse(
+                path, pointer,
+                std::format("the {} stream of {} bytes is damaged or cut short (it does not decode to {} elements)",
+                            mode_name(mc.mode), std::size_t(mc.size), std::size_t(mc.count)),
+                "Export the model again from the tool that made it; if the file was copied or downloaded, copy it "
+                "again.");
         }
         apply_filter(mc.filter, memory, mc.count, mc.stride);
         view.data = memory;  // cgltf_free releases it with the rest of the file

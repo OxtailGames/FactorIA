@@ -123,9 +123,19 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                     emb.extension =
                         mime.find("jpeg") != std::string::npos || mime.find("jpg") != std::string::npos ? "jpg" : "png";
                     if (image->buffer_view) {
-                        const auto* src = static_cast<const std::uint8_t*>(image->buffer_view->buffer->data) +
-                                          image->buffer_view->offset;
-                        emb.bytes.assign(src, src + image->buffer_view->size);
+                        // cgltf_buffer_view_data: the decoded bytes of a compressed view, or NULL when its buffer has no data
+                        // (the fallback buffer of a compressed file) - never a read through a null buffer.
+                        const auto* src = static_cast<const std::uint8_t*>(cgltf_buffer_view_data(image->buffer_view));
+                        if (src)
+                            emb.bytes.assign(src, src + image->buffer_view->size);
+                        else
+                            out.warnings.push_back(std::format(
+                                "{}: material '{}': its texture is stored in a buffer view that has no data, so the "
+                                "material "
+                                "keeps its colour only (a view compressed with EXT_meshopt_compression holds picture "
+                                "bytes "
+                                "that are not a vertex or index stream; store pictures in an uncompressed view)",
+                                path, name));
                     } else {
                         const char* comma = std::strchr(image->uri, ',');
                         if (comma) {

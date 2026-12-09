@@ -236,14 +236,8 @@ lighting. What the reader accepts:
 The writer keeps each pixel as 8-bit mantissas with a shared exponent, so a value is exact to about 0.4% of the largest
 channel of its pixel, which is the precision of the format.
 
-Compressed and quantised glTF (`EXT_meshopt_compression` or `KHR_meshopt_compression`, as gltfpack writes them; `KHR_mesh_quantization`):
-every reader of a model (the renderer, mesh geometry for physics and occlusion, surfaces, skeletons and animation, the model `mesh` node) decodes
-the compressed buffer views when the file is read, so such a `.glb` imports and plays like a plain one. Normals and tangents stored as four
-normalised bytes or shorts are read as xyz, and normalised 8 or 16 bit positions and UVs are read as numbers in the range their type means (the node's scale and
-translation put a quantised position back where it was; the transform of a skinned mesh is ignored, as in every glTF). The decoded
-bytes of all the views count against `importLimits.maxDecompressedBytes`, a stream that is damaged, cut short, or says it decodes to more than 256 times
-its size is refused before any memory is asked for, and an index that names a vertex the primitive does not have is refused; every one of these errors names the file
-and the JSON pointer of the view.
+A `.glb` compressed with `EXT_meshopt_compression` (gltfpack) or quantised with `KHR_mesh_quantization` imports and plays like a plain one: every
+reader decodes it when it reads the file. What is checked and how it is read: [MODELING.md](../MODELING.md), "Compressed and quantised glTF files".
 
 Models do not have to be files: a script can build a mesh at run time with `mesh.create` and keep it as a `.glb` with
 `mesh.save` (a plain `assets/models/` file after that; docs/SCRIPTING.md, "Procedural meshes"). `factoria validate` rejects a

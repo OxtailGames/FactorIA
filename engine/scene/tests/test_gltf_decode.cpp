@@ -89,8 +89,8 @@ struct Packer {
         while (bin.size() % 4) bin.push_back(0);
         const std::size_t offset = bin.size();
         bin.insert(bin.end(), stream.begin(), stream.end());
-        Json ext = {{"buffer", 0},          {"byteOffset", offset}, {"byteLength", stream.size()}, {"byteStride", stride},
-                    {"count", count},       {"mode", mode}};
+        Json ext = {{"buffer", 0},          {"byteOffset", offset}, {"byteLength", stream.size()},
+                    {"byteStride", stride}, {"count", count},       {"mode", mode}};
         if (filter) ext["filter"] = filter;
         Json view = {{"buffer", 1}, {"byteOffset", fallback}, {"byteLength", count * stride}};
         if (std::string(mode) == "ATTRIBUTES") view["byteStride"] = stride;
@@ -123,9 +123,9 @@ const std::vector<std::uint32_t> kCubeTriangles = {0, 1, 3, 0, 3, 2, 4, 6, 7, 4,
                                                    2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3};
 
 struct CubeOptions {
-    bool vec3Normals = false;                         // the normal accessor says VEC3 (four bytes a vertex) instead of VEC4
-    std::uint32_t badIndex = std::uint32_t(-1);       // replaces the last index
-    std::function<void(Json&)> tweak;                 // edits the document before it is written
+    bool vec3Normals = false;                    // the normal accessor says VEC3 (four bytes a vertex) instead of VEC4
+    std::uint32_t badIndex = std::uint32_t(-1);  // replaces the last index
+    std::function<void(Json&)> tweak;            // edits the document before it is written
 };
 
 // Positions: normalised int16 (x, y, z, padding), world = corner * 2 + shift through the node. Normals: octahedral filter, normalised
@@ -149,21 +149,25 @@ Bytes make_quantised_cube(const CubeOptions& o = {}) {
     if (o.badIndex != std::uint32_t(-1)) indices.back() = o.badIndex;
 
     Packer p;
-    p.add("ATTRIBUTES", nullptr, 8, 8, encode_vertices(pos.data(), 8, 8));                          // view 0
-    p.add("ATTRIBUTES", "OCTAHEDRAL", 8, 4, encode_vertices(nrmBytes.data(), 8, 4));                // view 1
-    p.add("ATTRIBUTES", nullptr, 8, 4, encode_vertices(uv.data(), 8, 4));                           // view 2
-    p.add("TRIANGLES", nullptr, indices.size(), 2, encode_triangles(indices, 16));                  // view 3
+    p.add("ATTRIBUTES", nullptr, 8, 8, encode_vertices(pos.data(), 8, 8));            // view 0
+    p.add("ATTRIBUTES", "OCTAHEDRAL", 8, 4, encode_vertices(nrmBytes.data(), 8, 4));  // view 1
+    p.add("ATTRIBUTES", nullptr, 8, 4, encode_vertices(uv.data(), 8, 4));             // view 2
+    p.add("TRIANGLES", nullptr, indices.size(), 2, encode_triangles(indices, 16));    // view 3
 
     Json doc;
     doc["asset"] = {{"version", "2.0"}};
     doc["accessors"] = Json::array(
         {Json{{"bufferView", 0}, {"componentType", 5122}, {"normalized", true}, {"count", 8}, {"type", "VEC3"}},
-         Json{{"bufferView", 1}, {"componentType", 5120}, {"normalized", true}, {"count", 8},
+         Json{{"bufferView", 1},
+              {"componentType", 5120},
+              {"normalized", true},
+              {"count", 8},
               {"type", o.vec3Normals ? "VEC3" : "VEC4"}},
          Json{{"bufferView", 2}, {"componentType", 5123}, {"normalized", true}, {"count", 8}, {"type", "VEC2"}},
          Json{{"bufferView", 3}, {"componentType", 5123}, {"count", indices.size()}, {"type", "SCALAR"}}});
-    doc["meshes"] = Json::array({Json{{"primitives", Json::array({Json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}},
-                                                                        {"indices", 3}}})}}});
+    doc["meshes"] = Json::array({Json{
+        {"primitives",
+         Json::array({Json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}}})}}});
     doc["nodes"] = Json::array(
         {Json{{"mesh", 0}, {"scale", {kScale, kScale, kScale}}, {"translation", {kShift[0], kShift[1], kShift[2]}}}});
     doc["scenes"] = Json::array({Json{{"nodes", Json::array({0})}}});
@@ -212,13 +216,16 @@ Bytes one_view(const char* mode, const char* filter, std::size_t count, std::siz
     return p.finish(doc);
 }
 
-const std::uint8_t* decoded_view(const Parsed& f, std::size_t i) { return cgltf_buffer_view_data(&f.data->buffer_views[i]); }
+const std::uint8_t* decoded_view(const Parsed& f, std::size_t i) {
+    return cgltf_buffer_view_data(&f.data->buffer_views[i]);
+}
 
 std::vector<std::array<std::uint32_t, 3>> canonical_triangles(const std::uint32_t* idx, std::size_t count) {
     std::vector<std::array<std::uint32_t, 3>> out;
     for (std::size_t t = 0; t + 2 < count; t += 3) {
         std::array<std::uint32_t, 3> tri = {idx[t], idx[t + 1], idx[t + 2]};
-        std::rotate(tri.begin(), std::min_element(tri.begin(), tri.end()), tri.end());  // the codec may rotate a triangle
+        std::rotate(tri.begin(), std::min_element(tri.begin(), tri.end()),
+                    tri.end());  // the codec may rotate a triangle
         out.push_back(tri);
     }
     std::sort(out.begin(), out.end());
@@ -229,7 +236,8 @@ std::vector<std::array<std::uint32_t, 3>> canonical_triangles(const std::uint32_
 
 TEST_CASE("meshopt decode: a vertex stream with no filter comes back byte for byte") {
     Bytes source(100 * 16);
-    for (std::size_t i = 0; i < source.size(); ++i) source[i] = std::uint8_t((i / 16) * 3 + (i % 16) * 7 + (i % 5 == 0 ? i / 16 : 0));
+    for (std::size_t i = 0; i < source.size(); ++i)
+        source[i] = std::uint8_t((i / 16) * 3 + (i % 16) * 7 + (i % 5 == 0 ? i / 16 : 0));
     for (const char* ext : {"EXT_meshopt_compression", "KHR_meshopt_compression"}) {
         INFO(ext);
         const Bytes file = one_view("ATTRIBUTES", nullptr, 100, 16, encode_vertices(source.data(), 100, 16), ext);
@@ -243,6 +251,45 @@ TEST_CASE("meshopt decode: a vertex stream with no filter comes back byte for by
         CHECK(gltf_decode_compressed(f.data, "mem.glb", {}).ok());
         CHECK(decoded_view(f, 0) == first);
     }
+}
+
+TEST_CASE(
+    "meshopt decode: a constant view (a white colour, a zero morph delta) expands about 1000 : 1 and is accepted") {
+    for (const std::uint8_t value : {std::uint8_t(0), std::uint8_t(255)}) {
+        INFO("every byte is " << int(value));
+        const Bytes source(100000 * 4, value);
+        const Bytes stream = encode_vertices(source.data(), 100000, 4);
+        REQUIRE(stream.size() * 256 < source.size());  // beyond what a 256 : 1 bound would allow
+        const Bytes glb = one_view("ATTRIBUTES", nullptr, 100000, 4, stream);
+        Parsed f(glb);
+        auto r = gltf_decode_compressed(f.data, "mem.glb", {});
+        std::string err = r.ok() ? std::string() : text_of(r.error());
+        INFO(err);
+        REQUIRE(r.ok());
+        REQUIRE(decoded_view(f, 0) != nullptr);
+        CHECK(std::memcmp(decoded_view(f, 0), source.data(), source.size()) == 0);
+    }
+}
+
+TEST_CASE("meshopt decode: a picture stored in a view that has no data is skipped with a warning, not read through a "
+          "null buffer") {
+    CubeOptions o;
+    o.tweak = [](Json& doc) {
+        // View 4 is a plain view of the fallback buffer (buffer 1: no uri, no data), the way a picture would be if it were put there.
+        doc["bufferViews"].push_back(Json{{"buffer", 1}, {"byteOffset", 0}, {"byteLength", 8}});
+        doc["images"] = Json::array({Json{{"bufferView", 4}, {"mimeType", "image/png"}}});
+        doc["textures"] = Json::array({Json{{"source", 0}}});
+        doc["materials"] = Json::array({Json{{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 0}}}}}}});
+        doc["meshes"][0]["primitives"][0]["material"] = 0;
+    };
+    auto mesh = read_gltf_mesh_bytes(make_quantised_cube(o), "cube.glb");
+    std::string err = mesh.ok() ? std::string() : text_of(mesh.error());
+    INFO(err);
+    REQUIRE(mesh.ok());
+    CHECK(mesh->embedded.empty());
+    bool said = false;
+    for (const std::string& w : mesh->warnings) said = said || has(w, "no data");
+    CHECK(said);
 }
 
 TEST_CASE("meshopt decode: triangle and index sequence streams round trip, 16 and 32 bit") {
@@ -292,7 +339,8 @@ TEST_CASE("meshopt decode: triangle and index sequence streams round trip, 16 an
 TEST_CASE("meshopt decode: every filter returns what the encoder was given") {
     // Octahedral, four and eight bytes a normal: normalised integers of the unit vector, w untouched.
     std::vector<float> normals;
-    const float raw[][3] = {{0, 0, 1}, {1, 0, 0}, {0, -1, 0}, {0.3f, 0.5f, -0.8f}, {-0.6f, 0.2f, -0.1f}, {0.1f, -0.9f, 0.4f}};
+    const float raw[][3] = {{0, 0, 1},          {1, 0, 0}, {0, -1, 0}, {0.3f, 0.5f, -0.8f}, {-0.6f, 0.2f, -0.1f},
+                            {0.1f, -0.9f, 0.4f}};
     for (const auto& n : raw) {
         const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         for (int a = 0; a < 3; ++a) normals.push_back(n[a] / l);
@@ -323,7 +371,8 @@ TEST_CASE("meshopt decode: every filter returns what the encoder was given") {
 
     // Quaternion: normalised int16 of x, y, z, w (q and -q are the same rotation).
     std::vector<float> quats;
-    const float rawQ[][4] = {{0, 0, 0, 1}, {0.5f, 0.5f, 0.5f, 0.5f}, {0.7071068f, 0, 0, 0.7071068f}, {-0.2f, 0.4f, 0.1f, 0.88f}};
+    const float rawQ[][4] = {
+        {0, 0, 0, 1}, {0.5f, 0.5f, 0.5f, 0.5f}, {0.7071068f, 0, 0, 0.7071068f}, {-0.2f, 0.4f, 0.1f, 0.88f}};
     for (const auto& q : rawQ) {
         const float l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
         for (int a = 0; a < 4; ++a) quats.push_back(q[a] / l);
@@ -388,7 +437,9 @@ TEST_CASE("meshopt decode: a file without the extension is left alone") {
 
 TEST_CASE("meshopt decode: damaged, cut short or lying streams are refused with the pointer and the fix") {
     const char* ext = "/extensions/EXT_meshopt_compression";
-    auto view = [&](Json& doc, int i) -> Json& { return doc["bufferViews"][i]["extensions"]["EXT_meshopt_compression"]; };
+    auto view = [&](Json& doc, int i) -> Json& {
+        return doc["bufferViews"][i]["extensions"]["EXT_meshopt_compression"];
+    };
     auto refused = [&](const Bytes& glb, const ImportLimits& limits = {}) {
         auto mesh = read_gltf_mesh_bytes(glb, "cube.glb", limits);
         REQUIRE_FALSE(mesh.ok());
@@ -478,9 +529,11 @@ TEST_CASE("meshopt decode: damaged, cut short or lying streams are refused with 
         // buffer is declared tiny, so only the decode can see the size, and the limit is above what the file itself holds.
         Bytes zeros(4096 * 16, 0);
         std::uint32_t seed = 12345;
-        for (std::size_t i = 0; i < 256 * 16; ++i) zeros[i] = std::uint8_t((seed = seed * 1664525u + 1013904223u) >> 24);
+        for (std::size_t i = 0; i < 256 * 16; ++i)
+            zeros[i] = std::uint8_t((seed = seed * 1664525u + 1013904223u) >> 24);
         const Bytes stream = encode_vertices(zeros.data(), 4096, 16);
-        REQUIRE(stream.size() * 100 > zeros.size());  // the file is plausible: well under the 256 : 1 the decoder allows
+        REQUIRE(stream.size() * 100 >
+                zeros.size());  // the file is plausible: well under the 256 : 1 the decoder allows
         Packer p;
         p.add("ATTRIBUTES", nullptr, 4096, 16, stream);
         Json doc;
@@ -535,7 +588,8 @@ TEST_CASE("KHR_mesh_quantization: every reader of a glTF reads a quantised, comp
             const Vec3 want = expected_corner(i);
             bool found = false;
             for (const Vec3& p : (*geometry)->positions)
-                found = found || (std::fabs(p.x - want.x) < 1e-3f && std::fabs(p.y - want.y) < 1e-3f && std::fabs(p.z - want.z) < 1e-3f);
+                found = found || (std::fabs(p.x - want.x) < 1e-3f && std::fabs(p.y - want.y) < 1e-3f &&
+                                  std::fabs(p.z - want.z) < 1e-3f);
             CHECK(found);
         }
         CHECK((*geometry)->bmin.x == doctest::Approx(8.0f).epsilon(1e-4));
@@ -632,7 +686,8 @@ TEST_CASE("meshopt decode: a skinned, animated model with every buffer compresse
             const AnimChannel& b = got->clips[c].channels[k];
             CHECK(a.times == b.times);
             REQUIRE(a.values.size() == b.values.size());
-            if (a.path == AnimPath::Rotation) {  // through the quaternion filter: same rotation to 16 bits, perhaps negated
+            if (a.path ==
+                AnimPath::Rotation) {  // through the quaternion filter: same rotation to 16 bits, perhaps negated
                 for (std::size_t key = 0; key + 3 < a.values.size(); key += 4) {
                     float dot = 0;
                     for (int q = 0; q < 4; ++q) dot += a.values[key + q] * b.values[key + q];
@@ -645,7 +700,8 @@ TEST_CASE("meshopt decode: a skinned, animated model with every buffer compresse
     }
 }
 
-TEST_CASE("meshopt decode: the fuzz corpus input is a valid compressed file (FA_UPDATE_FUZZ_CORPUS=1 writes it again)") {
+TEST_CASE(
+    "meshopt decode: the fuzz corpus input is a valid compressed file (FA_UPDATE_FUZZ_CORPUS=1 writes it again)") {
     const std::string corpus = std::string(FA_REPO_ROOT) + "/tools/fuzz/corpus/gltf/meshopt_quantised_cube.glb";
     const Bytes glb = make_quantised_cube();
     if (const char* update = std::getenv("FA_UPDATE_FUZZ_CORPUS"); update && std::string(update) == "1") {
