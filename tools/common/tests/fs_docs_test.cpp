@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/bundle.h"
 #include "fa/tooling/docs.h"
@@ -1266,4 +1267,69 @@ TEST_CASE("docs: the examples/ citation rule reads CRLF text, list items and ski
         "d.md", "- one: project.create {example: \"a\"} (examples/aaa)\n- two: examples/bbb\n", n);
     REQUIRE(items.size() == 1);
     CHECK(items[0].find("d.md:2: examples/bbb") == 0);
+}
+
+TEST_CASE("fs: expectedRevision refuses a stale write, edit and delete with the current content") {
+    FsFixture f;
+    const std::string crlf = "one\r\ntwo\r\n";
+    testing::write_all(f.tmp.path / "crlf.txt", crlf);
+    auto rd = f.reg.call("fs.read", {{"path", "crlf.txt"}});
+    REQUIRE(rd.ok);
+    const std::string rev = rd.result["revision"].get<std::string>();
+    CHECK(rev.size() == 16);
+    CHECK(rev == sha256_hex(crlf).substr(0, 16));  // hashed as stored, line endings included
+    CHECK(f.reg.call("fs.read", {{"path", "crlf.txt"}, {"startLine", 2}}).result["revision"] == rev);
+
+    // A fresh revision passes and the answer carries the new one.
+    auto w = f.reg.call("fs.write", {{"path", "crlf.txt"}, {"content", "three\n"}, {"expectedRevision", rev}});
+    REQUIRE(w.ok);
+    const std::string rev2 = w.result["revision"].get<std::string>();
+    CHECK(rev2 != rev);
+    CHECK(f.reg.call("fs.read", {{"path", "crlf.txt"}}).result["revision"] == rev2);
+
+    // The old one is stale for write, edit and delete; nothing changes and the hint holds the file.
+    auto sw = f.reg.call("fs.write", {{"path", "crlf.txt"}, {"content", "x"}, {"expectedRevision", rev}});
+    REQUIRE_FALSE(sw.ok);
+    CHECK(sw.error["code"] == "stale_revision");
+    CHECK(sw.error["message"].get<std::string>().find(rev2) != std::string::npos);
+    CHECK(sw.error["hint"].get<std::string>().find("three") != std::string::npos);
+    auto se =
+        f.reg.call("fs.edit", {{"path", "crlf.txt"}, {"find", "three"}, {"replace", "4"}, {"expectedRevision", rev}});
+    REQUIRE_FALSE(se.ok);
+    CHECK(se.error["code"] == "stale_revision");
+    auto sd = f.reg.call("fs.delete", {{"path", "crlf.txt"}, {"expectedRevision", rev}});
+    REQUIRE_FALSE(sd.ok);
+    CHECK(sd.error["code"] == "stale_revision");
+    CHECK(testing::read_all(f.tmp.path / "crlf.txt") == "three\n");
+
+    auto e =
+        f.reg.call("fs.edit", {{"path", "crlf.txt"}, {"find", "three"}, {"replace", "4"}, {"expectedRevision", rev2}});
+    REQUIRE(e.ok);
+    const std::string rev3 = e.result["revision"].get<std::string>();
+    CHECK(testing::read_all(f.tmp.path / "crlf.txt") == "4\n");
+    CHECK(rev3 == sha256_hex(std::string("4\n")).substr(0, 16));
+    CHECK(f.reg.call("fs.delete", {{"path", "crlf.txt"}, {"expectedRevision", rev3}}).ok);
+    CHECK_FALSE(stdfs::exists(f.tmp.path / "crlf.txt"));
+
+    // Without expectedRevision nothing is checked.
+    CHECK(f.reg.call("fs.edit", {{"path", "dup.txt"}, {"find", "x = 1"}, {"replace", "y"}, {"replaceAll", true}}).ok);
+}
+
+TEST_CASE("fs.write: expectedRevision null creates only, and a bad value is refused") {
+    FsFixture f;
+    auto c = f.reg.call("fs.write", {{"path", "new.txt"}, {"content", "a"}, {"expectedRevision", nullptr}});
+    REQUIRE(c.ok);
+    auto again = f.reg.call("fs.write", {{"path", "new.txt"}, {"content", "b"}, {"expectedRevision", nullptr}});
+    REQUIRE_FALSE(again.ok);
+    CHECK(again.error["code"] == "stale_revision");
+    CHECK(testing::read_all(f.tmp.path / "new.txt") == "a");
+    // A revision for a file that does not exist is stale too; null is for fs.write only; a number is a mistake.
+    CHECK(f.reg.call("fs.write", {{"path", "none.txt"}, {"content", "b"}, {"expectedRevision", "0123456789abcdef"}})
+              .error["code"] == "stale_revision");
+    // (the schema check of the registry answers before the handler does)
+    CHECK_FALSE(
+        f.reg.call("fs.edit", {{"path", "new.txt"}, {"find", "a"}, {"replace", "b"}, {"expectedRevision", nullptr}})
+            .ok);
+    CHECK_FALSE(f.reg.call("fs.write", {{"path", "new.txt"}, {"content", "b"}, {"expectedRevision", 5}}).ok);
+    CHECK(testing::read_all(f.tmp.path / "new.txt") == "a");
 }

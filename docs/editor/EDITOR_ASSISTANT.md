@@ -176,6 +176,12 @@ chats, since they are the provider's.
   tools, and, when a run ends, through the checkpoint (a file a shell command wrote is credited to the run that has no other
   claim on it). Each pair of runs is told once per file. Two runs writing the same
   file is not prevented: the later write wins, and the note is there so you check the result.
+  A chat can protect itself: `fs.read` returns a `revision` (16 hex characters of the sha256 of the file's bytes) and
+  `fs.write`, `fs.edit` and `fs.delete` take it as `expectedRevision`; if the file changed since, the call fails with
+  `stale_revision` and the hint holds the file's current first 2 KB, so the chat re-reads and re-applies its change.
+  `expectedRevision: null` on `fs.write` means "create only": it fails if the file exists. Without `expectedRevision`
+  nothing is checked. The check is inside one process (the bytes are read once for the check and the write); a program
+  outside FactorIA can still change the file between the check and the replacement.
 - **Revert with several chats:** each run has its own checkpoint, taken when it started. Reverting a run while no other chat's
   run overlapped it works as before (the whole checkpoint goes back). If another chat's run was going at the same time (or ran
   after it), only the files this run changed go back, and the dialog lists the files both runs changed, and names the chats
