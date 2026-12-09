@@ -182,7 +182,7 @@ chats, since they are the provider's.
   `scene.set_parent` and `scene.destroy` take an optional `expectedRevision`: when the entity changed since that
   revision, the call changes nothing and fails with `stale_revision`, and the hint carries the component (or the entity) as
   it is now, so the agent reads it again and applies its change on top. Without `expectedRevision` the call works as before
-  (the later write wins). Physics, animation and a script's own field assignments do not move the revision.
+  (the later write wins). The movement of physics, feel and animation, written every frame, does not move the revision.
 - **Revert with several chats:** each run has its own checkpoint, taken when it started. Reverting a run while no other chat's
   run overlapped it works as before (the whole checkpoint goes back). If another chat's run was going at the same time (or ran
   after it), only the files this run changed go back, and the dialog lists the files both runs changed, and names the chats

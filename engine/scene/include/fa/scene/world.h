@@ -92,7 +92,7 @@ public:
     bool pending_destroy(Entity e) const;
     // The edit revision of `e` (0 for a dead or null entity): a number that changes whenever something changes that a command, the
     // editor or a script can change on that entity: a component added or removed, a reflected patch (patch_component, so
-    // scene.set_component, entity.set and the Inspector), set_id, set_active, set_parent, set_world_position and bump_revision().
+    // scene.set_component, entity.set and the Inspector), set_id, set_active (a real change), set_parent (a new parent or place) and bump_revision().
     // It is drawn from one counter of the world that never goes down, not from a counter per entity, so an entity created later at
     // the same index, or the same id, never shows a revision an older one had. Reading (const get, info, to_json) never moves it, and
     // neither does what the simulation writes every frame through a mutable reference (physics, animation, a script's field
@@ -273,7 +273,9 @@ public:
     // to its parent. drawn_matrix(e) == drawn_matrix(parent) * drawn_local_matrix(e) in exact arithmetic; building it directly
     // never inverts the parent, so a parent that scales to zero cannot turn it into garbage. Identity for a dead entity.
     Mat4 drawn_local_matrix(Entity e, bool blended = true) const;
-    void set_world_position(Entity e, Vec3 p);  // converts into the parent's space
+    // Converts into the parent's space. Does NOT move entity_revision(): physics and the feel system call it every frame; a caller
+    // that makes an edit with it (a script setting a position, a command) calls bump_revision(e).
+    void set_world_position(Entity e, Vec3 p);
     // How many writes dropped a cached world matrix or active-in-hierarchy answer that was valid (see world_matrix);
     // the entries below it that go with it are not counted one by one. It never goes down; reading through a const
     // World does not move it.

@@ -397,9 +397,10 @@ bool World::active_in_hierarchy(Entity e) const { return alive(e) && impl_->acti
 
 void World::set_active(Entity e, bool active) {
     if (!alive(e)) return;
+    const bool changed = impl_->info(e).active != active;
     impl_->info(e).active = active;
     impl_->dirty_active(e);
-    bump_revision(e);
+    if (changed) bump_revision(e);
 }
 
 // ------------------------------------------------------ identity/lookup --
@@ -601,21 +602,27 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     if (keepWorldTransform) oldWorld = world_matrix(child);
 
     Entity oldParent = d.slots[child.index].parent;
+    std::ptrdiff_t oldPos = -1;  // where the child stood among its old parent's children
     if (!oldParent.is_null()) {
         auto& sib = d.slots[oldParent.index].children;
+        oldPos = std::find(sib.begin(), sib.end(), child) - sib.begin();
         sib.erase(std::remove(sib.begin(), sib.end(), child), sib.end());
     }
     d.slots[child.index].parent = parent;
+    std::ptrdiff_t newPos = -1;
     if (!parent.is_null()) {
         auto& sib = d.slots[parent.index].children;
-        if (index < 0 || static_cast<std::size_t>(index) >= sib.size())
+        if (index < 0 || static_cast<std::size_t>(index) >= sib.size()) {
+            newPos = std::ptrdiff_t(sib.size());
             sib.push_back(child);
-        else
+        } else {
+            newPos = index;
             sib.insert(sib.begin() + index, child);
+        }
     }
     d.dirty_world(child);
     d.dirty_active(child);
-    bump_revision(child);
+    if (oldParent != parent || oldPos != newPos) bump_revision(child);  // putting it back where it was is not an edit
     // Only a move to ANOTHER parent changes where the child is. Re-inserting under the same parent (reordering the
     // children of a Panel, scene.set_parent with an index) leaves the layout offset and the Transform alone: the world
     // does not change.
@@ -753,7 +760,6 @@ void World::set_world_position(Entity e, Vec3 p) {
     Entity par = impl_->slots[e.index].parent;
     Vec3 local = par.is_null() ? p : world_matrix(par).inverse().transform_point(p);
     impl_->dirty_world(e);
-    bump_revision(e);
     const Vec2 off = ui_layout_offset(e);  // the layout's placement is not part of the author's position
     static_cast<Transform*>(impl_->transformPool->get(e))->position = {local.x - off.x, local.y - off.y, local.z};
 }

@@ -117,11 +117,15 @@ bool read_expected_revision(const Json& a, std::uint64_t& out) {
     return true;
 }
 
-// A JSON text for a hint, cut at `kMaxHintJson` characters: a Tilemap or a Script's props can be large.
-std::string clipped_json(const Json& j) {
-    constexpr std::size_t kMaxHintJson = 2048;
+// A JSON text for a hint, cut at `maxBytes` characters: a Tilemap or a Script's props can be large.
+std::string clipped_json(const Json& j, std::size_t maxBytes = 2048) {
     std::string text = j.dump();
-    if (text.size() > kMaxHintJson) text = text.substr(0, kMaxHintJson) + "... (cut; scene.get_entity has all of it)";
+    if (text.size() > maxBytes) {
+        std::size_t cut = maxBytes;
+        while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80)
+            --cut;  // never inside a UTF-8 character
+        text = text.substr(0, cut) + "... (cut; scene.get_entity has all of it)";
+    }
     return text;
 }
 
@@ -398,7 +402,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "Accepts the entity id or its name. `revision` is the entity's edit revision: a number that changes "
          "whenever a command, the editor's Inspector, undo or a script adds or removes a component, "
          "sets component fields, renames or re-ids it, enables or disables it or moves it in the hierarchy "
-         "(not what physics, animation or a script's field assignment write every frame). Pass it as "
+         "(not the movement that physics, feel and animation write every frame). Pass it as "
          "`expectedRevision` to scene.set_component, scene.remove_component, scene.set_parent or "
          "scene.destroy to refuse the edit when somebody else changed the entity since you read it. "
          "Example: scene.get_entity {\"id\":\"player\"}",

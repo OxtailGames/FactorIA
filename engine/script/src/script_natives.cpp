@@ -1515,6 +1515,7 @@ NATIVE(setName) {
     SETUP;
     ENTITY(e, 0);
     label_info(W, e).name = arg_str(ctx, argc, argv, 1);
+    W.bump_revision(e);
     return JS_UNDEFINED;
 }
 
@@ -1620,6 +1621,7 @@ NATIVE(setWorldPos) {
             JS_FreeValue(ctx, x);
         }
         W.set_world_position(e, {v[0], v[1], v[2]});
+        W.bump_revision(e);  // set_world_position is also the physics' write: it does not count as an edit itself
     }
     return JS_UNDEFINED;
 }

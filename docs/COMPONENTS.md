@@ -9852,7 +9852,7 @@ Get one entity with every component field (including defaults and runtime values
 
 Capabilities: read
 
-Accepts the entity id or its name. `revision` is the entity's edit revision: a number that changes whenever a command, the editor's Inspector, undo or a script adds or removes a component, sets component fields, renames or re-ids it, enables or disables it or moves it in the hierarchy (not what physics, animation or a script's field assignment write every frame). Pass it as `expectedRevision` to scene.set_component, scene.remove_component, scene.set_parent or scene.destroy to refuse the edit when somebody else changed the entity since you read it. Example: scene.get_entity {"id":"player"}
+Accepts the entity id or its name. `revision` is the entity's edit revision: a number that changes whenever a command, the editor's Inspector, undo or a script adds or removes a component, sets component fields, renames or re-ids it, enables or disables it or moves it in the hierarchy (not the movement that physics, feel and animation write every frame). Pass it as `expectedRevision` to scene.set_component, scene.remove_component, scene.set_parent or scene.destroy to refuse the edit when somebody else changed the entity since you read it. Example: scene.get_entity {"id":"player"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

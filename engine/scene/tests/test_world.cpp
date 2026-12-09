@@ -728,8 +728,25 @@ TEST_CASE("world: entity_revision moves on every edit and stays put on reads") {
     step("set_id", [&] { CHECK(w.set_id(a, "hero").ok()); });
     step("set_active", [&] { w.set_active(a, false); });
     step("set_parent", [&] { w.set_parent(a, b); });
-    step("set_world_position", [&] { w.set_world_position(a, {5, 6, 0}); });
     step("bump_revision", [&] { w.bump_revision(a); });
+
+    // The simulation's writes are not edits: physics and the feel system call set_world_position every frame.
+    const std::uint64_t beforeMove = w.entity_revision(a);
+    w.set_world_position(a, {5, 6, 0});
+    CHECK(w.entity_revision(a) == beforeMove);
+    // A value set again, or a child put back where it was, is not an edit either.
+    w.set_active(a, false);  // already false (step above)
+    w.set_parent(a, b);      // already b's only child, last place
+    w.set_parent(a, b, false, 0);
+    CHECK(w.entity_revision(a) == beforeMove);
+    Entity c2 = w.create("C2", "c2");
+    w.set_parent(c2, b);
+    const std::uint64_t kid = w.entity_revision(c2);
+    w.set_parent(c2, b, true, 0);  // reordered: a change
+    CHECK(w.entity_revision(c2) > kid);
+    w.set_parent(a, kNullEntity);
+    w.set_parent(a, kNullEntity);
+    w.destroy_immediate(c2);
 
     // A destroyed entity has no revision, and a new one at the same index or id never repeats an old value.
     const std::uint64_t last = w.entity_revision(a);
@@ -737,6 +754,18 @@ TEST_CASE("world: entity_revision moves on every edit and stays put on reads") {
     CHECK(w.entity_revision(a) == 0);
     Entity c = w.create("C", "hero");
     CHECK(w.entity_revision(c) > last);
+
+    // clear() and a new entity with the id of an old one: never a revision an older entity had.
+    std::vector<std::uint64_t> seen;
+    for (Entity x : w.entities()) seen.push_back(w.entity_revision(x));
+    seen.push_back(last);
+    w.clear();
+    Entity d = w.create("D", "hero");
+    Entity f = w.create("F", "e1");
+    for (Entity x : {d, f}) {
+        w.bump_revision(x);
+        CHECK(std::find(seen.begin(), seen.end(), w.entity_revision(x)) == seen.end());
+    }
 }
 
 TEST_CASE("world: patch_component bumps the revision when it succeeds and leaves it when the patch is refused") {

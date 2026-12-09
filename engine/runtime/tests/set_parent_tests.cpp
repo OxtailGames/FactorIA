@@ -240,8 +240,10 @@ TEST_CASE(
     CHECK(rm.error["hint"].get<std::string>().find("\"layer\":3") != std::string::npos);
     CHECK(s.call("scene.get_entity", R"({"id":"box"})").result["components"].contains("Sprite"));
 
-    CommandResult mv =
-        s.engine.commands().call("scene.set_parent", with(R"({"id":"kid","parent":"box"})", rev("kid") - 1));
+    const std::uint64_t kidOld = rev("kid");
+    REQUIRE(s.call("scene.set_component", R"({"id":"kid","component":"Transform","fields":{"position":[1,2,0]}})").ok);
+    CHECK(rev("kid") != kidOld);
+    CommandResult mv = s.engine.commands().call("scene.set_parent", with(R"({"id":"kid","parent":"box"})", kidOld));
     CHECK(!mv.ok);
     CHECK(mv.error["code"] == "stale_revision");
     CHECK(mv.error["hint"].get<std::string>().find("\"id\":\"kid\"") != std::string::npos);
@@ -251,11 +253,73 @@ TEST_CASE(
     REQUIRE_MESSAGE(mv2.ok, mv2.error.dump());
     CHECK(mv2.result["revision"].get<std::uint64_t>() == rev("kid"));
 
-    CommandResult kill = s.engine.commands().call("scene.destroy", with(R"({"id":"kid"})", rev("kid") - 1));
+    const std::uint64_t kidMoved = rev("kid");
+    REQUIRE(s.call("scene.set_component", R"({"id":"kid","component":"Transform","fields":{"position":[3,4,0]}})").ok);
+    CommandResult kill = s.engine.commands().call("scene.destroy", with(R"({"id":"kid"})", kidMoved));
     CHECK(!kill.ok);
     CHECK(kill.error["code"] == "stale_revision");
     CHECK(s.call("scene.get_entity", R"({"id":"kid"})").ok);
     CHECK(s.engine.commands().call("scene.remove_component", with(R"({"id":"box","component":"Sprite"})", now)).ok);
     CHECK(s.engine.commands().call("scene.destroy", with(R"({"id":"kid"})", rev("kid"))).ok);
     CHECK(!s.call("scene.get_entity", R"({"id":"kid"})").ok);
+}
+
+TEST_CASE("expectedRevision: a float that is a whole number is accepted, null, a fraction or a string is refused") {
+    Session s;
+    const Json g = s.call("scene.get_entity", R"({"id":"box"})").result;
+    const std::uint64_t r = g["revision"].get<std::uint64_t>();
+    auto set = [&](Json expected) {
+        Json a = Json::parse(R"({"id":"box","component":"Transform","fields":{"position":[1,1,0]}})");
+        a["expectedRevision"] = std::move(expected);
+        return s.engine.commands().call("scene.set_component", a);
+    };
+    CommandResult asFloat = set(Json(double(r)));  // a script's number arrives as a double
+    CHECK_MESSAGE(asFloat.ok, asFloat.error.dump());
+    for (Json bad : {Json(nullptr), Json(1.5), Json("3"), Json(true), Json::array()}) {
+        CommandResult r2 = set(bad);
+        CHECK(!r2.ok);
+        // The schema refuses a wrong type ("invalid_arguments"), the handler a negative number ("invalid_argument"): either way
+        // the answer names the field.
+        CHECK(r2.error.dump().find("expectedRevision") != std::string::npos);
+    }
+    const std::uint64_t now = s.call("scene.get_entity", R"({"id":"box"})").result["revision"].get<std::uint64_t>();
+    CommandResult stale = set(Json(double(r)));  // the float form of an old revision is stale like the integer one
+    CHECK(!stale.ok);
+    CHECK(stale.error["code"] == "stale_revision");
+    CHECK(s.call("scene.get_entity", R"({"id":"box"})").result["revision"].get<std::uint64_t>() == now);
+}
+
+namespace {
+bool valid_utf8(const std::string& t) {
+    for (std::size_t i = 0; i < t.size();) {
+        const unsigned char c = static_cast<unsigned char>(t[i]);
+        const std::size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+        if (n == 0 || i + n > t.size()) return false;
+        for (std::size_t k = 1; k < n; ++k)
+            if ((static_cast<unsigned char>(t[i + k]) & 0xC0) != 0x80) return false;
+        i += n;
+    }
+    return true;
+}
+}  // namespace
+
+TEST_CASE("expectedRevision: the component JSON in the hint is cut at a character boundary") {
+    Session s;
+    // A long text of 3-byte characters; the lead-in changes where the 2 KB cut falls, so one of the three cuts a character.
+    for (std::size_t lead = 0; lead < 3; ++lead) {
+        std::string text(lead, 'a');
+        for (int i = 0; i < 2000; ++i) text += "\xE2\x82\xAC";  // the euro sign
+        Json a = Json::object({{"id", "box"}, {"component", "Text"}, {"fields", Json::object({{"text", text}})}});
+        CommandResult set = s.engine.commands().call("scene.set_component", a);
+        REQUIRE_MESSAGE(set.ok, set.error.dump());
+        const std::uint64_t r = s.call("scene.get_entity", R"({"id":"box"})").result["revision"].get<std::uint64_t>();
+        REQUIRE(
+            s.call("scene.set_component", R"({"id":"box","component":"Transform","fields":{"position":[2,2,0]}})").ok);
+        Json stale = Json::object({{"id", "box"}, {"component", "Text"}, {"expectedRevision", r}});
+        CommandResult res = s.engine.commands().call("scene.set_component", stale);
+        REQUIRE(!res.ok);
+        const std::string hint = res.error["hint"].get<std::string>();
+        CHECK(hint.find("(cut;") != std::string::npos);
+        CHECK(valid_utf8(hint));
+    }
 }
