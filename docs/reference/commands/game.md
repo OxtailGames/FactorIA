@@ -331,7 +331,7 @@ Dump the game state as JSON: entities, physics, script errors, recent warnings, 
 
 Capabilities: read
 
-Filters: entities (ids), components (names to include), includeDefaults, maxEntities (default 200). Example: game.state {"entities":["player"],"components":["Transform","RigidBody2D"]}
+Filters: entities (ids), components (names to include), includeDefaults, maxEntities (default 200). `complete` is false when the entity list was cut by maxEntities (`truncated` is then true) or an asked entity does not exist (`missingEntities`): a test must not read it as "not there". Example: game.state {"entities":["player"],"components":["Transform","RigidBody2D"]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

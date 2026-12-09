@@ -8,6 +8,8 @@ Older versions, one file per minor version with its patch releases: [0.47](chang
 
 - **A session becomes a test (M83).** `play.to_test {session | input, out?, keys?, overwrite?}` (MCP `play_to_test`) replays a recorded session headless and writes a `factoria:test` file: one step per click, tap, key or action press (`game.click("<id>")` when a widget was hit, by position otherwise), each followed by `game.settle` and a `game.expectSeen` of the scene, the errors, the widgets that changed and the `game.state` keys asked for. A step that could not be observed completely stays in the test, fails on purpose and is counted in `incomplete`. docs/DEBUGGING.md, "From a session to a test".
 
+- `ui.state {within}` lists only one widget and the widgets under it; `ui.state` and `game.state` results gain `complete` (false when something was cut or could not be listed, so a test never reads it as "not there").
+
 ## 0.48.0
 
 Secondary motion and more generated animation (M82): chains in the rig document (`rig.add_chain`) are skinned and driven by `SpringBones` (3D) and `SpringBones2D` (2D) with gravity, wind, stiffness, damping and colliders, previewed live in the Animation 3D panel and in `anim3d.preview`; the standard material gains hair shading and cutouts (alpha clip and alpha to coverage) and `hair_cards` grows card hair from guide curves (`model.hair_cards` in one call); `anim3d.generate` makes jump, attack, crouch, death, fall, wave, climb, sit, turn and push, `anim3d.pose` keys named poses, `anim3d.clean` cleans imported clips (jitter, foot locking, root over feet) and `anim.check` checks 3D clips; skins take up to 128 joints.
