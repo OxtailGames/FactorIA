@@ -1,4 +1,4 @@
-// Comparing a model with a reference picture by silhouette (model.compare_reference, docs/MODELING.md, "Compare with a reference
+// Comparing a model with a reference picture by silhouette (model.compare_reference, docs/modeling/MODELING_GAME.md, "Compare with a reference
 // picture"). The model is drawn by the software rasterizer of fa/tooling/model_view.h, the reference is read as a shape (its alpha
 // channel, or the colour of its border), both are scaled to the same height and centred, and several numbers say where they differ.
 // Deterministic: the same inputs give the same numbers on every machine. There is no camera estimation: the caller says from where the
@@ -25,6 +25,7 @@ struct SilhouetteMask {
 
 // The silhouette of `items` seen with `options` (width, height, yaw, pitch, orthographic, zoom, center and radius as render_model_view
 // reads them; the other options are overridden: flat, unshaded-by-colour, no ground, no wireframe): every pixel a triangle covers.
+// Every material is drawn solid: an alpha-cut one (hair cards, leaves) fills its whole card, holes included.
 SilhouetteMask model_silhouette(const std::vector<ModelViewItem>& items, const ModelViewOptions& options);
 
 // How far (levels of 0..255, per channel) a pixel may be from the border colour and still be background.
@@ -32,6 +33,8 @@ inline constexpr int kReferenceBackgroundTolerance = 32;
 // The longest side a reference silhouette is analysed at: a larger picture is reduced by a whole factor (a block is shape when at least
 // half of its pixels are), so the work and the memory do not depend on the picture's size.
 inline constexpr int kReferenceMaxSide = 2048;
+// A shape that covers this share of the picture or more has no background around it: not measured.
+inline constexpr double kReferenceMaxCoverage = 0.99;
 
 struct ReferenceSilhouette {
     bool measured = false;
@@ -43,10 +46,12 @@ struct ReferenceSilhouette {
     int otherShapes = 0;  // separate shapes left out (only the largest is kept)
     double coverage = 0;  // the kept shape's share of the picture
 };
-// The shape in `picture`: where it has an alpha channel (any pixel below 255), the pixels at alpha 128 or more; otherwise everything
+// The shape in `picture`: where a real share of it is transparent (at least 1% of the picture or of its border at alpha under 128),
+// the pixels at alpha 128 or more; otherwise (an opaque picture, or one with a few soft edge pixels) everything
 // that is not the background, the background being the per-channel median of the border pixels with kReferenceBackgroundTolerance. Only
-// the largest connected shape (8 neighbours) is kept. Not measured, with the reason, for a picture with no shape (blank) and for one
-// whose border is not a flat colour (more than a quarter of it differs from the median).
+// the largest connected shape (8 neighbours) is kept. Not measured, with the reason, for a picture with no shape (blank), for one
+// whose border is not a flat colour (more than a quarter of it differs from the median: a patterned background, or a shape cropped so
+// tight it touches the border) and for one whose shape covers kReferenceMaxCoverage or more of the picture.
 ReferenceSilhouette reference_silhouette(const Image& picture);
 
 // A horizontal band of the silhouette's height: from 0 (top) to 1 (bottom).
@@ -64,6 +69,8 @@ struct ModelCompareRegion {
     double overlap = 0;     // intersection over union of the two silhouettes inside the band
     double contourAngleDeg =
         0;  // mean angle between the two outlines' directions in the band (0 = parallel, 90 = across)
+    bool angleMeasured =
+        false;  // false when the band has shape pixels but no outline direction could be told (contourAngleDeg is 0)
 };
 
 struct ModelCompareBox {

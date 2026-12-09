@@ -120,8 +120,8 @@ std::string light_direction_label(double degrees);
 StyleParse parse_style(const Json& style);
 
 // The project-relative folder where style.reference_brief writes the brief of the reference `path` (a normalized project-relative
-// path): ".factoria/references/<file name without extension>-<8 hex digits of the FNV-1a hash of the path>". It holds brief.json
-// and sheet.png.
+// path): ".factoria/references/<file name without extension, at most 40 characters>-<8 hex digits of the FNV-1a hash of the
+// path>" (the hash is of the whole path, so a clipped name stays unique). It holds brief.json and sheet.png.
 std::string reference_brief_dir(const std::string& path);
 
 // The style of the project whose root is the VFS project root (assets.json, or an empty guide when there is no `style`).

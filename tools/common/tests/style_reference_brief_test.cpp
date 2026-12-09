@@ -47,8 +47,10 @@ TEST_CASE("style.reference_brief: a video gets a sheet, a palette and two cuts")
     CHECK(b["cuts"]["perMinute"].get<double>() == doctest::Approx(100.0).epsilon(0.1));
     CHECK(b["palette"].size() >= 3);  // red, green and blue are each far from the others
     const std::string summary = b["summary"].get<std::string>();
-    CHECK(summary.find("motion, palette") != std::string::npos);
-    CHECK(summary.find("fast cuts") != std::string::npos);
+    CHECK(summary.find("Authority") == std::string::npos);  // the authority is in brief.json, the prompt prints it
+    CHECK(b["authority"] == Json::array({"motion", "palette"}));
+    CHECK(summary.find("fast cuts") == std::string::npos);  // the note is not repeated in the summary
+    CHECK(summary.find("very fast cutting") != std::string::npos);
     CHECK(summary.find("2 cuts") != std::string::npos);
     CHECK(summary.find('#') != std::string::npos);
     const Json onDisk = parse_json(read_all(p.file(dir + "/brief.json")), "brief.json").value();
@@ -80,7 +82,7 @@ TEST_CASE("style.reference_brief: a still picture is one frame with no cuts, and
     p.ok("style.add_reference", {{"path", "assets/style/mood.png"}, {"authority", Json::array({"palette"})}});
     r = p.ok("style.reference_brief", {});
     CHECK(r["briefs"][0]["reused"] == false);
-    CHECK(r["briefs"][0]["summary"].get<std::string>().find("Authority: palette.") != std::string::npos);
+    CHECK(r["briefs"][0]["authority"] == Json::array({"palette"}));
 }
 
 TEST_CASE("style.reference_brief: errors say what is wrong and how to fix it") {
@@ -109,4 +111,46 @@ TEST_CASE("style.reference_brief: errors say what is wrong and how to fix it") {
     REQUIRE(r["skipped"].size() == 1);
     CHECK(r["skipped"][0]["path"] == "assets/style/gone.png");
     CHECK(r["complete"] == false);
+
+    // a reference that cannot be read is skipped with the reason AND how to fix it
+    write_all(p.file("assets/style/broken.mpg"), "not a video");
+    write_manifest(p, Json::array({"assets/style/colors.mpg", "assets/style/broken.mpg"}));
+    const Json skip = p.ok("style.reference_brief", {{"frames", 3}});
+    REQUIRE(skip["skipped"].size() == 1);
+    CHECK(skip["skipped"][0]["path"] == "assets/style/broken.mpg");
+    CHECK_FALSE(skip["skipped"][0]["reason"].get<std::string>().empty());
+    CHECK(skip["skipped"][0]["hint"].is_string());
+}
+
+TEST_CASE(
+    "style.reference_brief: the summary keeps the numbers, not the note, and the same file gives the same brief") {
+    AssetsProject p;
+    put_video(p);
+    const std::string longNote(2000, 'n');
+    write_manifest(
+        p, Json::array({Json::object(
+               {{"path", "assets/style/colors.mpg"}, {"authority", Json::array({"motion"})}, {"note", longNote}})}));
+    const Json first = p.ok("style.reference_brief", {{"overwrite", true}})["briefs"][0];
+    const std::string summary = first["summary"].get<std::string>();
+    CHECK(summary.size() < 700);
+    CHECK(summary.find("Motion rhythm") != std::string::npos);
+    CHECK(summary.find("nnnn") == std::string::npos);
+    CHECK(first["authority"] == Json::array({"motion"}));
+    // measured again, with another frame count in between: the numbers do not depend on the run
+    p.ok("style.reference_brief", {{"overwrite", true}, {"frames", 5}});
+    const Json second = p.ok("style.reference_brief", {{"overwrite", true}})["briefs"][0];
+    CHECK(second["reused"] == false);
+    CHECK(second["summary"] == first["summary"]);
+    CHECK(second["palette"] == first["palette"]);
+    CHECK(second["cuts"] == first["cuts"]);
+}
+
+TEST_CASE("reference_brief_dir: a long name is clipped, the hash keeps two of them apart") {
+    const std::string longName = "assets/style/" + std::string(200, 'a') + ".png";
+    const std::string other = "assets/style/" + std::string(200, 'a') + "b.png";
+    const std::string dir = reference_brief_dir(longName);
+    // ".factoria/references/" + at most 40 characters + "-" + 8 hex digits
+    CHECK(dir.size() <= std::string(".factoria/references/").size() + 40 + 1 + 8);
+    CHECK(dir != reference_brief_dir(other));
+    CHECK(reference_brief_dir("assets/style/mood.png").find("/mood-") != std::string::npos);
 }

@@ -9,6 +9,7 @@
 
 #include "assets_internal.h"
 #include "assets_shots.h"
+#include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/image_tools.h"
 #include "fa/core/strings.h"
@@ -32,7 +33,9 @@ constexpr double kMaxAtSeconds = 600;  // the latest moment, in engine seconds a
 constexpr int kDefaultSize = 256;
 constexpr int kMinSize = 32;
 constexpr int kMaxSize = 512;  // the side-by-side picture holds up to 8 pairs: 16 megapixels at most
-constexpr int kMaxSteps = 1'000'000;
+// The most game time one call simulates, summed over its moments (a deterministic count of engine seconds, never wall time): a
+// moment that would go over it is listed under `missing` and not simulated. At 60 steps a second: 54,000 fixed steps.
+constexpr double kMaxTotalSeconds = 900;
 constexpr int kWalkLimit = 5000;  // files looked at for a "did you mean"
 constexpr int kTopLines = 3;      // differences written under each pair
 constexpr int kMargin = 8;
@@ -106,8 +109,9 @@ Reference open_reference(const std::string& projectDir, const std::string& given
         const std::vector<std::string> list = style_references_for(style.guide, given);
         if (list.empty())
             bad("/reference",
-                "no style reference rules \"" + given + "\": none of style.references in assets.json has it in its "
-                "`authority` (a reference with no `authority` rules every dimension).",
+                "no style reference rules \"" + given +
+                    "\": none of style.references in assets.json has it in its "
+                    "`authority` (a reference with no `authority` rules every dimension).",
                 "Add one with style.add_reference {path, authority: [\"" + given +
                     "\"]}, or pass the picture or video's project path as `reference`.");
         rel = list.front();
@@ -134,7 +138,8 @@ Reference open_reference(const std::string& projectDir, const std::string& given
     const ImportLimits limits = project_import_limits_or_default(projectDir);
     if (!is_video_ext(ref.path) && !is_image_ext(ref.path))
         bad("/reference", "'" + ref.path + "' is neither a picture (PNG, JPG, BMP, TGA) nor an .mpg video.",
-            "Convert a video to MPEG-1 first: assets.import {\"source\": \"clip.mp4\"} does it with ffmpeg.");
+            "Use a PNG, JPG, BMP or TGA picture (save a .webp or .gif as PNG), or an .mpg video: assets.import "
+            "{\"source\": \"clip.mp4\"} converts a video to MPEG-1 with ffmpeg.");
     if (auto big = check_file_size(*file, limits); !big.ok()) fail("too_large", big.error().message, big.error().hint);
     if (is_video_ext(ref.path)) {
         auto bytes = read_bytes(fs::os_path(*file));
@@ -322,14 +327,14 @@ Json compare_command(const std::string& projectDir, const Json& a) {
     Reference ref = open_reference(projectDir, given);
     if (ref.video)
         for (std::size_t i = 0; i < ats.size(); ++i)
-            if (ats[i] > ref.info.duration + 1e-9)
+            if (!(ats[i] < ref.info.duration))
                 bad(a["at"].is_array() ? "/at/" + std::to_string(i) : "/at",
-                    std::format("{:g} s is past the end of '{}', which lasts {:.2f} s.", ats[i], ref.path,
+                    std::format("{:g} s is at or past the end of '{}', which lasts {:.2f} s.", ats[i], ref.path,
                                 ref.info.duration),
-                    "The same `at` picks the frames of the video: use moments inside it.");
+                    "The same `at` picks the frames of the video: use moments before its end.");
 
     // A process has one graphics device: when this one has it (the editor, a window) the game is captured in a child process.
-    if (gfx_device_active()) return call_in_child(projectDir, kCommand, a);
+    if (gfx_device_active()) return call_in_child(projectDir, kCommand, a, command_cancel_flag());
 
     // ---- the game, at each moment ----
     std::vector<PairResult> pairs(ats.size());
@@ -356,7 +361,25 @@ Json compare_command(const std::string& projectDir, const Json& a) {
             ~Shutdown() { e.shutdown(); }
         } shutdown{engine};
         const double dt = engine.fixed_dt();
+        const double budgetSteps = dt > 0 ? std::round(kMaxTotalSeconds / dt) : 0.0;
+        double usedSteps = 0;
+        // What the scripts reported while the game ran to a moment, once each, as warnings: a script that fails leaves an empty or
+        // half-made frame, which must not be compared as if the game were fine.
+        auto note_script_errors = [&](double at) {
+            const auto& errors = engine.scripts().errors();
+            if (errors.empty()) return;
+            const std::string text = std::format(
+                "A script failed by {:g} s: {}{} The picture may not show the game as intended.", at,
+                errors.front().to_string(),
+                errors.size() > 1 ? std::format(" (and {} more errors)", errors.size() - 1) : std::string());
+            if (std::find(warnings.begin(), warnings.end(), text) == warnings.end()) warnings.push_back(text);
+        };
         for (std::size_t i = 0; i < ats.size(); ++i) {
+            if (command_cancelled())
+                fail("cancelled",
+                     std::format("review.compare was cancelled after {} of {} moments; nothing was written.", i,
+                                 ats.size()),
+                     "Call review.compare again when you want the comparison; fewer moments are faster.");
             pairs[i].at = ats[i];
             engine.scripts().clear_errors();
             std::string loadError;
@@ -368,17 +391,31 @@ Json compare_command(const std::string& projectDir, const Json& a) {
                 continue;
             }
             const double steps = dt > 0 ? std::round(ats[i] / dt) : 0.0;
-            if (steps > kMaxSteps) {
-                missing.push_back(
-                    Json::object({{"at", ats[i]},
-                                  {"side", "game"},
-                                  {"why", std::format("{:g} s is more than {} fixed steps", ats[i], kMaxSteps)}}));
+            if (usedSteps + steps > budgetSteps) {
+                missing.push_back(Json::object(
+                    {{"at", ats[i]},
+                     {"side", "game"},
+                     {"why", std::format("not simulated: the moments of one call may add up to {:g} game seconds and "
+                                         "the ones before this one used {:g}",
+                                         kMaxTotalSeconds, usedSteps * dt)}}));
                 continue;
             }
-            if (steps > 0) engine.step(int(steps));
+            // The steps run in slices, so a cancelled call stops within a moment.
+            for (double left = steps; left > 0; left -= 600) {
+                if (command_cancelled())
+                    fail("cancelled",
+                         std::format("review.compare was cancelled during the moment at {:g} s; nothing was written.",
+                                     ats[i]),
+                         "Call review.compare again when you want the comparison; fewer moments are faster.");
+                engine.step(int(std::min(left, 600.0)));
+            }
+            usedSteps += steps;
+            note_script_errors(ats[i]);
             Image shot;
             std::string capErr;
-            if (!engine.capture_scaled(shot, 1.0, &capErr)) {
+            const bool captured = engine.capture_scaled(shot, 1.0, &capErr);
+            note_script_errors(ats[i]);
+            if (!captured) {
                 if (capErr.find("No renderer") != std::string::npos)
                     no_gpu_error(kCommand, capErr, "review.compare needs a GPU for the game's picture.");
                 missing.push_back(Json::object(
@@ -534,7 +571,7 @@ Json compare_command(const std::string& projectDir, const Json& a) {
          {"meta", Json::object({{"kind", "compare"}, {"reference", ref.path}, {"scene", sceneRel}})},
          {"items", items},
          {"picked", nullptr},
-         {"warnings", Json::array()}});
+         {"warnings", warnings}});
     ReviewOutcome committed = review_commit(projectDir, id, manifest, sheet, thumbs);
     if (!committed.ok) throw CommandError(committed.code, committed.message, committed.hint);
     guard.keep = true;
@@ -556,6 +593,9 @@ Json compare_command(const std::string& projectDir, const Json& a) {
     steps.push_back("Show the picture: the game is on the left and the reference on the right of each pair.");
     if (!total.empty() && total.front().measured && total.front().severity > 0)
         steps.push_back("Fix the biggest difference first (" + total.front().dimension + "): " + total.front().fix);
+    if (!warnings.empty())
+        steps.push_back("A script failed while the game ran (see `warnings`): fix it first, or the pictures compare a "
+                        "game that did not run as intended.");
     if (!complete)
         steps.push_back("Not every moment was compared (see `missing`): the numbers cover only the pairs listed.");
     steps.push_back("review.list and review.info show this sheet later.");
@@ -610,7 +650,12 @@ void register_review_compare_command(CommandRegistry& registry, const std::strin
         "JSON "
         "pointer: an unknown reference (with the closest pictures, videos and authority names), an authority no style "
         "reference "
-        "rules, a moment past the end of the video, a scene that does not exist. Example: review.compare "
+        "rules, a moment at or past the end of the video, a scene that does not exist. A script that fails while the "
+        "game runs "
+        "to a moment is named in `warnings` (the picture may be empty or half made). The moments of one call may add "
+        "up "
+        "to 900 game seconds; one that would go over is not simulated and is listed under `missing`. A cancelled "
+        "request stops between steps and writes nothing. Example: review.compare "
         "{\"reference\":\"references/mood.png\",\"at\":[0,3]}";
     info.inputSchema = Json::object(
         {{"type", "object"},

@@ -10,13 +10,19 @@
 //
 // manifest.json: { format, id, label, createdAt ("2026-11-06T12:00:00.000Z", from the engine's clock), createdUnix (seconds),
 //   engineVersion, columns, rows, thumbSize, picture: {path, width, height}, dropDir, items: [{n (1-based, the number printed
-//   on the sheet), type (image|scene|prefab|level|vector|vfx|model), label, source (the project file, "" for a level), candidate
+//   on the sheet), type (image|scene|prefab|level|vector|vfx|model|compare), label, source (the project file, "" for a level and for a
+//   compare pair), candidate
 //   (true: review.pick moves `source` away when another item is picked), ok, error?, info (the line under the thumbnail),
 //   numbers {...} (the same facts as numbers), thumb (path inside the sheet folder), cell {x,y,w,h}, picture {x,y,w,h} (pixels
 //   of sheet.png), spec (the item as it was asked, a level with its seed filled in)}], picked: null | {n, at, atUnix, who, note,
 //   drop, dropped: [{n, label, from, to, status}], spec}, warnings, meta (the free object review.sheet was given, {} when none:
 //   a caller's own key such as the slot the choice is for, stored and returned untouched) }. A dropped entry's status is "moved",
 //   or "expired" once review_cleanup deleted the file after kReviewDroppedDays.
+//
+// A review.compare sheet (meta.kind "compare") has one item per moment, type "compare", source "" and candidate false (there is nothing to
+// pick or move): its `thumb` is the whole row (the game and the reference side by side with the top differences under them), so it is
+// wider than thumbSize (up to 2 x thumbSize + 24 pixels), and its meta also has `reference` and `scene`. A reader must not assume that a
+// thumbnail fits in thumbSize or that an item has a source file.
 //
 // The files are written by this module only: the sheet folder is complete when manifest.json exists (it is written last), and
 // every change of an existing manifest (review.pick) happens under the repo's cross-process lock (ShareLock in

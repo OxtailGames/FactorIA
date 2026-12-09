@@ -1,4 +1,4 @@
-// model.compare_reference: how a model document's silhouette matches a reference picture (docs/MODELING.md, "Compare with a reference
+// model.compare_reference: how a model document's silhouette matches a reference picture (docs/modeling/MODELING_GAME.md, "Compare with a reference
 // picture"). The measuring is fa/tooling/model_compare.h; this file reads the arguments, draws the difference picture and writes the
 // result.
 #include <algorithm>
@@ -48,7 +48,8 @@ bool picture_extension(const std::string& rel) {
 std::vector<std::string> list_project_pictures(const std::string& projectDir) {
     std::vector<std::string> found;
     std::error_code ec;
-    const stdfs::path root(projectDir);
+    const stdfs::path root(
+        projectDir);  // projectDir is a native string (ANSI on Windows), like everywhere in the project API
     stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
     std::size_t looked = 0;
     for (; !ec && it != end && looked < kMaxListedPictures; it.increment(ec), ++looked) {
@@ -249,7 +250,8 @@ Json model_compare_command(const std::string& projectDir, const Json& a) {
         fail("not_found", "'" + imageRel + "' does not exist.",
              all.empty()
                  ? "The project has no pictures; put the reference inside the project folder."
-                 : did_you_mean(imageRel, all) + " Pictures: " +
+                 : (did_you_mean(imageRel, all).empty() ? std::string() : did_you_mean(imageRel, all) + " ") +
+                       "Pictures: " +
                        join(std::vector<std::string>(
                                 all.begin(), all.begin() + std::ptrdiff_t(std::min<std::size_t>(all.size(), 12))),
                             ", ") +
@@ -324,7 +326,12 @@ Json model_compare_command(const std::string& projectDir, const Json& a) {
                           {"measured", region.measured}});
             if (region.measured) {
                 j["overlap"] = round_to(region.overlap, 4);
-                j["contourAngleDeg"] = round_to(region.contourAngleDeg, 1);
+                j["angleMeasured"] = region.angleMeasured;
+                if (region.angleMeasured)
+                    j["contourAngleDeg"] = round_to(region.contourAngleDeg, 1);
+                else
+                    j["angleNote"] = "no outline direction could be told in this band (no outline pixel had a "
+                                     "direction on both sides), so the angle is not reported.";
                 if (!worst || region.overlap < worst->overlap) worst = &region;
             } else {
                 j["reason"] = "neither silhouette has a pixel in this band.";
@@ -341,10 +348,15 @@ Json model_compare_command(const std::string& projectDir, const Json& a) {
                                         "or check that the view is the one the reference shows.",
                                         ratio > 1 ? "wider" : "narrower", ratio * 100.0));
         if (worst && worst->overlap < 0.9)
-            steps.push_back(std::format("The band that differs most is \"{}\" (overlap {}, outline direction off by "
-                                        "{:.0f} degrees on average): "
-                                        "look at that part of the picture and edit the nodes that make it.",
-                                        worst->name, percent(worst->overlap), worst->contourAngleDeg));
+            steps.push_back(
+                worst->angleMeasured
+                    ? std::format("The band that differs most is \"{}\" (overlap {}, outline direction off by {:.0f} "
+                                  "degrees on average): look at that part of the picture and edit the nodes that make "
+                                  "it.",
+                                  worst->name, percent(worst->overlap), worst->contourAngleDeg)
+                    : std::format("The band that differs most is \"{}\" (overlap {}): look at that part of the "
+                                  "picture and edit the nodes that make it.",
+                                  worst->name, percent(worst->overlap)));
         if (steps.empty())
             steps.push_back("The silhouettes agree within what the numbers can tell; compare the shading, colours and "
                             "details by eye.");
@@ -427,11 +439,12 @@ void register_model_compare_command(CommandRegistry& registry, const std::string
         "with strong "
         "perspective will not match however good the model is. The model is the mesh the game gets (the `gameReady` "
         "origin and merge "
-        "applied). The reference's silhouette comes from its alpha channel when the picture has one (pixels at alpha "
-        "128 or more); "
+        "applied). The reference's silhouette comes from its alpha channel when at least 1% of the picture (or of its "
+        "border) is transparent (pixels at alpha 128 or more are shape); "
         "otherwise from the background colour, the per-channel median of the border pixels (every pixel within 32 "
         "levels of it is "
-        "background; a border that is not a flat colour is reported, not guessed). Only the largest connected shape is "
+        "background; a border that is not a flat colour, and a shape that covers 99% of the picture, are "
+        "reported, not guessed: leave a margin of background around the shape). Only the largest connected shape is "
         "kept "
         "(`reference.otherShapesIgnored` counts the rest). The bounding boxes are scaled to one height and centred "
         "(`alignment` "
@@ -446,7 +459,9 @@ void register_model_compare_command(CommandRegistry& registry, const std::string
         "bands of the height (default head 0-0.2, upper 0.2-0.55, lower 0.55-0.85, feet 0.85-1, or your own `regions` "
         "[{name, from, to}], 0 the top), each with `overlap` (intersection over union inside the band) and "
         "`contourAngleDeg` (the "
-        "mean angle between the two outlines' directions in the band: 0 = they run the same way, 90 = across). The "
+        "mean angle between the two outlines' directions in the band: 0 = they run the same way, 90 = across; left "
+        "out, "
+        "with `angleMeasured: false`, when no direction could be told there). The "
         "picture comes "
         "back as $image in a temporary file; `out` (a project .png, `overwrite` to replace one) keeps it. The "
         "reference is read, "
