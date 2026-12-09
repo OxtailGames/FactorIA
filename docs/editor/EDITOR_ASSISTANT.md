@@ -196,7 +196,11 @@ chats, since they are the provider's.
   `fs.write`, `fs.edit` and `fs.delete` take it as `expectedRevision`; if the file changed since, the call fails with
   `stale_revision` and the hint holds the file's current first 2 KB, so the chat re-reads and re-applies its change.
   `expectedRevision: null` on `fs.write` means "create only": it fails if the file exists. Without `expectedRevision`
-  nothing is checked. The check is inside one process (the bytes are read once for the check and the write); a program
+  nothing is checked. `fs.read` gives the `revision` of a text file up to 1 MiB; for a larger or a binary file the
+  `revision` comes from the result of the `fs.write` or `fs.edit` that last changed it. A file that exists but cannot be
+  read (open elsewhere on Windows) fails with "Cannot read", never as "does not exist". The hint of a stale binary file
+  says "binary file, N bytes, revision X", with no bytes. The check and the change run under one lock of the process (the
+  bytes are read once for both), so two chats of the editor, or two calls of `factoria mcp`, cannot both pass it; a program
   outside FactorIA can still change the file between the check and the replacement.
 - **Revert with several chats:** each run has its own checkpoint, taken when it started. Reverting a run while no other chat's
   run overlapped it works as before (the whole checkpoint goes back). If another chat's run was going at the same time (or ran

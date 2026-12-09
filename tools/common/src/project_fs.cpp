@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -26,6 +27,13 @@ constexpr std::uintmax_t kMaxWriteBytes = 8u << 20;  // 8 MiB per fs.write
 constexpr std::uintmax_t kMaxSearchFileBytes = 2u << 20;
 
 bool is_binary(const std::string& s) { return s.find('\0') != std::string::npos; }
+
+// fs.write, fs.edit and fs.delete read the file, check its revision and change it under this one lock, so two threads of
+// this process (two MCP calls, two chats) cannot both pass the check and then overwrite each other.
+std::mutex& file_change_mutex() {
+    static std::mutex m;
+    return m;
+}
 
 // fs.list and fs.search skip the tools' folders (.factoria and the version-control folder), except the scratch folder
 // `.factoria/tmp` (fa::fs::kScratchDir), whose files commands may create and delete, so they can be listed there.
@@ -190,7 +198,10 @@ std::string file_revision(std::string_view bytes) { return sha256_hex(bytes).sub
     std::string hint =
         "Read the file again with fs.read, re-apply your change to what it holds now and retry with the new "
         "revision.";
-    if (current) {
+    if (current && is_binary(*current)) {
+        hint += " Current file: binary file, " + std::to_string(current->size()) + " bytes, revision " +
+                file_revision(*current) + ".";
+    } else if (current) {
         std::string head = masked ? mask_project_secrets(*current) : *current;
         if (head.size() > 2048) head = head.substr(0, 2048) + "...";
         hint += " Current content (first 2 KB): " + head;
@@ -328,7 +339,10 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "real secret. The result's `revision` (16 hex characters: the sha256 of the file's bytes as stored, line "
             "endings included, of the whole file even for a line range) is what fs.write, fs.edit and fs.delete take "
             "as "
-            "expectedRevision, so a change made by another chat since you read the file is not overwritten.";
+            "expectedRevision, so a change made by another chat since you read the file is not overwritten. A text "
+            "file "
+            "up to 1 MiB gets its `revision` here; a larger or binary one cannot be read by fs.read, so its revision "
+            "comes only from the result of the fs.write or fs.edit that last changed it.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"properties",
@@ -390,7 +404,8 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "file's new `revision`. With expectedRevision (a revision from fs.read, or null for \"the file must not "
             "exist yet\") a file that changed since is not overwritten: stale_revision. The check and the write use "
             "the "
-            "same bytes read once in this process; another process (a git checkout, an editor) can still change the "
+            "same bytes read once, under one lock that fs.edit and fs.delete share, so two calls of this process "
+            "cannot both pass the check; another process (a git checkout, an editor) can still change the "
             "file "
             "between the check and the rename.";
         info.inputSchema = Json::object(
@@ -453,9 +468,14 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             std::error_code ec;
             bool existed = stdfs::exists(os(p), ec);
             if (stdfs::is_directory(os(p), ec)) fail("invalid_argument", "'" + rel + "' is a directory.");
+            std::lock_guard<std::mutex> changing(file_change_mutex());
             // One read of what is on disk serves the revision check and the hidden secret.
             std::optional<std::string> old;
             if (existed) old = tooling_detail::read_file(p);
+            if (existed && !old && args.contains("expectedRevision"))  // locked or unreadable: not a missing file
+                fail("failed", "Cannot read '" + rel + "' to check its revision.",
+                     "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                     "retry.");
             check_expected_revision(args, r, old ? &*old : nullptr, /*allowNull=*/true, is_project_file_path(r));
             if (is_project_file_path(r) && content.find(kHiddenSecret) != std::string::npos)
                 content = keep_hidden_secret(content, old ? *old : std::string());
@@ -508,9 +528,16 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
                 fail("invalid_argument", "'find' must not be empty.", "Use fs.write to create or replace whole files.");
             stdfs::path p = resolve_writable_or_throw(projectDir, rel);
             std::string r = rel_of(root, p);
+            std::lock_guard<std::mutex> changing(file_change_mutex());
             auto text = tooling_detail::read_file(p);
-            if (!text)
+            if (!text) {
+                std::error_code existsEc;
+                if (stdfs::exists(os(p), existsEc))
+                    fail("failed", "Cannot read '" + rel + "'.",
+                         "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                         "retry.");
                 fail("not_found", "File '" + rel + "' does not exist.", "Use fs.list, or fs.write to create it.");
+            }
             if (is_binary(*text)) fail("binary_file", "'" + rel + "' is a binary file.");
             check_expected_revision(args, r, &*text, /*allowNull=*/false, is_project_file_path(r));
             // In factoria.json the match runs on what fs.read shows, with the secret as "(hidden)": a `find` that tried a
@@ -688,8 +715,13 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
                 if (ec) fail("failed", "Delete failed: " + ec.message());
                 return Json::object({{"path", r}, {"deleted", n}});
             }
+            std::lock_guard<std::mutex> changing(file_change_mutex());
             if (args.contains("expectedRevision")) {
                 auto cur = tooling_detail::read_file(p);
+                if (!cur)  // it exists (checked above) but cannot be read: not a missing file
+                    fail("failed", "Cannot read '" + rel + "' to check its revision.",
+                         "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                         "retry.");
                 check_expected_revision(args, r, cur ? &*cur : nullptr, /*allowNull=*/false, is_project_file_path(r));
             }
             fs::remove_file(os(p), ec);

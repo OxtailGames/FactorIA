@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <fstream>
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/tooling/api_export.h"
@@ -1333,3 +1334,63 @@ TEST_CASE("fs.write: expectedRevision null creates only, and a bad value is refu
     CHECK_FALSE(f.reg.call("fs.write", {{"path", "new.txt"}, {"content", "b"}, {"expectedRevision", 5}}).ok);
     CHECK(testing::read_all(f.tmp.path / "new.txt") == "a");
 }
+
+TEST_CASE("fs: a stale hint on factoria.json masks the secret, and one on a binary file holds no bytes") {
+    FsFixture f;
+    const std::string secret = "s3cr3t-value-0123456789";
+    testing::write_all(f.tmp.path / "factoria.json",
+                       "{\"name\":\"T\",\"storage\":{\"encryptionSecret\":\"" + secret + "\"}}");
+    auto w = f.reg.call("fs.write",
+                        {{"path", "factoria.json"}, {"content", "{}"}, {"expectedRevision", "0123456789abcdef"}});
+    REQUIRE_FALSE(w.ok);
+    CHECK(w.error["code"] == "stale_revision");
+    const std::string hint = w.error["hint"].get<std::string>();
+    CHECK(hint.find("(hidden)") != std::string::npos);
+    CHECK(hint.find(secret) == std::string::npos);
+    CHECK(w.error["message"].get<std::string>().find(secret) == std::string::npos);
+
+    // bin.dat holds "needle\0bin" (10 bytes)
+    auto b = f.reg.call("fs.write", {{"path", "bin.dat"}, {"content", "x"}, {"expectedRevision", "0123456789abcdef"}});
+    REQUIRE_FALSE(b.ok);
+    CHECK(b.error["code"] == "stale_revision");
+    const std::string bhint = b.error["hint"].get<std::string>();
+    CHECK(bhint.find("binary file, 10 bytes, revision " + sha256_hex(std::string("needle\0bin", 10)).substr(0, 16)) !=
+          std::string::npos);
+    CHECK(bhint.find("needle") == std::string::npos);
+    CHECK(testing::read_all(f.tmp.path / "bin.dat") == std::string("needle\0bin", 10));
+}
+
+TEST_CASE("fs.delete: expectedRevision on a folder is refused and nothing is deleted; a stale one keeps the file") {
+    FsFixture f;
+    auto d =
+        f.reg.call("fs.delete", {{"path", "scripts"}, {"recursive", true}, {"expectedRevision", "0123456789abcdef"}});
+    REQUIRE_FALSE(d.ok);
+    CHECK(d.error["code"] == "invalid_argument");
+    CHECK(stdfs::exists(f.tmp.path / "scripts/a.js"));
+    auto s = f.reg.call("fs.delete", {{"path", "dup.txt"}, {"expectedRevision", "0123456789abcdef"}});
+    REQUIRE_FALSE(s.ok);
+    CHECK(s.error["code"] == "stale_revision");
+    CHECK(stdfs::exists(f.tmp.path / "dup.txt"));
+}
+
+#ifndef _WIN32
+TEST_CASE("fs: a file that exists but cannot be read is not reported as missing") {
+    FsFixture f;
+    const stdfs::path locked = f.tmp.path / "locked.txt";
+    testing::write_all(locked, "data");
+    std::error_code ec;
+    stdfs::permissions(locked, stdfs::perms::none, stdfs::perm_options::replace, ec);
+    if (!ec && !std::ifstream(locked).good()) {
+        auto w = f.reg.call("fs.write", {{"path", "locked.txt"}, {"content", "x"}, {"expectedRevision", nullptr}});
+        REQUIRE_FALSE(w.ok);
+        CHECK(w.error["message"].get<std::string>().find("Cannot read") != std::string::npos);
+        auto d = f.reg.call("fs.delete", {{"path", "locked.txt"}, {"expectedRevision", "0123456789abcdef"}});
+        REQUIRE_FALSE(d.ok);
+        CHECK(d.error["message"].get<std::string>().find("Cannot read") != std::string::npos);
+        auto e = f.reg.call("fs.edit", {{"path", "locked.txt"}, {"find", "data"}, {"replace", "x"}});
+        REQUIRE_FALSE(e.ok);
+        CHECK(e.error["message"].get<std::string>().find("Cannot read") != std::string::npos);
+    }
+    stdfs::permissions(locked, stdfs::perms::owner_all, stdfs::perm_options::replace, ec);
+}
+#endif
