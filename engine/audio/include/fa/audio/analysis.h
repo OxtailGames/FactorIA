@@ -83,16 +83,21 @@ struct SongDoc;  // song.h
 
 // Where the beats and bars of a piece of music fall, in seconds from its start.
 struct BeatGrid {
-    std::string source;         // "song" (exact, from the data) or "audio" (estimated)
-    double bpm = 0.0;           // beats per minute (for a song: of the pulse in `beats`, see song_beat_times)
-    double confidence = 0.0;    // 0..1: 1 for a song; for audio how regularly the onsets repeat at `bpm`
-    int meter = 4;              // beats per bar used for `downbeats`
-    int beatsPerBar = 4;        // the same, as the grid counts it
-    int meterGuess = 0;         // audio only: 2, 3 or 4, the bar length whose first beat stands out most (0 for a song)
-    double offset = 0.0;        // time of the first beat
-    double seconds = 0.0;       // length analysed (a song: its whole length)
-    bool truncated = false;     // audio only: longer than BeatOptions::maxSeconds, the rest was not analysed
-    std::vector<double> beats;  // every beat, bars' first beats included
+    std::string source;       // "song" (exact, from the data) or "audio" (estimated)
+    double bpm = 0.0;         // beats per minute (for a song: of the pulse in `beats`, see song_beat_times)
+    double confidence = 0.0;  // 0..1: 1 for a song; for audio how regularly the onsets repeat at `bpm`: the
+    // autocorrelation of the onset strength at the beat period over its value at lag 0. Steady
+    // clicks are 0.8 to 1, a beat under a hiss about 0.5, white noise 0.27 to 0.32; below 0.35
+    // the analysis answers "No steady beat" (no beats, bpm 0, confidence 0)
+    int meter = 4;        // beats per bar used for `downbeats`
+    int beatsPerBar = 4;  // the same, as the grid counts it (also when no beat was found: the meter that was asked)
+    int meterGuess =
+        0;  // audio only: 2, 3 or 4, the bar length whose first beat stands out most (0 for a song, and when
+            // no beat was found)
+    double offset = 0.0;            // time of the first beat
+    double seconds = 0.0;           // length analysed (a song: its whole length)
+    bool truncated = false;         // audio only: longer than BeatOptions::maxSeconds, the rest was not analysed
+    std::vector<double> beats;      // every beat, bars' first beats included
     std::vector<double> downbeats;  // the first beat of every bar
     std::string message;            // why `beats` is empty, or what was cut
 };
@@ -106,7 +111,8 @@ struct BeatOptions {
     int meter = 4;                         // beats per bar for the downbeats; 0 = guess among 2, 3 and 4
     double maxSeconds = 600.0;             // analyse at most this much (0 = all): the work is bounded for long files
 };
-// Finds the beats and bars of music from decoded `samples` (interleaved, `channels` of them, at `rate` Hz). Deterministic.
+// Finds the beats and bars of music from decoded `samples` (interleaved, `channels` of them, at `rate` Hz, 8000 to 384000).
+// A NaN or infinite sample reads as silence. Deterministic.
 // Silence, music too short for the tempo range and music with no steady beat are not errors: the grid has no beats and
 // `message` says why. An error is only for arguments that cannot be used.
 Result<BeatGrid> detect_beats(std::span<const float> samples, int channels, int rate, const BeatOptions& options = {});

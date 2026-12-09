@@ -133,7 +133,8 @@ bool read_clip_event(const Json& event, const std::string& pointer, float durati
 // Reads ONE track object (the form of a clip file's "tracks": path, component, field, keys) the way parse_anim_clip does, for the
 // files that embed clip tracks (the timeline documents, timeline.h). `pointer` is the track's JSON pointer for the issues,
 // `duration` bounds the key times, `earlier` are the tracks already read (a second track on a channel an earlier one drives is an
-// error, as in a clip). Returns true and fills `out` when the track is fine; else false with its problems appended to `issues`.
+// error, as in a clip; only their path, component, field and channel are read, so `earlier` may be key-less copies). Returns
+// true and fills `out` when the track is fine; else false with its problems appended to `issues`.
 bool parse_clip_track(const Json& track, const std::string& pointer, float duration,
                       const std::vector<ClipTrack>& earlier, ClipTrack& out, std::vector<ClipIssue>& issues);
 

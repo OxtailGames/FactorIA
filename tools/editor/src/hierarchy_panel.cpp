@@ -36,6 +36,10 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         anim_unpose();
         anim_.dirtyPose = true;
     }
+    if (edits && timeline_.posed) {  // the same for the Timeline panel's scrub preview
+        timeline_unpose();
+        timeline_.dirtyPose = true;
+    }
     // A command with an inverse builder (undo_inverse.h) is one Command entry: the inverse is built from the scene as it
     // is now (rest values: the pose is off), and the entry is pushed once the call succeeded, so a refused call leaves
     // nothing behind and keeps the redo list.

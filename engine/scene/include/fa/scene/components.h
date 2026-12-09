@@ -1145,6 +1145,8 @@ struct TimelineRuntime {
     bool presented = false;      // the host was given cards or fades that are still on screen
     int musicTrack = -1, musicItem = -1;  // the music item that plays now (-1 = none)
     bool musicMuted = false;              // the music is silenced because the timeline does not advance right now
+    bool musicSeeked =
+        false;  // the clock jumped (a seek, `from`) and the music has not followed yet: it starts where the clock is
     std::vector<Entity> targets;  // per track: the entity a property track writes (resolved once, again when it dies)
     std::vector<const Json*>
         lastRaw;  // per track: the stepping value written last (not written again while it is the same)

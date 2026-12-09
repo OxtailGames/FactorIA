@@ -340,6 +340,18 @@
         "at",
         "duration"
       ],
+      "anyOf": [
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "words"
+          ]
+        }
+      ],
       "additionalProperties": false,
       "properties": {
         "at": {

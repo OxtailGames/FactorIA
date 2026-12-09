@@ -345,7 +345,11 @@ public:
     void set_paused(bool paused);
     bool paused() const;
     // Looping music on the "music" bus. The same track again only retunes it. persist = the track survives scene loads.
-    void play_music(std::string_view clipPath, float volume = 0.6f, float fadeSeconds = 0.5f, bool persist = false);
+    // `startSeconds` > 0 starts it that far into the file instead of at its beginning (a Timeline that seeks into a music item;
+    // past the end it wraps, the clip loops) and is always a new play: nothing is retuned. A clip that streams from an .ogg seeks;
+    // another format streamed (a long .mp3 or .wav) decodes and drops the seconds before the start, which takes a moment.
+    void play_music(std::string_view clipPath, float volume = 0.6f, float fadeSeconds = 0.5f, bool persist = false,
+                    double startSeconds = 0.0);
     // Layered music: every layer starts on the same mixed sample (their plays reach the mixer together), loops, and is
     // faded with set_layer. Replaces the current music. All or nothing: false (and nothing plays) when a clip fails to load.
     // `volume` scales every layer.
@@ -363,9 +367,11 @@ public:
     // What the device is, for MusicPlayer.mode "auto" (the engine passes Engine::device_info()).
     void set_music_device(const MusicDeviceProfile& device);
     // Starts the song at once ("" = the component's song; a different one replaces what plays) at `section` ("" = startSection)
-    // with `intensity` (negative: the component's).
+    // with `intensity` (negative: the component's). `startSeconds` > 0 starts the song that many seconds into its timeline (its
+    // tempo is one number, so second s is frame s * 44100 of the song) instead, and `section` is ignored; past the end it wraps
+    // inside the loop when MusicPlayer.loop is on, else nothing plays. It always starts anew, even when the same song plays.
     Result<void> music_play(World& world, Entity e, std::string_view song = {}, std::string_view section = {},
-                            float intensity = -1.0f);
+                            float intensity = -1.0f, double startSeconds = 0.0);
     // Fades the music out over `fadeSeconds` (negative: 0.3) once the boundary of `quantize` comes.
     void music_stop(World& world, Entity e, MusicQuantize quantize = MusicQuantize::None, float fadeSeconds = -1.0f);
     // Sets the intensity; it reaches the layers on the boundary of `quantize` (empty: the component's layerQuantize).

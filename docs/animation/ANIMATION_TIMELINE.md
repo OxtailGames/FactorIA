@@ -185,8 +185,11 @@ What each kind of track does while it plays:
 - **Sound items** play the sound on the item's `bus` with its `volume`; **music items** start the song when the item begins,
   retune its volume along `fadeIn` and `fadeOut`, and stop it when the item ends (or when the timeline ends or stops). Each Timeline has
   its own music: a `.song.json` plays on a player of its own, while music files share the mixer's one music track, so the Timeline that
-  starts a file last owns it. The mixer starts music only from its beginning, so a seek or `from` into the middle of a music item starts
-  the song from its first bar. While the timeline does not advance (`playing` false, `time.scale` 0, a paused game) its music is silenced
+  starts a file last owns it. A seek or `from` into the middle of a music item starts its music as far in as the picture is (the seconds
+  since the item's `at`: a `.song.json` from that second of the song, wrapping inside its loop; a file from that second, which an
+  `.ogg` seeks to and another format streamed from disk decodes up to, which takes a moment), and a seek inside the item that already
+  plays starts it again there; a Timeline switched off and on again does the same. An item that begins on its own starts at the
+  beginning. While the timeline does not advance (`playing` false, `time.scale` 0, a paused game) its music is silenced
   and it comes back when the timeline plays again; sounds already playing finish. A Timeline whose entity is destroyed or whose scene
   is reloaded stops its music.
 - **Event items** send a game event named after the item, with the item's `data` plus `timeline` (the entity's id) and `time`: a script

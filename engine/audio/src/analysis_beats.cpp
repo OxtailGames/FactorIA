@@ -31,7 +31,10 @@ constexpr double kPi = std::numbers::pi;
 constexpr double kFramesPerSecond = 100.0;  // onset strength frames per second (the hop is rate / 100 samples)
 constexpr double kBandLowHz = 40.0, kBandHighHz = 12000.0, kLowBandMaxHz = 200.0;
 constexpr double kSilentPeak = 1e-4;  // -80 dBFS: below this the music is treated as silence
-constexpr double kMinConfidence = 0.08;
+constexpr int kMaxRate = 384000;  // the highest sample rate of any real audio file; the analysis sizes its work by it
+// Below this confidence the tempo is not trusted: white noise (every frame an onset) measured 0.27 to 0.32 whatever the rate
+// and the seed, steady clicks 0.8 to 1.0.
+constexpr double kMinConfidence = 0.35;
 constexpr double kTightness = 100.0;  // DP penalty per squared log-ratio of a beat gap to the tempo's period
 
 // A power-of-two complex FFT (in place, doubles).
@@ -80,15 +83,17 @@ private:
     std::vector<int> rev_;
 };
 
-// The mean of the channels, read in place (a track is never copied).
+// The mean of the channels, read in place (a track is never copied). A NaN or infinite sample reads as silence: one bad value
+// would otherwise turn the whole transform into NaN.
 struct Mono {
     std::span<const float> samples;
     int channels = 1;
     std::size_t frames = 0;
+    static double finite(float v) { return std::isfinite(v) ? double(v) : 0.0; }
     double operator()(std::size_t i) const {
-        if (channels == 1) return samples[i];
+        if (channels == 1) return finite(samples[i]);
         double sum = 0.0;
-        for (int c = 0; c < channels; ++c) sum += samples[i * std::size_t(channels) + std::size_t(c)];
+        for (int c = 0; c < channels; ++c) sum += finite(samples[i * std::size_t(channels) + std::size_t(c)]);
         return sum / channels;
     }
 };
@@ -264,9 +269,10 @@ Result<BeatGrid> song_beat_times(const SongDoc& song) {
 }
 
 Result<BeatGrid> detect_beats(std::span<const float> samples, int channels, int rate, const BeatOptions& options) {
-    if (channels < 1 || rate < 8000)
-        return make_error(std::format("Cannot find beats in audio with {} channel(s) at {} Hz.", channels, rate),
-                          "Give interleaved samples with at least one channel at 8000 Hz or more.");
+    if (channels < 1 || rate < 8000 || rate > kMaxRate)
+        return make_error(
+            std::format("Cannot find beats in audio with {} channel(s) at {} Hz.", channels, rate),
+            std::format("Give interleaved samples with at least one channel at {} to {} Hz.", 8000, kMaxRate));
     if (samples.size() % std::size_t(channels) != 0)
         return make_error("The sample count is not a whole number of frames.",
                           "Pass interleaved frames: samples.size() must be a multiple of the channel count.");
@@ -281,14 +287,15 @@ Result<BeatGrid> detect_beats(std::span<const float> samples, int channels, int 
     BeatGrid grid;
     grid.source = "audio";
     grid.meter = options.meter == 0 ? 4 : options.meter;
+    grid.beatsPerBar = grid.meter;  // also when no beat is found: the grid keeps the bar length that was asked
     Mono mono{samples, channels, samples.size() / std::size_t(channels)};
     const double totalSeconds = double(mono.frames) / rate;
     if (options.maxSeconds > 0.0 && totalSeconds > options.maxSeconds) {
         mono.frames = std::size_t(options.maxSeconds * rate);
         grid.truncated = true;
-        grid.message =
-            std::format("Only the first {:.0f} s of {:.0f} s were analysed (the cap that keeps the work bounded).",
-                        options.maxSeconds, totalSeconds);
+        grid.message = std::format(
+            "Only the first {:.0f} s of more than {:.0f} s were analysed (the cap that keeps the work bounded).",
+            options.maxSeconds, options.maxSeconds);
     }
     grid.seconds = double(mono.frames) / rate;
     auto finish = [&](const std::string& why) {
