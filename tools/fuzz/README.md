@@ -23,7 +23,7 @@ request head, cookie and access decision), `translations` (read_csv, read_xliff)
 `image` (decode_image, image_size), `hdr` (decode_hdr, encode_hdr), `gif` (decode_gif with the default and a tight set of limits, encode_gif of what decodes), `ktx2` (ktx2_size, decode_ktx2), `gltf`
 (parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory), `audio` (decode_audio; the first
 byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and `soundfont`
-(Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), and
+(Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), `avi` (AviReader: headers, index, scan, frames and audio of a Motion-JPEG recording), and
 the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `obj`
 (import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `svg` (SvgDoc::parse and write, rasterize_svg_text),
 `zip` (zip_entries, zip_entry_names, zip_each_entry on a file the target writes to its own temporary folder), plus
