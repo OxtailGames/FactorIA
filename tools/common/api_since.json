@@ -1674,6 +1674,7 @@
     "render.upscaler": "0.36.0",
     "review.cleanup": "0.18.0",
     "review.compare": "unreleased",
+    "review.fix_step": "unreleased",
     "review.info": "0.18.0",
     "review.list": "0.18.0",
     "review.pick": "0.18.0",

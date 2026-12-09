@@ -14,6 +14,7 @@
 #include "fa/ai/image_provider.h"
 #include "assets_review.h"
 #include "vfx_review.h"
+#include "review_fix_step.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/detect.h"
 #include "fa/ai/extension_plan.h"
@@ -731,8 +732,10 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             Json out = r.to_json();
             out["warnings"] = cfg->warnings;
             if (!r.ok) {
-                throw CommandError(r.stopReason.empty() ? "failed" : r.stopReason,
-                                   r.error.empty() ? "agent run failed" : r.error, r.hint);
+                // What the run spent before it stopped, for a caller that budgets (review.fix_step).
+                throw CommandError(
+                    r.stopReason.empty() ? "failed" : r.stopReason, r.error.empty() ? "agent run failed" : r.error,
+                    r.hint, Json::object({{"costUsd", r.costUsd}, {"turns", r.turns}, {"finalText", r.finalText}}));
             }
             return out;
         });
@@ -1120,6 +1123,7 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                                      opts->assetApprover);
     register_assets_review(registry, load, project_dir, *opts);
     register_vfx_review(registry, load, project_dir, *opts);
+    register_review_fix_step(registry, load, project_dir, *opts);
 
     // What each command can do outside the engine's memory (capability.h). The ai.* rows below are the table of the commands
     // registered in this function; the other files declare their own. An agent() scope (the builder roles) gets all of them but

@@ -9286,6 +9286,27 @@ The game is started headless (fixed steps, engine time), loaded at `scene` and c
 | `at` | any | no | Engine seconds after the scene loads at which the game is captured: a number or a list of up to 8. A video reference gives the frame at the same time. Default [0]. |
 | `size` | integer | no | The longer side, in pixels, the pictures are compared and shown at (default 256). Pictures of other sizes are resampled to it. |
 
+### `review.fix_step` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+One round of making the game closer to a reference: the art critic words a fix for the biggest measured difference, the artist applies it, and the change stays only if it wins a blind A/B.
+
+Capabilities: read, writeProject, network, process, spend
+
+Spends model calls and may change the project (docs/ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md, "Compare with a reference"). 1) review.compare measures the game against `reference`. 2) The art critic (role artCritic, one vision call with the reference, the game picture and the numbers) words ONE concrete fix for the biggest measured difference, or for `dimension`. 3) A checkpoint is made, and the artist role (ai.run) carries the fix out. 4) review.compare measures again. 5) A blind A/B (the critic sees the reference and the two pictures unlabelled, in a hashed order, asked twice with the order swapped) decides: the change is KEPT only when both answers pick the new picture; a tie, a worse picture, a picture that cannot be captured, an artist that runs out of turns or budget, or a cancel RESTORES the checkpoint. The reference is a target for look and layout: nothing of it is copied into the game.
+
+Arguments: reference (a project picture or .mpg video, or an authority name; same as review.compare), scene, at (ONE moment in engine seconds, default 0), dimension (palette, value, saturation, silhouette or uiScale; default: the biggest measured severity; one review.compare could not measure is refused), maxTurns (the artist's, default 12), maxCostUsd (the most the critic's wording and the artist's run may cost together; the two judge calls come on top; 0 or none: the project's limits). Result: {outcome (kept, tie, worse, budget, artist_failed, after_failed, nothing_to_fix), kept, restored, dimension, instruction, reference, before and after ({compareId, picture, referencePicture, differences}), judge ({winner: before|after|tie, answers, why, costUsd}), artist ({stopReason, turns, costUsd, finalText}), checkpoint, safetyCheckpoint, dir, costUsd, turns, warnings, nextSteps, $image}. `dir` (.factoria/review/fix-NNNN/) holds before.png, after.png and fix.json; what restore puts back is every project file except .factoria/, so those pictures stay. One step at a time per process. Not tested against a real model: the critic's and judge's answers depend on it. Example: {"reference":"references/mood.png","dimension":"value"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reference` | string | yes | The picture (PNG, JPG, BMP, TGA) or .mpg video of the project the game should look like, or one of look, palette, ui, motion, camera: the first style reference that rules it. Same as review.compare. |
+| `scene` | string | no | Project path of the scene to capture. Default: the project's mainScene. |
+| `at` | number | no | The moment compared, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0. |
+| `dimension` | string ["palette","value","saturation","silhouette","uiScale"] | no | The difference to fix. Default: the measured one with the biggest severity. |
+| `maxTurns` | integer | no | Most turns of the artist's run. Default 12. |
+| `maxCostUsd` | number | no | Most US dollars the critic's fix and the artist's run may cost together (the artist gets what the critic left). Default: the project's limit. |
+
 ### `review.info`
 
 Since 0.18.0.

@@ -169,6 +169,12 @@ only the pairs listed. `review.list`, `review.info` and `review.cleanup` treat i
 needs a graphics device (`no_gpu` otherwise; from the editor it runs in a child process). It measures and shows; the loop that acts
 on it is in [AI_GUIDE.md](../AI_GUIDE.md), "Compare with a reference".
 
+`review.fix_step {"reference":...,"at":1,"dimension":"value","maxCostUsd":0.5}` runs one turn of that loop (measure, one fix worded
+by the artCritic, applied by the artist role behind a checkpoint, captured again) and keeps the change only when both orders of a
+blind A/B ("which of these two is closer to the reference?", before and after in a fixed order the critic is not told) pick the new
+picture; a tie, a worse picture, an exhausted budget or a failed capture restores the checkpoint. The pictures and the judge's
+answers are in `.factoria/review/fix-NNNN/` and in the result ("Compare with a reference" in the AI guide has the outcomes).
+
 ### Candidates for one asset: assets.generate_image count and assets.pick
 
 `assets.generate_image {"prompt":"a red potion bottle","path":"assets/items/potion.png","width":64,"height":64,"count":3}` makes
