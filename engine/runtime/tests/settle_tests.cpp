@@ -4,6 +4,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <regex>
+#include <set>
+#include <string>
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
@@ -143,5 +146,37 @@ export default class Bomb extends Behaviour { onStart() { throw new Error("boom"
     CHECK_MESSAGE(t.result["ok"].get<bool>(), t.result.dump(2));
     CHECK(t.result["failed"].get<int>() == 0);
     CHECK(t.result["passed"].get<int>() == 4);
+    e.shutdown();
+}
+
+TEST_CASE("expectSeen saves failure pictures that two tests, two files of one name or two steps never share") {
+    TempProject p("shots");
+    const char* body = R"JS(
+import { test, game } from "factoria:test";
+import main from "../../scenes/main.scene.json";
+test("first test", () => { game.loadJson(main); game.step(1); game.expectSeen({ widgets: [{ id: "hud", text: "nope" }] }, "1: same label"); });
+test("second test", () => { game.loadJson(main); game.step(1); game.expectSeen({ widgets: [{ id: "hud", text: "nope" }] }, "1: same label"); });
+test("second test", () => { game.loadJson(main); game.step(1); game.expectSeen({ widgets: [{ id: "hud", text: "nope" }] }, "2: other step"); });
+)JS";
+    p.write("tests/a/menu.test.js", body);
+    p.write("tests/b/menu.test.js", body);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    auto t = e.commands().call("project.test", Json::object());
+    REQUIRE_MESSAGE(t.ok, t.error.dump());
+    REQUIRE(t.result["cases"].size() == 6);
+    std::set<std::string> paths;
+    for (const Json& c : t.result["cases"]) {
+        const std::string m = c["message"].get<std::string>();
+        const auto at = m.find(".factoria/test-failures/");
+        REQUIRE_MESSAGE(at != std::string::npos, m);
+        const std::string path = m.substr(at, m.find(".png", at) + 4 - at);
+        CHECK_MESSAGE(
+            std::regex_match(path, std::regex(R"(\.factoria/test-failures/menu-[0-9a-f]{8}/\d+-[A-Za-z_]+-\d\.png)")),
+            path);
+        paths.insert(path);
+    }
+    CHECK_MESSAGE(paths.size() == 6, "two failures wrote the same picture");
     e.shutdown();
 }
