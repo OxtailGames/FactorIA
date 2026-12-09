@@ -20,14 +20,16 @@ namespace play_best_window {
 
 // What the replay sees in one second of engine time. All counts are whole numbers, so the score never depends on the CPU.
 struct Second {
-    int inputs = 0;         // clicks, touches, key and action presses and Back presses that began in the second
-    int spawned = 0;        // entities that exist at a sample and did not at the one before (10 samples per second)
-    int destroyed = 0;      // entities that existed at the sample before and are gone
-    int moved = 0;          // distinct entities whose world position moved more than kMovedDistance between two samples
-    int stateChanges = 0;   // game.state keys the game adds (and `scene`) whose value changed (4 samples per second)
-    int uiChanges = 0;      // widgets (ui.state) that appeared, disappeared, or changed text or value (4 samples per second)
-    int screenChange = 0;   // sum over the second's pictures of the mean absolute difference to the one before, in 1/10000
-    int marks = 0;          // the session's marks and phases whose time falls in the second
+    int inputs = 0;        // clicks, touches, key and action presses and Back presses that began in the second
+    int spawned = 0;       // entities that exist at a sample and did not at the one before (10 samples per second)
+    int destroyed = 0;     // entities that existed at the sample before and are gone
+    int moved = 0;         // distinct entities whose world position moved more than kMovedDistance between two samples
+    int stateChanges = 0;  // game.state keys the game adds (and `scene`) whose value changed (4 samples per second)
+    int uiChanges =
+        0;  // widgets (ui.state) that appeared, disappeared, or changed text or value (4 samples per second)
+    int screenChange =
+        0;          // sum over the second's pictures of the mean absolute difference to the one before, in 1/10000
+    int marks = 0;  // the session's marks and phases whose time falls in the second
 };
 
 // The weights of the score, in thousandths per unit (screenChange: per 1/10000 of a full-screen change).
@@ -54,9 +56,9 @@ inline constexpr int kMaxFrames = 36;
 std::int64_t score_of(const Second& s);
 
 struct Window {
-    int from = 0;                // first second
-    int to = 0;                  // one past the last second
-    std::int64_t activity = 0;   // summed score of its seconds, thousandths
+    int from = 0;               // first second
+    int to = 0;                 // one past the last second
+    std::int64_t activity = 0;  // summed score of its seconds, thousandths
 };
 
 // The window of `length` seconds (clamped to 1..scores.size()) with the highest summed score; a tie goes to the earliest.

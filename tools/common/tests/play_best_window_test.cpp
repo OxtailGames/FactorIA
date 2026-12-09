@@ -49,12 +49,13 @@ struct BestProject {
     void session(const std::string& name, int frames, int from, int to, int every) const {
         Json f = Json::object();
         for (int n = from; n < to; n += every) {
-            f[std::to_string(n)] = Json::object({{"mouse", Json::object({{"position", Json::array({10, 10})}, {"left", true}})}});
+            f[std::to_string(n)] =
+                Json::object({{"mouse", Json::object({{"position", Json::array({10, 10})}, {"left", true}})}});
             f[std::to_string(n + 1)] = Json::object({{"mouse", Json::object({{"left", false}})}});
         }
         write(".factoria/sessions/" + name + "/session.json",
-              "{\"scene\":\"scenes/main.scene.json\",\"inputFile\":\"input.json\",\"frames\":" + std::to_string(frames) +
-                  ",\"fixedHz\":60}");
+              "{\"scene\":\"scenes/main.scene.json\",\"inputFile\":\"input.json\",\"frames\":" +
+                  std::to_string(frames) + ",\"fixedHz\":60}");
         write(".factoria/sessions/" + name + "/input.json", Json::object({{"frames", f}}).dump());
     }
     CommandResult best(Json args) { return reg.call("play.best_window", args); }

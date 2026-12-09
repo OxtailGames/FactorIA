@@ -74,7 +74,8 @@ public:
              const std::map<int, Json>& entries, int utcOffsetMinutes)
         : entries_(entries) {
         for (const bool graphics : {true, false}) {
-            EngineConfig cfg = tooling_detail::headless_engine_config(projectDir, scene, graphics, RenderMode::OnDemand);
+            EngineConfig cfg =
+                tooling_detail::headless_engine_config(projectDir, scene, graphics, RenderMode::OnDemand);
             cfg.date = date;
             cfg.dateUtcOffsetMinutes = utcOffsetMinutes;
             engine_ = std::make_unique<Engine>();
@@ -195,10 +196,10 @@ private:
     }
     // The keys of game.state the engine keeps for itself change every frame; what a game adds (and the scene) is its state.
     std::map<std::string, std::string> read_state() {
-        static const std::set<std::string> noise = {"frame",         "time",        "paused",       "entityCount",
-                                                    "entities",      "truncated",   "missingEntities", "complete",
-                                                    "physics",       "scriptErrors", "sceneIssues", "recentLogs",
-                                                    "renderStats",   "renderedFrame", "audio",      "input"};
+        static const std::set<std::string> noise = {"frame",       "time",          "paused",          "entityCount",
+                                                    "entities",    "truncated",     "missingEntities", "complete",
+                                                    "physics",     "scriptErrors",  "sceneIssues",     "recentLogs",
+                                                    "renderStats", "renderedFrame", "audio",           "input"};
         std::map<std::string, std::string> cur;
         CommandResult r = rep_.engine().commands().call("game.state", Json::object({{"maxEntities", 0}}));
         if (r.ok && r.result.is_object())
@@ -282,10 +283,11 @@ int int_arg(const Json& a, const char* key, int def, int lo, int hi, const char*
     if (!a.contains(key) || a[key].is_null()) return def;
     const Json& v = a[key];
     const std::string at = std::string("/") + key;
-    if (!v.is_number_integer())
-        bad(at, "must be a whole number, got " + dump_of(v) + ".", hint);
+    if (!v.is_number_integer()) bad(at, "must be a whole number, got " + dump_of(v) + ".", hint);
     const double d = v.get<double>();  // clamped below: a huge number never narrows
-    if (d < lo || d > hi) bad(at, "is " + dump_of(v) + "; it must be from " + std::to_string(lo) + " to " + std::to_string(hi) + ".", hint);
+    if (d < lo || d > hi)
+        bad(at, "is " + dump_of(v) + "; it must be from " + std::to_string(lo) + " to " + std::to_string(hi) + ".",
+            hint);
     return static_cast<int>(d);
 }
 
@@ -296,8 +298,8 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     const std::string session = tooling_detail::arg_string(a, "session", true);
     const int windowSeconds = int_arg(a, "seconds", kDefaultSeconds, 1, kMaxWindowSeconds,
                                       "The length of the stretch to show, in seconds of the session (default 5).");
-    const int frameCount = int_arg(a, "frames", kDefaultFrames, kMinFrames, kMaxFrames,
-                                   "How many pictures the grid has (default 12).");
+    const int frameCount =
+        int_arg(a, "frames", kDefaultFrames, kMinFrames, kMaxFrames, "How many pictures the grid has (default 12).");
     if (session.find_first_of("/\\") != std::string::npos || session == "." || session == "..")
         bad("/session", "'" + session + "' is not a session name.",
             "Pass the folder name play.sessions lists, such as 20260131-142500.");
@@ -336,12 +338,14 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
     }
     const double recordedFrames = std::max(session_number(sj, "frames", 0), static_cast<double>(lastKey + 1));
     if (!(recordedFrames >= 1.0))
-        bad("/session", "session '" + session + "' recorded no frames.", "Record a session with play, or run play.auto.");
+        bad("/session", "session '" + session + "' recorded no frames.",
+            "Record a session with play, or run play.auto.");
     std::string date;
     int utcOffset = 0;
     if (recorded.contains("date") && recorded["date"].is_string()) {
         date = recorded["date"].get<std::string>();
-        if (recorded.contains("time") && recorded["time"].is_string()) date += "T" + recorded["time"].get<std::string>();
+        if (recorded.contains("time") && recorded["time"].is_string())
+            date += "T" + recorded["time"].get<std::string>();
         if (recorded.contains("utcOffsetMinutes") && recorded["utcOffsetMinutes"].is_number_integer())
             utcOffset = std::clamp(recorded["utcOffsetMinutes"].get<int>(), -1440, 1440);
     }
@@ -368,8 +372,8 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
         ++played;
         measurer.after(f);
         if (!alive) {
-            incomplete = "the game asked to quit at frame " + std::to_string(f) + " of " +
-                         std::to_string(totalFrames) + "; the rest of the session was not replayed";
+            incomplete = "the game asked to quit at frame " + std::to_string(f) + " of " + std::to_string(totalFrames) +
+                         "; the rest of the session was not replayed";
             break;
         }
     }
@@ -426,7 +430,8 @@ Json run_best_window(const Json& a, const std::string& projectDir) {
             const int last = targets.back();
             for (int f = 0; f <= last && next < targets.size(); ++f) {
                 if (!second.play(f)) {
-                    pictureWhy = "the game asked to quit at frame " + std::to_string(f) + " while the frames were taken";
+                    pictureWhy =
+                        "the game asked to quit at frame " + std::to_string(f) + " while the frames were taken";
                     break;
                 }
                 while (next < targets.size() && targets[next] == f) {
@@ -530,28 +535,36 @@ void register_play_best_window_commands(CommandRegistry& registry, const std::st
     c.summary = "Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the "
                 "art critic and for trailers).";
     c.description =
-        "Replays a recorded session (play.sessions lists them) in a headless engine, one fixed step per recorded frame "
-        "with the recorded input applied before it, and measures what happens in every second of engine time. The "
-        "score of a second is a weighted sum of its parts: inputs x1 (clicks, taps, key and action presses, Back), "
-        "spawned x1 and destroyed x1 (entities that appeared or disappeared between two samples, 10 per second), moved "
-        "x0.5 (distinct entities that moved more than 0.05 units between samples), stateChanges x3 (the scene and the "
-        "keys a game adds to game.state that changed, 4 samples per second), uiChanges x3 (widgets that appeared, "
-        "disappeared or changed text or value), screenChange x20 (the mean absolute difference of two pictures 0.25 s "
-        "apart, at 64x36, as a fraction of full scale: a picture that changed completely is 20) and marks x5 (the "
-        "session's marks and phases). The window is the `seconds` in a row with the highest summed score (the earliest "
-        "on a tie; clamped to the session). It replays the session again to take `frames` pictures evenly spaced in the "
-        "window and lays them out in a grid, each cell labelled with its time in milliseconds of the session, saved "
-        "as best-window-<from>-<to>.png in the session folder. The same session gives the same window. Needs a graphics "
-        "device for the pictures and the screenChange part; without one the window is chosen from the other parts and "
-        "the result says so (`notes`, parts.screenChange.measured false, picture null). Not reproduced: the recorded "
-        "frame times (each recorded frame is one fixed step), scene props the player changed, typed text and the mouse "
-        "wheel. A session longer than 1800 seconds is cut there. complete is false, with `incomplete` saying why, when "
-        "the game asked to quit before the session's end, the session was cut, or the pictures could not be taken. "
-        "Example: {\"session\":\"20260131-142500\",\"seconds\":6,\"frames\":12}. Returns {session, scene, from, to "
-        "(seconds of the session), seconds, replayedSeconds, activity (the score of each second), activityOfWindow, "
-        "parts: {inputs, spawned, destroyed, moved, stateChanges, uiChanges, screenChange, marks: {weight, measured, "
-        "total, inWindow, perSecond}}, picture (project path or null), frames: [{at (seconds), frame, cell}], complete, "
-        "incomplete?, notes, $image}. docs/DEBUGGING.md, \"The best stretch of a session\"." FA_COMMAND_DETAILS;
+        "Replays a recorded session (play.sessions lists them) headless, scores every second of engine time (inputs, "
+        "entities spawned, destroyed and moved, scene and widget changes, screen change, marks), picks the `seconds` "
+        "in a "
+        "row with the highest total (the earliest on a tie) and shows `frames` pictures of it as a grid saved in the "
+        "session folder. The same session gives the same window. Needs a graphics device for the pictures. "
+        "Example: {\"session\":\"20260131-142500\",\"seconds\":6,\"frames\":12}. docs/DEBUGGING.md, \"The best stretch "
+        "of a session\"." FA_COMMAND_DETAILS "The score of a second is a weighted sum: inputs x1 (clicks, taps, key "
+                                             "and action presses, Back), spawned x1 and "
+        "destroyed x1 (entities that appeared or disappeared between two samples, 10 per second), moved x0.5 (distinct "
+        "entities that moved more than 0.05 units between samples), stateChanges x3 (the scene and the keys a game "
+        "adds "
+        "to game.state that changed, 4 samples per second), uiChanges x3 (widgets that appeared, disappeared or "
+        "changed "
+        "text or value), screenChange x20 (the mean absolute difference of two pictures 0.25 s apart, at 64x36, as a "
+        "fraction of full scale: a picture that changed completely is 20) and marks x5 (the session's marks and "
+        "phases). "
+        "The window is clamped to the session. The session is replayed a second time to take the pictures, evenly "
+        "spaced "
+        "in the window, each cell labelled with its time in milliseconds of the session, saved as "
+        "best-window-<from>-<to>.png. Without a graphics device the window is chosen from the other parts and the "
+        "result says so (`notes`, parts.screenChange.measured false, picture null). Not reproduced: the recorded frame "
+        "times (each recorded frame is one fixed step), scene props the player changed, typed text and the mouse "
+        "wheel. "
+        "A session longer than 1800 seconds is cut there. complete is false, with `incomplete` saying why, when the "
+        "game "
+        "asked to quit before the session's end, the session was cut, or the pictures could not be taken. Returns "
+        "{session, scene, from, to (seconds of the session), seconds, replayedSeconds, activity (the score of each "
+        "second), activityOfWindow, parts: {inputs, spawned, destroyed, moved, stateChanges, uiChanges, screenChange, "
+        "marks: {weight, measured, total, inWindow, perSecond}}, picture (project path or null), frames: [{at "
+        "(seconds), frame, cell}], complete, incomplete?, notes, $image}.";
     c.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"required":["session"],"properties":{
         "session":{"type":"string","description":"Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists)."},
         "seconds":{"type":"integer","minimum":1,"maximum":600,"default":5,"description":"Length of the stretch to find, in seconds of the session. A session shorter than this gives the whole session."},

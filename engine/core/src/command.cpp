@@ -552,7 +552,6 @@ const std::vector<std::string>& project_content_commands() {
                                                    "model.info",
                                                    "platform.state",
                                                    "play.auto",
-                                                   "play.best_window",
                                                    "play.report",
                                                    "play.sessions",
                                                    "play.to_test",
