@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <memory>
 
 #include "fa/scene/anim3d.h"
@@ -27,6 +28,16 @@ const char* kPerson = R"({"format":"factoria.model/1","nodes":[
   {"op":"box","size":[0.22,0.25,0.22],"position":[0,1.77,0.02],"part":"head"},
   {"op":"box","size":[0.7,0.1,0.1],"position":[0.55,1.5,0],"part":"arm_l"},
   {"op":"box","size":[0.7,0.1,0.1],"position":[-0.55,1.5,0],"part":"arm_r"},
+  {"op":"box","size":[0.14,0.9,0.14],"position":[0.11,0.45,0],"part":"leg_l"},
+  {"op":"box","size":[0.14,0.9,0.14],"position":[-0.11,0.45,0],"part":"leg_r"}]})";
+// A person with short arms (0.5 long against a 0.9 leg): the widest rung is more than the arm can span from one place.
+const char* kShortArms = R"({"format":"factoria.model/1","nodes":[
+  {"op":"box","size":[0.36,0.2,0.2],"position":[0,0.95,0],"part":"pelvis"},
+  {"op":"box","size":[0.4,0.5,0.22],"position":[0,1.3,0],"part":"torso"},
+  {"op":"box","size":[0.1,0.1,0.1],"position":[0,1.6,0],"part":"neck"},
+  {"op":"box","size":[0.22,0.25,0.22],"position":[0,1.77,0.02],"part":"head"},
+  {"op":"box","size":[0.5,0.1,0.1],"position":[0.45,1.5,0],"part":"arm_l"},
+  {"op":"box","size":[0.5,0.1,0.1],"position":[-0.45,1.5,0],"part":"arm_r"},
   {"op":"box","size":[0.14,0.9,0.14],"position":[0.11,0.45,0],"part":"leg_l"},
   {"op":"box","size":[0.14,0.9,0.14],"position":[-0.11,0.45,0],"part":"leg_r"}]})";
 const char* kDog = R"({"format":"factoria.model/1","nodes":[
@@ -88,6 +99,10 @@ std::shared_ptr<Baked> bake(const char* model, const char* tmpl, const char* opt
 
 std::shared_ptr<Baked> person() {
     static auto p = bake(kPerson, "humanoid");
+    return p;
+}
+std::shared_ptr<Baked> short_arms() {
+    static auto p = bake(kShortArms, "humanoid");
     return p;
 }
 std::shared_ptr<Baked> dog() {
@@ -319,6 +334,19 @@ TEST_CASE(
     const std::string err = failure(*dog(), "climb");
     CHECK(err.find("humanoid") != std::string::npos);
     CHECK(err.find("quadruped") != std::string::npos);
+}
+
+TEST_CASE("anim3d_gen actions B: a climb with the widest rung keeps every hand and foot planted on it") {
+    const Baked& p = *short_arms();
+    // The widest rung (half the leg) is where the arm reaches furthest: the hand must still hold its rung, not slide on it.
+    const float widest = 0.5f * (p.rig.rest_head(p.node("thigh_l")).y - p.rig.rest_head(p.node("foot_l")).y);
+    for (float rung : {0.9f * widest, widest}) {
+        INFO("rung " << rung);
+        const Anim3DClip clip = generate(p, "climb", std::format(R"({{"rung":{},"period":1.5}})", rung).c_str());
+        const float speed = float(clip.generated["climbSpeed"].get<double>());
+        CHECK(speed == doctest::Approx(2.0f * rung / 1.5f).epsilon(1e-3));
+        check_slide(p, clip, {0.0f, -speed, 0.0f}, 0.04f);
+    }
 }
 
 TEST_CASE("anim3d_gen actions B: a sit lowers the hips onto the seat with the feet planted, and holds") {
