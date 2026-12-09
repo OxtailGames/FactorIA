@@ -101,7 +101,7 @@ struct TestSpec {
 
 // The test file. Step 0 lists every widget; each later step lists the widgets that are new or changed since the step before (id,
 // text, value, visible, interactable), plus the scene, the error count and the chosen state keys. A step that was not observed
-// completely keeps its place as a game.expectSeen that fails as incomplete, with the reason in a comment.
+// completely keeps its place as a throw that names the step, what could not be observed and how to write the test again.
 std::string emit_play_test(const TestSpec& spec);
 
 // The widgets of `now` that are not in `before` or differ from it (the `widgets` of a step's expectation); all of them when

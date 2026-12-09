@@ -3147,6 +3147,20 @@
       return r.result;
     },
     commands() { return N.commands(); },
+    // The tweens as game.settle sees them, for a tool that waits for the game from outside (play.to_test's recording run):
+    // { blocking: finite tweens still running (the game is not still while one runs), counts: { label: active tweens } }.
+    tweenActivity() {
+      const running = !tweens.allPaused && tweens.timeScale > 0;
+      let blocking = 0;
+      const counts = {};
+      for (const t of tweens.list) {
+        if (!t.active) continue;
+        const label = tweenLabel(t);
+        counts[label] = (counts[label] || 0) + 1;
+        if (Number.isFinite(t.o.repeat) && running && !t.paused) blocking++;
+      }
+      return { blocking, counts };
+    },
   };
 
   // vfx.play(effect, { position, entity, rotation, scale, speed, loop }) -> the entity that plays the effect (null when 64 effects already

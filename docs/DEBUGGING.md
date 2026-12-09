@@ -273,8 +273,9 @@ replay (a pointer dragged while a button is held becomes a click where it began,
 
 A step that could not be observed completely (a `keys` name `game.state` does not have, a UI that `ui.state` cannot list in full, a
 game that never became still) is never dropped and never passes: it stays in the file with a `// INCOMPLETE:` comment saying why,
-it is counted in `incomplete`, and its `game.expectSeen` fails on purpose. Fix the cause and write the test again with
-`overwrite`.
+it is counted in `incomplete`, and in its place the test has a `throw new Error(...)` that names the step, what could not be
+observed and how to write the test again (narrower `keys`, or the cause removed), so the test fails there and never passes by accident.
+Fix the cause and write the test again with `overwrite`.
 
 The expectations are what the game showed when the file was written, not what it should show. Read them, delete the widgets that do
 not matter, run `factoria test`, then change the game: the failing step is named by its number and label (`3: click "play"`).

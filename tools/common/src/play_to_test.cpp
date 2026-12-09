@@ -341,15 +341,12 @@ std::string expected_js(const Step& step, const Json& before, const std::vector<
     lines.push_back("    errors: " + js_value(member(seen, "errors")) + ",");
     Json state = Json::object();
     for (const std::string& k : keys) {
-        if (member(seen, "state").contains(k))
-            state[k] = member(seen, "state")[k];
-        else if (std::find(step.missingKeys.begin(), step.missingKeys.end(), k) != step.missingKeys.end())
-            state[k] = nullptr;  // the game has no such key: the fresh observation is incomplete, whatever this says
+        if (member(seen, "state").contains(k)) state[k] = member(seen, "state")[k];
     }
     if (!state.empty()) lines.push_back("    state: " + js_value(state) + ",");
     const Json widgets =
         changed_widgets(before.is_null() ? Json() : member(before, "widgets"), member(seen, "widgets"));
-    if (!widgets.empty() || step.uiIncomplete) {
+    if (!widgets.empty()) {
         lines.push_back("    widgets: [");
         for (const Json& w : widgets) lines.push_back("      " + js_value(w) + ",");
         lines.push_back("    ],");
@@ -512,14 +509,23 @@ std::string emit_play_test(const TestSpec& spec) {
             out += "  " + settle_js(spec.keys) + "\n";
         }
         if (!s.incomplete.empty()) {
+            // An incomplete observation is never a pass and never an "expected X, seen Y" mismatch that would mislead: the test
+            // stops here and says what to do.
             out += "  // INCOMPLETE: " + s.incomplete + "\n";
-            out += "  // The step could not be observed completely, so it fails on purpose: an incomplete observation "
-                   "is never a pass.\n";
-            out += "  // Fix what it says (a key game.state has, a smaller game.settle, a UI that can be listed) and "
-                   "write the test again.\n";
+            out += "  throw new Error(" +
+                   js_string(
+                       "play.to_test: step '" + label +
+                       "' was recorded incomplete, so this test cannot check it (an incomplete "
+                       "observation is never a pass). What could not be observed: " +
+                       s.incomplete +
+                       ". To fix it: write the test again with play.to_test and overwrite, with `keys` that game.state "
+                       "has and fewer of them, or with the cause removed (a UI ui.state can list in full, a game that "
+                       "settles: raise the wait or stop what never ends).") +
+                   ");\n";
+        } else {
+            out += "  game.expectSeen(" + expected_js(s, i == 0 ? Json() : before, spec.keys) + ", " +
+                   js_string(label) + ");\n";
         }
-        out += "  game.expectSeen(" + expected_js(s, i == 0 ? Json() : before, spec.keys) + ", " + js_string(label) +
-               ");\n";
         before = s.seen;
     }
     out += "});\n";
@@ -737,6 +743,8 @@ private:
     std::vector<std::string> keys_;
     double dtMs_ = 16.67;
     std::size_t errorBase_ = 0;
+    int tweenTicks_ =
+        0;  // a value that differs at every look while a tween runs, so "a tween is running" counts as moving
 
     std::string hit(Vec2 p) {
         const std::string code = "(() => { const e = ui.widgetAt(" + js_value_of(Json(p.x)) + ", " +
@@ -796,6 +804,18 @@ private:
         for (const std::string& k : keys_)
             things["game.state key '" + k + "'"] =
                 values.contains(k) ? js_value_of(play_to_test::rounded(values[k], 1000.0)) : "(absent)";
+        // The tweens, as game.settle sees them: one that is still running and will end holds the game back, and the number
+        // of tweens of each kind is watched like a widget field.
+        CommandResult tw = engine_.commands().call(
+            "script.eval",
+            Json::object({{"code", "typeof fa === 'object' && fa.tweenActivity ? fa.tweenActivity() : null"}}));
+        if (tw.ok && tw.result.is_object() && tw.result.contains("value") && tw.result["value"].is_object()) {
+            const Json& act = tw.result["value"];
+            if (act.value("blocking", 0) > 0) things["tween running"] = std::to_string(++tweenTicks_);
+            if (act.contains("counts") && act["counts"].is_object())
+                for (auto it = act["counts"].begin(); it != act["counts"].end(); ++it)
+                    things["tween " + it.key()] = js_value_of(it.value());
+        }
         CommandResult ui = engine_.commands().call("ui.state", Json::object());
         if (ui.ok && ui.result.contains("widgets") && ui.result["widgets"].is_array())
             for (const Json& w : ui.result["widgets"]) {
@@ -1041,8 +1061,8 @@ Json run_play_to_test(const Json& a, const std::string& projectDir) {
                 break;
             }
         next.push_back(std::to_string(g.incomplete) +
-                       " step(s) could not be observed completely, so they fail on purpose (first: " + first +
-                       "). Fix that and write the test again with \"overwrite\": true.");
+                       " step(s) could not be observed completely, so the test throws at the first of them (first: " +
+                       first + "). Fix that and write the test again with \"overwrite\": true.");
     }
     if (g.byPosition > 0)
         next.push_back(
@@ -1086,9 +1106,10 @@ void register_play_to_test_commands(CommandRegistry& registry, const std::string
         "what it should do: read it, drop what does not matter, and write it again with overwrite after a deliberate "
         "change. A step that could not be observed completely (a widget list ui.state could not finish, a key "
         "game.state "
-        "does not have, a game that never settles) is never dropped and never passes: it stays as a game.expectSeen "
+        "does not have, a game that never settles) is never dropped and never passes: it stays in the test as a throw "
         "that "
-        "fails as incomplete, with the reason in a comment, and is counted in `incomplete`. Holds longer than 2 frames "
+        "names the step, what could not be observed and how to write it again, and is counted in `incomplete`. Holds "
+        "longer than 2 frames "
         "keep the key down for as many frames; two inputs held at the same time are played one after the other; "
         "gamepad "
         "input, text typing, the clipboard and http answers are not turned into steps (`skipped` and nextSteps say "

@@ -264,11 +264,14 @@ TEST_CASE("play.to_test emit: an incomplete step is kept, says why, and asks for
     CAPTURE(js);
     CHECK(contains(js, "game.settle({ timeoutMs: 5000, keys: [\"score\",\"nope\"] });"));
     CHECK(contains(js, "// INCOMPLETE: game.state has no key 'nope'"));
+    // The step is an explicit throw that names it, says what was missing and how to write the test again: no expectSeen that
+    // would fail with a misleading "expected X, seen Y".
+    CHECK(contains(js, "  throw new Error(\"play.to_test: step '0: load (incomplete)' was recorded incomplete"));
+    CHECK(contains(js, "What could not be observed: game.state has no key 'nope'"));
+    CHECK(contains(js, "write the test again with play.to_test and overwrite"));
     CHECK(contains(js, "never a pass"));
-    CHECK(contains(js, "state: {\"score\":3,\"nope\":null},"));
-    CHECK(contains(
-        js, "widgets: [\n    ],"));  // asked for, so the fresh observation lists the UI and fails as incomplete too
-    CHECK(contains(js, "\"0: load (incomplete)\""));
+    CHECK_FALSE(contains(js, "expectSeen({"));
+    CHECK_FALSE(contains(js, "null"));
 }
 
 // ------------------------------------------------------------------------------------------------ the command
@@ -468,9 +471,9 @@ TEST_CASE("play.to_test: a key game.state does not have is an incomplete step th
     const std::string js = slurp(p.dir.path / "tests/sub/m.test.js");
     CAPTURE(js);
     CHECK(contains(js, "// INCOMPLETE: game.state has no key 'noSuchKey'"));
-    CHECK(contains(js, "\"0: load (incomplete)\""));
-    CHECK(contains(js, "\"1: key Space (incomplete)\""));
-    CHECK(contains(js, "{\"noSuchKey\":null}"));
+    CHECK(contains(js, "throw new Error(\"play.to_test: step '0: load (incomplete)' was recorded incomplete"));
+    CHECK(contains(js, "throw new Error(\"play.to_test: step '1: key Space (incomplete)' was recorded incomplete"));
+    CHECK_FALSE(contains(js, "expectSeen"));
     CHECK(contains(js, "keys: [\"noSuchKey\"]"));
     bool named = false;
     for (const Json& n : r.result["nextSteps"])
