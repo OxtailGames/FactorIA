@@ -20,6 +20,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/tooling/anim3d_tools.h"
 #include "fa/tooling/model_view.h"
 
@@ -103,6 +104,23 @@ public:
     const ClipKey* key_at(const Key3D& key) const;                // nullptr when there is no such key
     int key_count(const std::string& bone) const;
 
+    // ---- springs: the viewport's "Springs" toggle. The chains the rig marks (rig.add_chain, the tail and chain templates) swing as
+    // SpringBones makes them in the game: spring_bones_step_pose, the engine's own step, at the fixed 1/60 s.
+    std::string chain_of(int node) const;  // the chain a joint belongs to ("" = a limb bone or a rig without chains)
+    std::vector<std::string> chain_names() const;
+    int chain_bone_count(const std::string& chain) const;
+    // The values to simulate (stiffness, damping, gravity, chains, colliders): a SpringBones component's, or SpringBones{}. Changing
+    // them keeps the swinging particles, so a slider can be dragged and its effect seen.
+    void set_spring_settings(const SpringBones& settings);
+    void springs_reset();  // the next step puts the chains on the animated pose
+    // The pose at time `t` with the chains swung. `seconds` is the real time since the last call. With `held` (a live drag) that pose
+    // is simulated instead of the clip's. Playing forward (t advances by 0.25 s or less, the loop wrap included) runs one step per
+    // 1/60 s of clip time, at most 15; a still `t` runs `seconds` of steps (at most 6) so the chains settle; any other jump of `t`, a
+    // new revision or another rig resets. The reference stays valid until the next call.
+    const Pose& springs_step(double t, double seconds, const Pose* held = nullptr);
+    bool springs_settled() const;
+    std::uint64_t springs_serial() const { return springSerial_; }  // changes with every step (the picture's cache key)
+
     // ---- edits: each is one command; `undo` is what the editor's undo stack keeps ----------------------------------
     Anim3DEdit move_keys(const Key3DSet& keys, double dt, bool extend = false);
     Anim3DEdit remove_keys(const Key3DSet& keys);
@@ -139,6 +157,12 @@ private:
     bool load_rig(const std::string& rigRel);
     void bind();
     void stat_file();
+    SpringBones spring_;  // the settings and the particles of the simulation
+    Pose springPose_;
+    bool springStarted_ = false;
+    double springT_ = 0;
+    std::uint64_t springRevision_ = 0, springSerial_ = 0;
+    std::string springRig_;
 };
 
 // ------------------------------------------------------------------------------------------------------------------ maths --

@@ -546,6 +546,8 @@ public:
     void anim3d_viewport();
     void anim3d_dopesheet();
     void anim3d_inspector();
+    Entity
+    anim3d_spring_entity();  // the selected entity, or the nearest parent, that has a SpringBones (null when none)
     void anim3d_scan_lists();
     Anim3DModel& anim3d_ensure_model();
     bool open_anim3d_clip(const std::string& rel,

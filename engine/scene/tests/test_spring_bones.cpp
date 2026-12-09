@@ -449,3 +449,38 @@ TEST_CASE("spring bones: step_spring_chain keeps lengths, sags under gravity and
     for (int i = 0; i < 300; ++i) step_spring_chain(coarse, in, 1.0f / 30.0f);
     CHECK(coarse.position[2].y == doctest::Approx(0.7f).epsilon(0.02));
 }
+
+TEST_CASE("spring_chain_settled: a chain far from the origin that still moves millimetres a step is not settled") {
+    SpringChainState st;
+    st.started = true;
+    st.position = {{1000.0f, 0, 0}, {1000.0f, 1.0f, 0}};
+    st.previous = {{1000.0f, 0, 0}, {1000.0f, 1.0f - 0.005f, 0}};  // 5 mm
+    CHECK_FALSE(spring_chain_settled(st));
+    st.previous = {{1000.0f, 0, 0}, {1000.0f, 1.0f - 6.0e-5f, 0}};  // one ULP at 1000: still
+    CHECK(spring_chain_settled(st));
+}
+
+TEST_CASE("spring bones: changing a parameter keeps the swinging chain (a slider dragged in the editor)") {
+    SpringScene s;
+    s.sb->stiffness = 0.0f;
+    s.sb->damping = 0.3f;
+    s.run(60);
+    const Vec3 before = s.head(3);
+    CHECK(before.y < s.rest_head(3).y - 0.02f);  // sagging, not yet hanging
+    s.sb->damping = 0.25f;
+    s.step();
+    CHECK(length(s.head(3) - before) < 0.05f);  // not reset to the animated pose
+    s.sb->stiffness = 0.05f;
+    s.step();
+    CHECK(s.head(3).y < s.rest_head(3).y - 0.02f);
+}
+
+TEST_CASE("spring bones: deactivating the entity gives the animated pose back") {
+    SpringScene s;
+    s.sb->stiffness = 0.0f;
+    s.run(300);
+    CHECK(length(s.head(3) - s.rest_head(3)) > 0.1f);
+    s.world.set_active(s.e, false);
+    update_spring_bones(s.world, 1.0f / 60.0f);
+    for (std::size_t k = 0; k < 4; ++k) CHECK(length(s.head(k) - s.rest_head(k)) < 1e-4f);
+}

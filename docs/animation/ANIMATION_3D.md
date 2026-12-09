@@ -71,7 +71,7 @@ the rotation gizmo and the IK handles in a 3D viewport of the posed model are th
 | `anim3d.remove_track {path, bone, channel?}` | Removes the track of that channel, or every track of the bone without `channel`. |
 | `anim3d.info {path?, rig?}` | The clip's bones, channels, keys, events and contacts, or (no path) every 3D clip of the project; with `rig` it also lists the bones the rig lacks (`rigCheck`). |
 | `anim3d.retarget {path, to, from?, out?, plantFeet?, scale?, fps?, overwrite?}` | See "Retargeting". |
-| `anim3d.preview {path, rig, frames?, cell?, yaw?, yaws?, pitch?, out?, overwrite?}` | See "Previewing a clip". |
+| `anim3d.preview {path, rig, frames?, cell?, yaw?, yaws?, pitch?, springs?, out?, overwrite?}` | See "Previewing a clip". |
 | `anim3d.move_keys {path, keys, dt, extendDuration?}` | Moves keys by `dt` seconds. `keys` is `[{bone, channel?, t}]` (channel `rotation`, `translation` or `scale`). Refused when a key would land before 0, on another key, or past the end without `extendDuration`. |
 | `anim3d.remove_keys {path, keys}` | Removes those keys (a track left with no key is removed too). |
 | `anim3d.set_interp {path, keys, interp}` | Sets how the segment after each key is interpolated: `linear`, `step`, `bezier` or an easing name of `tween()`. |
@@ -168,10 +168,17 @@ tail or cape that hangs and follows slowly: `stiffness` 0.1, `damping` 0.3. A st
 on the head and the shoulders (`radius` about the size of the part) so hair and capes do not go through them, and give the chain a
 `radius` of its own thickness. Models are in their own units: a collider's `radius` and `offset` are model units, the sphere is scaled
 with the entity.
+A collider pushes the particles, the tails of the bones, not the whole bone: a long segment can pass through a small sphere
+between two particles. Give a collider a `radius` bigger than half the longest bone it guards, or split the chain into shorter
+bones (`segments` of `rig.add_chain`).
 
 **Cost.** A strand costs a few multiplications per bone and collider per step, plus rebuilding the skeleton's frames and palettes
-(proportional to the number of bones of the model, like an animator that plays a clip). Nothing is allocated per step after the first
-one. An entity whose chains are asleep costs a comparison of its matrix. Limits: a branch of the chain (a bone with two children
+(proportional to the number of bones of the model, like an animator that plays a clip); writing the palettes allocates a list of
+matrices each step. An entity whose chains are asleep costs a look at its matrix and a comparison of the `chains` and `colliders`
+settings with the ones the layout was made for. Changing a number of the component while it runs (a slider in the editor) keeps the
+swinging chains. Deactivating the entity gives the animated pose back; removing the component does not: the model keeps the last
+swung pose until its Animator writes the palettes again (a clip that plays does it every step; to get the pose back at once set
+`enabled` to false before you remove it). Limits: a branch of the chain (a bone with two children
 that are both of the chain) starts a strand of its own, which follows the animated pose of its parent bone, not the swinging one. Give every strand of a cape or skirt its own root bone on the body.
 
 ## Generators
@@ -244,3 +251,9 @@ walking distance is visible. `yaw` -90 shows a character that faces +Z from the 
 (`overwrite` replaces one). `yaws` is a list of 1 to 6 angles (degrees, 0 = front, 90 = the character's left; at most 48 poses in all) and makes a filmstrip: one row of cells per angle, the same times in
 every row (give `yaws` or `yaw`, not both), so a gait is seen from the side, the front and the back at once; the Animation panel's
 **Filmstrip** button calls it with `[-70, 0, 90]`. A bad rig, a clip that drives bones the rig lacks or a missing file is an error that says which.
+
+`springs` (`true`, or an object with `stiffness`, `damping`, `gravity`, `chains`, `colliders` and `settle`, the `SpringBones` fields and
+seconds of settling at the first pose, 0 to 10, default 0) draws the chains swung: one simulation runs the engine's own step at 1/60 s
+from the first pose through the clip (at most 7200 steps in all, `settle` included) and each cell shows the swung pose of the step
+nearest its time, so the result is the same on every machine. The sheet's header says "springs on", and the result's `springs` field
+reports the chains, `settle` and `steps`. Settings the `SpringBones` check refuses are an error with the pointer under `/springs`.

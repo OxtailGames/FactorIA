@@ -373,3 +373,52 @@ TEST_CASE("limbs: a hand or a foot has a root, a mid and an end; a spine bone do
     const Json look = look_at_solver(rig, p.model->node_of("head"), Vec3{0, 1.7f, 2.0f});
     CHECK(look.is_object());
 }
+
+TEST_CASE("springs: the chains of the rig swing after the clip, settle when still and start over on a scrub") {
+    Anim3DProject p;
+    p.ok("rig.add_chain",
+         {{"path", "assets/models/hero.rig.json"}, {"part", "head"}, {"from", "head"}, {"segments", 3}});
+    p.open();
+    REQUIRE(p.model->has_rig());
+    const std::vector<std::string> chains = p.model->chain_names();
+    REQUIRE(chains.size() == 1);
+    CHECK(p.model->chain_bone_count(chains[0]) == 3);
+    int inChain = 0;
+    for (const Anim3DBoneRow& r : p.model->rows()) {
+        if (p.model->chain_of(r.node) == chains[0]) ++inChain;
+    }
+    CHECK(inChain == 3);
+    CHECK(p.model->chain_of(p.model->node_of("head")).empty());
+
+    SpringBones sb;
+    sb.stiffness = 0.2f;
+    sb.damping = 0.05f;
+    p.model->set_spring_settings(sb);
+    const double duration = double(p.model->clip()->duration);
+    const std::uint64_t serial0 = p.model->springs_serial();
+    // Play forward 40 steps: the pose is the clip's with the chain lagging behind, and each call moves the serial.
+    double t = 0.1;
+    p.model->springs_step(t, 0.0);
+    for (int i = 0; i < 40; ++i) {
+        t += 1.0 / 60.0;
+        p.model->springs_step(t, 1.0 / 60.0);
+    }
+    CHECK(p.model->springs_serial() > serial0);
+    CHECK_FALSE(p.model->springs_settled());
+    // A still playhead settles the chains in a bounded number of calls (6 steps each at most).
+    for (int i = 0; i < 400 && !p.model->springs_settled(); ++i) p.model->springs_step(t, 0.1);
+    CHECK(p.model->springs_settled());
+    // Settled: no more steps, the serial stays.
+    const std::uint64_t settled = p.model->springs_serial();
+    p.model->springs_step(t, 0.1);
+    CHECK(p.model->springs_serial() == settled);
+    // A jump (scrub) starts the chains from the pose: the result is deterministic.
+    const Pose a = p.model->springs_step(std::fmod(t + 0.9, duration), 0.0);
+    const Pose b = p.model->springs_step(std::fmod(t + 0.9, duration), 0.0);
+    CHECK(a.rotation.size() == b.rotation.size());
+    p.model->springs_reset();
+    const Pose c = p.model->springs_step(0.3, 0.0);
+    const Pose d = p.model->pose_at(0.3);
+    REQUIRE(c.rotation.size() == d.rotation.size());
+    for (std::size_t i = 0; i < c.rotation.size(); ++i) CHECK(std::fabs(c.rotation[i].w - d.rotation[i].w) < 1e-3f);
+}

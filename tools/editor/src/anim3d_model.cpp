@@ -246,6 +246,101 @@ std::vector<Anim3DBoneRow> Anim3DModel::rows() const {
     return out;
 }
 
+// -------------------------------------------------------------------------------------------------------------- springs --
+std::string Anim3DModel::chain_of(int node) const {
+    if (!rig_ || !rig_->skeleton || node < 0 || std::size_t(node) >= rig_->skeleton->nodes.size()) return {};
+    return rig_->skeleton->nodes[std::size_t(node)].chain;
+}
+
+std::vector<std::string> Anim3DModel::chain_names() const {
+    std::vector<std::string> names;
+    for (const Anim3DBoneRow& r : rows()) {
+        const std::string c = chain_of(r.node);
+        if (!c.empty() && std::find(names.begin(), names.end(), c) == names.end()) names.push_back(c);
+    }
+    return names;
+}
+
+int Anim3DModel::chain_bone_count(const std::string& chain) const {
+    int n = 0;
+    for (const Anim3DBoneRow& r : rows())
+        if (chain_of(r.node) == chain) ++n;
+    return n;
+}
+
+void Anim3DModel::set_spring_settings(const SpringBones& settings) {
+    spring_.enabled = true;
+    spring_.stiffness = settings.stiffness;
+    spring_.damping = settings.damping;
+    spring_.gravity = settings.gravity;
+    spring_.chains = settings.chains;
+    spring_.colliders = settings.colliders;
+}
+
+void Anim3DModel::springs_reset() { springStarted_ = false; }
+
+bool Anim3DModel::springs_settled() const {
+    if (!springStarted_ || spring_.rt.chains.empty()) return springStarted_;
+    for (const SpringChainState& c : spring_.rt.chains)
+        if (!spring_chain_settled(c)) return false;
+    return true;
+}
+
+const Pose& Anim3DModel::springs_step(double t, double seconds, const Pose* held) {
+    constexpr float kStep = 1.0f / 60.0f;
+    constexpr int kMaxFollowSteps = 15, kMaxStillSteps = 6;
+    if (!rig_ || !rig_->skeleton) {
+        springPose_ = pose_at(t);
+        return springPose_;
+    }
+    if (springRevision_ != revision_ || springRig_ != rigRel_) {
+        springRevision_ = revision_;
+        springRig_ = rigRel_;
+        springStarted_ = false;
+    }
+    const double duration = clip_ ? double(clip_->duration) : 0.0;
+    int steps = 1;
+    double from = t;  // the clip time the steps start from
+    if (springStarted_) {
+        if (held) {
+            steps = int(std::clamp(std::lround(std::max(seconds, 0.0) * 60.0), 0L, long(kMaxStillSteps)));
+        } else {
+            double delta = t - springT_;
+            if (delta < 0.0 && clip_ && clip_->loop && duration > 0.0) delta += duration;  // the loop wrapped
+            if (std::fabs(t - springT_) <= 1e-9) {
+                steps = int(std::clamp(std::lround(std::max(seconds, 0.0) * 60.0), 0L, long(kMaxStillSteps)));
+            } else if (delta > 0.0 && delta <= 0.25) {
+                steps = int(std::clamp(std::lround(delta * 60.0), 1L, long(kMaxFollowSteps)));
+                from = springT_;
+            } else {
+                springStarted_ = false;  // a scrub or a jump: the chains start from the pose again
+                steps = 1;
+            }
+        }
+        if (springStarted_ && steps > 0 && !held && std::fabs(t - springT_) <= 1e-9 && springs_settled()) steps = 0;
+    }
+    if (steps > 0) {
+        if (!springStarted_) spring_.rt = {};
+        const double span = (from == t) ? 0.0 : (t - from + (t < from ? duration : 0.0));
+        for (int i = 0; i < steps; ++i) {
+            Pose solved;
+            if (held) {
+                solved = *held;
+            } else {
+                double at = from + span * double(i + 1) / double(steps);
+                if (duration > 0.0 && at > duration) at -= duration;
+                solved = pose_at(at);
+            }
+            springPose_ = spring_bones_step_pose(spring_, rig_->skeleton, solved, Mat4::identity(), kStep);
+        }
+        springStarted_ = true;
+        ++springSerial_;
+    }
+    springT_ = t;
+    if (springPose_.rotation.size() != rig_->skeleton->nodes.size()) springPose_ = held ? *held : pose_at(t);
+    return springPose_;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- edits --
 Anim3DEdit Anim3DModel::run(const std::string& command, Json args) {
     Anim3DEdit out;

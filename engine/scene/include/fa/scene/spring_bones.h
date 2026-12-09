@@ -184,6 +184,14 @@ struct SpringBones2D {
     SpringBones2DRuntime rt;
 };
 
+// Runs one fixed step of `sb` without a World, for tools that draw a spring pose (anim3d.preview): `sb` holds the settings and keeps
+// its runtime between calls, `skeleton` is the model, `solved` the pose the clip gave it this step, `toWorld` the entity's matrix
+// (identity for a model standing still). Returns the pose with the chains swung (a copy of `solved` when no chain springs); the
+// reference stays valid until the next call. The first call puts the chains on the pose they are given, so a settling pose is
+// held for a while before the clip is run. The same step update_spring_bones takes: a preview and a game move a chain the same way.
+const Pose& spring_bones_step_pose(SpringBones& sb, const std::shared_ptr<const SkeletonAsset>& skeleton,
+                                   const Pose& solved, const Mat4& toWorld, float dt);
+
 // ---------------------------------------------------------------------------------------------------------- systems --
 // Both run on the engine's fixed step (engine.cpp) after the solvers: update_spring_bones after update_ik3d, update_spring_bones2d
 // after update_ik2d. Empty until the packages that implement them land.

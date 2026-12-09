@@ -50,6 +50,7 @@ struct Anim3DUi {
     // ---- the viewport
     float yaw = -25.0f, pitch = 12.0f, zoom = 1.0f;
     bool orthographic = false, showBones = true, showMesh = true;
+    bool springs = false;  // the viewport plays the rig's chains with the spring simulation
     Vec3 frameCenter{};
     double frameRadius = 1;
     std::string frameRig;  // the rig the frame was made for
@@ -120,6 +121,11 @@ struct Anim3DUi {
     std::array<float, 4> keyVals{};  // the picked key's value as edited
     Key3D keyShown;                  // the key keyVals was read from
     std::uint64_t keyShownRev = ~0ULL;
+
+    // ---- the form that adds a chain to the rig (rig.add_chain)
+    bool addChainOpen = false;
+    std::string chainPart, chainFrom, chainName, chainError;
+    int chainSegments = 3;
 
     // ---- the sheets the preview commands draw (filmstrip, weights)
     struct Sheet {

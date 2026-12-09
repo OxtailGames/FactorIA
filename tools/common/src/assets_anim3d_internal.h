@@ -12,6 +12,7 @@
 #include "fa/core/json.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/rig3d.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/tooling/anim3d_tools.h"
 
 namespace fa::assets_detail {
@@ -82,8 +83,19 @@ std::shared_ptr<Anim3DRigModel> rig_model_arg(const char* command, const std::st
                                               const std::string& arg, const char* key);
 
 // ---- the filmstrip -------------------------------------------------------------------------------------------------------------------------
+// The spring simulation of a filmstrip: the poses are the ones the chains of the model have swung to, not the animated ones.
+struct Anim3DSpringPreview {
+    SpringBones settings;  // stiffness, damping, gravity, chains and colliders, as the component holds them
+    float settle = 0.0f;   // seconds the pose at time 0 is held before the clip runs, so the chains hang first
+};
+// The most fixed steps (1/60 s) a filmstrip simulates: the settling plus the clip up to its last pose.
+constexpr int kMaxSpringPreviewSteps = 7200;
+// How many steps the simulation of `clip` with `springs` takes (the caller refuses a count over kMaxSpringPreviewSteps).
+int anim3d_spring_steps(const Anim3DClip& clip, const Anim3DSpringPreview& springs);
+
 struct Anim3DFilmstrip {
     Image image;
+    Json springs;  // when simulated: the status of the chains ({name, bones, active} each) after the last step
     std::vector<float> times;          // the clip time of each of the `frames` poses
     std::vector<std::string> missing;  // bones the clip has tracks for and the rig lacks
     int columns = 0, rows = 0;
@@ -92,7 +104,10 @@ struct Anim3DFilmstrip {
 // one angle fills a grid (4 across at most), several `yaws` (degrees, 0 = front) give one row of `frames` poses per angle. Each cell is
 // labelled with its time and the contact bones on the ground; `title` heads the sheet (the clip's path, say). `frames` is 2 or more,
 // `cell` the pixels per side of a pose, `pitch` degrees above the horizon.
+// With `springs` the chains of the model are simulated with the engine's own step from time 0 (after the settling) through the last
+// pose, and each pose is drawn swung; the same inputs give the same bytes.
 Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DClip& clip, const std::string& title,
-                                      int frames, const std::vector<double>& yaws, int cell, double pitch);
+                                      int frames, const std::vector<double>& yaws, int cell, double pitch,
+                                      const Anim3DSpringPreview* springs = nullptr);
 
 }  // namespace fa::assets_detail

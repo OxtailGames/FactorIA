@@ -168,7 +168,10 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
     in.radius = 0.0f;
     in.colliders.clear();
     for (std::size_t i = 0; i < rt.colliderEntities.size(); ++i) {
-        const Entity ce = rt.colliderEntities[i];
+        Entity ce = rt.colliderEntities[i];
+        if (ce.is_null() && sb.colliders[i].is_object() && sb.colliders[i].contains("entity") &&
+            sb.colliders[i]["entity"].is_string())
+            ce = rt.colliderEntities[i] = world.find(sb.colliders[i]["entity"].get<std::string>());  // spawned since
         if (ce.is_null() || !world.alive(ce) || !sb.colliders[i].is_object()) continue;
         Vec2 offset{0, 0};
         float radius = 8.0f;
@@ -206,11 +209,18 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
             if (t->scale.x < 0.0f) angle += 180.0f;
             z = rt.restAngle[k] + wrap_degrees(angle - rt.restAngle[k]);
         }
+        const float wanted = z;
         z = bone_clamp_angle(*bone, z);
         if (!std::isfinite(z)) z = rt.restAngle[k];
         // A fresh mutable access: it drops the cached world matrix of the bone (and of its children), read just above.
         world.get<Transform>(rt.bones[k])->rotation.z = z;
         rt.written[k] = z;
+        if (z != wanted) {
+            // The limit held the bone back: the particle goes to where the bone's tip really is, at rest there, so the next
+            // bone and the next step start from the pose that is drawn.
+            const BoneSegment real = bone_world_segment(world, rt.bones[k]);
+            rt.chain.position[k] = rt.chain.previous[k] = {real.tip.x, real.tip.y, 0.0f};
+        }
     }
     rt.lastOrigin = origin;
     rt.started = true;
@@ -222,9 +232,15 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
 void update_spring_bones2d(World& world, float dt) {
     if (!(dt > 0.0f)) return;
     for (Entity e : world.entities_with(&World::type_of<SpringBones2D>())) {
-        if (!world.alive(e) || !world.active_in_hierarchy(e)) continue;
+        if (!world.alive(e)) continue;
         SpringBones2D* sb = world.get<SpringBones2D>(e);
-        if (sb) step_entity2d(world, e, *sb, dt);
+        if (!sb) continue;
+        if (!world.active_in_hierarchy(e)) {
+            // A deactivated entity gives the bones (which may stay active through `root`) their animated angle back.
+            if (sb->rt.started) release2d(world, *sb);
+            continue;
+        }
+        step_entity2d(world, e, *sb, dt);
     }
 }
 

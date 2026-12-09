@@ -433,22 +433,61 @@ namespace {
 constexpr int kHeader = 46, kPad = 8, kLabel = 34;
 }  // namespace
 
+namespace {
+constexpr float kSpringStep = 1.0f / 60.0f;  // the engine's fixed step
+
+float frame_time(const Anim3DClip& clip, int i, int frames) {
+    return clip.loop ? clip.duration * float(i) / float(frames) : clip.duration * float(i) / float(frames - 1);
+}
+
+// The fixed step whose pose a frame at `t` shows.
+int spring_step_of(float t) { return int(std::lround(double(t) * 60.0)); }
+}  // namespace
+
+int anim3d_spring_steps(const Anim3DClip& clip, const Anim3DSpringPreview& springs) {
+    const double settle = std::ceil(double(std::clamp(springs.settle, 0.0f, 3600.0f)) * 60.0);
+    const double last = std::ceil(double(std::clamp(clip.duration, 0.0f, 3600.0f)) * 60.0) + 1.0;
+    return int(std::min(settle + last, 1e9));
+}
+
 Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DClip& clip, const std::string& title,
-                                      int frames, const std::vector<double>& yaws, int cell, double pitch) {
+                                      int frames, const std::vector<double>& yaws, int cell, double pitch,
+                                      const Anim3DSpringPreview* springs) {
     Anim3DFilmstrip out;
     const SkeletonAsset& sk = *model.skeleton;
     const Anim3DBinding binding = bind_anim3d(clip, sk);
     out.missing = binding.missing;
     std::vector<MeshData> posed;
     std::vector<float>& times = out.times;
-    for (int i = 0; i < frames; ++i) {
-        const float t =
-            clip.loop ? clip.duration * float(i) / float(frames) : clip.duration * float(i) / float(frames - 1);
-        Pose pose = model.rig.rest;
-        sample_anim3d(clip, binding, sk, t, pose);
-        posed.push_back(skin_rig_mesh(model, pose));
-        times.push_back(t);
+    std::vector<Pose> poses(std::size_t(std::max(frames, 0)));
+    for (int i = 0; i < frames; ++i) times.push_back(frame_time(clip, i, frames));
+    if (springs) {
+        // One simulation through the clip: the chains are put on the pose at time 0 and held there for `settle` seconds, then the
+        // clip runs at the fixed step and each frame keeps the swung pose of the step nearest to its time.
+        SpringBones sb = springs->settings;
+        sb.rt = {};
+        const Mat4 standing = Mat4::identity();
+        Pose first = model.rig.rest;
+        sample_anim3d(clip, binding, sk, 0.0f, first);
+        const int settleSteps = int(std::ceil(double(std::clamp(springs->settle, 0.0f, 3600.0f)) * 60.0));
+        for (int s = 0; s < settleSteps; ++s) spring_bones_step_pose(sb, model.skeleton, first, standing, kSpringStep);
+        int lastStep = 0;
+        for (float t : times) lastStep = std::max(lastStep, spring_step_of(t));
+        for (int s = 0; s <= lastStep; ++s) {
+            Pose solved = model.rig.rest;
+            sample_anim3d(clip, binding, sk, std::min(float(s) * kSpringStep, clip.duration), solved);
+            const Pose& swung = spring_bones_step_pose(sb, model.skeleton, solved, standing, kSpringStep);
+            for (int i = 0; i < frames; ++i)
+                if (spring_step_of(times[std::size_t(i)]) == s) poses[std::size_t(i)] = swung;
+        }
+        out.springs = sb.status;
+    } else {
+        for (int i = 0; i < frames; ++i) {
+            poses[std::size_t(i)] = model.rig.rest;
+            sample_anim3d(clip, binding, sk, times[std::size_t(i)], poses[std::size_t(i)]);
+        }
     }
+    for (const Pose& pose : poses) posed.push_back(skin_rig_mesh(model, pose));
     // One framing for every pose, so the motion reads across the strip: centred on the first pose horizontally, the sphere that holds them all.
     ModelViewFrame frame;
     {
@@ -506,9 +545,9 @@ Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DC
             canvas.text("on ground: " + join(planted, ", "), x + 6, y + cell + 19, 12, {120, 200, 140});
     }
     canvas.text(title, kPad + 2, 6, 17, {235, 238, 245});
-    canvas.text(std::format("{:.2f} s  {}   {} track{}   ground speed {:.2f} per s   rig {}", clip.duration,
+    canvas.text(std::format("{:.2f} s  {}   {} track{}   ground speed {:.2f} per s   rig {}{}", clip.duration,
                             clip.loop ? "loops" : "plays once", clip.tracks.size(), clip.tracks.size() == 1 ? "" : "s",
-                            clip.groundSpeed, model.path),
+                            clip.groundSpeed, model.path, springs ? "   springs on" : ""),
                 kPad + 2, 28, 13, {185, 192, 204});
     out.columns = columns;
     out.rows = rows;
