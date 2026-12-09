@@ -76,4 +76,38 @@ Json loudness_analysis(const Loudness& loudness, std::span<const std::uint8_t> e
 // The measurement an entry's `analysis` holds for `encoded`; nothing when it is missing or does not describe these bytes.
 std::optional<Loudness> cached_loudness(const Json& analysis, std::span<const std::uint8_t> encoded);
 
+// ---- beats and bars ---------------------------------------------------------------------------------------------------
+
+struct SongDoc;  // song.h
+
+// Where the beats and bars of a piece of music fall, in seconds from its start.
+struct BeatGrid {
+    std::string source;         // "song" (exact, from the data) or "audio" (estimated)
+    double bpm = 0.0;           // beats per minute (for a song: of the pulse in `beats`, see song_beat_times)
+    double confidence = 0.0;    // 0..1: 1 for a song; for audio how regularly the onsets repeat at `bpm`
+    int meter = 4;              // beats per bar used for `downbeats`
+    int beatsPerBar = 4;        // the same, as the grid counts it
+    int meterGuess = 0;         // audio only: 2, 3 or 4, the bar length whose first beat stands out most (0 for a song)
+    double offset = 0.0;        // time of the first beat
+    double seconds = 0.0;       // length analysed (a song: its whole length)
+    bool truncated = false;     // audio only: longer than BeatOptions::maxSeconds, the rest was not analysed
+    std::vector<double> beats;  // every beat, bars' first beats included
+    std::vector<double> downbeats;  // the first beat of every bar
+    std::string message;            // why `beats` is empty, or what was cut
+};
+
+// The exact grid of a song: a beat every strong pulse of its meter (every beat; every third eighth in 6/8, 9/8, 12/8) and
+// a bar start every bar, at the seconds of the tick they fall on (SongDoc::ticks_to_seconds), up to the song's end.
+Result<BeatGrid> song_beat_times(const SongDoc& song);
+
+struct BeatOptions {
+    double minBpm = 60.0, maxBpm = 200.0;  // the tempo range searched
+    int meter = 4;                         // beats per bar for the downbeats; 0 = guess among 2, 3 and 4
+    double maxSeconds = 600.0;             // analyse at most this much (0 = all): the work is bounded for long files
+};
+// Finds the beats and bars of music from decoded `samples` (interleaved, `channels` of them, at `rate` Hz). Deterministic.
+// Silence, music too short for the tempo range and music with no steady beat are not errors: the grid has no beats and
+// `message` says why. An error is only for arguments that cannot be used.
+Result<BeatGrid> detect_beats(std::span<const float> samples, int channels, int rate, const BeatOptions& options = {});
+
 }  // namespace fa
