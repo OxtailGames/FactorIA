@@ -3990,6 +3990,24 @@ NATIVE(windowSet) {  // (kind 0 mode|1 size|2 vsync|3 frame cap|4 monitor, a, b)
 }
 
 // ---- audio --------------------------------------------------------------------------------------------------------
+// The per-word timing a script gave ([{t, text}], checked by the script API): into `line`, and `line.text` is all the words.
+static void set_caption_words(CaptionLine& line, const Json& words, double now) {
+    if (!words.is_array() || words.empty()) return;
+    std::string all;
+    for (const Json& w : words) {
+        if (!w.is_object() || !w.contains("t") || !w["t"].is_number() || !w.contains("text") || !w["text"].is_string())
+            continue;
+        if (line.words.size() >= 1000) break;
+        CaptionWord word;
+        word.t = std::max(0.0, w["t"].get<double>());
+        word.text = w["text"].get<std::string>();
+        all += (all.empty() ? "" : " ") + word.text;
+        line.words.push_back(std::move(word));
+    }
+    if (line.words.empty()) return;
+    line.text = all;
+    line.startsAt = now;
+}
 NATIVE(audioPlay) {
     SETUP;
     std::string path = arg_str(ctx, argc, argv, 0);
@@ -4060,6 +4078,7 @@ NATIVE(audioPlay) {
         line.speaker = arg_str(ctx, argc, argv, 8);
         line.source = "audio:" + path;
         line.voice = voice;
+        if (argc > 35) set_caption_words(line, I->to_json(argv[35]), W.time());
         if (seconds > 0)
             line.endsAt = W.time() + seconds;
         else if (voice == 0)
@@ -4107,6 +4126,7 @@ NATIVE(captionAdd) {  // (text, key, speaker, seconds): a caption without a soun
     line.speaker = arg_str(ctx, argc, argv, 2);
     line.source = "ui";
     line.endsAt = W.time() + arg_num(ctx, argc, argv, 3, 3);
+    if (argc > 4) set_caption_words(line, I->to_json(argv[4]), W.time());
     I->host->captions().add(std::move(line), I->host->i18n());
     return JS_UNDEFINED;
 }

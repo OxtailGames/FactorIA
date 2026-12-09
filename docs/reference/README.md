@@ -189,6 +189,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`timeline.set_item`](commands/anim.md#timelineset_item-modifies-state): Change keys of an item (move it, change its text, volume, fade...). _Not released yet._
 - [`timeline.set_keys`](commands/anim.md#timelineset_keys-modifies-state): Add or replace keys of a property track. _Not released yet._
 - [`timeline.set_track`](commands/anim.md#timelineset_track-modifies-state): Rename, mute, unmute or re-aim a track. _Not released yet._
+- [`timeline.snap`](commands/anim.md#timelinesnap-modifies-state): Move cuts, keys and markers onto the beats, bars, half beats or markers of the music. _Not released yet._
 
 ### [api](commands/api.md)
 

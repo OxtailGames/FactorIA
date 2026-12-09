@@ -1792,6 +1792,7 @@
     "timeline.set_item": "unreleased",
     "timeline.set_keys": "unreleased",
     "timeline.set_track": "unreleased",
+    "timeline.snap": "unreleased",
     "ui.caption": "0.2.0",
     "ui.check_layout": "0.2.0",
     "ui.clear_captions": "0.2.0",
