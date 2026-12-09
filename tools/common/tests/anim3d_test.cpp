@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <set>
 
@@ -1338,7 +1339,7 @@ void write_floats(std::string& bin, const std::vector<float>& values) {
 
 // A copy of a baked rig .glb that also carries one glTF animation: a noisy 1 s swing of both thighs (30 fps, a rotation about X
 // with noise of about a degree) and a root that bobs. Nodes are found by their names, which rig.bake sets to the bone names.
-void add_gltf_walk(const std::string& from, const std::string& to, const std::string& animName) {
+void add_gltf_walk(const std::filesystem::path& from, const std::filesystem::path& to, const std::string& animName) {
     const std::string glb = read_all(from);
     REQUIRE(glb.size() > 28);
     const std::uint32_t jsonLen = read32(glb, 12);

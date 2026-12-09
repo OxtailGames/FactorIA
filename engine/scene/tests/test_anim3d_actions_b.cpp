@@ -426,8 +426,8 @@ TEST_CASE("anim3d_gen actions B: a turn yaws the body by the angle while the fee
     {
         const Anim3DClip c = generate(p, "turn", R"({"angle":90})");
         const PoseFrame fr = frame_at(p, c, c.duration);
-        const Quat foot = fr.rot[std::size_t(p.node("foot_l"))], root = fr.rot[std::size_t(p.node("root"))];
-        CHECK(rotation_angle_deg(foot * root.conjugate()) < 15.0f);  // the foot faces where the body faces
+        const Quat foot = fr.rot[std::size_t(p.node("foot_l"))], body = fr.rot[std::size_t(p.node("root"))];
+        CHECK(rotation_angle_deg(foot * body.conjugate()) < 15.0f);  // the foot faces where the body faces
         CHECK(rotation_angle_deg(foot) == doctest::Approx(90.0f).epsilon(0.1));
     }
     CHECK(failure(p, "turn", R"({"angle":2})").find("5") != std::string::npos);
