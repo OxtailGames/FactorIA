@@ -1154,6 +1154,40 @@ TEST_CASE("review.cleanup: dropped candidates expire after a week, chosen files 
     CHECK(contains(message(p.call("review.cleanup", Json{{"orphanMinutes", 1e9}})), "/orphanMinutes"));
 }
 
+TEST_CASE(
+    "review.cleanup: the fix-NNNN and build-NNNN folders go after a month, nothing else with a similar name does") {
+    ReviewProject p;
+    write_all(p.file(".factoria/review/fix-0001/before.png"), "x");
+    write_all(p.file(".factoria/review/fix-0001/fix.json"), "{}");
+    write_all(p.file(".factoria/review/build-0002/sheet.png"), "x");
+    write_all(p.file(".factoria/review/fixture-0003/keep.txt"), "x");  // not a run folder
+    write_all(p.file(".factoria/review/fix-abc/keep.txt"), "x");
+    write_all(p.file(".factoria/review/build-0004"), "a file, not a folder");
+    Json r = p.ok("review.cleanup", Json::object());
+    CHECK(r["runFoldersRemoved"].empty());  // today they are new
+    CHECK(r["runFolderDays"] == kReviewRunFolderDays);
+    {
+        ClockAhead twentyNine(29);
+        CHECK(p.ok("review.cleanup", Json::object())["runFoldersRemoved"].empty());
+    }
+    ClockAhead thirtyOne(31);
+    r = p.ok("review.cleanup", Json{{"dryRun", true}});
+    REQUIRE(r["runFoldersRemoved"].size() == 2);
+    CHECK(r["runFoldersRemoved"][0] == "build-0002");
+    CHECK(r["runFoldersRemoved"][1] == "fix-0001");
+    CHECK(p.exists(".factoria/review/fix-0001/before.png"));  // a dry run removes nothing
+    CHECK(p.ok("review.cleanup", Json{{"runFolderDays", 0}})["runFoldersRemoved"].empty());  // 0 keeps them for ever
+    CHECK(p.exists(".factoria/review/build-0002/sheet.png"));
+    r = p.ok("review.cleanup", Json::object());
+    CHECK(r["runFoldersRemoved"].size() == 2);
+    CHECK_FALSE(p.exists(".factoria/review/fix-0001"));
+    CHECK_FALSE(p.exists(".factoria/review/build-0002"));
+    CHECK(p.exists(".factoria/review/fixture-0003/keep.txt"));
+    CHECK(p.exists(".factoria/review/fix-abc/keep.txt"));
+    CHECK(p.exists(".factoria/review/build-0004"));
+    CHECK(contains(message(p.call("review.cleanup", Json{{"runFolderDays", -1}})), "/runFolderDays"));
+}
+
 TEST_CASE("review.cleanup: a hand-edited atUnix that is huge, negative or not a number never overflows") {
     ReviewProject p;
     p.ok("review.sheet", Json{{"candidates", true}, {"items", images3()}});

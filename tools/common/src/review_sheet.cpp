@@ -1748,9 +1748,9 @@ Json info_command(const std::string& projectDir, const Json& a) {
 
 Json cleanup_command(const std::string& projectDir, const Json& a) {
     if (!a.is_object()) fail("invalid_argument", "review.cleanup expects an object.", "Pass {} or {\"dryRun\": true}.");
-    check_arg_keys("review.cleanup", a, "", {"droppedDays", "orphanMinutes", "dryRun"});
+    check_arg_keys("review.cleanup", a, "", {"droppedDays", "orphanMinutes", "runFolderDays", "dryRun"});
     ReviewCleanupOptions options;
-    long days = kReviewDroppedDays, minutes = kReviewOrphanMinutes;
+    long days = kReviewDroppedDays, minutes = kReviewOrphanMinutes, runDays = kReviewRunFolderDays;
     if (a.contains("droppedDays") && !a["droppedDays"].is_null() && !whole_number(a["droppedDays"], 0, 3650, days))
         arg_error("review.cleanup", "/droppedDays", "expected a whole number of days from 0 to 3650.",
                   "Dropped candidates are deleted this many days after the pick; 0 keeps them for ever.");
@@ -1759,7 +1759,13 @@ Json cleanup_command(const std::string& projectDir, const Json& a) {
         arg_error(
             "review.cleanup", "/orphanMinutes", "expected a whole number of minutes from 0 to 525600.",
             "A sheet folder without a manifest is removed once nothing in it changed for this long; 0 leaves them.");
+    if (a.contains("runFolderDays") && !a["runFolderDays"].is_null() &&
+        !whole_number(a["runFolderDays"], 0, 3650, runDays))
+        arg_error("review.cleanup", "/runFolderDays", "expected a whole number of days from 0 to 3650.",
+                  "The fix-NNNN and build-NNNN folders are removed this many days after their last change; 0 keeps "
+                  "them for ever.");
     options.droppedDays = int(days);
+    options.runFolderDays = int(runDays);
     options.orphanMinutes = int(minutes);
     options.dryRun = tooling_detail::arg_bool(a, "dryRun", false);
     ReviewOutcome o = review_cleanup(projectDir, options);
@@ -2026,25 +2032,29 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
         info.name = "review.cleanup";
         info.category = "review";
         info.readOnly = false;
-        info.summary = "Delete the candidate files a review pick moved away long ago, and the folders of sheets that "
-                       "were never finished.";
+        info.summary = "Delete the candidate files a review pick moved away long ago, the folders of sheets that "
+                       "were never finished and the old fix-step and build folders.";
         info.description =
             "review.sheet runs it by itself after each new sheet; call it to see what it would do (dryRun) or to use "
-            "other ages. Two things only: "
+            "other ages. Three things only: "
             "(1) the files review.pick MOVED to a sheet's drop folder are deleted `droppedDays` days after the pick "
             "(the clock against the pick's time in the manifest); the manifest entry becomes status \"expired\" "
             "(\"gone\" when the file was already moved back or removed) and the empty folder goes. Nothing else is "
             "ever deleted there: only the files named `<NN>_<name>` that the pick put in <dropDir>/<sheet id>/. "
             "(2) a sheet folder with no manifest.json (the process died between starting the sheet and writing it; "
             "review.list shows these as `orphans`) is removed once nothing in it changed for `orphanMinutes` minutes. "
+            "(3) the folders .factoria/review/fix-NNNN (review.fix_step) and build-NNNN (review.build_to), with their "
+            "before/after pictures and fix.json, are removed once nothing in them changed for `runFolderDays` days (30 "
+            "by default; only a plain folder with exactly that name is taken). "
             "A sheet nobody has answered, the files of the picked item and every chosen file are never touched. At "
             "most " +
             std::to_string(kReviewCleanupMax) +
-            " sheets are changed per call (`more` says there are others: call again). "
+            " sheets or run folders are changed per call (`more` says there are others: call again). "
             "A file that is open in another program is kept and tried again next time. Runs under the project's review "
             "lock; busy when another process holds it (nothing changed). "
-            "Result: {droppedExpired: [{sheet, files}], orphansRemoved: [ids], skipped: [{sheet, reason}], examined, "
-            "more, dryRun, droppedDays, orphanMinutes}. Example: review.cleanup {\"dryRun\":true}.";
+            "Result: {droppedExpired: [{sheet, files}], orphansRemoved: [ids], runFoldersRemoved: [names], "
+            "skipped: [{sheet, reason}], examined, more, dryRun, droppedDays, orphanMinutes, runFolderDays}. Example: "
+            "review.cleanup {\"dryRun\":true}.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
@@ -2065,6 +2075,14 @@ void register_review_commands(CommandRegistry& registry, const std::string& proj
                                   {"default", kReviewOrphanMinutes},
                                   {"description", "Remove a sheet folder without a manifest once nothing in it changed "
                                                   "for this many minutes. 0: leave them."}})},
+                   {"runFolderDays",
+                    Json::object(
+                        {{"type", "integer"},
+                         {"minimum", 0},
+                         {"maximum", 3650},
+                         {"default", kReviewRunFolderDays},
+                         {"description", "Remove a fix-NNNN or build-NNNN folder (review.fix_step, review.build_to) "
+                                         "once nothing in it changed for this many days. 0: keep them for ever."}})},
                    {"dryRun", Json::object({{"type", "boolean"},
                                             {"default", false},
                                             {"description", "Report what would be removed and remove nothing."}})}})}});

@@ -225,9 +225,10 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         "the "
         "biggest measured severity; one review.compare could not measure is refused), maxTurns (the artist's, default "
         "12), "
-        "maxCostUsd (the most the critic's wording and the artist's run may cost together; the two judge calls come on "
-        "top; "
-        "0 or none: the project's limits). Result: {outcome (kept, tie, worse, budget, artist_failed, after_failed, "
+        "maxCostUsd (the most the critic's wording and the artist's run may cost together; the two judge calls (vision "
+        "calls with three pictures each) come on top and are not counted, and the artist's last call can pass it too, "
+        "because a call is only checked once it has been made; 0 or none: the project's limits). Result: {outcome "
+        "(kept, tie, worse, budget, artist_failed, after_failed, "
         "nothing_to_fix), "
         "kept, restored, dimension, instruction, reference, before and after ({compareId, picture, referencePicture, "
         "differences}), judge ({winner: before|after|tie, answers, why, costUsd}), artist ({stopReason, turns, "
@@ -239,7 +240,9 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         "review_failed, "
         "restore_failed) carries data {costUsd, checkpoint}; restore_failed means the artist's edit is still in the "
         "project and "
-        "`checkpoint` holds the state before it. One step at a time per process. Not tested against a real model: "
+        "`checkpoint` holds the state before it (the project keeps only the newest 30 checkpoints, so after many other "
+        "checkpoints it may have been pruned: then the project's own history or version control is the way back). One "
+        "step at a time per process. Not tested against a real model: "
         "the critic's "
         "and judge's answers depend on it. Example: {\"reference\":\"references/mood.png\",\"dimension\":\"value\"}";
     info.inputSchema = Json::parse(R"({"type":"object","properties":{
@@ -248,7 +251,7 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         "at":{"type":"number","minimum":0,"maximum":600,"description":"The moment compared, in engine seconds after the scene loads (a video reference gives its frame at the same moment). Default 0."},
         "dimension":{"type":"string","enum":["palette","value","saturation","silhouette","uiScale"],"description":"The difference to fix. Default: the measured one with the biggest severity."},
         "maxTurns":{"type":"integer","minimum":1,"maximum":200,"description":"Most turns of the artist's run. Default 12."},
-        "maxCostUsd":{"type":"number","minimum":0,"description":"Most US dollars the critic's fix and the artist's run may cost together (the artist gets what the critic left). Default: the project's limit."}},
+        "maxCostUsd":{"type":"number","minimum":0,"description":"Most US dollars the critic's fix and the artist's run may cost together (the artist gets what the critic left). The two judge calls are not counted, and the artist's last call can pass it. Default: the project's limit."}},
         "required":["reference"],"additionalProperties":false})");
     info.readOnly = false;  // the artist changes the project
     auto opts = std::make_shared<AiCommandOptions>(options);
@@ -471,12 +474,14 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         auto restore = [&]() -> void {
             auto restored = checkpoint_restore(dir, checkpointId);
             if (!restored.ok())
-                throw CommandError("restore_failed",
-                                   std::string(kCommand) +
-                                       ": the project could NOT be put back: " + restored.error().message,
-                                   "The project may still hold the artist's edit. The earlier state is checkpoint " +
-                                       checkpointId + ": checkpoint.restore {\"id\":\"" + checkpointId + "\"}.",
-                                   spent_data(num(out, "costUsd"), checkpointId));
+                throw CommandError(
+                    "restore_failed",
+                    std::string(kCommand) + ": the project could NOT be put back: " + restored.error().message,
+                    "The project may still hold the artist's edit. The earlier state is checkpoint " + checkpointId +
+                        ": checkpoint.restore {\"id\":\"" + checkpointId + "\"} (the project keeps only the newest " +
+                        std::to_string(kCheckpointLimit) +
+                        " checkpoints: if this one was pruned meanwhile, use the project's version control).",
+                    spent_data(num(out, "costUsd"), checkpointId));
             safetyId = restored->safetyId;
             out["restored"] = true;
             out["safetyCheckpoint"] = safetyId;

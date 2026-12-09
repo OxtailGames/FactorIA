@@ -807,8 +807,52 @@ ReviewOutcome review_cleanup(const std::string& projectDir, const ReviewCleanupO
     if (!lock.held()) return lock.busy();
     const std::int64_t now = clock_now();
     Json expired = Json::array(), orphans = Json::array(), skipped = Json::array();
+    Json runFolders = Json::array();
     int examined = 0, changed = 0;
     bool more = false;
+    if (options.runFolderDays > 0) {
+        // fix-NNNN and build-NNNN: the pictures of review.fix_step and review.build_to. They are not sheets, so nothing else removes them.
+        const std::int64_t waitSec = std::int64_t(std::clamp(options.runFolderDays, 0, 100000)) * 86400;
+        const stdfs::path root = project_path(projectDir, kReviewDir);
+        std::vector<std::string> names;
+        std::error_code listEc;
+        for (stdfs::directory_iterator it(os(root), listEc), end; !listEc && it != end; it.increment(listEc)) {
+            const std::string name = fs::path_to_utf8(it->path().filename());
+            const std::size_t dash = name.find('-');
+            if (dash == std::string::npos || (name.compare(0, dash, "fix") != 0 && name.compare(0, dash, "build") != 0))
+                continue;
+            if (name.size() == dash + 1 || name.size() > dash + 10) continue;
+            if (!std::all_of(name.begin() + long(dash) + 1, name.end(), [](char c) { return c >= '0' && c <= '9'; }))
+                continue;
+            std::error_code st;
+            const stdfs::file_status status = stdfs::symlink_status(it->path(), st);
+            if (st || status.type() != stdfs::file_type::directory) continue;
+            names.push_back(name);
+        }
+        std::sort(names.begin(), names.end());
+        for (const std::string& name : names) {
+            if (changed >= kReviewCleanupMax) {
+                more = true;
+                break;
+            }
+            ShareLock::keep_alive();
+            ++examined;
+            const stdfs::path dir = root / fs::path_from_utf8(name);
+            const std::int64_t newest = newest_change_ns(dir);
+            if (newest < 0 || now - newest / 1'000'000'000 < waitSec) continue;
+            if (!options.dryRun) {
+                std::error_code rm;
+                fs::remove_tree(dir, rm);
+                if (rm) {
+                    skipped.push_back(
+                        Json::object({{"sheet", name}, {"reason", "cannot remove the folder: " + rm.message()}}));
+                    continue;
+                }
+            }
+            runFolders.push_back(name);
+            ++changed;
+        }
+    }
     for (const auto& [number, id] : sheet_ids(projectDir, false)) {
         (void)number;
         if (changed >= kReviewCleanupMax) {
@@ -951,12 +995,14 @@ ReviewOutcome review_cleanup(const std::string& projectDir, const ReviewCleanupO
     }
     Json out = Json::object({{"droppedExpired", expired},
                              {"orphansRemoved", orphans},
+                             {"runFoldersRemoved", runFolders},
                              {"skipped", skipped},
                              {"examined", examined},
                              {"more", more},
                              {"dryRun", options.dryRun},
                              {"droppedDays", options.droppedDays},
-                             {"orphanMinutes", options.orphanMinutes}});
+                             {"orphanMinutes", options.orphanMinutes},
+                             {"runFolderDays", options.runFolderDays}});
     return success(std::move(out));
 }
 
