@@ -433,6 +433,10 @@ void check_rig_documents(const std::string& projectDir, std::vector<ValidationIs
 // (a file that does not exist is the asset check's to report).
 void check_vfx_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                          std::vector<ValidationIssue>& warnings, const std::set<std::string>& referenced = {});
+// project.validate: every *.timeline.json anywhere in the project (not in hidden folders, node_modules or build/) that does not parse is an
+// error (file, JSON pointer, fix), so is a sound, music or font file it names that is not in the project; the parser's warnings are warnings.
+void check_timeline_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                              std::vector<ValidationIssue>& warnings);
 // project.validate: every *.song.json that does not parse is an error (file, JSON pointer, line and column inside note text, fix), so is an
 // instrument or drum-kit file it names that is missing or not a sound patch; the findings of the music checks that need no render (off-key
 // notes, clashes, mud, a track that never plays...) are warnings (docs/MUSIC.md).

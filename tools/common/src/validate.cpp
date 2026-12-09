@@ -1641,6 +1641,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
 
     // Effect documents: all of the project's, and the ones scenes and prefabs name in a Vfx.effect.
     assets_detail::check_vfx_documents(c.dir, c.report.errors, c.report.warnings, c.vfxEffects);
+    assets_detail::check_timeline_documents(c.dir, c.report.errors, c.report.warnings);
 
     // String tables, the `key`s scenes use, and whether the fonts have a glyph for every character (not with a broken section).
     if (c.projectFileRead && c.localization.ok())

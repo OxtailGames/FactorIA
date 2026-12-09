@@ -23,6 +23,9 @@ void register_ascii_level_commands(Engine& engine,
 
 void register_anim_commands(Engine& engine,
                             Engine::Impl& impl);  // anim_commands.cpp (+ anim_view_commands.cpp): anim.*
+void register_timeline_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
 void register_bones_commands(Engine& engine, Engine::Impl& impl);  // bones_commands.cpp: bones.create, skin.*
 void register_vfx_review_commands(Engine& engine,
                                   Engine::Impl& impl);  // vfx_review_commands.cpp: vfx.check, vfx.budget, vfx.filmstrip

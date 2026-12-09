@@ -720,3 +720,233 @@ Capabilities: read
 | `time` | number | no | Seconds into `clip` (default 0). |
 | `groundHeight` | number | no | Height of the flat ground a foot solver stands on (default 0). |
 
+## `timeline.add_item` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Add an item to a track that has items (card, fade, sound, music, event, command, animation).
+
+Capabilities: read, writeProject
+
+`item` is {at, ...} with the keys of the track's kind: card {at, duration, text | words, style?, position?, fadeIn?, fadeOut?}; fade {at, duration, color?, from?, to?}; sound {at, sound, volume?, bus?}; music {at, music, volume?, fadeIn?, fadeOut?, duration?}; event {at, name, data?}; command {at, command, args?} (a command from the allowed list: feel.shake, feel.fade, vfx.play, ui.caption, ...); animation {at, clip, entity?, speed?, loop?}. The items stay sorted by `at`; fades and music of one track may not overlap (use a second track). An item that ends after the duration is refused unless `extendDuration`. Result: {path, track, item (its index after sorting), undo}. Example: timeline.add_item {"path":"assets/timelines/trailer.timeline.json","track":"titles","item":{"at":8,"duration":3,"text":"Find the light"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `item` | object | yes | The item: {at, ...} with the keys of the track's kind. |
+| `extendDuration` | boolean | no | Raise the duration when the item ends after it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## `timeline.add_track` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Add a track to a timeline: a property track (keys) or a track of items (cards, fades, sounds...).
+
+Capabilities: read, writeProject
+
+`kind` is property, animation, card, fade, sound, music, event or command. A property track animates ONE field: give `entity` (an entity id, or names below the entity with the Timeline joined with '/'; "" or none = the Timeline's own entity), `component`, `field` ("position", "rotation.z", "orthoSize") and `keys` [{t, value, interp?}]; a camera move is a property track on the camera entity. The other kinds take `items` (see timeline.add_item for the keys of each kind) and an `entity` only for animation tracks. `name` must be unique (default: the kind and its index, "card2"). The track goes at the end, or at `index`. Result: {path, track (index), name, undo}. Example: timeline.add_track {"path":"assets/timelines/trailer.timeline.json","kind":"card","name":"titles","items":[{"at":2,"duration":4,"text":"Coming 2027","fadeIn":1,"fadeOut":1}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string ["property","animation","card","fade","sound","music","event","command"] | yes | What the track holds. |
+| `name` | string | no | Unique name; commands and the editor find the track by it. |
+| `muted` | boolean | no | A muted track does nothing and stays in the file. |
+| `entity` | string | no | property, animation: the entity (id, or names joined with '/' below the entity with the Timeline; "" = the Timeline's own). |
+| `component` | string | no | property: the reflected component, e.g. Transform or Camera. |
+| `field` | string | no | property: the field with an optional channel: "position", "rotation.z", "color.a". |
+| `keys` | array | no | property: [{t, value, interp?, in?, out?}]. |
+| `items` | array | no | every other kind: the items [{at, ...}]; see timeline.add_item. |
+| `index` | integer | no | Where to put the track among the others (default: the end). Track order is the stacking order of fades. |
+| `extendDuration` | boolean | no | Raise the duration to fit the keys and items. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## `timeline.check`
+
+Not released yet (on main after 0.49.0).
+
+Read a timeline file and list every problem, with its JSON pointer and the fix.
+
+Capabilities: read
+
+Returns {ok, path, duration, tracks: [{index, name, kind, count}], errors: [{pointer, message, fix}], warnings: [...], entities}. The errors are everything the game's parser refuses (a typo with its "did you mean", a command outside the allowed list, overlapping fades or music, an item that ends after the duration), a sound, music or font file that is not in the project, and an entity that does not resolve. Entities are checked in a scene: `scene` (a project path; default the scene that is loaded) and the entity that plays the file: `root` (an entity id), else the first entity whose Timeline.path is this file. With no such entity `entities` says `{checked:false, reason}` and only the file is checked. Read-only. Example: timeline.check {"path":"assets/timelines/trailer.timeline.json","scene":"scenes/main.scene.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project path of the timeline, e.g. "assets/timelines/trailer.timeline.json". |
+| `scene` | string | no | Project path of the scene to check the entities against (default: the loaded scene). |
+| `root` | string | no | Id of the entity that has the Timeline (default: the first Timeline whose path is this file). |
+
+## `timeline.create` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Write a new timeline file (*.timeline.json).
+
+Capabilities: read, writeProject
+
+Creates the file with `duration` seconds and optionally its `tracks`, `markers` and `doc`, in the format of docs/animation/ANIMATION_TIMELINE.md (schemas/timeline.schema.json). Everything is checked with the game's own parser and nothing is written if it is wrong (errors name the JSON pointer and the fix). It refuses to replace a file unless `overwrite` is true. Result: {path, duration, tracks, undo} where `undo` is {command, args} that puts the file back (or deletes the new file); run it with timeline.restore. Then add tracks with timeline.add_track. Example: timeline.create {"path":"assets/timelines/trailer.timeline.json","duration":30}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `duration` | number | yes | Length of the timeline in seconds. |
+| `doc` | string | no | What the timeline is and where the game plays it. |
+| `tracks` | array | no | Tracks as in the file format; none = an empty timeline to fill with timeline.add_track. |
+| `markers` | array | no | Named moments [{t, name}]. |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## `timeline.move_keys` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Move and scale a selection of keys of a property track in time.
+
+Capabilities: read, writeProject
+
+`times` selects keys by their time (default: every key). Each selected key goes to `pivot + (t - pivot) * scale + offset` (scale first, about `pivot`; the default pivot is the earliest selected key, scale 1, offset 0). Keys that are not selected stay. Refused (nothing written) when a key would land on another key, before 0 or after the duration (unless `extendDuration`). Result: {path, track, moved, keys: [{from, to}], undo}. Example: timeline.move_keys {"path":"assets/timelines/trailer.timeline.json","track":"camera","offset":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `times` | array | no | Times of the keys to move (default: all of the track). |
+| `offset` | number | no | Seconds added after scaling (negative moves earlier). Default 0. |
+| `scale` | number | no | Time scale about the pivot: 2 doubles the spacing, 0.5 halves it. Default 1. |
+| `pivot` | number | no | Seconds the scale is about (default: the earliest selected key). |
+| `extendDuration` | boolean | no | Raise the duration when a key moves past it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## `timeline.remove_item` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Remove an item from a track.
+
+Capabilities: read, writeProject
+
+`item` is its index in the track's `items` (sorted by `at`). Result: {path, track, removed (the item as it was), undo}. Example: timeline.remove_item {"path":"assets/timelines/trailer.timeline.json","track":"titles","item":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `item` | integer | yes | Index of the item in the track's items. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## `timeline.remove_keys` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Remove keys of a property track by time.
+
+Capabilities: read, writeProject
+
+`times` lists the times of the keys to remove (a key within 0.0001 s counts); a time with no key is refused and the keys that exist are listed. A property track must keep at least one key: remove the track instead. Result: {path, track, removed, undo}. Example: timeline.remove_keys {"path":"assets/timelines/trailer.timeline.json","track":"camera","times":[5]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `times` | array | yes | Times (seconds) of the keys to remove. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## `timeline.remove_track` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Remove a whole track (all its keys or items) from a timeline.
+
+Capabilities: read, writeProject
+
+`track` is the track's name or index. Result: {path, removed (the track as it was), undo}. Example: timeline.remove_track {"path":"assets/timelines/trailer.timeline.json","track":"titles"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## `timeline.restore` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Put a timeline file back to a whole document, or delete it: the undo and redo of the timeline.* edits.
+
+Capabilities: read, writeProject
+
+Every editing command returns `undo` = {command: "timeline.restore", args: {path, timeline}}; calling it writes `timeline` (the whole previous document, checked like any timeline) or, when `timeline` is null, deletes the file (the undo of timeline.create). Its own result carries the `undo` that goes forward again (redo). Example: timeline.restore {"path":"assets/timelines/trailer.timeline.json","timeline":null}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `timeline` | any | yes | The whole timeline document to write, or null to delete the file. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## `timeline.set` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Set the duration, description or markers of a timeline.
+
+Capabilities: read, writeProject
+
+Give any of `duration` (seconds), `doc` and `markers` (the WHOLE list of {t, name}, replacing the old one). A duration shorter than the last key, item, card or fade is refused with the pointer of the one that no longer fits (move it with timeline.move_keys / timeline.set_item first). Result: {path, duration, tracks, undo}. Example: timeline.set {"path":"assets/timelines/trailer.timeline.json","duration":45,"markers":[{"t":12,"name":"drop"}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `duration` | number | no | Length of the timeline in seconds. |
+| `doc` | string | no | What the timeline is. |
+| `markers` | array | no | The whole list of markers [{t, name}]. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## `timeline.set_item` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Change keys of an item (move it, change its text, volume, fade...).
+
+Capabilities: read, writeProject
+
+`item` is its index in the track's `items` (sorted by `at`), `set` the keys to change: a value replaces the key, null removes it (back to its default). Changing `at` moves the item and re-sorts the track, so the result says its new index. The result is checked like the whole file: refused with the pointer when it would be invalid. Result: {path, track, item (the new index), undo}. Example: timeline.set_item {"path":"assets/timelines/trailer.timeline.json","track":"titles","item":0,"set":{"at":3,"text":"Coming soon"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `item` | integer | yes | Index of the item in the track's items. |
+| `set` | object | yes | Keys to change; null removes a key. |
+| `extendDuration` | boolean | no | Raise the duration when the item ends after it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## `timeline.set_keys` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Add or replace keys of a property track.
+
+Capabilities: read, writeProject
+
+Each key is {t, value, interp?, in?, out?}: a key at an existing time REPLACES that key, any other time adds one; the keys stay sorted. Numbers, vectors, colours and angles interpolate (`interp`: linear, step, bezier with in/out tangents, or an easing such as quadOut); bool, int, enum, asset and rect fields only step. A key past the duration is refused unless `extendDuration` is true. The track must exist (timeline.add_track) and be a property track. Result: {path, track, added, replaced, undo}. Example: timeline.set_keys {"path":"assets/timelines/trailer.timeline.json","track":"camera","keys":[{"t":0,"value":[0,0,10]},{"t":10,"value":[20,0,10],"interp":"quadOut"}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `keys` | array | yes |  |
+| `extendDuration` | boolean | no | Raise the timeline's duration when a key is later than it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## `timeline.set_track` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Rename, mute, unmute or re-aim a track.
+
+Capabilities: read, writeProject
+
+Give any of `name` (must stay unique), `muted`, `entity` (property and animation tracks; "" = the Timeline's own entity), `component` and `field` (property tracks: the keys stay, so the new field must take their values). Result: {path, track, name, undo}. Example: timeline.set_track {"path":"assets/timelines/trailer.timeline.json","track":"titles","muted":true}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | The new name. |
+| `muted` | boolean | no | true: the track does nothing but stays in the file. |
+| `entity` | string | no | property, animation: the entity; "" = the Timeline's own. |
+| `component` | string | no | property: the component. |
+| `field` | string | no | property: the field. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+

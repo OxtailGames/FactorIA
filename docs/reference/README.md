@@ -176,6 +176,19 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`ik3d.check`](commands/anim.md#ik3dcheck): Check the `solvers` of an IK3D component against a baked rig: types, keys, number ranges, bone names ('did you mean') and chains (root -> mid -> end). _Since 0.16.0._
 - [`ik3d.key`](commands/anim.md#ik3dkey-modifies-state): Solve a 3D IK solver (two-bone with pole, or look-at) on a clip's pose at a time and key the bones it moved: the way an IK handle poses a chain. _Since 0.16.0._
 - [`ik3d.solve`](commands/anim.md#ik3dsolve): Run one IK3D solver offline on a baked rig (its rest pose, or a clip's pose at a time) and report whether it reached, the error and where the bones ended up. _Since 0.16.0._
+- [`timeline.add_item`](commands/anim.md#timelineadd_item-modifies-state): Add an item to a track that has items (card, fade, sound, music, event, command, animation). _Not released yet._
+- [`timeline.add_track`](commands/anim.md#timelineadd_track-modifies-state): Add a track to a timeline: a property track (keys) or a track of items (cards, fades, sounds...). _Not released yet._
+- [`timeline.check`](commands/anim.md#timelinecheck): Read a timeline file and list every problem, with its JSON pointer and the fix. _Not released yet._
+- [`timeline.create`](commands/anim.md#timelinecreate-modifies-state): Write a new timeline file (*.timeline.json). _Not released yet._
+- [`timeline.move_keys`](commands/anim.md#timelinemove_keys-modifies-state): Move and scale a selection of keys of a property track in time. _Not released yet._
+- [`timeline.remove_item`](commands/anim.md#timelineremove_item-modifies-state): Remove an item from a track. _Not released yet._
+- [`timeline.remove_keys`](commands/anim.md#timelineremove_keys-modifies-state): Remove keys of a property track by time. _Not released yet._
+- [`timeline.remove_track`](commands/anim.md#timelineremove_track-modifies-state): Remove a whole track (all its keys or items) from a timeline. _Not released yet._
+- [`timeline.restore`](commands/anim.md#timelinerestore-modifies-state): Put a timeline file back to a whole document, or delete it: the undo and redo of the timeline.* edits. _Not released yet._
+- [`timeline.set`](commands/anim.md#timelineset-modifies-state): Set the duration, description or markers of a timeline. _Not released yet._
+- [`timeline.set_item`](commands/anim.md#timelineset_item-modifies-state): Change keys of an item (move it, change its text, volume, fade...). _Not released yet._
+- [`timeline.set_keys`](commands/anim.md#timelineset_keys-modifies-state): Add or replace keys of a property track. _Not released yet._
+- [`timeline.set_track`](commands/anim.md#timelineset_track-modifies-state): Rename, mute, unmute or re-aim a track. _Not released yet._
 
 ### [api](commands/api.md)
 
