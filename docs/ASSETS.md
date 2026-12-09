@@ -5,7 +5,8 @@ call (MCP tool, `factoria call`, editor console):
 
 1. **Generate** them with an asset provider (`assets.generate_image`, ...), configured like the LLM providers
    ([AI_PROVIDERS.md](AI_PROVIDERS.md)).
-2. **Import** files made elsewhere (`assets.import`): Aseprite, PSD, OBJ, FBX...
+2. **Import** files made elsewhere (`assets.import`): Aseprite, PSD, OBJ, FBX, animated GIF (`assets.import_gif`;
+   `assets.export_gif` plays a sheet clip back out as a GIF)...
 3. **Write** them directly (`fs.write`), for files the engine already reads (PNG, JPG, WAV, OGG, MP3, glTF, TTF).
 4. **Make** them offline, with no provider and no key: `assets.generate_texture` (materials), `assets.rasterize_svg`
    (pictures written as SVG), `assets.animate_svg` (animations written as code, baked into a sprite sheet),

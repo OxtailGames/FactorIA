@@ -13,6 +13,7 @@
 import:.ase       aseprite
 import:.aseprite  aseprite
 import:.psd       psd
+import:.gif       gif
 import:.obj       obj
 import:.fbx       none      FBX2glTF or Blender converts it; the engine reads the glb they write (target gltf)
 import:.gltf      gltf
@@ -52,6 +53,7 @@ reader:zlib_decompress                  zlib
 reader:parse_signature_file             signature
 reader:decode_ktx2                      ktx2
 reader:decode_hdr                       hdr
+reader:decode_gif                       gif
 reader:parse_skeleton                   gltf
 reader:read_gltf_mesh_bytes             gltf
 reader:Soundfont::from_memory           soundfont

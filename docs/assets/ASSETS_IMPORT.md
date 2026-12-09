@@ -187,7 +187,8 @@ A `.mid` or `.midi` becomes a song document (`assets/music/tune.song.json`), not
 | `license`, `author` | Recorded in the provenance. Pass them for anything you did not make: the credits and the store disclosures read `assets.json`. |
 | `sourceUrl` | The page the file came from. It replaces the local path in `provenance.source`. |
 | `ai` | `true` when an AI made it. Left out when you do not know. |
-| `columns` | Aseprite only: cells per row of the sheet. |
+| `columns` | Aseprite and GIF only: cells per row of the sheet. |
+| `name`, `timing` | GIF only: the name of the clip, and how frame delays that differ are kept (see GIF below). |
 | `overwrite` | Replace files that already exist. Without it an existing file is an error that says so. |
 
 The result lists the files written, the provenance recorded, importer details, warnings (what could not be carried over)
@@ -201,6 +202,7 @@ and next steps with the component settings to use. Each written file gets an `as
 | `.ttf` `.otf` | Copied into `assets/fonts/`. A game that shows Chinese, Japanese, Korean or Arabic ships such a font (see [TEXT.md](../TEXT.md)). |
 | `.glb` `.gltf` | Copied into `assets/models/`, with the `.bin` buffers and images its `uri`s point at (the `.glb` carries its own data; only external files count), keeping their relative paths next to the model (`Textures/colormap.png` lands in `assets/models/Textures/`). Each copied file gets a provenance record. A missing buffer is an error, a missing image a warning. A file with the same name that is already there and identical is shared; a DIFFERENT image is kept, and the result warns (kits often ship different `colormap.png` files under one name), while a DIFFERENT buffer is an `exists` error (a model cannot load another one's geometry): import each kit into its own folder with `path` (`"assets/models/town/"`) or pass `overwrite`. `factoria validate` reports a model whose texture or buffer is missing. |
 | `.aseprite` `.ase` | An image document (`<name>.image.json`) with the file's layers, cels, frames and tags, a cel PNG per layer and frame in `<name>.layers/`, and the sprite sheet baked from it with its `sheet` clips; `flat: true` makes only the PNG sheet (see Aseprite below). |
+| `.gif` | An animated GIF becomes ONE PNG sprite sheet with its `sheet` entry and one clip (see GIF below). `assets.import_gif` is the same importer. |
 | `.psd` | A layered image document (`<name>.image.json`) with one PNG per layer in `<name>.layers/`, and the PNG baked from it (see PSD below). A file whose layers cannot be read imports its merged image as a PNG. |
 | `.obj` (+ `.mtl`, textures) | A `.gltf` with its data embedded, plus the textures next to it. |
 | `.fbx` | A `.glb`, converted by FBX2glTF or Blender (see below). |
@@ -210,7 +212,7 @@ and next steps with the component settings to use. Each written file gets an `as
 | `.hdr` | Copied into `assets/hdri/` (kind `hdri`) after it was checked with the code the renderer loads it with: a Radiance panorama that is equirectangular (twice as wide as tall), at most 8192 x 4096 pixels (4096 x 2048 on WebAssembly), not cut short. A cube cross, a strip of faces or a light probe is an error that names the layout and how to convert it. A picture wider than 4096 is shrunk for the GPU when it is loaded. The sizes are in `details`. Set `SceneSettings.environmentMap` to it (docs/rendering/RENDERING_LIGHTING.md, "The environment map"). |
 | `.mp4` `.m4v` `.mov` `.webm` `.mkv` `.avi` | An `.mpg` in `assets/video/`, converted by ffmpeg (see "Video" below). |
 
-Not supported (the error says what to do instead): `.blend` (export glTF from Blender), `.webp` `.gif` `.psb`
+Not supported (the error says what to do instead): `.blend` (export glTF from Blender), `.webp` `.psb`
 (convert to PNG), `.svg` (`assets.rasterize_svg` makes the PNG), `.flac` `.m4a` `.aac` (convert to OGG or WAV), and SDF/MSDF font atlases.
 
 ### Radiance HDR (`.hdr`)
@@ -234,6 +236,21 @@ channel of its pixel, which is the precision of the format.
 Models do not have to be files: a script can build a mesh at run time with `mesh.create` and keep it as a `.glb` with
 `mesh.save` (a plain `assets/models/` file after that; docs/SCRIPTING.md, "Procedural meshes"). `factoria validate` rejects a
 `mesh:N` id written in a scene or prefab, because the mesh exists only in the running game.
+
+### GIF
+
+`assets.import {"source":"C:/art/walk.gif"}` (or `assets.import_gif {"path":"C:/art/walk.gif","out":"assets/hero_walk.png","name":"walk"}`,
+the same importer) reads an animated GIF with the engine's own decoder (`fa/core/gif.h`: disposal methods, local colour tables,
+transparency, interlacing) and writes the frames as ONE PNG sprite sheet in a grid (`columns` per row, default
+ceil(sqrt(frames))), with a `sheet` entry in `assets.json`: one clip, named `name` (default the file's name), that loops unless
+the GIF has no loop extension. A GIF has a delay per frame and a sheet clip has one `fps`: when the delays are equal that is the
+fps; otherwise `timing` `"exact"` (default) repeats a frame that shows longer (its delay divided by the greatest common
+step of the delays, so one fps plays them as they were; at most 1024 cells, else it falls back to `"average"` and warns) and
+`"average"` keeps every frame once at the average speed. A delay of 10 ms or less is read as 100 ms, as browsers show it. The
+result lists the original delays in `details.frameDurationsMs`. A GIF repeated a number of times (not for ever) loops for
+ever in the clip and the result warns. The way back is `assets.export_gif` ([Checking a sheet](ASSETS_REVIEW.md), "Playing a
+clip out as a GIF"). A malformed or cut-short file is an error that names the file and the byte it fails at; the canvas and
+the pixels of all the frames together are checked against `importLimits` before they are allocated.
 
 ### Aseprite
 

@@ -51,10 +51,12 @@ struct ImportOutput {
 };
 
 struct ImportRequest {
-    stdfs::path source;  // absolute path of the file to import
-    std::string dest;    // project-relative path of files[0] (the folder of the sidecars)
-    int columns = 0;     // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
-    bool flat = false;   // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
+    stdfs::path source;    // absolute path of the file to import
+    std::string dest;      // project-relative path of files[0] (the folder of the sidecars)
+    int columns = 0;       // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
+    bool flat = false;     // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
+    std::string clipName;  // gif: the name of the clip of the sheet ("" = the file's name)
+    std::string timing;    // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
 };
@@ -62,6 +64,10 @@ struct ImportRequest {
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
 // import_aseprite on the bytes of the file (request.source only names it in errors): what the fuzz target `aseprite` calls.
 Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// An animated GIF -> one PNG sprite sheet with a clip (assets_gif.cpp, docs/assets/ASSETS_IMPORT.md, "GIF").
+Result<ImportOutput> import_gif(const ImportRequest& request);
+// What assets.import does, for the commands that are an importer of one format (assets.import_gif): `a` has assets.import's keys.
+Json import_asset_file(const std::string& projectDir, const Json& a);
 Result<ImportOutput> import_obj(const ImportRequest& request);
 // The OBJ reader without the file system: `objText` is the OBJ; a `mtllib` line reads `*mtlText` (and looks for no texture)
 // when it is not null, otherwise the .mtl next to request.source. What import_obj runs; the fuzz target `obj` calls it.
@@ -140,7 +146,9 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
 void register_svg_command(CommandRegistry& registry, const std::string& projectDir);          // assets.rasterize_svg
 void register_animate_svg_command(CommandRegistry& registry, const std::string& projectDir);  // assets.animate_svg
 void register_preview_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.preview_sheet
-void register_check_art_command(CommandRegistry& registry, const std::string& projectDir);      // assets.check_art
+void register_gif_commands(CommandRegistry& registry,
+                           const std::string& projectDir);  // assets.export_gif, assets.import_gif
+void register_check_art_command(CommandRegistry& registry, const std::string& projectDir);  // assets.check_art
 void register_style_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // style.ignore, style.set_role (style_commands.cpp)
 void register_reference_brief_command(

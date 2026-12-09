@@ -6,6 +6,16 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- **GIF in and out (M85).** `assets.export_gif {sheet, clip?, out?, palette?, loop?, scale?, align?, fps?, transparent?}`
+  plays a clip of a sprite sheet out into an animated GIF: one colour table for the whole animation (`palette`
+  `"global"`) or one per frame (`"perFrame"`), a pixel under 50% alpha transparent, each frame stored as the rectangle
+  that changed, a whole-number `scale` (nearest-neighbour), `align` `"baseline"` to line the frames up on one baseline
+  first, and the loop-seam check of `assets.preview_sheet` as a warning. `assets.import_gif {path, out?, name?, columns?,
+  timing?}` (and `assets.import` of a `.gif`, which used to be refused) reads a GIF (disposal methods, local colour
+  tables, transparency, interlacing) into one PNG sprite sheet with its `sheet` entry and a clip; frame delays that
+  differ are kept by repeating the frames that show longer (`timing` `"exact"`) or averaged (`"average"`), and the
+  original delays are in `details.frameDurationsMs`. The codec is `fa/core/gif.h` (`decode_gif`, `encode_gif`), with its
+  own LZW; a malformed file is an error that names the byte it fails at.
 - `play.best_window {session, seconds?, frames?}` (M84) finds the most eventful stretch of a recorded play session: it
   replays the session headless, scores every second (inputs, entities spawned, destroyed and moved, state and widget
   changes, screen change, marks) with weights named in the result, and returns the best window as a grid of frames saved
