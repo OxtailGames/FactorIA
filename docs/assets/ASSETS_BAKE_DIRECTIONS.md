@@ -26,6 +26,7 @@ assets.bake_directions {"model":"assets/models/crate.model.json","out":"assets/s
 | `clips`, `fps` | The clips of a glTF to bake (default: all of them; `[]` = one still frame) and the frames per second (default 12, at most the project's `physics.fixedHz`). A clip takes its duration x `fps` frames. A model with no clips bakes one still frame named `idle`. |
 | `pixelSize` | Pixel-art mode: the model is drawn at `size` x `pixelSize`, reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel of the sprite. `size` x `pixelSize` is at most 2048. |
 | `palette` | Limits the colours: a built-in name (`pc16`, `grey8`...), a project palette file or `"style"` (the palette of the `style` in `assets.json`). |
+| `prefab` | `true` or `{kind?, collider?, out?}`: also write a prefab per sheet (see "Prefabs for top-down and isometric games"). |
 | `knobs`, `variants` | For a model document: the knob values, and a kit of up to 24 `{name, knobs}` variants, one sheet each (the variant's knobs go over `knobs`). A glTF has neither. |
 
 How the picture is made:
@@ -49,3 +50,46 @@ and `nextSteps` to play it. The recipe is recorded, so `assets.regenerate` makes
 
 Like `assets.bake_sheet`, it needs a GPU (a headless Linux needs Mesa's llvmpipe; without one the error code is `no_gpu`) and runs in a
 child `factoria call` process when the process already holds the graphics device (the editor, an MCP session with graphics).
+
+### Prefabs for top-down and isometric games
+
+`prefab: true` (or `{kind, collider, out}`) writes, next to every sheet, `<sheet without .png>.prefab.json` (`factoria.prefab/1`): one
+entity ready to place with `scene.spawn {"prefab": "assets/sprites/tower.prefab.json"}` or a scene entry `{"prefab": ...}`. With
+`variants` each sheet has its own prefab. `out` names the prefab (ending in `.prefab.json`; with `variants` it becomes
+`<out without .prefab.json>_<variant name>.prefab.json`). The prefab is part of the sheet's recipe, so `assets.regenerate` of the
+sheet writes it again; `overwrite: true` (which regenerate passes) replaces the prefab too, and with it any change made to it by hand.
+
+| What the entity has | How it is made |
+|---|---|
+| `Sprite` | The sheet, `size` = one cell, `pivot` = the model's ground point (the sheet's `pivot` flipped to count from the bottom-left), `layer` 0, `pixelArt` as baked. Sprites of one layer sort by `position.y` (lower on top): the entity stands on the middle of its footprint, so a character in front of a building (lower `y`) is drawn over it and one behind it is drawn under. |
+| `SpriteAnimator` | `clip` = the first clip of the sheet (`idle_s` for a still model). |
+| `Collider2D` | The model's footprint (below). It is a static collider: add a `RigidBody2D` for a body that moves. |
+| `ShadowCaster2D` | A `polygon` of about 16 points at most traced from the baked silhouette (the first clip's first frame, from every direction together), in local units from the pivot, so a `Light2D` with `castShadows` throws the shadow of the building. |
+
+**Kind.** `kind` says how the camera sees the ground and defaults from `angle`: 60 degrees or more is `topdown`, 20 to 60 `isometric`,
+less `side`.
+
+- `topdown`: the collider is the ground rectangle of the model's box as it is drawn (x extent by z extent).
+- `isometric`: the same rectangle with its depth foreshortened by `sin(angle)`, as the camera sees the ground (a 2 x 1 slab at 30 degrees is 4 : 1).
+- `side`: the body of the model, width by height, standing on the pivot (`offset.y` = half the height). For a platformer.
+
+**Collider.** `collider` is `auto` (default), `box`, `circle`, `capsule` or `none` (no collider; `polygon` does not exist: `Collider2D`
+has no polygon shape). `auto` picks a `circle` for a round, near-square footprint (the model's vertices lie on the ellipse of its box,
+as a cylinder's do, and its sides differ by less than a quarter), a `capsule` for a long round one that is deeper than wide (a
+`Collider2D` capsule stands upright), and a `box` otherwise (always in `side`). A circle takes the shorter side of the footprint as its
+diameter. The collider is measured with the model facing `s`: it does not turn with the directions. Sizes are in world units: texture
+pixels, or pixels divided by the style's `texelsPerUnit` when the project's `style` sets one. A model with no width or no depth fails
+before anything is drawn (`/prefab`, "footprint"); `collider: "none"` skips the check.
+
+**Facing.** The prefab starts on one clip. A game picks the clip of the way a character faces by name, `<clip>_<direction>`: with 8
+directions a character walking to the north-east plays `walk_ne` (`entity.spriteAnimator.play("walk_ne")`, or set `SpriteAnimator.clip`).
+The directions go clockwise from the camera-facing one, `360 / directions` degrees apart: for 8, `s` 0, `se` 45, `e` 90... as listed under
+`directions` above (`s` faces the camera, `e` the right of the picture, `n` away from it, `w` the left). A script rounds the heading of
+the character to the nearest of them.
+
+```
+assets.bake_directions {"model":"assets/models/tower.model.json","out":"assets/sprites/tower.png","directions":1,"angle":30,"size":96,"prefab":true}
+assets.bake_directions {"model":"assets/models/knight.glb","out":"assets/sprites/knight.png","directions":8,"angle":60,"size":48,"prefab":{"collider":"circle"}}
+```
+
+The result lists the prefab as `prefab` in the sheet's entry. A perspective picture is measured at the ground point, which a warning says.

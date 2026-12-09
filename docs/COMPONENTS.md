@@ -2940,9 +2940,9 @@ Bake a 3D model (a model document with knobs, or a glTF with clips) from 4, 8 or
 
 Capabilities: read, writeProject
 
-Draws the model with the engine's own renderer (its real materials, one directional light, the glTF's animation clips) from `directions` compass directions and writes one PNG sprite sheet per variant under assets/, with its `sheet` entry, provenance and recipe in assets.json. The model turns and the camera stays, so the light stays on the same side of the picture, as in a real 2D game; direction s shows the model's +Z side to the camera, e turns it to face the right of the picture, n away from the camera, w to the left. Example: {"model":"assets/models/knight.glb","out":"assets/sprites/knight.png","directions":8,"angle":30,"size":64,"pixelSize":2,"palette":"pc16"}
+Draws the model with the engine's own renderer (its real materials, one directional light, the glTF's animation clips) from `directions` compass directions and writes one PNG sprite sheet per variant under assets/, with its `sheet` entry, provenance and recipe in assets.json. The model turns and the camera stays, so the light stays on the same side of the picture, as in a real 2D game; direction s shows the model's +Z side to the camera, e turns it to face the right of the picture, n away from the camera, w to the left. Example: {"model":"assets/models/knight.glb","out":"assets/sprites/knight.png","directions":8,"angle":30,"size":64,"pixelSize":2,"palette":"pc16","prefab":true}
 
-Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 = the 16-wind names in lower case (s, sse, se, ese, e, ene, ne, nne, n, nnw, nw, wnw, w, wsw, sw, ssw). Each (clip, direction) is a clip of the sheet entry named <clip>_<direction> (a clip with several frames starts on a new row), and the entry gains `directions` (the names) and `baked` ({from, angle, projection, knobs}). A glTF bakes every clip it has (`clips` picks some; frames = duration x `fps`); a model document, or a glTF with no clips, bakes one still frame named idle. `angle` is the camera's elevation: 0 = side view, 30 = default, 90 = straight down. One camera zoom and one look-at point are fitted to everything the variant draws (every clip, direction and frame), so the sprite keeps its size while it turns; the cell is size x size pixels and the ground point of the model is the sheet's `pivot`. With `pixelSize` the model is drawn at size x pixelSize, reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel; `palette` (a built-in name, a project file or "style") limits the colours to it. The light comes from the style guide's lightDirection (default 135, upper left). `variants` bakes a kit: one sheet per variant, <out without .png>_<name>.png, the document's knobs overridden by `knobs` and then by the variant's. Needs a GPU, like assets.bake_sheet, and runs in a child process when this one already holds the graphics device. The result lists `sheets` ({path, clips, directions, cell, pivot, frames, variant?}) and `warnings` (a direction that draws nothing, a model that touches the cell edge, a clip whose loop shows a seam).
+Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 = the 16-wind names in lower case (s, sse, se, ese, e, ene, ne, nne, n, nnw, nw, wnw, w, wsw, sw, ssw). Each (clip, direction) is a clip of the sheet entry named <clip>_<direction> (a clip with several frames starts on a new row), and the entry gains `directions` (the names) and `baked` ({from, angle, projection, knobs}). A glTF bakes every clip it has (`clips` picks some; frames = duration x `fps`); a model document, or a glTF with no clips, bakes one still frame named idle. `angle` is the camera's elevation: 0 = side view, 30 = default, 90 = straight down. One camera zoom and one look-at point are fitted to everything the variant draws (every clip, direction and frame), so the sprite keeps its size while it turns; the cell is size x size pixels and the ground point of the model is the sheet's `pivot`. With `pixelSize` the model is drawn at size x pixelSize, reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel; `palette` (a built-in name, a project file or "style") limits the colours to it. The light comes from the style guide's lightDirection (default 135, upper left). `variants` bakes a kit: one sheet per variant, <out without .png>_<name>.png, the document's knobs overridden by `knobs` and then by the variant's. Needs a GPU, like assets.bake_sheet, and runs in a child process when this one already holds the graphics device. `prefab` also writes <sheet without .png>.prefab.json (factoria.prefab/1) per sheet: a Sprite (pivot at the ground point) and a SpriteAnimator on the sheet's first clip, a Collider2D from the model's footprint (topdown: its ground rectangle as is; isometric: the depth foreshortened by sin(angle); side: the body, standing on the pivot), and a ShadowCaster2D polygon traced from the baked silhouette; the recipe records it, so assets.regenerate makes both. The result lists `sheets` ({path, clips, directions, cell, pivot, frames, variant?, prefab?}) and `warnings` (a direction that draws nothing, a model that touches the cell edge, a clip whose loop shows a seam).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2958,7 +2958,8 @@ Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 
 | `palette` | string | no | Limits the colours: a built-in palette name (pc16, grey8...), the project path of a palette file or image, or "style" for the palette of assets.json style. |
 | `knobs` | object | no | A model document's knob values {name: value}; the same for every variant unless it overrides them. |
 | `variants` | array | no | A kit: one sheet per variant of the model document. |
-| `overwrite` | boolean | no | Replace the sheets when they already exist. Default false. |
+| `prefab` | any | no | true or an object: also write a prefab per sheet (<sheet without .png>.prefab.json) with a Sprite and SpriteAnimator, a Collider2D from the model's footprint and a ShadowCaster2D traced from the silhouette. |
+| `overwrite` | boolean | no | Replace the sheets (and their prefabs) when they already exist. Default false. |
 | `ai` | boolean | no | Override the AI disclosure. Default: true when the model is recorded as AI-made in assets.json. |
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the sheets for the provenance record. Default "CC0-1.0". |
@@ -3174,6 +3175,30 @@ Layer types: rect {x,y,w,h} (x,y = top-left), roundRect {x,y,w,h,radius}, circle
 | `layers` | array | yes | Drawn in order, later on top. Each has a `type` (rect, roundRect, circle, ellipse, polygon, text) and the fields listed in the command description. |
 | `path` | string | no | PNG to write the icon to. Default: factoria.json `icon`, else assets/icon.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `foreground` | any | no | PNG for the Android adaptive-icon foreground, or false to skip it. Default: export.android.adaptiveIcon.foreground, else assets/icon_fg.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `assets.export_gif` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Play a clip of a sprite sheet out into an animated GIF (palette, loop, integer scale, baseline alignment), with the loop-seam check.
+
+Capabilities: read, writeProject
+
+Cuts the frames of `sheet` with the grid of its `sheet` entry in assets.json (assets.slice_sheet, assets.bake_sheet, assets.animate_svg or assets.import_gif record it), takes the frames of `clip` at the clip's fps (no `clip`: the only clip of the sheet, or every frame when it has none; several clips need a name) and writes an animated GIF next to the sheet (`out` names another file; assets.json is not changed). `palette` "global" (default) is one colour table for the whole animation, "perFrame" one per frame; `scale` enlarges the pixels by a whole number; `align` "baseline" lines the frames up on one baseline. A looping clip gets the loop-seam check of assets.preview_sheet as a warning. Example: {"sheet":"assets/hero.png","clip":"walk","scale":4,"align":"baseline"}. Details: docs/assets/ASSETS_REVIEW.md, "Playing a clip out as a GIF".
+
+ Colours are merged without dithering, a pixel under 50% alpha is transparent (`transparent` false ignores alpha), and each frame is stored as the rectangle that changed. `align` "baseline" is image.sheet_fix's "feet" pivot, keeping a walk's real motion, so a sprite that jitters in the sheet stands still in the GIF; the default "none" writes the frames as the sheet has them. A GIF counts hundredths of a second: delays are rounded on the running total so the clip keeps its length, and the result warns above 50 fps (browsers draw a delay under 20 ms at 100 ms). `loop` is the repeat count stored in the file (0 for ever, -1 none). The GIF replaces a file that is there.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `sheet` | string | yes | Project-relative sprite sheet image whose `sheet` entry in assets.json says its grid and clips. Path the command reads. |
+| `clip` | string | no | The clip to export. Default: the only clip of the sheet, or all its frames when it has none; a sheet with several clips needs one named (a misspelled name lists the clips with a suggestion). |
+| `out` | string | no | Project-relative .gif to write; an existing file is replaced. Default: <sheet>.gif, or <sheet>_<clip>.gif, next to the sheet. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `palette` | string ["global","perFrame"] | no | global: one colour table for all frames (no flicker, 255 colours in all). perFrame: a table per frame (255 colours each). Default "global". |
+| `loop` | integer | no | Repeat count stored in the file: 0 plays for ever, N repeats N times, -1 stores none (plays once). Default: 0 for a looping clip, -1 for a clip with loop false. |
+| `scale` | integer | no | Whole-number enlargement of every pixel (nearest-neighbour). Default 1. |
+| `align` | string ["baseline","none"] | no | baseline: line the frames up on one baseline and column (feet) before writing. none: the frames as the sheet has them. Default "none". |
+| `fps` | number | no | Playback speed in frames per second. Default: the clip's fps, or 10 for a sheet without clips. |
+| `transparent` | boolean | no | A pixel under 50% alpha is transparent in the GIF. false: alpha is ignored and every pixel is opaque. Default true. |
 
 ### `assets.generate_image` (modifies state)
 
@@ -3436,6 +3461,7 @@ Copies or converts `source` (an absolute path on this machine, or relative to th
 
 Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 
+- .gif: an animated GIF becomes ONE PNG sprite sheet with a `sheet` entry and one clip (its frames in a grid, the frame delays kept as repeated frames or as the average speed; `name` names the clip, `timing` "exact" or "average"; assets.import_gif is the same importer; assets.export_gif goes the other way).
 - .aseprite .ase: becomes an image document (<name>.image.json, one PNG per layer and changing cel in <name>.layers/) and the sprite sheet is baked from it: layers (hidden ones kept hidden; groups are flattened, their visibility and opacity kept), cels (a cel the file links to an earlier frame is a `link`), frame durations, tags (name, range, direction, repeat count) and blend modes. An indexed file stays an INDEXED document with its palette when the colors fit (opaque, at most 81); otherwise the layers are pixels layers and the result says why. Tags become the clips of the baked sheet's `sheet` entry (frames in a grid, `columns` per row, default ceil(sqrt(cells)); a reverse, ping-pong or repeated tag gets extra cells so it plays that way), so a SpriteAnimator plays a tag by clip name. A file with one frame and no tags bakes a plain PNG. Edit the result with image.* (image.pixel, image.draw, image.edit and image.paint take a `frame`; image.frame.* and image.tag.* change the animation). Not kept: tilemap layers, reference layers, cel z-indexes, the blend mode of a group and the 'divide' blend mode (the result warns). Pass flat: true for the old result: ONE PNG sprite sheet and the `sheet` entry of assets.json (columns, rows, frameWidth, frameHeight, frames and a clip per tag, fps from the frame durations), no document and no layers; hidden layers are left out, blend modes other than normal are drawn as normal and ping-pong or reverse tags become forward clips (the result says so). The result lists the Sprite and SpriteAnimator settings that play the sheet.
 - .psd: the layers become an image document (<name>.image.json, one PNG per layer in <name>.layers/; names, opacity, visibility, blend modes, clipping, groups and layer masks are kept) and the PNG is baked from it; a file whose layers cannot be read imports its merged image as a PNG with a warning.
 - .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals give flat shading, and the result has the bounds so you can scale it.
@@ -3457,7 +3483,32 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | `ai` | boolean | no | Set true when AI made the content elsewhere (Steam's AI disclosure reads it). Leave out when unknown. |
 | `columns` | integer | no | Aseprite only: frames per row of the baked sprite sheet (default ceil(sqrt(frames))); recorded as `sheet.columns` of the document. |
 | `flat` | boolean | no | Aseprite only: skip the image document and write ONE PNG sprite sheet with its `sheet` entry (the layers are flattened, a ping-pong or reverse tag becomes a forward clip). Default false. |
+| `name` | string | no | .gif only: the name of the clip in the sheet entry. Default: the file's name. |
+| `timing` | string ["exact","average"] | no | .gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed. Default "exact". |
 | `overwrite` | boolean | no | Replace files that already exist. Default false. |
+
+### `assets.import_gif` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept.
+
+Capabilities: read, writeProject
+
+Reads the GIF at `path` (an absolute path on this machine, or relative to the project) with the engine's own decoder (disposal methods, local colour tables, transparency, interlacing) and writes the frames as ONE PNG sprite sheet in a grid (`columns` per row, default ceil(sqrt(frames))) with a `sheet` entry in assets.json: one clip named `name` (default the file's name), looping unless the GIF has no loop extension. GIF delays are per frame, a sheet clip has one fps: when the delays are all equal that is the fps; otherwise `timing` "exact" (default) repeats a frame that shows longer (its delay divided by the greatest common step, so the sheet plays the same at one fps; at most 1024 cells, else the result falls back to "average" and warns) and "average" keeps every frame once at the average speed. A delay of 10 ms or less is read as 100 ms, as browsers do. The result lists the original delays (`details.frameDurationsMs`) and the Sprite and SpriteAnimator settings that play the sheet. It is the importer of assets.import for a .gif (the same options, plus `license`, `author`, `sourceUrl`, `ai`, `overwrite`). Bring a sheet back out with assets.export_gif. Example: {"path":"C:/art/walk.gif","out":"assets/hero_walk.png","name":"walk"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The GIF to import: an absolute path on this machine, or a path relative to the project folder. Not a URL. Path the command reads. |
+| `out` | string | no | Where the sheet PNG lands, under assets/ (a path ending in / is a folder). Default: assets/<the GIF's file name>.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | no | Name of the clip in the sheet entry. Default: the GIF's file name. |
+| `columns` | integer | no | Frames per row of the sheet. Default ceil(sqrt(frames)). |
+| `timing` | string ["exact","average"] | no | exact: a frame that shows longer is repeated so one fps plays the delays as they were. average: every frame once, at the average speed. Default "exact". |
+| `overwrite` | boolean | no | Replace the PNG when it already exists. Default false. |
+| `license` | string | no | License or terms of the GIF, recorded in assets.json. |
+| `author` | string | no | Who made it. Recorded in assets.json for the credits. |
+| `sourceUrl` | string | no | Where the GIF came from (a page URL). Recorded as the provenance source instead of the local path. |
+| `ai` | boolean | no | Set true when AI made the GIF elsewhere (Steam's AI disclosure reads it). Leave out when unknown. |
 
 ### `assets.list`
 

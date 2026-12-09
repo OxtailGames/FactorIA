@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -18,11 +19,19 @@ struct DirectionsSheet {
     Json sheet;           // the `sheet` entry recorded in assets.json (clips, directions, baked)
     Json knobs;           // {knob: value} of the model as it was drawn (an empty object for a glTF)
     std::array<double, 3> boundsMin{}, boundsMax{};  // the model's box in its own units (bind pose), before it turns
-    std::array<double, 2> pivot{};                   // where the model stands on the ground in the cell, 0..1 from the top-left
-    int cellWidth = 0, cellHeight = 0;               // pixels of one cell
+    std::array<double, 2> pivot{};      // where the model stands on the ground in the cell, 0..1 from the top-left
+    int cellWidth = 0, cellHeight = 0;  // pixels of one cell
     double fps = 12;
     std::vector<std::string> directions;  // the compass names, in the order they were drawn
     std::vector<std::string> clips;       // the clips of the sheet entry ("<clip>_<direction>")
+    double angle = 30;                    // the camera elevation, degrees
+    bool pixelArt = false;                // the sheet was baked with `pixelSize`
+    double pixelsPerUnit = 0;  // cell pixels per unit of the model's own space (at the look-at point: the ground point)
+    double footprintRoundness =
+        0;  // largest (x/a)^2 + (z/b)^2 of the vertices over the box's half extents: 1 round, 2 a box
+    std::vector<std::uint8_t>
+        silhouette;  // cellWidth x cellHeight, 1 where the first clip's first frame, from any direction, is solid; only with `prefab`
+    std::string prefab;  // the prefab written next to the sheet (project-relative); empty without `prefab`
 };
 
 struct DirectionsBake {
