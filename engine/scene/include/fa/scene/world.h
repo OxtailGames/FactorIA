@@ -90,6 +90,16 @@ public:
     void flush();                      // apply deferred destroys
     bool alive(Entity e) const;
     bool pending_destroy(Entity e) const;
+    // The edit revision of `e` (0 for a dead or null entity): a number that changes whenever something changes that a command, the
+    // editor or a script can change on that entity: a component added or removed, a reflected patch (patch_component, so
+    // scene.set_component, entity.set and the Inspector), set_id, set_active, set_parent, set_world_position and bump_revision().
+    // It is drawn from one counter of the world that never goes down, not from a counter per entity, so an entity created later at
+    // the same index, or the same id, never shows a revision an older one had. Reading (const get, info, to_json) never moves it, and
+    // neither does what the simulation writes every frame through a mutable reference (physics, animation, a script's field
+    // assignment): a revision answers "did somebody edit this", not "did it move". Not saved in scene files; it costs one
+    // increment, no allocation. A caller that writes component memory itself on behalf of an edit calls bump_revision(e).
+    std::uint64_t entity_revision(Entity e) const;
+    void bump_revision(Entity e);
     std::size_t entity_count() const;
     std::size_t index_bound()
         const;  // highest Entity::index ever allocated + 1 (freed indices stay counted): the size of a table indexed by Entity::index

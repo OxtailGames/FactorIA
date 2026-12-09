@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
 
 ## Unreleased
 
+- **Entity revisions (M87).** `scene.get_entity` and `scene.list_entities` return a `revision` per entity, and `scene.set_component`, `scene.remove_component`, `scene.set_parent` and `scene.destroy` take an optional `expectedRevision`: when somebody else (another chat, the Inspector, a script) changed the entity since it was read, the call changes nothing and fails with `stale_revision`, whose hint carries the current component or entity. Without it nothing changes.
+
 ## 0.52.0
 
 Timelines (M86): a `*.timeline.json` document that puts camera and entity moves, animations, text cards with per-word timing, fades, sounds, music, script events and allowed commands on one clock; it plays in the game and records to video, and the editor's Timeline panel edits it with undo. `audio.beats` finds the beats and bars of any music, `timeline.snap` moves cuts onto them, and `video.check` and `play.check` find black or frozen stretches, unreadable text, unsafe margins and bad sound levels in a recording without anyone watching.

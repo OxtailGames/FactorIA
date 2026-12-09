@@ -143,3 +143,119 @@ TEST_CASE("scene.set_parent: positionReset says the child went to the slot of a 
     REQUIRE(r.ok);
     CHECK_FALSE(r.result.contains("positionReset"));
 }
+
+// ---- expectedRevision (scene.get_entity / list_entities `revision`; set_component, remove_component, set_parent, destroy)
+TEST_CASE("expectedRevision: a stale scene.set_component fails with stale_revision and the current value, a fresh one "
+          "passes") {
+    Session s;
+    auto rev = [&](const char* id) {
+        CommandResult g = s.call("scene.get_entity", (std::string("{\"id\":\"") + id + "\"}").c_str());
+        REQUIRE_MESSAGE(g.ok, g.error.dump());
+        REQUIRE(g.result.contains("revision"));
+        return g.result["revision"].get<std::uint64_t>();
+    };
+    const std::uint64_t r1 = rev("box");
+    CommandResult list = s.call("scene.list_entities", "{}");
+    REQUIRE(list.ok);
+    bool listed = false;
+    for (const Json& e : list.result["entities"])
+        if (e["id"] == "box") listed = e["revision"].get<std::uint64_t>() == r1;
+    CHECK(listed);
+    CHECK(rev("box") == r1);  // reading changes nothing
+
+    // Somebody else edits the entity.
+    CommandResult other =
+        s.call("scene.set_component", R"({"id":"box","component":"Transform","fields":{"position":[7,0,0]}})");
+    REQUIRE_MESSAGE(other.ok, other.error.dump());
+    const std::uint64_t r2 = rev("box");
+    CHECK(r2 > r1);
+    CHECK(other.result["revision"].get<std::uint64_t>() == r2);
+
+    // A stale write is refused, changes nothing and teaches.
+    CommandResult stale = s.call(
+        "scene.set_component",
+        (std::string(R"({"id":"box","component":"Transform","fields":{"position":[99,0,0]},"expectedRevision":)") +
+         std::to_string(r1) + "}")
+            .c_str());
+    CHECK(!stale.ok);
+    CHECK(stale.error["code"] == "stale_revision");
+    const std::string msg = stale.error["message"].get<std::string>();
+    CHECK(msg.find(std::to_string(r2)) != std::string::npos);
+    const std::string hint = stale.error["hint"].get<std::string>();
+    CHECK(hint.find("Transform") != std::string::npos);
+    CHECK(hint.find("[7.0,0.0,0.0]") != std::string::npos);  // the current value
+    CHECK(hint.find("scene.get_entity") != std::string::npos);
+    CHECK(rev("box") == r2);  // a refused call moves nothing
+    CommandResult still = s.call("scene.get_entity", R"({"id":"box"})");
+    CHECK(still.result["components"]["Transform"]["position"][0] == 7.0);
+
+    // The current revision passes, and the answer carries the next one.
+    CommandResult fresh = s.call(
+        "scene.set_component",
+        (std::string(R"({"id":"box","component":"Transform","fields":{"position":[8,0,0]},"expectedRevision":)") +
+         std::to_string(r2) + "}")
+            .c_str());
+    REQUIRE_MESSAGE(fresh.ok, fresh.error.dump());
+    CHECK(fresh.result["revision"].get<std::uint64_t>() > r2);
+
+    // Without the field nothing is checked.
+    CommandResult plain =
+        s.call("scene.set_component", R"({"id":"box","component":"Transform","fields":{"position":[9,0,0]}})");
+    CHECK(plain.ok);
+
+    // A bad value is refused with its pointer, and SceneSettings has no revision to compare.
+    CommandResult bad =
+        s.call("scene.set_component", R"({"id":"box","component":"Transform","fields":{},"expectedRevision":-1})");
+    CHECK(!bad.ok);
+    CHECK(bad.error["message"].get<std::string>().find("/expectedRevision") != std::string::npos);
+    CommandResult settings =
+        s.call("scene.set_component", R"({"component":"SceneSettings","fields":{},"expectedRevision":1})");
+    CHECK(!settings.ok);
+    CHECK(settings.error["code"] == "invalid_argument");
+}
+
+TEST_CASE(
+    "expectedRevision: remove_component, set_parent and destroy refuse a stale revision and accept the current one") {
+    Session s;
+    auto rev = [&](const char* id) {
+        return s.call("scene.get_entity", (std::string("{\"id\":\"") + id + "\"}").c_str())
+            .result["revision"]
+            .get<std::uint64_t>();
+    };
+    REQUIRE(s.call("scene.set_component", R"({"id":"box","component":"Sprite","fields":{}})").ok);
+    const std::uint64_t old = rev("box");
+    REQUIRE(s.call("scene.set_component", R"({"id":"box","component":"Sprite","fields":{"layer":3}})").ok);
+    const std::uint64_t now = rev("box");
+    CHECK(now > old);
+    auto with = [](const char* base, std::uint64_t r) {
+        Json j = Json::parse(base);
+        j["expectedRevision"] = r;
+        return j;
+    };
+
+    CommandResult rm =
+        s.engine.commands().call("scene.remove_component", with(R"({"id":"box","component":"Sprite"})", old));
+    CHECK(!rm.ok);
+    CHECK(rm.error["code"] == "stale_revision");
+    CHECK(rm.error["hint"].get<std::string>().find("\"layer\":3") != std::string::npos);
+    CHECK(s.call("scene.get_entity", R"({"id":"box"})").result["components"].contains("Sprite"));
+
+    CommandResult mv =
+        s.engine.commands().call("scene.set_parent", with(R"({"id":"kid","parent":"box"})", rev("kid") - 1));
+    CHECK(!mv.ok);
+    CHECK(mv.error["code"] == "stale_revision");
+    CHECK(mv.error["hint"].get<std::string>().find("\"id\":\"kid\"") != std::string::npos);
+    CHECK(s.call("scene.get_entity", R"({"id":"kid"})").result.contains("parent") == false);
+    CommandResult mv2 =
+        s.engine.commands().call("scene.set_parent", with(R"({"id":"kid","parent":"box"})", rev("kid")));
+    REQUIRE_MESSAGE(mv2.ok, mv2.error.dump());
+    CHECK(mv2.result["revision"].get<std::uint64_t>() == rev("kid"));
+
+    CommandResult kill = s.engine.commands().call("scene.destroy", with(R"({"id":"kid"})", rev("kid") - 1));
+    CHECK(!kill.ok);
+    CHECK(kill.error["code"] == "stale_revision");
+    CHECK(s.call("scene.get_entity", R"({"id":"kid"})").ok);
+    CHECK(s.engine.commands().call("scene.remove_component", with(R"({"id":"box","component":"Sprite"})", now)).ok);
+    CHECK(s.engine.commands().call("scene.destroy", with(R"({"id":"kid"})", rev("kid"))).ok);
+    CHECK(!s.call("scene.get_entity", R"({"id":"kid"})").ok);
+}

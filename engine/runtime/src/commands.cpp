@@ -89,6 +89,84 @@ Json merge_fields(const void* current, const TypeInfo& type, const Json& patch) 
     return out;
 }
 
+// The optional `expectedRevision` of the scene commands that edit one entity (scene.set_component, remove_component, destroy,
+// set_parent): the `revision` scene.get_entity returned. Returns false when it is absent (or null); a value that is not a whole
+// number from 0 is refused here, before anything else is done, with its JSON pointer.
+bool read_expected_revision(const Json& a, std::uint64_t& out) {
+    if (!a.is_object() || !a.contains("expectedRevision") || a["expectedRevision"].is_null()) return false;
+    const Json& v = a["expectedRevision"];
+    bool ok = false;
+    if (v.is_number_unsigned()) {
+        out = v.get<std::uint64_t>();
+        ok = true;
+    } else if (v.is_number_integer()) {
+        const std::int64_t n = v.get<std::int64_t>();
+        ok = n >= 0;
+        if (ok) out = std::uint64_t(n);
+    } else if (v.is_number_float()) {
+        const double d = v.get<double>();  // a script's number: whole and exact in a double
+        ok = d >= 0.0 && d < 9007199254740992.0 && d == std::floor(d);
+        if (ok) out = std::uint64_t(d);
+    }
+    if (!ok)
+        throw CommandError("invalid_argument",
+                           "/expectedRevision: must be a whole number from 0 (the `revision` of the entity), got " +
+                               v.dump() + ".",
+                           "Read the entity with scene.get_entity (or scene.list_entities) and pass its `revision` "
+                           "unchanged, or leave expectedRevision out.");
+    return true;
+}
+
+// A JSON text for a hint, cut at `kMaxHintJson` characters: a Tilemap or a Script's props can be large.
+std::string clipped_json(const Json& j) {
+    constexpr std::size_t kMaxHintJson = 2048;
+    std::string text = j.dump();
+    if (text.size() > kMaxHintJson) text = text.substr(0, kMaxHintJson) + "... (cut; scene.get_entity has all of it)";
+    return text;
+}
+
+// The entity as scene.list_entities lists it, plus its revision: what a stale destroy or set_parent shows.
+Json entity_summary(const World& world, Entity e) {
+    const EntityInfo& inf = world.info(e);
+    Json j = Json::object({{"id", inf.id}, {"name", inf.name}, {"revision", world.entity_revision(e)}});
+    j["tags"] = inf.tags;
+    j["active"] = inf.active;
+    Json cs = Json::array();
+    for (const TypeInfo* t : world.components_of(e))
+        if (t->name != "EntityInfo" && t->name != "Transform") cs.push_back(t->name);
+    j["components"] = cs;
+    if (Entity p = world.parent(e)) j["parent"] = world.id_of(p);
+    return j;
+}
+
+// Fails with `stale_revision` when `a` carries an expectedRevision that is not the entity's current revision. With `component`
+// the hint carries that component's current JSON (set_component, remove_component), otherwise the entity's summary.
+// Nothing has been changed when it throws.
+void check_expected_revision(const World& world, Entity e, const Json& a, const TypeInfo* component = nullptr) {
+    std::uint64_t expected = 0;
+    if (!read_expected_revision(a, expected)) return;
+    const std::uint64_t current = world.entity_revision(e);
+    if (expected == current) return;
+    std::string now;
+    if (component) {
+        if (world.get(e, *component))
+            now = "Current " + component->name + ": " +
+                  clipped_json(component_to_json(world, e, *component, true, false)) + ".";
+        else
+            now = "The entity has no " + component->name + " component now.";
+    } else {
+        now = "Current entity: " + clipped_json(entity_summary(world, e)) + ".";
+    }
+    const std::string& id = world.id_of(e);
+    throw CommandError(
+        "stale_revision",
+        "Entity '" + id + "' changed since you read it: expectedRevision is " + std::to_string(expected) +
+            " but its revision is " + std::to_string(current) + ". Nothing was changed.",
+        now + " Read it again (scene.get_entity), apply your change on top of what is there now and send "
+              "the new `revision`; leave expectedRevision out to overwrite without the check.",
+        Json::object({{"id", id}, {"revision", current}, {"expectedRevision", expected}}));
+}
+
 }  // namespace
 
 // scene.set_component on `world`: `a` is {id, component, fields?, merge?}.
@@ -99,6 +177,10 @@ Json set_component(World& world, const Json& a) {
         const bool noId =
             !a.contains("id") || a["id"].is_null() || (a["id"].is_string() && a["id"].get<std::string>().empty());
         if (settings && settings->name == "SceneSettings" && noId) {
+            if (a.contains("expectedRevision") && !a["expectedRevision"].is_null())
+                throw CommandError("invalid_argument",
+                                   "/expectedRevision: the scene's SceneSettings have no revision, only entities do.",
+                                   "Leave expectedRevision out when writing SceneSettings (no `id`).");
             Json fields = a.contains("fields") ? a["fields"] : Json::object();
             if (a.value("merge", false)) fields = merge_fields(&world.settings(), *settings, fields);
             auto r = patch_settings(world, fields);
@@ -115,6 +197,7 @@ Json set_component(World& world, const Json& a) {
     Entity e = need_entity(world, a);
     const std::string cname = a["component"].get<std::string>();
     const TypeInfo& t = need_component_type(cname);
+    check_expected_revision(world, e, a, &t);
     Json fields = a.contains("fields") ? a["fields"] : Json::object();
     if (a.value("merge", false)) fields = merge_fields(std::as_const(world).get(e, t), t, fields);
     auto r = patch_component(world, e, t, fields);
@@ -122,8 +205,10 @@ Json set_component(World& world, const Json& a) {
         throw CommandError("invalid_argument", r.error().message,
                            r.error().hint.empty() ? "Use api.components to see the fields of " + t.name + "."
                                                   : r.error().hint);
-    return Json::object(
-        {{"id", world.id_of(e)}, {"component", t.name}, {"value", component_to_json(world, e, t, true, true)}});
+    return Json::object({{"id", world.id_of(e)},
+                         {"component", t.name},
+                         {"value", component_to_json(world, e, t, true, true)},
+                         {"revision", world.entity_revision(e)}});
 }
 
 namespace {
@@ -260,8 +345,9 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
 
     // -------------------------------------------------------------------- scene
     I.commands.add(
-        {"scene.list_entities", "List entities (id, name, tags, components) with optional filters.",
+        {"scene.list_entities", "List entities (id, name, tags, components, revision) with optional filters.",
          "Filters: name (substring, case-insensitive), tag (exact), component (name). limit defaults to 100. "
+         "Each entity carries its `revision` (see scene.get_entity). "
          "Use scene.get_entity for full data. Example: scene.list_entities {\"tag\":\"enemy\",\"limit\":20}",
          parse_schema(R"({"type":"object","properties":{
                "name":{"type":"string","description":"Substring of the entity name or id."},
@@ -294,6 +380,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                 j["name"] = inf.name;
                 j["tags"] = inf.tags;
                 j["active"] = inf.active;
+                j["revision"] = I.world.entity_revision(e);
                 Json cs = Json::array();
                 for (const TypeInfo* t : I.world.components_of(e))
                     if (t->name != "EntityInfo" && t->name != "Transform") cs.push_back(t->name);
@@ -305,21 +392,29 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             return Json::object({{"total", total}, {"count", list.size()}, {"entities", list}});
         });
 
-    I.commands.add({"scene.get_entity",
-                    "Get one entity with every component field (including defaults and runtime values).",
-                    "Accepts the entity id or its name. Example: scene.get_entity {\"id\":\"player\"}",
-                    parse_schema(R"({"type":"object","required":["id"],"properties":{
+    I.commands.add(
+        {"scene.get_entity",
+         "Get one entity with every component field (including defaults and runtime values) and its revision.",
+         "Accepts the entity id or its name. `revision` is the entity's edit revision: a number that changes "
+         "whenever a command, the editor's Inspector, undo or a script adds or removes a component, "
+         "sets component fields, renames or re-ids it, enables or disables it or moves it in the hierarchy "
+         "(not what physics, animation or a script's field assignment write every frame). Pass it as "
+         "`expectedRevision` to scene.set_component, scene.remove_component, scene.set_parent or "
+         "scene.destroy to refuse the edit when somebody else changed the entity since you read it. "
+         "Example: scene.get_entity {\"id\":\"player\"}",
+         parse_schema(R"({"type":"object","required":["id"],"properties":{
                "id":{"type":"string","description":"Entity id (or name)."}}})"),
-                    true, "scene"},
-                   [&I](const Json& a) {
-                       Entity e = need_entity(I.world, a);
-                       EntityJsonOptions o;
-                       o.includeDefaults = true;
-                       o.includeRuntime = true;
-                       Json j = entity_to_json(I.world, e, o);
-                       if (Entity p = I.world.parent(e)) j["parent"] = I.world.id_of(p);
-                       return j;
-                   });
+         true, "scene"},
+        [&I](const Json& a) {
+            Entity e = need_entity(I.world, a);
+            EntityJsonOptions o;
+            o.includeDefaults = true;
+            o.includeRuntime = true;
+            Json j = entity_to_json(I.world, e, o);
+            if (Entity p = I.world.parent(e)) j["parent"] = I.world.id_of(p);
+            j["revision"] = I.world.entity_revision(e);
+            return j;
+        });
 
     I.commands.add(
         {"scene.spawn", "Create an entity from entity JSON, or instantiate a prefab at a position.",
@@ -398,12 +493,17 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
 
     I.commands.add(
         {"scene.destroy", "Destroy an entity and its children.",
-         "Destruction is applied immediately when called outside a frame. Example: scene.destroy {\"id\":\"coin_3\"}",
-         parse_schema(
-             R"({"type":"object","required":["id"],"properties":{"id":{"type":"string","description":"Entity id (or name)."}}})"),
+         "Destruction is applied immediately when called outside a frame. With `expectedRevision` (the `revision` "
+         "scene.get_entity returned) it is refused with code stale_revision when the entity changed since, and the "
+         "hint "
+         "carries the entity as it is now. Example: scene.destroy {\"id\":\"coin_3\"}",
+         parse_schema(R"({"type":"object","required":["id"],"properties":{
+               "id":{"type":"string","description":"Entity id (or name)."},
+               "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check."}}})"),
          false, "scene"},
         [&I](const Json& a) {
             Entity e = need_entity(I.world, a);
+            check_expected_revision(I.world, e, a);
             std::string id = I.world.id_of(e);
             I.world.destroy(e);
             if (!I.inFrame) I.world.flush();
@@ -429,15 +529,20 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "children (0 = first; index 0 on the last child makes it first); an index below 0 or above the number of "
          "other children is refused, and `index` needs a parent (top-level order is creation order). Scene files keep "
          "the order. A parent that is the entity itself or one of its children is refused (a cycle), and so is an "
-         "entity being destroyed this frame or a new parent being destroyed.",
+         "entity being destroyed this frame or a new parent being destroyed. With `expectedRevision` (the `revision` "
+         "scene.get_entity returned for the moved entity) the move is refused with code stale_revision when that "
+         "entity "
+         "changed since; the hint carries the entity as it is now, and the result carries its new `revision`.",
          parse_schema(R"({"type":"object","required":["id"],"properties":{
                "id":{"type":"string","description":"Entity id (or name) to move."},
                "parent":{"type":["string","null"],"description":"New parent's id (or name); null or empty = top level."},
                "keepWorldTransform":{"type":"boolean","default":true,"description":"true = keep the world position, rotation and scale (the local Transform changes); false = keep the local Transform."},
-               "index":{"type":"integer","minimum":0,"description":"Place among the new parent's other children (0 = first). Omitted = last. Needs a parent."}}})"),
+               "index":{"type":"integer","minimum":0,"description":"Place among the new parent's other children (0 = first). Omitted = last. Needs a parent."},
+               "expectedRevision":{"type":"integer","minimum":0,"description":"The moved entity's `revision` from scene.get_entity. Given and different from its current one: nothing moves and the call fails with stale_revision. Omitted: no check."}}})"),
          false, "scene"},
         [&I](const Json& a) {
             Entity e = need_entity(I.world, a);
+            check_expected_revision(I.world, e, a);
             Entity parent = kNullEntity;
             if (a.contains("parent") && !a["parent"].is_null()) {
                 if (!a["parent"].is_string())
@@ -471,6 +576,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             Entity now = I.world.parent(e);
             Json out =
                 Json::object({{"id", I.world.id_of(e)}, {"parent", now ? Json(I.world.id_of(now)) : Json(nullptr)}});
+            out["revision"] = I.world.entity_revision(e);
             if (keepWorld && now != before && ui_layout_places(I.world, now, e)) out["positionReset"] = true;
             if (now) {
                 const auto& sib = I.world.children(now);
@@ -493,31 +599,46 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "{\"id\":\"level\",\"component\":\"Script\",\"fields\":{\"props\":{\"levelIndex\":3,\"oldProp\":null}},"
          "\"merge\":true}. The scene's own settings are the component \"SceneSettings\", written with NO `id`: "
          "scene.set_component "
-         "{\"component\":\"SceneSettings\",\"fields\":{\"skyMaterial\":\"materials/dusk.material.json\"}}.",
+         "{\"component\":\"SceneSettings\",\"fields\":{\"skyMaterial\":\"materials/dusk.material.json\"}}. To not "
+         "overwrite "
+         "somebody else's change (another chat, the editor), read the entity first and pass its `revision` as "
+         "`expectedRevision`: when the entity changed since, the call fails with code stale_revision, changes nothing "
+         "and "
+         "the hint carries the component as it is now; the result carries the new `revision`. Without it nothing is "
+         "checked.",
          parse_schema(R"({"type":"object","required":["component"],"properties":{
                "id":{"type":"string","description":"Entity id (or name). Required for every component except SceneSettings, which belongs to the scene: leave it out."},
                "component":{"type":"string","description":"Component name, e.g. Transform, Sprite, RigidBody2D."},
                "fields":{"type":"object","description":"Field name -> value."},
-               "merge":{"type":"boolean","default":false,"description":"true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole."}}})"),
+               "merge":{"type":"boolean","default":false,"description":"true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole."},
+               "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings."}}})"),
          false, "scene"},
         [&I](const Json& a) { return set_component(I.world, a); });
 
     I.commands.add({"scene.remove_component", "Remove a component from an entity.",
-                    "Transform and EntityInfo cannot be removed. Example: scene.remove_component "
+                    "Transform and EntityInfo cannot be removed. With `expectedRevision` (the `revision` "
+                    "scene.get_entity returned) it is refused with code stale_revision when the entity changed since, "
+                    "and the hint carries the component as it is now. Example: scene.remove_component "
                     "{\"id\":\"player\",\"component\":\"Script\"}",
                     parse_schema(R"({"type":"object","required":["id","component"],"properties":{
-               "id":{"type":"string"},"component":{"type":"string"}}})"),
+               "id":{"type":"string","description":"Entity id (or name)."},
+               "component":{"type":"string","description":"Component name, e.g. Script."},
+               "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is removed and the call fails with stale_revision. Omitted: no check."}}})"),
                     false, "scene"},
                    [&I](const Json& a) {
                        Entity e = need_entity(I.world, a);
                        const std::string cname = a["component"].get<std::string>();
                        const TypeInfo& t = need_component_type(cname);
+                       check_expected_revision(I.world, e, a, &t);
                        if (t.name == "Transform" || t.name == "EntityInfo")
                            throw CommandError("invalid_argument", t.name + " cannot be removed.",
                                               "Destroy the entity instead (scene.destroy).");
                        bool had = I.world.get(e, t) != nullptr;
                        I.world.remove(e, t);
-                       return Json::object({{"id", I.world.id_of(e)}, {"component", t.name}, {"removed", had}});
+                       return Json::object({{"id", I.world.id_of(e)},
+                                            {"component", t.name},
+                                            {"removed", had},
+                                            {"revision", I.world.entity_revision(e)}});
                    });
 
     I.commands.add(

@@ -1462,6 +1462,7 @@ NATIVE(setTags) {
         }
     }
     label_info(W, e).tags = std::move(tags);
+    W.bump_revision(e);
     return JS_UNDEFINED;
 }
 
@@ -1476,7 +1477,10 @@ NATIVE(addTag) {
     ENTITY(e, 0);
     std::string t = arg_str(ctx, argc, argv, 1);
     auto& tags = label_info(W, e).tags;
-    if (!t.empty() && std::find(tags.begin(), tags.end(), t) == tags.end()) tags.push_back(t);
+    if (!t.empty() && std::find(tags.begin(), tags.end(), t) == tags.end()) {
+        tags.push_back(t);
+        W.bump_revision(e);
+    }
     return JS_UNDEFINED;
 }
 
@@ -1485,7 +1489,9 @@ NATIVE(removeTag) {
     ENTITY(e, 0);
     std::string t = arg_str(ctx, argc, argv, 1);
     auto& tags = label_info(W, e).tags;
+    const std::size_t before = tags.size();
     tags.erase(std::remove(tags.begin(), tags.end(), t), tags.end());
+    if (tags.size() != before) W.bump_revision(e);
     return JS_UNDEFINED;
 }
 
@@ -2853,6 +2859,7 @@ NATIVE(patchComp) {
     }
     if (t->name == "EntityInfo" && fields.contains("tags")) {
         label_info(W, e).tags = fields["tags"].get<std::vector<std::string>>();
+        W.bump_revision(e);
         fields.erase("tags");
     }
     auto r = patch_component(W, e, *t, fields);
