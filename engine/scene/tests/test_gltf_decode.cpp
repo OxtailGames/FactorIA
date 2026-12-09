@@ -533,7 +533,7 @@ TEST_CASE("meshopt decode: damaged, cut short or lying streams are refused with 
             zeros[i] = std::uint8_t((seed = seed * 1664525u + 1013904223u) >> 24);
         const Bytes stream = encode_vertices(zeros.data(), 4096, 16);
         REQUIRE(stream.size() * 100 >
-                zeros.size());  // the file is plausible: well under the 256 : 1 the decoder allows
+                zeros.size());  // the file is plausible: well under the 1024 : 1 the decoder allows
         Packer p;
         p.add("ATTRIBUTES", nullptr, 4096, 16, stream);
         Json doc;
