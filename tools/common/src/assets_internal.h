@@ -193,6 +193,8 @@ struct ModelThumbnail {
 };
 ModelThumbnail render_model_thumbnail(const std::string& projectDir, const std::string& rel, const Json& knobs,
                                       int side);
+void register_model_hair_commands(CommandRegistry& registry,
+                                  const std::string& projectDir);  // model.hair_cards (assets_model_hair.cpp)
 void register_model_variants_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.variants (assets_model_variants.cpp)
 void register_model_import_clean_command(

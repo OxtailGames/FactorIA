@@ -303,6 +303,7 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
                              "audio.edit",
                              "model.bake",
                              "model.edit",
+                             "model.hair_cards",
                              "model.texture",
                              "model.uv",
                              "rig.fit",

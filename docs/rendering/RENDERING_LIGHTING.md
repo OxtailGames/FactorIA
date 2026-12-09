@@ -346,6 +346,9 @@ From a glTF model the factors travel in the material's `extras`, `{"factoriaHair
 "secondaryColor": [r, g, b], "wrap", "flowMap"}}`; `mesh.save` writes them back when `strength` is above 0. A `MeshRenderer` hair field
 that is not at its default replaces the model's, like the other layers.
 
+A model document sets the same factors in a material's `hair` object (`strength`, `shift`, `secondaryShift`, `secondaryColor`, `wrap`,
+`flowMap`, and `rotation` in degrees for `anisotropyRotation`), and `model.hair_cards` writes cards, strand picture and material in one call.
+
 ### Cutouts: alphaMode clip (M82)
 
 A material of a model (glTF `alphaMode` `MASK`, a `mesh.save` or `*.model.json` material with `"alphaMode": "clip"`) can cut its holes by alpha:
