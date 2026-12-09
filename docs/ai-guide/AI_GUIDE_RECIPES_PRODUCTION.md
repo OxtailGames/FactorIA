@@ -388,6 +388,6 @@ start, then the game after each step) and `build.json` in `.factoria/review/buil
 estimates its cost (`maxSteps` x one step). Above `limits.askAboveUsd`, or with a model whose price is not known (whatever `maxCostUsd` is), it returns
 `{needsApproval, message, plan, next}` and does nothing, like the paid asset commands: tell the user the plan, and call it again
 with `approved:true` only when they say yes (in the editor a card asks them). An estimate above `limits.maxCostUsd` is an error;
-`maxCostUsd` caps what the critic and the artist spend in the whole run (the judge answers are not counted and the artist's last call
+`maxCostUsd` caps what the critic and the artist spend in the whole run (a step's judge answers are not counted inside that step's own cap, but count in `totalCostUsd` and in what the next steps get; the artist's last call
 can pass it, so the run may cost a little more), and a model whose price is not known counts as 0, so then only `maxSteps` bounds it.
 `review.cleanup` removes the `fix-NNNN` and `build-NNNN` folders after 30 days (`runFolderDays`).

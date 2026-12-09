@@ -168,7 +168,9 @@ public:
     // After a frame that ran the fixed steps from `before` to `after` (counted from the start): samples at every
     // entEvery_/obsEvery_ steps of engine time, so a frame that ran no step or two takes the right number of samples.
     void after(std::int64_t before, std::int64_t after) {
-        if (!baselined_) {  // frame 0 has run: what exists now is the starting point
+        if (!baselined_) {  // the first frame that ran a step has run: what exists now is the starting point
+            if (after <= before)
+                return;  // a recording may start with a frame that ran no step: nothing has spawned yet
             baselined_ = true;
             entities_ = read_entities();
             scene_ = current_scene();

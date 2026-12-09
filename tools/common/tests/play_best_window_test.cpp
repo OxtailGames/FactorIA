@@ -298,6 +298,27 @@ TEST_CASE("play.best_window: loading, spawns, a move and a scene change are told
     CHECK(said);
 }
 
+TEST_CASE("play.best_window: a recording that starts with a frame of no step takes the baseline after the first step") {
+    ScopedNoGraphics noGpu;
+    BestProject p;
+    p.write("scripts/director.js", kDirector);
+    p.write("scenes/main.scene.json", kSceneWithScript);
+    p.write("scenes/b.scene.json", kSceneB);
+    p.session("20260101-120000", 300, 0, 0, 1);
+    // The same session, but frame 0 runs no fixed step: the script spawns in onStart at frame 1, which must still be the baseline.
+    const std::string path = ".factoria/sessions/20260101-120000/input.json";
+    Json j = Json::parse(fs::read_text((p.dir.path / path).generic_string()).value());
+    Json t = Json::array();
+    for (int i = 0; i < 300; ++i) t.push_back(Json::array({i == 0 ? 0.0 : 1.0 / 60.0, i == 0 ? 0 : 1}));
+    j["timing"] = t;
+    p.write(path, j.dump());
+    CommandResult r = p.best(Json::object({{"session", "20260101-120000"}, {"seconds", 1}, {"frames", 4}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json& parts = r.result["parts"];
+    CHECK(parts["spawned"]["total"].get<double>() == doctest::Approx(3.0));
+    CHECK(parts["spawned"]["perSecond"][0].get<double>() == doctest::Approx(0.0));
+}
+
 TEST_CASE("play.best_window: the marks of session.json count in the second they fall in") {
     ScopedNoGraphics noGpu;
     BestProject p;
