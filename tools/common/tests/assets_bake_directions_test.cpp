@@ -10,6 +10,10 @@
 
 #include "asset_test_helpers.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/fs.h"
+#include "fa/scene/components.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
 #include "fa/tooling/palette.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
@@ -31,7 +35,8 @@ struct DirProject {
         REQUIRE_MESSAGE(made.ok(), "create_project failed");
         register_tooling_commands(reg, dir);
         put("assets/models/man.model.json", kMan);
-        put("assets/models/rig.gltf", read_all(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf"));
+        put("assets/models/rig.gltf",
+            read_all(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf"));
     }
     stdfs::path file(const std::string& rel) const { return stdfs::path(dir) / rel; }
     void put(const std::string& rel, const std::string& text) {
@@ -58,7 +63,11 @@ std::string message(const CommandResult& r) {
 }
 
 Json man_args(const std::string& out, int directions, int size) {
-    return Json{{"model", "assets/models/man.model.json"}, {"out", out}, {"directions", directions}, {"size", size}, {"overwrite", true}};
+    return Json{{"model", "assets/models/man.model.json"},
+                {"out", out},
+                {"directions", directions},
+                {"size", size},
+                {"overwrite", true}};
 }
 
 // The mean x of the strongly blue pixels (the nose of the model) of a cell, or -1 when there are none.
@@ -157,12 +166,18 @@ TEST_CASE("assets.bake_directions: arguments are checked with errors that teach 
     REQUIRE_FALSE(none.ok);
     CHECK(message(none).find("nope.model.json") != std::string::npos);
 
-    Json glbKnobs = Json{{"model", "assets/models/rig.gltf"}, {"out", "assets/sprites/rig.png"}, {"size", 32}, {"knobs", Json{{"height", 2}}}};
+    Json glbKnobs = Json{{"model", "assets/models/rig.gltf"},
+                         {"out", "assets/sprites/rig.png"},
+                         {"size", 32},
+                         {"knobs", Json{{"height", 2}}}};
     CommandResult knobs = call(glbKnobs);
     REQUIRE_FALSE(knobs.ok);
     CHECK(message(knobs).find("glTF") != std::string::npos);
 
-    Json badClip = Json{{"model", "assets/models/rig.gltf"}, {"out", "assets/sprites/rig.png"}, {"size", 32}, {"clips", Json::array({"Bent"})}};
+    Json badClip = Json{{"model", "assets/models/rig.gltf"},
+                        {"out", "assets/sprites/rig.png"},
+                        {"size", 32},
+                        {"clips", Json::array({"Bent"})}};
     CommandResult clip = call(badClip);
     REQUIRE_FALSE(clip.ok);
     CHECK(message(clip).find("Did you mean 'Bend'") != std::string::npos);
@@ -178,7 +193,11 @@ TEST_CASE("assets.bake_directions: arguments are checked with errors that teach 
     CHECK_FALSE(call(unsafe).ok);
 
     // 240 fps over a clip of one second, from 16 directions, is far over the cells of one sheet: judged before the GPU is asked.
-    Json many = Json{{"model", "assets/models/rig.gltf"}, {"out", "assets/sprites/rig.png"}, {"size", 32}, {"directions", 16}, {"fps", 240},
+    Json many = Json{{"model", "assets/models/rig.gltf"},
+                     {"out", "assets/sprites/rig.png"},
+                     {"size", 32},
+                     {"directions", 16},
+                     {"fps", 240},
                      {"clips", Json::array({"Bend"})}};
     CommandResult cells = call(many);
     REQUIRE_FALSE(cells.ok);
@@ -308,8 +327,12 @@ TEST_CASE("assets.bake_directions: variants write one sheet each, from the knobs
 
 TEST_CASE("assets.bake_directions: the clips of a glTF, a frame every 1/fps, named <clip>_<direction>") {
     DirProject p;
-    Json args = Json{{"model", "assets/models/rig.gltf"}, {"out", "assets/sprites/rig.png"}, {"directions", 2}, {"size", 32},
-                     {"fps", 4}, {"clips", Json::array({"Bend"})}};
+    Json args = Json{{"model", "assets/models/rig.gltf"},
+                     {"out", "assets/sprites/rig.png"},
+                     {"directions", 2},
+                     {"size", 32},
+                     {"fps", 4},
+                     {"clips", Json::array({"Bend"})}};
     CommandResult r = p.reg.call("assets.bake_directions", args);
     if (no_gpu(r)) return;
     REQUIRE_MESSAGE(r.ok, r.error.dump());
@@ -347,7 +370,8 @@ TEST_CASE("assets.bake_directions: the clips of a glTF, a frame every 1/fps, nam
     CHECK(every.result["sheets"][0]["clips"].size() == 6);  // three clips x two directions
 }
 
-TEST_CASE("assets.bake_directions: pixelSize gives hard edges and the palette limits the colours; perspective differs") {
+TEST_CASE(
+    "assets.bake_directions: pixelSize gives hard edges and the palette limits the colours; perspective differs") {
     DirProject p;
     Json args = man_args("assets/sprites/px.png", 4, 24);
     args["pixelSize"] = 4;
@@ -392,7 +416,8 @@ TEST_CASE("assets.bake_directions: pixelSize gives hard edges and the palette li
     CHECK(a.result["sheets"][0]["clips"][0] == "idle_s");  // one direction: s
 }
 
-TEST_CASE("assets.bake_directions: the camera angle changes the picture: a side view is a tall rectangle, a top-down one nearly square") {
+TEST_CASE("assets.bake_directions: the camera angle changes the picture: a side view is a tall rectangle, a top-down "
+          "one nearly square") {
     DirProject p;
     Json side = man_args("assets/sprites/side.png", 1, 48);
     side["angle"] = 0;
@@ -410,4 +435,207 @@ TEST_CASE("assets.bake_directions: the camera angle changes the picture: a side 
     const double sideAspect = double(ink_width(sideImg, 1, 1, 48)) / ink_height(sideImg, 1, 1, 48);
     const double topAspect = double(ink_width(topImg, 1, 1, 48)) / ink_height(topImg, 1, 1, 48);
     CHECK(topAspect > sideAspect + 0.2);
+}
+
+// ---- the prefab (`prefab`) ----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr const char* kSlab = R"({"format":"factoria.model/1","materials":{"red":{"color":[0.8,0.2,0.2,1]}},
+  "nodes":[{"op":"box","id":"slab","size":[2,1,1],"position":[0,0.5,0],"material":"red"}]})";
+constexpr const char* kDrum = R"({"format":"factoria.model/1","materials":{"red":{"color":[0.8,0.2,0.2,1]}},
+  "nodes":[{"op":"cylinder","id":"drum","radius":0.5,"height":1,"segments":12,"position":[0,0.5,0],"material":"red"}]})";
+
+struct LoadedPrefab {
+    World world;
+    Entity root = kNullEntity;
+};
+
+// Instantiates a prefab file of the project into a world, as a game would.
+void load_prefab(LoadedPrefab& out, const DirProject& p, const std::string& rel) {
+    const stdfs::path saved = fs::project_root();
+    fs::set_project_root(stdfs::path(p.dir));
+    LoadReport report;
+    out.root = instantiate_prefab(out.world, rel, kNullEntity, report);
+    fs::set_project_root(saved);
+    REQUIRE_MESSAGE(report.ok(), report.summary());
+    REQUIRE(bool(out.root));
+}
+
+}  // namespace
+
+TEST_CASE("assets.bake_directions: `prefab` is checked with errors that teach (no GPU needed)") {
+    DirProject p;
+    p.put("assets/models/flat.model.json", R"({"format":"factoria.model/1","materials":{"red":{"color":[1,0,0,1]}},
+      "nodes":[{"op":"box","id":"s","size":[1,1,0.001],"position":[0,0.5,0],"material":"red"}]})");
+    auto call = [&](Json prefab, const char* model = "assets/models/man.model.json", Json extra = Json::object()) {
+        Json a = Json{{"model", model}, {"out", "assets/sprites/m.png"}, {"size", 32}, {"prefab", prefab}};
+        for (auto it = extra.begin(); it != extra.end(); ++it) a[it.key()] = it.value();
+        return p.reg.call("assets.bake_directions", a);
+    };
+
+    CommandResult polygon = call(Json{{"collider", "polygon"}});
+    REQUIRE_FALSE(polygon.ok);
+    CHECK(message(polygon).find("/prefab/collider") != std::string::npos);
+    CAPTURE(message(polygon));
+    CHECK(message(polygon).find("no polygon") != std::string::npos);
+    CHECK(message(polygon).find("box") != std::string::npos);
+
+    CommandResult kind = call(Json{{"kind", "isometrc"}});
+    REQUIRE_FALSE(kind.ok);
+    CHECK(message(kind).find("Did you mean 'isometric'") != std::string::npos);
+
+    CommandResult shape = call(Json{{"colider", "box"}});
+    REQUIRE_FALSE(shape.ok);
+    CHECK(message(shape).find("collider") != std::string::npos);  // did you mean
+
+    CommandResult out = call(Json{{"out", "prefabs/tower.json"}});
+    REQUIRE_FALSE(out.ok);
+    CHECK(message(out).find(".prefab.json") != std::string::npos);
+
+    CommandResult number = call(Json(5));
+    REQUIRE_FALSE(number.ok);
+    CHECK(message(number).find("/prefab") != std::string::npos);
+
+    // A flat model has no depth for a top-down collider: judged before the GPU is asked, naming what to do.
+    CommandResult flat = call(Json(true), "assets/models/flat.model.json", Json{{"angle", 90}});
+    REQUIRE_FALSE(flat.ok);
+    CAPTURE(message(flat));
+    CHECK(message(flat).find("footprint") != std::string::npos);
+    CHECK(message(flat).find("none") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(p.file("assets/sprites/m.png")));
+
+    p.put("assets/sprites/m.prefab.json", "{}");
+    CommandResult exists = call(Json(true));
+    REQUIRE_FALSE(exists.ok);
+    CHECK(message(exists).find("m.prefab.json") != std::string::npos);
+    CHECK(message(exists).find("overwrite") != std::string::npos);
+}
+
+TEST_CASE(
+    "assets.bake_directions: top-down prefab: a 2 x 1 slab gets a box collider of its footprint, a drum a circle") {
+    DirProject p;
+    p.put("assets/models/slab.model.json", kSlab);
+    p.put("assets/models/drum.model.json", kDrum);
+    Json args = Json{{"model", "assets/models/slab.model.json"},
+                     {"out", "assets/sprites/slab.png"},
+                     {"directions", 4},
+                     {"size", 64},
+                     {"angle", 90},
+                     {"prefab", true}};
+    CommandResult r = p.reg.call("assets.bake_directions", args);
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["sheets"][0]["prefab"] == "assets/sprites/slab.prefab.json");
+
+    const Image img = read_png(p.file("assets/sprites/slab.png"));
+    const int pitch = 66;
+    LoadedPrefab lp;
+    load_prefab(lp, p, "assets/sprites/slab.prefab.json");
+    World& w = lp.world;
+    const Sprite* sprite = w.get<Sprite>(lp.root);
+    const SpriteAnimator* anim = w.get<SpriteAnimator>(lp.root);
+    const Collider2D* collider = w.get<Collider2D>(lp.root);
+    const ShadowCaster2D* shadow = w.get<ShadowCaster2D>(lp.root);
+    REQUIRE(sprite);
+    REQUIRE(anim);
+    REQUIRE(collider);
+    REQUIRE(shadow);
+    CHECK(sprite->texture == "assets/sprites/slab.png");
+    CHECK(anim->clip == "idle_s");
+    CHECK(sprite->size.x == doctest::Approx(64));
+    CHECK(collider->shape == ColliderShape::Box);
+    // From above, the slab is a rectangle 2 x 1: the collider is the size of its ink (the sprite is 1 unit per pixel).
+    CHECK(collider->size.x == doctest::Approx(ink_width(img, 1, 1, 64)).epsilon(0.08));
+    CHECK(collider->size.y == doctest::Approx(ink_height(img, 1, 1, 64)).epsilon(0.12));
+    CHECK(collider->size.x / collider->size.y == doctest::Approx(2.0).epsilon(0.02));
+    CHECK(collider->offset.x == 0.0f);
+    CHECK(collider->offset.y == 0.0f);
+    // The pivot is the middle of the footprint: the middle of the cell from above.
+    CHECK(sprite->pivot.x == doctest::Approx(0.5).epsilon(0.1));
+    CHECK(sprite->pivot.y == doctest::Approx(0.5).epsilon(0.1));
+    CHECK(shadow->shape == ShadowCaster2DShape::Polygon);
+    CHECK(shadow->points.size() >= 6);
+    CHECK(shadow->points.size() % 2 == 0);
+    for (std::size_t i = 0; i < shadow->points.size(); ++i) CHECK(std::abs(shadow->points[i]) <= 33.0f);
+    (void)pitch;
+
+    // The prefab is part of the recipe: regenerating the sheet writes it again.
+    const Json recipe = p.manifest()["assets"]["assets/sprites/slab.png"]["provenance"]["recipe"];
+    CHECK(recipe["args"]["prefab"]["kind"] == "topdown");
+    CHECK(recipe["args"]["prefab"]["out"] == "assets/sprites/slab.prefab.json");
+    stdfs::remove(p.file("assets/sprites/slab.prefab.json"));
+    CommandResult again = p.reg.call("assets.regenerate", Json{{"path", "assets/sprites/slab.png"}});
+    REQUIRE_MESSAGE(again.ok, again.error.dump());
+    CHECK(stdfs::exists(p.file("assets/sprites/slab.prefab.json")));
+
+    // A round footprint: a circle with `auto`, as wide as the drum from above.
+    Json round = args;
+    round["model"] = "assets/models/drum.model.json";
+    round["out"] = "assets/sprites/drum.png";
+    CommandResult d = p.reg.call("assets.bake_directions", round);
+    REQUIRE_MESSAGE(d.ok, d.error.dump());
+    LoadedPrefab drum;
+    load_prefab(drum, p, "assets/sprites/drum.prefab.json");
+    const Collider2D* circle = drum.world.get<Collider2D>(drum.root);
+    REQUIRE(circle);
+    CHECK(circle->shape == ColliderShape::Circle);
+    const Image drumImg = read_png(p.file("assets/sprites/drum.png"));
+    CHECK(circle->radius * 2 == doctest::Approx(ink_width(drumImg, 1, 1, 64)).epsilon(0.1));
+
+    // `collider` picks the shape, "none" leaves it out.
+    Json forced = args;
+    forced["out"] = "assets/sprites/slab_none.png";
+    forced["prefab"] = Json{{"collider", "none"}, {"out", "prefabs/slab.prefab.json"}};
+    CommandResult n = p.reg.call("assets.bake_directions", forced);
+    REQUIRE_MESSAGE(n.ok, n.error.dump());
+    LoadedPrefab none;
+    load_prefab(none, p, "prefabs/slab.prefab.json");
+    CHECK(none.world.get<Collider2D>(none.root) == nullptr);
+    CHECK(none.world.get<ShadowCaster2D>(none.root) != nullptr);
+}
+
+TEST_CASE("assets.bake_directions: isometric prefab: the depth is foreshortened by sin(angle); a side prefab stands on "
+          "the pivot") {
+    DirProject p;
+    p.put("assets/models/slab.model.json", kSlab);
+    Json iso = Json{{"model", "assets/models/slab.model.json"},
+                    {"out", "assets/sprites/iso.png"},
+                    {"directions", 1},
+                    {"size", 64},
+                    {"angle", 30},
+                    {"prefab", true}};
+    CommandResult r = p.reg.call("assets.bake_directions", iso);
+    if (no_gpu(r)) return;
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    LoadedPrefab lp;
+    load_prefab(lp, p, "assets/sprites/iso.prefab.json");
+    const Collider2D* box = lp.world.get<Collider2D>(lp.root);
+    REQUIRE(box);
+    CHECK(box->shape == ColliderShape::Box);
+    // The slab is 2 wide and 1 deep: the ground rectangle is seen 2 : 1 * sin(30) = 4 : 1.
+    CHECK(box->size.x / box->size.y == doctest::Approx(4.0).epsilon(0.02));
+    CHECK(box->size.x > 30);
+
+    // The same slab from the side: the collider is its body, standing on the pivot, which is the bottom of the ink.
+    Json side = iso;
+    side["out"] = "assets/sprites/side.png";
+    side["angle"] = 0;
+    CommandResult s = p.reg.call("assets.bake_directions", side);
+    REQUIRE_MESSAGE(s.ok, s.error.dump());
+    LoadedPrefab sp;
+    load_prefab(sp, p, "assets/sprites/side.prefab.json");
+    const Collider2D* body = sp.world.get<Collider2D>(sp.root);
+    const Sprite* sprite = sp.world.get<Sprite>(sp.root);
+    REQUIRE(body);
+    REQUIRE(sprite);
+    CHECK(body->size.x / body->size.y == doctest::Approx(2.0).epsilon(0.02));
+    CHECK(body->offset.y == doctest::Approx(body->size.y / 2).epsilon(0.01));
+    const Image img = read_png(p.file("assets/sprites/side.png"));
+    int bottom = -1;
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            if (get(img, 1 + x, 1 + y).a > 8) bottom = y;
+    REQUIRE(bottom >= 0);
+    CHECK(std::abs((1.0 - sprite->pivot.y) * 64 - (bottom + 1)) <= 2.0);
 }

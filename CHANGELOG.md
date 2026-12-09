@@ -16,12 +16,15 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   differ are kept by repeating the frames that show longer (`timing` `"exact"`) or averaged (`"average"`), and the
   original delays are in `details.frameDurationsMs`. The codec is `fa/core/gif.h` (`decode_gif`, `encode_gif`), with its
   own LZW; a malformed file is an error that names the byte it fails at.
-- `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?}`
+- `assets.bake_directions {model, out, size, directions?, angle?, projection?, clips?, fps?, pixelSize?, palette?, knobs?, variants?, prefab?}`
   (M85) draws a 3D model (a `.model.json` with its knobs, or a `.glb` / `.gltf` with its animation clips) from 1, 2, 4, 8 or 16 compass
   directions into a sprite sheet, for 2D, top-down and isometric games. The model turns and the camera and the light stay, one zoom is
   fitted to every clip, direction and frame, `pixelSize` and `palette` give pixel art, and `variants` bakes a kit of knob values, one
   sheet each. The sheet entry gains `directions` and `baked {from, angle, projection, knobs}`, its clips are named `<clip>_<direction>`, and
-  the recipe is recorded for `assets.regenerate`.
+  the recipe is recorded for `assets.regenerate`. `prefab: true | {kind?, collider?, out?}` also writes a prefab per sheet
+  (`<sheet>.prefab.json`): a Sprite with the pivot at the ground point, a SpriteAnimator, a Collider2D from the model's footprint
+  (the ground rectangle as is for `topdown`, foreshortened by `sin(angle)` for `isometric`, the body for `side`; `auto` picks a
+  circle, capsule or box) and a ShadowCaster2D polygon traced from the baked silhouette; the recipe records it.
 - `image.palette.generate {hues | count, steps?, hueShift?, saturation?, value?, name?, out?, format?}` (M85) builds a palette of colour ramps by parameters: shades evenly spaced in OKLab lightness, the hue turning toward the light's warm side, every colour inside sRGB. It warns about neighbouring shades too close to read apart and colours that collide, and saves a `.hex` or `.gpl` file that `image.palette.import` and every palette argument read. docs/images/IMAGES_PIXEL_ART.md, "Dither methods, palettes and colour limits".
 - `play.best_window {session, seconds?, frames?}` (M84) finds the most eventful stretch of a recorded play session: it
   replays the session headless, scores every second (inputs, entities spawned, destroyed and moved, state and widget

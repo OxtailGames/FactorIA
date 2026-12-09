@@ -17,6 +17,7 @@
 #include <format>
 #include <set>
 
+#include "assets_bake_directions_prefab.h"
 #include "assets_bake_shared.h"
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
@@ -27,6 +28,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/serialize.h"
 #include "fa/scene/skeleton.h"
 #include "fa/tooling/model_variants.h"
 #include "fa/tooling/palette.h"
@@ -41,13 +43,13 @@ namespace fa::assets_detail {
 namespace {
 
 constexpr const char* kCommand = "assets.bake_directions";
-constexpr int kMaxFramesPerSheet = 1024;                 // cells of one sheet
-constexpr int kMaxCellsTotal = 4096;                     // cells of every sheet of one call
-constexpr int kMaxSheetSide = 16384;                     // pixels
-constexpr std::uint64_t kMaxSheetPixels = 1ull << 26;    // 64 million pixels (256 MB of RGBA) in one sheet
-constexpr std::uint64_t kMaxPassBytes = 512ull << 20;    // what one pass keeps of the pictures it drew
-constexpr int kMaxCanvas = 2048;                         // pixels drawn on a side: size * pixelSize
-constexpr int kMaxFitPasses = 6;                         // passes that measure and fit the zoom: a deterministic count
+constexpr int kMaxFramesPerSheet = 1024;               // cells of one sheet
+constexpr int kMaxCellsTotal = 4096;                   // cells of every sheet of one call
+constexpr int kMaxSheetSide = 16384;                   // pixels
+constexpr std::uint64_t kMaxSheetPixels = 1ull << 26;  // 64 million pixels (256 MB of RGBA) in one sheet
+constexpr std::uint64_t kMaxPassBytes = 512ull << 20;  // what one pass keeps of the pictures it drew
+constexpr int kMaxCanvas = 2048;                       // pixels drawn on a side: size * pixelSize
+constexpr int kMaxFitPasses = 6;                       // passes that measure and fit the zoom: a deterministic count
 constexpr double kPi = 3.14159265358979323846;
 const char* const kStillClip = "idle";
 
@@ -57,7 +59,8 @@ const char* const kStillClip = "idle";
 
 // ---- directions ---------------------------------------------------------------------------------------------------------------
 
-const char* const kWinds[16] = {"s", "sse", "se", "ese", "e", "ene", "ne", "nne", "n", "nnw", "nw", "wnw", "w", "wsw", "sw", "ssw"};
+const char* const kWinds[16] = {"s", "sse", "se", "ese", "e", "ene", "ne", "nne",
+                                "n", "nnw", "nw", "wnw", "w", "wsw", "sw", "ssw"};
 
 std::vector<int> wind_indices(int count) {
     std::vector<int> out;
@@ -89,6 +92,7 @@ struct Spec {
     std::string palette;
     Json knobs = Json::object();
     std::vector<VariantSpec> variants;
+    DirectionsPrefabOptions prefab;
     bool overwrite = false;
 };
 
@@ -102,16 +106,18 @@ int int_in(const Json& a, const char* key, int lo, int hi, const std::string& hi
 std::string project_path(const std::string& pointer, const std::string& given, const char* what, const char* example) {
     auto norm = fs::normalize_checked(given);
     if (!norm.ok() || norm->empty())
-        bad(pointer, "'" + given + "' is not a path inside the project (" + what + ").", std::string("Use a project-relative path such as ") + example + ".");
+        bad(pointer, "'" + given + "' is not a path inside the project (" + what + ").",
+            std::string("Use a project-relative path such as ") + example + ".");
     return *norm;
 }
 
 Spec parse_spec(const Json& a) {
     if (!a.is_object())
-        fail("invalid_argument", std::string(kCommand) + " expects an object.", "See the description of the command for the fields.");
+        fail("invalid_argument", std::string(kCommand) + " expects an object.",
+             "See the description of the command for the fields.");
     check_arg_keys(kCommand, a, "",
-                   {"model", "out", "directions", "angle", "projection", "clips", "fps", "size", "pixelSize", "palette", "knobs",
-                    "variants", "overwrite", "ai", "author", "license"});
+                   {"model", "out", "directions", "angle", "projection", "clips", "fps", "size", "pixelSize", "palette",
+                    "knobs", "variants", "prefab", "overwrite", "ai", "author", "license"});
     Spec s;
     if (!a.contains("model") || !a["model"].is_string())
         bad("/model", "expected the project path of the model as a string.",
@@ -125,23 +131,28 @@ Spec parse_spec(const Json& a) {
             "Make a model document with model.create, or import a glTF with assets.import.");
     if (!a.contains("out") || !a["out"].is_string())
         bad("/out", "expected where to write the sheet: a project path under assets/ ending in .png.",
-            "Example: \"assets/sprites/knight.png\". With `variants` each sheet is <out without .png>_<variant name>.png.");
+            "Example: \"assets/sprites/knight.png\". With `variants` each sheet is <out without .png>_<variant "
+            "name>.png.");
     s.out = project_path("/out", a["out"].get<std::string>(), "the sheet", "\"assets/sprites/knight.png\"");
     if (!starts_with(s.out, "assets/") || to_lower(fs::extension(s.out)) != ".png")
-        bad("/out", "'" + s.out + "' must be under assets/ and end in .png.", "Use a path such as \"assets/sprites/knight.png\".");
+        bad("/out", "'" + s.out + "' must be under assets/ and end in .png.",
+            "Use a path such as \"assets/sprites/knight.png\".");
 
     if (a.contains("directions") && !a["directions"].is_null()) {
         const Json& v = a["directions"];
         const bool ok = v.is_number_integer() && (v == 1 || v == 2 || v == 4 || v == 8 || v == 16);
         if (!ok)
             bad("/directions", "expected 1, 2, 4, 8 or 16, got " + describe_json_value(v) + ".",
-                "1 = south only, 2 = east and west, 4 = s, e, n, w, 8 adds the diagonals, 16 the 16-wind names. 8 is the default.");
+                "1 = south only, 2 = east and west, 4 = s, e, n, w, 8 adds the diagonals, 16 the 16-wind names. 8 is "
+                "the default.");
         s.directions = int(v.get<long long>());
     }
     if (a.contains("angle") && !a["angle"].is_null()) {
         const Json& v = a["angle"];
         if (!v.is_number() || !(v.get<double>() >= 0 && v.get<double>() <= 90))
-            bad("/angle", "expected the camera elevation as a number of degrees from 0 to 90, got " + describe_json_value(v) + ".",
+            bad("/angle",
+                "expected the camera elevation as a number of degrees from 0 to 90, got " + describe_json_value(v) +
+                    ".",
                 "0 = a side view, 30 = the default, 45 = isometric-like, 90 = straight down (top-down).");
         s.angle = v.get<double>();
     }
@@ -149,8 +160,7 @@ Spec parse_spec(const Json& a) {
         const Json& v = a["projection"];
         const std::vector<std::string> names = {"orthographic", "perspective"};
         if (!v.is_string() || (v != "orthographic" && v != "perspective"))
-            bad("/projection",
-                "expected \"orthographic\" or \"perspective\", got " + describe_json_value(v) + ".",
+            bad("/projection", "expected \"orthographic\" or \"perspective\", got " + describe_json_value(v) + ".",
                 (v.is_string() ? did_you_mean(v.get<std::string>(), names) + " " : std::string()) +
                     "Orthographic (the default) keeps parallel lines parallel, as isometric art does.");
         s.perspective = v == "perspective";
@@ -159,14 +169,17 @@ Spec parse_spec(const Json& a) {
         const Json& v = a["clips"];
         if (!v.is_array())
             bad("/clips", "expected a list of clip names, got " + describe_json_value(v) + ".",
-                "Example: [\"idle\", \"walk\"]. Leave it out to bake every clip of the model; [] bakes one still frame.");
+                "Example: [\"idle\", \"walk\"]. Leave it out to bake every clip of the model; [] bakes one still "
+                "frame.");
         s.clipsGiven = true;
         std::set<std::string> seen;
         for (std::size_t i = 0; i < v.size(); ++i) {
             if (!v[i].is_string() || v[i].get<std::string>().empty())
-                bad("/clips/" + std::to_string(i), "expected a clip name as text.", "The names are the animations of the glTF.");
+                bad("/clips/" + std::to_string(i), "expected a clip name as text.",
+                    "The names are the animations of the glTF.");
             if (!seen.insert(v[i].get<std::string>()).second)
-                bad("/clips/" + std::to_string(i), "'" + v[i].get<std::string>() + "' is listed twice.", "List each clip once.");
+                bad("/clips/" + std::to_string(i), "'" + v[i].get<std::string>() + "' is listed twice.",
+                    "List each clip once.");
             s.clips.push_back(v[i].get<std::string>());
         }
     }
@@ -182,17 +195,21 @@ Spec parse_spec(const Json& a) {
             "Example: 64 for a 64x64 sprite; with `pixelSize` this is the size of the final pixel-art sprite.");
     s.size = int_in(a, "size", 4, 1024, "The cell is size x size pixels.");
     if (a.contains("pixelSize") && !a["pixelSize"].is_null()) {
-        s.pixelSize = int_in(a, "pixelSize", 1, 16, "How many drawn pixels become one pixel of the sprite (the model is drawn at size * pixelSize).");
+        s.pixelSize =
+            int_in(a, "pixelSize", 1, 16,
+                   "How many drawn pixels become one pixel of the sprite (the model is drawn at size * pixelSize).");
         s.pixelArt = true;
     }
     if (std::int64_t(s.size) * s.pixelSize > kMaxCanvas)
         bad(s.pixelArt ? "/pixelSize" : "/size",
-            std::format("the model would be drawn at {} x {} pixels ({} x {}); the most is {} on a side.", s.size * s.pixelSize,
-                        s.size * s.pixelSize, s.size, s.pixelSize, kMaxCanvas),
+            std::format("the model would be drawn at {} x {} pixels ({} x {}); the most is {} on a side.",
+                        s.size * s.pixelSize, s.size * s.pixelSize, s.size, s.pixelSize, kMaxCanvas),
             "Lower `size` or `pixelSize`.");
     if (a.contains("palette") && !a["palette"].is_null()) {
         if (!a["palette"].is_string() || a["palette"].get<std::string>().empty())
-            bad("/palette", "expected the name of a palette, its project path or \"style\", got " + describe_json_value(a["palette"]) + ".",
+            bad("/palette",
+                "expected the name of a palette, its project path or \"style\", got " +
+                    describe_json_value(a["palette"]) + ".",
                 "Example: \"pc16\", \"assets/palettes/sunset.gpl\" or \"style\" (the palette of assets.json style).");
         s.palette = a["palette"].get<std::string>();
     }
@@ -205,28 +222,37 @@ Spec parse_spec(const Json& a) {
     if (a.contains("variants") && !a["variants"].is_null()) {
         const Json& v = a["variants"];
         if (!v.is_array() || v.empty() || v.size() > std::size_t(kModelVariantsMax))
-            bad("/variants", std::format("expected a list of 1 to {} variants {{name, knobs}}, got {}.", kModelVariantsMax, describe_json_value(v)),
-                "Example: [{\"name\":\"small\",\"knobs\":{\"height\":2}},{\"name\":\"tall\",\"knobs\":{\"height\":5}}].");
+            bad("/variants",
+                std::format("expected a list of 1 to {} variants {{name, knobs}}, got {}.", kModelVariantsMax,
+                            describe_json_value(v)),
+                "Example: "
+                "[{\"name\":\"small\",\"knobs\":{\"height\":2}},{\"name\":\"tall\",\"knobs\":{\"height\":5}}].");
         std::set<std::string> names;
         for (std::size_t i = 0; i < v.size(); ++i) {
             const std::string at = "/variants/" + std::to_string(i);
-            if (!v[i].is_object()) bad(at, "expected {name, knobs}.", "Example: {\"name\":\"tall\",\"knobs\":{\"height\":5}}.");
+            if (!v[i].is_object())
+                bad(at, "expected {name, knobs}.", "Example: {\"name\":\"tall\",\"knobs\":{\"height\":5}}.");
             check_arg_keys(kCommand, v[i], at, {"name", "knobs"});
             VariantSpec vs;
-            const std::string name = v[i].contains("name") && v[i]["name"].is_string() ? v[i]["name"].get<std::string>() : std::string();
-            const bool safe = !name.empty() && name.size() <= 40 &&
-                              std::all_of(name.begin(), name.end(), [](char c) {
-                                  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-                              });
+            const std::string name =
+                v[i].contains("name") && v[i]["name"].is_string() ? v[i]["name"].get<std::string>() : std::string();
+            const bool safe = !name.empty() && name.size() <= 40 && std::all_of(name.begin(), name.end(), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+                       c == '-';
+            });
             if (!safe)
                 bad(at + "/name", "expected a name of 1 to 40 letters, digits, '_' or '-'.",
                     "The name ends the file name of the variant's sheet: <out without .png>_<name>.png.");
             if (!names.insert(to_lower(name)).second)
-                bad(at + "/name", "'" + name + "' is already the name of another variant (names are compared without case, as file names are on Windows).",
+                bad(at + "/name",
+                    "'" + name +
+                        "' is already the name of another variant (names are compared without case, as file names are "
+                        "on Windows).",
                     "Give every variant its own name.");
             vs.name = name;
             if (v[i].contains("knobs") && !v[i]["knobs"].is_null()) {
-                if (!v[i]["knobs"].is_object()) bad(at + "/knobs", "expected an object {knob: value}.", "Example: {\"height\": 3}.");
+                if (!v[i]["knobs"].is_object())
+                    bad(at + "/knobs", "expected an object {knob: value}.", "Example: {\"height\": 3}.");
                 vs.knobs = v[i]["knobs"];
             }
             s.variants.push_back(std::move(vs));
@@ -236,12 +262,15 @@ Spec parse_spec(const Json& a) {
         bad("/clips", "'" + s.model + "' is a model document: it has no animation clips.",
             "Leave `clips` out to bake one still frame, or bake a .glb / .gltf that has clips.");
     if (!s.isDocument && (!s.knobs.empty() || !s.variants.empty()))
-        bad(s.knobs.empty() ? "/variants" : "/knobs", "knobs and variants belong to a model document, and '" + s.model + "' is a glTF.",
+        bad(s.knobs.empty() ? "/variants" : "/knobs",
+            "knobs and variants belong to a model document, and '" + s.model + "' is a glTF.",
             "Bake a .model.json, or leave `knobs` and `variants` out.");
     if (a.contains("overwrite") && !a["overwrite"].is_null()) {
-        if (!a["overwrite"].is_boolean()) bad("/overwrite", "expected true or false.", "true replaces the sheets that already exist.");
+        if (!a["overwrite"].is_boolean())
+            bad("/overwrite", "expected true or false.", "true replaces the sheets that already exist.");
         s.overwrite = a["overwrite"].get<bool>();
     }
+    s.prefab = parse_directions_prefab(kCommand, a, s.angle);
     return s;
 }
 
@@ -259,13 +288,15 @@ struct ClipInfo {
 };
 
 struct Prepared {
-    std::string name;       // the variant, "" without `variants`
-    std::string sheetPath;  // project-relative
+    std::string name;             // the variant, "" without `variants`
+    std::string sheetPath;        // project-relative
     Json knobs = Json::object();  // {knob: value} as drawn
     Json recipeKnobs;             // what the recipe passes as `knobs` (null: none)
     std::string meshPath;         // what MeshRenderer.mesh draws (a glTF, the model's own or a temporary one)
     std::array<double, 3> lo{}, hi{}, centre{};
     double radius = 0;  // of the sphere around the centre that holds every vertex
+    double roundness =
+        0;  // largest (x/a)^2 + (z/b)^2 of the vertices over the half extents of the box on the ground (1 round, 2 a box)
     std::vector<ClipInfo> clips;
     bool hasAnimator = false;
 };
@@ -301,6 +332,13 @@ void bounds_of(const std::vector<std::array<double, 3>>& points, Prepared& p) {
         r2 = std::max(r2, d2);
     }
     p.radius = std::sqrt(r2);
+    const double a = (p.hi[0] - p.lo[0]) / 2, b = (p.hi[2] - p.lo[2]) / 2;
+    double round2 = 0;
+    for (const auto& q : points) {
+        const double dx = a > 1e-9 ? (q[0] - p.centre[0]) / a : 0, dz = b > 1e-9 ? (q[2] - p.centre[2]) / b : 0;
+        round2 = std::max(round2, dx * dx + dz * dz);
+    }
+    p.roundness = round2;
 }
 
 Prepared prepare_variant(const std::string& projectDir, const Spec& spec, const VariantSpec* variant, std::size_t index,
@@ -331,36 +369,44 @@ Prepared prepare_variant(const std::string& projectDir, const Spec& spec, const 
         const std::string glb = std::format(".factoria/tmp/bake_directions_{}_{}_{}.glb", tag, index, tag_of(geometry));
         auto saved = save_mesh_glb(m, glb);
         if (!saved.ok())
-            fail("failed", "Cannot write the temporary model the bake draws: " + saved.error().message, saved.error().hint);
+            fail("failed", "Cannot write the temporary model the bake draws: " + saved.error().message,
+                 saved.error().hint);
         p.meshPath = *saved;
         temp.files.push_back(project_file(projectDir, *saved));
     } else {
         stdfs::path file = project_file(projectDir, spec.model);
         std::error_code ec;
         if (!stdfs::is_regular_file(file, ec))
-            fail("not_found", "'" + spec.model + "' does not exist.", "Check the path of the model; import a glTF with assets.import.");
+            fail("not_found", "'" + spec.model + "' does not exist.",
+                 "Check the path of the model; import a glTF with assets.import.");
         auto geometry = load_mesh_geometry(spec.model);
-        if (!geometry.ok()) fail("invalid_argument", "Cannot read '" + spec.model + "': " + geometry.error().message, geometry.error().hint);
+        if (!geometry.ok())
+            fail("invalid_argument", "Cannot read '" + spec.model + "': " + geometry.error().message,
+                 geometry.error().hint);
         for (const Vec3& v : (*geometry)->positions) points.push_back({double(v.x), double(v.y), double(v.z)});
         if (points.empty() || (*geometry)->indices.empty())
             fail("invalid_argument", "The model '" + spec.model + "' has no triangles, so there is nothing to draw.",
                  "Is it an empty glTF? Import the model again with assets.import.");
         p.meshPath = spec.model;
         auto skeleton = load_skeleton(spec.model);
-        if (!skeleton.ok()) fail("invalid_argument", "Cannot read the animations of '" + spec.model + "': " + skeleton.error().message, skeleton.error().hint);
+        if (!skeleton.ok())
+            fail("invalid_argument", "Cannot read the animations of '" + spec.model + "': " + skeleton.error().message,
+                 skeleton.error().hint);
         const std::vector<std::string> names = (*skeleton)->clip_names();
         std::vector<std::string> wanted = spec.clipsGiven ? spec.clips : names;
         for (std::size_t i = 0; i < wanted.size(); ++i) {
             const int at = (*skeleton)->find_clip(wanted[i]);
             if (at < 0)
                 bad("/clips/" + std::to_string(i), "the model '" + spec.model + "' has no clip '" + wanted[i] + "'.",
-                    names.empty() ? std::string("The model has no animations: leave `clips` out to bake one still frame.")
-                                  : did_you_mean(wanted[i], names) + " Clips of the model: " + join(names, ", ") + ".");
+                    names.empty()
+                        ? std::string("The model has no animations: leave `clips` out to bake one still frame.")
+                        : did_you_mean(wanted[i], names) + " Clips of the model: " + join(names, ", ") + ".");
             ClipInfo c;
             c.name = wanted[i];
             c.animated = true;
             const double duration = std::max(0.0, double((*skeleton)->clips[std::size_t(at)].duration));
-            c.frames = int(std::clamp(std::lround(duration * spec.fps), 1L, long(kMaxFramesPerSheet) + 1));  // a looping clip ends where it began
+            c.frames = int(std::clamp(std::lround(duration * spec.fps), 1L,
+                                      long(kMaxFramesPerSheet) + 1));  // a looping clip ends where it began
             p.clips.push_back(std::move(c));
         }
         p.hasAnimator = !p.clips.empty();
@@ -368,7 +414,8 @@ Prepared prepare_variant(const std::string& projectDir, const Spec& spec, const 
     if (p.clips.empty()) p.clips.push_back({kStillClip, 1, false});
     bounds_of(points, p);
     if (!(p.radius > 0))
-        fail("invalid_argument", "The model '" + spec.model + "' is a single point: it has no size to draw.", "Give it some volume.");
+        fail("invalid_argument", "The model '" + spec.model + "' is a single point: it has no size to draw.",
+             "Give it some volume.");
     return p;
 }
 
@@ -382,7 +429,7 @@ struct Setup {
 };
 
 struct View {
-    double half = 1;  // half the visible height at the look-at point, world units
+    double half = 1;            // half the visible height at the look-at point, world units
     double off[3] = {0, 0, 0};  // the look-at point, relative to the middle of the model's box
 };
 
@@ -437,7 +484,8 @@ Json build_scene(const Prepared& p, const Setup& s, const View& view, double yaw
         camera["fov"] = round6d(2.0 * std::atan2(view.half, s.distance) * 180.0 / kPi);
         camera["nearPlane"] = round6d(s.distance * 0.25);
         camera["farPlane"] = round6d(s.distance * 3.0);
-        camera["clear"] = false;  // a perspective camera that clears draws the sky: a camera that draws nothing clears instead
+        camera["clear"] =
+            false;  // a perspective camera that clears draws the sky: a camera that draws nothing clears instead
         camera["depth"] = 1;
     } else {
         camera["orthoSize"] = round6d(view.half);
@@ -446,10 +494,11 @@ Json build_scene(const Prepared& p, const Setup& s, const View& view, double yaw
     if (s.perspective)
         entities.push_back(Json::object(
             {{"id", "bake_clear"},
-             {"components",
-              Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 10})}})},
-                            {"Camera", Json::object({{"orthoSize", 1}, {"clearColor", Json::array({0, 0, 0, 0})}, {"depth", 0},
-                                                     {"showTags", Json::array({"bake_nothing"})}})}})}}));
+             {"components", Json::object({{"Transform", Json::object({{"position", Json::array({0, 0, 10})}})},
+                                          {"Camera", Json::object({{"orthoSize", 1},
+                                                                   {"clearColor", Json::array({0, 0, 0, 0})},
+                                                                   {"depth", 0},
+                                                                   {"showTags", Json::array({"bake_nothing"})}})}})}}));
     entities.push_back(Json::object(
         {{"id", "bake_camera"},
          {"components", Json::object({{"Transform", Json::object({{"position", num3(pos[0], pos[1], pos[2])},
@@ -457,22 +506,25 @@ Json build_scene(const Prepared& p, const Setup& s, const View& view, double yaw
                                       {"Camera", camera}})}}));
     entities.push_back(Json::object(
         {{"id", "bake_light"},
-         {"components", Json::object({{"Transform", Json::object({{"rotation", num3(s.lightEuler[0], s.lightEuler[1], s.lightEuler[2])}})},
+         {"components", Json::object({{"Transform", Json::object({{"rotation", num3(s.lightEuler[0], s.lightEuler[1],
+                                                                                    s.lightEuler[2])}})},
                                       {"Light", Json::object({{"type", "directional"}, {"intensity", 1.0}})}})}}));
-    Json model = Json::object({{"Transform", Json::object({{"position", num3(-p.centre[0], -p.centre[1], -p.centre[2])}})},
-                               {"MeshRenderer", Json::object({{"mesh", p.meshPath}})}});
+    Json model =
+        Json::object({{"Transform", Json::object({{"position", num3(-p.centre[0], -p.centre[1], -p.centre[2])}})},
+                      {"MeshRenderer", Json::object({{"mesh", p.meshPath}})}});
     if (clipPlays) model["Animator"] = Json::object({{"loop", true}});
-    entities.push_back(Json::object(
-        {{"id", "bake_turn"},
-         {"components", Json::object({{"Transform", Json::object({{"rotation", num3(0, yaw, 0)}})}})},
-         {"children", Json::array({Json::object({{"id", "bake_model"}, {"components", model}})})}}));
+    entities.push_back(
+        Json::object({{"id", "bake_turn"},
+                      {"components", Json::object({{"Transform", Json::object({{"rotation", num3(0, yaw, 0)}})}})},
+                      {"children", Json::array({Json::object({{"id", "bake_model"}, {"components", model}})})}}));
     return Json::object({{"format", "factoria.scene/1"},
                          {"settings", Json::object({{"ambientLight", Json::array({0.4, 0.4, 0.4, 1})}})},
                          {"entities", entities}});
 }
 
 // Where a point of the model lands on the canvas, in pixels from its top-left corner (the ground point of the pivot uses it).
-void project_point(const Setup& s, const View& view, const std::array<double, 3>& centred, int canvas, double& px, double& py) {
+void project_point(const Setup& s, const View& view, const std::array<double, 3>& centred, int canvas, double& px,
+                   double& py) {
     double right[3], up[3], back[3];
     camera_axes(s.angle, right, up, back);
     double x = 0, y = 0, z = 0;
@@ -510,8 +562,8 @@ struct Player {
     bool first = true;
 };
 
-PassResult run_pass(Player& pl, const Spec& spec, const Prepared& p, const Setup& s, const View& view, const std::vector<double>& yaws,
-                    bool keep) {
+PassResult run_pass(Player& pl, const Spec& spec, const Prepared& p, const Setup& s, const View& view,
+                    const std::vector<double>& yaws, bool keep) {
     PassResult out;
     if (keep) out.frames.resize(p.clips.size() * yaws.size());
     std::string err;
@@ -529,7 +581,9 @@ PassResult run_pass(Player& pl, const Spec& spec, const Prepared& p, const Setup
             Animator* an = model.is_null() ? nullptr : world.get<Animator>(model);
             if (!an) fail("failed", "The animator of the model '" + spec.model + "' did not start.");
             Result<void> r = animator_play(world, model, clip.name, 0.0f);
-            if (!r.ok()) fail("invalid_argument", "Cannot play the clip '" + clip.name + "': " + r.error().message, r.error().hint);
+            if (!r.ok())
+                fail("invalid_argument", "Cannot play the clip '" + clip.name + "': " + r.error().message,
+                     r.error().hint);
             an->time = an->rt.lastTime = 0.0f;
             an->playing = true;
             update_animators(world, 0.0f);  // the pose of time 0 without advancing it
@@ -544,15 +598,21 @@ PassResult run_pass(Player& pl, const Spec& spec, const Prepared& p, const Setup
                 Image img;
                 if (!pl.engine.capture_scaled(img, 1.0, &err)) {
                     if (pl.first && err.find("No renderer") != std::string::npos)
-                        fail("no_gpu",
-                             "Baking draws with the GPU, and this computer has no graphics device the engine can use. " + err,
-                             "Run it on a machine with a GPU (Metal, Direct3D 11, OpenGL); a Linux CI needs Mesa's EGL (llvmpipe).");
+                        fail(
+                            "no_gpu",
+                            "Baking draws with the GPU, and this computer has no graphics device the engine can use. " +
+                                err,
+                            "Run it on a machine with a GPU (Metal, Direct3D 11, OpenGL); a Linux CI needs Mesa's EGL "
+                            "(llvmpipe).");
                     fail("failed", "Cannot capture frame " + std::to_string(f) + " of '" + clip.name + "': " + err);
                 }
                 pl.first = false;
                 if (img.width != pl.canvas || img.height != pl.canvas)
-                    fail("failed", std::format("The engine drew {}x{} pixels where {}x{} were asked.", img.width, img.height, pl.canvas, pl.canvas),
-                         "A project whose factoria.json sets a low resolution or a render scale draws at its own size; bake from a project that draws at the display size.");
+                    fail("failed",
+                         std::format("The engine drew {}x{} pixels where {}x{} were asked.", img.width, img.height,
+                                     pl.canvas, pl.canvas),
+                         "A project whose factoria.json sets a low resolution or a render scale draws at its own size; "
+                         "bake from a project that draws at the display size.");
                 Crop crop;
                 tight_crop(img, crop);
                 if (!crop.empty()) {
@@ -591,7 +651,8 @@ Image finish_cell(const Crop& crop, int canvas, const PixelRules& rules) {
     big.rgba.assign(std::size_t(canvas) * canvas * 4, 0);
     for (int y = 0; y < crop.h; ++y)
         for (int x = 0; x < crop.w; ++x)
-            unpremultiply(&crop.rgba[(std::size_t(y) * crop.w + x) * 4], &big.rgba[(std::size_t(crop.y0 + y) * canvas + crop.x0 + x) * 4]);
+            unpremultiply(&crop.rgba[(std::size_t(y) * crop.w + x) * 4],
+                          &big.rgba[(std::size_t(crop.y0 + y) * canvas + crop.x0 + x) * 4]);
     Image cell = canvas == rules.size ? std::move(big) : pixel_area_downscale(big, rules.size, rules.size);
     if (rules.pixelArt) {
         for (std::size_t i = 0; i < cell.rgba.size(); i += 4) {  // hard edges: a pixel is there or it is not
@@ -614,9 +675,7 @@ Image finish_cell(const Crop& crop, int canvas, const PixelRules& rules) {
 
 // ---- the whole bake ---------------------------------------------------------------------------------------------------------------------
 
-std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) {
-    return (b != 0 && a > UINT64_MAX / b) ? UINT64_MAX : a * b;
-}
+std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return (b != 0 && a > UINT64_MAX / b) ? UINT64_MAX : a * b; }
 
 std::optional<RgbPalette> load_palette_arg(const std::string& projectDir, const Spec& spec) {
     if (spec.palette.empty()) return std::nullopt;
@@ -624,7 +683,8 @@ std::optional<RgbPalette> load_palette_arg(const std::string& projectDir, const 
         StyleParse style = load_style_guide(projectDir);
         if (!style.guide.palette || style.guide.palette->empty())
             bad("/palette", "\"style\" asks for the palette of assets.json style, and the project's style has none.",
-                "Set one with the style guide (style.palette), or name a palette: \"pc16\", \"grey8\" or a project file.");
+                "Set one with the style guide (style.palette), or name a palette: \"pc16\", \"grey8\" or a project "
+                "file.");
         return *style.guide.palette;
     }
     auto read = read_palette(spec.palette);
@@ -651,15 +711,25 @@ Plan make_plan(const std::string& projectDir, const Json& a) {
         std::error_code ec;
         if (!stdfs::is_regular_file(project_file(projectDir, spec.model), ec))
             fail("not_found", "The model '" + spec.model + "' does not exist.",
-                 spec.isDocument ? "Make one with model.create, or check the path (model.info lists the knobs of a document)."
-                                 : "Check the path of the model; import a glTF with assets.import.");
+                 spec.isDocument
+                     ? "Make one with model.create, or check the path (model.info lists the knobs of a document)."
+                     : "Check the path of the model; import a glTF with assets.import.");
     }
     for (const VariantSpec* v : plan.variants) {
         const std::string rel = sheet_path_of(spec, v);
         const stdfs::path file = project_write_file(projectDir, rel);
         std::error_code ec;
         if (!spec.overwrite && stdfs::exists(file, ec))
-            fail("exists", "'" + rel + "' already exists.", "Pass overwrite: true to replace it, or choose another `out`.");
+            fail("exists", "'" + rel + "' already exists.",
+                 "Pass overwrite: true to replace it, or choose another `out`.");
+        if (spec.prefab.enabled) {
+            const std::string prefabRel = directions_prefab_path(spec.prefab, rel, v ? v->name : std::string());
+            const stdfs::path prefabFile = project_write_file(projectDir, prefabRel);
+            if (!spec.overwrite && stdfs::exists(prefabFile, ec))
+                fail("exists", "The prefab '" + prefabRel + "' already exists.",
+                     "Pass overwrite: true to replace it (and what was changed in it by hand), or give the prefab "
+                     "another `out`.");
+        }
     }
     return plan;
 }
@@ -676,7 +746,12 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
     TempFiles temp;
     const std::string tag = tag_of(projectDir + "|" + spec.out);
     std::vector<Prepared> variants;
-    for (std::size_t i = 0; i < plan.variants.size(); ++i) variants.push_back(prepare_variant(projectDir, spec, plan.variants[i], i, tag, temp));
+    for (std::size_t i = 0; i < plan.variants.size(); ++i)
+        variants.push_back(prepare_variant(projectDir, spec, plan.variants[i], i, tag, temp));
+
+    for (const Prepared& v : variants) check_directions_prefab_footprint(kCommand, spec.prefab, v.lo, v.hi, spec.model);
+    const double texelsPerUnit = style.guide.texelsPerUnit.value_or(1.0);
+    const double unitsPerPixel = texelsPerUnit > 0 ? 1.0 / texelsPerUnit : 1.0;
 
     // The size of the work, in cells, before anything is drawn.
     const std::vector<std::string> dirNames = direction_names(spec.directions);
@@ -690,15 +765,19 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         if (cells > std::uint64_t(kMaxFramesPerSheet))
             bad(spec.clipsGiven ? "/clips" : "/directions",
                 std::format("the sheet{} would have {} cells ({} frames of the clips x {} directions); the most is {}.",
-                            v.name.empty() ? "" : " of '" + v.name + "'", cells, frames, dirNames.size(), kMaxFramesPerSheet),
+                            v.name.empty() ? "" : " of '" + v.name + "'", cells, frames, dirNames.size(),
+                            kMaxFramesPerSheet),
                 "Bake fewer clips or directions, or lower `fps` (a clip takes duration x fps frames).");
         if (sat_mul(cells, sat_mul(std::uint64_t(canvas), std::uint64_t(canvas) * 4)) > kMaxPassBytes)
-            bad("/size", std::format("the pictures of {} cells drawn at {} x {} pixels would take more than {} MB.", cells, canvas, canvas, kMaxPassBytes >> 20),
+            bad("/size",
+                std::format("the pictures of {} cells drawn at {} x {} pixels would take more than {} MB.", cells,
+                            canvas, canvas, kMaxPassBytes >> 20),
                 "Lower `size` or `pixelSize`, or bake fewer clips or directions.");
         cellsTotal += cells;
     }
     if (cellsTotal > std::uint64_t(kMaxCellsTotal))
-        bad("/variants", std::format("the call would draw {} cells in all; the most is {}.", cellsTotal, kMaxCellsTotal),
+        bad("/variants",
+            std::format("the call would draw {} cells in all; the most is {}.", cellsTotal, kMaxCellsTotal),
             "Bake fewer variants, clips or directions per call.");
 
     // The headless engine, with the camera of the first variant to start from.
@@ -710,7 +789,8 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         View v;
         v.half = variants.front().radius * 1.5;
         std::string err;
-        if (!tooling_detail::write_file(tempScene.file, build_scene(variants.front(), firstSetup, v, 0, false).dump(2), &err))
+        if (!tooling_detail::write_file(tempScene.file, build_scene(variants.front(), firstSetup, v, 0, false).dump(2),
+                                        &err))
             fail("failed", "Cannot write the scene the bake starts from: " + err);
     }
     EngineConfig cfg = tooling_detail::headless_engine_config(projectDir, sceneRel, true, RenderMode::OnDemand);
@@ -726,8 +806,12 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
     } shutdown{engine};
     const double fixedHz = 1.0 / engine.fixed_dt();
     if (spec.fps > fixedHz + 1e-9)
-        bad("/fps", std::format("asks for {} frames per second, and the simulation steps {} times per second: some frames would repeat.", spec.fps, fixedHz),
-            "Use a fps of at most " + std::to_string(int(fixedHz)) + " (fixedHz in factoria.json is the simulation rate).");
+        bad("/fps",
+            std::format("asks for {} frames per second, and the simulation steps {} times per second: some frames "
+                        "would repeat.",
+                        spec.fps, fixedHz),
+            "Use a fps of at most " + std::to_string(int(fixedHz)) +
+                " (fixedHz in factoria.json is the simulation rate).");
 
     PixelRules rules;
     rules.size = spec.size;
@@ -756,8 +840,10 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
             PassResult r = run_pass(player, spec, v, setup, view, yaws, false);
             if (!r.any)
                 fail("empty", "Nothing was drawn: every frame of " + label + " is empty.",
-                     "The model needs triangles in front of the camera; model.check and model.preview show what it builds.");
-            if (r.x0 <= 0 || r.y0 <= 0 || r.x1 >= canvas || r.y1 >= canvas) {  // cut by the picture: its real size is not known yet
+                     "The model needs triangles in front of the camera; model.check and model.preview show what it "
+                     "builds.");
+            if (r.x0 <= 0 || r.y0 <= 0 || r.x1 >= canvas ||
+                r.y1 >= canvas) {  // cut by the picture: its real size is not known yet
                 view.half *= zoomedIn ? 1.15 : 2.0;
                 continue;
             }
@@ -765,7 +851,8 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
             camera_axes(setup.angle, right, up, back);
             // Aim at the middle of what was drawn, and zoom so that it fills the cell with a margin.
             const double cx = (r.x0 + r.x1) / 2.0, cy = (r.y0 + r.y1) / 2.0;
-            const double du = (cx - canvas / 2.0) / (canvas / 2.0) * view.half, dv = -(cy - canvas / 2.0) / (canvas / 2.0) * view.half;
+            const double du = (cx - canvas / 2.0) / (canvas / 2.0) * view.half,
+                         dv = -(cy - canvas / 2.0) / (canvas / 2.0) * view.half;
             const double extent = std::max(r.x1 - r.x0, r.y1 - r.y0) / 2.0 + margin;
             View next = view;
             for (int i = 0; i < 3; ++i) next.off[i] += du * right[i] + dv * up[i];
@@ -778,10 +865,13 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
 
         // ---- the pass that keeps its pictures
         PassResult kept = run_pass(player, spec, v, setup, view, yaws, true);
-        if (!kept.any) fail("empty", "Nothing was drawn: every frame of " + label + " is empty.", "model.preview shows what the model builds.");
+        if (!kept.any)
+            fail("empty", "Nothing was drawn: every frame of " + label + " is empty.",
+                 "model.preview shows what the model builds.");
         const bool fits = !(kept.x0 <= 0 || kept.y0 <= 0 || kept.x1 >= canvas || kept.y1 >= canvas);
         if (!fits)
-            result.warnings.push_back("The model of " + label + " reaches the edge of the picture the bake draws, so it may be cut: "
+            result.warnings.push_back("The model of " + label +
+                                      " reaches the edge of the picture the bake draws, so it may be cut: "
                                       "bake it with fewer clips, or make `size` larger.");
 
         // ---- the sheet
@@ -794,9 +884,13 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         const int rows = (total + columns - 1) / columns;
         const int pitch = spec.size + 2 * padding;
         if (std::int64_t(columns) * pitch > kMaxSheetSide || std::int64_t(rows) * pitch > kMaxSheetSide ||
-            sat_mul(std::uint64_t(columns) * std::uint64_t(pitch), std::uint64_t(rows) * std::uint64_t(pitch)) > kMaxSheetPixels)
-            bad("/size", std::format("the sheet would be {}x{} pixels ({} cells of {}x{}); the most is {} on a side and {} million pixels.",
-                                     columns * pitch, rows * pitch, total, spec.size, spec.size, kMaxSheetSide, kMaxSheetPixels >> 20),
+            sat_mul(std::uint64_t(columns) * std::uint64_t(pitch), std::uint64_t(rows) * std::uint64_t(pitch)) >
+                kMaxSheetPixels)
+            bad("/size",
+                std::format("the sheet would be {}x{} pixels ({} cells of {}x{}); the most is {} on a side and {} "
+                            "million pixels.",
+                            columns * pitch, rows * pitch, total, spec.size, spec.size, kMaxSheetSide,
+                            kMaxSheetPixels >> 20),
                 "Lower `size`, bake fewer clips or directions, or lower `fps`.");
         Image sheet;
         sheet.width = columns * pitch;
@@ -805,6 +899,8 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         std::vector<SheetClip> sheetClips;
         std::vector<std::string> clipNames;
         std::vector<std::vector<Image>> entryCells(entries);
+        std::vector<std::uint8_t> silhouette;  // where the first clip's first frame is solid, from any direction
+        if (spec.prefab.enabled) silhouette.assign(std::size_t(spec.size) * std::size_t(spec.size), 0);
         std::vector<std::string> emptyEntries, edgeEntries;
         for (std::size_t ci = 0; ci < v.clips.size(); ++ci)
             for (std::size_t di = 0; di < yaws.size(); ++di) {
@@ -817,6 +913,9 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
                 bool allEmpty = true, touchesEdge = false;
                 for (int f = 0; f < n; ++f) {
                     Image cell = finish_cell(kept.frames[e][std::size_t(f)], canvas, rules);
+                    if (ci == 0 && f == 0 && !silhouette.empty())
+                        for (std::size_t i = 0; i < silhouette.size(); ++i)
+                            if (cell.rgba[i * 4 + 3] >= 128) silhouette[i] = 1;
                     allEmpty = allEmpty && picture_is_empty(cell);
                     touchesEdge = touchesEdge || touches_edge(cell);
                     const int index = start + f;
@@ -833,15 +932,17 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
                 if (touchesEdge) edgeEntries.push_back(name);
             }
         if (!emptyEntries.empty())
-            result.warnings.push_back("Nothing is drawn in " + list_frames(emptyEntries) + " of " + label + ": the model is out of the camera's view from there.");
+            result.warnings.push_back("Nothing is drawn in " + list_frames(emptyEntries) + " of " + label +
+                                      ": the model is out of the camera's view from there.");
         if (!edgeEntries.empty() && fits)
-            result.warnings.push_back("The model touches the edge of the cell in " + list_frames(edgeEntries) + " of " + label +
-                                      ": it may be cut. Make `size` larger.");
+            result.warnings.push_back("The model touches the edge of the cell in " + list_frames(edgeEntries) + " of " +
+                                      label + ": it may be cut. Make `size` larger.");
         for (std::size_t ci = 0; ci < v.clips.size(); ++ci) {
             if (!v.clips[ci].animated) continue;
             std::vector<const Image*> frames;
             for (const Image& im : entryCells[ci * yaws.size()]) frames.push_back(&im);
-            if (auto w = loop_seam_warning(frames, " of clip \"" + v.clips[ci].name + "\"")) result.warnings.push_back(*w);
+            if (auto w = loop_seam_warning(frames, " of clip \"" + v.clips[ci].name + "\""))
+                result.warnings.push_back(*w);
         }
         entryCells.clear();
 
@@ -850,7 +951,8 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         const std::vector<std::uint8_t> png = opaque ? encode_png_rgb(sheet) : encode_png(sheet);
         const stdfs::path file = project_write_file(projectDir, v.sheetPath);
         std::string werr;
-        if (!tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()), &werr))
+        if (!tooling_detail::write_file(file, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
+                                        &werr))
             fail("failed", werr);
 
         // ---- the manifest: the sheet, the provenance and the recipe
@@ -864,6 +966,11 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         info.fps = spec.fps;
         info.directions = dirNames;
         info.clips = clipNames;
+        info.angle = spec.angle;
+        info.pixelArt = spec.pixelArt;
+        info.pixelsPerUnit = round6(double(spec.size) / (2.0 * view.half));
+        info.footprintRoundness = round6(v.roundness);
+        info.silhouette = std::move(silhouette);
         {
             double px = 0, py = 0;
             project_point(setup, view, {0, v.lo[1] - v.centre[1], 0}, canvas, px, py);
@@ -871,16 +978,18 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
         }
         Json sheetEntry = sheet_entry(columns, rows, spec.size, spec.size, total, sheetClips, padding, info.pivot);
         sheetEntry["directions"] = dirNames;
-        sheetEntry["baked"] = Json::object({{"from", spec.model},
-                                            {"angle", spec.angle},
-                                            {"projection", spec.perspective ? "orthographic_placeholder" : "orthographic"},
-                                            {"knobs", v.knobs}});
+        sheetEntry["baked"] =
+            Json::object({{"from", spec.model},
+                          {"angle", spec.angle},
+                          {"projection", spec.perspective ? "orthographic_placeholder" : "orthographic"},
+                          {"knobs", v.knobs}});
         sheetEntry["baked"]["projection"] = spec.perspective ? "perspective" : "orthographic";
         info.sheet = sheetEntry;
 
         const bool ai = a.contains("ai") ? tooling_detail::arg_bool(a, "ai", false) : [&] {
             const Json e = assets::entry(spec.model);
-            return e.is_object() && e.contains("provenance") && e["provenance"].is_object() && e["provenance"].value("ai", false);
+            return e.is_object() && e.contains("provenance") && e["provenance"].is_object() &&
+                   e["provenance"].value("ai", false);
         }();
         const std::string author = tooling_detail::arg_string(a, "author", false, ai ? "" : "factoria");
         const std::string license = tooling_detail::arg_string(a, "license", false, "CC0-1.0");
@@ -888,21 +997,27 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
                                           {"out", v.sheetPath},
                                           {"variants", Json()},
                                           {"knobs", v.recipeKnobs.is_null() ? Json() : v.recipeKnobs}});
+        const std::string prefabRel =
+            spec.prefab.enabled ? directions_prefab_path(spec.prefab, v.sheetPath, v.name) : std::string();
+        if (spec.prefab.enabled) recipeArgs["prefab"] = directions_prefab_recipe(spec.prefab, prefabRel);
         Json provenance = Json::object(
             {{"origin", "generated"},
              {"ai", ai},
              {"kind", "image"},
              {"provider", "factoria assets.bake_directions"},
              {"license", license},
-             {"notes", std::format("Baked from '{}' in {} direction(s) at {} degrees, {} projection, {} cells of {}x{} px.", spec.model, dirNames.size(),
-                                   round6(spec.angle), spec.perspective ? "perspective" : "orthographic", total, spec.size, spec.size)},
+             {"notes",
+              std::format("Baked from '{}' in {} direction(s) at {} degrees, {} projection, {} cells of {}x{} px.",
+                          spec.model, dirNames.size(), round6(spec.angle),
+                          spec.perspective ? "perspective" : "orthographic", total, spec.size, spec.size)},
              {"date", assets::today()},
              {"source", spec.model}});
         if (!author.empty()) provenance["author"] = author;
         std::vector<std::string> inputs = {spec.model};
         if (!spec.palette.empty() && spec.palette != "style") {
             std::error_code ec;
-            if (stdfs::is_regular_file(project_file(projectDir, spec.palette), ec)) inputs.push_back(recipe_path(spec.palette));
+            if (stdfs::is_regular_file(project_file(projectDir, spec.palette), ec))
+                inputs.push_back(recipe_path(spec.palette));
         }
         provenance["recipe"] = make_recipe(projectDir, kCommand, recipeArgs, inputs);
         auto r = assets::update_entry(v.sheetPath, [&](Json& e) {
@@ -911,7 +1026,23 @@ DirectionsBake bake_all(const std::string& projectDir, const Json& a) {
             e["provenance"] = provenance;
         });
         if (!r.ok())
-            fail("failed", "The sheet was written, but assets.json was not updated: " + r.error().message, r.error().hint);
+            fail("failed", "The sheet was written, but assets.json was not updated: " + r.error().message,
+                 r.error().hint);
+
+        // ---- the prefab: written last, when the sheet and its record are in place
+        if (spec.prefab.enabled) {
+            const Json doc = build_directions_prefab(spec.prefab, info, unitsPerPixel, result.warnings);
+            std::string perr;
+            if (!tooling_detail::write_file(project_write_file(projectDir, prefabRel), dump_scene_json(doc), &perr))
+                fail("failed",
+                     "The sheet was baked and recorded, but the prefab '" + prefabRel +
+                         "' could not be written: " + perr,
+                     "Check that the folder is writable and the file is not open in another program, then call again "
+                     "with overwrite: true.");
+            info.prefab = prefabRel;
+            info.silhouette.clear();
+            info.silhouette.shrink_to_fit();
+        }
         if (result.image.empty()) result.image = file.string();
         result.sheets.push_back(std::move(info));
     }
@@ -932,18 +1063,31 @@ Json directions_command(const std::string& projectDir, const Json& a) {
                                    {"pivot", Json::array({s.pivot[0], s.pivot[1]})},
                                    {"frames", s.sheet.value("frames", 0)}});
         if (!s.variant.empty()) entry["variant"] = s.variant;
+        if (!s.prefab.empty()) entry["prefab"] = s.prefab;
         sheets.push_back(entry);
     }
     Json result = Json::object({{"sheets", sheets}, {"warnings", bake.warnings}});
     if (!bake.sheets.empty()) {
         const DirectionsSheet& first = bake.sheets.front();
         std::vector<std::string> next = sheet_next_steps(first.path, first.sheet, first.fps);
-        next.push_back(std::format(
-            "The clips are named <clip>_<direction> (the compass names in `directions`): play the one that matches the way the character "
-            "faces with SpriteAnimator.play. The ground point of the model is the pivot [{}, {}] of every cell, counted from the top-left "
-            "corner of the cell. Sprite.pivot counts from the bottom-left corner: set it to [{}, {}] to put the entity's position there.",
-            first.pivot[0], first.pivot[1], first.pivot[0], round6(1.0 - first.pivot[1])));
-        next.push_back("Make it again after changing the model with assets.regenerate (the recipe is in the provenance of assets.json).");
+        next.push_back(std::format("The clips are named <clip>_<direction> (the compass names in `directions`): play "
+                                   "the one that matches the way the character "
+                                   "faces with SpriteAnimator.play. The ground point of the model is the pivot [{}, "
+                                   "{}] of every cell, counted from the top-left "
+                                   "corner of the cell. Sprite.pivot counts from the bottom-left corner: set it to "
+                                   "[{}, {}] to put the entity's position there.",
+                                   first.pivot[0], first.pivot[1], first.pivot[0], round6(1.0 - first.pivot[1])));
+        if (!first.prefab.empty())
+            next.push_back(std::format(
+                "The prefab '{}' puts the sheet, a collider and a shadow caster on one entity; it starts on the clip "
+                "'{}'. Choose the clip of the facing "
+                "at run time by name: <clip>_<direction>, where the directions are {} (each {} degrees clockwise from "
+                "the camera-facing one, s). "
+                "Place it with scene.spawn {{\"prefab\": ...}} or a scene entry {{\"prefab\": ...}}.",
+                first.prefab, first.clips.empty() ? std::string() : first.clips.front(), join(first.directions, ", "),
+                round6(360.0 / double(std::max<std::size_t>(1, first.directions.size())))));
+        next.push_back("Make it again after changing the model with assets.regenerate (the recipe is in the provenance "
+                       "of assets.json).");
         result["nextSteps"] = next;
     }
     if (!bake.image.empty()) result["$image"] = Json::object({{"path", bake.image}, {"mimeType", "image/png"}});
@@ -964,36 +1108,65 @@ std::vector<double> direction_yaws(int count) {
     return out;
 }
 
-DirectionsBake bake_directions_run(const std::string& projectDir, const Json& args) { return bake_all(projectDir, args); }
+DirectionsBake bake_directions_run(const std::string& projectDir, const Json& args) {
+    return bake_all(projectDir, args);
+}
 
 void register_bake_directions_command(CommandRegistry& registry, const std::string& projectDir) {
     CommandInfo info;
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Bake a 3D model (a model document with knobs, or a glTF with clips) from 4, 8 or 16 compass directions into a sprite sheet: "
+    info.summary = "Bake a 3D model (a model document with knobs, or a glTF with clips) from 4, 8 or 16 compass "
+                   "directions into a sprite sheet: "
                    "for 2D, top-down and isometric games, with an optional pixel-art grid and palette.";
-    info.description = "Draws the model with the engine's own renderer (its real materials, one directional light, the glTF's animation clips) from "
-                       "`directions` compass directions and writes one PNG sprite sheet per variant under assets/, with its `sheet` entry, "
-                       "provenance and recipe in assets.json. The model turns and the camera stays, so the light stays on the same side of "
-                       "the picture, as in a real 2D game; direction s shows the model's +Z side to the camera, e turns it to face the right of "
-                       "the picture, n away from the camera, w to the left. Example: "
-                       "{\"model\":\"assets/models/knight.glb\",\"out\":\"assets/sprites/knight.png\",\"directions\":8,\"angle\":30,"
-                       "\"size\":64,\"pixelSize\":2,\"palette\":\"pc16\"}" FA_COMMAND_DETAILS
-                       "Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 = the 16-wind names in lower case (s, sse, "
-                       "se, ese, e, ene, ne, nne, n, nnw, nw, wnw, w, wsw, sw, ssw). Each (clip, direction) is a clip of the sheet entry named "
-                       "<clip>_<direction> (a clip with several frames starts on a new row), and the entry gains `directions` (the names) "
-                       "and `baked` ({from, angle, projection, knobs}). A glTF bakes every clip it has (`clips` picks some; frames = duration x "
-                       "`fps`); a model document, or a glTF with no clips, bakes one still frame named idle. `angle` is the camera's elevation: "
-                       "0 = side view, 30 = default, 90 = straight down. One camera zoom and one look-at point are fitted to everything the "
-                       "variant draws (every clip, direction and frame), so the sprite keeps its size while it turns; the cell is size x size "
-                       "pixels and the ground point of the model is the sheet's `pivot`. With `pixelSize` the model is drawn at size x pixelSize, "
-                       "reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel; `palette` (a built-in name, "
-                       "a project file or \"style\") limits the colours to it. The light comes from the style guide's lightDirection (default "
-                       "135, upper left). `variants` bakes a kit: one sheet per variant, <out without .png>_<name>.png, the document's knobs "
-                       "overridden by `knobs` and then by the variant's. Needs a GPU, like assets.bake_sheet, and runs in a child process when "
-                       "this one already holds the graphics device. The result lists `sheets` ({path, clips, directions, cell, pivot, frames, variant?}) and `warnings` "
-                       "(a direction that draws nothing, a model that touches the cell edge, a clip whose loop shows a seam).";
+    info.description =
+        "Draws the model with the engine's own renderer (its real materials, one directional light, the glTF's "
+        "animation clips) from "
+        "`directions` compass directions and writes one PNG sprite sheet per variant under assets/, with its `sheet` "
+        "entry, "
+        "provenance and recipe in assets.json. The model turns and the camera stays, so the light stays on the same "
+        "side of "
+        "the picture, as in a real 2D game; direction s shows the model's +Z side to the camera, e turns it to face "
+        "the right of "
+        "the picture, n away from the camera, w to the left. Example: "
+        "{\"model\":\"assets/models/knight.glb\",\"out\":\"assets/sprites/knight.png\",\"directions\":8,\"angle\":30,"
+        "\"size\":64,\"pixelSize\":2,\"palette\":\"pc16\",\"prefab\":true}" FA_COMMAND_DETAILS
+        "Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 = the 16-wind names in lower "
+        "case (s, sse, "
+        "se, ese, e, ene, ne, nne, n, nnw, nw, wnw, w, wsw, sw, ssw). Each (clip, direction) is a clip of the sheet "
+        "entry named "
+        "<clip>_<direction> (a clip with several frames starts on a new row), and the entry gains `directions` (the "
+        "names) "
+        "and `baked` ({from, angle, projection, knobs}). A glTF bakes every clip it has (`clips` picks some; frames = "
+        "duration x "
+        "`fps`); a model document, or a glTF with no clips, bakes one still frame named idle. `angle` is the camera's "
+        "elevation: "
+        "0 = side view, 30 = default, 90 = straight down. One camera zoom and one look-at point are fitted to "
+        "everything the "
+        "variant draws (every clip, direction and frame), so the sprite keeps its size while it turns; the cell is "
+        "size x size "
+        "pixels and the ground point of the model is the sheet's `pivot`. With `pixelSize` the model is drawn at size "
+        "x pixelSize, "
+        "reduced to the cell by area and given hard edges (alpha 0 or 255), so one texel is one pixel; `palette` (a "
+        "built-in name, "
+        "a project file or \"style\") limits the colours to it. The light comes from the style guide's lightDirection "
+        "(default "
+        "135, upper left). `variants` bakes a kit: one sheet per variant, <out without .png>_<name>.png, the "
+        "document's knobs "
+        "overridden by `knobs` and then by the variant's. Needs a GPU, like assets.bake_sheet, and runs in a child "
+        "process when "
+        "this one already holds the graphics device. `prefab` also writes <sheet without .png>.prefab.json "
+        "(factoria.prefab/1) per "
+        "sheet: a Sprite (pivot at the ground point) and a SpriteAnimator on the sheet's first clip, a Collider2D from "
+        "the model's "
+        "footprint (topdown: its ground rectangle as is; isometric: the depth foreshortened by sin(angle); side: the "
+        "body, standing "
+        "on the pivot), and a ShadowCaster2D polygon traced from the baked silhouette; the recipe records it, so "
+        "assets.regenerate "
+        "makes both. The result lists `sheets` ({path, clips, directions, cell, pivot, frames, variant?, prefab?}) and "
+        "`warnings` "
+        "(a direction that draws nothing, a model that touches the cell edge, a clip whose loop shows a seam).";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"model", "out", "size"})},
@@ -1001,62 +1174,130 @@ void register_bake_directions_command(CommandRegistry& registry, const std::stri
          {"properties",
           Json::object(
               {{"model", Json::object({{"type", "string"},
-                                       {"description", "The model to bake, project-relative: a model document (.model.json) or a glTF (.glb, .gltf)."}})},
-               {"out", Json::object({{"type", "string"},
-                                     {"description", "Where to write the PNG sheet, under assets/ and ending in .png. With `variants` each sheet is "
-                                                     "<out without .png>_<variant name>.png."}})},
+                                       {"description", "The model to bake, project-relative: a model document "
+                                                       "(.model.json) or a glTF (.glb, .gltf)."}})},
+               {"out",
+                Json::object(
+                    {{"type", "string"},
+                     {"description",
+                      "Where to write the PNG sheet, under assets/ and ending in .png. With `variants` each sheet is "
+                      "<out without .png>_<variant name>.png."}})},
                {"directions", Json::object({{"type", "integer"},
                                             {"enum", Json::array({1, 2, 4, 8, 16})},
                                             {"default", 8},
-                                            {"description", "How many compass directions: 1 = s, 2 = e and w, 4 = s e n w, 8 adds the diagonals, 16 the 16 winds."}})},
+                                            {"description", "How many compass directions: 1 = s, 2 = e and w, 4 = s e "
+                                                            "n w, 8 adds the diagonals, 16 the 16 winds."}})},
                {"angle", Json::object({{"type", "number"},
                                        {"minimum", 0},
                                        {"maximum", 90},
                                        {"default", 30},
-                                       {"description", "Camera elevation in degrees: 0 = side view, 30 = a typical 2D RPG, 45 = isometric-like, 90 = straight down."}})},
+                                       {"description", "Camera elevation in degrees: 0 = side view, 30 = a typical 2D "
+                                                       "RPG, 45 = isometric-like, 90 = straight down."}})},
                {"projection", Json::object({{"type", "string"},
                                             {"enum", Json::array({"orthographic", "perspective"})},
                                             {"default", "orthographic"},
-                                            {"description", "orthographic keeps parallel lines parallel (isometric art); perspective shrinks what is far."}})},
-               {"clips", Json::object({{"type", "array"},
-                                       {"items", Json::object({{"type", "string"}})},
-                                       {"description", "The clips of the glTF to bake. Absent: all of them (one still frame \"idle\" when it has none); [] bakes the still frame."}})},
+                                            {"description", "orthographic keeps parallel lines parallel (isometric "
+                                                            "art); perspective shrinks what is far."}})},
+               {"clips",
+                Json::object({{"type", "array"},
+                              {"items", Json::object({{"type", "string"}})},
+                              {"description", "The clips of the glTF to bake. Absent: all of them (one still frame "
+                                              "\"idle\" when it has none); [] bakes the still frame."}})},
                {"fps", Json::object({{"type", "number"},
                                      {"minimum", 1},
                                      {"maximum", 240},
                                      {"default", 12},
-                                     {"description", "Frames per second of the clips (at most the project's fixed rate, 60 by default); also the clips' speed in the sheet."}})},
+                                     {"description", "Frames per second of the clips (at most the project's fixed "
+                                                     "rate, 60 by default); also the clips' speed in the sheet."}})},
                {"size", Json::object({{"type", "integer"},
                                       {"minimum", 4},
                                       {"maximum", 1024},
-                                      {"description", "Pixels on a side of one cell (a square), the size of the final sprite."}})},
-               {"pixelSize", Json::object({{"type", "integer"},
-                                           {"minimum", 1},
-                                           {"maximum", 16},
-                                           {"description", "Pixel-art mode: the model is drawn at size x pixelSize and reduced to size by area, then given hard edges "
-                                                           "(alpha 0 or 255), so one texel is one pixel. size x pixelSize is at most 2048."}})},
-               {"palette", Json::object({{"type", "string"},
-                                         {"description", "Limits the colours: a built-in palette name (pc16, grey8...), the project path of a palette file or "
-                                                         "image, or \"style\" for the palette of assets.json style."}})},
-               {"knobs", Json::object({{"type", "object"}, {"description", "A model document's knob values {name: value}; the same for every variant unless it overrides them."}})},
+                                      {"description",
+                                       "Pixels on a side of one cell (a square), the size of the final sprite."}})},
+               {"pixelSize",
+                Json::object({{"type", "integer"},
+                              {"minimum", 1},
+                              {"maximum", 16},
+                              {"description",
+                               "Pixel-art mode: the model is drawn at size x pixelSize and reduced to size by area, "
+                               "then given hard edges "
+                               "(alpha 0 or 255), so one texel is one pixel. size x pixelSize is at most 2048."}})},
+               {"palette",
+                Json::object({{"type", "string"},
+                              {"description", "Limits the colours: a built-in palette name (pc16, grey8...), the "
+                                              "project path of a palette file or "
+                                              "image, or \"style\" for the palette of assets.json style."}})},
+               {"knobs", Json::object({{"type", "object"},
+                                       {"description", "A model document's knob values {name: value}; the same for "
+                                                       "every variant unless it overrides them."}})},
                {"variants",
-                Json::object({{"type", "array"},
-                              {"minItems", 1},
-                              {"maxItems", kModelVariantsMax},
-                              {"description", "A kit: one sheet per variant of the model document."},
-                              {"items", Json::object({{"type", "object"},
-                                                      {"required", Json::array({"name"})},
-                                                      {"additionalProperties", false},
-                                                      {"properties",
-                                                       Json::object({{"name", Json::object({{"type", "string"},
-                                                                                            {"description", "Letters, digits, '_' and '-': ends the sheet's file name."}})},
-                                                                     {"knobs", Json::object({{"type", "object"},
-                                                                                             {"description", "Knob values of this variant, over `knobs`."}})}})}})}})},
-               {"overwrite", Json::object({{"type", "boolean"}, {"default", false}, {"description", "Replace the sheets when they already exist."}})},
+                Json::object(
+                    {{"type", "array"},
+                     {"minItems", 1},
+                     {"maxItems", kModelVariantsMax},
+                     {"description", "A kit: one sheet per variant of the model document."},
+                     {"items",
+                      Json::object(
+                          {{"type", "object"},
+                           {"required", Json::array({"name"})},
+                           {"additionalProperties", false},
+                           {"properties",
+                            Json::object(
+                                {{"name",
+                                  Json::object(
+                                      {{"type", "string"},
+                                       {"description", "Letters, digits, '_' and '-': ends the sheet's file name."}})},
+                                 {"knobs", Json::object({{"type", "object"},
+                                                         {"description",
+                                                          "Knob values of this variant, over `knobs`."}})}})}})}})},
+               {"prefab",
+                Json::object(
+                    {{"description",
+                      "true or an object: also write a prefab per sheet (<sheet without .png>.prefab.json) with a "
+                      "Sprite and SpriteAnimator, a "
+                      "Collider2D from the model's footprint and a ShadowCaster2D traced from the silhouette."},
+                     {"oneOf",
+                      Json::array(
+                          {Json::object({{"type", "boolean"}}),
+                           Json::object(
+                               {{"type", "object"},
+                                {"additionalProperties", false},
+                                {"properties",
+                                 Json::object(
+                                     {{"kind",
+                                       Json::object({{"type", "string"},
+                                                     {"description", "How the camera sees the ground: topdown (the "
+                                                                     "collider is the ground rectangle as is), "
+                                                                     "isometric (its depth is foreshortened by "
+                                                                     "sin(angle)) or side (a body box standing on "
+                                                                     "the pivot). Absent: from `angle`: 60 or more "
+                                                                     "topdown, 20 to 60 isometric, less side."}})},
+                                      {"collider", Json::object({{"type", "string"},
+                                                                 {"description",
+                                                                  "The Collider2D shape: auto, box, circle, capsule or "
+                                                                  "none. auto (default): a circle for a "
+                                                                  "round, near-square footprint, a "
+                                                                  "capsule for a long round one, a box otherwise. none "
+                                                                  "writes no collider."}})},
+                                      {"out", Json::object({{"type", "string"},
+                                                            {"x-fa-path", "write"},
+                                                            {"description",
+                                                             "Where to write the prefab, ending in .prefab.json. "
+                                                             "Absent: next to the sheet. With "
+                                                             "`variants` each prefab is <out without "
+                                                             ".prefab.json>_<variant name>.prefab.json."}})}})}})})}})},
+               {"overwrite",
+                Json::object({{"type", "boolean"},
+                              {"default", false},
+                              {"description", "Replace the sheets (and their prefabs) when they already exist."}})},
                {"ai", Json::object({{"type", "boolean"},
-                                    {"description", "Override the AI disclosure. Default: true when the model is recorded as AI-made in assets.json."}})},
-               {"author", Json::object({{"type", "string"}, {"description", "Who gets the credit in the provenance record."}})},
-               {"license", Json::object({{"type", "string"}, {"default", "CC0-1.0"}, {"description", "License of the sheets for the provenance record."}})}})}});
+                                    {"description", "Override the AI disclosure. Default: true when the model is "
+                                                    "recorded as AI-made in assets.json."}})},
+               {"author",
+                Json::object({{"type", "string"}, {"description", "Who gets the credit in the provenance record."}})},
+               {"license", Json::object({{"type", "string"},
+                                         {"default", "CC0-1.0"},
+                                         {"description", "License of the sheets for the provenance record."}})}})}});
     mark_paths(info.inputSchema, "write", {"out"});
     mark_paths(info.inputSchema, "read", {"model"});
     registry.add(info, [projectDir](const Json& args) { return directions_command(projectDir, args); });
