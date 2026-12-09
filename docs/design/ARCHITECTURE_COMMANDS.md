@@ -115,7 +115,7 @@ export) and a native plugin (`set_command_capabilities`) do the same; if a JS to
 (`capabilities: []`, `[]` from a plugin, an empty set in a table): a command needs at least `read`, and the error says so; the
 command keeps what it had. `process` is for a program the command itself runs; a platform helper behind a game feature (the
 speech helper `spd-say` that `ui.speak` starts on Linux) counts as `state`. A command that runs a child `factoria call` of the
-same engine to render for itself (`assets.contact_sheet` on a .glb, `assets.bake_sheet`) does not declare `process` either: the child is
+same engine to render for itself (`assets.contact_sheet` on a .glb, `assets.bake_sheet`, `assets.bake_directions`) does not declare `process` either: the child is
 this engine, not an external program, and the command judges every path it passes on before it starts the child. `describe()` lists them under `capabilities` (camelCase names) and `capabilitiesDeclared` (bool). The same two fields appear in
 `api.commands`, `factoria commands [--json]`, `factoria api --json` (api.json); every command page of the generated reference
 has a "Capabilities:" line ("not declared yet" while `capabilitiesDeclared` is false); an MCP tool carries them in its

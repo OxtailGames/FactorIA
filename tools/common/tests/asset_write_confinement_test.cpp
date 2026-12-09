@@ -308,40 +308,16 @@ TEST_CASE("the commands that make project files need writeProject: {read,state} 
         REQUIRE_FALSE(r.ok);
         CHECK_MESSAGE(code_of(r) == "capability_denied", r.error.dump());
     }
-    for (const char* name : {"audio.bake",
-                             "audio.edit",
-                             "model.bake",
-                             "model.edit",
-                             "model.hair_cards",
-                             "model.texture",
-                             "model.uv",
-                             "rig.fit",
-                             "rig.add_chain",
-                             "rig.remove_chain",
-                             "rig.bake",
-                             "skin3d.auto",
-                             "anim3d.set_keys",
-                             "anim3d.generate",
-                             "anim3d.clean",
-                             "vfx.edit",
-                             "music.edit",
-                             "music.render",
-                             "music.import_midi",
-                             "music.export_midi",
-                             "sfx.render",
-                             "sfx.preset",
-                             "assets.pack_atlas",
-                             "assets.draw_icon",
-                             "assets.draw_capsules",
-                             "assets.import",
-                             "assets.bake_sheet",
-                             "assets.regenerate",
-                             "assets.analyze_audio",
-                             "assets.subset_font",
-                             "assets.generate_loop",
-                             "assets.convert_audio",
-                             "assets.animate_svg",
-                             "model.import_clean"}) {
+    for (const char* name :
+         {"audio.bake",           "audio.edit",           "model.bake",         "model.edit",
+          "model.hair_cards",     "model.texture",        "model.uv",           "rig.fit",
+          "rig.add_chain",        "rig.remove_chain",     "rig.bake",           "skin3d.auto",
+          "anim3d.set_keys",      "anim3d.generate",      "anim3d.clean",       "vfx.edit",
+          "music.edit",           "music.render",         "music.import_midi",  "music.export_midi",
+          "sfx.render",           "sfx.preset",           "assets.pack_atlas",  "assets.draw_icon",
+          "assets.draw_capsules", "assets.import",        "assets.bake_sheet",  "assets.bake_directions",
+          "assets.regenerate",    "assets.analyze_audio", "assets.subset_font", "assets.generate_loop",
+          "assets.convert_audio", "assets.animate_svg",   "model.import_clean"}) {
         CAPTURE(name);
         const CommandInfo* info = p.registry.info(name);
         REQUIRE(info != nullptr);

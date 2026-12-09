@@ -9,7 +9,8 @@ call (MCP tool, `factoria call`, editor console):
 3. **Write** them directly (`fs.write`), for files the engine already reads (PNG, JPG, WAV, OGG, MP3, glTF, TTF).
 4. **Make** them offline, with no provider and no key: `assets.generate_texture` (materials), `assets.rasterize_svg`
    (pictures written as SVG), `assets.animate_svg` (animations written as code, baked into a sprite sheet),
-   `assets.bake_sheet` (an entity the engine draws, baked into a sprite sheet), `assets.synth_sound`,
+   `assets.bake_sheet` (an entity the engine draws, baked into a sprite sheet), `assets.bake_directions` (a 3D model drawn from
+   4, 8 or 16 directions), `assets.synth_sound`,
    `assets.generate_loop`, `assets.draw_icon`. Pictures made of layers (a gradient, a texture, an SVG, text and a
    provider's picture, with blend modes and masks) are written as a `*.image.json` document and baked to a PNG:
    [IMAGES.md](IMAGES.md).
@@ -23,6 +24,7 @@ and `factoria export` treat it (import settings).
 
 - [Assets: making them without a provider](assets/ASSETS_GENERATE.md): House style, sprite sheets, sounds, materials and SVG pictures.
 - [Assets: animations written as code](assets/ASSETS_ANIMATE_SVG.md): assets.animate_svg: SVG animations baked into sprite sheets.
+- [Assets: a 3D model as a sprite sheet](assets/ASSETS_BAKE_DIRECTIONS.md): assets.bake_directions: a model drawn from 4, 8 or 16 directions into sprite sheets.
 - [Assets: checking, choosing and store art](assets/ASSETS_REVIEW.md): Sheets, contact sheets, candidates, art checks, reviews, the icon and store capsules.
 - [Assets: bringing files in](assets/ASSETS_IMPORT.md): Import settings, importing files and the checks.
 

@@ -1347,6 +1347,7 @@
     "api.scripting": "0.1.0",
     "assets.analyze_audio": "0.1.6",
     "assets.animate_svg": "0.6.0",
+    "assets.bake_directions": "unreleased",
     "assets.bake_sheet": "0.6.0",
     "assets.contact_sheet": "0.16.0",
     "assets.check_art": "0.16.0",
