@@ -1394,6 +1394,7 @@
     "assets.subset_font": "0.3.0",
     "assets.synth_sound": "0.3.0",
     "audio.bake": "0.16.0",
+    "audio.beats": "unreleased",
     "audio.bus": "0.3.0",
     "audio.create": "0.16.0",
     "audio.edit": "0.16.0",

@@ -385,6 +385,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [audio](commands/audio.md)
 
+- [`audio.beats`](commands/audio.md#audiobeats): Find the beats and bars of a song or any music file, in seconds, to cut or animate on the beat. _Not released yet._
 - [`audio.bus`](commands/audio.md#audiobus-modifies-state): Set a bus's volume and effects (low-pass, reverb, ducking), or read its state. _Since 0.3.0._
 - [`audio.log`](commands/audio.md#audiolog): List the sounds played so far (clip path, frame, volume, bus, source entity), oldest first.
 - [`audio.music`](commands/audio.md#audiomusic-modifies-state): Drive a MusicPlayer: play, stop, setIntensity, goToSection, playStinger or crossfadeTo. _Since 0.16.0._

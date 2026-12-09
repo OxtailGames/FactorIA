@@ -10,6 +10,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
   property tracks (entity and camera moves), animation starts, text cards with per-word timing, fades, sounds, music, events for scripts and
   a few allowed commands on one clock, parsed with errors that name the JSON pointer and the fix. A new `Timeline` component names the file.
   `docs.read animation-timeline` describes the format.
+- **Beats and bars of any music (M86).** `audio.beats {path, minBpm?, maxBpm?, meter?}` returns the beats and bar starts of a
+  piece of music in seconds: exact from the data for a `.song.json`, estimated for a .wav, .ogg, .mp3 or .qoa file (onset
+  strength, tempo by autocorrelation, beats by dynamic programming, bars by accent), with a `confidence` and a message for
+  silence or music with no steady beat. The engine library has `song_beat_times` and `detect_beats` (`fa/audio/analysis.h`).
 - **Pixel-art rules skill (M85).** The engine skill `pixel-art-rules` (with `checklist.md`) says in short, concrete rules what
   makes pixel art read well (silhouette and 1x, outlines, clusters, ramps with hue shifting, banding, pillow shading,
   dithering, hand anti-aliasing, animation timing) and which command checks each one. It is offered to the artist and,
