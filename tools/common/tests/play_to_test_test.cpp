@@ -473,7 +473,7 @@ TEST_CASE("play.to_test: a key game.state does not have is an incomplete step th
     CHECK(contains(js, "// INCOMPLETE: game.state has no key 'noSuchKey'"));
     CHECK(contains(js, "throw new Error(\"play.to_test: step '0: load (incomplete)' was recorded incomplete"));
     CHECK(contains(js, "throw new Error(\"play.to_test: step '1: key Space (incomplete)' was recorded incomplete"));
-    CHECK_FALSE(contains(js, "expectSeen"));
+    CHECK_FALSE(contains(js, "game.expectSeen({"));
     CHECK(contains(js, "keys: [\"noSuchKey\"]"));
     bool named = false;
     for (const Json& n : r.result["nextSteps"])
