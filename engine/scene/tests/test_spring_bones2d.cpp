@@ -245,3 +245,61 @@ TEST_CASE("spring bones 2d: a bone pushed against its limit leaves it promptly w
         CHECK(length(Vec2{t.sb().rt.chain.position[k].x, t.sb().rt.chain.position[k].y} -
                      bone_world_segment(t.w, t.bones[k]).tip) < 1.0f);
 }
+
+TEST_CASE("spring bones 2d: a teleport of the root moves the chain with it, nothing explodes") {
+    Tail t;
+    t.run(60);
+    t.w.get<Transform>(t.hero)->position = {5000, -3000, 0};
+    t.run(1);
+    // The chain restarts on the new pose: every bone is where its animated pose puts it, not stretched back across the jump.
+    for (Entity b : t.bones) {
+        const BoneSegment s = bone_world_segment(t.w, b);
+        CHECK(std::isfinite(s.tip.x));
+        CHECK(std::isfinite(s.tip.y));
+        CHECK(length(s.tip - s.origin) == doctest::Approx(20.0f).epsilon(1e-3));
+        CHECK(length(s.origin - Vec2{5000, -3000}) < 100.0f);
+    }
+    t.run(120);
+    CHECK(length(t.tip() - Vec2{5000, -3000}) < 100.0f);
+}
+
+TEST_CASE("spring bones 2d: a mirrored (negative scale) chain hangs down and keeps its bone lengths") {
+    Tail t;
+    t.w.get<Transform>(t.hero)->scale = {-1, 1, 1};
+    t.sb().stiffness = 0.1f;
+    t.run(240);
+    CHECK(t.tip().y < -20.0f);
+    for (Entity b : t.bones) {
+        const BoneSegment s = bone_world_segment(t.w, b);
+        CHECK(std::isfinite(s.tip.x));
+        CHECK(length(s.tip - s.origin) == doctest::Approx(20.0f).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("spring bones 2d: the status is the same Json while it does not change, and a settled chain writes no angle") {
+    Tail t;
+    t.sb().gravity = {0, 0};
+    t.run(5);
+    const Json first = t.sb().status;
+    CHECK(first["bones"].get<int>() == 3);
+    const std::uint64_t version = t.w.hierarchy_version();
+    t.run(30);
+    CHECK(t.sb().status == first);
+    // Nothing moved: no step dropped a cached world matrix.
+    CHECK(t.w.hierarchy_version() == version);
+}
+
+TEST_CASE("spring bones 2d: a missing collider is looked up again once the scene gained an entity, or after a second") {
+    Tail t;
+    t.sb().gravity = {0, 0};
+    t.sb().colliders = Json::array({Json::object({{"entity", "ghost"}, {"radius", 15}})});
+    t.run(3);
+    // An entity renamed to the collider's name does not change the entity count: it is found within a second.
+    const Entity other = t.w.create("other", "other");
+    t.w.get<Transform>(other)->position = {40, 0, 0};
+    t.run(1);
+    t.w.get<EntityInfo>(other)->name = "ghost";
+    t.sb().stiffness = 0.2f;
+    t.run(120);
+    for (Entity b : {t.bones[1], t.bones[2]}) CHECK(length(bone_world_segment(t.w, b).tip - Vec2{40, 0}) >= 14.9f);
+}

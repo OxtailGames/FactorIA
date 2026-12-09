@@ -152,6 +152,13 @@ struct SpringBones2DRuntime {
     Vec2 lastOrigin{};     // the root bone's world position at the last step
     bool started = false;  // the bones were written by the springs (rest angles are known)
     bool warned = false;   // a problem was already logged (once per component)
+    // The status written last (set_status): the Json is rebuilt only when one of these changes.
+    std::size_t statusBones = 0;
+    int statusActive = -1;  // -1: none written yet
+    // A collider whose entity is missing is looked up again when the scene gained or lost an entity, or after a second of
+    // simulated time (a rename or a replaced entity do not change the count), not every step.
+    std::size_t sceneEntities = 0;
+    float sinceLookup = 0.0f;
 };
 
 // ---------------------------------------------------------------------------------------------------------- components --
