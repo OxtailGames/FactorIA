@@ -8249,6 +8249,24 @@ The run ends with `ended`: "won" or "lost" (the hook returned { end } or the gam
 | `screenshots` | boolean | no | Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster. Default true. |
 | `closeUps` | boolean | no | true: next to each picture, a crop of every character on screen so an artist or art critic sees them at a readable size: the player (tag, id or name player), entities tagged enemy, character or npc, and entities with a CharacterController3D; only those whose bounds are inside the view, at most 8 per picture, nearest the screen centre first. Each crop is padded 15%, at least 64 px, drawn again at 256 px on its longest side (sharp, nearest-neighbour above 4x zoom) and saved as <picture stem>-close-<n>.png; the picture's entry (phase, problem, endCloseUps) lists closeUps [{entity, name, tags, rect [x,y,w,h] in design pixels, picture}]. The crops have a budget of their own (160 per run; the notes say when it is reached). Needs screenshots (an error with screenshots false). Default false. |
 
+### `play.best_window` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers).
+
+Capabilities: read, writeProject
+
+Replays a recorded session (play.sessions lists them) headless, scores every second of engine time (inputs, entities spawned, destroyed and moved, scene and widget changes, screen change, marks), picks the `seconds` in a row with the highest total (the earliest on a tie) and shows `frames` pictures of it as a grid saved in the session folder. The same session gives the same window. Needs a graphics device for the pictures. Example: {"session":"20260131-142500","seconds":6,"frames":12}. docs/DEBUGGING.md, "The best stretch of a session".
+
+The score of a second is a weighted sum: inputs x1 (clicks, taps, key and action presses, Back), spawned x1 and destroyed x1 (entities that appeared or disappeared between two samples, 10 per second), moved x0.5 (distinct entities that moved more than 0.05 units between samples), stateChanges x3 (the scene and the keys a game adds to game.state that changed, 4 samples per second), uiChanges x3 (widgets that appeared, disappeared or changed text or value), screenChange x20 (the mean absolute difference of two pictures 0.25 s apart, at 64x36, as a fraction of full scale: a picture that changed completely is 20) and marks x5 (the session's marks and phases). The window is clamped to the session. The session is replayed a second time to take the pictures, evenly spaced in the window, each cell labelled with its time in milliseconds of the session, saved as best-window-<from>-<to>.png. Without a graphics device the window is chosen from the other parts and the result says so (`notes`, parts.screenChange.measured false, picture null). Time is engine time: the fixed steps each frame ran when it was recorded (the replay's timing; one per frame without it). Not reproduced: scene props the player changed, typed text and the mouse wheel. A session longer than 1800 seconds is cut there. complete is false, with `incomplete` saying why, when the game asked to quit before the session's end, the session was cut, or the pictures could not be taken. Returns {session, scene, from, to (seconds of the session), seconds, replayedSeconds, activity (the score of each second), activityOfWindow, parts: {inputs, spawned, destroyed, moved, stateChanges, uiChanges, screenChange, marks: {weight, measured, total, inWindow, perSecond}}, picture (project path or null), frames: [{at (seconds), frame, cell}], complete, incomplete?, notes, $image}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | yes | Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists). |
+| `seconds` | integer | no | Length of the stretch to find, in seconds of the session. A session shorter than this gives the whole session. Default 5. |
+| `frames` | integer | no | How many pictures the grid has, evenly spaced in the window and each labelled with its time. Default 12. |
+
 ### `play.report`
 
 What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.

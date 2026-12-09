@@ -6,6 +6,10 @@ Older versions, one file per minor version with its patch releases: [0.48](chang
 
 ## Unreleased
 
+- `play.best_window {session, seconds?, frames?}` (M84) finds the most eventful stretch of a recorded play session: it
+  replays the session headless, scores every second (inputs, entities spawned, destroyed and moved, state and widget
+  changes, screen change, marks) with weights named in the result, and returns the best window as a grid of frames saved
+  in the session folder. Without a graphics device the picture is left out and the result says so.
 - A style reference says what it rules (M84): `style.references` entries are a path or `{path, authority, note}`, with
   `authority` a list of `look`, `palette`, `ui`, `motion` and `camera`; a video (`.mpg`) is a valid reference.
   `style.add_reference` adds or updates one. `assets.review` and the image generators send only the references that rule
