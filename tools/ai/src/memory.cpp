@@ -24,6 +24,42 @@ namespace {
 
 std::mutex g_memoryMutex;  // one process's runs and commands share the file
 
+// What a change of memory.json holds from the read to the write: the process mutex (the editor's threads) and then a lock FILE in the
+// file's folder (memory.lock, a ShareLock: held between processes, a lock left by a program that crashed is taken over after about
+// 10 s, the same thread may take it again), because the editor and a `factoria call` or an agent's `factoria` each read the whole
+// file, change one part and write it back, and the later write would undo the earlier one. The wait for the file lock is capped at
+// one second (the lock is held for milliseconds and the editor's UI thread reads the memory too); when it is not held nothing was
+// changed and error() says why. Reading (memory_load without setAside) takes no lock: the file is replaced atomically.
+constexpr const char* kMemoryLockFile = "memory.lock";
+
+class MemoryGuard {
+public:
+    explicit MemoryGuard(std::string_view projectDir)
+        : mutex_(g_memoryMutex), cap_(1.0), lock_(fa::share_env(), memory_folder(projectDir), -1, kMemoryLockFile) {}
+    bool held() const { return lock_.held(); }
+    Error error() const {
+        if (lock_.unwritable())
+            return make_error(
+                "Cannot change the project memory: the lock file " + lock_.path() + " cannot be made in its folder",
+                "Check that .factoria/ai exists in the project and that your account may create files in it.");
+        return make_error(
+            "Cannot change the project memory: another FactorIA program (the editor, an agent's `factoria`) holds "
+            "the lock file " +
+                lock_.path() + " and did not finish in one second, so nothing was changed.",
+            "Try again in a few seconds. A lock left by a program that crashed expires after about 10 s; if it "
+            "stays and no FactorIA program is running, delete that lock file.");
+    }
+
+private:
+    static fsys::path memory_folder(std::string_view projectDir) {
+        fsys::path p = fa::fs::path_from_utf8(projectDir) / kMemoryFile;
+        return p.parent_path();
+    }
+    std::lock_guard<std::mutex> mutex_;
+    fa::ShareWaitCap cap_;
+    fa::ShareLock lock_;
+};
+
 fsys::path memory_path(std::string_view projectDir) { return fa::fs::path_from_utf8(projectDir) / kMemoryFile; }
 
 std::string path_text(const fsys::path& p) { return fa::fs::path_to_utf8(p); }
@@ -372,14 +408,20 @@ Json memory_entry_json(const MemoryEntry& e) {
 }
 
 Result<MemoryStore> memory_load(std::string_view projectDir, bool setAside) {
-    std::lock_guard<std::mutex> lock(g_memoryMutex);
+    if (!setAside || projectDir.empty()) {  // a plain read: the file is replaced atomically, so no file lock
+        std::lock_guard<std::mutex> lock(g_memoryMutex);
+        return load_locked(projectDir, setAside);
+    }
+    MemoryGuard guard(projectDir);  // moving a broken file aside changes the folder
+    if (!guard.held()) return guard.error();
     return load_locked(projectDir, setAside);
 }
 
 Result<void> memory_save(std::string_view projectDir, const MemoryStore& store) {
     if (projectDir.empty())
         return make_error("No project is open", "Run it from a project folder (--project) or open one in the editor.");
-    std::lock_guard<std::mutex> lock(g_memoryMutex);
+    MemoryGuard guard(projectDir);
+    if (!guard.held()) return guard.error();
     return write_locked(projectDir, store);
 }
 
@@ -403,7 +445,8 @@ Result<MemoryWrite> memory_upsert(std::string_view projectDir, MemoryEntry in, b
         return make_error("The memory text is " + std::to_string(text.size()) + " bytes; the limit is " +
                               std::to_string(kMemoryMaxTextBytes),
                           "Keep one short statement per entry: split it in several entries and link them (`links`).");
-    std::lock_guard<std::mutex> lock(g_memoryMutex);
+    MemoryGuard guard(projectDir);
+    if (!guard.held()) return guard.error();
     auto loaded = load_locked(projectDir, true);
     if (!loaded) return loaded.error();
     MemoryStore& store = *loaded;
@@ -454,7 +497,8 @@ Result<MemoryWrite> memory_upsert(std::string_view projectDir, MemoryEntry in, b
 Result<void> memory_remove(std::string_view projectDir, std::string_view id) {
     if (projectDir.empty())
         return make_error("No project is open", "Run it from a project folder (--project) or open one in the editor.");
-    std::lock_guard<std::mutex> lock(g_memoryMutex);
+    MemoryGuard guard(projectDir);
+    if (!guard.held()) return guard.error();
     auto loaded = load_locked(projectDir, true);
     if (!loaded) return loaded.error();
     MemoryStore& store = *loaded;
@@ -471,7 +515,8 @@ Result<void> memory_remove(std::string_view projectDir, std::string_view id) {
 Result<MemoryWrite> memory_restore(std::string_view projectDir, std::string_view id) {
     if (projectDir.empty())
         return make_error("No project is open", "Run it from a project folder (--project) or open one in the editor.");
-    std::lock_guard<std::mutex> lock(g_memoryMutex);
+    MemoryGuard guard(projectDir);
+    if (!guard.held()) return guard.error();
     auto loaded = load_locked(projectDir, true);
     if (!loaded) return loaded.error();
     MemoryStore& store = *loaded;
@@ -540,7 +585,8 @@ Result<void> memory_update(std::string_view projectDir, const std::function<Resu
                            bool backup) {
     if (projectDir.empty())
         return make_error("No project is open", "Run it from a project folder (--project) or open one in the editor.");
-    std::lock_guard<std::mutex> lock(g_memoryMutex);
+    MemoryGuard guard(projectDir);
+    if (!guard.held()) return guard.error();
     auto loaded = load_locked(projectDir, true);
     if (!loaded) return loaded.error();
     auto changed = edit(*loaded);
@@ -574,18 +620,25 @@ Result<void> memory_update(std::string_view projectDir, const std::function<Resu
     return write_locked(projectDir, *loaded);
 }
 
-bool memory_note_run(std::string_view projectDir, int every) {
+bool memory_note_run(std::string_view projectDir, int every, std::string* problem) {
     if (projectDir.empty() || every <= 0) return false;
-    std::lock_guard<std::mutex> lock(g_memoryMutex);
     std::error_code ec;
     if (!fsys::exists(memory_path(projectDir), ec)) return false;
+    MemoryGuard guard(projectDir);
+    if (!guard.held()) {
+        if (problem) *problem = guard.error().message;
+        return false;  // the count of this run is lost, which only delays the tidy-up
+    }
     auto loaded = load_locked(projectDir, false);
     if (!loaded) return false;  // a broken file is reported by the commands, not by a finished run
     MemoryStore& store = *loaded;
     ++store.runsSinceConsolidation;
     const bool due = store.runsSinceConsolidation >= every;
     if (due) store.runsSinceConsolidation = 0;
-    (void)write_locked(projectDir, store);
+    if (auto written = write_locked(projectDir, store); !written) {
+        if (problem) *problem = written.error().message;
+        return false;  // not saved: the counter did not move, so this run is not counted and the pass is not started
+    }
     return due;
 }
 

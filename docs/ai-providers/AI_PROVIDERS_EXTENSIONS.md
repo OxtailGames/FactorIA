@@ -167,6 +167,12 @@ A memory file that cannot be read (not JSON, or a wrong shape) is reported with 
 `memory.json.broken` (`.broken.1`, `.broken.2`... when that name is taken: an earlier broken file is never overwritten) and the memory
 starts empty, so nothing is lost. Ids are never reused: a deleted entry's id stays taken.
 
+Every change of the file (and the count of finished runs that triggers the consolidation) is made under a lock: a `memory.lock`
+file next to `memory.json` that two programs on the same project (the editor and `factoria call`, two editors) take one at a time,
+so one cannot overwrite the other's change. A change that cannot get it within about a second fails with a message that says so
+and changes nothing; a lock a crashed program left behind is taken over after about ten seconds. When the count of a finished run
+cannot be saved (the file is locked or cannot be written) the chat says so in an info line, and the run itself is not affected.
+
 **Deleting is recoverable.** `ai.memory_delete` (which the agent may call) and the consolidation keep what they remove in the file's
 `deleted` list, the last 200, newest last (a merge puts there both the entry that went away and the old text of the one that stayed; when the list is full the automatic ones go first and a deletion a person made last). `ai.memory {deleted: true}` lists them with `deletedAt` and `reason`, and
 `ai.memory_set {restore: id}` brings one back with the same id (links to entries that are gone are left out).

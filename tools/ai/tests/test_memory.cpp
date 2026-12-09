@@ -1,11 +1,15 @@
 // The project memory (fa/ai/memory.h): the store (round trip, caps, a broken file), <private> stripping on the memory and on the
 // project facts, the ai.memory / ai.memory_set / ai.memory_delete commands through the registry and the system prompt's section.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <fstream>
+#include <thread>
 
 #include "fa/ai/commands.h"
 #include "fa/ai/memory.h"
 #include "fa/ai/savers.h"
+#include "fa/tooling/feedback_share.h"
 #include "test_common.h"
 
 using namespace fa;
@@ -105,6 +109,49 @@ TEST_CASE("memory store: add, edit, list, remove, a round trip through the file"
     REQUIRE_FALSE(gone);
     CHECK(has(gone.error().hint, "mem-2"));
     CHECK(memory_load("")->entries.empty());
+}
+
+TEST_CASE("memory_note_run: counts finished runs, is true every Nth, and says why when it could not count") {
+    TempDir proj;
+    CHECK_FALSE(memory_note_run(proj.str(), 2));  // no memory file: nothing is made
+    CHECK_FALSE(fsys::exists(proj.path / kMemoryFile));
+    REQUIRE(memory_upsert(proj.str(), entry("fact", "The font is fonts/pixel.ttf")));
+    std::string problem;
+    CHECK_FALSE(memory_note_run(proj.str(), 2, &problem));
+    CHECK(problem.empty());
+    CHECK(memory_note_run(proj.str(), 2, &problem));        // the second run
+    CHECK_FALSE(memory_note_run(proj.str(), 2, &problem));  // the count started again
+    CHECK(problem.empty());
+}
+
+TEST_CASE("memory store: a change waits for another program's memory.lock, then fails without changing the file") {
+    TempDir proj;
+    REQUIRE(memory_upsert(proj.str(), entry("fact", "Kept")));
+    const std::string before = [&] {
+        std::ifstream in(proj.path / kMemoryFile, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    }();
+    // Another process holds the lock file (a ShareLock of another thread is a stand-in: take it on a thread that keeps it).
+    std::atomic<bool> held{false}, release{false};
+    std::thread other([&] {
+        fa::ShareLock lock(fa::share_env(), (proj.path / kMemoryFile).parent_path(), -1, "memory.lock");
+        held = lock.held();
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    });
+    while (!held) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    auto blocked = memory_upsert(proj.str(), entry("decision", "Never stored"));
+    REQUIRE_FALSE(blocked);
+    CHECK(has(blocked.error().message, "memory.lock"));
+    CHECK(has(blocked.error().message, "nothing was changed"));
+    CHECK_FALSE(memory_remove(proj.str(), "mem-1"));
+    std::string problem;
+    CHECK_FALSE(memory_note_run(proj.str(), 1, &problem));  // would be due, but could not count
+    CHECK(has(problem, "memory.lock"));
+    release = true;
+    other.join();
+    std::ifstream in(proj.path / kMemoryFile, std::ios::binary);
+    CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == before);
+    CHECK(memory_upsert(proj.str(), entry("decision", "Stored now")));  // free again
 }
 
 TEST_CASE("memory store: caps, bad kinds, unknown links and unknown ids teach") {
