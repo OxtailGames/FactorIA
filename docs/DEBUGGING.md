@@ -293,6 +293,32 @@ The expectations are what the game showed when the file was written, not what it
 widgets that do not matter, run `factoria test`, then change the game: the failing step is named by its number and label
 (`3: click "play"`).
 
+## The best stretch of a session
+
+`play.best_window` (MCP `play_best_window`, `factoria call play.best_window`) finds the most eventful seconds of a recorded
+session and shows them as a grid of pictures: what the art critic should look at, and where a trailer should cut.
+
+```
+factoria call --project games/x play.best_window '{"session":"20260301-101500","seconds":6,"frames":12}'
+```
+
+It replays the session in a headless engine (one fixed step per recorded frame, the recorded input applied before it; the
+recorded frame times, scene props the player changed, typed text and the mouse wheel are not reproduced) and scores every
+second of engine time as a weighted sum: inputs x1, entities spawned x1 and destroyed x1 (compared between samples, ten per
+second), distinct entities that moved x0.5, scene and `game.state` changes x3, widgets whose text or value changed x3,
+screen change x20 (the mean absolute difference of two pictures a quarter of a second apart at 64x36, as a fraction of
+full scale) and the session's marks and phases x5. The window is the `seconds` in a row (default 5, at most the session)
+with the highest total; on a tie the earliest. It then replays the session again and takes `frames` pictures (default 12,
+4 to 36) evenly spaced in the window, laid out in a grid with each cell's time in milliseconds, saved as
+`best-window-<from>-<to>.png` in the session's folder. The same session gives the same window.
+
+The result is `{ from, to, activity, parts, picture, frames, complete, notes }`: `activity` is the score of each second,
+`parts` names each part with its weight, its total, what falls in the window and its value per second, and `frames` lists
+the time of each cell. The pictures and the screen-change part need a graphics device: without one `picture` is `null`,
+`parts.screenChange.measured` is `false` with the reason, and the window is chosen from the other parts (`notes` says so).
+`complete` is `false`, with `incomplete` saying why, when the game asked to quit before the session ended, the session
+was longer than 1800 seconds (only the first 1800 are replayed) or the pictures could not be taken.
+
 ## Let the game play itself
 
 `play.auto` (MCP `play_auto`, `factoria call play.auto`) plays the game with a bot, headless, for a number of GAME seconds, and writes a

@@ -1613,6 +1613,7 @@
     "platform.set_fake": "0.2.0",
     "platform.state": "0.2.0",
     "play.auto": "0.18.0",
+    "play.best_window": "unreleased",
     "play.report": "0.1.0",
     "play.sessions": "0.1.0",
     "play.to_test": "0.49.0",

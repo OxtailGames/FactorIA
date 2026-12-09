@@ -8225,6 +8225,22 @@ The run ends with `ended`: "won" or "lost" (the hook returned { end } or the gam
 | `bot` | string ["auto","hook","explorer"] | no | auto: scripts/autoplay.js when the project has one, else the generic explorer. hook: the file is required (error without it). explorer: ignore the file and press the declared actions in seeded patterns. Default "auto". |
 | `screenshots` | boolean | no | Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster. Default true. |
 
+### `play.best_window` (modifies state)
+
+Not released yet (on main after 0.49.0).
+
+Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers).
+
+Capabilities: read, writeProject
+
+Replays a recorded session (play.sessions lists them) in a headless engine, one fixed step per recorded frame with the recorded input applied before it, and measures what happens in every second of engine time. The score of a second is a weighted sum of its parts: inputs x1 (clicks, taps, key and action presses, Back), spawned x1 and destroyed x1 (entities that appeared or disappeared between two samples, 10 per second), moved x0.5 (distinct entities that moved more than 0.05 units between samples), stateChanges x3 (the scene and the keys a game adds to game.state that changed, 4 samples per second), uiChanges x3 (widgets that appeared, disappeared or changed text or value), screenChange x20 (the mean absolute difference of two pictures 0.25 s apart, at 64x36, as a fraction of full scale: a picture that changed completely is 20) and marks x5 (the session's marks and phases). The window is the `seconds` in a row with the highest summed score (the earliest on a tie; clamped to the session). It replays the session again to take `frames` pictures evenly spaced in the window and lays them out in a grid, each cell labelled with its time in milliseconds of the session, saved as best-window-<from>-<to>.png in the session folder. The same session gives the same window. Needs a graphics device for the pictures and the screenChange part; without one the window is chosen from the other parts and the result says so (`notes`, parts.screenChange.measured false, picture null). Not reproduced: the recorded frame times (each recorded frame is one fixed step), scene props the player changed, typed text and the mouse wheel. A session longer than 1800 seconds is cut there. complete is false, with `incomplete` saying why, when the game asked to quit before the session's end, the session was cut, or the pictures could not be taken. Example: {"session":"20260131-142500","seconds":6,"frames":12}. Returns {session, scene, from, to (seconds of the session), seconds, replayedSeconds, activity (the score of each second), activityOfWindow, parts: {inputs, spawned, destroyed, moved, stateChanges, uiChanges, screenChange, marks: {weight, measured, total, inWindow, perSecond}}, picture (project path or null), frames: [{at (seconds), frame, cell}], complete, incomplete?, notes, $image}. docs/DEBUGGING.md, "The best stretch of a session".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | yes | Name of a recorded play session (the folder under .factoria/sessions/ that play.sessions lists). |
+| `seconds` | integer | no | Length of the stretch to find, in seconds of the session. A session shorter than this gives the whole session. Default 5. |
+| `frames` | integer | no | How many pictures the grid has, evenly spaced in the window and each labelled with its time. Default 12. |
+
 ### `play.report`
 
 What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
