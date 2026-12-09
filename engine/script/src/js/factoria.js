@@ -4868,6 +4868,7 @@
 
   let currentFile = "";
   let testCurrentName = "";
+  let testSeq0 = 0;  // the log sequence number when the running test began: game.observe counts the errors after it
   function locate(err) {
     const stack = String((err && err.stack) || "");
     const lines = stack.split("\n");
@@ -5136,6 +5137,247 @@
     if (isObj(p) && typeof p.x === "number") return [p.x, p.y];
     throw new Error(`${what} expects a screen position {x, y} or [x, y], got ${inspect(p)}`);
   };
+  // ---- game.settle / game.observe / game.expectSeen (docs/scripting/SCRIPTING_TESTS_TOOLS.md, "Waiting until the game is still")
+  // What a player would see is the UI (ui.state), so a settled game is one where no widget field, no watched game.state key and no
+  // running tween changed for quietMs of engine time (frames times the fixed step: never the wall clock).
+  const SEEN_WIDGET_FIELDS = ["text", "value", "visible", "interactable"];
+  const SEEN_TOP_KEYS = ["scene", "widgets", "state", "errors"];
+  const roundJson = (v) => {  // numbers to 1/1000: a last digit that differs between CPUs never decides "still" or "equal"
+    if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v;
+    if (Array.isArray(v)) return v.map(roundJson);
+    if (isObj(v)) { const o = {}; for (const k of Object.keys(v)) o[k] = roundJson(v[k]); return o; }
+    return v;
+  };
+  const brief = (v) => { const s = v === undefined ? "undefined" : JSON.stringify(v); return s.length > 120 ? s.slice(0, 117) + "..." : s; };
+  function seenEqual(a, b) {  // deep equality; numbers within 1e-5 (relative above 1), so a platform's last digit does not fail a test
+    if (typeof a === "number" && typeof b === "number") return a === b || Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(a), Math.abs(b));
+    if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => seenEqual(x, b[i]));
+    if (isObj(a) && isObj(b) && !Array.isArray(a) && !Array.isArray(b)) {
+      const ka = Object.keys(a).filter((k) => a[k] !== undefined), kb = Object.keys(b).filter((k) => b[k] !== undefined);
+      return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && seenEqual(a[k], b[k]));
+    }
+    return a === b;
+  }
+  // The options of settle and observe: unknown names are refused with a "did you mean", keys is a list of non-empty strings.
+  function watchOptions(what, options, allowed) {
+    if (options === undefined) return {};
+    if (!isObj(options) || Array.isArray(options)) throw new Error(`${what} expects an options object like { ${allowed.join(", ")} }, but got ${inspect(options)}`);
+    for (const k of Object.keys(options)) {
+      if (allowed.includes(k)) continue;
+      const sug = closest(k, allowed);
+      throw new Error(`${what}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} Use ${allowed.join(", ")}.`);
+    }
+    const keys = options.keys === undefined ? [] : options.keys;
+    if (!Array.isArray(keys) || keys.some((k) => typeof k !== "string" || k === ""))
+      throw new Error(`${what}: keys must be a list of game.state keys such as ["score", "scene"] (a dotted path reaches inside: "physics.bodies"), but got ${inspect(options.keys)}`);
+    if (options.within !== undefined && (typeof options.within !== "string" || options.within === ""))
+      throw new Error(`${what}: within must be the id of a widget (only it and the widgets under it are watched), but got ${inspect(options.within)}`);
+    return { keys: keys.slice(), within: options.within };
+  }
+  // The chosen keys of game.state: { values, missing: [key], complete }. A key is a top-level name of game.state ("score") or a dotted
+  // path inside one ("input.mouse"). game.state lists at most 200 entities: without a key under "entities" none is asked for.
+  function seenState(keys) {
+    const values = {}, missing = [];
+    let complete = true;
+    if (keys.length === 0) return { values, missing, complete };
+    const wantEntities = keys.some((k) => k === "entities" || k.startsWith("entities."));
+    const s = fa.call("game.state", wantEntities ? {} : { maxEntities: 0 });
+    if (wantEntities && (s.complete === false || s.truncated === true)) complete = false;
+    for (const key of keys) {
+      let cur = Object.hasOwn(s, key) ? s[key] : undefined, found = Object.hasOwn(s, key);
+      if (!found) {
+        cur = s; found = true;
+        for (const part of key.split(".")) {
+          if (cur === null || typeof cur !== "object" || !Object.hasOwn(cur, part)) { found = false; break; }
+          cur = cur[part];
+        }
+      }
+      if (found) values[key] = cur; else missing.push(key);
+    }
+    return { values, missing, complete };
+  }
+  function seenUi(within) {
+    const r = fa.call("ui.state", within === undefined ? {} : { within });
+    return { widgets: Array.isArray(r.widgets) ? r.widgets : [], complete: r.complete !== false, missing: r.missing, hint: r.hint };
+  }
+  function seenLayout() {  // a panel the test opened since the last step has no rectangle yet
+    try { N.uiLayout(); } catch (e) { if (!/no UI system/.test(String(e && e.message))) throw e; }
+  }
+  // The errors the game logged since the running test began (what fails the test at its end, console.error not counted).
+  function seenErrors() {
+    const left = new Map(consoleErrorTexts);
+    let n = 0;
+    for (const r of N.logErrors(testSeq0)) {
+      const l = r.category === "script" ? left.get(r.message) : 0;
+      if (l > 0) { left.set(r.message, l - 1); continue; }
+      n++;
+    }
+    return n;
+  }
+  // What a tween moves, for the error of settle: "'hero' Transform.position (y)", "a number tween", "a plain object (x)".
+  function tweenLabel(t) {
+    const target = t.target;
+    if (typeof target === "number") return "a number tween (tween(from, to, { onUpdate }))";
+    const props = Object.keys(t.props || {}).join(", ");
+    let who = "a plain object";
+    try {
+      if (target && typeof target.$t === "number" && typeof target.$f === "number" && types[target.$t]) {
+        const ty = types[target.$t];
+        who = `'${N.idOf(target.$h)}' ${ty.name}.${ty.fields[target.$f] ? ty.fields[target.$f].name : "?"}`;
+      } else if (target && typeof target.$type === "string") who = String(target);
+    } catch (e) { who = "a destroyed entity"; }
+    return `${who} (${props})`;
+  }
+  // Everything settle watches, as name -> text (equal text = nothing moved), plus the finite tweens that are still running: those
+  // are going to move something, so the game is not still while one runs. A tween that repeats forever is idle motion: it is
+  // watched only through what it changes (the UI, a key) and named in the error when something keeps moving.
+  function settleSnapshot(o) {
+    const things = new Map();
+    const st = seenState(o.keys);
+    for (const k of o.keys) things.set(`game.state key '${k}'`, Object.hasOwn(st.values, k) ? brief(roundJson(st.values[k])) : "(absent)");
+    for (const w of seenUi(o.within).widgets) {
+      const id = String(w.id);
+      for (const f of ["rect", "text", "value", "visible", "interactable"]) things.set(`widget '${id}' ${f}`, brief(roundJson(w[f])));
+    }
+    const running = !tweens.allPaused && tweens.timeScale > 0;
+    const blocking = [], endless = [], counts = new Map();
+    for (const t of tweens.list) {
+      if (!t.active) continue;
+      const label = tweenLabel(t);
+      counts.set(label, (counts.get(label) || 0) + 1);
+      if (!Number.isFinite(t.o.repeat)) endless.push(label);
+      else if (running && !t.paused) blocking.push(label);
+    }
+    for (const [label, n] of counts) things.set(`tween ${label}`, String(n));
+    return { things, blocking, endless };
+  }
+  function settle(options) {
+    const what = "game.settle";
+    if (!isObj(options) || Array.isArray(options) || options.timeoutMs === undefined)
+      throw new Error(`${what}({ timeoutMs }) needs timeoutMs, the engine time to wait at most: game.settle({ timeoutMs: 3000 }). Optional: quietMs (default 200, how long nothing may move), keys (game.state keys to watch), within (a widget id: watch only that branch of the UI). Got ${inspect(options)}`);
+    const w = watchOptions(what, options, ["timeoutMs", "quietMs", "keys", "within"]);
+    const timeoutMs = options.timeoutMs, quietMs = options.quietMs === undefined ? 200 : options.quietMs;
+    if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error(`${what}: timeoutMs must be a number of milliseconds above 0 (engine time), e.g. 3000, but got ${inspect(timeoutMs)}`);
+    if (typeof quietMs !== "number" || !Number.isFinite(quietMs) || quietMs < 0) throw new Error(`${what}: quietMs must be a number of milliseconds, 0 or more (default 200), but got ${inspect(quietMs)}`);
+    const dtMs = N.timeInfo()[1] * 1000;
+    const maxFrames = Math.floor(timeoutMs / dtMs + 1e-9), quietFrames = Math.max(1, Math.ceil(quietMs / dtMs - 1e-9));
+    if (quietFrames > maxFrames)
+      throw new Error(`${what}: timeoutMs (${timeoutMs}) is shorter than quietMs (${quietMs}) plus one frame (${Math.round(dtMs * 100) / 100} ms), so the game could never be still for that long. Raise timeoutMs above quietMs or lower quietMs.`);
+    const o = { keys: w.keys, within: w.within };
+    let prev = settleSnapshot(o);
+    const changed = new Map();  // name -> { from, to, frame } of its latest change
+    let still = 0;
+    for (let frame = 1; frame <= maxFrames; frame++) {
+      stepN(1);
+      const cur = settleSnapshot(o);
+      let moved = cur.blocking.length > 0;
+      for (const name of new Set([...prev.things.keys(), ...cur.things.keys()])) {
+        const a = prev.things.has(name) ? prev.things.get(name) : "(absent)", b = cur.things.has(name) ? cur.things.get(name) : "(absent)";
+        if (a !== b) { moved = true; changed.set(name, { from: a, to: b, frame }); }
+      }
+      still = moved ? 0 : still + 1;
+      prev = cur;
+      if (still >= quietFrames) return { frames: frame, ms: Math.round(frame * dtMs * 100) / 100 };
+    }
+    const recentAll = [...changed.entries()].filter(([, c]) => c.frame > maxFrames - quietFrames), recent = recentAll.slice(0, 6);
+    const lines = recent.map(([name, c]) => `  - ${name}: ${c.from} -> ${c.to} (frame ${c.frame})`);
+    for (const label of [...new Set(prev.blocking)].slice(0, 4)) lines.push(`  - tween on ${label} is still running`);
+    for (const label of [...new Set(prev.endless)].slice(0, 4)) lines.push(`  - tween on ${label} repeats forever (repeat: Infinity): it never ends, so what it moves never stops`);
+    const more = recentAll.length > recent.length ? `\n  (and ${recentAll.length - recent.length} more: only the first six are listed)` : "";
+    throw new Error(`${what}: the game was not still after ${timeoutMs} ms (${maxFrames} frames); it needs ${quietMs} ms in a row with nothing moving. Kept moving:\n` +
+      (lines.length ? lines.join("\n") : `  - nothing changed in the last ${quietMs} ms, but timeoutMs leaves too little time after the last change: raise it`) + more +
+      `\n  To fix it: raise timeoutMs if the animation is just long, watch fewer keys (keys: [...]), watch only the part of the UI that matters` +
+      ` (within: "<widget id>"), or stop what never ends (tween.cancel() on an endless tween, a looping animation the test can pause).`);
+  }
+  // game.observe({ keys, within }) and the observation expectSeen compares: { scene, widgets, state, errors, complete, missing? }.
+  // `parts.widgets` false leaves the UI out (expectSeen asks for it only when it compares a widget).
+  function observeNow(keys, within, parts) {
+    const obs = { scene: N.scenePath() };
+    const missing = [];
+    if (parts.widgets) {
+      seenLayout();
+      const ui = seenUi(within);
+      obs.widgets = ui.widgets.map((w) => {
+        const o = { id: String(w.id) };
+        if (w.text !== undefined) o.text = w.text;
+        if (w.value !== undefined) o.value = w.value;
+        o.visible = w.visible !== false;
+        o.interactable = w.interactable === true;
+        return o;
+      });
+      if (!ui.complete) missing.push(`ui: ${ui.missing === undefined ? "some" : ui.missing} widget(s) could not be listed${ui.hint ? ` (${ui.hint})` : ""}`);
+    }
+    const st = seenState(keys);
+    obs.state = st.values;
+    for (const k of st.missing) missing.push(`game.state has no key '${k}'`);
+    if (!st.complete) missing.push(`game.state listed only part of the entities (it caps them): ask for a narrower key than 'entities'`);
+    obs.errors = seenErrors();
+    obs.complete = missing.length === 0;
+    if (missing.length) obs.missing = missing;
+    return obs;
+  }
+  let seenCalls = 0;  // expectSeen calls of the running test: the name of a failure's picture when its step label has no number
+  function seenShot(label) {
+    const stem = (currentFile.split(/[\\/]/).pop() || "test").replace(/\.js$/, "").replace(/\.test$/, "").replace(/[^A-Za-z0-9._-]/g, "_") || "test";
+    const m = /^\s*(\d+)/.exec(label);
+    const path = `.factoria/test-failures/${stem}/${m ? m[1] : seenCalls}.png`;
+    try { gameApiBase.screenshot(path); return `screenshot: ${path}`; } catch (e) {
+      return `screenshot: none (${String(e && e.message !== undefined ? e.message : e).split("\n")[0].replace(/^game\.screenshot\('[^']*'\) failed: /, "")})`;
+    }
+  }
+  function expectSeen(expected, step, options) {
+    const what = "game.expectSeen";
+    if (!isObj(expected) || Array.isArray(expected))
+      throw new Error(`${what}(expected, step) expects what the game shows as an object like { widgets: [{ id: "start", text: "Play" }], state: { score: 0 } }, but got ${inspect(expected)}`);
+    for (const k of Object.keys(expected)) {
+      if (SEEN_TOP_KEYS.includes(k)) continue;
+      const sug = closest(k, SEEN_TOP_KEYS);
+      throw new Error(`${what}: unknown field '${k}' in expected${sug ? `; did you mean '${sug}'?` : ""} Use ${SEEN_TOP_KEYS.join(", ")} (the fields of game.observe() you want compared).`);
+    }
+    if (expected.scene !== undefined && typeof expected.scene !== "string") throw new Error(`${what}: expected.scene must be a scene path such as "scenes/main.scene.json", but got ${inspect(expected.scene)}`);
+    if (expected.errors !== undefined && !Number.isInteger(expected.errors)) throw new Error(`${what}: expected.errors must be a whole number of errors, but got ${inspect(expected.errors)}`);
+    if (expected.state !== undefined && (!isObj(expected.state) || Array.isArray(expected.state))) throw new Error(`${what}: expected.state must be an object of game.state keys and values like { score: 10 }, but got ${inspect(expected.state)}`);
+    if (expected.widgets !== undefined) {
+      if (!Array.isArray(expected.widgets)) throw new Error(`${what}: expected.widgets must be a list like [{ id: "start", text: "Play", visible: true }], but got ${inspect(expected.widgets)}`);
+      expected.widgets.forEach((w, i) => {
+        if (!isObj(w) || typeof w.id !== "string" || w.id === "") throw new Error(`${what}: expected.widgets[${i}] needs the widget's id: { id: "start", text: "Play" }, but got ${inspect(w)}`);
+        for (const k of Object.keys(w)) {
+          if (k === "id" || SEEN_WIDGET_FIELDS.includes(k)) continue;
+          const sug = closest(k, SEEN_WIDGET_FIELDS);
+          throw new Error(`${what}: expected.widgets[${i}] ('${w.id}') has an unknown field '${k}'${sug ? `; did you mean '${sug}'?` : ""} Use id and ${SEEN_WIDGET_FIELDS.join(", ")}.`);
+        }
+      });
+    }
+    const opts = options === undefined ? {} : watchOptions(what, options, ["within"]);
+    const n = ++seenCalls;
+    const label = step === undefined ? `#${n}` : String(step);
+    const keys = expected.state === undefined ? [] : Object.keys(expected.state);
+    const obs = observeNow(keys, opts.within, { widgets: expected.widgets !== undefined });  // always fresh: never an earlier observation
+    if (!obs.complete) {
+      throw new AssertionError(`${what}: step '${label}' could not be checked, the observation is incomplete (an incomplete observation is never a pass):\n` +
+        obs.missing.map((m) => `  - ${m}`).join("\n") +
+        `\n  ${seenShot(label)}\n  To fix it: ask for keys game.state has (game.state() lists them), or watch a smaller part of the UI (within) so every widget can be listed.`);
+    }
+    const problems = [];
+    if (expected.scene !== undefined && expected.scene !== obs.scene) problems.push(`scene: expected ${brief(expected.scene)}, seen ${brief(obs.scene)}`);
+    if (expected.errors !== undefined && expected.errors !== obs.errors) problems.push(`errors: expected ${expected.errors}, seen ${obs.errors}`);
+    for (const k of keys) if (!seenEqual(expected.state[k], obs.state[k])) problems.push(`state '${k}': expected ${brief(expected.state[k])}, seen ${brief(obs.state[k])}`);
+    if (expected.widgets !== undefined) {
+      const byId = new Map(obs.widgets.map((w) => [w.id, w]));
+      for (const e of expected.widgets) {
+        const seen = byId.get(e.id);
+        if (seen === undefined) {
+          const sug = closest(e.id, [...byId.keys()]);
+          problems.push(`widget '${e.id}': expected on screen, not seen${sug ? ` (did you mean '${sug}'?)` : ""}${opts.within ? ` within '${opts.within}'` : ""}`);
+          continue;
+        }
+        for (const f of SEEN_WIDGET_FIELDS) if (e[f] !== undefined && !seenEqual(e[f], seen[f])) problems.push(`widget '${e.id}' ${f}: expected ${brief(e[f])}, seen ${brief(seen[f])}`);
+      }
+    }
+    if (problems.length === 0) return;
+    throw new AssertionError(`${what}: step '${label}' saw something else than expected:\n${problems.map((p) => `  - ${p}`).join("\n")}\n  ${seenShot(label)}`);
+  }
+
   function wsTestCall(op, ...args) {
     const r = N.wsTest(op, ...args);
     if (isObj(r) && !Array.isArray(r) && r.error) throw wsFail(`game.websocket.${op}()`, r.error);
@@ -5451,6 +5693,15 @@
       if (err) throw new Error(`game.screenshot('${path}') failed: ${err}`);
     },
     state() { return N.testState(); },
+    // settle({ timeoutMs, quietMs = 200, keys, within }): steps until nothing moved for quietMs of engine time; returns { frames, ms }.
+    // observe({ keys, within }): what the game shows now, { scene, widgets, state, errors, complete, missing? }.
+    // expectSeen(expected, step, { within }): fails with the expected and seen values and a screenshot when the game shows something else.
+    settle(options) { return settle(options); },
+    observe(options) {
+      const w = watchOptions("game.observe", options, ["keys", "within"]);
+      return observeNow(w.keys || [], w.within, { widgets: true });
+    },
+    expectSeen(expected, step, options) { expectSeen(expected, step, options); },
     // Sounds played since the test started (cleared before each test): [{ seq, frame, time, path, volume, pitch, pan,
     // bus, loop, music, source, ok }], oldest first. Assert with expect(game.audioLog()).toContainPlayed(path).
     audioLog() { return N.audioLog(false); },
@@ -5555,7 +5806,7 @@
   const testApi = { test, describe, expect, robust, game: gameApi, beforeEach, afterEach };
 
   let testExpected = [];  // the {pattern, hit} list of the running test (its option plus game.expectErrors calls)
-  function testBegin(file) { currentFile = file; tests = []; suiteStack = []; testCurrentName = ""; }
+  function testBegin(file) { currentFile = file; tests = []; suiteStack = []; testCurrentName = ""; testSeq0 = N.logSeq(); }
   function testCurrent() { return testCurrentName; }
   // The text that fails a test for the errors logged since `seq0`, or "". `expected` is the test's list of {pattern, hit}. An expected
   // pattern that matched nothing fails only a test that passed otherwise (one that threw may not have got as far as the error).
@@ -5602,6 +5853,7 @@
       testCurrentName = t.name;
       N.forgetLoggedErrors();  // a script error is logged once per place and text: this test must see again the ones it causes
       const seq0 = N.logSeq();  // before the resets below: an error they log counts for this test
+      testSeq0 = seq0; seenCalls = 0;
       N.resetInput();
       N.audioLog(true);
       N.audioFxReset();

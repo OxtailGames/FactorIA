@@ -252,6 +252,9 @@ text here equal to the demo's. The scene is printed in a shorter layout than the
 
 
 
+A test that clicks a button and checks the next menu waits for the transition with `game.settle({ timeoutMs: 3000 })`, then
+`game.expectSeen(...)` (docs/scripting/SCRIPTING_TESTS_TOOLS.md), instead of stepping a number of frames it had to guess.
+
 ### `tests/keyboard.test.js`
 
 ```js tests/keyboard.test.js
