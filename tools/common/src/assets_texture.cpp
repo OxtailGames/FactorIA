@@ -843,14 +843,7 @@ void write_png_asset(const std::string& projectDir, const std::string& rel, cons
 }
 
 std::string checked_png_path(const std::string& path) {
-    auto norm = fs::normalize_checked(path);
-    if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
-        fail("invalid_argument", "The texture goes under assets/, and '" + path + "' is not there.",
-             "Use a path such as \"assets/textures/paper.png\".");
-    if (to_lower(fs::extension(*norm)) != ".png")
-        fail("invalid_argument", std::string(kCommand) + " writes PNG files, and '" + *norm + "' does not end in .png.",
-             "Use a path such as \"assets/textures/paper.png\".");
-    return *norm;
+    return checked_assets_png(path, kCommand, "texture", "assets/textures/paper.png");
 }
 
 // The arguments of one texture, checked: everything assets.generate_texture and a procedural layer of an image document share

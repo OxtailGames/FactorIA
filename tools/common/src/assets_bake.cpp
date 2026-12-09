@@ -124,17 +124,8 @@ Spec parse_spec(const Json& a, double fixedHzHint) {
                     "background", "padding",     "margin", "overwrite", "ai",     "author", "license"});
     Spec s;
     {
-        auto norm = fs::normalize_checked(tooling_detail::arg_string(a, "path", true));
-        if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
-            fail("invalid_argument",
-                 "The sheet goes under assets/, and '" + tooling_detail::arg_string(a, "path", true) +
-                     "' is not there.",
-                 "Use a path such as \"assets/fx/explosion.png\".");
-        if (to_lower(fs::extension(*norm)) != ".png")
-            fail("invalid_argument",
-                 std::string(kCommand) + " writes PNG files, and '" + *norm + "' does not end in .png.",
-                 "Use a path such as \"assets/fx/explosion.png\".");
-        s.path = *norm;
+        s.path = checked_assets_png(tooling_detail::arg_string(a, "path", true), kCommand, "sheet",
+                                    "assets/fx/explosion.png");
     }
     const bool hasPrefab = a.contains("prefab"), hasScene = a.contains("scene"), hasEntity = a.contains("entity");
     if (hasPrefab && (hasScene || hasEntity))

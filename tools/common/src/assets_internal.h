@@ -323,25 +323,47 @@ Json recipe_of(const Json& entry);
 // picture says how it was made even when it is copied to another project (assets.inspect reads it, assets.regenerate uses it
 // when assets.json has no recipe for the file).
 inline constexpr const char* kPngRecipeKey = "factoria.recipe";
-// The makers that write the chunk: the only commands a recipe taken from a PNG may name (assets.regenerate refuses any other, since
-// a copied picture is not trusted to pick the command that runs). A maker that starts writing the chunk joins this list in the
-// same commit (assets.bake_directions will).
-inline constexpr std::array<std::string_view, 10> kPngRecipeMakers = {"assets.bake_sheet",    "assets.slice_sheet",
-                                                                      "assets.pack_atlas",    "assets.animate_svg",
-                                                                      "assets.rasterize_svg", "assets.generate_texture",
-                                                                      "assets.draw_icon",     "assets.draw_capsules",
-                                                                      "image.bake",           "vector.to_rig"};
+// Every maker of a picture writes the chunk (kPngRecipeWriters; assets.bake_directions joins it). assets.regenerate runs a recipe
+// taken from a picture only for the makers whose written files can be listed from the arguments alone (kPngRecipeMakers, the
+// first eight): a copied picture is not trusted to pick the command, nor the files it overwrites.
+inline constexpr std::array<std::string_view, 8> kPngRecipeMakers = {
+    "assets.bake_sheet",    "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
+    "assets.rasterize_svg", "assets.generate_texture", "assets.draw_icon",  "image.bake"};
+// Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
+// store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
+inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
 bool is_png_recipe_maker(std::string_view command);
+// The arguments a recipe taken from a picture may carry for `command` (the rest is refused with its JSON pointer), and the ones the
+// command has but that write more files (a prefab, extra layers) and so are refused too. A test keeps both equal to the command's
+// input schema.
+struct PngRecipeKeys {
+    std::vector<std::string> allowed, refused;
+};
+PngRecipeKeys png_recipe_keys(std::string_view command);
 // The largest PNG that assets.inspect and assets.regenerate read to find its chunk.
 inline constexpr std::uintmax_t kPngRecipeMaxBytes = std::uintmax_t(1) << 30;
-// Whether the recipe taken from the PNG `wanted` is safe to run: a maker of the list, whose output is that very picture (or one of
-// the pictures the maker writes), whose other files do not exist yet, and whose every path stays inside the project. Empty `reason`
-// when it is; else what is wrong and the JSON pointer into the recipe.
+// Whether the recipe taken from the PNG `wanted` is safe to run: a command of kPngRecipeMakers, with only the arguments it lists, the
+// files it writes (computed from the arguments with the maker's own defaults) include `wanted` and no other file that exists, and every
+// path stays inside the project. Empty `reason` when it is; else what is wrong, the JSON pointer into the recipe and, for a command
+// that must be run by hand, the hint.
 struct PngRecipeRefusal {
     std::string reason;
     std::string pointer;
+    std::string hint;
 };
 PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& recipe, const std::string& wanted);
+
+// Output paths the makers and png_recipe_refusal share, so a recipe is judged by what the maker would really write.
+// A project path under assets/ ending in .png (what a sheet, picture or texture maker writes); fails like the maker, with `what`
+// ("sheet") and an `example` in the message.
+std::string checked_assets_png(const std::string& path, const char* command, const char* what, const char* example);
+// assets.pack_atlas: the picture and the frame table (`tableArg` empty: beside the picture, with .json).
+struct AtlasPaths {
+    std::string out, table;
+};
+AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg);
+// assets.draw_icon: the icon and, unless `foreground` is false, the Android foreground (the given paths, else factoria.json's, else assets/icon.png and assets/icon_fg.png).
+std::vector<std::string> draw_icon_outputs(const std::string& projectDir, const Json& args);
 // The bytes of `png` carrying `recipe` as an iTXt chunk (fa::png_text_set). A null recipe, or one that cannot be stored, leaves the
 // bytes as they are: the picture is still good without its note.
 std::vector<std::uint8_t> png_with_recipe(std::vector<std::uint8_t> png, const Json& recipe);

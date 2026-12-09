@@ -148,11 +148,21 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
   baked PNG copied from another project): the recipe's inputs must exist in this project (else `missing_input` names
   them), the result carries a warning that the recipe came from the file, and the maker writes the assets.json entry
   again. `all` and `stale` look at assets.json only. A chunk is a note inside a file that may come from anywhere, so it is
-  trusted less than a recipe in assets.json, and `assets.regenerate` refuses it with `unsafe_recipe` (the error names the
-  JSON pointer into the recipe) unless: its command is one of the makers above; its output argument (`path`, `out`, a
-  rig's `atlas`, the document's picture for `image.bake`...) is the file you asked for, or one of the files that maker writes
-  with it (an icon's foreground, a texture's `_n` map); the other files the maker writes (an atlas `table`, a rig's prefab)
-  do not exist yet; and every file it names, in `args` and in `inputs`, is inside the project (no `..`, no absolute path).
+  trusted far less than a recipe in assets.json, and `assets.regenerate` refuses it with `unsafe_recipe` (the error names the
+  JSON pointer into the recipe) unless all of this holds:
+  - its command is one of `assets.bake_sheet`, `assets.slice_sheet`, `assets.rasterize_svg`, `assets.generate_texture`,
+    `assets.pack_atlas`, `assets.animate_svg`, `assets.draw_icon` or `image.bake`. `assets.draw_capsules` and `vector.to_rig`
+    write the chunk too and `assets.inspect` shows it, but their output names are not settled by the arguments of one
+    picture (every `store/capsules/**` name, a rig's prefab and parts), so regenerate says to run them yourself with the
+    arguments it prints;
+  - it carries only arguments that command has; `assets.animate_svg` may not carry `prefab` or `layers`, which write more files;
+  - the files that maker writes, worked out from the arguments with the maker's own defaults, include the file you asked for
+    (`path`; `out`, which `assets.slice_sheet` must name; `out` and the `table` beside it, `.json`, for `assets.pack_atlas`;
+    the picture and its `_n.png` map when `normalMap` is true for `assets.generate_texture`; the icon and its foreground, given
+    or the default one, for `assets.draw_icon`; the picture the document names for `image.bake`) and every other file of that
+    list does not exist yet;
+  - every file it names, in `args` and in `inputs`, is inside the project (no `..`, no absolute path).
+
   It is never used for a file whose assets.json entry has a provenance record: an imported or provider-made picture keeps
   `not_regenerable`, and one made by hand `no_recipe`. Read the chunk with `assets.inspect` before regenerating a picture
   you did not make. `assets.inspect` reads PNGs up to 1 GiB.

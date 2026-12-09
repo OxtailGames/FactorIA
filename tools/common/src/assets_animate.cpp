@@ -106,14 +106,7 @@ bool project_targets_mobile(const std::string& projectDir) {
 }
 
 std::string checked_png_path(const std::string& path) {
-    auto norm = fs::normalize_checked(path);
-    if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
-        fail("invalid_argument", "The sheet goes under assets/, and '" + path + "' is not there.",
-             "Use a path such as \"assets/art/coin_spin.png\".");
-    if (to_lower(fs::extension(*norm)) != ".png")
-        fail("invalid_argument", std::string(kCommand) + " writes PNG files, and '" + *norm + "' does not end in .png.",
-             "Use a path such as \"assets/art/coin_spin.png\".");
-    return *norm;
+    return checked_assets_png(path, kCommand, "sheet", "assets/art/coin_spin.png");
 }
 
 int int_arg(const Json& obj, const char* key, const std::string& pointer, int lo, int hi, int fallback,

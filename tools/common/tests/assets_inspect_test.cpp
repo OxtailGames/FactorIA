@@ -3,8 +3,10 @@
 #include <doctest.h>
 
 #include <filesystem>
+#include <set>
 
 #include "asset_test_helpers.h"
+#include "assets_internal.h"
 #include "fa/core/image.h"
 
 using namespace fa;
@@ -304,4 +306,114 @@ TEST_CASE("assets.regenerate: the recipe inside a picture is not used for a file
     const Json r = p.ok("assets.regenerate", {{"path", "assets/art/free.png"}});
     CHECK(r["count"] == 1);
     CHECK(has_warning(r, "text chunk"));
+}
+
+TEST_CASE(
+    "assets.regenerate from a picture: each maker is judged by every file it would write, with its own defaults") {
+    AssetsProject p;
+    write_all(p.file("assets/art/coin.svg"), kSvg);
+    write_all(p.file("art/sky.image.json"),
+              Json{{"width", 8},
+                   {"height", 8},
+                   {"output", "out/final.png"},
+                   {"layers", Json::array({Json{{"kind", "fill"}, {"color", "#336699"}}})}}
+                  .dump());
+    const std::string kept = "a file of this project";
+    auto victim = [&](const std::string& path) {
+        write_all(p.file(path), kept);
+        return path;
+    };
+    auto picture = [&](const std::string& path, const std::string& command, const Json& args) {
+        write_all(p.file(path), hostile_png(recipe_of_command(command, args)));
+    };
+
+    // assets.draw_icon: the foreground it names, its default one, and the icon when the picture asked for is the foreground
+    victim("assets/fgnamed.png");
+    picture("assets/icon.png", "assets.draw_icon",
+            {{"path", "assets/icon.png"}, {"foreground", "assets/fgnamed.png"}, {"layers", Json::array()}});
+    refused(p, "assets/icon.png", "assets/fgnamed.png", kept, "/args/foreground");
+    victim("assets/icon_fg.png");
+    picture("assets/icon.png", "assets.draw_icon", {{"path", "assets/icon.png"}, {"layers", Json::array()}});
+    refused(p, "assets/icon.png", "assets/icon_fg.png", kept, "/args/foreground");  // the default foreground
+    victim("assets/iconhit.png");
+    picture("assets/fg2.png", "assets.draw_icon",
+            {{"path", "assets/iconhit.png"}, {"foreground", "assets/fg2.png"}, {"layers", Json::array()}});
+    refused(p, "assets/fg2.png", "assets/iconhit.png", kept, "/args/path");
+
+    // assets.animate_svg: a prefab (overwrite: true) and layers write more files
+    victim("prefabs/mine.prefab.json");
+    picture("assets/art/an.png", "assets.animate_svg",
+            {{"path", "assets/art/an.png"},
+             {"source", "assets/art/coin.svg"},
+             {"prefab", {{"path", "prefabs/mine.prefab.json"}, {"overwrite", true}}}});
+    refused(p, "assets/art/an.png", "prefabs/mine.prefab.json", kept, "/args/prefab");
+    victim("assets/art/an_back.png");
+    picture("assets/art/an.png", "assets.animate_svg",
+            {{"path", "assets/art/an.png"}, {"source", "assets/art/coin.svg"}, {"layers", Json::array({"back"})}});
+    refused(p, "assets/art/an.png", "assets/art/an_back.png", kept, "/args/layers");
+
+    // assets.pack_atlas: the frame table by default sits beside the picture
+    victim("assets/art/at.json");
+    picture("assets/art/at.png", "assets.pack_atlas", {{"folder", "atlas_src"}, {"out", "assets/art/at.png"}});
+    refused(p, "assets/art/at.png", "assets/art/at.json", kept, "/args/table");
+
+    // assets.generate_texture: the normal map is a second file
+    victim("assets/tex/t_n.png");
+    picture("assets/tex/t.png", "assets.generate_texture",
+            {{"path", "assets/tex/t.png"}, {"preset", "paper"}, {"normalMap", true}});
+    refused(p, "assets/tex/t.png", "assets/tex/t_n.png", kept, "/args/normalMap");
+
+    // assets.slice_sheet: without `out` it would replace its own source; with another `out`, that file
+    victim("assets/art/slice_out.png");
+    picture("assets/art/sl.png", "assets.slice_sheet",
+            {{"path", "assets/art/coin.png"}, {"out", "assets/art/slice_out.png"}});
+    refused(p, "assets/art/sl.png", "assets/art/slice_out.png", kept, "/args/out");
+    picture("assets/art/sl2.png", "assets.slice_sheet", {{"path", "assets/art/coin.png"}, {"columns", 2}});
+    refused(p, "assets/art/sl2.png", "assets/art/slice_out.png", kept, "/args");
+
+    // image.bake: the picture is the one the document says (`output`), not the one that carries the recipe
+    picture("assets/art/ib.png", "image.bake", {{"path", "art/sky.image.json"}});
+    refused(p, "assets/art/ib.png", "assets/art/slice_out.png", kept, "/args/path");
+    CHECK_FALSE(std::filesystem::exists(p.file("out/final.png")));
+
+    // assets.bake_sheet and assets.rasterize_svg: an argument they do not have
+    picture(
+        "assets/art/bs.png", "assets.bake_sheet",
+        {{"path", "assets/art/bs.png"}, {"prefab", "prefabs/x.prefab.json"}, {"atlas", "prefabs/mine.prefab.json"}});
+    refused(p, "assets/art/bs.png", "prefabs/mine.prefab.json", kept, "/args/atlas");
+    picture("assets/art/rs.png", "assets.rasterize_svg",
+            {{"path", "assets/art/rs.png"}, {"svg", kSvg}, {"out", "prefabs/mine.prefab.json"}});
+    refused(p, "assets/art/rs.png", "prefabs/mine.prefab.json", kept, "/args/out");
+
+    // the makers that write the chunk but are never run from a picture: the error says to run them by hand, with the arguments
+    victim("store/capsules/steam/x_616x353.png");
+    picture("assets/art/cap.png", "assets.draw_capsules", {{"keyArt", "store/keyart.png"}, {"name", "x"}});
+    refused(p, "assets/art/cap.png", "store/capsules/steam/x_616x353.png", kept, "/command");
+    const CommandResult byHand = p.call("assets.regenerate", {{"path", "assets/art/cap.png"}});
+    CHECK(byHand.error["hint"].get<std::string>().find("yourself") != std::string::npos);
+    CHECK(byHand.error["hint"].get<std::string>().find("keyArt") != std::string::npos);
+    picture("assets/art/rig.png", "vector.to_rig",
+            {{"source", "assets/art/coin.svg"}, {"out", "prefabs/mine.prefab.json"}, {"atlas", "assets/art/rig.png"}});
+    refused(p, "assets/art/rig.png", "prefabs/mine.prefab.json", kept, "/command");
+
+    // a picture that writes only itself is still made again: the document's output
+    write_all(p.file("out/final.png"), hostile_png(recipe_of_command("image.bake", {{"path", "art/sky.image.json"}})));
+    const Json ok = p.ok("assets.regenerate", {{"path", "out/final.png"}});
+    CHECK(ok["count"] == 1);
+}
+
+TEST_CASE("assets.regenerate from a picture: the arguments a recipe may carry are the ones its maker has, minus those "
+          "that write more") {
+    AssetsProject p;
+    for (const std::string_view command : assets_detail::kPngRecipeMakers) {
+        const CommandInfo* info = p.registry.info(std::string(command));
+        REQUIRE_MESSAGE(info != nullptr, command);
+        std::set<std::string> schema;
+        for (const auto& [key, v] : info->inputSchema["properties"].items()) schema.insert(key);
+        const assets_detail::PngRecipeKeys keys = assets_detail::png_recipe_keys(command);
+        std::set<std::string> listed(keys.allowed.begin(), keys.allowed.end());
+        listed.insert(keys.refused.begin(), keys.refused.end());
+        CHECK_MESSAGE(listed == schema, command);
+    }
+    CHECK(assets_detail::png_recipe_keys("assets.animate_svg").refused == std::vector<std::string>{"layers", "prefab"});
 }

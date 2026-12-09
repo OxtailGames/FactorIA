@@ -198,6 +198,50 @@ bool is_png_recipe_maker(std::string_view command) {
     return std::find(kPngRecipeMakers.begin(), kPngRecipeMakers.end(), command) != kPngRecipeMakers.end();
 }
 
+std::string checked_assets_png(const std::string& path, const char* command, const char* what, const char* example) {
+    auto norm = fs::normalize_checked(path);
+    if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
+        fail("invalid_argument", std::string("The ") + what + " goes under assets/, and '" + path + "' is not there.",
+             std::string("Use a path such as \"") + example + "\".");
+    if (to_lower(fs::extension(*norm)) != ".png")
+        fail("invalid_argument", std::string(command) + " writes PNG files, and '" + *norm + "' does not end in .png.",
+             std::string("Use a path such as \"") + example + "\".");
+    return *norm;
+}
+
+PngRecipeKeys png_recipe_keys(std::string_view command) {
+    // the arguments of each command (its input schema), minus the ones that write other files
+    if (command == "assets.bake_sheet")
+        return {{"path",       "prefab",      "scene",  "entity",    "frames", "fps",    "columns",
+                 "frameWidth", "frameHeight", "scale",  "pivot",     "clips",  "warmup", "seed",
+                 "background", "padding",     "margin", "overwrite", "ai",     "author", "license"},
+                {}};
+    if (command == "assets.slice_sheet")
+        return {{"path", "columns", "rows", "frameWidth", "frameHeight", "frames", "fps", "auto", "align", "background",
+                 "out"},
+                {}};
+    if (command == "assets.rasterize_svg")
+        return {{"path", "svg", "source", "width", "height", "background", "style", "styleStrength", "seed",
+                 "overwrite", "ai", "author", "license"},
+                {}};
+    if (command == "assets.generate_texture")
+        return {{"path",           "preset",     "width",       "height",   "seed",          "color",     "accent",
+                 "scale",          "roughness",  "tileable",    "vignette", "vignetteWidth", "angle",     "normalMap",
+                 "normalStrength", "plankCount", "plankLength", "gapWidth", "gapDarkness",   "overwrite", "author"},
+                {}};
+    if (command == "assets.pack_atlas") return {{"folder", "out", "table", "maxSize", "padding"}, {}};
+    if (command ==
+        "assets.animate_svg")  // `prefab` writes a prefab (with overwrite), `layers` write one more picture each
+        return {{"path",       "source",      "svg",     "frames", "fps",           "loop",    "columns",
+                 "frameWidth", "frameHeight", "params",  "seed",   "clips",         "pivot",   "palette",
+                 "ramp",       "rampIndex",   "rampMap", "style",  "styleStrength", "padding", "timeLimitMs",
+                 "overwrite",  "ai",          "author",  "license"},
+                {"layers", "prefab"}};
+    if (command == "assets.draw_icon") return {{"background", "layers", "path", "foreground"}, {}};
+    if (command == "image.bake") return {{"path", "onlyIfNeeded"}, {}};
+    return {};
+}
+
 namespace {
 
 // The keys of a maker's arguments that name a project file, at any depth (a text layer's font, a logo's image).
@@ -228,92 +272,135 @@ std::string path_outside(const std::string& projectDir, const Json& v, const std
     return "";
 }
 
+struct Written {
+    std::string pointer, path;
+};
+
+// Every file the maker `command` writes for `args`, with the maker's own defaults (the helpers it calls itself).
+std::vector<Written> files_written(const std::string& projectDir, const std::string& command, const Json& args) {
+    auto str = [&](const char* key) {
+        return args.contains(key) && args[key].is_string() ? args[key].get<std::string>() : std::string();
+    };
+    auto need = [&](const char* key) {
+        if (str(key).empty()) throw CommandError("invalid_argument", std::string("`") + key + "` is missing", "");
+        return str(key);
+    };
+    if (command == "assets.bake_sheet")
+        return {
+            {"/args/path", checked_assets_png(need("path"), "assets.bake_sheet", "sheet", "assets/fx/explosion.png")}};
+    if (command == "assets.animate_svg")
+        return {{"/args/path",
+                 checked_assets_png(need("path"), "assets.animate_svg", "sheet", "assets/art/coin_spin.png")}};
+    if (command == "assets.rasterize_svg")
+        return {{"/args/path",
+                 checked_assets_png(need("path"), "assets.rasterize_svg", "picture", "assets/art/crest.png")}};
+    if (command == "assets.generate_texture") {
+        const std::string rel =
+            checked_assets_png(need("path"), "assets.generate_texture", "texture", "assets/textures/paper.png");
+        std::vector<Written> out{{"/args/path", rel}};
+        if (args.contains("normalMap") && args["normalMap"].is_boolean() && args["normalMap"].get<bool>())
+            out.push_back({"/args/normalMap",
+                           checked_assets_png(rel.substr(0, rel.size() - 4) + "_n.png", "assets.generate_texture",
+                                              "texture", "assets/textures/paper.png")});
+        return out;
+    }
+    if (command ==
+        "assets.slice_sheet") {  // the recipe of a slice always names its `out`; without it the source is replaced
+        const std::string out = need("out");
+        auto norm = fs::normalize_checked(out);
+        if (!norm.ok() || norm->empty() || to_lower(fs::extension(*norm)) != ".png")
+            throw CommandError("invalid_argument", "`out` must be a project-relative .png path", "");
+        return {{"/args/out", *norm}};
+    }
+    if (command == "assets.pack_atlas") {
+        const AtlasPaths p = atlas_paths(need("out"), str("table"));
+        return {{"/args/out", p.out}, {"/args/table", p.table}};
+    }
+    if (command == "assets.draw_icon") {
+        const std::vector<std::string> files = draw_icon_outputs(projectDir, args);
+        std::vector<Written> out{{"/args/path", files[0]}};
+        if (files.size() > 1) out.push_back({"/args/foreground", files[1]});
+        return out;
+    }
+    if (command == "image.bake") {
+        const std::string doc = need("path");
+        auto loaded = load_image_document(projectDir, doc);
+        if (!loaded.ok()) throw CommandError("invalid_argument", loaded.error().message, loaded.error().hint);
+        return {{"/args/path", image_document_output(*loaded, doc)}};
+    }
+    return {};
+}
+
 }  // namespace
 
 PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& recipe, const std::string& wanted) {
     const std::string command = recipe.value("command", std::string());
     const Json args = recipe.contains("args") && recipe["args"].is_object() ? recipe["args"] : Json::object();
+    if (std::find(kPngRecipeShownOnly.begin(), kPngRecipeShownOnly.end(), command) != kPngRecipeShownOnly.end())
+        return {command +
+                    " writes files whose names the arguments of one picture do not settle, so a recipe taken from a "
+                    "picture cannot be checked",
+                "/command",
+                "Run " + command + " yourself with the arguments assets.inspect shows (" + args.dump().substr(0, 400) +
+                    "); the files it writes are then your call."};
     if (!is_png_recipe_maker(command))
-        return {"the recipe names '" + command +
-                    "', which is not one of the makers that write a recipe into their pictures (" +
+        return {"the recipe names '" + command + "', which is not one of the makers a picture's recipe may run (" +
                     [] {
                         std::string list;
                         for (std::string_view m : kPngRecipeMakers) list += (list.empty() ? "" : ", ") + std::string(m);
                         return list;
                     }() +
                     ")",
-                "/command"};
+                "/command", ""};
+
+    // only the arguments the maker documents, and none that write other files
+    const PngRecipeKeys keys = png_recipe_keys(command);
+    for (const auto& [k, v] : args.items()) {
+        if (std::find(keys.refused.begin(), keys.refused.end(), k) != keys.refused.end())
+            return {"`" + k + "` makes " + command +
+                        " write other files (a prefab, more layers) that a picture cannot vouch for",
+                    "/args/" + k, ""};
+        if (std::find(keys.allowed.begin(), keys.allowed.end(), k) == keys.allowed.end())
+            return {"`" + k + "` is not an argument of " + command, "/args/" + k, ""};
+    }
 
     // every file the recipe names must be inside the project
     std::string found;
     if (auto bad = path_outside(projectDir, args, "", "/args", &found); !bad.empty())
-        return {"the path '" + found + "' is not inside the project", bad};
+        return {"the path '" + found + "' is not inside the project", bad, ""};
     if (recipe.contains("inputs") && recipe["inputs"].is_array())
         for (std::size_t i = 0; i < recipe["inputs"].size(); ++i) {
             const Json& in = recipe["inputs"][i];
             const std::string p = in.is_object() ? in.value("path", std::string()) : std::string();
             if (!p.empty() && !resolve_project_path(projectDir, p).ok())
-                return {"the input '" + p + "' is not inside the project", "/inputs/" + std::to_string(i) + "/path"};
+                return {"the input '" + p + "' is not inside the project", "/inputs/" + std::to_string(i) + "/path",
+                        ""};
         }
 
-    // the pictures the maker writes: the file asked for must be one of them
-    std::vector<std::pair<std::string, std::string>> outputs;   // pointer, path
-    std::vector<std::pair<std::string, std::string>> sidecars;  // other files it writes: pointer, path
-    auto norm = [&](const char* key) -> std::string {
-        if (!args.contains(key) || !args[key].is_string()) return "";
-        auto n = fs::normalize_checked(args[key].get<std::string>());
-        return n.ok() ? *n : std::string();
-    };
-    auto output = [&](const char* key) {
-        if (const std::string n = norm(key); !n.empty()) outputs.push_back({std::string("/args/") + key, n});
-    };
-    auto sidecar = [&](const char* key) {
-        if (const std::string n = norm(key); !n.empty()) sidecars.push_back({std::string("/args/") + key, n});
-    };
-    bool anyOutput = false;  // draw_capsules and the like judge the file by its folder instead
-    if (command == "assets.slice_sheet" || command == "assets.pack_atlas") {
-        output("out");
-        if (command == "assets.pack_atlas") sidecar("table");
-    } else if (command == "assets.draw_icon") {
-        output("path");
-        output("foreground");
-    } else if (command == "assets.generate_texture") {
-        output("path");
-        if (!outputs.empty() && args.value("normalMap", false) && outputs[0].second.size() > 4)
-            outputs.push_back({"/args/path", outputs[0].second.substr(0, outputs[0].second.size() - 4) + "_n.png"});
-    } else if (command == "assets.draw_capsules") {
-        anyOutput = starts_with(wanted, "store/capsules/") && to_lower(fs::extension(wanted)) == ".png";
-    } else if (command == "image.bake") {
-        if (const std::string doc = norm("path"); !doc.empty())
-            if (auto loaded = load_image_document(projectDir, doc); loaded.ok())
-                outputs.push_back({"/args/path", image_document_output(*loaded, doc)});
-    } else if (command == "vector.to_rig") {
-        sidecar("out");
-        const std::string atlas = norm("atlas");
-        if (args.value("layout", std::string("atlas")) == "files") {
-            anyOutput = !atlas.empty() && starts_with(wanted, atlas + "/") && to_lower(fs::extension(wanted)) == ".png";
-        } else if (!atlas.empty()) {
-            outputs.push_back({"/args/atlas", atlas});
-        }
-    } else {  // bake_sheet, animate_svg, rasterize_svg
-        output("path");
+    // the files the maker writes: `wanted` is one of them and no other exists yet
+    std::vector<Written> files;
+    try {
+        files = files_written(projectDir, command, args);
+    } catch (const CommandError& e) {
+        return {std::string("the files it would write cannot be worked out: ") + e.what(), "/args", ""};
     }
-    bool isOutput = anyOutput;
-    for (const auto& o : outputs) isOutput = isOutput || o.second == wanted;
-    if (!isOutput) {
+    bool listed = false;
+    for (const Written& w : files) listed = listed || w.path == wanted;
+    if (!listed) {
         std::string says;
-        for (const auto& o : outputs) says += (says.empty() ? "" : ", ") + std::string("'") + o.second + "'";
-        return {"the recipe in this picture writes " + (says.empty() ? std::string("another file") : says) + ", not '" +
-                    wanted + "'; running it would overwrite a file you did not ask for",
-                outputs.empty() ? "/args" : outputs.front().first};
+        for (const Written& w : files) says += (says.empty() ? "" : ", ") + std::string("'") + w.path + "'";
+        return {"the recipe in this picture writes " + says + ", not '" + wanted +
+                    "'; running it would overwrite a file you did not ask for",
+                files.empty() ? "/args" : files.front().pointer, ""};
     }
-    // the other files the maker writes (a table, a prefab) must not exist yet: a copied picture does not replace them
-    for (const auto& [pointer, rel] : sidecars) {
+    for (const Written& w : files) {
+        if (w.path == wanted) continue;
         std::error_code ec;
-        if (auto p = resolve_project_path(projectDir, rel); !p.ok())
-            return {"the path '" + rel + "' is not inside the project", pointer};
-        else if (stdfs::exists(*p, ec))
-            return {"it also writes '" + rel + "', which already exists and is not the file you asked for", pointer};
+        auto p = resolve_project_path(projectDir, w.path);
+        if (!p.ok()) return {"the path '" + w.path + "' is not inside the project", w.pointer, ""};
+        if (stdfs::exists(*p, ec))
+            return {"it also writes '" + w.path + "', which already exists and is not the file you asked for",
+                    w.pointer, ""};
     }
     return {};
 }

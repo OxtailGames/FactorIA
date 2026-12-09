@@ -74,14 +74,7 @@ std::vector<std::string> unsupported_features(const std::string& svg) {
 }
 
 std::string checked_png_path(const std::string& path) {
-    auto norm = fs::normalize_checked(path);
-    if (!norm.ok() || norm->empty() || !starts_with(*norm, "assets/"))
-        fail("invalid_argument", "The picture goes under assets/, and '" + path + "' is not there.",
-             "Use a path such as \"assets/art/crest.png\".");
-    if (to_lower(fs::extension(*norm)) != ".png")
-        fail("invalid_argument", std::string(kCommand) + " writes PNG files, and '" + *norm + "' does not end in .png.",
-             "Use a path such as \"assets/art/crest.png\".");
-    return *norm;
+    return checked_assets_png(path, kCommand, "picture", "assets/art/crest.png");
 }
 
 int side_arg(const Json& a, const char* key) {

@@ -255,11 +255,13 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
                 fail("unsafe_recipe",
                      "The recipe inside '" + wanted + "' (at " + refusal.pointer + ") is not run: " + refusal.reason +
                          ".",
-                     "A recipe taken from a picture file is trusted less than one in assets.json. Read it with "
-                     "assets.inspect {\"path\":\"" +
-                         wanted +
-                         "\"}; if it is yours, run its command by hand, or make the "
-                         "picture again with the maker.");
+                     !refusal.hint.empty()
+                         ? refusal.hint
+                         : "A recipe taken from a picture file is trusted less than one in assets.json. "
+                           "Read it with assets.inspect {\"path\":\"" +
+                               wanted +
+                               "\"}; if it is yours, run its command by hand, or make the picture "
+                               "again with the maker.");
         } else if (it == assetsJson.end()) {
             std::vector<std::string> keys;
             for (const auto& [k, v] : assetsJson.items())
@@ -457,11 +459,15 @@ void register_regenerate_command(CommandRegistry& registry, const std::string& p
         "makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has "
         "no entry for the file, or an entry with no provenance record (a picture copied from another project), the "
         "recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is "
-        "trusted less than one in assets.json, so it is refused with `unsafe_recipe` unless its command is one of the "
-        "makers that write it, its output is the file you asked for (or one the maker writes with it), its other files "
-        "(an atlas table, a rig's prefab) do not exist yet, and every path in it is inside the project. An entry that "
-        "says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, "
-        "`no_recipe`). `all` and `stale` look at assets.json only.";
+        "trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless "
+        "its "
+        "command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no "
+        "`prefab` or `layers`), draw_icon or image.bake, it has only that command's arguments, the files the maker "
+        "would write (worked out from the arguments, defaults included) are the file you asked for and others that do "
+        "not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never "
+        "run from a picture: the error prints their arguments to run by hand. An entry that says the file was "
+        "imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and "
+        "`stale` look at assets.json only.";
     info.inputSchema = Json::parse(R"({
       "type":"object",
       "properties":{

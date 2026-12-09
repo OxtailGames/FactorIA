@@ -87,6 +87,20 @@ Json read_table(const stdfs::path& file) {
     return parsed.ok() && parsed->is_object() ? *parsed : Json();
 }
 
+}  // namespace
+
+AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg) {
+    auto out = fs::normalize_checked(outArg);
+    if (!out.ok() || out->empty() || to_lower(fs::extension(*out)) != ".png")
+        fail("invalid_argument", "`out` must be a project-relative .png path.", "For example \"assets/atlas.png\".");
+    auto table = fs::normalize_checked(tableArg.empty() ? out->substr(0, out->size() - 4) + ".json" : tableArg);
+    if (!table.ok() || table->empty() || to_lower(fs::extension(*table)) != ".json")
+        fail("invalid_argument", "`table` must be a project-relative .json path.", "For example \"data/atlas.json\".");
+    return {*out, *table};
+}
+
+namespace {
+
 Json pack_atlas(const std::string& projectDir, const Json& a) {
     const ImportLimits limits = project_import_limits(projectDir);
     const std::string folderArg = tooling_detail::arg_string(a, "folder", true);
@@ -105,15 +119,10 @@ Json pack_atlas(const std::string& projectDir, const Json& a) {
     if (!folder.ok() || folder->empty())
         fail("invalid_argument", "Invalid folder '" + folderArg + "'.",
              "Use a project-relative folder such as \"assets/src/frames\".");
-    auto out = fs::normalize_checked(outArg);
-    if (!out.ok() || out->empty() || to_lower(fs::extension(*out)) != ".png")
-        fail("invalid_argument", "`out` must be a project-relative .png path.", "For example \"assets/atlas.png\".");
-    const std::string tableArg =
-        tooling_detail::arg_string(a, "table", false, out->substr(0, out->size() - 4) + ".json");
-    auto table = fs::normalize_checked(tableArg);
-    if (!table.ok() || table->empty() || to_lower(fs::extension(*table)) != ".json")
-        fail("invalid_argument", "`table` must be a project-relative .json path.", "For example \"data/atlas.json\".");
-    for (const std::string* w : {&*out, &*table})
+    const AtlasPaths paths = atlas_paths(outArg, tooling_detail::arg_string(a, "table", false));
+    const std::string* out = &paths.out;
+    const std::string* table = &paths.table;
+    for (const std::string* w : {out, table})
         (void)project_write_file(projectDir, *w);  // refused before any work: managed folders, links out
 
     const stdfs::path dir = project_file(projectDir, *folder);
