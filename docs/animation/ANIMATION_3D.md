@@ -71,6 +71,7 @@ the rotation gizmo and the IK handles in a 3D viewport of the posed model are th
 | `anim3d.remove_track {path, bone, channel?}` | Removes the track of that channel, or every track of the bone without `channel`. |
 | `anim3d.info {path?, rig?}` | The clip's bones, channels, keys, events and contacts, or (no path) every 3D clip of the project; with `rig` it also lists the bones the rig lacks (`rigCheck`). |
 | `anim3d.retarget {path, to, from?, out?, plantFeet?, scale?, fps?, overwrite?}` | See "Retargeting". |
+| `anim3d.clean {path, clip?, rig?, out?, jitter?, lockFeet?, rootOverFeet?, detectContacts?, errorBudget?, overwrite?...}` | See "Cleaning an imported clip". |
 | `anim3d.preview {path, rig, frames?, cell?, yaw?, yaws?, pitch?, out?, overwrite?}` | See "Previewing a clip". |
 | `anim3d.move_keys {path, keys, dt, extendDuration?}` | Moves keys by `dt` seconds. `keys` is `[{bone, channel?, t}]` (channel `rotation`, `translation` or `scale`). Refused when a key would land before 0, on another key, or past the end without `extendDuration`. |
 | `anim3d.remove_keys {path, keys}` | Removes those keys (a track left with no key is removed too). |
@@ -233,6 +234,32 @@ humanoid with other proportions (or a bird, or the legs of a quadruped). `from` 
 
 The result has `scale`, `mapped`, `dropped`, `resampled`, `planted` and `notes`, and is written to `out` (required; `overwrite` replaces a file). Its
 `rig` is the target rig; a retargeted clip keeps the source's `generated`.
+
+## Cleaning an imported clip
+
+A clip from a motion-capture export, a glTF animation or a hand-keyed pass has noise in its keys, feet that slide on the ground and
+more keys than it needs. `anim3d.clean {path, clip?, rig?, out?, ...}` writes a cleaned `factoria.anim3d/1` clip and leaves the source
+alone. `path` is a 3D `.anim.json`, or a skinned `.glb` with `clip` naming one of its glTF animations (a wrong name lists the
+animations with a did-you-mean). The bones are matched to the rig by name: `rig` defaults to the clip's own `rig`, or to the `.glb`
+itself. A glTF animation becomes a clip of quaternion rotations from the rest pose; channels on nodes that are not bones of the skin
+are listed in `skippedNodes`, and CUBICSPLINE channels keep their key values with linear interpolation (said in `notes`).
+
+The steps run in this order, each only when asked for:
+
+1. `jitter` (0 to 1) smooths every track; rotations are averaged as quaternions, so nothing flips.
+2. `detectContacts` finds when each foot stands (its height near its lowest, its speed relative to the ground under `contactSpeed`
+   for `minContactTime`) and writes the contacts into the clip (`mergeContacts` false replaces the clip's own).
+3. `rootOverFeet` pulls the root back over the planted feet (`supportMargin`).
+4. `lockFeet` holds each planted foot where it landed with the two-bone solver, blended over `blendFrames`. A glTF animation has no
+   contacts, so `lockFeet` and `rootOverFeet` need `detectContacts` there.
+5. Keys are removed while rotations stay within `errorBudget` degrees and translations and scales within `translationBudget` units.
+
+The result's `report` gives the keys before and after, the largest rotation error, the foot skate before and after (model units per
+second a planted foot slides) and the contacts per foot. `$image` is a before/after sheet: the source in the top row and the cleaned
+clip in the bottom row, at the same times and from the same side (`yaw`, `frames`, `cell`); `previewOut` keeps it as a PNG, otherwise it
+is a temporary file. A rig whose model cannot be drawn gets `pictureSkipped` with the reason. The clip goes to `out` (default
+`<stem>_clean.anim.json` beside the clip, or `anim/<glb name>_<clip>.anim.json` for a `.glb`; `overwrite` replaces it) with a recipe, so
+`assets.regenerate` makes it again; the result's `undo` puts the file back. The same call writes the same bytes.
 
 ## Previewing a clip
 

@@ -1321,6 +1321,7 @@
     "anim.set_event": "0.7.0",
     "anim.set_interp": "0.7.0",
     "anim.set_keys": "0.7.0",
+    "anim3d.clean": "unreleased",
     "anim3d.create": "0.16.0",
     "anim3d.generate": "0.16.0",
     "anim3d.generators": "0.16.0",
