@@ -396,7 +396,7 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
         return option_error("/options/contactHeight",
                             "contactHeight, contactSpeed, minContactTime, blendFrames (at most 60) and supportMargin "
                             "must be numbers of 0 or more",
-                            "Use 0 or more; the defaults are 0.03, 0.3, 0.1, 3 and 0.2.");
+                            "Use 0 or more; the defaults are 0.03, 0.3, 0.1, 3 and 0.4.");
     if (opt.rootOverFeet && !opt.lockFeet)
         return option_error(
             "/options/rootOverFeet",

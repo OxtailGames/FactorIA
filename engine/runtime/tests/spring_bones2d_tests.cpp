@@ -26,8 +26,9 @@ TEST_CASE("spring bones 2d: the engine's fixed step swings the chain after IK2D"
     float tipY[2] = {0, 0};
     for (int springs = 0; springs < 2; ++springs) {
         const stdfs::path dir = fs::make_temp_dir("fa_spring2d").value();
-        REQUIRE(fs::write_text((dir / "factoria.json").generic_string(),
-                               R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
+        REQUIRE(fs::write_text(
+                    (dir / "factoria.json").generic_string(),
+                    R"({"format":"factoria.project/1","name":"G","id":"com.example.g","mainScene":"main.scene.json",
                                    "display":{"width":64,"height":64},"physics":{"fixedHz":60}})")
                     .ok());
         REQUIRE(fs::write_text((dir / "main.scene.json").generic_string(), scene_json(springs != 0)).ok());
