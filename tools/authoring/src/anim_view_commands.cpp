@@ -7,6 +7,7 @@
 // anim.check put everything back where it was when they are done (PoseGuard).
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <map>
 #include <set>

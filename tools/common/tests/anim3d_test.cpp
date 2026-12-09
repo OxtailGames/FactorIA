@@ -1134,6 +1134,7 @@ TEST_CASE("anim.check on 3D clips: loop_jump across +-180 and with a flipped qua
             CHECK(call["rig"] == kHero);  // the rig that was measured, since the clip names none
             CHECK(call["lockFeet"] == true);
         }
+}
 
 namespace {
 
