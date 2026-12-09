@@ -15,6 +15,7 @@
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/play_auto.h"
+#include "fa/tooling/play_to_test.h"
 #include "fa/tooling/agent_cost.h"
 #include "fa/tooling/self_update.h"
 #include "fa/tooling/serve_web.h"
@@ -50,6 +51,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_graphics_settings_commands(registry, projectDir);
     register_perf_commands(registry, projectDir);
     register_play_auto_commands(registry, projectDir);
+    register_play_to_test_commands(registry, projectDir);
     register_script_trace_commands(registry, projectDir);
     register_script_map_commands(registry, projectDir);
     register_checkpoint_commands(registry, projectDir);
