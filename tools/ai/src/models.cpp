@@ -186,12 +186,10 @@ Result<std::string> stronger_model(ProviderKind kind, std::string_view model) {
     }
     const std::string id(model);
     std::size_t rank = order.size();
-    std::size_t at = std::string::npos;
     if (uses_families(kind)) {
         for (std::size_t i = 0; i < order.size(); ++i) {
-            if (const auto f = id.find(order[i]); f != std::string::npos) {
+            if (id.find(order[i]) != std::string::npos) {
                 rank = i;
-                at = f;
                 break;
             }
         }
@@ -209,9 +207,33 @@ Result<std::string> stronger_model(ProviderKind kind, std::string_view model) {
                           "There is nothing stronger to escalate to.");
     }
     if (uses_families(kind)) {
-        std::string next = id;
-        next.replace(at, order[rank].size(), order[rank + 1]);
-        return next;
+        // Only ids the engine can vouch for are rewritten: the bare alias (with an optional [1m] suffix) and the plain
+        // claude-<family>-<n>[-<n>] name. A dated id (claude-haiku-4-5-20251001), a proxy or custom name, or a cloud id
+        // (anthropic.claude-sonnet-4-5-v1:0) has no known twin in the next family, so it is not guessed.
+        std::string base = id;
+        std::string suffix;
+        if (base.size() > 4 && base.compare(base.size() - 4, 4, "[1m]") == 0) {
+            suffix = "[1m]";
+            base.resize(base.size() - 4);
+        }
+        const std::string& family = order[rank];
+        bool plain = base == family;
+        if (!plain && base.rfind("claude-" + family + "-", 0) == 0) {
+            const std::string rest = base.substr(7 + family.size() + 1);  // "4-5", "5-5", "4"
+            plain = !rest.empty() && rest.size() <= 5 && rest.front() != '-' && rest.back() != '-' &&
+                    std::all_of(rest.begin(), rest.end(), [](char c) { return (c >= '0' && c <= '9') || c == '-'; }) &&
+                    rest.find("--") == std::string::npos && std::count(rest.begin(), rest.end(), '-') <= 1;
+        }
+        if (!plain) {
+            return make_error(
+                "Model '" + id +
+                    "' is not a plain alias or claude-<family>-<version> name, so the engine does not "
+                    "know which model is stronger and does not escalate it",
+                "Use an alias (haiku, sonnet, opus) or a name like claude-sonnet-5-5, or set the stronger model "
+                "by hand in roles.<role>.model.");
+        }
+        return (base == family ? order[rank + 1] : "claude-" + order[rank + 1] + base.substr(7 + family.size())) +
+               suffix;
     }
     return order[rank + 1];
 }

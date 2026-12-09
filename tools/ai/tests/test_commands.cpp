@@ -93,6 +93,18 @@ TEST_CASE("ai.run: FACTORIA_AGENT_DEPTH sets the depth of the agent it starts an
     CHECK(three.error["code"] == "delegation_too_deep");
     CHECK(three.error["message"].get<std::string>().find("maxAgentDepth") != std::string::npos);
     CHECK_FALSE(run_at("2", nullptr, 1).ok);
+    {  // an orchestrator cannot be started from inside another agent
+        TempDir dir;
+        CommandRegistry registry = make_registry();
+        AiCommandOptions opt;
+        opt.loadConfig = [] { return Result<AiConfig>(default_config()); };
+        opt.projectDir = [&] { return dir.str(); };
+        opt.runtime.env = fake_env({{"FACTORIA_AGENT_DEPTH", "1"}});
+        register_ai_commands(registry, opt);
+        auto r = registry.call("ai.run", Json::object({{"task", "t"}, {"role", "orchestrator"}}));
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["code"] == "delegation_too_deep");
+    }
 }
 
 TEST_CASE("ai.models lists the models of every available provider; one failure stays in its own entry") {

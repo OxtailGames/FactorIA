@@ -11,7 +11,7 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   next stronger model of the same provider (haiku < sonnet < opus; `gpt-5-nano` < `gpt-5-mini` < `gpt-5`; an unknown or the strongest model is
   not escalated, the log says why); the run's log, the sub-agent's report and `escalations` in the result name it. `limits.maxAgentDepth`
   (default 2) lets sub-agents delegate again up to that depth (before, only the orchestrator could); past it `agent_delegate` and `ai.run`
-  answer `delegation_too_deep`. A CLI agent's `ai_run` carries its depth in `FACTORIA_AGENT_DEPTH`. Settings: ai.json, the project's AI settings and both schemas.
+  answer `delegation_too_deep`. A CLI agent's `ai_run` carries its depth in `FACTORIA_AGENT_DEPTH` to the stdio `factoria mcp`; over the editor's HTTP endpoint the depth cannot travel, so there a CLI agent below depth 0 gets no `ai_run`, and `ai.run` refuses `role: "orchestrator"` below depth 0 (the variable stops a model looping, not a child that sets it on purpose). Escalation is on by default and can raise the cost (a stronger model costs more): set `limits.escalateAfterFailures` to 0 to turn it off. Only plain aliases (`sonnet`, with an optional `[1m]`) and `claude-<family>-<n>[-<n>]` names are escalated; dated, proxy and custom ids are not. Settings: ai.json, the project's AI settings and both schemas.
 - **Project memory for the AI (M87).** The editor AI keeps facts, decisions and preferences about the project in
   `.factoria/ai/memory.json` (gitignored): the newest go into its system prompt as fenced data, grouped by kind and capped at 6 KB, and
   the commands `ai.memory`, `ai.memory_set` and `ai.memory_delete` read and change it (the agent may call them). Text inside

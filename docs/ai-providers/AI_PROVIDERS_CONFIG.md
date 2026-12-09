@@ -285,9 +285,14 @@ command line: there the rule is only in the prompt.
 orchestrator: the orchestrator is depth 0, its sub-agents depth 1, and a session at depth `d` may delegate while `d <
 maxAgentDepth`. With 2 a worker may hand a part of its task to a fast agent, and that one may not delegate; with 1 only the
 orchestrator delegates (the behaviour before M87); with 0 nobody does. Past the limit `agent_delegate` answers
-`delegation_too_deep` with the limit and what to do. For a CLI agent the same limit holds through `ai_run`: the CLI is started
-with `FACTORIA_AGENT_DEPTH` (its depth plus one), the `factoria mcp` it starts passes it to `ai.run`, which starts its role at
-that depth and refuses (`delegation_too_deep`) a depth above the limit. Only the orchestrator delegates from a chat or from
+`delegation_too_deep` with the limit and what to do. For a CLI agent the limit holds through `ai_run` only where the depth can travel: the CLI is started with
+`FACTORIA_AGENT_DEPTH` (its depth plus one) and the stdio `factoria mcp` it starts passes it to `ai.run`, which starts its role at
+that depth, refuses (`delegation_too_deep`) a depth above the limit and refuses `role: "orchestrator"` below depth 0. The editor's
+agents reach FactorIA over its HTTP endpoint instead, where the depth cannot travel (`ai.run` there reads the editor's own
+environment): so over that endpoint a CLI agent below depth 0 is not offered `ai_run` at all (it is in `--disallowedTools`), and
+a CLI orchestrator at depth 0 can still call `ai.run`, whose agents start at depth 0 (a worker, fast, artist or audio agent
+cannot delegate from there). The variable stops a model that loops; it does not stop a child process that sets it on purpose.
+Only the orchestrator delegates from a chat or from
 `factoria ai run`; below it any role except the critics and reviewers may.
 
 **Escalation to a stronger model.** When a role's run fails `limits.escalateAfterFailures` times in a row on the same task

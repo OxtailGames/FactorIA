@@ -845,6 +845,14 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                         "project's "
                         "AI settings (default 2: the orchestrator's sub-agents may delegate once more).");
                 }
+                if (depthIn > 0 && so.role == kRoleOrchestrator) {
+                    throw CommandError(
+                        "delegation_too_deep",
+                        "ai.run cannot start an orchestrator from inside another agent (depth " +
+                            std::to_string(depthIn) + ")",
+                        "Delegate with role worker, fast, artist or audio; an orchestrator is started only by "
+                        "the user.");
+                }
                 so.startDepth = depthIn;
             }
             so.providerOverride = str(args, "provider");

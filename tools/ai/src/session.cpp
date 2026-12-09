@@ -209,6 +209,10 @@ std::string mcp_tool_name_for(std::string_view commandName) {
     return out;
 }
 
+bool cli_offers_ai_run(bool mayDelegate, int depth, bool viaEditorEndpoint) {
+    return mayDelegate && !(depth > 0 && viaEditorEndpoint);
+}
+
 std::vector<std::string> cli_disallowed_tools(const CommandRegistry& registry, std::string_view role,
                                               bool canDelegate) {
     std::vector<std::string> out = {"Agent", "Task"};
@@ -427,7 +431,19 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
     Json escalated;
     if (lim.escalateAfterFailures > 0 && lim.maxEscalations > 0) {
         EscalationState& st = escalation_[key];
-        if (!st.model.empty()) rc.model = st.model;
+        if (!st.model.empty()) {
+            rc.model = st.model;
+            // The banner and the log say it on every attempt that runs on the escalated model, not only the first.
+            {
+                escalated = Json::object(
+                    {{"role", role}, {"from", st.fromModel}, {"to", st.model}, {"why", st.lastEscalationWhy}});
+                AgentEvent info;
+                info.type = AgentEvent::Type::Info;
+                info.text = "Running " + role + " on " + st.model + ", escalated from " + st.fromModel + ": " +
+                            st.lastEscalationWhy + ".";
+                emit(info, depth, role);
+            }
+        }
         if (st.failures >= lim.escalateAfterFailures) {
             if (st.steps < lim.maxEscalations) {
                 auto next = stronger_model(pc->kind, rc.model);
@@ -441,6 +457,8 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
                                                           (st.lastWhy.empty() ? "" : " (last: " + st.lastWhy + ")")}});
                     info.text = "Escalating " + role + " from " + rc.model + " to " + *next + ": " +
                                 escalated["why"].get<std::string>() + ".";
+                    st.fromModel = rc.model;
+                    st.lastEscalationWhy = escalated["why"].get<std::string>();
                     rc.model = *next;
                     st.model = *next;
                     ++st.steps;
@@ -534,7 +552,9 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     SessionResult res;
     emit_trust_notice(role, depth);
     // A CLI orchestrator delegates through the FactorIA MCP server it is attached to: ai.run starts the role from ai.json.
-    const bool canDelegate = may_delegate(role, depth);
+    // Over the editor's HTTP endpoint (mcpUrl) the depth cannot travel to ai.run (it reads the editor's own environment), so a CLI
+    // agent below depth 0 gets no ai_run there: only the stdio `factoria mcp` carries FACTORIA_AGENT_DEPTH.
+    const bool canDelegate = cli_offers_ai_run(may_delegate(role, depth), depth, !opt_.mcpUrl.empty());
     PromptContext pctx{opt_.projectDir,
                        role,
                        canDelegate,

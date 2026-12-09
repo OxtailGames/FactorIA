@@ -183,3 +183,15 @@ TEST_CASE("stronger_model: the next model of the same provider, never a guess") 
     CHECK(model_strength_order(ProviderKind::Anthropic) == std::vector<std::string>{"haiku", "sonnet", "opus"});
     CHECK(model_strength_order(ProviderKind::Fake).empty());
 }
+
+TEST_CASE("stronger_model: only ids it can vouch for are rewritten") {
+    CHECK(*stronger_model(ProviderKind::ClaudeCode, "sonnet[1m]") == "opus[1m]");
+    CHECK(*stronger_model(ProviderKind::Anthropic, "claude-haiku-4-5") == "claude-sonnet-4-5");
+    CHECK(*stronger_model(ProviderKind::Anthropic, "claude-sonnet-4") == "claude-opus-4");
+    for (const char* id : {"claude-haiku-4-5-20251001", "my-sonnet-proxy", "anthropic.claude-sonnet-4-5-v1:0",
+                           "claude-sonnet-", "claude-sonnet-x", "claude-sonnet-4-5-20250929"}) {
+        auto r = stronger_model(ProviderKind::Anthropic, id);
+        CHECK_MESSAGE(!r.ok(), id);
+        if (!r.ok()) CHECK(r.error().message.find("does not escalate it") != std::string::npos);
+    }
+}

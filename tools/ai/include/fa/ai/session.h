@@ -111,6 +111,9 @@ std::string mcp_tool_name_for(std::string_view commandName);
 // sub-agent tools (Agent, Task: their work is invisible to the editor and lost when the run ends), the FactorIA tools that
 // start other agents or reviews (mcp__factoria__ai_run unless `canDelegate`, always mcp__factoria__ai_review), and for the
 // read-only roles also the file-editing tools, Bash and every FactorIA command that is not is_read_only_tool.
+// Whether a CLI agent at `depth` is offered ai_run: only when it may delegate, and not below depth 0 when it reaches FactorIA over
+// the editor's HTTP endpoint (mcpUrl), because FACTORIA_AGENT_DEPTH travels only to the stdio `factoria mcp` it starts.
+bool cli_offers_ai_run(bool mayDelegate, int depth, bool viaEditorEndpoint);
 std::vector<std::string> cli_disallowed_tools(const CommandRegistry& registry, std::string_view role, bool canDelegate);
 // The agent_delegate tool (the orchestrator's way to start a sub-agent). Loop-internal: it is not a registry command.
 ToolDef delegate_tool_def();
@@ -258,6 +261,8 @@ private:
         int steps = 0;
         std::string model;  // "" until the first step up; then the model every attempt of this task uses
         std::string lastWhy;
+        std::string fromModel;          // the model before the first step up
+        std::string lastEscalationWhy;  // why the last step up happened
     };
     std::map<std::string, EscalationState> escalation_;
     std::vector<Json> escalationLog_;
