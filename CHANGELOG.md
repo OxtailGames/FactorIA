@@ -11,17 +11,17 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   the commands `ai.memory`, `ai.memory_set` and `ai.memory_delete` read and change it (the agent may call them). Text inside
   `<private>...</private>` is never stored, nor proposed or accepted as a project fact. A broken file is reported with its JSON pointer
   and kept as `memory.json.broken`.
-- **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere. The Project panel's delete question lists those references first.
+- **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere (a script's own relative imports and `./x` literals too, when a rename moves it to another folder; glTF uris, `.obj` `mtllib` and `.mtl` `map_*` lines count as references). The Project panel's delete question lists those references first, notes in `assets.json` under their own heading, and its scan runs in the background: closing the editor or switching project does not wait for it.
 - **Menu look check (M87).** `ui.lint` loads each scene with UI and finds the generic look: a label with no `font`, a font or size outside
   the project's, three labels of one size and weight, a centred stack of identical buttons with no primary, text under the minimum
   contrast, uneven or off-unit spacing and colours outside the palette. Each finding has the entity, its rectangle, what was measured,
   what was expected and a fix. The project's `DESIGN.md` gets a `## UI` section the engine reads (fonts, type scale, spacing unit,
-  button variants, palette, minimum contrast); new projects get a commented one, and a malformed line fails with its line number.
+  button variants, palette, minimum contrast); new projects get a commented one, and a line of that section that does not parse (prose, a misspelt key) is a note with its line number and the key it looks like, not an error.
   `docs.read menus --heading "Checking a menu's look"` has the rules.
 - **File revisions (M87).** `fs.read` returns a `revision` (the first 16 hex characters of the sha256 of the file's bytes as stored),
   and `fs.write`, `fs.edit` and `fs.delete` take an optional `expectedRevision`: when the file changed since, the call fails with
   `stale_revision` and the hint carries the file's current first 2 KB, so two chats do not overwrite each other. On `fs.write`,
-  `expectedRevision: null` means create-only. Every `fs.write` and `fs.edit` returns the new `revision`.
+  `expectedRevision: null` means create-only. Every `fs.write` and `fs.edit` returns the new `revision`. A file that exists but cannot be read fails with "Cannot read" instead of passing as missing, and the stale hint of a binary file gives its size and revision, not its bytes.
 
 ## 0.52.0
 
