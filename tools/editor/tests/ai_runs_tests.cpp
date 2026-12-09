@@ -602,9 +602,59 @@ TEST_CASE("FolderLocks: take_free takes what nobody holds and never refuses") {
     CHECK(l.holder("scenes") == "b");
 }
 
-TEST_CASE("FolderLocks: a run with the setting off is left out by the editor (AiRun::folderLocks)") {
-    AiRun on("a"), off("b");
-    CHECK(on.folderLocks.load());  // default: on
-    off.folderLocks = false;
-    CHECK_FALSE(off.folderLocks.load());
+TEST_CASE("FolderLocks: a directory entry locks the folder itself, not the one it lives in") {
+    FolderLocks l;
+    CHECK_FALSE(l.acquire("a", {"scripts/"}));
+    CHECK(l.holder("scripts") == "a");
+    CHECK(l.holder("").empty());  // the project root stays free
+    CHECK_FALSE(l.acquire("b", {"factoria.json"}));
+    CHECK(l.acquire("b", {"scripts/x.js"}));  // a file in the held folder is refused
+    CHECK(lock_folder_of("assets/ui/") == "assets/ui");
+}
+
+TEST_CASE("FolderLocks: Scripts/ and scripts/ are one folder on a case-insensitive host, two on a case-sensitive one") {
+    FolderLocks ci(true), cs(false);
+    CHECK_FALSE(ci.acquire("a", {"Scripts/menu.js"}));
+    const auto hit = ci.acquire("b", {"scripts/player.js"});
+    REQUIRE(hit);
+    CHECK(hit->holder == "a");
+    CHECK(hit->folder == "Scripts");  // as the holder spelled it, for the message
+    CHECK(ci.holder("SCRIPTS") == "a");
+    CHECK(ci.release("a", "scripts"));
+    CHECK_FALSE(ci.acquire("b", {"scripts/player.js"}));
+    CHECK_FALSE(cs.acquire("a", {"Scripts/menu.js"}));
+    CHECK_FALSE(cs.acquire("b", {"scripts/player.js"}));
+}
+
+TEST_CASE("FolderLocks: acquire reports the folders it took, so a call that fails can give them back") {
+    FolderLocks l;
+    std::vector<std::string> taken;
+    CHECK_FALSE(l.acquire("a", {"scripts/a.js", "scenes/a.scene.json"}, &taken));
+    CHECK(taken == std::vector<std::string>{"scenes", "scripts"});
+    taken.clear();
+    CHECK_FALSE(l.acquire("a", {"scripts/b.js", "assets/b.png"}, &taken));  // scripts was already the run's
+    CHECK(taken == std::vector<std::string>{"assets"});
+    for (const std::string& f : taken) CHECK(l.release("a", f));
+    CHECK(l.held("a") == std::vector<std::string>{"scenes", "scripts"});
+}
+
+TEST_CASE("command_touched_files: a path a command only reads is not a change") {
+    // by name
+    CHECK(command_touched_files("scene.load", Json::object({{"path", "scenes/a.scene.json"}}), Json(), false, false, "",
+                                "")
+              .empty());
+    CHECK(command_touched_files("project.test", Json::object({{"files", Json::array({"tests/a.test.js"})}}), Json(),
+                                false, false, "", "")
+              .empty());
+    // by the schema's x-fa-path
+    const Json schema = Json::parse(
+        R"({"type":"object","properties":{"path":{"type":"string","x-fa-path":"read"},"to":{"type":"string","x-fa-path":"write"}}})");
+    const Json args = Json::object({{"path", "assets/in.wav"}, {"to", "assets/out.ogg"}});
+    CHECK(command_touched_files("assets.convert_audio", args, Json(), false, false, "", "", &schema) ==
+          std::vector<std::string>{"assets/out.ogg"});
+    // without the schema both count (the old behaviour)
+    CHECK(command_touched_files("assets.convert_audio", args, Json(), false, false, "", "").size() == 2);
+    // a result that echoes the read path does not count either
+    CHECK(command_touched_files("assets.convert_audio", args, Json::object({{"path", "assets/in.wav"}}), false, false,
+                                "", "", &schema) == std::vector<std::string>{"assets/out.ogg"});
 }

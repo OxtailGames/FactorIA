@@ -1,8 +1,11 @@
 #include "ai_runs.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <limits>
+#include <map>
+#include <set>
 #include <utility>
 
 namespace fa::editor {
@@ -205,17 +208,26 @@ std::string project_relative(const std::string& path, const std::string& project
 
 std::vector<std::string> command_touched_files(const std::string& name, const Json& args, const Json& result,
                                                bool readOnly, bool editsScene, const std::string& openScene,
-                                               const std::string& projectDir) {
+                                               const std::string& projectDir, const Json* inputSchema) {
     if (readOnly) return {};
     std::set<std::string> out;
     if (editsScene) add_path(out, Json(openScene), projectDir);
+    if (command_reads_paths(name)) return std::vector<std::string>(out.begin(), out.end());
+    // The arguments the command's schema marks as read ("x-fa-path": "read"): not a change.
+    auto reads = [&](const char* key) {
+        if (!inputSchema || !inputSchema->is_object() || !inputSchema->contains("properties")) return false;
+        const Json& props = (*inputSchema)["properties"];
+        if (!props.is_object() || !props.contains(key) || !props[key].is_object()) return false;
+        const Json& p = props[key];
+        return p.contains("x-fa-path") && p["x-fa-path"] == "read";
+    };
     static const char* const kPathKeys[] = {"path",        "file",   "from",    "to",      "dest",
                                             "destination", "output", "outPath", "savePath"};
     if (args.is_object()) {
         for (const char* k : kPathKeys)
-            if (args.contains(k)) add_path(out, args[k], projectDir);
+            if (args.contains(k) && !reads(k)) add_path(out, args[k], projectDir);
         for (const char* k : {"paths", "files"})
-            if (args.contains(k)) add_path(out, args[k], projectDir);
+            if (args.contains(k) && !reads(k)) add_path(out, args[k], projectDir);
         // scene.save with no path writes the open scene's file.
         if (name == "scene.save" && !args.contains("path")) add_path(out, Json(openScene), projectDir);
     } else if (name == "scene.save") {
@@ -223,9 +235,17 @@ std::vector<std::string> command_touched_files(const std::string& name, const Js
     }
     if (result.is_object()) {
         for (const char* k : {"saved", "path", "file", "written", "output", "files"})
-            if (result.contains(k)) add_path(out, result[k], projectDir);
+            if (result.contains(k) && !reads(k)) add_path(out, result[k], projectDir);
     }
     return std::vector<std::string>(out.begin(), out.end());
+}
+
+bool command_reads_paths(const std::string& name) {
+    // They load, preview or run what their path arguments name and write no file there.
+    static const std::set<std::string> kReaders = {"scene.load",       "scene.reload",     "scene.preload",
+                                                   "project.test",     "anim.check",       "assets.preload",
+                                                   "assets.check_mix", "assets.check_set", "timeline.play"};
+    return kReaders.contains(name);
 }
 
 std::vector<std::string> tool_touched_files(const std::string& toolName, const Json& input,
@@ -363,44 +383,59 @@ std::string lock_folder_of(const std::string& file) {
 
 std::string lock_folder_label(const std::string& folder) { return folder.empty() ? "the project root" : folder + "/"; }
 
-std::optional<FolderLockHit> FolderLocks::acquire(const std::string& run, const std::vector<std::string>& files) {
-    std::set<std::string> folders;
+std::string FolderLocks::key(const std::string& folder) const {
+    if (!caseInsensitive_) return folder;
+    std::string k = folder;
+    for (char& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));  // ASCII: paths of a project
+    return k;
+}
+
+std::optional<FolderLockHit> FolderLocks::acquire(const std::string& run, const std::vector<std::string>& files,
+                                                  std::vector<std::string>* taken) {
+    std::map<std::string, std::string> folders;  // key -> the folder as the call spelled it
     for (const std::string& f : files)
-        if (!f.empty()) folders.insert(lock_folder_of(f));
-    for (const std::string& folder : folders) {
-        const auto it = held_.find(folder);
-        if (it != held_.end() && it->second != run) return FolderLockHit{folder, it->second};
+        if (!f.empty()) {
+            const std::string folder = lock_folder_of(f);
+            folders.emplace(key(folder), folder);
+        }
+    for (const auto& [k, folder] : folders) {
+        const auto it = held_.find(k);
+        if (it != held_.end() && it->second.run != run) return FolderLockHit{it->second.folder, it->second.run};
     }
-    for (const std::string& folder : folders) held_[folder] = run;
+    for (const auto& [k, folder] : folders)
+        if (held_.emplace(k, Hold{run, folder}).second && taken) taken->push_back(folder);
     return std::nullopt;
 }
 
 void FolderLocks::take_free(const std::string& run, const std::vector<std::string>& files) {
     for (const std::string& f : files)
-        if (!f.empty()) held_.emplace(lock_folder_of(f), run);
+        if (!f.empty()) {
+            const std::string folder = lock_folder_of(f);
+            held_.emplace(key(folder), Hold{run, folder});
+        }
 }
 
 void FolderLocks::release_run(const std::string& run) {
-    std::erase_if(held_, [&](const auto& kv) { return kv.second == run; });
+    std::erase_if(held_, [&](const auto& kv) { return kv.second.run == run; });
 }
 
 bool FolderLocks::release(const std::string& run, const std::string& folder) {
-    const auto it = held_.find(folder);
-    if (it == held_.end() || it->second != run) return false;
+    const auto it = held_.find(key(folder));
+    if (it == held_.end() || it->second.run != run) return false;
     held_.erase(it);
     return true;
 }
 
 std::vector<std::string> FolderLocks::held(const std::string& run) const {
     std::vector<std::string> out;
-    for (const auto& [folder, owner] : held_)
-        if (owner == run) out.push_back(folder);
-    return out;  // a map: already sorted
+    for (const auto& [k, hold] : held_)
+        if (hold.run == run) out.push_back(hold.folder);
+    return out;  // a map: sorted by key
 }
 
 std::string FolderLocks::holder(const std::string& folder) const {
-    const auto it = held_.find(folder);
-    return it == held_.end() ? std::string() : it->second;
+    const auto it = held_.find(key(folder));
+    return it == held_.end() ? std::string() : it->second.run;
 }
 
 std::string folder_lock_message(const std::string& holderTitle, const std::string& folder, const std::string& command) {

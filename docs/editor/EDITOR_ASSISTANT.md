@@ -188,7 +188,12 @@ chats, since they are the provider's.
   not queued: the agent decides what to do next, and nothing was changed. The status line of a running chat lists the folders
   it holds, each with a **Release** button that gives that folder back (the run takes it again the next time it writes there,
   if nobody else has it by then). What you do in the editor yourself never takes a lock and is never refused; reading never
-  locks. Claude Code's own Write / Edit tools and shell commands are not stopped (they do not go through the editor's
+  locks, and neither does a path a command only reads (`scene.load`, `project.test`, an argument the command's schema marks
+  `x-fa-path: read`). A path that is a folder (`fs.delete` of `scripts`) locks that folder itself, not the project root. On
+  Windows and macOS `Scripts/` and `scripts/` are one folder. A command that fails gives back the folders it took for that
+  call. Locks protect FILES: a change of the live world by a command that is not `scene.*` or `tilemap.set_tile` (anything that does
+  not name a project file, such as the `game.*` commands while playing) takes no lock and is never refused; it reaches a
+  file only when the scene is saved, and that save is a `scene.save` that does lock. Claude Code's own Write / Edit tools and shell commands are not stopped (they do not go through the editor's
   commands), but a file they write takes the lock too when it is free. `limits.folderLocks` (default `true`, `ai.json` or the
   project's AI settings) set to `false` turns locks off: two runs may then write the same file, the later write wins, and the
   amber note is there so you check the result.

@@ -2092,7 +2092,7 @@ void Editor::draw_ai_panel() {
             ImGui::TextDisabled("Writing in %s: other chats cannot write there", lock_folder_label(folder).c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton(("Release##lock:" + folder).c_str())) aiLocks_.release(chat.id, folder);
-            at_track("ai:lock:release");
+            at_track("ai:lock:release:" + folder);  // one id per folder: the autotest presses a given one
             ImGui::SetItemTooltip("Gives %s back: another chat may write there now. This run takes it again the next "
                                   "time it writes there, "
                                   "if nobody else has it by then.",

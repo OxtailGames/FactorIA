@@ -4,6 +4,7 @@
 // safety checkpoint. The AI is told about a revert in the next prompt (revert_line in ai_chat.h). docs/EDITOR.md.
 #include <algorithm>
 #include <ctime>
+#include <filesystem>
 
 #include "editor_internal.h"
 #include "imgui_internal.h"
@@ -138,24 +139,53 @@ void Editor::ai_note_files(const std::string& chatId, const std::vector<std::str
     if (run->folderLocks.load()) aiLocks_.take_free(chatId, files);
 }
 
+void Editor::ai_note_files(const std::string& chatId, const std::string& name, const Json& args,
+                           const std::vector<std::string>& files) {
+    ai_note_files(chatId, ai_lock_entries(name, args, files));
+}
+
 std::vector<std::string> Editor::ai_command_files(const std::string& name, const Json& args, const Json& result) {
     if (name == "scene.load" || name == "scene.reload")
         return {};  // swaps the whole scene: its "path" is read, not written
     const bool editsWorld = (name.rfind("scene.", 0) == 0 || name == "tilemap.set_tile") && name != "scene.save" &&
                             command_edits_scene(name, args);
-    return command_touched_files(name, args, result, false, editsWorld, scenePath_, projectDir_);
+    const CommandInfo* info = engine_ ? engine_->commands().info(name) : nullptr;
+    return command_touched_files(name, args, result, false, editsWorld, scenePath_, projectDir_,
+                                 info ? &info->inputSchema : nullptr);
+}
+
+// The entries FolderLocks takes for the files of a command: a path that is a folder of the project (or the folder a recursive
+// fs.delete removes, gone by the time the result is noted) ends with '/', so it locks itself and not the folder it lives in.
+std::vector<std::string> Editor::ai_lock_entries(const std::string& name, const Json& args,
+                                                 std::vector<std::string> files) const {
+    const bool removesFolder = name == "fs.delete" && args.is_object() && args.value("recursive", false);
+    for (std::string& f : files) {
+        std::error_code ec;
+        const bool dir = std::filesystem::is_directory(fs::path_from_utf8(projectDir_ + "/" + f), ec);
+        if (dir || (removesFolder && args.contains("path") && args["path"].is_string() &&
+                    project_relative(args["path"].get<std::string>(), projectDir_) == f))
+            f += '/';
+    }
+    return files;
 }
 
 std::optional<CommandResult> Editor::ai_folder_lock_check(const std::string& chatId, const std::string& name,
                                                           const Json& args) {
+    aiLockTaken_.clear();
+    aiLockTakenBy_.clear();
     AiRun* run = ai_run_of(chatId);
     if (!run || !run->folderLocks.load() || !engine_) return std::nullopt;
     const CommandInfo* info = engine_->commands().info(name);
     if (!info || info->readOnly) return std::nullopt;  // reading never locks
-    const std::vector<std::string> files = ai_command_files(name, args, Json());
+    const std::vector<std::string> files = ai_lock_entries(name, args, ai_command_files(name, args, Json()));
     if (files.empty()) return std::nullopt;
-    const std::optional<FolderLockHit> hit = aiLocks_.acquire(chatId, files);
-    if (!hit) return std::nullopt;
+    std::vector<std::string> taken;
+    const std::optional<FolderLockHit> hit = aiLocks_.acquire(chatId, files, &taken);
+    if (!hit) {
+        aiLockTaken_ = std::move(taken);  // ai_note_command gives them back when this call fails
+        aiLockTakenBy_ = chatId;
+        return std::nullopt;
+    }
     const AiChat* holder = chat_.find(hit->holder);
     CommandResult refused;
     refused.ok = false;
@@ -194,6 +224,13 @@ void Editor::ai_flush_conflicts() {
 // What a command that ran on the main thread for `chatId` changed (called from run_queued with the job's tag).
 void Editor::ai_note_command(const std::string& chatId, const std::string& name, const Json& args,
                              const CommandResult& result) {
+    // The folders the lock check took for this call are given back when the call failed: it wrote nothing there.
+    if (!aiLockTaken_.empty() || !aiLockTakenBy_.empty()) {
+        if (!result.ok && aiLockTakenBy_ == chatId)
+            for (const std::string& folder : aiLockTaken_) aiLocks_.release(chatId, folder);
+        aiLockTaken_.clear();
+        aiLockTakenBy_.clear();
+    }
     if (!engine_ || !result.ok || !ai_run_of(chatId)) return;
     const CommandInfo* info = engine_->commands().info(name);
     if (!info || info->readOnly) return;
@@ -203,7 +240,9 @@ void Editor::ai_note_command(const std::string& chatId, const std::string& name,
     const bool editsWorld = (name.rfind("scene.", 0) == 0 || name == "tilemap.set_tile") && name != "scene.save" &&
                             name != "scene.load" && name != "scene.reload" && command_edits_scene(name, args);
     if (editsWorld) ai_run_of(chatId)->sceneEdited = true;
-    ai_note_files(chatId, command_touched_files(name, args, result.result, false, editsWorld, scenePath_, projectDir_));
+    ai_note_files(chatId, name, args,
+                  command_touched_files(name, args, result.result, false, editsWorld, scenePath_, projectDir_,
+                                        &info->inputSchema));
 }
 
 int Editor::ai_last_revertable_run() const {

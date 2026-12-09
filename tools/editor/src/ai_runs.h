@@ -158,10 +158,14 @@ std::string project_relative(const std::string& path, const std::string& project
 // What a command (`name`, e.g. "fs.write"; `args` as the model passed them; `result` its reply) changed, as project-relative
 // files. `readOnly` commands change nothing. A command that edits the open scene changes `openScene` (the scene file it is
 // saved to). Looks at the path-like arguments (path, file, from, to, ...), the `saved` file a scene import reports, and the
-// `paths` / `files` lists.
+// `paths` / `files` lists. A path the command only READS is not a change: a command of command_reads_paths(), and an argument
+// whose property in `inputSchema` (the command's, when given) is marked "x-fa-path": "read".
 std::vector<std::string> command_touched_files(const std::string& name, const Json& args, const Json& result,
                                                bool readOnly, bool editsScene, const std::string& openScene,
-                                               const std::string& projectDir);
+                                               const std::string& projectDir, const Json* inputSchema = nullptr);
+// True for a command that changes the world or runs something but only READS the files its path arguments name (scene.load,
+// project.test, ...): it changes no file, so it takes no folder lock.
+bool command_reads_paths(const std::string& name);
 // What a tool call of a CLI agent's own tools changed (Claude Code's Write / Edit / MultiEdit / NotebookEdit). Calls of the
 // editor's commands (mcp__factoria__fs_write...) are not seen here: they arrive as commands. Bash is not seen at all; the
 // checkpoint diff at the end of the run covers it.
@@ -217,7 +221,8 @@ private:
 // A lock per folder for the chats that write there.
 
 // The folder a project file lives in: its project-relative directory, "" for a file in the project root (the root is a folder
-// of its own, not the parent of all the others). `file` is project-relative with forward slashes (project_relative()).
+// of its own, not the parent of all the others). `file` is project-relative with forward slashes (project_relative()); one that
+// ends with '/' is a directory and is its own folder ("scripts/" -> "scripts").
 std::string lock_folder_of(const std::string& file);
 // How a folder is named in a message: "scenes/", or "the project root".
 std::string lock_folder_label(const std::string& folder);
@@ -231,11 +236,22 @@ struct FolderLockHit {
 // Which run holds which folder. A run that is about to write a file takes the lock of the file's folder; another run that
 // wants to write in a folder somebody else holds is refused (it is never queued). The locks of a run end with the run
 // (release_run), and the person can release one earlier (release). Only the main thread touches it, like RunTouchTracker.
+// An entry of `files` that ends with '/' is a DIRECTORY (scripts/): it locks that folder itself, not the one it lives in.
+// On Windows and macOS (case-insensitive file systems) Scripts/ and scripts/ are one folder: keys are lowercased there.
 class FolderLocks {
 public:
+    static constexpr bool kCaseInsensitiveHost =
+#if defined(_WIN32) || defined(__APPLE__)
+        true;
+#else
+        false;
+#endif
+    explicit FolderLocks(bool caseInsensitive = kCaseInsensitiveHost) : caseInsensitive_(caseInsensitive) {}
     // The run takes the folders of `files` (project-relative). If another run holds one of them nothing is taken and the first
-    // such folder is returned; folders the run already holds, or that are free, are taken otherwise.
-    std::optional<FolderLockHit> acquire(const std::string& run, const std::vector<std::string>& files);
+    // such folder is returned; folders the run already holds, or that are free, are taken otherwise. `taken` (when given)
+    // receives the folders this call took that the run did not hold before, so a call that fails can give them back.
+    std::optional<FolderLockHit> acquire(const std::string& run, const std::vector<std::string>& files,
+                                         std::vector<std::string>* taken = nullptr);
     // Takes the free folders of `files` for the run and leaves alone those another run holds (a write that already happened).
     void take_free(const std::string& run, const std::vector<std::string>& files);
     // The run ended, was stopped or failed: every lock it held goes.
@@ -247,7 +263,13 @@ public:
     void clear() { held_.clear(); }
 
 private:
-    std::map<std::string, std::string> held_;  // folder -> run
+    struct Hold {
+        std::string run;
+        std::string folder;  // as the holder spelled it, for messages
+    };
+    std::string key(const std::string& folder) const;
+    bool caseInsensitive_;
+    std::map<std::string, Hold> held_;  // key(folder) -> who
 };
 
 // The error a refused command call carries: what is locked and by whom, and what to do. `holderTitle` is the holding chat's title
