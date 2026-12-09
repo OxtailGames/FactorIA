@@ -3,6 +3,7 @@
 #include "fa/scene/feel.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/components.h"
+#include "fa/scene/spring_bones.h"
 
 #include "clip_animator.h"
 
@@ -518,7 +520,15 @@ void build_palette(Animator& a) {
         }
     }
     rt.pose = pose;
-    rt.solvedPose = pose;  // IK3D replaces it when it solves; SpringBones starts from it
+    // IK3D replaces it when it solves; SpringBones starts from it. Only an entity with a SpringBones needs the copy: any other
+    // reader falls back to `pose` while this is empty (clear keeps the capacity).
+    if (rt.needsSolvedPose) {
+        rt.solvedPose = pose;
+    } else {
+        rt.solvedPose.translation.clear();
+        rt.solvedPose.rotation.clear();
+        rt.solvedPose.scale.clear();
+    }
     animator_apply_pose(a, pose);
 }
 
@@ -537,7 +547,8 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
             out.push_back(globals[std::size_t(s.joints[j])] * s.inverseBind[j]);
     }
     a.palette = a.skinPalettes.empty() ? std::vector<Mat4>{} : a.skinPalettes[0];
-    ++rt.poseSerial;
+    static std::atomic<std::uint64_t> counter{0};  // shared: a reset runtime or a re-added Animator never repeats a number
+    rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 namespace {
@@ -622,6 +633,7 @@ void update_animators(World& world, float dt) {
         if (clipanim::uses_clip_files(world, e, a))
             clipanim::update(world, e, a, dt);
         else if (update_one(world, e, a, dt)) {
+            a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
         }

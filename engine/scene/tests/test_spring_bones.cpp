@@ -237,6 +237,38 @@ TEST_CASE("spring bones: a chain with no stiffness sags to hang under gravity an
     CHECK(same_bits(before, s.a->palette));
 }
 
+TEST_CASE("spring bones: an Animator copies its solved pose only for an entity with SpringBones") {
+    SpringScene without(false);
+    without.run(3);
+    CHECK(without.a->rt.solvedPose.rotation.empty());  // nobody reads it: no copy
+    CHECK_FALSE(without.a->rt.needsSolvedPose);
+    SpringScene with;
+    with.run(3);
+    CHECK(with.a->rt.solvedPose.rotation.size() == with.a->rt.skeleton->nodes.size());
+    CHECK(with.a->rt.needsSolvedPose);
+    // springs added later (a still clip is not rebuilt, so the copy stays empty) start from the animated pose all the same
+    without.sb = &without.world.add<SpringBones>(without.e);
+    without.run(3);
+    CHECK(without.sb->rt.started);
+}
+
+TEST_CASE("spring bones: a reset Animator runtime never repeats an old pose serial, so asleep springs wake") {
+    SpringScene s;
+    s.run(1500);
+    REQUIRE(s.sb->rt.asleep);
+    const std::uint64_t old = s.a->rt.poseSerial;
+    REQUIRE(s.sb->rt.serial == old);
+    const std::vector<Mat4> before = s.a->palette;
+    // the runtime starts again (a reload, the component added again): the counter does not restart from zero
+    s.a->rt = AnimatorRuntime{};
+    s.a->palette.clear();
+    s.step();
+    CHECK(s.a->rt.poseSerial != old);
+    CHECK(s.a->rt.poseSerial > old);
+    CHECK(s.sb->rt.serial == s.a->rt.poseSerial);  // the springs saw the new write and wrote on top of it
+    CHECK(s.a->palette.size() == before.size());
+}
+
 TEST_CASE("spring bones: a still clip keeps the palette moving until the chain has settled") {
     SpringScene s;
     s.sb->stiffness = 0.2f;
