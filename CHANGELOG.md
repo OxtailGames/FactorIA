@@ -15,8 +15,11 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
   keeps them, and deleting is recoverable (`ai.memory {deleted:true}`, `ai.memory_set {restore}`).
 - **Memory consolidation (M87).** `ai.memory_consolidate {dryRun?, model?}` merges duplicate memory entries, drops facts that name a
   file or command that is gone and links entries about the same file, command or entity, with a reason for each; when an AI role can be
-  reached a text model proposes more merges and links, checked against the memory (an invented id is ignored). The old file is kept as
-  `memory.json.bak`. It runs by itself every `memory.consolidateEveryRuns` finished AI runs (20; 0 = never).
+  reached a text model proposes more merges and links, checked against the memory (an invented id, one it was not shown, or removing a
+  user's entry is ignored). What a merge replaces goes to the `deleted` list and can be restored; only entries of one source are merged,
+  whole words only; the stale-fact check is skipped when the folder has no `factoria.json` or most cited files are missing. The five
+  newest old files are kept (`memory.json.bak`, `.bak.1` ...). It runs by itself after the answer, every `memory.consolidateEveryRuns`
+  finished AI runs (20; 0 = never), with the rules only unless `memory.consolidateWithModel` is true.
 - **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere. The Project panel's delete question lists those references first.
 - **Menu look check (M87).** `ui.lint` loads each scene with UI and finds the generic look: a label with no `font`, a font or size outside
   the project's, three labels of one size and weight, a centred stack of identical buttons with no primary, text under the minimum

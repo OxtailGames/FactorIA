@@ -64,9 +64,12 @@ Json to_json(const MemoryStore& store) {
     out["entries"] = std::move(entries);
     if (!store.deleted.empty()) {
         Json deleted = Json::array();
-        for (const MemoryDeleted& d : store.deleted)
-            deleted.push_back(Json::object(
-                {{"entry", memory_entry_json(d.entry)}, {"deletedAt", d.deletedAt}, {"reason", d.reason}}));
+        for (const MemoryDeleted& d : store.deleted) {
+            Json item =
+                Json::object({{"entry", memory_entry_json(d.entry)}, {"deletedAt", d.deletedAt}, {"reason", d.reason}});
+            if (d.automatic) item["automatic"] = true;
+            deleted.push_back(std::move(item));
+        }
         out["deleted"] = std::move(deleted);
     }
     return out;
@@ -170,6 +173,7 @@ bool from_json(const Json& j, MemoryStore& out, std::string& pointer, std::strin
             if (!parse_entry(*entry, at + "/entry", md.entry, pointer, why)) return false;
             md.deletedAt = str(item, "deletedAt");
             md.reason = str(item, "reason");
+            md.automatic = item.value("automatic", false);
             out.deleted.push_back(std::move(md));
         }
     }
@@ -238,13 +242,21 @@ std::string next_id(MemoryStore& store) {
 
 void note_id(MemoryStore& store, const std::string& id) { store.lastId = std::max(store.lastId, id_number(id)); }
 
-void push_deleted(MemoryStore& store, const MemoryEntry& e, const std::string& reason) {
+// A full list forgets the oldest entry the consolidation put there first and only then the oldest of all, so a person's own deletion
+// outlives the consolidation's.
+void push_deleted(MemoryStore& store, const MemoryEntry& e, const std::string& reason, bool automatic = false) {
     note_id(store, e.id);
-    store.deleted.push_back({e, memory_now(), reason});
-    if (store.deleted.size() > kMemoryMaxDeleted)
-        store.deleted.erase(store.deleted.begin(),
-                            store.deleted.begin() +
-                                static_cast<std::ptrdiff_t>(store.deleted.size() - kMemoryMaxDeleted));
+    MemoryDeleted d;
+    d.entry = e;
+    d.deletedAt = memory_now();
+    d.reason = reason;
+    d.automatic = automatic;
+    store.deleted.push_back(std::move(d));
+    while (store.deleted.size() > kMemoryMaxDeleted) {
+        auto it = std::find_if(store.deleted.begin(), store.deleted.end(),
+                               [](const MemoryDeleted& x) { return x.automatic; });
+        store.deleted.erase(it == store.deleted.end() ? store.deleted.begin() : it);
+    }
 }
 
 Result<void> write_locked(std::string_view projectDir, const MemoryStore& store) {
@@ -518,9 +530,11 @@ Result<std::vector<MemoryEntry>> memory_list(std::string_view projectDir, std::s
     return out;
 }
 
-void memory_push_deleted(MemoryStore& store, const MemoryEntry& e, const std::string& reason) {
-    push_deleted(store, e, reason);
+void memory_push_deleted(MemoryStore& store, const MemoryEntry& e, const std::string& reason, bool automatic) {
+    push_deleted(store, e, reason, automatic);
 }
+
+std::string memory_new_id(MemoryStore& store) { return next_id(store); }
 
 Result<void> memory_update(std::string_view projectDir, const std::function<Result<bool>(MemoryStore&)>& edit,
                            bool backup) {
@@ -536,11 +550,24 @@ Result<void> memory_update(std::string_view projectDir, const std::function<Resu
         const fsys::path file = memory_path(projectDir);
         std::error_code ec;
         if (fsys::exists(file, ec)) {
-            fsys::path bak = file;
-            bak += ".bak";
-            fsys::copy_file(file, bak, fsys::copy_options::overwrite_existing, ec);
+            // memory.json.bak is the newest; the older ones move up to .bak.1 ... .bak.<kept-1> and the oldest goes.
+            const auto numbered = [&](int n) {
+                fsys::path p = file;
+                p += n == 0 ? std::string(".bak") : ".bak." + std::to_string(n);
+                return p;
+            };
+            fsys::remove(numbered(kMemoryBackupsKept - 1), ec);
+            for (int n = kMemoryBackupsKept - 2; n >= 0; --n) {
+                if (!fsys::exists(numbered(n), ec)) continue;
+                fsys::remove(numbered(n + 1), ec);  // a rename onto an existing file fails on Windows
+                fsys::rename(numbered(n), numbered(n + 1), ec);
+                if (ec)
+                    return make_error("Cannot rotate the backup " + path_text(numbered(n)) + ": " + ec.message(),
+                                      "Check the folder's permissions; the memory was not changed.");
+            }
+            fsys::copy_file(file, numbered(0), fsys::copy_options::overwrite_existing, ec);
             if (ec)
-                return make_error("Cannot write the backup " + path_text(bak) + ": " + ec.message(),
+                return make_error("Cannot write the backup " + path_text(numbered(0)) + ": " + ec.message(),
                                   "Check the folder's permissions; the memory was not changed.");
         }
     }

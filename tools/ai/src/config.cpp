@@ -1091,6 +1091,8 @@ Result<AiConfig> parse_config(const Json& j, std::string_view sourceName) {
     if (const Json* mv = child(j, "memory"); mv && mv->is_object()) {
         if (const Json* v = child(*mv, "consolidateEveryRuns"); v && v->is_number() && v->get<double>() >= 0)
             cfg.memory.consolidateEveryRuns = static_cast<int>(std::min(v->get<double>(), 100000.0));
+        if (const Json* v = child(*mv, "consolidateWithModel"); v && v->is_boolean())
+            cfg.memory.consolidateWithModel = v->get<bool>();
     }
     (void)anyApiKey;
     // The programs get the file's list from the provider / server they start (no config is passed down to them).
@@ -1318,7 +1320,8 @@ Json config_to_json(const AiConfig& cfg, bool redactKeys) {
     if (Json ext = extensions_to_json(cfg.extensions, true); !ext.empty()) out["extensions"] = std::move(ext);
     if (!cfg.savers.is_default()) out["savers"] = savers_to_json(cfg.savers);
     if (!cfg.memory.is_default())
-        out["memory"] = Json::object({{"consolidateEveryRuns", cfg.memory.consolidateEveryRuns}});
+        out["memory"] = Json::object({{"consolidateEveryRuns", cfg.memory.consolidateEveryRuns},
+                                      {"consolidateWithModel", cfg.memory.consolidateWithModel}});
     Json roles = Json::object();
     for (const auto& [name, r] : cfg.roles) {
         Json rj = Json::object();

@@ -33,7 +33,8 @@ inline constexpr const char* kMemoryFile = ".factoria/ai/memory.json";
 inline constexpr std::size_t kMemoryMaxTextBytes = 1000;  // one entry's text
 inline constexpr std::size_t kMemoryMaxEntries = 500;     // entries in a project
 inline constexpr std::size_t kMemoryPromptBytes = 6144;   // what the system prompt carries of the memory
-inline constexpr std::size_t kMemoryMaxDeleted = 50;      // deleted entries kept so that a deletion can be undone
+inline constexpr std::size_t kMemoryMaxDeleted = 200;     // deleted entries kept so that a deletion can be undone
+inline constexpr int kMemoryBackupsKept = 5;  // memory.json.bak (the newest) and .bak.1 ... .bak.4 of the consolidation
 
 inline constexpr const char* kMemoryKindFact = "fact";
 inline constexpr const char* kMemoryKindDecision = "decision";
@@ -55,7 +56,10 @@ struct MemoryEntry {
 struct MemoryDeleted {
     MemoryEntry entry;
     std::string deletedAt;  // "YYYY-MM-DDTHH:MM:SSZ"
-    std::string reason;     // "deleted" (ai.memory_delete) or why the consolidation dropped it
+    std::string reason;     // "deleted" (ai.memory_delete) or why the consolidation dropped or merged it
+    // Put here by the consolidation (a stale fact, an entry merged into another, a text it rewrote), not by a person's delete. When
+    // the list is full these go first: a deletion somebody made on purpose is the last thing to be forgotten.
+    bool automatic = false;
 };
 
 struct MemoryStore {
@@ -111,11 +115,14 @@ Result<std::vector<MemoryEntry>> memory_list(std::string_view projectDir, std::s
 
 // Puts `e` on the store's `deleted` list (the last kMemoryMaxDeleted, the newest last) with the reason, and keeps its id from being
 // handed out again. The caller removes it from `entries` and from the other entries' links (the consolidation does).
-void memory_push_deleted(MemoryStore& store, const MemoryEntry& e, const std::string& reason);
+void memory_push_deleted(MemoryStore& store, const MemoryEntry& e, const std::string& reason, bool automatic = false);
+// A new id for an entry of `store` (one past the highest ever handed out), for a copy that goes straight to `deleted`.
+std::string memory_new_id(MemoryStore& store);
 
 // One change of the store under the process-wide lock: loads it (a broken file is set aside, like every writing call), calls `edit`,
 // and when it returns true (an error: nothing is written and the error is returned) writes the store. `backup`: the old file is first
-// copied to memory.json.bak (replacing the last backup). Used by the consolidation.
+// copied to memory.json.bak; the five newest backups are kept (memory.json.bak, .bak.1 ... .bak.4, the newest first), so one pass never
+// replaces the only copy. Used by the consolidation.
 Result<void> memory_update(std::string_view projectDir, const std::function<Result<bool>(MemoryStore&)>& edit,
                            bool backup = false);
 // Counts one finished AI run. True once `every` runs have finished since the last true (the counter starts again); `every` <= 0, no

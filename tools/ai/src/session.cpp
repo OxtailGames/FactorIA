@@ -337,7 +337,6 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     if (r.error.empty()) r = run_role(opt_.role, task, 0);
     if (r.conversation.key.empty()) r.conversation = opt_.conversation;  // nothing ran: the conversation is as it was
     maybe_retrospective(r);
-    maybe_consolidate_memory(r);
     r.usage = totalUsage_;
     r.costUsd = totalCost_;
     r.assetCostUsd = totalAssetCost_;
@@ -349,6 +348,11 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     e.costUsd = totalCost_;
     e.assetCostUsd = totalAssetCost_;
     emit(e, 0, opt_.role);
+    // After the answer is out (the chat does not look hung while the memory is tidied); its cost, when a model was asked, still
+    // counts in the totals returned.
+    maybe_consolidate_memory(r);
+    r.usage = totalUsage_;
+    r.costUsd = totalCost_;
     return r;
 }
 
@@ -379,9 +383,11 @@ void AgentSession::maybe_retrospective(const SessionResult& r) {
 }
 
 void AgentSession::maybe_consolidate_memory(const SessionResult& r) {
-    if (r.stopReason == "cancelled" || opt_.projectDir.empty()) return;
+    if (!r.ok || r.stopReason == "cancelled" || opt_.projectDir.empty())
+        return;  // a run that failed or was stopped does not count
     if (!memory_note_run(opt_.projectDir, config_.memory.consolidateEveryRuns)) return;
     ConsolidateOptions co;
+    co.useModel = config_.memory.consolidateWithModel;  // the automatic pass is free unless the user opted in
     if (factoryInjected_) co.text.providerFactory = factory_;
     if (opt_.env) co.text.runtime.env = opt_.env;
     co.text.cancel = cancel_;

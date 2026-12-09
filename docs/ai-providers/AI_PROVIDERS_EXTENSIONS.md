@@ -168,7 +168,7 @@ A memory file that cannot be read (not JSON, or a wrong shape) is reported with 
 starts empty, so nothing is lost. Ids are never reused: a deleted entry's id stays taken.
 
 **Deleting is recoverable.** `ai.memory_delete` (which the agent may call) and the consolidation keep what they remove in the file's
-`deleted` list, the last 50, newest last. `ai.memory {deleted: true}` lists them with `deletedAt` and `reason`, and
+`deleted` list, the last 200, newest last (a merge puts there both the entry that went away and the old text of the one that stayed; when the list is full the automatic ones go first and a deletion a person made last). `ai.memory {deleted: true}` lists them with `deletedAt` and `reason`, and
 `ai.memory_set {restore: id}` brings one back with the same id (links to entries that are gone are left out).
 
 Commands: `ai.memory {kind?, query?, limit?, deleted?}` (read-only; `query` is a case-insensitive substring of the text),
@@ -182,26 +182,36 @@ other `ai.*` commands, `ai.memory_consolidate` included (it can spend tokens), a
 each row with a `reason` and `by` (`rules` or `model`), `ignored` (what the model proposed that was not applied, and why), `counts`,
 `modelUsed`, `modelNote` and a one-line `summary`.
 
-1. **Rules, always, no model.** Two entries of the same kind with the same text (case, spacing and punctuation aside), or one whose
-   text is inside the other (at least 12 characters), are merged: the older id stays with the longer text, their links are joined and
-   a `user` source wins. A **fact** that names a project file (a path with a folder or a known extension, in backticks or written
-   with a `/`) that is not in the project, or a command (`scene.load`) that no longer exists, is dropped, with the file or command
-   in the reason; files under `.factoria/`, `build/` and `node_modules/` are never judged, and a decision or a preference is never
-   dropped. Entries that name the same file, command or `entity` (a word in backticks) are linked both ways (a name that more than
-   six entries share is too general and links nothing). A dropped entry goes to the `deleted` list, so it can be restored.
-2. **A text model, when an AI role can be reached** (the fast role, else the orchestrator; `model: false` skips it). It is asked for
-   merges and links as one JSON object and its reply is checked against the memory: an id it invented, a merge across two kinds or
-   a repeated id is ignored and listed in `ignored`; at most 25 merges and 50 links of a reply are used; its texts go through
-   `<private>` stripping. A model that fails, or a reply that is not that JSON, changes nothing: the rules' result stands and
-   `modelNote` says why. Its tokens and cost count in the run that triggered it.
+1. **Rules, always, no model.** Two entries of the same kind **and the same source** with the same text (case, spacing and punctuation
+   aside), or one whose text is inside the other as whole words (at least 12 characters: "speed is 4" is not inside "speed is 40"),
+   are merged: the older id stays with the longer text and their links are joined. The entry that went away, and the old text of the
+   survivor when it changed, go to the `deleted` list with the reason `merged into mem-N`, so `ai.memory_set {restore: id}` brings
+   them back. A user's entry is never merged with an AI's. A **fact** that names a project file (a path with a folder, written in
+   backticks or with a `/`; never a number like `16.6/33.3`, a URL, a drive path or a bare name) that is not in the project, or a
+   command (`scene.load`) that no longer exists, is dropped, with the file or command in the reason (a `project.<name>` command is
+   not judged when the project has `tools/*.js`: those tools may not be loaded); files under `.factoria/`, `build/` and
+   `node_modules/` are never judged, and a decision or a preference is never dropped. That rule does nothing, and `notes` says so,
+   when the folder has no `factoria.json` or when more than half of the (at least four) files the facts name are missing: the
+   project is probably not the one loaded. Entries that name the same file, command or `entity` (a word in backticks) are linked
+   both ways (a name that more than six entries share is too general and links nothing). A dropped entry goes to the `deleted` list.
+2. **A text model, when asked and an AI role can be reached** (the fast role, else the orchestrator; `model: false` skips it). It is
+   shown the newest 150 entries and asked for merges and links as one JSON object; its reply is checked against the memory: an id it
+   invented or was not shown, a merge across two kinds or a repeated id is ignored and listed in `ignored`; it can never remove a
+   user's entry, and a merge into one keeps the user's text (the text the model wrote is ignored); any other text it writes is stored
+   as source `ai`. At most 25 merges and 50 links of a reply are used; its texts go through `<private>` stripping. A model that
+   fails, or a reply that is not that JSON, changes nothing: the rules' result stands and `modelNote` says why. Its tokens and cost
+   count in the run that triggered it.
 
-The old file is copied to `memory.json.bak` before anything changes (a dry run, `dryRun: true`, reports and writes nothing, no backup
-either). A pass that finds nothing to do writes nothing.
+The old file is copied to `memory.json.bak` before anything changes, and the five newest copies are kept (`.bak`, `.bak.1` ...
+`.bak.4`, the newest first). A dry run (`dryRun: true`) reports and writes nothing, no backup either. A pass that finds nothing to do
+writes nothing. A pass that would remove more entries than the `deleted` list has room for (without forgetting a deletion a person
+made) is not applied at all: `notes` says how to make room. A memory file that cannot be read is an error and is not moved aside.
 
 It also runs by itself: every `memory.consolidateEveryRuns` finished AI runs of a project (default 20; `0` = never; in `ai.json` or the
-project's `.factoria/ai/settings.json`, key `memory`) the run's session tidies the memory after its answer, on the thread that ran the
-chat (never the editor's UI thread), and an Info line in the chat says what changed. Runs are counted only for a project that already
-has a memory file; a Stop never counts.
+project's `.factoria/ai/settings.json`, key `memory`) the run's session tidies the memory after its answer was shown, on the thread
+that ran the chat (never the editor's UI thread), and an Info line in the chat says what changed. That automatic pass uses the rules
+only (free); with `memory.consolidateWithModel: true` it asks the model too. Runs are counted only for a project that already has a
+memory file; a Stop or a run that ended in an error never counts.
 
 ## Retrospective
 

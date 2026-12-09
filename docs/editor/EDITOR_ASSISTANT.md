@@ -162,7 +162,7 @@ The height is kept with the layout.
   (not in the project's git), the newest go into each chat's system prompt as data, and `ai.memory` lists them all. Put text between
   `<private>` and `</private>` and it is never stored, nor written into `AGENTS.md` as a project fact. A deleted entry can be
   brought back (`ai.memory_set {restore}`), and every 20 finished runs the memory is tidied (duplicates merged, facts about files that are
-  gone dropped, related entries linked; the old file stays as `memory.json.bak`; `ai.memory_consolidate` does it on demand). Details:
+  gone dropped, related entries linked; the five newest old files stay as `memory.json.bak`, `.bak.1` ...; what a merge replaces can be restored; `ai.memory_consolidate` does it on demand). Details:
   [AI_PROVIDERS_EXTENSIONS.md](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#project-memory).
 - Chats are saved in `.factoria/ai/chats/` after each answer and when a tab closes; the open tabs come back when the project opens.
 

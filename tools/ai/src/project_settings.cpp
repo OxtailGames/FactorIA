@@ -77,7 +77,7 @@ const char* const kRoleKeys[] = {"enabled",   "provider",         "model",     "
 const char* const kAssetKeys[] = {"provider", "model", "voice"};
 const char* const kSaverKeys[] = {"loopGuard",     "loopGuardJudge",     "learnedToolGroups",   "projectFacts",
                                   "retrospective", "retrospectiveSteps", "retrospectiveCostUsd"};
-const char* const kMemoryKeys[] = {"consolidateEveryRuns"};
+const char* const kMemoryKeys[] = {"consolidateEveryRuns", "consolidateWithModel"};
 const char* const kExtensionGroups[] = {"plugins", "skills", "hooks"};
 
 const char* extension_group(ExtensionKind k) {
@@ -218,7 +218,8 @@ Json settings_view(const AiConfig& cfg) {
     }
     sources["onlyListed"] = cfg.assetSources.onlyListed;
     view["assetSources"] = std::move(sources);
-    view["memory"] = Json::object({{"consolidateEveryRuns", cfg.memory.consolidateEveryRuns}});
+    view["memory"] = Json::object({{"consolidateEveryRuns", cfg.memory.consolidateEveryRuns},
+                                   {"consolidateWithModel", cfg.memory.consolidateWithModel}});
     view["savers"] = Json::object({{"loopGuard", cfg.savers.loopGuard},
                                    {"loopGuardJudge", cfg.savers.loopGuardJudge},
                                    {"learnedToolGroups", cfg.savers.learnedToolGroups},

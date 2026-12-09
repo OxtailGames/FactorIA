@@ -549,7 +549,7 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             "editor AI; this lists them all. Returns {entries:[{id, kind fact|decision|preference, text, links:[id], "
             "source user|ai|savers, created, lastSeen}], count, total}, newest lastSeen first. With deleted:true it "
             "lists "
-            "the entries that were deleted lately (the last 50, newest deletion first) instead, each with deletedAt "
+            "the entries that were deleted lately (the last 200, newest deletion first) instead, each with deletedAt "
             "and "
             "reason; ai.memory_set {restore:id} brings one back. A memory file that cannot be read is an error with "
             "the "
@@ -677,7 +677,7 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
         info.description =
             "Removes the entry `id` from .factoria/ai/memory.json and the links other entries had to it. The entry is "
             "kept "
-            "in the file's list of deleted entries (the last 50): ai.memory with deleted:true lists them and "
+            "in the file's list of deleted entries (the last 200): ai.memory with deleted:true lists them and "
             "ai.memory_set {restore:id} brings one back. An unknown id is an error with a did-you-mean. Returns "
             "{id, deleted, restorable}. Example: {\"id\":\"mem-3\"}";
         info.inputSchema = Json::parse(R"({"type":"object","properties":{
@@ -698,27 +698,18 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
         info.summary =
             "Tidy the project memory: merge duplicates, drop facts about things that are gone, link related entries.";
         info.description =
-            "One pass over .factoria/ai/memory.json. The rules always run, with no model: entries of the same kind "
-            "with the "
-            "same text, or one text inside the other, are merged (the older id stays, the links are joined); a FACT "
-            "that "
-            "names a project file or a command that no longer exists is dropped, with the reason (decisions and "
-            "preferences are never dropped, a dropped entry can be restored with ai.memory_set {restore:id}); entries "
-            "that "
-            "name the same file, command or `entity` are linked. With model:true (default) and an AI role that can be "
-            "reached (the fast role, else the orchestrator) a text model also proposes merges and links; its reply is "
-            "checked "
-            "against the store (an id it invented, or merging two kinds, is ignored and listed in `ignored`) and a "
-            "reply that "
-            "is not the JSON asked for changes nothing. The old file is copied to memory.json.bak before anything "
-            "changes. "
-            "dryRun:true reports what would change and writes nothing. It also runs by itself every "
-            "`memory.consolidateEveryRuns` finished AI runs (20; 0 = never). It may spend tokens (one short model "
-            "call), so "
-            "agents do not get it. Returns {dryRun, changed, backup, merged:[{kept, removed, reason, by}], "
-            "dropped:[{id, kind, text, reason, by}], linked:[{a, b, reason, by}], ignored, counts, modelUsed, "
-            "modelNote, "
-            "model, summary}. Example: {\"dryRun\":true}";
+            "One pass over .factoria/ai/memory.json. Rules, no model: entries of the same kind and source with the "
+            "same text, or one inside the other as whole words, are merged (the older id stays; what a merge removes "
+            "or rewrites is kept as deleted \"merged into mem-N\", restorable); a FACT that names a project file or "
+            "command that is gone is dropped (skipped, with a note, when there is no factoria.json or most files are "
+            "missing); entries naming the same file, command or `entity` are linked. With model:true (default) and "
+            "an AI role, a text model also proposes merges and links, checked against the store (an invented or "
+            "unseen id, or removing a user entry, is ignored and listed in `ignored`; a user's text never changes). "
+            "The five newest old files are kept (memory.json.bak, .bak.1 ...). dryRun:true writes nothing. It also "
+            "runs by itself every `memory.consolidateEveryRuns` finished runs (rules only unless "
+            "`memory.consolidateWithModel`); agents do not get it (tokens). Returns {dryRun, changed, backup, "
+            "merged, dropped, linked, ignored, notes, counts, modelUsed, modelNote, model, summary}. Example: "
+            "{\"dryRun\":true}. Details: docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, \"Consolidating the memory\".";
         info.inputSchema = Json::parse(R"({"type":"object","properties":{
             "dryRun":{"type":"boolean","default":false,"description":"Only report what would change: no file is written, no backup."},
             "model":{"type":"boolean","default":true,"description":"Also ask a text model for merges and links when an AI role can be reached. false: the rules only (free)."}},

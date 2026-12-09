@@ -233,7 +233,7 @@ TEST_CASE("memory store: ids never overflow and a deleted id is never handed out
     CHECK(memory_list(proj.str())->size() == 2);
 }
 
-TEST_CASE("memory store: a deleted entry is listed and can be restored; only the last 50 are kept") {
+TEST_CASE("memory store: a deleted entry is listed and can be restored; only the last kMemoryMaxDeleted are kept") {
     TempDir proj;
     REQUIRE(memory_upsert(proj.str(), entry("decision", "Ten levels")));
     MemoryEntry b = entry("fact", "Levels are in levels/");
@@ -255,7 +255,7 @@ TEST_CASE("memory store: a deleted entry is listed and can be restored; only the
     REQUIRE_FALSE(ghost);
     CHECK_FALSE(ghost.error().hint.empty());
 
-    for (int i = 0; i < 60; ++i) {
+    for (int i = 0; i < static_cast<int>(kMemoryMaxDeleted) + 10; ++i) {
         auto w = memory_upsert(proj.str(), entry("fact", "temp " + std::to_string(i)));
         REQUIRE(w);
         REQUIRE(memory_remove(proj.str(), w->entry.id));
