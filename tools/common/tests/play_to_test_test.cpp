@@ -274,6 +274,62 @@ TEST_CASE("play.to_test emit: an incomplete step is kept, says why, and asks for
     CHECK_FALSE(contains(js, "null"));
 }
 
+TEST_CASE("play.to_test emit: a line break in a label, a source or a reason never leaves its // comment") {
+    TestSpec spec;
+    spec.name = "t";
+    spec.source = "the input file a\nthrow new Error('source');";
+    spec.scene = "scenes/main.scene.json";
+    Step s = observed_step("load", {}, "[]");
+    s.incomplete = "game.state has no key 'a\r\nthrow new Error(\"x\")\xE2\x80\xA8"
+                   "evil();\xE2\x80\xA9"
+                   "more'";
+    spec.steps.push_back(s);
+    PInput click;
+    click.kind = PInput::Kind::Click;
+    Step second = observed_step(input_label(click, "id\nthrow new Error('label');"), ops_for(click, "play"), "[]");
+    spec.steps.push_back(second);
+    const std::string js = emit_play_test(spec);
+    CAPTURE(js);
+    std::size_t from = 0;
+    while (
+        from <
+        js.size()) {  // every line that mentions the injected text is a comment, a throw play.to_test wrote or a string
+        std::size_t end = js.find('\n', from);
+        if (end == std::string::npos) end = js.size();
+        const std::string line = js.substr(from, end - from);
+        CHECK_FALSE(line.rfind("throw new Error('", 0) == 0);
+        CHECK_FALSE(line.rfind("evil", 0) == 0);
+        CHECK_FALSE(line.rfind("more", 0) == 0);
+        CHECK_FALSE(line.find("\xE2\x80\xA8") != std::string::npos);
+        CHECK_FALSE(line.find("\xE2\x80\xA9") != std::string::npos);
+        from = end + 1;
+    }
+    CHECK(contains(js, "// INCOMPLETE: game.state has no key 'a  throw new Error(\"x\") evil(); more'"));
+    CHECK(contains(js, "// Written by play.to_test from the input file a throw new Error('source');."));
+}
+
+TEST_CASE("play.to_test ops: a click by position runs exactly the position the test writes") {
+    PInput click;
+    click.kind = PInput::Kind::Click;
+    click.position = Vec2(10.123456f, 20.9996f);
+    const std::vector<Op> ops = ops_for(click, "");
+    REQUIRE(ops.size() == 1);
+    CHECK(op_js(ops[0]) == "game.click({ x: 10.123, y: 21 });");
+    CHECK(ops[0].position.x == doctest::Approx(10.123f).epsilon(1e-6));
+    CHECK(ops[0].position.y == doctest::Approx(21.0f).epsilon(1e-6));
+}
+
+TEST_CASE("play.to_test emit: the errors the game logged while it was replayed are expected by the test") {
+    TestSpec spec;
+    spec.name = "t";
+    spec.scene = "scenes/main.scene.json";
+    spec.expectedErrors = {"boom in start"};
+    spec.steps.push_back(observed_step("load", {}, "[]"));
+    const std::string js = emit_play_test(spec);
+    CAPTURE(js);
+    CHECK(contains(js, "  game.expectErrors(\"boom in start\");\n  game.load("));
+}
+
 // ------------------------------------------------------------------------------------------------ the command
 
 namespace {
@@ -466,19 +522,147 @@ TEST_CASE("play.to_test: a key game.state does not have is an incomplete step th
         Json::object({{"session", "m"}, {"keys", Json::array({"noSuchKey"})}, {"out", "tests/sub/m.test.js"}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["path"] == "tests/sub/m.test.js");
-    CHECK(r.result["steps"] == 1);
-    CHECK(r.result["incomplete"] == 2);  // the load and the key: neither is dropped, neither passes
+    CHECK(r.result["steps"] == 0);  // the run stopped at the load: the key was never played
+    CHECK(r.result["recordedInputs"] == 1);
+    CHECK(r.result["stoppedAt"] == 0);
+    CHECK(r.result["incomplete"] == 1);  // the load is never dropped and never passes
     const std::string js = slurp(p.dir.path / "tests/sub/m.test.js");
     CAPTURE(js);
     CHECK(contains(js, "// INCOMPLETE: game.state has no key 'noSuchKey'"));
     CHECK(contains(js, "throw new Error(\"play.to_test: step '0: load (incomplete)' was recorded incomplete"));
-    CHECK(contains(js, "throw new Error(\"play.to_test: step '1: key Space (incomplete)' was recorded incomplete"));
+    CHECK_FALSE(contains(js, "1: key Space"));
     CHECK_FALSE(contains(js, "game.expectSeen({"));
     CHECK(contains(js, "keys: [\"noSuchKey\"]"));
     bool named = false;
     for (const Json& n : r.result["nextSteps"])
         named = named || contains(n.get<std::string>(), "could not be observed completely");
     CHECK(named);
+    bool stopped = false;
+    for (const Json& n : r.result["nextSteps"])
+        stopped = stopped || contains(n.get<std::string>(), "run stopped at step 0 of 1 recorded inputs");
+    CHECK(stopped);
+}
+
+TEST_CASE("play.to_test: a click on a slider is by id near its centre and by position away from it") {
+    MenuProject p;
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "volume", "components": { "Transform": { "position": [60, 40] }, "Slider": { "size": [200, 20], "value": 0.5 } } }
+  ]
+})");
+    const Vec2 c = p.centre_of("volume");
+    p.session("sl", frames({{"2", mouse(c.x + 4, c.y, "left", true)},
+                            {"3", mouse(c.x + 4, c.y, "left", false)},
+                            {"6", mouse(c.x + 70, c.y, "left", true)},
+                            {"7", mouse(c.x + 70, c.y, "left", false)}}));
+    CommandResult r = p.to_test(Json::object({{"session", "sl"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["byId"] == 1);
+    CHECK(r.result["byPosition"] == 1);
+    const std::string js = slurp(p.dir.path / "tests/sl.test.js");
+    CAPTURE(js);
+    CHECK(contains(js, "game.click(\"volume\");"));
+    CHECK(contains(js, "game.click({ x: "));
+}
+
+TEST_CASE("play.to_test emit: U+2028 in a value the test writes is escaped, not a raw line separator") {
+    TestSpec spec;
+    spec.name = "t";
+    spec.scene = "scenes/main.scene.json";
+    spec.steps.push_back(observed_step(
+        "load", {}, "[{\"id\":\"a\",\"text\":\"x\\u2028y\\u2029z\",\"visible\":true,\"interactable\":false}]"));
+    const std::string js = emit_play_test(spec);
+    CAPTURE(js);
+    CHECK(contains(js, "x\\u2028y\\u2029z"));
+    CHECK_FALSE(contains(js, "\xE2\x80\xA8"));
+    CHECK_FALSE(contains(js, "\xE2\x80\xA9"));
+}
+
+TEST_CASE("play.to_test: an incomplete step in the middle stops the run there; the inputs after it are left out") {
+    MenuProject p;
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {}, "Script": { "path": "scripts/busy.js" } } },
+    { "id": "play", "components": { "Button": { "text": "Play", "size": [100, 30] } } }
+  ]
+})");
+    p.write("scripts/busy.js",
+            "import { Behaviour, ui, world } from \"factoria\";\nexport default class Busy extends Behaviour {\n"
+            "  onStart() { this.n = 0; this.go = false; ui.on(\"click\", \"play\", () => { this.go = true; }); }\n"
+            "  onUpdate() { if (this.go) world.find(\"play\").get(\"Button\").text = \"n\" + (this.n++); }\n}\n");
+    const Vec2 c = p.centre_of("play");
+    p.session("mid", frames({{"2", mouse(c.x, c.y, "left", true)},
+                             {"3", mouse(c.x, c.y, "left", false)},
+                             {"8", Json::object({{"back", true}})},
+                             {"12", Json::object({{"back", true}})}}));
+    CommandResult r = p.to_test(Json::object({{"session", "mid"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["recordedInputs"] == 3);
+    CHECK(r.result["stoppedAt"] == 1);
+    CHECK(r.result["steps"] == 1);
+    CHECK(r.result["incomplete"] == 1);
+    const std::string js = slurp(p.dir.path / "tests/mid.test.js");
+    CAPTURE(js);
+    CHECK(contains(js, "// 1: click \"play\" (incomplete)"));
+    CHECK_FALSE(contains(js, "// 2:"));
+    CHECK_FALSE(contains(js, "pressBack"));
+}
+
+TEST_CASE(
+    "play.to_test: an error message cut at 160 bytes is cut between characters, and more than 8 errors are said") {
+    MenuProject p;
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {}, "Script": { "path": "scripts/many.js" } } }
+  ]
+})");
+    std::string accents;
+    for (int i = 0; i < 90; ++i)
+        accents +=
+            "\xC3\xA9";  // 180 bytes; the number before them has 1 or 2 digits, so the cut at 160 splits a pair for one of them
+    p.write("scripts/many.js",
+            "import { Behaviour } from \"factoria\";\nexport default class Many extends Behaviour {\n"
+            "  onStart() { this.n = 0; }\n  onUpdate() { if (this.n < 12) throw new Error((this.n++) + \"" +
+                accents + "\"); }\n}\n");
+    p.session("many", frames({{"2", Json::object({{"back", true}})}}));
+    CommandResult r = p.to_test(Json::object({{"session", "many"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const std::string js = slurp(p.dir.path / "tests/many.test.js");
+    CAPTURE(js);
+    CHECK_FALSE(contains(js, "\xEF\xBF\xBD"));  // no replacement character: the text is a part of the real message
+    CHECK(contains(js, "game.expectErrors("));
+    bool capped = false;
+    for (const Json& n : r.result["nextSteps"])
+        capped = capped || contains(n.get<std::string>(), "more than 8 different errors");
+    CHECK(capped);
+}
+
+TEST_CASE("play.to_test: errors the game logs while it is replayed become game.expectErrors, and nextSteps say so") {
+    MenuProject p;
+    p.write("scenes/main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {}, "Script": { "path": "scripts/boom.js" } } },
+    { "id": "play", "components": { "Button": { "text": "Play", "size": [100, 30] } } }
+  ]
+})");
+    p.write("scripts/boom.js",
+            "import { Behaviour } from \"factoria\";\nexport default class Boom extends Behaviour {\n"
+            "  onStart() { throw new Error(\"boom in start\"); }\n}\n");
+    p.session("err", frames({{"2", Json::object({{"back", true}})}}));
+    CommandResult r = p.to_test(Json::object({{"session", "err"}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const std::string js = slurp(p.dir.path / "tests/err.test.js");
+    CAPTURE(js);
+    CHECK(contains(js, "game.expectErrors(\""));
+    CHECK(contains(js, "boom in start"));
+    bool said = false;
+    for (const Json& n : r.result["nextSteps"]) said = said || contains(n.get<std::string>(), "game.expectErrors");
+    CHECK(said);
 }
 
 TEST_CASE("play.to_test: an input file of the project works like a session, in the main scene") {

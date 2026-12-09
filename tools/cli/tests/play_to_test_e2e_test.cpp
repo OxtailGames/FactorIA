@@ -101,7 +101,9 @@ std::array<double, 2> centre_of(fa::cli::Session& session, const char* id) {
     auto ui = session.registry().call("ui.state", Json::object());
     REQUIRE(ui.ok);
     for (const Json& w : ui.result["widgets"])
-        if (w["id"] == id) return {w["rect"][0].get<double>() + w["rect"][2].get<double>() / 2, w["rect"][1].get<double>() + w["rect"][3].get<double>() / 2};
+        if (w["id"] == id)
+            return {w["rect"][0].get<double>() + w["rect"][2].get<double>() / 2,
+                    w["rect"][1].get<double>() + w["rect"][3].get<double>() / 2};
     FAIL("no widget " << id);
     return {};
 }
@@ -120,7 +122,8 @@ std::unique_ptr<fa::cli::Session> open(const Game& g) {
 
 }  // namespace
 
-TEST_CASE("play.to_test end to end: the test it writes passes on the game as it is, and fails by step on a changed game") {
+TEST_CASE(
+    "play.to_test end to end: the test it writes passes on the game as it is, and fails by step on a changed game") {
     const stdfs::path oldRoot = fa::fs::project_root();
     Game g;
     {
@@ -156,7 +159,8 @@ TEST_CASE("play.to_test end to end: the test it writes passes on the game as it 
     CHECK(js.find("game.tapKey(\"Space\");") != std::string::npos);
     CHECK(js.find("game.click(\"options\");") != std::string::npos);
     CHECK(js.find("\"text\":\"Played 1\"") != std::string::npos);
-    CHECK(js.find("\"value\":0.3333,") != std::string::npos);  // the slider, as ui.state rounds it: the same number both sides
+    CHECK(js.find("\"value\":0.3333,") !=
+          std::string::npos);  // the slider, as ui.state rounds it: the same number both sides
 
     {  // The same game: the test passes the first time it runs.
         auto session = open(g);
@@ -174,26 +178,30 @@ TEST_CASE("play.to_test end to end: the test it writes passes on the game as it 
         REQUIRE(rep.failed == 1);
         REQUIRE(rep.cases.size() == 1);
         CHECK_MESSAGE(rep.cases[0].message.find("1: click \"play\"") != std::string::npos, rep.cases[0].message);
-        CHECK_MESSAGE(rep.cases[0].message.find("widget 'play' text: expected \"Played 1\", seen \"Started 1\"") != std::string::npos,
+        CHECK_MESSAGE(rep.cases[0].message.find("widget 'play' text: expected \"Played 1\", seen \"Started 1\"") !=
+                          std::string::npos,
                       rep.cases[0].message);
     }
     fa::fs::set_project_root(oldRoot);
 }
 
-TEST_CASE("play.to_test end to end: a step the game could not show completely stops the test with a message that says what to do") {
+TEST_CASE("play.to_test end to end: a step the game could not show completely stops the test with a message that says "
+          "what to do") {
     const stdfs::path oldRoot = fa::fs::project_root();
     Game g;
     {
         auto session = open(g);
         const auto play = centre_of(*session, "play");
-        g.write(".factoria/sessions/inc/session.json", R"({"scene":"scenes/main.scene.json","inputFile":"input.json"})");
+        g.write(".factoria/sessions/inc/session.json",
+                R"({"scene":"scenes/main.scene.json","inputFile":"input.json"})");
         g.write(".factoria/sessions/inc/input.json",
                 Json::object({{"frames", Json::object({{"4", mouse_at(play[0], play[1], "left", true)},
                                                        {"5", mouse_at(play[0], play[1], "left", false)}})}})
                     .dump());
-        auto made = session->registry().call("play.to_test", Json::object({{"session", "inc"}, {"keys", Json::array({"noSuchKey"})}}));
+        auto made = session->registry().call("play.to_test",
+                                             Json::object({{"session", "inc"}, {"keys", Json::array({"noSuchKey"})}}));
         REQUIRE_MESSAGE(made.ok, made.error.dump());
-        CHECK(made.result["incomplete"] == 2);
+        CHECK(made.result["incomplete"] == 1);  // the load; the run stops there
     }
     auto session = open(g);
     fa::TestReport rep = fa::cli::run_project_tests(session->engine(), "");
@@ -205,7 +213,8 @@ TEST_CASE("play.to_test end to end: a step the game could not show completely st
     fa::fs::set_project_root(oldRoot);
 }
 
-TEST_CASE("play.to_test end to end: a tween that ends by changing the screen is waited for by the test and by the generator") {
+TEST_CASE("play.to_test end to end: a tween that ends by changing the screen is waited for by the test and by the "
+          "generator") {
     const stdfs::path oldRoot = fa::fs::project_root();
     Game g;
     g.write("scripts/menu.js", kTweenScript);
@@ -222,7 +231,8 @@ TEST_CASE("play.to_test end to end: a tween that ends by changing the screen is 
     }
     const std::string js = g.read("tests/tw.test.js");
     CAPTURE(js);
-    CHECK(js.find("\"text\":\"Options (open)\"") != std::string::npos);  // the end of the tween, not the text while it ran
+    CHECK(js.find("\"text\":\"Options (open)\"") !=
+          std::string::npos);  // the end of the tween, not the text while it ran
     auto session = open(g);
     fa::TestReport rep = fa::cli::run_project_tests(session->engine(), "");
     std::string why = rep.summary();
