@@ -323,6 +323,25 @@ Json recipe_of(const Json& entry);
 // picture says how it was made even when it is copied to another project (assets.inspect reads it, assets.regenerate uses it
 // when assets.json has no recipe for the file).
 inline constexpr const char* kPngRecipeKey = "factoria.recipe";
+// The makers that write the chunk: the only commands a recipe taken from a PNG may name (assets.regenerate refuses any other, since
+// a copied picture is not trusted to pick the command that runs). A maker that starts writing the chunk joins this list in the
+// same commit (assets.bake_directions will).
+inline constexpr std::array<std::string_view, 10> kPngRecipeMakers = {"assets.bake_sheet",    "assets.slice_sheet",
+                                                                      "assets.pack_atlas",    "assets.animate_svg",
+                                                                      "assets.rasterize_svg", "assets.generate_texture",
+                                                                      "assets.draw_icon",     "assets.draw_capsules",
+                                                                      "image.bake",           "vector.to_rig"};
+bool is_png_recipe_maker(std::string_view command);
+// The largest PNG that assets.inspect and assets.regenerate read to find its chunk.
+inline constexpr std::uintmax_t kPngRecipeMaxBytes = std::uintmax_t(1) << 30;
+// Whether the recipe taken from the PNG `wanted` is safe to run: a maker of the list, whose output is that very picture (or one of
+// the pictures the maker writes), whose other files do not exist yet, and whose every path stays inside the project. Empty `reason`
+// when it is; else what is wrong and the JSON pointer into the recipe.
+struct PngRecipeRefusal {
+    std::string reason;
+    std::string pointer;
+};
+PngRecipeRefusal png_recipe_refusal(const std::string& projectDir, const Json& recipe, const std::string& wanted);
 // The bytes of `png` carrying `recipe` as an iTXt chunk (fa::png_text_set). A null recipe, or one that cannot be stored, leaves the
 // bytes as they are: the picture is still good without its note.
 std::vector<std::uint8_t> png_with_recipe(std::vector<std::uint8_t> png, const Json& recipe);

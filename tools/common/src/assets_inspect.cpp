@@ -18,7 +18,8 @@ Json inspect(const std::string& projectDir, const Json& a) {
     const std::string given = tooling_detail::arg_string(a, "path", true);
     auto norm = fs::normalize_checked(given);
     if (!norm.ok() || norm->empty())
-        fail("invalid_argument", "Invalid path '" + given + "'.", "Use a project-relative path such as \"assets/fx/boom.png\".");
+        fail("invalid_argument", "Invalid path '" + given + "'.",
+             "Use a project-relative path such as \"assets/fx/boom.png\".");
     const std::string rel = *norm;
     const stdfs::path file = project_file(projectDir, rel);
     std::error_code ec;
@@ -36,11 +37,17 @@ Json inspect(const std::string& projectDir, const Json& a) {
 
     Json result = Json::object({{"path", rel}});
     Json warnings = Json::array();
-    Json chunkRecipe;  // null: none
+    Json chunkRecipe;        // null: none
     bool chunkText = false;  // a chunk is there but is not a recipe
     if (isPng) {
+        if (const auto size = stdfs::file_size(file, ec); !ec && size > kPngRecipeMaxBytes)
+            fail("too_large",
+                 "'" + rel + "' is " + std::to_string(size / (1024 * 1024)) + " MB, more than the " +
+                     std::to_string(kPngRecipeMaxBytes / (1024 * 1024)) + " MB assets.inspect reads to find a recipe.",
+                 "A picture that size is not a baked sheet: look at its assets.json entry (assets.list) instead.");
         const auto bytes = tooling_detail::read_file(file);
-        if (!bytes) fail("failed", "Cannot read '" + rel + "'.", "Check that the file is readable and not open elsewhere.");
+        if (!bytes)
+            fail("failed", "Cannot read '" + rel + "'.", "Check that the file is readable and not open elsewhere.");
         const std::span<const std::uint8_t> data(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
         result["bytes"] = bytes->size();
         if (auto size = image_size(data.data(), data.size()); size.ok())
@@ -87,20 +94,24 @@ Json inspect(const std::string& projectDir, const Json& a) {
         }
     }
     if (chunkText)
-        warnings.push_back("The picture has a '" + std::string(kPngRecipeKey) +
-                           "' text chunk, but it is not a recipe (an object with `command` and `args`), so it was ignored.");
+        warnings.push_back(
+            "The picture has a '" + std::string(kPngRecipeKey) +
+            "' text chunk, but it is not a recipe (an object with `command` and `args`), so it was ignored.");
     if (!chunkRecipe.is_null() && !entryRecipe.is_null() && chunkRecipe != entryRecipe)
-        warnings.push_back("The recipe inside the picture differs from the one in assets.json: the file was changed or "
-                           "copied from another project, or assets.json was edited. assets.regenerate runs assets.json's.");
+        warnings.push_back(
+            "The recipe inside the picture differs from the one in assets.json: the file was changed or "
+            "copied from another project, or assets.json was edited. assets.regenerate runs assets.json's.");
 
     Json next = Json::array();
     if (shown && !chunkRecipe.is_null() && entryRecipe.is_null())
-        next.push_back("assets.json has no recipe for '" + rel + "': `assets.regenerate {\"path\":\"" + rel +
-                       "\"}` makes it again from the recipe inside the picture (its inputs must exist in this project).");
+        next.push_back(
+            "assets.json has no recipe for '" + rel + "': `assets.regenerate {\"path\":\"" + rel +
+            "\"}` makes it again from the recipe inside the picture (its inputs must exist in this project).");
     else if (shown)
         next.push_back("Make it again with `assets.regenerate {\"path\":\"" + rel + "\"}`.");
     else if (isPng)
-        next.push_back("'" + rel + "' carries no recipe: it was not made by a FactorIA maker, or was made before pictures "
+        next.push_back("'" + rel +
+                       "' carries no recipe: it was not made by a FactorIA maker, or was made before pictures "
                        "carried one. Make it with its command again to record one.");
     else
         next.push_back("Only PNG pictures carry a recipe inside; this file has none in assets.json either.");
@@ -118,25 +129,35 @@ void register_inspect_command(CommandRegistry& registry, const std::string& proj
     info.readOnly = true;
     info.summary = "Say how a picture was made: the recipe inside a baked PNG, compared with assets.json.";
     info.description =
-        "A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, "
-        "assets.generate_texture, assets.draw_icon, assets.draw_capsules, image.bake or vector.to_rig carries its recipe "
+        "A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, "
+        "assets.rasterize_svg, "
+        "assets.generate_texture, assets.draw_icon, assets.draw_capsules, image.bake or vector.to_rig carries its "
+        "recipe "
         "(the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk "
-        "(\"factoria.recipe\"), so the picture says how it was made even when it was copied to another project. This reads "
-        "that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the "
-        "same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. "
-        "`recipeSource` says where `recipe` came from: \"png\" (the chunk), \"assets.json\" (the picture has no chunk, so the "
-        "entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json "
-        "`sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says "
-        "so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. "
+        "(\"factoria.recipe\"), so the picture says how it was made even when it was copied to another project. This "
+        "reads "
+        "that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json "
+        "records the "
+        "same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the "
+        "file. "
+        "`recipeSource` says where `recipe` came from: \"png\" (the chunk), \"assets.json\" (the picture has no chunk, "
+        "so the "
+        "entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the "
+        "assets.json "
+        "`sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the "
+        "result says "
+        "so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a "
+        "file. "
         "Example: {\"path\":\"assets/fx/boom.png\"}";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"path"})},
          {"additionalProperties", false},
          {"properties",
-          Json::object({{"path", Json::object({{"type", "string"},
-                                               {"description", "Project-relative path of the picture (PNG for the recipe "
-                                                               "chunk; any asset path for its assets.json entry)."}})}})}});
+          Json::object(
+              {{"path", Json::object({{"type", "string"},
+                                      {"description", "Project-relative path of the picture (PNG for the recipe "
+                                                      "chunk; any asset path for its assets.json entry)."}})}})}});
     mark_paths(info.inputSchema, "read", {"path"});
     registry.add(info, [projectDir](const Json& args) { return inspect(projectDir, args); });
     declare_command_capabilities(registry, {{kCommand, capability_sets::reads()}});

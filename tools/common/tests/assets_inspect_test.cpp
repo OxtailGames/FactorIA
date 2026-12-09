@@ -12,25 +12,25 @@ using namespace fa::testing;
 
 namespace {
 
-const char* kCoin =
-    "export default function frame({progress, params}) {\n"
-    "  const w = Math.abs(Math.cos(progress * Math.PI * 2)) * 30 + 6;\n"
-    "  return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>`\n"
-    "    + `<ellipse cx='50' cy='50' rx='${w}' ry='30' fill='#e8c66a'/></svg>`;\n"
-    "}\n";
+const char* kCoin = "export default function frame({progress, params}) {\n"
+                    "  const w = Math.abs(Math.cos(progress * Math.PI * 2)) * 30 + 6;\n"
+                    "  return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>`\n"
+                    "    + `<ellipse cx='50' cy='50' rx='${w}' ry='30' fill='#e8c66a'/></svg>`;\n"
+                    "}\n";
 
 const char* kSvg =
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'>"
     "<rect x='0' y='0' width='32' height='32' fill='#ff0000'/><circle cx='44' cy='44' r='12' fill='#0000ff'/></svg>";
 
 Json coin_args(const std::string& path = "assets/art/coin.png") {
-    return Json{{"path", path}, {"source", "art/coin.anim.js"}, {"frames", 4}, {"fps", 10},
-                {"frameWidth", 32},              {"frameHeight", 32}};
+    return Json{{"path", path},     {"source", "art/coin.anim.js"}, {"frames", 4}, {"fps", 10}, {"frameWidth", 32},
+                {"frameHeight", 32}};
 }
 
 std::optional<std::string> chunk_of(const std::string& bytes) {
-    return png_text_get(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()),
-                        "factoria.recipe");
+    return png_text_get(
+        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()),
+        "factoria.recipe");
 }
 
 Json recipe_in_manifest(const AssetsProject& p, const std::string& rel) {
@@ -90,9 +90,10 @@ TEST_CASE("assets.inspect: every maker writes the recipe of its picture into the
          {{"path", "assets/tex/paper.png"}, {"preset", "paper"}, {"width", 64}, {"height", 64}, {"normalMap", true}});
     carries_its_recipe(p, "assets/tex/paper.png");
     carries_its_recipe(p, "assets/tex/paper_n.png");
-    p.ok("assets.draw_icon",
-         Json::parse(
-             R"({"background":{"shape":"rounded","color":"#223355"},"layers":[{"type":"circle","x":50,"y":50,"radius":30,"fill":"#ffcc44"}]})"));
+    p.ok(
+        "assets.draw_icon",
+        Json::parse(
+            R"({"background":{"shape":"rounded","color":"#223355"},"layers":[{"type":"circle","x":50,"y":50,"radius":30,"fill":"#ffcc44"}]})"));
     carries_its_recipe(p, "assets/icon.png");
     carries_its_recipe(p, "assets/icon_fg.png");
     p.ok("assets.slice_sheet",
@@ -108,7 +109,8 @@ TEST_CASE("assets.inspect: every maker writes the recipe of its picture into the
 
     // the same call again leaves the file as it is (the recipe in it is the same)
     const std::string before = read_all(p.file("assets/atlas.png"));
-    const Json again = p.ok("assets.pack_atlas", {{"folder", "atlas_src"}, {"out", "assets/atlas.png"}, {"table", "data/atlas.json"}});
+    const Json again =
+        p.ok("assets.pack_atlas", {{"folder", "atlas_src"}, {"out", "assets/atlas.png"}, {"table", "data/atlas.json"}});
     CHECK(again["written"] == false);
     CHECK(read_all(p.file("assets/atlas.png")) == before);
 }
@@ -126,7 +128,8 @@ TEST_CASE("assets.regenerate: a picture whose assets.json entry is gone is made 
     CHECK(r["regenerated"][0]["changes"]["assets/art/coin.png"]["result"] == "unchanged");
     CHECK(has_warning(r, "text chunk"));
     CHECK(read_all(p.file("assets/art/coin.png")) == original);
-    CHECK(recipe_in_manifest(p, "assets/art/coin.png")["command"] == "assets.animate_svg");  // the maker wrote the entry again
+    CHECK(recipe_in_manifest(p, "assets/art/coin.png")["command"] ==
+          "assets.animate_svg");  // the maker wrote the entry again
 
     // a copy in another project: the picture and the source it names, no assets.json
     AssetsProject other;
@@ -183,4 +186,122 @@ TEST_CASE("assets.inspect and assets.regenerate: a PNG with no recipe chunk says
     const CommandResult none = p.call("assets.inspect", {{"path", "assets/none.png"}});
     REQUIRE_FALSE(none.ok);
     CHECK(none.error["code"] == "not_found");
+}
+
+namespace {
+
+// A picture that carries `recipe` as its chunk, whatever the recipe says: what a file copied from anywhere can be.
+std::string hostile_png(const Json& recipe) {
+    std::vector<std::uint8_t> bytes = encode_png(make_image(8, 8, {7, 7, 7, 255}));
+    REQUIRE(png_text_set(bytes, "factoria.recipe", recipe.dump()).ok());
+    return std::string(bytes.begin(), bytes.end());
+}
+
+Json recipe_of_command(const std::string& command, const Json& args, const Json& inputs = Json::array()) {
+    return Json{{"command", command}, {"args", args}, {"inputs", inputs}};
+}
+
+// assets.regenerate refuses `path` with unsafe_recipe and leaves `victim` (and the picture) as they were.
+void refused(AssetsProject& p, const std::string& path, const std::string& victim, const std::string& before,
+             const std::string& pointer) {
+    const std::string picture = read_all(p.file(path));
+    const CommandResult r = p.call("assets.regenerate", {{"path", path}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["code"] == "unsafe_recipe");
+    CHECK(r.error["message"].get<std::string>().find(pointer) != std::string::npos);
+    CHECK(r.error["hint"].get<std::string>().find("assets.inspect") != std::string::npos);
+    CHECK(read_all(p.file(victim)) == before);
+    CHECK(read_all(p.file(path)) == picture);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "assets.regenerate: a recipe taken from a picture file runs only when it is a maker's and writes that very file") {
+    AssetsProject p;
+    write_all(p.file("assets/art/victim.png"), "the bytes of another file");
+    write_all(p.file("assets/art/coin.svg"), kSvg);
+
+    // a command that is not a maker of pictures: nothing runs (assets.generate_image would spend money)
+    write_all(
+        p.file("assets/art/a.png"),
+        hostile_png(recipe_of_command("assets.generate_image", {{"prompt", "a cat"}, {"path", "assets/art/a.png"}})));
+    refused(p, "assets/art/a.png", "assets/art/victim.png", "the bytes of another file", "/command");
+    write_all(p.file("assets/art/imp.png"),
+              hostile_png(recipe_of_command("assets.import",
+                                            {{"source", "assets/art/coin.svg"}, {"path", "assets/art/imp.png"}})));
+    refused(p, "assets/art/imp.png", "assets/art/victim.png", "the bytes of another file", "/command");
+
+    // a maker whose output is another file: it would overwrite it
+    write_all(p.file("assets/art/b.png"),
+              hostile_png(recipe_of_command(
+                  "assets.rasterize_svg",
+                  {{"path", "assets/art/victim.png"}, {"source", "assets/art/coin.svg"}, {"width", 16}, {"seed", 0}})));
+    refused(p, "assets/art/b.png", "assets/art/victim.png", "the bytes of another file", "/args/path");
+    // the same file named another way (a path with ../ inside) is the same file
+    write_all(p.file("assets/art/c.png"),
+              hostile_png(recipe_of_command("assets.animate_svg", {{"path", "assets/art/../art/victim.png"},
+                                                                   {"source", "assets/art/coin.svg"}})));
+    refused(p, "assets/art/c.png", "assets/art/victim.png", "the bytes of another file", "/args/path");
+
+    // a file it names outside the project: ../ and an absolute path
+    write_all(
+        p.file("assets/art/d.png"),
+        hostile_png(recipe_of_command("assets.rasterize_svg",
+                                      {{"path", "assets/art/d.png"}, {"source", "../outside.svg"}, {"width", 16}})));
+    refused(p, "assets/art/d.png", "assets/art/victim.png", "the bytes of another file", "/args/source");
+    const std::string absolute = (std::filesystem::temp_directory_path() / "fa_outside.svg").generic_string();
+    write_all(p.file("assets/art/e.png"),
+              hostile_png(recipe_of_command("assets.rasterize_svg",
+                                            {{"path", "assets/art/e.png"}, {"source", absolute}, {"width", 16}})));
+    refused(p, "assets/art/e.png", "assets/art/victim.png", "the bytes of another file", "/args/source");
+    write_all(p.file("assets/art/f.png"),
+              hostile_png(recipe_of_command("assets.rasterize_svg", {{"path", "assets/art/f.png"}, {"svg", kSvg}},
+                                            Json::array({Json{{"path", "../outside.svg"}, {"sha256", "00"}}}))));
+    refused(p, "assets/art/f.png", "assets/art/victim.png", "the bytes of another file", "/inputs/0/path");
+
+    // a maker that also writes a table: an existing file is not replaced
+    write_all(p.file("data/table.json"), "{\"mine\":true}");
+    write_all(p.file("assets/art/g.png"),
+              hostile_png(recipe_of_command(
+                  "assets.pack_atlas",
+                  {{"folder", "atlas_src"}, {"out", "assets/art/g.png"}, {"table", "data/table.json"}})));
+    refused(p, "assets/art/g.png", "data/table.json", "{\"mine\":true}", "/args/table");
+    CHECK_FALSE(std::filesystem::exists(p.file("assets/art/imp.json")));
+}
+
+TEST_CASE("assets.regenerate: the recipe inside a picture is not used for a file assets.json says was imported or made "
+          "by hand") {
+    AssetsProject p;
+    write_all(p.file("assets/art/coin.svg"), kSvg);
+    // a perfectly good recipe, in a picture whose assets.json entry says it was imported
+    const Json good = recipe_of_command(
+        "assets.rasterize_svg",
+        {{"path", "assets/art/in.png"}, {"source", "assets/art/coin.svg"}, {"width", 16}, {"seed", 0}});
+    const std::string picture = hostile_png(good);
+    write_all(p.file("assets/art/in.png"), picture);
+    write_all(p.file("assets/art/hand.png"), picture);
+    write_all(p.file("assets.json"),
+              Json{{"format", "factoria.assets/1"},
+                   {"assets",
+                    {{"assets/art/in.png", {{"provenance", {{"origin", "imported"}, {"source", "elsewhere/in.png"}}}}},
+                     {"assets/art/hand.png", {{"provenance", {{"origin", "original"}, {"ai", false}}}}}}}}
+                  .dump(2));
+    const CommandResult imported = p.call("assets.regenerate", {{"path", "assets/art/in.png"}});
+    REQUIRE_FALSE(imported.ok);
+    CHECK(imported.error["code"] == "not_regenerable");
+    const CommandResult hand = p.call("assets.regenerate", {{"path", "assets/art/hand.png"}});
+    REQUIRE_FALSE(hand.ok);
+    CHECK(hand.error["code"] == "no_recipe");
+    CHECK(read_all(p.file("assets/art/in.png")) == picture);
+    CHECK(read_all(p.file("assets/art/hand.png")) == picture);
+
+    // the same picture with no entry at all is made again
+    write_all(p.file("assets/art/free.png"),
+              hostile_png(recipe_of_command(
+                  "assets.rasterize_svg",
+                  {{"path", "assets/art/free.png"}, {"source", "assets/art/coin.svg"}, {"width", 16}, {"seed", 0}})));
+    const Json r = p.ok("assets.regenerate", {{"path", "assets/art/free.png"}});
+    CHECK(r["count"] == 1);
+    CHECK(has_warning(r, "text chunk"));
 }
