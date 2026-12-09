@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
 
 ## Unreleased
 
+- **Volumetric fog conserves energy (M88).** The ray march weighed each stretch with the transmittance at its jittered sample, so a dense fog scattered less light than it took (a furnace background of 0.86 at density 0.1); each stretch now scatters the exact difference of the transmittance at its start and end, and the white furnace test returns the same light at every density.
+
 ## 0.53.0
 
 AI that remembers and works safely beside others (M87): a project memory the assistant reads and writes, with a Memory window to see, edit, tidy and undo what it holds; a role that keeps failing is run again on a stronger model, and agents may start agents up to a depth limit; file and entity revisions so an edit made from a stale read is refused instead of overwriting; a lock per folder for chats that write there; `project.graph` says who uses an asset and what a move would break; and a check of how the game's menus look.

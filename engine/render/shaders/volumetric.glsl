@@ -202,9 +202,12 @@ void main() {
         if (i >= steps) { break; }
         float t = (float(i) + j) * dt;
         vec3 p = eye.xyz + r * t;
-        float sg = dens_at(p.y);
-        float absorb = 1.0 - exp(-sg * dt);          // how much of the sample's stretch the medium takes
-        if (absorb < 1e-5) { continue; }
+        // The light the medium scatters in the stretch [i dt, (i+1) dt]: the transmittance at its start minus the one at its end (the
+        // exact integral, so the stretches add up to 1 - T(len) and a furnace of albedo 1 keeps its light, whatever the height fog does).
+        float t_a = float(i) * dt;
+        float tr_a = exp(-tau_at(t_a, r.y));
+        float absorb = tr_a - exp(-tau_at(t_a + dt, r.y));
+        if (absorb < 1e-6) { continue; }
         vec3 lit = amb.rgb;
         for (int k = 0; k < 4; k++) {
             if (k >= nd) { break; }
@@ -213,7 +216,7 @@ void main() {
             float sh = d0.w > 0.5 ? fa_shadow_sun(p, l, l) : 1.0;
             lit += dirs[2 * k + 1].rgb * (vol_phase(dot(l, r)) * sh);
         }
-        acc += lit * (absorb * exp(-tau_at(t, r.y)));
+        acc += lit * absorb;
     }
 
     // The point and spot lights: samples inside the stretch of the ray that is within the light's range (a sphere), so a short range costs
