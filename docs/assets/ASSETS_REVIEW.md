@@ -143,6 +143,32 @@ it was made) is listed by `review.list` as an `orphan` and removed by `review.cl
 **Over MCP and the CLI nothing asks the person: `review.pick` must get the number THEY gave you.** Never choose for them: ask in the conversation, show the sheet,
 wait for the number.
 
+### Comparing with a reference: review.compare
+
+`review.compare {"reference":"references/mood.png","scene":"scenes/level1.scene.json","at":[0,3],"size":256}` captures the game
+(headless, fixed steps, engine time: the same call gives the same numbers) after each moment of `at` (engine seconds after the scene
+loads, up to 8, default `[0]`; `scene` defaults to the main scene) and compares each capture with the reference: a project picture
+(PNG, JPG, BMP, TGA, the same for every moment), an `.mpg` video (the frame at the same `at`; a moment past its end is an error), or
+an authority name (`look`, `palette`, `ui`, `motion`, `camera`) that picks the style reference ruling it (`style.references` in
+assets.json). Both pictures are resampled to `size` pixels on the longer side (32 to 512, default 256) and measured:
+
+| Dimension | `game` and `reference` are | Also in `details` |
+|---|---|---|
+| `palette` | mean distance of each side's dominant colours to the nearest dominant colour of the other (OKLab, lightness weighted 0.3) | the dominant colours with their share, and the reference colours the game lacks |
+| `value` | the median lightness (OKLab L) | 5th and 95th percentile and the contrast between them |
+| `saturation` | the median chroma | the spread (90th minus 10th percentile) |
+| `silhouette` | edge density: share of pixels where the lightness changes by 0.08 or more between neighbours | foreground coverage |
+| `uiScale` | the game's median widget height as a share of the picture height (from `ui.state`); `reference` is always unmeasured | `reason` |
+
+A dimension that cannot be measured has `measured: false`, severity 0 and the `reason`: a number is never made up. `severity` (0 to
+1) ranks the differences and `fix` says what to change from the numbers ("the game is darker: raise the mid tones"). The result has
+`id` (the review sheet that holds the picture: game | reference per pair with the top differences under it, plus each pair's two
+pictures), `pairs` (`at`, `game`, `reference`, `differences` of each moment), `differences` (the mean of the measured pairs, biggest
+first) and `complete`: false when a moment or a video frame could not be captured (`missing` lists them), and then the numbers cover
+only the pairs listed. `review.list`, `review.info` and `review.cleanup` treat it like any sheet (its `meta.kind` is `compare`). It
+needs a graphics device (`no_gpu` otherwise; from the editor it runs in a child process). It measures and shows; the loop that acts
+on it is in [AI_GUIDE.md](../AI_GUIDE.md), "Compare with a reference".
+
 ### Candidates for one asset: assets.generate_image count and assets.pick
 
 `assets.generate_image {"prompt":"a red potion bottle","path":"assets/items/potion.png","width":64,"height":64,"count":3}` makes
