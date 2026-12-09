@@ -7033,13 +7033,13 @@ Write a new model document (a tree of primitives, modifiers, groups and transfor
 
 Capabilities: read, writeProject
 
-Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
+Writes `path` (*.model.json under assets/) with the format, the `nodes` (a list of node objects; model.info {} lists the operations and fields; left out: one box named box_1 to start from), the optional `materials` ({name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}), `knobs` ({name: {default, min, max, step, choices, doc}}: settings the nodes refer to with {"$knob": "name"}), `output` ({path: where the .glb goes}) and `doc` note. Nodes without an `id` get one (box_1, cylinder_2...), so model.edit can address them later. The document is checked first: a mistake returns every issue (JSON pointer, what is wrong, how to fix it) and writes nothing. Then it is baked (unless bake is false) and the result holds the measurements. Example: {"path":"assets/models/door.model.json","materials":{"wood":{"color":[0.55,0.35,0.2,1]},"brass":{"color":[0.8,0.65,0.3,1],"metallic":1}},"nodes":[{"op":"box","id":"panel","size":[1,2,0.08],"part":"door","material":"wood"},{"op":"sphere","id":"knob","radius":0.05,"position":[0.4,0,0.07],"part":"knob","material":"brass"}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `nodes` | array | no | The tree, in order. Each node is {"op": ..., fields}; groups and modifiers hold `children`. |
-| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff}}. |
+| `materials` | object | no | Named materials the nodes refer to with `material`: {name: {color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair}}. |
 | `knobs` | object | no | Named settings of the model: {name: {default, doc, min?, max?, step?, choices?}}. A node param written {"$knob": "name"} (numbers also "scale" and "offset") takes the knob's value; docs/MODELING.md, "Knobs". |
 | `uv` | object | no | The uv section: how the model gets its UVs ({method, layout, texelsPerUnit, ...}; docs/MODELING.md, "UVs"). model.uv changes it field by field. |
 | `texturing` | object | no | The texturing section: bake a texture for the model ({size, ao, maps, wear, decals, ...}; docs/MODELING.md, "Texturing"). Needs a uv section with the atlas layout. model.texture changes it field by field. |
@@ -7157,6 +7157,48 @@ Turns on the `gameReady.lodChain` of a model document (docs/BIG_WORLDS_LOD.md, "
 | `dryRun` | boolean | no | Only report what would be made; write nothing. Default false. |
 | `bake` | boolean | no | Bake the .glb, the LOD files and the prefab after writing the settings. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no model document baked. Default false. |
+
+### `model.hair_cards` (modifies state)
+
+Not released yet (on main after 0.47.0).
+
+Grow hair cards on a model document: the hair_cards node, a strand texture, a hair material (alpha clip, double sided), a bake, and with a rig the chain of bones that makes them swing. Returns counts and a picture.
+
+Capabilities: read, writeProject
+
+Adds the `hair_cards` node of the model document at `path` (or, when a node with the id `name` is already there, changes its fields): flat strips grown on the faces `region` chooses, bent like the `guides` (curves from the root to the tip, in model space, metres). The scalp is the `scalp` node (an id) or, left out, everything in the document, which becomes the node's children. The cards are their own part `part` (default `name`). Draws the strand pictures with the engine's own generator (no image file needed, the same bytes for the same arguments), writes the base-colour one as <model>.<name>.png (grey strands tinted by `color`, their alpha cuts the cards' shape), and adds the material `material` (default `name`) to the document: `color`, that texture, the hair shading, alphaMode clip and doubleSided. Then it bakes the model. Details: MODELING_EDITING.md, "Hair cards".
+
+The strands run along v, so the highlight direction is turned 90 degrees (`hair.rotation`). With `rig` (the .rig.json of this model, rig.create makes one) it also adds a chain of bones for the part with rig.add_chain: `chains` of them (default one per guide, at most 6 by default, 16 at most) of `chainSegments` bones each, starting at the bone `from` (default head), so the cards are weighted to those bones and to that bone only and follow the guides when SpringBones runs; a chain with that name that the rig already has is kept. With `flowMap` the strand direction picture is also written (<model>.<name>_flow.png) and the material uses it: set the MeshRenderer's normalMap to it. The result has the number of cards, the material, the chain's bones and a picture of the cards; the whole document is checked before anything is written. Example: {"path":"assets/models/hero.model.json","scalp":"head","region":{"by":"normal","direction":"top"},"guides":[[[0,1.9,0],[0,1.95,-0.1],[0,1.7,-0.2]]],"density":300,"rig":"assets/models/hero.rig.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `region` | object | no | The faces of the scalp the cards grow from: a face selection (model.select tries one), e.g. {"by":"normal","direction":"top"}. Required for new hair. |
+| `guides` | array | no | The guide curves, each a list of [x, y, z] points from the root (on the scalp) to the tip, in the space of the scalp, metres. Cards bend like the guides nearest to them; with `rig` there is one chain per guide up to `chains`. Required for new hair. |
+| `density` | number | no | Cards per square metre of the region (the node's default 200). |
+| `width` | number | no | Width of a card at its root, metres (the node's default 0.02). |
+| `widthTip` | number | no | Width at the tip, metres; 0 ends in a point (the node's default 0.005). |
+| `segments` | integer | no | Quads from the root to the tip of a card (the node's default 4). |
+| `clump` | number | no | 0..1: how much a card follows the nearest guide alone (the node's default 0.3). |
+| `jitter` | number | no | 0..1: per-card variation of length, lean and twist (the node's default 0.3). |
+| `seed` | integer | no | Chooses where the cards grow and, for the strand pictures, how the strands look; the same seed gives the same hair. Default 0. |
+| `name` | string | no | The id of the hair_cards node, a new one or the one to update; lowercase letters, digits and underscores. Default "hair". |
+| `part` | string | no | The part the cards become (the rig weights a part to its chain). Default: `name`. |
+| `material` | string | no | The key the hair material gets in the document's `materials`; replaced when it exists. Default: `name`. |
+| `scalp` | string | no | The id of the node the cards grow on (the head). Default: everything the document has. Used when the node is created. |
+| `color` | array | no | The hair colour [r, g, b] (0..1) that tints the grey strand picture. Default dark brown [0.28, 0.17, 0.09]. |
+| `strands` | integer | no | Strands across one card in the texture, 1 to 512 and at most half of `textureSize`. Default 24. |
+| `clumps` | integer | no | Groups of neighbouring strands that share a bend and a tone, at most `strands`. Default 6. |
+| `wobble` | number | no | 0..1: how much the strands in the texture bend. Default 0.35. |
+| `textureSize` | integer | no | Pixels per side of the strand pictures, 8 to 2048. Default 256. |
+| `flowMap` | boolean | no | Also write the strand direction picture (<model>.<name>_flow.png) and use it as the material's flow map. Until you set it as the MeshRenderer's normalMap the highlight runs across the strands. Left out: what the material has now (false for new hair); false removes the command's old flow picture. |
+| `rig` | string | no | The rig document (.rig.json) of this model: adds the chain of bones the cards follow when SpringBones runs. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | string | no | The rig bone the chain starts at. Default "head". Needs `rig`. |
+| `chains` | integer | no | Chains to add for the guides, 1 to 16. Default: one per guide, at most 6. Needs `rig`. |
+| `chainSegments` | integer | no | Bones along one chain, 1 to 16. Default 4. Needs `rig`. |
+| `chainName` | string | no | The chain's name (its bones are <name>_<n>_<segment> and SpringBones' `root`). Default: `part`. Needs `rig`. |
+| `picture` | boolean | no | Return a picture of the cards. Default true. |
+| `overwrite` | boolean | no | Replace a picture or .glb that exists and is not this command's own (a picture is its own when the material `material` already uses it as its texture; a .glb is when a model document baked it). Default false. |
 
 ### `model.import_clean` (modifies state)
 

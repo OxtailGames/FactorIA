@@ -467,6 +467,25 @@ TEST_CASE("mesh material json: alphaMode and alphaCutoff") {
     CHECK(has(lonely.error().message, "alphaCutoff"));
 }
 
+TEST_CASE("mesh material json: the hair object sets the hair model and its direction") {
+    auto m = mesh_material_from_json(
+        Json::parse(
+            R"({"hair":{"strength":0.8,"shift":0.1,"secondaryColor":[1,0.5,0.2],"flowMap":true,"rotation":90}})"),
+        "/materials/hair");
+    REQUIRE(m.ok());
+    CHECK(m->layers.hair == doctest::Approx(0.8f));
+    CHECK(m->layers.hairShift == doctest::Approx(0.1f));
+    CHECK(m->layers.hairFlowMap);
+    CHECK(m->layers.anisotropyRotation == doctest::Approx(1.5707964f));
+    auto typo = mesh_material_from_json(Json::parse(R"({"hair":{"strenth":1}})"), "/materials/hair");
+    REQUIRE_FALSE(typo.ok());
+    CHECK(has(typo.error().message, "/materials/hair"));
+    CHECK(has(typo.error().hint, "strength"));
+    auto range = mesh_material_from_json(Json::parse(R"({"hair":{"strength":2}})"), "/materials/hair");
+    REQUIRE_FALSE(range.ok());
+    CHECK(has(range.error().message, "strength"));
+}
+
 TEST_CASE("mesh glb: a run-time texture cannot be saved, and the error says what to use instead") {
     MeshInput in = quad();
     MeshMaterial m;

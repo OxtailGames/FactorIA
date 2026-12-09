@@ -1980,7 +1980,7 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
                     r.err(at,
                           "a material must be an object like {\"color\": [r, g, b, a]}, got " + describe_json_value(*m),
                           "Fields: color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, "
-                          "alphaCutoff.");
+                          "alphaCutoff, hair.");
                     continue;
                 }
                 if (m->contains("name")) {
@@ -2364,7 +2364,55 @@ Json model_doc_schema() {
                               {"minimum", 0},
                               {"maximum", 1},
                               {"description", "With alphaMode \"clip\": the alpha below which a pixel is cut "
-                                              "away, 0..1. Default 0.5."}})}})}});
+                                              "away, 0..1. Default 0.5."}})},
+               {"hair",
+                Json::object(
+                    {{"type", "object"},
+                     {"additionalProperties", false},
+                     {"description",
+                      "The hair shading of the standard material (hair cards, strands): two shifted highlights along "
+                      "the strand and a wrapped diffuse light. Written in the .glb as the material's extras. Absent or "
+                      "`strength` 0: off, the pixels of a material without it."},
+                     {"properties",
+                      Json::object(
+                          {{"strength", Json::object({{"type", "number"},
+                                                      {"minimum", 0},
+                                                      {"maximum", 1},
+                                                      {"description", "0..1: how much the hair model replaces the "
+                                                                      "surface's specular highlight. 0 is off."}})},
+                           {"shift", Json::object({{"type", "number"},
+                                                   {"minimum", -1},
+                                                   {"maximum", 1},
+                                                   {"description", "-1..1: where the white primary highlight sits "
+                                                                   "along the strand (negative toward the root). "
+                                                                   "Default -0.1."}})},
+                           {"secondaryShift", Json::object({{"type", "number"},
+                                                            {"minimum", -1},
+                                                            {"maximum", 1},
+                                                            {"description", "-1..1: the same for the coloured "
+                                                                            "secondary highlight. Default 0.2."}})},
+                           {"secondaryColor", Json::object({{"type", "array"},
+                                                            {"minItems", 3},
+                                                            {"maxItems", 3},
+                                                            {"items", Json::object({{"type", "number"}})},
+                                                            {"description", "Linear [r, g, b] of the secondary "
+                                                                            "highlight, each 0..4. Default white."}})},
+                           {"wrap", Json::object({{"type", "number"},
+                                                  {"minimum", 0},
+                                                  {"maximum", 1},
+                                                  {"description", "0..1: how far the diffuse light wraps past the "
+                                                                  "terminator. Default 0.3."}})},
+                           {"flowMap", Json::object({{"type", "boolean"},
+                                                     {"description", "The strand direction is the RG of the "
+                                                                     "renderer's normal map (hair strand texture) "
+                                                                     "instead of the mesh tangent. Default false."}})},
+                           {"rotation", Json::object({{"type", "number"},
+                                                      {"minimum", -360},
+                                                      {"maximum", 360},
+                                                      {"description", "Degrees that turn the strand direction round "
+                                                                      "the normal; 90 for hair cards whose strands "
+                                                                      "run along v (hair_cards). 0: the mesh "
+                                                                      "tangent."}})}})}})}})}});
     const Json texturingProps = model_material_texturing_schema_properties();
     for (auto it = texturingProps.begin(); it != texturingProps.end(); ++it)
         material["properties"][it.key()] = it.value();
