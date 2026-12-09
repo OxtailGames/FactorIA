@@ -1058,6 +1058,23 @@ Result<AiConfig> parse_config(const Json& j, std::string_view sourceName) {
         }
         cfg.limits.askAboveUsd = num(*l, "askAboveUsd", cfg.limits.askAboveUsd);
         if (const Json* fl = child(*l, "folderLocks"); fl && fl->is_boolean()) cfg.limits.folderLocks = fl->get<bool>();
+        cfg.limits.maxAgentDepth =
+            static_cast<int>(std::clamp(num(*l, "maxAgentDepth", cfg.limits.maxAgentDepth), -1e6, 1e6));
+        cfg.limits.escalateAfterFailures =
+            static_cast<int>(std::clamp(num(*l, "escalateAfterFailures", cfg.limits.escalateAfterFailures), -1e6, 1e6));
+        cfg.limits.maxEscalations =
+            static_cast<int>(std::clamp(num(*l, "maxEscalations", cfg.limits.maxEscalations), -1e6, 1e6));
+        const auto bring_in = [&](const char* key, int& value, int lo, int hi) {
+            if (value >= lo && value <= hi) return;
+            const int used = std::clamp(value, lo, hi);
+            cfg.warnings.push_back(std::string(sourceName) + ": limits." + key + " is " + std::to_string(value) +
+                                   "; it runs from " + std::to_string(lo) + " to " + std::to_string(hi) + ", so " +
+                                   std::to_string(used) + " is used.");
+            value = used;
+        };
+        bring_in("maxAgentDepth", cfg.limits.maxAgentDepth, 0, kMaxAgentDepthCap);
+        bring_in("escalateAfterFailures", cfg.limits.escalateAfterFailures, 0, 100);
+        bring_in("maxEscalations", cfg.limits.maxEscalations, 0, kMaxEscalationsCap);
         if (cfg.limits.maxConcurrentRuns < 1 || cfg.limits.maxConcurrentRuns > kMaxConcurrentRunsCap) {
             cfg.warnings.push_back(std::string(sourceName) + ": limits.maxConcurrentRuns is " +
                                    std::to_string(cfg.limits.maxConcurrentRuns) + "; the editor runs between 1 and " +
@@ -1335,7 +1352,10 @@ Json config_to_json(const AiConfig& cfg, bool redactKeys) {
                                   {"folderLocks", cfg.limits.folderLocks},
                                   {"maxAssetCostUsd", Json::object({{"perRun", cfg.limits.maxAssetCostPerRunUsd},
                                                                     {"perDay", cfg.limits.maxAssetCostPerDayUsd}})},
-                                  {"askAboveUsd", cfg.limits.askAboveUsd}});
+                                  {"askAboveUsd", cfg.limits.askAboveUsd},
+                                  {"maxAgentDepth", cfg.limits.maxAgentDepth},
+                                  {"escalateAfterFailures", cfg.limits.escalateAfterFailures},
+                                  {"maxEscalations", cfg.limits.maxEscalations}});
     return out;
 }
 

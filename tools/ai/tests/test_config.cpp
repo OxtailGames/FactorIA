@@ -76,6 +76,22 @@ TEST_CASE("config parsing merges over defaults") {
     REQUIRE(nolock);
     CHECK_FALSE(nolock->limits.folderLocks);
     CHECK(config_to_json(*nolock)["limits"]["folderLocks"] == false);
+    // limits.maxAgentDepth, escalateAfterFailures and maxEscalations: defaults 2, 2, 1; out of range brought in with a warning
+    CHECK(cfg->limits.maxAgentDepth == 2);
+    CHECK(cfg->limits.escalateAfterFailures == 2);
+    CHECK(cfg->limits.maxEscalations == 1);
+    auto esc = parse_config(
+        Json::parse(R"({"limits":{"maxAgentDepth":1,"escalateAfterFailures":0,"maxEscalations":3}})"), "esc.json");
+    REQUIRE(esc);
+    CHECK(esc->limits.maxAgentDepth == 1);
+    CHECK(esc->limits.escalateAfterFailures == 0);
+    CHECK(esc->limits.maxEscalations == 3);
+    CHECK(config_to_json(*esc)["limits"]["maxEscalations"] == 3);
+    auto deep = parse_config(Json::parse(R"({"limits":{"maxAgentDepth":99,"maxEscalations":99}})"), "deep.json");
+    REQUIRE(deep);
+    CHECK(deep->limits.maxAgentDepth == kMaxAgentDepthCap);
+    CHECK(deep->limits.maxEscalations == kMaxEscalationsCap);
+    CHECK(deep->warnings.size() >= 2);
     // orchestrator: only provider given => Anthropic default model/effort
     CHECK(cfg->role("orchestrator").model == "claude-opus-5-5");
     CHECK(cfg->role("orchestrator").effort == "xhigh");

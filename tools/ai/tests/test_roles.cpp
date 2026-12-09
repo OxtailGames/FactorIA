@@ -745,3 +745,12 @@ TEST_CASE("read-only: the game reviewer may run play.auto and its prompt makes i
     CHECK(review_task(kRoleReviewer, "").find("play_auto") != std::string::npos);
     CHECK(review_task(kRoleArtCritic, "").find("play_auto") == std::string::npos);
 }
+
+TEST_CASE("ai_run is withheld from a CLI agent past maxAgentDepth and below depth 0 over the editor's endpoint") {
+    CHECK(cli_offers_ai_run(true, 0, true));          // the orchestrator over the editor's endpoint
+    CHECK(cli_offers_ai_run(true, 1, false));         // a sub-agent over stdio: the depth travels in the environment
+    CHECK_FALSE(cli_offers_ai_run(true, 1, true));    // a sub-agent over HTTP: the depth cannot travel
+    CHECK_FALSE(cli_offers_ai_run(false, 2, false));  // depth >= maxAgentDepth: may_delegate said no
+    CommandRegistry reg = roles_registry();
+    CHECK(contains(cli_disallowed_tools(reg, kRoleWorker, cli_offers_ai_run(true, 1, true)), "mcp__factoria__ai_run"));
+}

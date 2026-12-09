@@ -162,6 +162,8 @@ copied): `scene.import_ascii` (authoring, can write a scene file) and `scene.pla
   `artCritic` and `reviewer` are read-only critics of the art and of the game. Defaults: Claude Opus 5.5 (`orchestrator`
   `xhigh`; `artist`, `artCritic` and `reviewer` `high`), Claude Sonnet 5.5 (`worker` and `audio`, `medium`), Claude
   Haiku 5.5 (`fast`, `max`); configurable per role.
+  Delegation nests up to `limits.maxAgentDepth` (default 2); a role that fails the same task `limits.escalateAfterFailures`
+  times in a row moves to the next stronger model of its provider (`stronger_model`, models.cpp; `AgentSession::run_role`).
 
 ## ENGINE_FEEDBACK.json (the improvement loop)
 

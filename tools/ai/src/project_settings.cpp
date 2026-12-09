@@ -69,8 +69,9 @@ SettingSource ResolvedAiConfig::source_of(std::string_view pointer) const {
 
 namespace {
 
-const char* const kLimitKeys[] = {"maxTurns",          "maxCostUsd",  "maxTotalTokens",  "stuckAfterSeconds",
-                                  "maxConcurrentRuns", "folderLocks", "maxAssetCostUsd", "askAboveUsd"};
+const char* const kLimitKeys[] = {
+    "maxTurns",        "maxCostUsd",  "maxTotalTokens", "stuckAfterSeconds",     "maxConcurrentRuns", "folderLocks",
+    "maxAssetCostUsd", "askAboveUsd", "maxAgentDepth",  "escalateAfterFailures", "maxEscalations"};
 const char* const kAssetCostKeys[] = {"perRun", "perDay"};
 const char* const kRoleKeys[] = {"enabled",   "provider",         "model",     "effort",
                                  "maxTokens", "maxContextTokens", "toolGroups"};
@@ -198,7 +199,10 @@ Json settings_view(const AiConfig& cfg) {
                                    {"folderLocks", cfg.limits.folderLocks},
                                    {"maxAssetCostUsd", Json::object({{"perRun", cfg.limits.maxAssetCostPerRunUsd},
                                                                      {"perDay", cfg.limits.maxAssetCostPerDayUsd}})},
-                                   {"askAboveUsd", cfg.limits.askAboveUsd}});
+                                   {"askAboveUsd", cfg.limits.askAboveUsd},
+                                   {"maxAgentDepth", cfg.limits.maxAgentDepth},
+                                   {"escalateAfterFailures", cfg.limits.escalateAfterFailures},
+                                   {"maxEscalations", cfg.limits.maxEscalations}});
     Json assets = Json::object();
     for (MediaKind k : kMediaKinds) {
         auto it = cfg.assets.find(media_kind_name(k));
