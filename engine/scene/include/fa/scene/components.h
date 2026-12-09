@@ -1116,6 +1116,43 @@ struct Vfx {
     VfxRuntime rt;
 };
 
+// ------------------------------------------------------------ timeline ---
+struct TimelineDoc;  // a timeline document (timeline.h)
+
+// What the timeline system (timeline.h) keeps per Timeline at run time. Never serialized. Copying it gives an EMPTY state (a copy
+// starts its timeline again), moving it keeps the state.
+struct TimelineRuntime {
+    TimelineRuntime() = default;
+    TimelineRuntime(const TimelineRuntime&) {}
+    TimelineRuntime& operator=(const TimelineRuntime& o) {
+        if (this != &o) *this = TimelineRuntime();
+        return *this;
+    }
+    TimelineRuntime(TimelineRuntime&&) noexcept = default;
+    TimelineRuntime& operator=(TimelineRuntime&&) noexcept = default;
+
+    std::shared_ptr<const TimelineDoc> doc;  // the version of the document this play started with
+    std::string loadedPath;                  // the `path` the document was loaded for (a different `path` starts over)
+    bool tried = false;                      // loadedPath was tried (a file that failed is not read again every step)
+    bool seen = false;                       // the system has looked at this Timeline (autoplay applied)
+    bool finished = false;  // the timeline ran to its end (or was stopped): `playing` set true again restarts it
+    bool started = false;   // the first step of this play ran (the items at time 0 have fired)
+};
+
+// A timeline placed in the scene: plays the document `path` (a *.timeline.json, docs/animation/ANIMATION_TIMELINE.md): property
+// tracks move fields of entities (a camera track moves the Camera), and cards, fades, sounds, music, events and commands happen at
+// their time. It is how a game plays its trailer or a cut-scene.
+struct Timeline {
+    std::string path;       // project path of the *.timeline.json; changing it starts that timeline from the beginning
+    bool autoplay = false;  // start by itself when the system first sees this entity
+    bool loop = false;      // start again when the timeline ends
+    float speed = 1.0f;     // 1 = as written, 2 = twice as fast
+    bool playing = false;   // runtime: advancing; set true to start (from the start when it had ended), false to pause
+    float time = 0.0f;      // runtime: seconds into the timeline
+    float duration = 0.0f;  // runtime: length of the timeline in seconds; 0 until the document is read
+    TimelineRuntime rt;
+};
+
 // ------------------------------------------------------------------- 3D ---
 // The retro 3D look (M80.4, docs/rendering/RENDERING_RETRO3D.md): the whole-game defaults are SceneSettings.retro3d*, a MeshRenderer overrides
 // them field by field. MeshRenderer.affine and colorDither: inherit = the scene's value, off, on.

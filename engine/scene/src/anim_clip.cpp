@@ -802,6 +802,18 @@ Result<std::shared_ptr<const ClipAsset>> parse_anim_clip(const Json& json, std::
     return std::shared_ptr<const ClipAsset>(std::move(clip));
 }
 
+bool parse_clip_track(const Json& track, const std::string& pointer, float duration,
+                      const std::vector<ClipTrack>& earlier, ClipTrack& out, std::vector<ClipIssue>& issues) {
+    Parser p;
+    ClipAsset scratch;
+    scratch.tracks = earlier;
+    parse_track(p, track, pointer, duration, scratch);
+    issues.insert(issues.end(), p.issues.begin(), p.issues.end());
+    if (!p.issues.empty() || scratch.tracks.size() != earlier.size() + 1) return false;
+    out = std::move(scratch.tracks.back());
+    return true;
+}
+
 // =================================================================================================== loading ======
 
 namespace {
