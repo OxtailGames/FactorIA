@@ -58,6 +58,7 @@ TEST_CASE("tools/ai commands: every one declares exactly the capabilities of wha
         {"ai.plugin_install", {C::Read, C::WriteAnywhere, C::Process, C::Network}},
         {"ai.run", agentRun},
         {"review.fix_step", agentRun},
+        {"review.build_to", agentRun},
         {"ai.review", agentRun},
         {"ai.review_feedback", generate},
         {"ai.reviews", reads},
