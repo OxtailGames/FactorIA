@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.51](chang
 
 ## Unreleased
 
+- **Who uses an asset (M87).** `project.graph` answers from the references between files: what a file uses and what uses it (with the JSON pointer or script line), the assets nothing reaches, and what a rename or a delete would leave pointing nowhere. The Project panel's delete question lists those references first.
+
 ## 0.52.0
 
 Timelines (M86): a `*.timeline.json` document that puts camera and entity moves, animations, text cards with per-word timing, fades, sounds, music, script events and allowed commands on one clock; it plays in the game and records to video, and the editor's Timeline panel edits it with undo. `audio.beats` finds the beats and bars of any music, `timeline.snap` moves cuts onto them, and `video.check` and `play.check` find black or frozen stretches, unreadable text, unsafe margins and bad sound levels in a recording without anyone watching.
