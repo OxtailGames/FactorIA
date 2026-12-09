@@ -2094,8 +2094,13 @@ Json Engine::state(const Json& query) {
     std::vector<Entity> list;
     Json missing = Json::array();
     if (query.contains("entities") && query["entities"].is_array()) {
+        std::size_t at = 0;
         for (const Json& id : query["entities"]) {
-            if (!id.is_string()) continue;
+            if (!id.is_string())
+                throw CommandError("invalid_argument",
+                                   "/entities/" + std::to_string(at) + " is " + id.dump() + ", not an entity id.",
+                                   "Give a list of entity id strings, e.g. {\"entities\":[\"hero\",\"door\"]}.");
+            ++at;
             Entity e = w.find(id.get<std::string>());
             if (e)
                 list.push_back(e);

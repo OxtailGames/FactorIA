@@ -1280,9 +1280,9 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "`textScale` is the text size option (ui.set_text_scale) and `uiScale` the interface scale "
          "(ui.set_scale); every rect already includes both. `tooltip` is the tooltip on screen now "
          "({title, lines, rect, source, widget}, rect in pixels) or null (docs/MENUS.md, \"Tooltips\"). "
-         "`within` lists only that widget and the widgets under it in the scene hierarchy. `complete` is false "
-         "when something could not be listed (`missing` says how many, `hint` what to do): never read an "
-         "incomplete list as \"not there\".",
+         "`within` lists only that widget and the widgets under it in the scene hierarchy. `complete` is true "
+         "today (every visible widget is listed) and is kept for a future cap: if it is ever false, never read "
+         "the list as \"not there\".",
          parse_schema(R"({"type":"object","properties":{
                "within":{"type":"string","description":"Entity id of a widget: list only it and the widgets under it (its children, their children...), in the same order. An id that is no listed widget is an error that suggests the widget ids."}}})"),
          true, "ui"},
@@ -1303,7 +1303,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                                        (root ? "not a UI widget, and has none under it, that is active in "
                                                "the hierarchy."
                                              : "no entity."),
-                                   did_you_mean(id, ids));
+                                   ids.empty() ? "This scene has no UI widgets; ui.state {} lists them."
+                                               : did_you_mean(id, ids));
             }
             state["textScale"] = engine.text_scale();
             state["uiScale"] = engine.ui_scale();

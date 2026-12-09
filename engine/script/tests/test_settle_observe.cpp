@@ -186,6 +186,15 @@ test("a finite tween that still runs holds settle back, an endless one is named"
   expect(m).toContain("tween on a plain object (y) repeats forever (repeat: Infinity)");
   expect(m).toContain("widget 'start' rect");
 });
+test("a finite tween under a game pause does not hold settle back: nothing is going to move it", () => {
+  fa.call("fake.mode", {});
+  const o = { x: 0 };
+  tween(o, { x: 1 }, { duration: 1 });
+  game.paused = true;
+  expect(game.settle({ timeoutMs: 1000, quietMs: 100 }).frames).toBe(6);
+  expect(o.x).toBe(0);
+  game.paused = false;
+});
 test("within reaches ui.state", () => {
   fa.call("fake.mode", { uiFrames: -1 });
   expect(message(() => game.settle({ timeoutMs: 200, quietMs: 100, within: "menu_panel" }))).toContain("widget 'menu_panel' rect");
@@ -214,7 +223,7 @@ test("bad arguments teach", () => {
 });
 )JS");
     CHECK(rep.ok());
-    CHECK(rep.passed == 7);
+    CHECK(rep.passed == 8);
 }
 
 TEST_CASE("game.observe: the scene, the widgets, the chosen keys, the errors and what could not be seen") {

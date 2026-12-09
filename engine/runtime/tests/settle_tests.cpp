@@ -163,6 +163,11 @@ test("second test", () => { game.loadJson(main); game.step(1); game.expectSeen({
     Engine e;
     std::string err;
     REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    if (!e.renderer()) {
+        MESSAGE("no GPU here (no EGL / Mesa): no failure picture can be saved");
+        e.shutdown();
+        return;
+    }
     auto t = e.commands().call("project.test", Json::object());
     REQUIRE_MESSAGE(t.ok, t.error.dump());
     REQUIRE(t.result["cases"].size() == 6);

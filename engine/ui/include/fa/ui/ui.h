@@ -315,8 +315,8 @@ public:
     // clips the widget away entirely, or for a TouchStick / TouchButton that is not shown.
     // Screen-space Text entities follow the widgets, as {id, kind: "Text", rect, text, ...}; `measure` sizes their rect.
     // `within` (not kNullEntity): only that entity and the ones under it in the scene hierarchy are listed, in the same order.
-    // The result also has `complete`: false, with `missing` (how many) and a `hint`, when a screen-space Text could not be
-    // listed because it has no rectangle yet (no layout has run for it).
+    // The result also has `complete`, always true today: every active widget and screen-space Text with text is listed
+    // (the field is kept so a future cap can say "cut" without changing the shape).
     Json state(const World& world, Vec2 designSize, const VisualMeasure& measure = {},
                Entity within = kNullEntity) const;
 

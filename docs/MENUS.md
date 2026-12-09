@@ -151,9 +151,8 @@ What the command does, file by file; do it by hand when you want to see each fil
    layout), `factoria validate`, a screenshot of the menu (`factoria run --headless --frames 3 --screenshot-at 2`),
    and a test that drives the menus with the pad, such as `tests/recipe.test.js` (`docs.read menu-kit/tests/recipe.test.js`) and `tests/keyboard.test.js` at the end of this page. `ui.state` lists every
    widget with its rectangle, focus and value. `ui.state {"within": "menu"}` lists only that widget and the widgets under it in the
-   scene hierarchy (an id that is no widget is an error that suggests the widget ids). The result has `complete`: false, with
-   `missing` and a `hint`, when a widget could not be listed (a screen-space Text with text that has no rectangle): a test must
-   never read an incomplete list as "not there". `game.state` has `complete` too: false when `maxEntities` cut the entity list
+   scene hierarchy (an id that is no widget is an error that suggests the widget ids). The result has `complete`, true today because
+   every visible widget is listed (kept so a future cap can say "cut"): a test must never read `complete: false` as "not there". `game.state` has `complete` too: false when `maxEntities` cut the entity list
    (`truncated`) or an asked entity does not exist (`missingEntities`).
 
 ## The files
