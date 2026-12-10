@@ -973,7 +973,8 @@ void Renderer::begin_frame() {
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
-    impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
+    if (feature_on(player_features(), Feature::Upscalers))
+        impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
 }
 
 void Renderer::note_commit() {
@@ -2096,7 +2097,8 @@ void Renderer::Impl::render(World& world, float dt) {
     vendorFrameImpl = render::UpscaleImpl::Stretch;
     outStorage = false;
     int wantedPhases = 0;
-    if (upscale_active()) {
+    // Upscalers (M89): the whole block is about temporal, MetalFX and vendor frames; the spatial upscaler needs none of it.
+    if (feature_on(player_features(), Feature::Upscalers) && upscale_active()) {
         render::UpscalerCaps oneCamera = upscaler_caps();
         oneCamera.multiCamera = false;
         const render::UpscalerMode oneCameraMode = render::effective_upscaler_mode(upscaler, oneCamera);
@@ -2126,7 +2128,8 @@ void Renderer::Impl::render(World& world, float dt) {
     const bool oneFullCamera = lastCams.size() == 1 && lastCams.front().fullViewport();
     // The history of the output size is made before the cameras are jittered: a budget or a GPU that refuses it decides this frame (no jitter,
     // the spatial upscaler), not the frame after a jittered picture that nothing resolves.
-    if (wantedPhases > 0 && oneFullCamera && !taa.reserve_upscale(gpu.device(), targetW, targetH, postSerial)) {
+    if (feature_on(player_features(), Feature::Upscalers) && wantedPhases > 0 && oneFullCamera &&
+        !taa.reserve_upscale(gpu.device(), targetW, targetH, postSerial)) {
         wantedPhases = 0;
         mfxFrame = false;
         vendorFrameImpl = render::UpscaleImpl::Stretch;

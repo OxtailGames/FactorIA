@@ -798,35 +798,38 @@ void Renderer::Impl::run_upscale(Target& out, const PassContext& c) {
     // The implementation follows the effective mode (pixel art is stretch there): the one place that decides it. Temporal draws on the
     // frame render() jittered for it (temporalFrame); a temporal mode on a frame that was not (the stage came up between the two) and a
     // temporal picture that cannot be made fall to the spatial upscaler, as the effective mode does.
+    // Without Upscalers (M89) only the stretch and spatial upscalers exist: the guards below keep the temporal, MetalFX and vendor code out
+    // of a player that has none of them (they fold in a fixed build).
+    const bool up = feature_on(player_features(), Feature::Upscalers);
     const render::UpscalerMode mode = effective_upscaler_mode();
     const int vendorIndex = render::vendor_impl_index(vendorFrameImpl);
-    if (temporalFrame)
+    if (up && temporalFrame)
         upscaleImpl = vendorIndex >= 0 && !vendorFailed[vendorIndex] ? vendorFrameImpl
                       : mfxFrame && !mfxFailed                       ? UpscaleImpl::MetalFx
                                                                      : UpscaleImpl::Temporal;
     else if (mode == render::UpscalerMode::Stretch)
         upscaleImpl = UpscaleImpl::Stretch;
     else
-        upscaleImpl = mode == render::UpscalerMode::MetalFx ? UpscaleImpl::MetalFx : UpscaleImpl::Spatial;
-    if (temporalFrame) {
+        upscaleImpl = up && mode == render::UpscalerMode::MetalFx ? UpscaleImpl::MetalFx : UpscaleImpl::Spatial;
+    if (up && temporalFrame) {
         in.jitter[0] = upscaleTaa.jitterPx.x;
         in.jitter[1] = upscaleTaa.jitterPx.y;
     }
     // MetalFX first (its temporal scaler on a jittered frame, its spatial one on the others); a frame it cannot draw falls to the temporal
     // upscaler when the frame is jittered, then to the spatial one, as the effective mode lists them.
-    if (upscaleImpl == UpscaleImpl::MetalFx && !metalfx_upscale(in, src, out, c))
+    if (up && upscaleImpl == UpscaleImpl::MetalFx && !metalfx_upscale(in, src, out, c))
         upscaleImpl = temporalFrame ? UpscaleImpl::Temporal : UpscaleImpl::Spatial;
     // A vendor SDK (M78) draws the jittered frame through its provider; a frame it cannot draw (and its failure for good) falls to the
     // temporal upscaler, which the jittered frame suits, then to the spatial one.
-    if (render::vendor_impl_index(upscaleImpl) >= 0 && !vendor_upscale(upscaleImpl, in, src, out, c))
+    if (up && render::vendor_impl_index(upscaleImpl) >= 0 && !vendor_upscale(upscaleImpl, in, src, out, c))
         upscaleImpl = temporalFrame ? UpscaleImpl::Temporal : UpscaleImpl::Spatial;
     // A provider that failed for good draws no more frames: its preparation images are not kept either (frame generation apart, which reads
     // the two images after this pass).
     const int keptVendor = render::vendor_impl_index(vendorFrameImpl);
     const bool vendorDrawing = keptVendor >= 0 && !vendorFailed[keptVendor];
-    if (mode != render::UpscalerMode::MetalFx && !vendorDrawing && !framegen.wants_dispatch())
+    if (up && mode != render::UpscalerMode::MetalFx && !vendorDrawing && !framegen.wants_dispatch())
         free_mfx_images();  // another mode: the two images of its preparation pass are not kept (the vendor SDKs use them too)
-    if (upscaleImpl == UpscaleImpl::Temporal && !temporal_upscale(in, out, c))
+    if (up && upscaleImpl == UpscaleImpl::Temporal && !temporal_upscale(in, out, c))
         upscaleImpl = UpscaleImpl::Spatial;  // no history to make: this frame is upscaled spatially
     switch (upscaleImpl) {
         case UpscaleImpl::Stretch: stretch_upscale(in, out, c); break;

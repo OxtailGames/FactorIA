@@ -3290,7 +3290,7 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     d.mat = mi.material && mi.material->ok && !lacks ? mi.material : nullptr;
     // A part whose standard material has alphaMode "clip" (glTF MASK) is drawn with the engine's clip programs; a material of the
     // MeshRenderer takes precedence (its own alphaMode decides). null when the GPU rejected them: the part is drawn opaque.
-    if (!d.mat && !d.error && part.alphaClip) {
+    if (mesh3d_on() && !d.mat && !d.error && part.alphaClip) {
         d.mat = clipMaterial.get(gpu.device());
         d.clip = d.mat != nullptr;
     }

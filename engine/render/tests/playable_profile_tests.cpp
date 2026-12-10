@@ -8,9 +8,11 @@
 #include <vector>
 
 #include "fa/core/features.h"
+#include "fa/render/compute.h"
 #include "fa/render/raytracing.h"
 #include "fa/render/upscaler.h"
 #include "frame_graph.h"
+#include "render_features.h"
 #include "render_upscale.h"
 #include "renderer_test_access.h"
 
@@ -213,4 +215,39 @@ TEST_CASE("playable profile: without ComputeShaders the compute calls say they a
     CHECK_FALSE(g.renderer.compute().available(&why));
     CHECK(why.find("not in this player") != std::string::npos);
     CHECK(why.find("playable") != std::string::npos);
+}
+
+TEST_CASE("playable profile: the feature report cuts the custom post, motion vector and temporal upscaler rows") {
+    render::FeatureEnv env;
+    env.backend = render::FeatureBackend::Gl;
+    env.halfTargets = env.sampledDepth = env.r11g11b10 = env.compute = env.float32 = true;
+    const char* rows[] = {"postMaterials", "motionVectors", "temporalUpscaler"};
+    for (const char* name : rows) {
+        const int i = render::find_feature(name);
+        REQUIRE(i >= 0);
+        CHECK(render::feature_supported(env, i));
+        ProfileScope scope(FeatureSet::playable());
+        std::string why;
+        CHECK_FALSE(render::feature_supported(env, i, &why));
+        CHECK(why.find("not in this player") != std::string::npos);
+    }
+    // The spatial upscaler stays (dynamic resolution uses it).
+    ProfileScope scope(FeatureSet::playable());
+    CHECK(render::feature_supported(env, render::find_feature("spatialUpscaler")));
+}
+
+TEST_CASE("playable profile: a model preload has nothing to prepare without Mesh3D") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string path = "assets/never_made_preload.glb";
+    CHECK_FALSE(g.renderer.background_cached(path, Renderer::BackgroundKind::Model));
+    ProfileScope scope(FeatureSet::full().without(Feature::Mesh3D));
+    CHECK(g.renderer.background_cached(path,
+                                       Renderer::BackgroundKind::Model));  // the loader skips it: no decode, no mesh
+    // A caller that asks for the work anyway gets the teaching error from its read, never a decoded mesh.
+    Renderer::BackgroundWork w = g.renderer.background_work(path, Renderer::BackgroundKind::Model);
+    REQUIRE(static_cast<bool>(w.read));
+    auto f = w.read();
+    REQUIRE_FALSE(f);
+    CHECK(f.error().message.find("not in this player") != std::string::npos);
 }
