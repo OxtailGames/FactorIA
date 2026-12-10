@@ -642,7 +642,14 @@ TEST_CASE("compare: the latest request is the one that shows, and a document com
     make_far_box(p);
     REQUIRE_MESSAGE(p.model->save().ok, "bake");
     REQUIRE(p.model->baked_path() == "assets/models/t.glb");
-    ModelerCompare c(p.dir.string());  // async: the loads run in a worker
+    // The VFS holds this project, as in the editor, so the loads run in a worker (start() loads inline otherwise).
+    const stdfs::path oldRoot = fs::project_root();
+    fs::set_project_root(p.dir);
+    struct RootBack {
+        stdfs::path root;
+        ~RootBack() { fs::set_project_root(root); }
+    } rootBack{oldRoot};
+    ModelerCompare c(p.dir.string());
     c.open(kModel, "assets/models/far.model.json");
     c.open(kModel, "assets/models/t.glb");  // replaces the first request while it may still run
     c.settle();

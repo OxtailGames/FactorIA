@@ -343,7 +343,7 @@ Json compare_models(const std::string& projectDir, const Json& a) {
     vo.center = frame.center;
     vo.radius = frame.radius;
     vo.supersample = 2;
-    int row = 0, y = kHeader;
+    int y = kHeader;
     for (const std::string& view : views) {
         const ViewDef* def = nullptr;
         for (const ViewDef& d : kViews)
@@ -369,7 +369,6 @@ Json compare_models(const std::string& projectDir, const Json& a) {
             }
             viewList.push_back(
                 Json::object({{"view", view}, {"mode", modeName}, {"yaw", def->yaw}, {"pitch", def->pitch}}));
-            ++row;
             y += cell + kStrip + key + kPad;
         }
     }
