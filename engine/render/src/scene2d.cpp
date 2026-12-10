@@ -871,6 +871,11 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
                 r1 = std::min(h - 1, int(std::ceil(maxB)) + 1);
             }
         }
+        // Animated tiles: the frame every animated tile index shows now (the engine clock, so a paused or recorded game shows
+        // the same frame). Null when the map has none; the cells are then drawn as they are.
+        TileAnimTable animScratch;
+        const TileAnimTable* anim =
+            tile_anim_table(f.tileAnims, e.bits(), tm.tileAnimations, world.time() * 1000.0, animScratch);
         // The rows r0..r1, in order, into `out` (the list of this pass, or a chunk's own list whose quads join it).
         auto emit_rows = [&](QuadList& out, int rowFrom, int rowTo) {
             QuadEmitter em{out, m, false, pack_color(tmColor), kModeTextured, 0};
@@ -878,7 +883,8 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
                 for (int c = c0; c <= c1; ++c) {
                     const int value = tilemap_tile_at(tm, grid, c, r);
                     if (value < 0) continue;
-                    const int idx = tile_index(value), flags = tile_flags(value);
+                    const int idx = anim ? anim->frame_of(tile_index(value)) : tile_index(value),
+                              flags = tile_flags(value);
                     float x0, x1, y0, y1;
                     if (iso) {
                         x0 = float(c - r) * isoHw - isoHw;

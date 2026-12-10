@@ -494,6 +494,14 @@ TEST_CASE("tile animations: parse and errors") {
     REQUIRE_FALSE(first.ok());
     CHECK(first.error().message.rfind("/tileAnimations/0/frames:", 0) == 0);
 
+    // the renderer's reader keeps the good entries and skips the others
+    const auto lenient = parse_tile_animations_lenient(Json::parse(
+        R"([{"tile":1,"frames":[{"tile":2,"ms":50}]},{"tile":3,"frames":[]},"x",{"tile":4,"frames":[{"tile":5,"ms":10}]}])"));
+    REQUIRE(lenient.size() == 2);
+    CHECK(lenient[0].tile == 1);
+    CHECK(lenient[1].tile == 4);
+    CHECK(parse_tile_animations_lenient(Json(5)).empty());
+
     // hostile: too many frames, too many entries, deep values
     Json frames = Json::array();
     for (int i = 0; i < 5000; ++i) frames.push_back(Json::parse(R"({"tile":1,"ms":1})"));

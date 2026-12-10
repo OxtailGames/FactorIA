@@ -2044,6 +2044,7 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
     fr.warnedSpriteMesh = &warnedSpriteMesh;
     fr.warnedGradientStops = &warnedGradientStops;
     fr.shadowCache = &shadowCache;
+    fr.tileAnims = &tileAnimCache;
     fr.ramps = &ramps;
     fr.viewFlipV = gpu.is_gl();
     fr.viewImage = [this](std::uint64_t key, int w, int h) { return view_image(key, w, h); };
@@ -2177,6 +2178,7 @@ void Renderer::Impl::render(World& world, float dt) {
     collect_targets(
         world);          // before any gather: the textures "target:<name>" exist when a Sprite or a mesh asks for them
     ++shadowCache.tick;  // one per drawn frame, not per camera: every camera of this frame keeps the rows it reads
+    tileAnimCache.begin_frame();
     assets->begin_material_frame();  // the sets of values 2D items use with a material (Assets::sprite_material)
     ramps.begin_frame();
     if (world.scene_path() != lights2dScene) {
