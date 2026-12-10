@@ -330,6 +330,14 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
 // After the notices: zips the page (and config.json) of a playable export into `zipFile`, and nothing else (no notices file, no
 // disclosure: the page carries the licenses inside).
 Result<void> zip_playable(const stdfs::path& outRoot, const stdfs::path& zipFile, ExportReport& report);
+// Last step of a playable export (after the zip): runs the checks of every network (or the named one) over what was written and
+// fills report.playable["checks"] and ["networkTable"]; removes the zip of an earlier export of this game when this one is a single
+// html page. Findings are warnings in the report; a failure to read what was written is an error.
+Result<void> finish_playable(const ExportOptions& options, const PlayableTarget& target, const Project& p,
+                             const stdfs::path& outRoot, ExportReport& report);
+// With options.strict and a named network: the error to return when a finding of that network has severity error (the table and the
+// findings are in its message; the files stay on disk). Empty otherwise.
+std::optional<Error> playable_strict_error(const ExportOptions& options, const ExportReport& report);
 
 // The pieces of the single-file page that the playable page (export_playable.cpp) builds from too (export_web.cpp).
 // Replaces {{name}} in one pass; names without a value stay as they are and are listed in `unknown`.

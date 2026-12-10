@@ -352,6 +352,8 @@ Command make_export_command() {
          "= "
          "only when the game ends)."},
         {"no-hint-hand", "", "playable: no pointing hand over the game before the first touch."},
+        {"strict", "",
+         "playable with --network: fail (after writing the files) when a check of that network finds an error."},
         {"hint-x", "F",
          "playable: where the hint hand points, as a fraction of the page's width (0 to 1; default 0.5)."},
         {"hint-y", "F",
@@ -432,6 +434,7 @@ Command make_export_command() {
         eo.endCardIcon = !ctx.args.has("no-end-card-icon");
         eo.hintHand = !ctx.args.has("no-hint-hand");
         eo.installButton = !ctx.args.has("no-install-button");
+        eo.strict = ctx.args.has("strict");
         auto number_flag = [&](const char* name, double lo, double hi, double& out) {
             if (!ctx.args.has(name)) return;
             const std::string text = ctx.args.str(name);

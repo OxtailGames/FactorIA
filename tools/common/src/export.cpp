@@ -24,6 +24,7 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/ai_disclosure.h"
 #include "fa/tooling/audio_doc.h"
+#include "fa/tooling/export_playable_check.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/rig_bake.h"
 #include "fa/tooling/bundle.h"
@@ -1261,6 +1262,10 @@ std::vector<std::string> ExportReport::size_lines() const {
                      (mbit == kSpeeds[3] ? "" : ",");
         out.push_back(times + " (a host that does not gzip sends the raw total)");
     }
+    if (playable.is_object() && playable.contains("networkTable"))
+        for (std::string& line : playable_table_lines(
+                 Json::object({{"checkedOn", playable.value("checkedOn", "")}, {"table", playable["networkTable"]}})))
+            out.push_back(std::move(line));
     return out;
 }
 
@@ -1600,6 +1605,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (r.ok() && plan.playable && plan.playableTarget.zip)
         r = zip_playable(outRoot, plan.webZip,
                          report);  // the page and config.json only: the licenses are inside the page
+    if (r.ok() && plan.playable) r = finish_playable(options, plan.playableTarget, p, outRoot, report);
     if (r.ok() &&
         plan.appimage
             .enabled) {  // the folder is complete by now: a failed appimagetool leaves it, like a failed Gradle build leaves its project
@@ -1634,6 +1640,9 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     }
     report.outputDir = generic(outRoot);
     report.files = list_files(outRoot, platform == "android");
+    if (plan.playable)
+        if (auto strict = playable_strict_error(options, report))
+            return *strict;  // the files stay: the message says so
     return report;
 }
 
@@ -1763,6 +1772,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "maxSeconds":{"type":"integer","minimum":0,"maximum":600,"description":"Platform playable only: show the end card this many seconds after the first touch, when the game has not ended by itself. 0 (default) = only when the game calls playable.end(). The count starts at the first touch, never before; a network that forbids a timer (ironsource) ignores it."},
         "hintHand":{"type":"boolean","description":"Platform playable only: an animated pointing hand over the game until the first touch. Default true.","default":true},
         "hintPosition":{"type":"object","description":"Platform playable only: where the hint hand points, as fractions of the page. Default {\"x\":0.5,\"y\":0.65} (the middle, a little low).","properties":{"x":{"type":"number","minimum":0,"maximum":1,"description":"Fraction of the page's width, 0 = left edge."},"y":{"type":"number","minimum":0,"maximum":1,"description":"Fraction of the page's height, 0 = top edge."}},"additionalProperties":false},
+        "strict":{"type":"boolean","description":"Platform playable only, with `network`: when a check of that network finds an error (size over its limit, an outside address, a missing install call, a forbidden API, a missing orientation), the export returns an error AFTER it wrote the files (they stay on disk and the message holds the findings and the table). Default false: the findings are warnings in the report's playable.checks and the table of networks is in the size report. Without `network` it has no effect (every network is checked and none is blamed).","default":false},
         "installButton":{"type":"boolean","description":"Platform playable only: a small Install button, always visible after the first touch (the first touch itself never opens the store). Default true.","default":true},
         "singleFileMaxMb":{"type":"number","minimum":1,"maximum":256,"description":"With singleFile: the biggest page to write, in megabytes (1 MB = 1048576 bytes; a fraction such as 1.5 is accepted, rounded to the nearest byte), from 1 to 256 (below 1 is refused); the size is worked out from the files BEFORE the page is built, so a game over it fails fast. Default 64. Browsers get slow with pages over about 100 MB, a page of 256 MB is about the biggest string a browser's JavaScript can hold, and base64 makes every file a third bigger. The CLI flag is --single-file-max-mb."},
         "allowMissingPlugins":{"type":"boolean","description":"Leave out a native plugin whose build for the target platform is missing (plugins/<name>/<platform>/, see docs_read EXTENDING.md) instead of stopping the export. Works for optional and non-optional plugins: a warning names each one and the result lists them in pluginsLeftOut[]. The exported game runs without the plugin (scripts that call it fail unless it is \"optional\" in factoria.json and they check for it). A plugin is built only for the computer you build it on (platform.add_backend and CMake): get the other platforms' builds from CI or another machine. The CLI flag is --allow-missing-plugins.","default":false},
@@ -1837,6 +1847,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
             }
         }
         o.installButton = tooling_detail::arg_bool(args, "installButton", true);
+        o.strict = tooling_detail::arg_bool(args, "strict", false);
         if (o.singleFile && !o.platform.empty() && normalize_export_platform(o.platform) != "web" &&
             normalize_export_platform(o.platform) != "playable")
             throw CommandError("invalid_argument",

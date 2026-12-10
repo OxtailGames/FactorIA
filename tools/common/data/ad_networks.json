@@ -4,6 +4,7 @@
   "networks": [
     {
       "id": "google",
+      "checks": {"externalPolicy": "allowlist", "allowedExternalHosts": ["tpc.googlesyndication.com", "fonts.googleapis.com", "fonts.gstatic.com", "ajax.googleapis.com"], "requiredTokens": ["ExitApi.exit"], "requiredScript": "exitapi.js", "forbiddenApis": ["localStorage", "sessionStorage"], "orientationDeclared": true},
       "name": "Google Ads (App campaigns HTML5/Playable)",
       "maxBytes": 5242880,
       "measuredOn": "zip",
@@ -30,9 +31,7 @@
       ],
       "requiredHtml": "<!DOCTYPE html>, <html>, <body>; relative paths to files inside the ZIP; UTF-8; max 20 ZIPs per ad group",
       "orientation": "<meta name=\"ad.orientation\" content=\"portrait|landscape|portrait,landscape\"> in <head>, or <meta name=\"ad.size\" content=\"width=320,height=480\"> (portrait) / 480x320 (landscape); design responsively, full-screen",
-      "notes": "CONFLICT: a different official page (answer/7584219 'About HTML5 for App campaigns', and Web Designer validator page) was reported by the search tool as 1 MB / 40 files. The newer page 9981650 says 5 MB / 512 files. 9981650 used here; re-check which one is live. 9981650 names no validator; Google publishes the Google Web Designer 'Ad Validator' (support.google.com/webdesigner/answer/7375764) and a help article 'Fix issues with HTML5 assets for App campaigns'.",
-      "unverified": true,
-      "unverifiedWhy": "Two official Google pages disagree on max size (5 MB vs 1 MB) and file count (512 vs 40); only 9981650 was read in full, 7584219 only as a summary.",
+      "notes": "App campaigns: 5 MB and 512 files per zip (support.google.com/google-ads/answer/9981650 and 7584219, both read on 2026-12-10, the page title says \"HTML5/Playable ads for App campaigns\"). An older 1 MB / 40 files figure belongs to other Google ad products (display HTML5 ads) and is not used here. The Google Web Designer Ad Validator page was not read in full.",
       "validationTool": "Google Web Designer Ad Validator (https://support.google.com/webdesigner/answer/7375764) - page not fetched in full",
       "sources": [
         "https://support.google.com/google-ads/answer/9981650?hl=en",
@@ -42,6 +41,7 @@
     },
     {
       "id": "meta",
+      "checks": {"externalPolicy": "unknown", "allowedExternalHosts": [], "requiredTokens": ["FbPlayableAd", "onCTAClick"], "forbiddenApis": [], "orientationDeclared": false},
       "name": "Meta (Facebook/Instagram/Audience Network playable ads)",
       "maxBytes": 5242880,
       "measuredOn": "zip",
@@ -73,6 +73,7 @@
     },
     {
       "id": "applovin",
+      "checks": {"externalPolicy": "none", "allowedExternalHosts": [], "requiredTokens": ["mraid.open"], "forbiddenApis": [], "orientationDeclared": false},
       "name": "AppLovin (Axon)",
       "maxBytes": 5242880,
       "measuredOn": "html",
@@ -101,6 +102,7 @@
     },
     {
       "id": "unity_ads",
+      "checks": {"externalPolicy": "none", "allowedExternalHosts": [], "requiredTokens": ["mraid.open"], "forbiddenApis": [], "orientationDeclared": false},
       "name": "Unity Ads (Unity User Acquisition)",
       "maxBytes": 5242880,
       "maxBytesExclusive": true,
@@ -132,6 +134,7 @@
     },
     {
       "id": "ironsource",
+      "checks": {"externalPolicy": "https", "allowedExternalHosts": [], "requiredTokens": ["mraid.open"], "forbiddenApis": [], "orientationDeclared": false},
       "name": "ironSource (Unity LevelPlay / ironSource Exchange, MRAID tags)",
       "maxBytes": 4194304,
       "measuredOn": "html",
@@ -166,6 +169,7 @@
     },
     {
       "id": "mintegral",
+      "checks": {"externalPolicy": "unknown", "allowedExternalHosts": [], "requiredTokens": ["install"], "forbiddenApis": [], "orientationDeclared": false},
       "name": "Mintegral (Playturbo / Mindworks review)",
       "maxBytes": 5000000,
       "measuredOn": "zip",
@@ -195,6 +199,7 @@
     },
     {
       "id": "vungle",
+      "checks": {"externalPolicy": "unknown", "allowedExternalHosts": [], "requiredTokens": ["postMessage", "download"], "forbiddenApis": [], "orientationDeclared": false},
       "name": "Vungle / Liftoff",
       "maxBytes": 5242880,
       "measuredOn": "zip",
@@ -225,6 +230,7 @@
     },
     {
       "id": "tiktok",
+      "checks": {"externalPolicy": "allowlist", "allowedExternalHosts": ["sf16-muse-va.ibytedtos.com"], "requiredTokens": ["openAppStore"], "requiredScript": "playable-sdk.js", "forbiddenApis": [], "orientationDeclared": true},
       "name": "TikTok Ad Network (formerly Pangle)",
       "maxBytes": 5242880,
       "measuredOn": "zip",
@@ -245,7 +251,7 @@
         "any HTTP request"
       ],
       "orientation": "config.json at zip root, field playable_orientation: 0 either, 1 portrait only, 2 landscape only; must support several device types",
-      "notes": "Size 'smaller than 5MB (after compression)'. Main file index.html in the first-level directory. Exact js-sdk script URL not captured in the fetch summary. Store jumps are disabled in preview.",
+      "notes": "Size 'smaller than 5MB (after compression)'. Main file index.html in the first-level directory. The js-sdk script is https://sf16-muse-va.ibytedtos.com/obj/union-fe-nc-i18n/playable/sdk/playable-sdk.js (read on the network page on 2026-12-10); the page says the creator must allow access to it, so it is the one address a TikTok page may hold. Store jumps are disabled in preview.",
       "validationTool": "none; preview via Creative Library (QR / link) on a device",
       "sources": [
         "https://ads.tiktok.com/help/article/how-to-create-tiktok-pangle-playable-ads"
@@ -253,6 +259,7 @@
     },
     {
       "id": "moloco",
+      "checks": {"externalPolicy": "unknown", "allowedExternalHosts": [], "requiredTokens": [], "forbiddenApis": [], "orientationDeclared": false},
       "name": "Moloco (Playable / Interactive End Card)",
       "maxBytes": 5242880,
       "measuredOn": "html",

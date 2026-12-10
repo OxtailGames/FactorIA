@@ -91,7 +91,9 @@ struct ExportOptions {
     bool hintHand = true;              // a pointing hand over the canvas until the first touch
     double hintX = 0.5, hintY = 0.65;  // where the hand points, as fractions of the page's width and height
     bool installButton = true;         // a small Install button, always visible after the first touch
-    std::string outDir;                // parent folder of the export ("" = <projectDir>/build/export)
+    bool strict =
+        false;  // with a network named, an `error` finding of the checks makes the export fail AFTER it wrote the files
+    std::string outDir;    // parent folder of the export ("" = <projectDir>/build/export)
     bool release = false;  // android: builds the release APK/AAB (signed with export.android.signing; without a
                            // keystore it is an error unless allowDebugKey). linux/windows/macos: the game ships as
                            // ONE archive, game.pak, with the scripts as bytecode (export.scriptBytecode). ios: only
@@ -217,8 +219,8 @@ struct ExportProtect {
 struct ExportReport {
     std::string platform;  // "playable" for a playable export; empty for the others
     Json
-        playable;  // playable export: what was written, the network's rules the page follows and `checks` (empty: the size and API
-                   // checks of the network table come later)
+        playable;  // playable export: what was written, the network's rules the page follows and `checks` (the findings of
+                   // fa/tooling/export_playable_check.h) and `networkTable` (one row per network checked)
     std::string outputDir;  // absolute folder that was written
     std::string mode;       // android/ios: "prebuilt" or "source" (see above); web: where the player came from;
                             // empty for desktop exports

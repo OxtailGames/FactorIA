@@ -150,7 +150,7 @@ TEST_CASE("export playable: the page holds the ad wrapper, the options and no ad
     CHECK(r->playable.value("page", "") == "ad-test.html");
     REQUIRE(r->playable.contains("checks"));
     CHECK(r->playable["checks"].is_array());
-    CHECK(r->playable["checks"].empty());
+    CHECK(r->playable["networkTable"].size() == ad_networks()["networks"].size());  // no network named: all of them
     CHECK(r->playable["rules"].size() >= 4);
     CHECK(r->to_json()["playable"]["files"][0] == "ad-test.html");
     CHECK_FALSE(mentions(r->warnings, "for now"));
@@ -192,7 +192,8 @@ TEST_CASE("export playable: the network picks the install call, the meta tags an
         CHECK(r->playable.value("network", "") == row.id);
         CHECK(r->playable.value("installCall", "").find(row.call) == 0);
         CHECK(r->playable.value("package", "") == (row.zip ? "zip" : "html"));
-        CHECK(r->playable["checks"].empty());
+        CHECK(r->playable["checks"].is_array());
+        CHECK(r->playable["networkTable"].size() == 1);  // the network that was named
         const std::string page = testing::read_all(root / (row.zip ? "index.html" : "ad-test.html"));
         CHECK(config_of(page).value("network", "") == row.id);
         CHECK(config_of(page).value("orientation", "") == "portrait");
@@ -269,8 +270,8 @@ TEST_CASE("export playable: the orientation of factoria.json reaches Google's me
     }
 }
 
-TEST_CASE("export playable: what the page does not do for TikTok and Mintegral is a warning, and only loads from "
-          "outside are listed") {
+TEST_CASE("export playable: what the page does not do for Mintegral is a warning, and only loads from outside are "
+          "listed") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
     for (const char* id : {"tiktok", "mintegral", "applovin"}) {
@@ -279,9 +280,9 @@ TEST_CASE("export playable: what the page does not do for TikTok and Mintegral i
         o.network = id;
         auto r = export_project(o);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-        CHECK(mentions(r->warnings, "js-sdk") == (std::string(id) == "tiktok"));
+        CHECK_FALSE(mentions(r->warnings, "js-sdk"));  // the page includes TikTok's sdk itself
         CHECK(mentions(r->warnings, "zip it by hand") == (std::string(id) == "mintegral"));
-        CHECK(r->playable["externalScripts"].empty());
+        CHECK(r->playable["externalScripts"].size() == (std::string(id) == "tiktok" ? 1u : 0u));
         std::string rules;
         for (const Json& rule : r->playable["rules"]) rules += rule.get<std::string>() + "\n";
         CHECK((rules.find("js-sdk") != std::string::npos) == (std::string(id) == "tiktok"));
@@ -457,4 +458,94 @@ TEST_CASE("export playable: the command takes the options, and refuses them on a
         Json::object({{"platform", "playable"}, {"endCard", Json::object({{"titel", "x"}})}, {"dryRun", true}}));
     REQUIRE_FALSE(card.ok);
     CHECK(card.error.dump().find("title") != std::string::npos);
+}
+
+TEST_CASE("export playable: the report holds the findings and the table of networks") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp, "portrait");
+    // One network named: its row, and the size line of the report.
+    ExportOptions o = playable_options(tmp, proj);
+    o.network = "applovin";
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    INFO(r->playable["checks"].dump(2));
+    REQUIRE(r->playable["networkTable"].size() == 1);
+    CHECK(r->playable["networkTable"][0]["network"] == "applovin");
+    CHECK(r->playable["networkTable"][0]["verdict"] == "fits");
+    CHECK(r->playable.value("checkedOn", "") == ad_networks().value("checkedOn", ""));
+    std::string lines;
+    for (const std::string& l : r->size_lines()) lines += l + "\n";
+    CHECK(lines.find("Playable ad against each network") != std::string::npos);
+    CHECK(lines.find("applovin") != std::string::npos);
+    CHECK(r->to_json()["playable"].contains("networkTable"));
+
+    // No network: every network of the table has a row.
+    o = playable_options(tmp, proj);
+    r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->playable["networkTable"].size() == ad_networks()["networks"].size());
+    bool googleIssue = false;
+    for (const Json& f : r->playable["checks"])
+        googleIssue = googleIssue || (f.value("network", "") == "google" && f.value("severity", "") == "error");
+    CHECK(googleIssue);  // the page for no network has no exitapi.js tag
+}
+
+TEST_CASE("export playable: strict turns an error of the named network into an error after the files are written") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp, "portrait");
+    // A script of the game that uses the storage Google forbids.
+    testing::write_all(stdfs::path(proj) / "scripts" / "zz_save.js", "localStorage.setItem('a', '1');\n");
+    ExportOptions o = playable_options(tmp, proj);
+    o.network = "google";
+    auto r = export_project(o);  // not strict: a finding in the report
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    bool found = false;
+    for (const Json& f : r->playable["checks"])
+        found = found || (f.value("kind", "") == "forbidden_api" &&
+                          f.value("message", "").find("zz_save.js") != std::string::npos);
+    CHECK(found);
+
+    o.strict = true;
+    auto s = export_project(o);
+    REQUIRE_FALSE(s.ok());
+    CHECK(s.error().message.find("zz_save.js") != std::string::npos);
+    CHECK(s.error().message.find("strict is on") != std::string::npos);
+    CHECK(s.error().message.find("Playable ad against each network") != std::string::npos);
+    CHECK(stdfs::exists(stdfs::path(o.outDir) / "ad-test-playable" / "index.html"));  // the files are there
+    CHECK(stdfs::exists(stdfs::path(o.outDir) / "ad-test-playable.zip"));
+
+    // Another network does not forbid it; no network named blames none.
+    o.network = "applovin";
+    CHECK(export_project(o).ok());
+    o.network.clear();
+    CHECK(export_project(o).ok());
+    // strict belongs to playable only.
+    ExportOptions web = playable_options(tmp, proj);
+    web.platform = "web";
+    web.strict = true;
+    auto w = export_project(web);
+    REQUIRE_FALSE(w.ok());
+    CHECK(w.error().message.find("/strict") != std::string::npos);
+}
+
+TEST_CASE("export playable: the zip of an earlier export is removed when the next one is a single html page") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    ExportOptions o = playable_options(tmp, proj);
+    o.network = "google";
+    REQUIRE(export_project(o).ok());
+    const stdfs::path zip = stdfs::path(o.outDir) / "ad-test-playable.zip";
+    REQUIRE(stdfs::exists(zip));
+    o.network = "applovin";
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK_FALSE(stdfs::exists(zip));
+    CHECK(stdfs::exists(stdfs::path(r->outputDir) / "ad-test.html"));
+    // And back: the folder of the zip export has only the zip's files.
+    o.network = "tiktok";
+    r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(stdfs::exists(zip));
+    CHECK_FALSE(stdfs::exists(stdfs::path(r->outputDir) / "ad-test.html"));
+    CHECK(stdfs::exists(stdfs::path(r->outputDir) / "index.html"));
 }
