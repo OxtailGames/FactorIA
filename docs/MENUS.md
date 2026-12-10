@@ -128,8 +128,12 @@ file, the hash in `menu-kit.lock.json` and the kit's current file.
 | `not_added` | the lock has it and the game does not | `project.add_menu_kit {"parts":["<part>"]}` copies it again |
 
 A copy made before the lock existed has no record, so nobody can tell who changed a file: each file is `identical` to the
-kit's current one or `differs`, and `differs` counts in `summary.kit`. Run `project.add_menu_kit` once: it records the
+kit's current one or `differs`, and `differs` counts in `summary.kit`. The parts are guessed from the files the game has
+(a part counts when one of its own files exists, plus the parts it needs), so a copy made with `{"parts":["main-menu"]}`
+is compared with the pruned files it got. Run `project.add_menu_kit` with the same `parts` you copied: it records the
 files that are identical (a file the game has changed is kept and gets no record, so it shows as `game_changed`).
+`project.add_menu_kit` refuses to run when `menu-kit.lock.json` exists but is not a lock (not JSON, or another `format`):
+fix or delete it. A part added later can change how a file is pruned, which shows as `kit_changed` too.
 Texts in `locales/*.json` are not tracked: the kit only adds keys the game lacks and never replaces one.
 
 ## Steps

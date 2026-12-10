@@ -565,9 +565,16 @@ TEST_CASE("project.add_menu_kit: the lock records what it wrote and menu_kit_sta
     add(dir, {"credits"});
     CHECK(read_text(lockPath) == lockText);
 
-    // The game edits the file (also with CRLF endings: the compare ignores them).
+    // The game's file has CRLF endings (a Windows checkout): still unchanged. Then it edits the file: game_changed.
     const std::string kit = read_text(script);
-    write_text(script, kit + "// mine\n");
+    std::string crlf;
+    for (const char c : kit) {
+        if (c == '\n') crlf += '\r';
+        crlf += c;
+    }
+    write_text(script, crlf);
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "unchanged");
+    write_text(script, crlf + "// mine\r\n");
     CHECK(status_of(fa::menu_kit_status(dir), file) == "game_changed");
     CHECK(fa::menu_kit_status(dir)["attention"] == 0);
 
@@ -580,6 +587,16 @@ TEST_CASE("project.add_menu_kit: the lock records what it wrote and menu_kit_sta
     CHECK(st["attention"] == 1);
     CHECK_FALSE(edit_of(st, file).empty());
 
+    // overwrite takes the kit's file and updates the lock: unchanged again.
+    {
+        const fa::Json o = add(dir, {"credits"}, true);
+        CHECK(has(o["overwritten"], file));
+        CHECK(status_of(fa::menu_kit_status(dir), file) == "unchanged");
+        CHECK(read_json(lockPath)["files"][file] == sha_of(read_text(script)));
+        lock["files"][file] = sha_of("an older kit text\n");
+        write_text(lockPath, lock.dump(2));
+    }
+
     // Both changed.
     write_text(script, "the game's own text\n");
     st = fa::menu_kit_status(dir);
@@ -591,6 +608,23 @@ TEST_CASE("project.add_menu_kit: the lock records what it wrote and menu_kit_sta
     CHECK(status_of(fa::menu_kit_status(dir), file) == "unchanged");
     stdfs::remove(script);
     CHECK(status_of(fa::menu_kit_status(dir), file) == "not_added");
+}
+
+TEST_CASE("project.add_menu_kit: a lock that is not a lock is never replaced") {
+    const std::string dir = new_game("badlock");
+    const stdfs::path lockPath = stdfs::path(dir) / "menu-kit.lock.json";
+    for (const char* text : {"{not json", "{\"format\":\"other/1\",\"files\":{}}"}) {
+        write_text(lockPath, text);
+        fa::MenuKitOptions o;
+        o.projectDir = dir;
+        o.parts = {"credits"};
+        auto r = fa::add_menu_kit(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("menu-kit.lock.json") != std::string::npos);
+        CHECK_FALSE(r.error().hint.empty());
+        CHECK(read_text(lockPath) == text);
+        CHECK_FALSE(stdfs::exists(stdfs::path(dir) / "scripts" / "ui" / "credits.js"));
+    }
 }
 
 TEST_CASE("menu_kit_status: a copy without a lock says identical or differs, and why it cannot tell more") {
@@ -607,8 +641,22 @@ TEST_CASE("menu_kit_status: a copy without a lock says identical or differs, and
     st = fa::menu_kit_status(dir);
     CHECK(status_of(st, "scripts/ui/credits.js") == "differs");
     CHECK(st["attention"] == 1);
-    // A game that never copied the kit has nothing to report.
-    CHECK(fa::menu_kit_status(new_game("nokit"))["files"].empty());
+    // A game that never copied the kit has nothing to report, and no note.
+    const fa::Json none = fa::menu_kit_status(new_game("nokit"));
+    CHECK(none["files"].empty());
+    CHECK_FALSE(none.contains("note"));
+}
+
+TEST_CASE("menu_kit_status: a lockless copy made with a subset of parts is compared with that subset") {
+    const std::string dir = new_game("subset");
+    add(dir, {"main-menu"});  // the main menu without the shop, age gate and analytics question (pruned files)
+    stdfs::remove(stdfs::path(dir) / "menu-kit.lock.json");
+    const fa::Json st = fa::menu_kit_status(dir);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "scenes/menu.scene.json") == "identical");
+    CHECK(status_of(st, "scripts/main_menu.js") == "identical");
+    for (const fa::Json& f : st["files"]) CHECK(f.value("status", "") == "identical");
 }
 
 TEST_CASE("project.add_menu_kit: an unknown part says which parts exist; the command is registered with documented "

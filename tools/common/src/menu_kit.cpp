@@ -224,6 +224,17 @@ Result<Json> add_menu_kit(const MenuKitOptions& o) {
         return err(who + "factoria.json is not a JSON object: " + (project.ok() ? "" : project.error().message),
                    "Fix factoria.json first (`factoria validate` shows where).");
 
+    // A lock that is not ours is never replaced: it holds the record of what an earlier run wrote.
+    if (auto lockText = tooling_detail::read_file(dir / kManifestFile)) {
+        const Json lock = Json::parse(*lockText, nullptr, false);
+        if (!lock.is_object() || lock.value("format", "") != kManifestFormat)
+            return err(who + (dir / kManifestFile).generic_string() + " is not a menu kit lock (" +
+                           (lock.is_object() ? "\"format\" is not \"" + std::string(kManifestFormat) + "\""
+                                             : std::string("it is not a JSON object")) +
+                           "); nothing was copied",
+                       "Fix the file, or delete it to start a new record (the lock only says which kit files were "
+                       "copied; deleting it loses who-changed-what for the files already in the game).");
+    }
     auto kit = load_parts();
     if (!kit.ok()) return err(who + kit.error().message, kit.error().hint);
     std::vector<std::string> names;
@@ -545,12 +556,31 @@ Json menu_kit_status(const std::string& projectDir) {
     }
     const bool hasManifest = out["manifest"].get<bool>();
     if (!hasManifest) {
-        for (const Part& p : *kit) wanted.insert(p.name);
-        out["note"] =
-            std::string("This game has no ") + kManifestFile +
-            " (a copy made before the kit wrote one), so it cannot tell whether the kit or the game changed a file: "
-            "each existing kit file is `identical` to the current kit or `differs` from it. Run project.add_menu_kit "
-            "once (it adds the lock for files that are identical) to start keeping the record.";
+        // Which parts the copy had is not recorded: a part counts when one of its own files exists, plus what it requires,
+        // so a copy made with {"parts":["main-menu"]} is compared with the pruned files it got, not with the whole kit's.
+        std::error_code ec;
+        for (const Part& p : *kit)
+            for (const std::string& rel : p.files)
+                if (stdfs::is_regular_file(dir / rel, ec)) {
+                    wanted.insert(p.name);
+                    break;
+                }
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const Part& p : *kit)
+                if (wanted.count(p.name))
+                    for (const std::string& need : p.requires_)
+                        if (wanted.insert(need).second) grew = true;
+        }
+        if (!wanted.empty())
+            out["note"] =
+                std::string("This game has no ") + kManifestFile +
+                " (a copy made before the kit wrote one), so it cannot tell whether the kit or the game changed a "
+                "file: "
+                "each existing kit file is `identical` to the current kit's or `differs` from it (the parts are "
+                "guessed "
+                "from the files the game has). Run project.add_menu_kit with the same `parts` you copied: it records "
+                "the files that are identical, and from then on the lock tells who changed what.";
     }
     out["parts"] = Json(std::vector<std::string>(wanted.begin(), wanted.end()));
     Json files = Json::array();
@@ -610,7 +640,9 @@ Json menu_kit_status(const std::string& projectDir) {
                     else
                         status = "game_changed";
                     if (status == "kit_changed")
-                        edit = "The kit changed this file and the game did not: project.add_menu_kit "
+                        edit = "The kit changed this file and the game did not (or a part added after the copy now "
+                               "changes it: the lock keeps the "
+                               "union of the parts): project.add_menu_kit "
                                "{\"parts\":[\"" +
                                p.name +
                                "\"],\"overwrite\":true} replaces it (it replaces every file "
