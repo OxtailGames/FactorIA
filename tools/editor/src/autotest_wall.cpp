@@ -79,7 +79,8 @@ void Editor::at_section_X3(AtScript& at) {
                 p[3] = 255;
             }
         std::string err;
-        at_check(write_cover(w->a, pic, &err) == CoverWrite::Written, "a cover picture was written for A (" + err + ")");
+        at_check(write_cover(w->a, pic, &err) == CoverWrite::Written,
+                 "a cover picture was written for A (" + err + ")");
         write_file(w->c + "/.factoria/cover.png", "this is not a png");
         // The recent list: C, B, A, newest first (the autotest never touches ~/.factoria).
         const std::int64_t now = std::int64_t(std::time(nullptr));
@@ -109,7 +110,9 @@ void Editor::at_section_X3(AtScript& at) {
         at_check(at_visible("project:tab-games"), "the start window has a My games tab");
         at_check(at_visible("wall:tile:wall-a") && at_visible("wall:play:wall-a"),
                  "...with a tile and a Play button for each project");
-        const auto tile = [&](const std::string& d) -> const WallTile& { return wallTiles_[normalize_project_path(d)]; };
+        const auto tile = [&](const std::string& d) -> const WallTile& {
+            return wallTiles_[normalize_project_path(d)];
+        };
         at_check(tile(w->a).pick.kind == CoverKind::Cover && tile(w->a).tex.view != 0,
                  "A shows its .factoria/cover.png as a texture");
         at_check(tile(w->b).pick.kind == CoverKind::Generated && tile(w->b).tex.view == 0,
@@ -141,7 +144,8 @@ void Editor::at_section_X3(AtScript& at) {
     wait_for([w, project_ready] { return project_ready(w->b); }, "the project of B's Play button to open");
     wait_for([this] { return play_ != PlayState::Edit; }, "Play to start once B is loaded");
     step(30, [this, w] {
-        at_check(play_ == PlayState::Playing && playAfterOpen_.empty(), "the Play button opens the project and starts Play");
+        at_check(play_ == PlayState::Playing && playAfterOpen_.empty(),
+                 "the Play button opens the project and starts Play");
         atCoverOn_ = true;  // the autotest does not write covers unless a section asks
     });
     step(1, [this] { stop(); });

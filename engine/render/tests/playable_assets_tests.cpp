@@ -91,7 +91,8 @@ TEST_CASE("playable assets: a .ktx2 texture is refused with the way out, and the
     install_ktx2("uastc_12x8.ktx2", "assets/pa_direct.ktx2");
     install_ktx2("uastc_12x8.ktx2", "assets/pa_both.png.ktx2");  // a twin whose PNG exists: the PNG is read
     REQUIRE(save_png(grid(20, 10), "assets/pa_both.png").ok());
-    install_ktx2("uastc_12x8.ktx2", "assets/pa_full.png.ktx2");  // the full profile reads the twin in place of the missing PNG
+    install_ktx2("uastc_12x8.ktx2",
+                 "assets/pa_full.png.ktx2");  // the full profile reads the twin in place of the missing PNG
     {
         ProfileScope scope(FeatureSet::playable());
         World w;

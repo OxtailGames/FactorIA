@@ -31,10 +31,11 @@ struct CoverPick {
 
 // What the wall shows for one project.
 struct WallEntry {
-    std::string dir;              // normalised absolute project folder (recent_projects.h normalize_project_path)
-    std::string name;             // "name" of factoria.json, else the folder's name
-    std::int64_t lastOpened = 0;  // seconds since 1970: when this editor opened it, else the time of factoria.json; 0 = unknown
-    bool recent = false;          // it is in the recent list (else only found by the folder scan)
+    std::string dir;   // normalised absolute project folder (recent_projects.h normalize_project_path)
+    std::string name;  // "name" of factoria.json, else the folder's name
+    std::int64_t lastOpened =
+        0;                // seconds since 1970: when this editor opened it, else the time of factoria.json; 0 = unknown
+    bool recent = false;  // it is in the recent list (else only found by the folder scan)
 };
 
 // The entries to draw: every folder of `recent` (most recent first) and then of `detected` that still holds factoria.json (a

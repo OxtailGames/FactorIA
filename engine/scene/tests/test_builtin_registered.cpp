@@ -36,14 +36,14 @@ TEST_CASE("components: under the full profile every built-in component type is r
         return;  // a slim tree leaves types out on purpose: the playable executable checks that half
     // One entry per `r.add<T>` of engine/scene/src/components.cpp (and the other register_* of the scene module).
     const std::vector<std::string> missing = unregistered_among<
-        Animator, AudioListener, AudioSource, Bone2D, Button, Camera, CameraView, Captions, CharacterController3D, Chart,
-        Collider2D, Collider3D, Decal, DistortionZone2D, EntityInfo, Foliage, GlobalIllumination2D, Heightfield3D, IK2D, IK3D,
-        Interactable, InteractableVisual, Interpolation, Joint2D, Joint3D, Light2D, Light, LightProbeGroup, LodGroup,
-        MeshRenderer, MusicPlayer, NavLink3D, NavMesh3D, Occluder, OcclusionArea, OcclusionPortal, Panel, Parallax,
-        ParticleEmitter, PostProcess, RealtimeGI, ReflectionProbe, RigidBody2D, RigidBody3D, ScatterRule, SceneSettings,
-        Script, ScrollList, ShadowCaster2D, Shape2D, Slider, SpringBones2D, SpringBones, Sprite, SpriteAnimator, SpriteSkin,
-        StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, Timeline, Tint, Toggle, TouchButton, TouchStick,
-        Transform, Vfx, Video, Water2D>();
+        Animator, AudioListener, AudioSource, Bone2D, Button, Camera, CameraView, Captions, CharacterController3D,
+        Chart, Collider2D, Collider3D, Decal, DistortionZone2D, EntityInfo, Foliage, GlobalIllumination2D,
+        Heightfield3D, IK2D, IK3D, Interactable, InteractableVisual, Interpolation, Joint2D, Joint3D, Light2D, Light,
+        LightProbeGroup, LodGroup, MeshRenderer, MusicPlayer, NavLink3D, NavMesh3D, Occluder, OcclusionArea,
+        OcclusionPortal, Panel, Parallax, ParticleEmitter, PostProcess, RealtimeGI, ReflectionProbe, RigidBody2D,
+        RigidBody3D, ScatterRule, SceneSettings, Script, ScrollList, ShadowCaster2D, Shape2D, Slider, SpringBones2D,
+        SpringBones, Sprite, SpriteAnimator, SpriteSkin, StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField,
+        Tilemap, Timeline, Tint, Toggle, TouchButton, TouchStick, Transform, Vfx, Video, Water2D>();
     for (const std::string& n : missing) CHECK_MESSAGE(false, n, " is not registered under the full profile");
     CHECK(missing.empty());
 }

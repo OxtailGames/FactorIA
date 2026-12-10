@@ -15,13 +15,13 @@ namespace fa {
 
 // What an export of a playable ad wrote.
 struct PlayableArtifact {
-    std::string html;          // the page's text (the data blocks of the player, wasm and pack are base64 inside it)
-    std::string network;       // the network the page was made for ("" = one page for every network)
-    std::string orientation;   // "portrait", "landscape" or "auto" (what factoria.json declares; "auto" = both)
-    bool hasZip = false;       // a zip was written (google and tiktok)
+    std::string html;         // the page's text (the data blocks of the player, wasm and pack are base64 inside it)
+    std::string network;      // the network the page was made for ("" = one page for every network)
+    std::string orientation;  // "portrait", "landscape" or "auto" (what factoria.json declares; "auto" = both)
+    bool hasZip = false;      // a zip was written (google and tiktok)
     std::uint64_t zipBytes = 0;
     std::vector<std::string> zipEntries;  // names inside the zip
-    bool hasStoreUrl = true;   // storeUrl, iosUrl or androidUrl was given
+    bool hasStoreUrl = true;              // storeUrl, iosUrl or androidUrl was given
     // The game's own scripts (name, source), scanned for addresses and forbidden APIs. The engine's player is not scanned.
     std::vector<std::pair<std::string, std::string>> scripts;
 };
