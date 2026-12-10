@@ -2684,14 +2684,14 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             const bool srgbMips =
                 impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
             const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
-            w.read = [path, ktx2]() -> Result<IoFile> {
+            w.read = [path, useKtx2 = ktx2]() -> Result<IoFile> {
                 // As Assets::load_texture: an export packed it into an atlas (read the atlas), or made a KTX2 twin.
                 const assets::PackedTexture packed = assets::packed_texture(path);
                 const std::string key = packed.atlas.empty() ? path : packed.atlas;
                 const std::string twin =
                     fs::extension(key) == kTextureTwinExtension ? key : key + kTextureTwinExtension;
                 // Without KTX2 the player has no twin decoder: the key itself is read (a PNG with a twin is no failure).
-                return background_read(ktx2 && fs::exists(twin) ? twin : key);
+                return background_read(useKtx2 && fs::exists(twin) ? twin : key);
             };
             w.decode = [path, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
                 const assets::PackedTexture packed = assets::packed_texture(path);
