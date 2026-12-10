@@ -155,6 +155,17 @@ struct ExportPackCodec {
     std::uint64_t storedBytes = 0;  // what they take in the pack
 };
 
+// One glTF model of an export, before and after the mesh step (export.meshes: quantise and compress, fa/scene/gltf_compress.h).
+// A .gltf counts its .bin too. A model whose settings turned both steps off, or that could not be read, has no row.
+struct ExportGeometry {
+    std::string file;                // project-relative path of the .glb or .gltf
+    std::uint64_t bytesBefore = 0;   // its size in the project
+    std::uint64_t bytesAfter = 0;    // what ships (equal to bytesBefore when nothing was gained: it ships as it is)
+    bool quantized = false;          // KHR_mesh_quantization is in the shipped file
+    bool compressed = false;         // EXT_meshopt_compression is in the shipped file
+    std::vector<std::string> notes;  // what was left as it was and why (at most 8)
+};
+
 // What a release export did to its pack and player under export.protect (fa/core/pack.h "Format 3", fa/core/player_slot.h).
 struct ExportProtect {
     bool encrypted = false;   // game.pak is encrypted and the exported player carries the pack key
@@ -216,6 +227,10 @@ struct ExportReport {
     std::vector<std::string>
         pluginsLeftOut;  // allowMissingPlugins: the native plugins whose build for this platform was missing, so the
                          // export does not hold them (a warning names each); empty otherwise
+    // The glTF models the mesh step looked at, sorted by path. `meshSteps` says what the settings asked for on this platform
+    // ("quantize + compress", "compress", "quantize"); empty when no model was looked at.
+    std::vector<ExportGeometry> geometry;
+    std::string meshSteps;
     std::vector<ExportSize>
         largestFolders;  // the folders (at most two levels deep) that weigh most in what ships, biggest first (at most 5)
     std::vector<ExportSize>

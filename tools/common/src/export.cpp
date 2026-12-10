@@ -1151,6 +1151,23 @@ std::vector<std::string> ExportReport::size_lines() const {
             line += "\n  " + f.name + "  " + size_text(f.bytes) + " (" + std::to_string(f.files) + " files)";
         out.push_back(line);
     }
+    if (!geometry.empty()) {
+        std::uint64_t before = 0, after = 0, changed = 0;
+        for (const ExportGeometry& g : geometry) {
+            before += g.bytesBefore;
+            after += g.bytesAfter;
+            if (g.quantized || g.compressed) ++changed;
+        }
+        std::string line = "Models: " + std::to_string(geometry.size()) + " glTF file(s), " + size_text(before) +
+                           " -> " + size_text(after) + "; steps " + meshSteps +
+                           " (export.meshes, or the import settings quantize and compress of a model); " +
+                           std::to_string(changed) + " rewritten";
+        for (const ExportGeometry& g : geometry) {
+            if (!g.quantized && !g.compressed) continue;
+            line += "\n  " + g.file + "  " + size_text(g.bytesBefore) + " -> " + size_text(g.bytesAfter);
+        }
+        out.push_back(line);
+    }
     if (packBytes > 0) {
         const double ratio = packFileBytes ? double(packBytes) / double(packFileBytes) : 1.0;
         std::string line = "Game pack: " + size_text(packBytes) + " for " + size_text(packFileBytes) + " of files (" +
@@ -1260,6 +1277,19 @@ Json ExportReport::to_json() const {
         return a;
     };
     if (!largestFolders.empty()) j["largestFolders"] = size_rows(largestFolders);
+    if (!geometry.empty()) {
+        Json rows = Json::array();
+        for (const ExportGeometry& g : geometry) {
+            Json r = Json::object({{"file", g.file},
+                                   {"bytesBefore", g.bytesBefore},
+                                   {"bytesAfter", g.bytesAfter},
+                                   {"quantized", g.quantized},
+                                   {"compressed", g.compressed}});
+            if (!g.notes.empty()) r["notes"] = g.notes;
+            rows.push_back(std::move(r));
+        }
+        j["geometry"] = Json::object({{"steps", meshSteps}, {"files", std::move(rows)}});
+    }
     if (!webFiles.empty()) {
         j["webFiles"] = size_rows(webFiles);
         j["webBytes"] = webBytes;

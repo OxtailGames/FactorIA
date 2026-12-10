@@ -22,6 +22,7 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
   UVs). Each camera's meshes and world quads are drawn again into an image of their own, with a legend; on a GPU that cannot blend half
   floats the counts stop at 31, and the result's `counts` says so (C++: `Renderer::debug_view_precision`). See
   docs/rendering/RENDERING_PASSES.md, "Overdraw, cost and texel density".
+- **Mesh compression and quantisation in the export (M88).** `factoria export` rewrites the glTF models it ships with the standard `EXT_meshopt_compression` (lossless, every platform) and `KHR_mesh_quantization` (int16 positions, octahedral normals, unorm16 UVs; android, ios and web by default). `export.meshes` `{quantize, compress}` (`auto`, `on`, `off`) and the `quantize` and `compress` import settings of a model in `assets.json` choose; skinned and morphed meshes keep float positions. The result reports `bytesBefore` and `bytesAfter` of each file, and the rewritten file is cached per platform. The encoder is `compress_glb` in `fa_scene`.
 
 ## 0.53.0
 

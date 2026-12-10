@@ -91,6 +91,38 @@ Textures are the one thing an export changes instead of copying (import settings
 - Encoding is cached in `.factoria/export-cache/<platform>/` (never shipped), so only the first export is slow. A texture
   that cannot be converted ships as a PNG with a warning; the export never fails because of it.
 
+### Meshes
+
+A `.glb` or `.gltf` model is rewritten in the export, never in the project, with two standard glTF extensions that any glTF
+reader of this engine (and gltfpack's tools) understands. Both steps are `auto`, `on` or `off`:
+
+```json
+{ "export": { "meshes": { "quantize": "auto", "compress": "auto" } } }
+```
+
+| Step | What it does | `auto` |
+|---|---|---|
+| `compress` | `EXT_meshopt_compression`: vertex and index streams through the meshoptimizer codecs. Lossless: the vertices and triangles are the ones of the source. | every platform |
+| `quantize` | `KHR_mesh_quantization`: static positions as int16 across the mesh's bounding box (one scale for the three axes, so normals keep their direction, and an offset per axis; the node puts them back), normals as 8 bit octahedral vectors when `compress` is on (int16 normalised without it, a smaller error), UVs as unorm16, colours and skin weights as unorm8. Loses a little: a position is off by at most half of `largest extent / 65535` on every axis (a thin mesh next to a long one gets fewer steps), a normal by about half a degree with `compress`. | android, ios and web (not windows, macos, linux) |
+
+- A model's own `import` settings in `assets.json` beat the project's: `{"assets": {"assets/models/tree.glb": {"import":
+  {"quantize": "off"}}}}`, or `defaults.model` for every model. A value that is not `auto`, `on` or `off` is a warning and the
+  project's setting is used. `export.meshes` is one setting for every platform; `auto` is what changes with the platform.
+- Where `quantize` does not act (the report's `notes` say which): a skinned mesh (a node transform does not apply to a skin), a mesh
+  with morph targets, an instanced mesh and a mesh no node shows keep float positions; a position that is NaN or infinite
+  keeps them too; UVs or colours outside 0..1 and normals or tangents that are not unit length stay floats; a primitive
+  whose weight sets differ from another primitive's that shares them keeps its weights. Skin weights are normalised to add up
+  to one across all the WEIGHTS sets of a vertex. Where it adds a node: a mesh on a node with children, with animation (also
+  a pointer animation) or that is a joint or the skeleton root of a skin gets a child node of its own that carries the scale
+  and the offset (the node itself keeps its transform).
+  Physics colliders and occlusion read the shipped positions, so they are the quantised ones.
+- A `.gltf` keeps its name and its `.bin` keeps its name. A `.bin` that two `.gltf` files use, a `.gltf` with more than one buffer,
+  a file that already has either extension, and a file under 4096 bytes ship as they are (a warning says why when it is a
+  problem). A file that cannot be read ships as it is with a warning; the export never fails because of a model.
+- The result lists every rewritten file with `bytesBefore` and `bytesAfter` (`geometry.files` in the JSON, a `Models:` line in the
+  text). The shipped file is cached by the source's content in `.factoria/export-cache/<platform>/` (the platform is part of the
+  path), so only the first export of a model is slow; the output is the same bytes on every machine.
+
 ### Size of the player
 
 Every game of a platform ships the same prebuilt player (that is what lets a game export without a compiler), so it

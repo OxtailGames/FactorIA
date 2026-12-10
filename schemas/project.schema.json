@@ -1976,6 +1976,24 @@
             }
           }
         },
+        "meshes": {
+          "type": "object",
+          "description": "What every export does to the glTF models (.glb, .gltf) it ships, never to the project's own files: two steps, each \"auto\", \"on\" or \"off\". A model's import settings in assets.json ({\"import\": {\"quantize\": \"off\"}}) override both for that file. The same settings apply to every platform: auto is what differs. See docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\".",
+          "properties": {
+            "quantize": {
+              "type": "string",
+              "enum": ["auto", "on", "off"],
+              "default": "auto",
+              "description": "KHR_mesh_quantization: static positions as int16 (one scale for the three axes and an offset, which the node or a child node carries), normals as 8 bit octahedral when compress is on (int16 normalised without it), UVs as unorm16, colours and skin weights as unorm8. Loses a little precision (positions: half of largest extent/65535 on every axis). Skinned, morphed and instanced meshes keep float positions; UVs, colours and normals that do not fit stay floats; a mesh on a node with children, animation or a skin joint gets a child node. auto: on for android, ios and web; off for windows, macos and linux."
+            },
+            "compress": {
+              "type": "string",
+              "enum": ["auto", "on", "off"],
+              "default": "auto",
+              "description": "EXT_meshopt_compression: vertex and index streams through the meshoptimizer codecs (lossless on its own). auto: on for every platform."
+            }
+          }
+        },
         "pack": {
           "type": "object",
           "description": "How a release build packs game.pak (factoria export --release for windows, macos, linux, and every web export): the codec of each file type and the order of the files. The pack is compressed in blocks of 256 KiB, each one decoded on its own, so a game reads only the blocks it needs. See docs/exporting/EXPORTING_DESKTOP.md, \"Release build\".",
