@@ -21,7 +21,7 @@ namespace fa::export_detail {
 namespace {
 
 // Part of every cache key: bump it when the encoder or its choices change.
-constexpr const char* kCacheTag = "fa-meshes-2 meshopt-1.3";
+constexpr const char* kCacheTag = "fa-meshes-3 meshopt-1.3";
 // A model smaller than this is not worth the extension's overhead (its JSON grows by about 400 bytes).
 constexpr std::size_t kMinBytes = 4096;
 

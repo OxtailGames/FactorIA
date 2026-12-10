@@ -718,3 +718,32 @@ TEST_CASE("gltf_compress: eight influences keep one total weight, not one per WE
         CHECK(std::abs(s0 - 178) <= 2);  // set 0 keeps its 0.7 (it was not forced to 1)
     }
 }
+
+TEST_CASE(
+    "gltf_compress: a node with a matrix puts the positions back where they were, also when it needs a child node") {
+    // Rotation of 30 degrees about Z, scale 1.5, translation (4, -2, 7): column-major.
+    const double c = std::cos(0.5235987755982988) * 1.5, s = std::sin(0.5235987755982988) * 1.5;
+    const Json matrix = {c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 4.0, -2.0, 7.0, 1.0};
+    for (const bool withChild : {false, true})
+        for (const bool compress : {false, true}) {
+            INFO("child " << withChild << ", compress " << compress);
+            TubeFile f = make_tube();
+            f.doc["nodes"] = Json::array({Json{{"mesh", 0}, {"matrix", matrix}}});
+            if (withChild) {
+                f.doc["nodes"][0]["children"] = Json::array({1});
+                f.doc["nodes"].push_back(Json{{"name", "child"}});
+            }
+            const std::string source = make_glb(f.doc, f.bin);
+            auto r = compress_glb(source, options(true, compress));
+            REQUIRE(r.ok());
+            REQUIRE(r->quantized);
+            auto want = read_gltf_mesh_bytes(to_bytes(source), "tube.glb");
+            auto got = read_gltf_mesh_bytes(to_bytes(r->bytes), "tube.glb");
+            REQUIRE(want.ok());
+            REQUIRE(got.ok());
+            REQUIRE(got->data.positions.size() == want->data.positions.size());
+            // The tube is 10 long and the node scales by 1.5: the half step is 15 / 65535.
+            for (std::size_t i = 0; i < want->data.positions.size(); ++i)
+                CHECK(std::fabs(got->data.positions[i] - want->data.positions[i]) < 3e-4f);
+        }
+}

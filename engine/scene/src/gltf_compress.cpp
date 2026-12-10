@@ -1002,11 +1002,11 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
                 }
                 double mat[16];
                 if (numbers_of(member(node, "matrix"), 16, mat)) {  // M * T(c) * S(h)
+                    // The matrix is column-major: the new translation is M * c (the ORIGINAL columns), then the columns take the scale.
+                    for (int r = 0; r < 4; ++r)
+                        mat[12 + r] += mat[0 + r] * cc[0] + mat[4 + r] * cc[1] + mat[8 + r] * cc[2];
                     for (int col = 0; col < 3; ++col)
                         for (int r = 0; r < 4; ++r) mat[col * 4 + r] *= hh[col];
-                    for (int r = 0; r < 4; ++r)
-                        mat[12 + r] += (mat[0 + r] / hh[0]) * cc[0] * hh[0] + (mat[4 + r] / hh[1]) * cc[1] * hh[1] +
-                                       (mat[8 + r] / hh[2]) * cc[2] * hh[2];
                     node["matrix"] = array_of(mat, 16);
                     continue;
                 }
