@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.53](chang
 
 ## Unreleased
 
+- **My games wall (M89).** The editor's start window opens on a new first tab, **My games**: one tile per project (recent and found in the folder) with a picture of where you left the game, its name and when you last opened it. A click opens the project; **Play** on the tile opens it and starts Play once it is loaded. The picture is `.factoria/cover.png` (320 x 180), written from the last frame when Play stops, when the project closes and when the scene is saved; a project without one shows its `icon`, its newest session's end picture or a generated tile (initials on a colour from the name), and a damaged picture never crashes the window. The recent list now keeps 24 projects (the menu shows 10) and stays a plain array an older editor reads; the times live in `editor_recent_times.json` next to it (docs/EDITOR.md, "The My games tab").
+
 ## 0.54.0
 
 Asset optimisation and cost views (M88): `assets.optimize_report` says per platform what each texture and model costs on disk and in video memory against budgets, with the fixes; `assets.validate_model` checks a glTF file and says what is wrong; the export compresses and quantises meshes with the standard `EXT_meshopt_compression` and `KHR_mesh_quantization` (decoded at load) and reports each model's size and load time before and after; `render.debug_view` gains overdraw, shading cost and texel density views, also in the editor's viewport; `assets.compare_models` and the editor's Model compare window show a model and its LOD or exported copy side by side; and volumetric fog conserves energy.

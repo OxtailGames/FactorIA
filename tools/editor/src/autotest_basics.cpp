@@ -542,6 +542,7 @@ void Editor::at_section_G(AtScript& at) {
         at_check(bool(r), "a scratch project to delete was created");
         showProjectDialog_ = true;
     });
+    click("project:tab-projects");  // the first tab is My games
     step(2, [this] { dlgOpenPath_ = atDeleteProject_; });
     click("project:delete");
     snap("editor_delete_project.png");  // the confirmation popup

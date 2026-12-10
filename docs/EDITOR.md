@@ -27,7 +27,24 @@ Without a project the editor starts on the **Open or create a project** dialog (
 Project...). Type a path or press **Browse...** for the system's folder dialog (Windows, macOS; on Linux it needs
 `zenity` or `kdialog`): browsing to a project folder opens it at once. New projects go to `<Folder>/<Name>`; Folder
 starts at your Documents folder. Recent projects, and projects found in the current folder,
-are listed by name under the path; hover one to see its path.
+are listed by name under the path (Projects tab); hover one to see its path.
+
+### The My games tab
+
+The dialog's first tab is a wall of tiles, one per project (the recent ones and those found in the current folder; at most 36),
+newest first: a picture of where you left the game, its name (from `factoria.json`, else the folder's) and when you last opened
+it ("3 days ago"). **Click a tile** to open the project; **Play** on the tile opens it and starts Play once it is loaded (it asks
+the usual trust question first when the project needs it, and then does not play). A project whose folder is gone is not shown.
+With no projects yet the tab says so and the editor starts on the Projects tab.
+
+The picture is `.factoria/cover.png` (320 x 180) in the project, written by the editor from the last frame of the game when
+**Stop** ends a Play, when the project closes (opening another, File > Close) and when the scene is saved (at most once a minute).
+A frame that is one flat colour (a black screen before the scene drew) is never written, so it cannot replace a good cover; the
+editor does not write one when it quits. Without a cover the tile shows, in order, the project's `icon` (a picture inside the
+project folder), the picture that ended the newest session under `.factoria/sessions/`, and a generated tile: the initials of the
+name on a colour from the name. A picture that is damaged or over 32 MiB falls to the next one. The pictures are loaded as the
+tiles scroll into view (two per frame) and freed when the window closes. `.factoria/` is not part of the project's source: leave
+it out of version control (the scaffold's `.gitignore` already does).
 
 ### The Examples tab
 
@@ -51,7 +68,7 @@ paths). The download carries no examples, so the list comes from the GitHub rele
 The projects of the Projects tab no longer include a `~/FactorIA/examples` folder (no package creates one): a clone of the
 repository still lists its `examples/` when the editor starts in it.
 
-The recent list (up to 8, most recent first) lives in `~/.factoria/editor_recent.json`, outside the engine's install
+The recent list (up to 24, most recent first; File > Recent Projects shows the first 10) lives in `~/.factoria/editor_recent.json`, outside the engine's install
 folder, so it survives updates and reinstalls. The editor reads it once when it starts, even when it starts straight on
 a project (`factoria editor <dir>`, the restart after an update). Every time a project opens, the editor re-reads the
 file, puts that project first and writes the merge, so it never drops entries it did not show and two editors open at
@@ -59,7 +76,9 @@ once do not erase each other's history. Paths are compared normalised (absolute,
 listed once. A project whose folder has no `factoria.json` any more (deleted, or on a drive that is not mounted) is
 hidden from the dialog and from File > Recent Projects but stays in the file, and shows again when the folder comes back.
 When the list is full, such missing projects are the first to go, so they never push out projects that are still
-there. Otherwise only **Delete...** in the dialog removes a project from the list. The autotest never reads or writes the file.
+there. Otherwise only **Delete...** in the dialog removes a project from the list. The file stays a plain array of paths, so an older
+editor still reads it; when each project was last opened is kept next to it in `editor_recent_times.json` (path to seconds), which an
+older editor ignores. The autotest never reads or writes either file.
 
 The window title names the engine version and the open project, `FactorIA 0.1.3 — My Game` (just `FactorIA 0.1.3` on
 the Open or create a project dialog). The version is the one `factoria version` prints; the right end of the menu bar
