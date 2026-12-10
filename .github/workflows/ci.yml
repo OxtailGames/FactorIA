@@ -1668,6 +1668,127 @@ jobs:
           path: player-size/
           if-no-files-found: ignore
 
+  # The small web player of playable ads (preset web-playable: -Oz, wasm-opt -Oz, Closure on the glue; M89): its own job, since
+  # a tree built with other flags shares no ccache with web-release. Builds, runs the same export and headless Chrome smoke as
+  # `web` (the determinism hashes included), and measures the player against the `web-playable-wasm` budget with the
+  # biggest objects and functions of the link map in the job summary (docs/design/BUILDING_RELEASE.md, "Player size budgets").
+  web-playable:
+    name: Web small player (Emscripten, -Oz, headless Chrome)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write  # "Delete this ref's older ccaches"
+    env:
+      EMSDK_VERSION: 6.0.10
+      EMSDK_COMMIT: a2b92777574c2feda07994cd4f1079a3dfc151f8  # tag 6.0.10 of emscripten-core/emsdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install build dependencies
+        run: ./scripts/bootstrap-linux.sh
+
+      # The player is built by the Emscripten toolchain, the CLI by the runner's GCC: both through ccache.
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-webplayable-${{ github.run_id }}
+          restore-keys: ccache-${{ runner.os }}-webplayable-
+
+      - name: Restore the Emscripten SDK
+        id: emsdk-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}-${{ env.EMSDK_COMMIT }}
+
+      - name: Install the Emscripten SDK
+        if: steps.emsdk-cache.outputs.cache-hit != 'true'
+        run: |
+          git init ~/emsdk
+          git -C ~/emsdk fetch --depth 1 https://github.com/emscripten-core/emsdk "$EMSDK_COMMIT"
+          git -C ~/emsdk checkout --detach FETCH_HEAD
+          ~/emsdk/emsdk install "$EMSDK_VERSION"
+          ~/emsdk/emsdk activate "$EMSDK_VERSION"
+
+      # emsdk_env.sh exports EMSDK, which the presets read.
+      - name: Build the small web player (web-playable)
+        id: build-player
+        run: |
+          EMSDK_QUIET=1 source ~/emsdk/emsdk_env.sh
+          emcc --version | head -n 1
+          cmake --preset web-playable -DFA_WARNINGS_AS_ERRORS=ON -DFA_PLAYER_LINK_MAP=ON
+          cmake --build --preset web-playable -- -k 0
+          ls -l build/web-playable/player
+
+      - name: Build the factoria CLI (no editor, no tests)
+        id: build-cli
+        run: |
+          cmake -S . -B build/tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_WARNINGS_AS_ERRORS=ON -DFA_BUILD_EDITOR=OFF -DFA_BUILD_TESTS=OFF
+          cmake --build build/tools --target factoria -- -k 0
+
+      # Trim, save and prune: see the linux job. Two build steps: the trim needs both to have succeeded; the first one has
+      # started whenever the second has, so it decides whether there is anything to save.
+      - name: Trim ccache to what this build used
+        if: ${{ !cancelled() && steps.build-player.outcome == 'success' && steps.build-cli.outcome == 'success' }}
+        run: ccache --evict-older-than 7200s
+
+      - name: Save ccache
+        if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-player.outcome != 'skipped' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-webplayable-${{ github.run_id }}
+
+      - name: Delete this ref's older ccaches
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build-player.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ./scripts/ci-prune-caches.sh ccache-${{ runner.os }}-webplayable-
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: '22'  # platforms/web/smoke.mjs needs Node 22 (built-in WebSocket)
+
+      # The runner image has google-chrome; smoke.mjs finds it in PATH.
+      - name: Export a game and run it in headless Chrome
+        run: |
+          google-chrome --version
+          ./scripts/web-smoke.sh build/tools/tools/cli/factoria build/web-playable/player build/web-playable-smoke
+
+      - name: Upload the export and the screenshot on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: web-playable-smoke
+          path: |
+            build/web-playable-smoke/web-smoke.png
+            build/web-playable-smoke/export
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Size of the Release player against tools/size/player_size_budget.json: fails above maxBytes, always writes the report
+      # (the library table is in the job summary). scripts/player-size.sh, docs/design/BUILDING_RELEASE.md "Player size budgets". Last in
+      # the job, so a player over its budget does not skip the tests: one round shows both.
+      - name: Player size (web-playable-wasm)
+        id: size
+        if: ${{ !cancelled() && steps.build-player.outcome == 'success' }}
+        run: ./scripts/player-size.sh measure --platform web-playable-wasm --build-dir build/web-playable --out-dir player-size --top 40
+
+      - name: Upload the player size report
+        if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: player-size-web-playable-wasm
+          path: player-size/
+          if-no-files-found: ignore
+
   # Android: arm64-v8a player library with the preinstalled NDK on the runner.
   android:
     name: Android arm64 (NDK, Ninja)
@@ -2412,7 +2533,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, lint, linux, linux-asan, linux-tsan, linux-fuzz, linux-sniper, windows, macos, bench, ios-build, ios, android, android-apk, android-emulator, web]
+    needs: [changes, lint, linux, linux-asan, linux-tsan, linux-fuzz, linux-sniper, windows, macos, bench, ios-build, ios, android, android-apk, android-emulator, web, web-playable]
     runs-on: ubuntu-24.04
     permissions:
       actions: write  # gh cache delete

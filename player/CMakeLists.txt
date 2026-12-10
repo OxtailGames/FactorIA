@@ -55,6 +55,13 @@ elseif(FA_PLATFORM STREQUAL "web")
         -sEXPORTED_FUNCTIONS=_main,_fa_web_save_restored,_fa_web_http_done,_fa_web_ws_ready,_fa_web_ime_event,_emscripten_stack_get_current,__emscripten_stack_restore
         -sEXIT_RUNTIME=0)
     target_link_options(factoria_player PRIVATE "$<$<CONFIG:Debug>:-sASSERTIONS=1>")
+    if(FA_WEB_SIZE)
+        # Closure Compiler minifies the glue (preset web-playable). It renames every property it cannot see used from outside,
+        # so the names the page shares with the engine's JS are declared in platforms/web/closure_externs.js.
+        target_link_options(factoria_player PRIVATE --closure 1
+            "--closure-args=--externs=${FA_ROOT}/platforms/web/closure_externs.js")
+        set_property(TARGET factoria_player APPEND PROPERTY LINK_DEPENDS ${FA_ROOT}/platforms/web/closure_externs.js)
+    endif()
 elseif(FA_PLATFORM STREQUAL "ios")
     set(FA_GAME_BUNDLE_ID "com.factoria.player" CACHE STRING "iOS bundle identifier (reverse DNS)")
     set(FA_GAME_NAME "FactorIA Player" CACHE STRING "Game display name")
@@ -216,7 +223,7 @@ endif()
 # Player size budgets (scripts/player-size.sh, docs/design/BUILDING_RELEASE.md "Player size budgets"). The CI jobs that
 # measure the player configure with -DFA_PLAYER_LINK_MAP=ON so the report can say what each library adds:
 #   - the linker writes a map next to the player, player/factoria_player.map (GNU ld, lld, ld64 and MSVC /MAP are read;
-#     the web player gets none: wasm-ld's map is not read, and a link flag the toolchain rejects would fail the build);
+#     the web player's is wasm-ld's, in the lld format;
 #   - the archives the player links, as player/player_libs-<config>.txt, one path per line, relative to the build
 #     directory (a build in a container has other absolute paths than the host that measures it): what the report
 #     falls back to where there is no map (web, iOS) and when a map cannot be read.
@@ -227,7 +234,9 @@ if(FA_PLAYER_LINK_MAP)
         target_link_options(factoria_player PRIVATE "/MAP:${FA_PLAYER_MAP_FILE}")
     elseif(APPLE AND NOT FA_PLATFORM STREQUAL "ios")
         target_link_options(factoria_player PRIVATE "-Wl,-map,${FA_PLAYER_MAP_FILE}")
-    elseif(FA_PLATFORM STREQUAL "linux" OR FA_PLATFORM STREQUAL "android" OR FA_PLATFORM STREQUAL "windows")
+    elseif(FA_PLATFORM STREQUAL "linux" OR FA_PLATFORM STREQUAL "android" OR FA_PLATFORM STREQUAL "windows"
+           OR FA_PLATFORM STREQUAL "web")
+        # The web player's map is wasm-ld's (lld format): what the linker placed, before wasm-opt shrinks it.
         target_link_options(factoria_player PRIVATE "-Wl,-Map=${FA_PLAYER_MAP_FILE}")
     endif()
     # The Vulkan player's own map (player/factoria_player_vulkan.map; budget entries linux-x64-vulkan,

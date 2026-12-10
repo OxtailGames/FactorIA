@@ -189,6 +189,16 @@
       "displayName": "Web (WebAssembly, WebGL2), Emscripten, Release; needs EMSDK (the emsdk folder, activated)",
       "inherits": "web-debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "web-playable",
+      "displayName": "Web (WebAssembly, WebGL2), Emscripten, Release built for size (-Oz, wasm-opt -Oz): the small player of playable ads; needs EMSDK",
+      "inherits": "web-release",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-Oz -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELEASE": "-Oz -DNDEBUG",
+        "FA_WEB_SIZE": "ON"
+      }
     }
   ],
 
@@ -209,7 +219,8 @@
     { "name": "android-arm64",      "configurePreset": "android-arm64" },
     { "name": "android-x86_64",     "configurePreset": "android-x86_64" },
     { "name": "web-debug",          "configurePreset": "web-debug" },
-    { "name": "web-release",        "configurePreset": "web-release" }
+    { "name": "web-release",        "configurePreset": "web-release" },
+    { "name": "web-playable",       "configurePreset": "web-playable" }
   ],
 
   "testPresets": [
