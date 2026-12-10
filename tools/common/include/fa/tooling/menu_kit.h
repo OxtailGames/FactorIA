@@ -25,10 +25,10 @@ struct MenuKitOptions {
 Result<Json> add_menu_kit(const MenuKitOptions& options);
 
 // add_menu_kit also writes `menu-kit.lock.json` at the project root (committed with the game, so the record survives a
-// clone): engine version, kit version when kit.json has one, the parts added so far and per kit file the SHA-256 of the
+// clone): engine version, kit version when kit.json has a "version" (it has none today, so the lock has no `kitVersion`), the parts added so far and per kit file the SHA-256 of the
 // text the kit wrote (line endings ignored). The result gains `manifest`.
 
-// Where each kit file stands, for project.upgrade_check: {manifest, engine?, kitVersion?, parts[], note?, attention,
+// Where each kit file stands, for project.upgrade_check: {manifest, engine?, kitVersion? (only when the lock has one), parts[], note?, attention,
 // files[{file, part, status, edit?}]}. With a lock the status is unchanged | kit_changed | game_changed | both_changed |
 // not_added (comparing the game's file, the recorded hash and the current kit file after the same transform); without
 // one (a copy made before the lock) it is identical | differs, and `note` says why it cannot tell who changed a file.

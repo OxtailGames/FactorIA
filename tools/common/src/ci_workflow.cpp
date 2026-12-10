@@ -270,6 +270,12 @@ Result<CiWorkflowReport> write_ci_workflow(const CiWorkflowOptions& o) {
             return err(who + "'" + name + "' is not exported by this workflow",
                        "The workflow exports the desktop platforms (linux, windows, macos). A mobile export needs the "
                        "Android SDK or Xcode: add a job of your own (docs/EXPORTING.md).");
+        if (p == "web" || p == "playable")  // would be dropped by the list of desktop platforms below: say so instead
+            return err(
+                who + "'" + name + "' is not exported by this workflow",
+                "The workflow exports the desktop platforms (linux, windows, macos). A web export or a playable ad "
+                "needs the web player and, for a playable, an ad network's upload: add a job of your own "
+                "(docs/EXPORTING.md).");
         if (p.empty())
             return err(who + "unknown platform '" + name + "'",
                        did_you_mean(name, std::vector<std::string>{"linux", "windows", "macos"}));

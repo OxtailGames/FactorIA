@@ -24,6 +24,16 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
+// A symbolic link or, on Windows, a junction (`mklink /J`, which needs no privilege and which std::filesystem reports as
+// file_type::junction, not symlink): neither is followed or removed through.
+bool is_link(const stdfs::file_status& st) {
+    if (st.type() == stdfs::file_type::symlink) return true;
+#if defined(_WIN32) && defined(_MSC_VER)  // file_type::junction is MSVC's; MinGW's libstdc++ has none
+    if (st.type() == stdfs::file_type::junction) return true;
+#endif
+    return false;
+}
+
 constexpr int kMaxKnobs = 8;
 constexpr int kMaxValuesPerKnob = 32;
 constexpr int kMaxSeeds = 20;
@@ -220,7 +230,7 @@ void copy_project(const stdfs::path& root, const stdfs::path& dest) {
             if (it->is_directory(e2)) it.disable_recursion_pending();
             continue;
         }
-        if (it->is_symlink(e2)) {
+        if (is_link(it->symlink_status(e2))) {
             if (it->is_directory(e2)) it.disable_recursion_pending();
             continue;
         }
@@ -298,7 +308,7 @@ void sweep_old_runs(const stdfs::path& parent, double olderThanSeconds) {
     for (; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
         const std::string name = fs::path_to_utf8(it->path().filename());
-        if (name.rfind("run-", 0) != 0 || it->is_symlink(e2) || !it->is_directory(e2)) continue;
+        if (name.rfind("run-", 0) != 0 || is_link(it->symlink_status(e2)) || !it->is_directory(e2)) continue;
         const auto when = stdfs::last_write_time(it->path(), e2);
         if (e2 || std::chrono::duration<double>(now - when).count() < olderThanSeconds) continue;
         fs::remove_tree(it->path(), e2);
@@ -405,7 +415,7 @@ Json run_play_tune(const Json& a, const std::string& projectDir, const PlayTuneR
     RunDir run;
     run.parent = root / ".factoria" / "tune";
     std::error_code ec;
-    if (stdfs::is_symlink(stdfs::symlink_status(fs::os_path(run.parent), ec)))
+    if (is_link(stdfs::symlink_status(fs::os_path(run.parent), ec)))
         throw CommandError(
             "failed",
             ".factoria/tune is a link: play.tune writes its copies of the project there and would sweep and fill "

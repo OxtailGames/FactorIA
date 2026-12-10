@@ -418,6 +418,15 @@ TEST_CASE("ci workflow: platforms and the folder of the game are checked") {
             CHECK(has_text(r.error().hint, "docs/EXPORTING.md"));
         }
     }
+    SUBCASE("web and playable are not part of this workflow either, and are not dropped without a word") {
+        for (const char* other : {"web", "playable", "ad"}) {
+            o.platforms = {other};
+            auto r = write_ci_workflow(o);
+            REQUIRE_FALSE(r.ok());
+            CHECK(has_text(r.error().message, "is not exported by this workflow"));
+            CHECK(has_text(r.error().hint, "docs/EXPORTING.md"));
+        }
+    }
     SUBCASE("working directory") {
         o.workingDirectory = "games\\my-game/";
         auto r = write_ci_workflow(o);

@@ -688,6 +688,68 @@ static Result<void> check_script_commands_of(const Project& p, const stdfs::path
     return result;
 }
 
+std::atomic<std::uint64_t> g_playableCheckRuns{0};
+
+struct PlayableCheckEntry {
+    std::string key;      // playable_check_key of the files
+    std::string jsonKey;  // size and time of factoria.json (export.exclude changes what is read)
+    std::chrono::steady_clock::time_point at;
+    Result<void> result;
+    std::vector<std::string> warnings;
+};
+std::map<std::string, PlayableCheckEntry> g_playableCheckEntries;  // by project folder, under g_scriptCheckMutex
+
+// check_playable_features on the project's shipped files. With `maxAgeMs` > 0 (the editor's repeated plans) the result of the last
+// check of this project is reused while it is that young, and after that while the scenes, prefabs, scripts and factoria.json keep
+// their sizes and times (a walk and a stat per file, no read); forget_script_check() drops it. 0 = read everything now.
+static Result<void> check_playable_features_of(const Project& p, const stdfs::path& outDirAbs, std::uint32_t maxAgeMs,
+                                               std::vector<std::string>& warnings) {
+    const std::string folder = generic(p.dir);
+    std::string jsonKey;
+    {
+        std::error_code ec;
+        const stdfs::path json = os_path(p.dir / "factoria.json");
+        const auto size = stdfs::file_size(json, ec);
+        const auto time = ec ? stdfs::file_time_type{} : stdfs::last_write_time(json, ec);
+        jsonKey = std::to_string(ec ? 0 : static_cast<std::uint64_t>(size)) + "@" +
+                  std::to_string(ec ? 0 : static_cast<long long>(time.time_since_epoch().count()));
+    }
+    const auto reuse = [&](const PlayableCheckEntry& e) {
+        warnings.insert(warnings.end(), e.warnings.begin(), e.warnings.end());
+        return e.result;
+    };
+    if (maxAgeMs > 0) {
+        std::lock_guard<std::mutex> lock(g_scriptCheckMutex);
+        if (const auto it = g_playableCheckEntries.find(folder);
+            it != g_playableCheckEntries.end() && it->second.jsonKey == jsonKey &&
+            std::chrono::steady_clock::now() - it->second.at <= std::chrono::milliseconds(maxAgeMs))
+            return reuse(it->second);
+    }
+    const std::vector<std::string> files = collect_game_files(p, outDirAbs);
+    std::string key;
+    if (maxAgeMs > 0) {
+        key = playable_check_key(p, files);
+        std::lock_guard<std::mutex> lock(g_scriptCheckMutex);
+        if (const auto it = g_playableCheckEntries.find(folder);
+            it != g_playableCheckEntries.end() && it->second.key == key) {
+            it->second.jsonKey = jsonKey;
+            it->second.at = std::chrono::steady_clock::now();
+            return reuse(it->second);
+        }
+    }
+    ++g_playableCheckRuns;
+    std::vector<std::string> found;
+    Result<void> result = check_playable_features(p, files, found);
+    if (maxAgeMs > 0) {
+        std::lock_guard<std::mutex> lock(g_scriptCheckMutex);
+        if (g_playableCheckEntries.size() > 16) g_playableCheckEntries.clear();
+        g_playableCheckEntries[folder] =
+            PlayableCheckEntry{std::move(key), std::move(jsonKey), std::chrono::steady_clock::now(), result, found};
+    }
+    warnings.insert(warnings.end(), found.begin(), found.end());
+    return result;
+}
+
 // Gradle's working folders in an Android export (relative, forward slashes): the Gradle daemon, alive for 15 minutes after
 // a build (platforms/android/gradle.properties), keeps files in them open, which on Windows stops a delete; they also
 // make the next build incremental. An export over an Android export keeps them, and the report does not list them.
@@ -1016,11 +1078,11 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
         !r.ok())
         return r.error();
     // A playable ad runs on the small player: its scenes, prefabs and scripts are read against the feature tables
-    // (export_playable_features.cpp). The editor's repeated plan (scriptCheckMaxAgeMs) leaves it to the export itself, which
-    // always reads them.
-    if (plan.playable && (forExport || options.scriptCheckMaxAgeMs == 0))
-        if (auto r = check_playable_features(
-                p, collect_game_files(p, plan.outParent == p.dir ? plan.outRoot : plan.outParent), plan.warnings);
+    // (export_playable_features.cpp). The editor's repeated plan (scriptCheckMaxAgeMs) shows the last result while the files are as
+    // they were, so the Export window shows the check before Export; an export always reads them.
+    if (plan.playable)
+        if (auto r = check_playable_features_of(p, plan.outParent == p.dir ? plan.outRoot : plan.outParent,
+                                                forExport ? 0 : options.scriptCheckMaxAgeMs, plan.warnings);
             !r.ok())
             return r.error();
     // A release export puts the storage secret into the player slot, which holds a limited length: say it before any work.
@@ -1066,7 +1128,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
             return r.error();
         if (options
                 .singleFile) {  // refused before anything is built; the pack is not written yet, so only the player counts here
-            if (auto r = check_web_single_file(options, plan.web, 0); !r.ok()) return r.error();
+            if (auto r = check_web_single_file(options, plan.web, 0, false); !r.ok()) return r.error();
             plan.webPage =
                 plan.outRoot / (plan.playable ? playable_page_name(p, plan.playableTarget) : web_single_file_name(p));
             if (plan.playableTarget.zip) plan.webZip = plan.outParent / (slug + "-playable.zip");
@@ -1125,12 +1187,17 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
 namespace export_detail {
 
 std::uint64_t script_check_scans() { return g_scriptCheckScans.load(); }
+std::uint64_t playable_check_runs() { return g_playableCheckRuns.load(); }
+std::vector<std::string> shipped_files(const Project& p, const stdfs::path& outDirAbs) {
+    return collect_game_files(p, outDirAbs);
+}
 
 }  // namespace export_detail
 
 void forget_script_check() {
     std::lock_guard<std::mutex> lock(g_scriptCheckMutex);
     g_scriptCheckEntries.clear();
+    g_playableCheckEntries.clear();
 }
 
 namespace export_detail {
@@ -1783,7 +1850,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "maxSeconds":{"type":"integer","minimum":0,"maximum":600,"description":"Platform playable only: show the end card this many seconds after the first touch, when the game has not ended by itself. 0 (default) = only when the game calls playable.end(). The count starts at the first touch, never before; a network that forbids a timer (ironsource) ignores it."},
         "hintHand":{"type":"boolean","description":"Platform playable only: an animated pointing hand over the game until the first touch. Default true.","default":true},
         "hintPosition":{"type":"object","description":"Platform playable only: where the hint hand points, as fractions of the page. Default {\"x\":0.5,\"y\":0.65} (the middle, a little low).","properties":{"x":{"type":"number","minimum":0,"maximum":1,"description":"Fraction of the page's width, 0 = left edge."},"y":{"type":"number","minimum":0,"maximum":1,"description":"Fraction of the page's height, 0 = top edge."}},"additionalProperties":false},
-        "strict":{"type":"boolean","description":"Platform playable only, with `network`: when a check of that network finds an error (size over its limit, an outside address, a missing install call, a forbidden API, a missing orientation), the export returns an error AFTER it wrote the files (they stay on disk and the message holds the findings and the table). Default false: the findings are warnings in the report's playable.checks and the table of networks is in the size report. Without `network` it has no effect (every network is checked and none is blamed).","default":false},
+        "strict":{"type":"boolean","description":"Platform playable only, with `network`: when a check of that network finds an error (size over its limit, an outside address, a missing install call, a forbidden API, a missing orientation; a size over the limit of a network that measures a zip, on a one-html export, is only a warning), the export returns an error AFTER it wrote the files (they stay on disk and the message holds the findings and the table). Default false: the findings are warnings in the report's playable.checks and the table of networks is in the size report. Without `network` it has no effect (every network is checked and none is blamed).","default":false},
         "installButton":{"type":"boolean","description":"Platform playable only: a small Install button, always visible after the first touch (the first touch itself never opens the store). Default true.","default":true},
         "singleFileMaxMb":{"type":"number","minimum":1,"maximum":256,"description":"With singleFile: the biggest page to write, in megabytes (1 MB = 1048576 bytes; a fraction such as 1.5 is accepted, rounded to the nearest byte), from 1 to 256 (below 1 is refused); the size is worked out from the files BEFORE the page is built, so a game over it fails fast. Default 64. Browsers get slow with pages over about 100 MB, a page of 256 MB is about the biggest string a browser's JavaScript can hold, and base64 makes every byte a third bigger (the wasm is deflated first, so it is usually smaller than its file). The check of a plan only estimates the wasm; the export counts it exactly. The CLI flag is --single-file-max-mb."},
         "allowMissingPlugins":{"type":"boolean","description":"Leave out a native plugin whose build for the target platform is missing (plugins/<name>/<platform>/, see docs_read EXTENDING.md) instead of stopping the export. Works for optional and non-optional plugins: a warning names each one and the result lists them in pluginsLeftOut[]. The exported game runs without the plugin (scripts that call it fail unless it is \"optional\" in factoria.json and they check for it). A plugin is built only for the computer you build it on (platform.add_backend and CMake): get the other platforms' builds from CI or another machine. The CLI flag is --allow-missing-plugins.","default":false},

@@ -607,9 +607,17 @@ Json menu_kit_status(const std::string& projectDir) {
                 const std::string current = tooling_detail::read_file(target).value_or("");
                 const std::string kitHash = text_hash(kitFile->text);
                 std::string gameHash = text_hash(current);
+                // A scene or prefab saved in another layout (the editor does) has the same data: it counts as the kit's file when
+                // the data equals the kit's, and as the recorded one when it equals what the lock recorded (the kit wrote that
+                // with dump_scene_json), so a layout change alone is neither the game's change nor a reason for both_changed.
                 if (kitFile->scene && gameHash != kitHash) {
                     auto doc = parse_json(current, rel);
-                    if (doc.ok() && *doc == kitFile->doc) gameHash = kitHash;  // same data in another layout
+                    if (doc.ok()) {
+                        if (*doc == kitFile->doc)
+                            gameHash = kitHash;
+                        else if (recordedIt != baseline.end() && text_hash(dump_scene_json(*doc)) == recordedIt->second)
+                            gameHash = recordedIt->second;
+                    }
                 }
                 const std::string guide = "docs.read {\"name\":\"menu-kit/" + rel + "\"} shows the kit's file";
                 if (!hasManifest) {

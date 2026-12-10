@@ -23,11 +23,12 @@ the report's `playable.player` says which it got (`playable` or `full`):
 
 - `<factoria folder>/web-playable/` (the download carries it next to `web/`), then `build/web-playable/player/` of the engine checkout
   factoria was built from, then `<FactorIA home>/players/<version>/web-playable/` (installed by `factoria setup players --platforms web`
-  when the release has it). Of those, the player whose build fingerprint is this factoria's wins; when none matches the export stops
-  on the mismatch, as for `web`.
-- No small player found: the export uses the full web player and warns that the page will be larger, with the two ways to get the
-  small one: `factoria setup players --platforms web`, or in a development build `factoria setup webplayer --platforms playable`
-  (builds the preset `web-playable`, needs Emscripten, several minutes).
+  when the release has it). Of those, the player whose build fingerprint is this factoria's wins.
+- No small player of this build: the export uses the full web player of the same build (a small player of another build is not
+  taken: it would stop on the mismatch) and warns that the page will be larger, with the two ways to get the small one:
+  `factoria setup players --platforms web`, or in a development build `factoria setup webplayer --platforms playable` (builds the
+  preset `web-playable`, needs Emscripten, several minutes). With no small player at all it is the same. The export stops on the
+  mismatch, as for `web`, only when no player at all is of this build.
 - `--player <folder>` always wins, whichever player is in it (a full one gets the same warning).
 
 What the small player leaves out on the audio and video side, and how it answers (the teaching "is not in this player" error,
@@ -37,7 +38,8 @@ never silence or a crash):
 - Generative audio: a `.song.json` on a `MusicPlayer` and an `.sfx.json` patch used by an audio document are not rendered. A
   `MusicPlayer` still plays pre-rendered stems and clips of `.wav`, `.ogg` and `.qoa`.
 - SoundFont instruments (`.sf2`) of a song.
-- MPEG video: `VideoDecoder::open` refuses a video, so a `Video` component plays nothing.
+- MPEG video: the small player does not register the `Video` component, so a scene or prefab with one is rejected when it is loaded
+  (the export's check names it first, see "What the export checks"); remove it or export with platform `web`.
 
 A `web` export never takes the small player (it lacks features the game may use): it skips it in the search, and `--player` with one
 is refused unless `allowPlayerMismatch` is on.
@@ -121,7 +123,16 @@ reads text only: no scene is loaded and no engine is started, so the check is qu
 The three tables the check reads are the ones the player is built from (`component_features()`, `command_features()` and
 `script_native_features()`; docs/design/ARCHITECTURE_CORE.md, "Feature profiles", repository only), so it cannot say something the
 player does not do. A scene or prefab file over 64 MB, or one that is not valid JSON, is not checked and the report warns about it;
-an unreachable scene that ships is checked like the rest. The editor's repeated plan leaves the check to the export itself.
+an unreachable scene that ships is checked like the rest. The editor's repeated plan runs the check at most once for the same files (it is kept while no scene, prefab, script or
+`factoria.json` changes, by name, size and time), so its Export window shows the same findings; the export itself always runs it.
+A file `export.exclude` of `factoria.json` lists does not ship and is not read: an unused 3D test scene is left out that way, and the
+error says so.
+
+Limits of the script reading (it is text matching, not a JavaScript engine): `// ...` and `/* ... */` comments and the text of a string
+are skipped, as are template literals outside their `${}` parts; a file over 1 MiB is not read and the report warns (so is a scene or
+prefab that is not valid JSON or is over 64 MB); only the first 200 scripts that ship (sorted by path) are read for the network checks
+below, and the report says how many were left out. A name made at run time, another name for a native (`a.nav.bake(`) or code
+loaded from elsewhere is not seen.
 
 **Not checked** (the game still exports; what needs a cut feature is not drawn or does nothing, as in [What the slim renderer leaves
 out](#what-the-slim-renderer-leaves-out)): the fields of a component that is in the small player but asks for a 3D feature
@@ -139,7 +150,7 @@ The renderer of the small player drops the asset code of the cut features (the c
 - **Mesh scene, LODs and hierarchical LOD proxies.** `RenderScene` gathers no mesh, material, lightmap, reflection probe or LOD group (no `build_lod_groups`, no `add_hlod_proxies`).
 - **LTC tables and light atlas.** The light atlas bakes the LTC tables of area lights only with 3D lighting; the tables are not part of the small player.
 - **Decal and layer textures.** They read no `.ktx2` file, as above.
-- **Video.** A scene with no `Video` component asks the world for none (`gather_ui` never names the type, so a player without it never registers it).
+- **Video.** The type is not registered, so a scene or prefab that holds a `Video` component is rejected by the loader (the export's check stops it before: "What the export checks"). A scene with none asks the world for none (`gather_ui` never names the type).
 - **The feature report.** `Renderer::supports_report()` lists a cut feature (3D effects, ray tracing, compute shaders, custom shaders, the upscalers) with "not in this player" as the reason, and asks no upscaler, frame generation or latency provider.
 
 `Assets::build_material_checked` stays: 2D sprite materials, water, post effects and compute shaders still use it.
@@ -154,14 +165,14 @@ By default every finding is a warning in the report, whatever its `severity`: th
 
 | `kind` | What it checks |
 |---|---|
-| `size` | What the network measures (the html, or the zip for a network that takes one) against its limit. Over the limit, the message says by how much and names the biggest parts of the page (the wasm, the game data, the player script) and the hint points at the slim web player (preset `web-playable`) and `assets.optimize_report`. A network that measures a zip but got a one-html export (everything but google and tiktok) is measured on the html, which is larger than its zip: over is then a warning, zip the page to measure it. Meta also limits the html file inside the zip. |
-| `external_url` | An address, `fetch(`, `XMLHttpRequest`, `sendBeacon(`, `WebSocket(`, a `<script src>`, `<link href>` or `url()` that the network's rule does not allow (`none`, a list of hosts, only https, or unknown: a warning). The page outside its data blocks is read, and the game's own scripts (`scripts/**/*.js` of the project) by name; the engine's player and the licenses are not. |
+| `size` | What the network measures (the html, or the zip for a network that takes one) against its limit. Over the limit, the message says by how much and names the biggest parts of the page (the wasm, the game data, the player script) and the hint points at the slim web player (preset `web-playable`) and `assets.optimize_report`. A network that measures a zip but got a one-html export (everything but google and tiktok) is measured on the html, which is larger than its zip: over is then a warning even with `--strict`, zip the page to measure it. Meta also limits the html file inside the zip. |
+| `external_url` | An address, `fetch(`, `XMLHttpRequest`, `sendBeacon(`, `WebSocket(`, a `<script src>`, `<link href>` or `url()` that the network's rule does not allow (`none`, a list of hosts, only https, or unknown: a warning). The page outside its data blocks is read, and the game's own scripts that ship (`scripts/**/*.js` of the project, not `tools/`, `tests/` or `scripts/autoplay.js`; up to 200 files of 1 MB each, the report warns about the rest) by name; the engine's player and the licenses are not. The reading is text matching: it also finds `fetch(` inside `prefetch(`, an address inside a comment or a string that is never used, and a protocol-relative `//host/...` counts as an address, while an address built at run time (`"ht" + "tps://"`) is not seen. Use it as a first filter, not as the network's own tester. |
 | `forbidden_api` | An API the network forbids (local and session storage for Google) in the page or in the game's scripts. |
-| `missing_cta` | The install call of the network is not in the page, its required script tag (`exitapi.js`, `playable-sdk.js`) is missing, or there is no store URL on a network that opens it from the page. A page for no network has no such tags: google and tiktok report them. |
+| `missing_cta` | The install call of the network is not in the page (the export writes that call for the network you name, so on a page it wrote this finding is a guard against a template that lost it, and it is nearly never raised; the network's own tester is the real check), its required script tag (`exitapi.js`, `playable-sdk.js`) is missing, or there is no store URL on a network that opens it from the page. A page for no network has no such tags: google and tiktok report them. |
 | `orientation` | The network needs a declared orientation (Google's `ad.orientation` meta tag, TikTok's `config.json`) and the export has none; or `factoria.json` says `any`, so the page declares both (a warning). |
 
 With `strict: true` and a `network`, an `error` finding of that network makes `project.export` return an error AFTER the files are
-written: they stay on disk, and the message holds the findings and the table. Without `network` nothing is blamed (every network is
+written (a size over the limit of a network that measures a zip is only a warning on a one-html export, as above, so `strict` does not stop it): they stay on disk, and the message holds the findings and the table. Without `network` nothing is blamed (every network is
 checked, and the table shows which ones pass), so `strict` has no effect.
 
 The table says when it was compared with the networks' own pages (`checkedOn`, and a `sources` list per network), and a network with
@@ -185,15 +196,17 @@ that has the content still runs: the 2D part draws, and what needs a cut feature
 - `RayTracing`: no acceleration structure, ray-traced shadows, reflections, ambient occlusion, global illumination, translucency or
   path tracer, and no Ray Reconstruction inputs. A camera or `render.rayTracing` setting that asks for them draws the raster frame.
 - `Upscalers`: no temporal upscaler, MetalFX, DLSS, XeSS, FSR, frame generation or low-latency SDK; the TAA jitter of an upscaled frame
-  is not applied. The spatial upscaler stays (dynamic resolution uses it), so a `render.upscaler` mode that needs a cut one falls to it.
+  is not applied. The spatial upscaler stays (dynamic resolution uses it), so a `render.upscaler` mode that needs a cut one falls to it. The engine's own frame pacing (`render.latency`) is off in the slim player as well: no low-latency provider answers without `Upscalers`, so the setting does nothing there.
 - `ComputeShaders`: the renderer attaches no compute state: the `compute.*` calls answer "is not in this player" with the fix. A
   `Sprite` with `instances` draws its one normal quad.
-- `CustomShaders`: no `*.material.json` program runs (sprite, mesh, post and sky materials, custom post passes). An item that names one
-  is drawn with the built-in look (a sprite with the default sprite shader, the sky as its gradient, a post pass skipped), and the
-  material is reported once in the log with the way to put it back (the full web player).
-- Kept: 2D lights, 2D global illumination, 2D shadows, 2D water, bloom and the colour filters. The counting debug views (overdraw,
-  cost, texel density) are drawn by a pass that also covers the 2D quads, and the slim renderer does not run it: `render.debugView`
-  then shows the normal picture.
+- `CustomShaders`: no `*.material.json` program runs for a sprite, the sky or a custom post pass. An item that names one is drawn
+  with the built-in look (a sprite with the default sprite shader, the sky as its gradient, a post pass skipped), and the material is
+  reported once in the log with the way to put it back (the full web player). The materials of meshes are not guarded here: a
+  `MeshRenderer` is already cut by `Mesh3D` (it draws nothing), so its material never matters.
+- Kept: 2D lights, 2D global illumination, 2D shadows, 2D water, bloom and the colour filters.
+- Lost debug views: the counting views (`overdraw`, `cost`, `uvDensity`) are drawn by a pass over the meshes (and the 2D quads with
+  them), which needs `Mesh3D`, and the slim renderer does not run it; the motion vectors view has no velocity to show. `render.debugView`
+  then shows the normal picture, so measure a game's overdraw and cost in the full player or the editor, not in the slim one.
 
 ## What the slim physics and script API leave out
 
