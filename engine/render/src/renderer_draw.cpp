@@ -4579,8 +4579,8 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
     cl.end_pass();
 }
 
-// M88, the counting debug views (Renderer::set_debug_view Overdraw, Cost, UvDensity; docs/RENDERING.md, "Overdraw, cost and texel
-// density"): a job that draws the world through a camera (never an editor view or a realtime GI capture) draws the "debug-view" pass into
+// M88, the counting debug views (Renderer::set_debug_view Overdraw, Cost, UvDensity; docs/rendering/RENDERING_PASSES.md, "Overdraw, cost
+// and texel density"): a job that draws the world through a camera (never an editor view or a realtime GI capture) draws the "debug-view" pass into
 // an image of its own, which "prepass-view" paints over the camera's rectangle. The image is Gpu::debug_view_target_format(): RGBA16F
 // when the GPU blends half floats, else RGBA8, where one count is 8/255 (kDebugViewByteCap counts at most) and the texel density 1/8 (8
 // texels per pixel at most). Reads: debugView, ctx.plan, ctx.fr, ctx.camPx. Writes: ctx.doDebugView, ctx.debugUnit.

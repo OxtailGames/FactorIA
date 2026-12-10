@@ -162,6 +162,7 @@ void Editor::at_section_V2(AtScript& at) {
 
     // ---- back to the fixture the other sections expect
     step(2, [this, project_file] {
+        stop();
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         select_id("");
