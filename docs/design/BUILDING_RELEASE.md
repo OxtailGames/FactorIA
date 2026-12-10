@@ -435,7 +435,10 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   every player (`-ffp-contract=off`, `-fmath-errno`, no fast-math), the same `-fwasm-exceptions`, `FORCE_FILESYSTEM` and idbfs.
   It also sets `FA_PLAYER_PROFILE=playable` (`cmake/FactoriaFeatures.cmake`), which defines `FA_FEATURES_FIXED` for every target so the
   code behind a feature the profile lacks can be dropped (docs/design/ARCHITECTURE_CORE.md, "Feature profiles").
-  It cuts the data a web player never uses, and no engine feature yet. **Every web build** (`web-release` too) leaves out the
+  Besides the data a web player never uses, it drops the code of the features the profile leaves out (no 3D, ray tracing,
+  upscalers, 3D physics, compute and custom shaders, KTX2, complex text, generative audio, MP3, video, development commands or
+  platform services: `FeatureSet::playable()`), which took the wasm from 11,949,426 B to 8,201,871 B (-31%; 3,279,216 B gzipped
+  with `gzip -9`). **Every web build** (`web-release` too) leaves out the
   ray tracing kernels (about 190 KB of SPIR-V and MSL: `rt_kernels.h` is empty under `__EMSCRIPTEN__`, a ray traced effect
   answers "ray tracing is not available on this platform"). **`FA_WEB_SIZE=ON`** also embeds a cut-down DejaVu Sans (Latin,
   Latin-1, Latin Extended-A and common punctuation, 47 KB instead of 760 KB; `engine/render/assets/fonts/web/README.txt` says
@@ -446,7 +449,13 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   libc++'s float printing tables (105 KB), the LTC tables of the area lights (98 KB), the basisu transcoder tables (about
   150 KB) and the GLES3 shader blobs of the 3D programs (mesh, impostor, terrain, mesh_clip: about 140 KB). The `Web small player` job of `ci.yml` builds it, runs
   the export and headless Chrome smoke of `web` with it (the determinism hashes of `-Oz` must equal the committed ones) and
-  measures it against `web-playable-wasm`. `-Oz` code can run slower than `-O3` code (not measured).
+  measures it against `web-playable-wasm` (baseline 8,201,871 B, maximum +10%: 9,022,059 B; the `web-wasm` and desktop budgets did
+  not move with it). `-Oz` code can run slower than `-O3` code (not measured).
+  **The same profile on a desktop.** `cmake --preset linux-playable` (macOS and Windows: the same cache variables on their
+  Release presets, `-DFA_PLAYER_PROFILE=playable`) builds every target of the repository with `FA_FEATURES_FIXED` set, so the
+  engine's own tests run against what the small player registers. The `linux-playable` job of `ci.yml` builds it with GCC and
+  runs `ctest --preset linux-playable` (the tests labelled `playable`; docs/design/BUILDING_TESTS.md, "The playable tree"). A system that
+  assumes a 3D component exists (`World::type_of<T>()` of a type the profile did not register) stops there, not in a player.
   **Where it lives.** The player's wasm carries `FA-PLAYER-PROFILE:playable;` next to its build fingerprint (`build_profile()` /
   `find_build_profile(bytes)` of `fa/core/build_info.h`; a full build writes `full`, a player from before the marker has none and
   counts as full), so `factoria export` tells the two apart whatever the folder is called: platform `playable` takes the small player

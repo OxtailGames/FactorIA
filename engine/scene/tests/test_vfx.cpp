@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa_test_paths.h"
 #include "fa/scene/serialize.h"
@@ -217,6 +218,16 @@ TEST_CASE("vfx: every kind of mistake is an error naming the JSON pointer, with 
         CHECK(doc.error().message.find("/parts/2/volume") != std::string::npos);
         CHECK(doc.error().message.find("1 more problem") != std::string::npos);
     }
+}
+
+TEST_CASE("vfx: a 3D light is an error that names is3D in a player without 3D, not a stop") {
+    if (!kFeaturesFixed) return;  // a full player registers Light: the rest of this file covers it
+    Json j = hit_effect();
+    j["parts"][1]["is3D"] = true;
+    auto issues = issues_of(j);
+    const VfxIssue* i = find_issue(issues, "/parts/1/is3D");
+    REQUIRE(i);
+    CHECK(i->hint.find("is3D") != std::string::npos);
 }
 
 TEST_CASE("vfx: a rate with no duration is a warning, the effect still parses") {
