@@ -672,6 +672,10 @@ bool Editor::boot(const std::string& dirIn) {
         modeler_cancel_compare();        // ...and the one of a comparison with a reference
         modeler_.compareChoice.clear();  // the picks are the old project's pictures
         modeler_release_textures();
+        modeler_.pair.reset();        // (its load is waited for here)
+        modeler_.pickBefore.clear();  // the two paths named files of the old project
+        modeler_.pickAfter.clear();
+        modeler_.compareButtonsFor.clear();
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
@@ -1216,6 +1220,9 @@ void Editor::on_frame(double dt) {
         } else if (slicing) {
             // a sliced game.step/project.test owns the simulation: extra frames would change its result
         } else {
+            // The viewport's debug view (View > Viewport view) holds for this frame only: a capture outside it is the lit picture.
+            const ViewportViewScope viewScope(engine_->renderer(),
+                                              viewport_view_effective(viewportView_, play_ == PlayState::Edit));
             engine_->frame(dt);
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
@@ -1881,11 +1888,11 @@ void Editor::open_screenshots_folder() {
 // The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
 int Editor::panels_mask() const {
     const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,   showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_, showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,   showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,  showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_};
+        showViewport_,    showHierarchy_, showInspector_,     showConsole_,     showProject_,     showAi_,
+        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,   showBoneTools_,   showImage_,
+        showVector_,      showSound_,     showMusic_,         showModeler_,     showParticle_,    showLevelGen_,
+        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,    showTerrainTool_, showCells_,
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1894,11 +1901,11 @@ int Editor::panels_mask() const {
 
 void Editor::set_panels_mask(int mask) {
     bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,   &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_, &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,   &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,  &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_};
+        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,     &showProject_,     &showAi_,
+        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,   &showBoneTools_,   &showImage_,
+        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,     &showParticle_,    &showLevelGen_,
+        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,    &showTerrainTool_, &showCells_,
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -1916,15 +1923,18 @@ void Editor::register_layout_settings() {
         Editor* ed = static_cast<Editor*>(handler->UserData);
         int mask = 0;
         float h = 0;
+        char view[32] = {0};
         if (std::sscanf(line, "Open=%d", &mask) == 1)
             ed->set_panels_mask(mask);
+        else if (std::sscanf(line, "ViewportView=%31s", view) == 1)
+            ed->viewportView_ = debug_view_from_name(view).value_or(DebugView::None);
         else if (std::sscanf(line, "AiInputHeight=%f", &h) == 1)
             ed->aiInputH_ = std::max(0.0f, h);
     };
     h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
         const Editor* ed = static_cast<const Editor*>(handler->UserData);
-        out->appendf("[%s][Panels]\nOpen=%d\nAiInputHeight=%.0f\n\n", handler->TypeName, ed->panels_mask(),
-                     ed->aiInputH_);
+        out->appendf("[%s][Panels]\nOpen=%d\nAiInputHeight=%.0f\nViewportView=%s\n\n", handler->TypeName,
+                     ed->panels_mask(), ed->aiInputH_, debug_view_name(ed->viewportView_));
     };
     ImGui::AddSettingsHandler(&h);
 }
@@ -2119,6 +2129,7 @@ void Editor::build_ui() {
         else if (music_.preview && music_.preview->playing())
             music_.preview->stop();
         if (showModeler_) draw_modeler_panel();
+        if (showModelCompare_) draw_model_compare_panel();
         if (showBoneTools_)
             draw_bone_tools_panel();
         else if (bone_.tool != BoneTool::Off)

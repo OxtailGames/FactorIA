@@ -238,6 +238,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                         "Edit a 3D model document (*.model.json): its operation tree, the parameters of the picked "
                         "node as sliders and a live view of the mesh, with the picked part highlighted; every edit is "
                         "a model.edit command and Save bakes the .glb"));
+    view.push_back(
+        with(toggle("Model compare", showModelCompare_), "menu:modelcompare",
+             "Two models side by side (an original and its export, a LOD, a simplified or compressed copy) from ONE "
+             "camera: orbit or zoom over either and both move. Pick a view mode (shaded, normals, texel density, "
+             "overdraw); the numbers are the ones assets.compare_models returns. Nothing is written"));
     view.push_back(with(
         toggle("Bone tools", showBoneTools_), "menu:bonetools",
         "Draw a bone chain by clicking in the viewport, bind a sprite to bones, paint weights and drag IK targets"));
@@ -261,6 +266,19 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "Draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a "
              "walkable moving body) and its off-mesh links (yellow lines), the ground nav.findPath walks on"));
     view.push_back(toggle("Selection overlay", showOverlay_));
+    {
+        // One radio item per view of the renderer's own list (debug_view_infos: the names render.debug_view takes), Lit first.
+        std::vector<Item> views;
+        for (const DebugViewInfo& info : debug_view_infos()) {
+            const DebugView v = info.view;
+            Item item = menu::action(info.label, [this, v] { viewportView_ = v; });
+            item.checked = viewportView_ == v;
+            item.atName = std::string("menu:viewport-view:") + info.name;
+            views.push_back(std::move(item));
+        }
+        view.push_back(
+            with(menu::submenu("Viewport view", std::move(views)), "menu:viewport-view", viewport_view_menu_tip()));
+    }
     view.push_back(menu::action("Reset layout", [this] { resetLayout_ = true; }));
 
     // ---- Play

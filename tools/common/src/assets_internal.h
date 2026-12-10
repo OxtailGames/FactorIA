@@ -26,6 +26,7 @@
 #include "fa/core/math.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/scene/gltf_validate.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_uv.h"
 #include "fa/tooling/validate.h"
@@ -238,6 +239,10 @@ void register_model_import_clean_command(
 ModelKnobValues model_knobs_arg(const char* command, const Json& a);
 // The document's knobs as JSON for the model.* results: name, type, default, value, range, choices, doc and where each is used.
 Json model_knobs_json(const ModelDoc& doc);
+// assets.validate_model (assets_validate_model.cpp): a glTF/GLB file checked for faults, each finding with a fix.
+void register_validate_model_command(CommandRegistry& registry, const std::string& projectDir);
+// The findings and counts of a validation as JSON ({errors, warnings, infos, findings}), for the command and for the import's `details`.
+Json gltf_validate_json(const GltfValidateReport& report);
 void register_model_impostor_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.bake_impostor (model_impostor.cpp)
 Json model_uv_report_json(
@@ -498,6 +503,11 @@ struct ProjectRootGuard {
     explicit ProjectRootGuard(const std::string& projectDir) { fs::set_project_root(projectDir); }
     ~ProjectRootGuard() { fs::set_project_root(saved); }
 };
+
+// True on a thread whose caller already made the VFS project root this project and keeps it so (the editor's Model compare window,
+// which loads on a worker thread): load_subject then leaves the root alone instead of setting it, which from a worker would race with
+// the UI thread's reads.
+inline thread_local bool tl_project_root_held = false;
 
 // Throws unless assets.json is absent or a JSON object: the assets.* commands edit it, and fa::assets::update_entry
 // refuses a broken one, so they check before they write any file.

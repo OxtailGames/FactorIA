@@ -130,6 +130,7 @@ Result<std::shared_ptr<const MeshGeometry>> load_gltf_geometry(const std::string
     if (r != cgltf_result_success)
         return make_error(std::format("cannot load the buffers referenced by '{}' (cgltf error {})", path, int(r)),
                           "External .bin files must sit next to the .gltf and be inside the project.");
+    if (auto packed = gltf_decode_compressed(data, path, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data, path); !sound) return sound.error();
     auto g = std::make_shared<MeshGeometry>();
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {

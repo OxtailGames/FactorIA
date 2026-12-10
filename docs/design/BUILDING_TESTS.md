@@ -390,4 +390,9 @@ Direct3D 11, GL on Mesa llvmpipe). The render tests (`fa_test_render`) need a GP
 - **A failing comparison** writes the picture it got next to the golden as `<name>.actual.png`, or in the temp folder when
   that folder cannot be written (a read-only checkout); the failure message gives the path. Those files are git-ignored;
   delete them when done.
+- **The white furnace test is not a golden.** `engine/render/tests/furnace_render_tests.cpp` renders a white sphere in a uniform
+  environment of every kind the engine has (ambient, environment map, probes, GI, layers, fog, the path tracer on a device that
+  traces rays) and asserts numbers on the 8-bit capture (the sphere's mean against the background, the shade across the sphere), so
+  it compares no PNG; `FA_FURNACE_PRINT=1 fa_test_render -tc='furnace*'` prints each measurement. What it proves:
+  docs/rendering/RENDERING_LIGHTING.md, "The white furnace test".
 

@@ -19,6 +19,15 @@ again by itself when it changes on disk and no gesture is running; the undo step
   not pick by clicking.
 - **Viewport.** Drag to orbit, wheel to zoom, **Shaded** / **Wire**, **Figure** (the 1.8 m reference figure) and **Reset view**. The highlighted part is orange and a
   back face is dark red.
+- **View modes.** The row under the options picks what the picture paints: **Shaded** (the default), **Normals** (the world normal as a colour), **UV density** (texels
+  of the base colour texture per pixel against a target of 1: blue is blurry, green is right, red wastes texture) or **Overdraw** (triangles covering each pixel, hidden ones
+  included). It is the software view of `assets.compare_models` and `model.preview`'s `modes` (the same colours and legend wording, and the swatch scale under the row); the three analysis
+  modes draw no wireframe, ground, figure or highlight, so those options are greyed out while one is picked. The mode only changes the picture, never the document, the
+  evaluation or the undo steps, and the picture is made again only when the mode (or anything else it shows) changes. UV density reads the sizes of the textures a model names once
+  per evaluation.
+- **Compare buttons.** **Compare with exported .glb** and **Compare with LOD 1** (next to the view modes) open the Model compare window on this document and on the `.glb` the
+  last Save baked, or on its first level of detail (`<name>.lod1.glb`, written by `model.generate_lods`); a button is greyed out, with the reason as its tooltip, while its file does
+  not exist. The window opens in the mode the panel is looking in.
 - **Parameters.** The fields of the picked node from `model.info {}`: a slider (with the field's range) for a number or integer, a checkbox, a slider per axis
   for a vector, a combo for a choice, a text box for a string, and a reset button per field that removes it (back to its default). Fields with no widget
   (lists of points, nested documents) are listed read-only with the `model.edit` call that changes them. Dragging a slider changes a copy the viewport follows;
@@ -50,9 +59,32 @@ again by itself when it changes on disk and no gesture is running; the undo step
 
 A change a command refuses (a value out of range, an unknown field) is shown in the panel's status line with the command's hint and the file stays as it was.
 
+### Model compare window
+
+View > Model compare shows two models side by side, an original and its export, a LOD, a simplified or a compressed copy. Each side is a project-relative `.glb`, `.gltf` or
+`*.model.json`: type the path or pick it from the list of the project's models, then **Compare**; the Model panel's **Compare with exported .glb** and **Compare with LOD 1** fill the
+two paths for you. The two models are read in the background (a document is evaluated, a `.glb` parsed; the same function `assets.compare_models` uses, so it reads a quantised or
+compressed `.glb` as the game does, and a side may have up to 2,000,000 triangles); a failure shows the command's message and hint, and a request replaced while it loads is dropped.
+Closing the window with its X forgets both models and drops a load in flight; opening another project clears the two paths.
+
+- **One camera.** Both pictures are made by ONE camera that frames the union of both bounds, so a model that shrank shows smaller instead of rescaled. Dragging over either picture
+  orbits it, the wheel zooms it, and the other picture moves with it; **Ortho** and **Reset view** are shared too. The two panes always have the same size (side by side, or one above the
+  other when that leaves them larger), so the scale is the same on both whatever the window's shape.
+- **One mode.** The same view modes as the Model panel (Shaded, Normals, UV density, Overdraw, with the legend) apply to both pictures. Each picture is made again only when the load, the mode or the camera
+  changes, and both in the same frame.
+- **Numbers.** Triangles, vertices, materials and file bytes of each side with how much the file shrank are the values `assets.compare_models` returns (`before`, `after` and `differences`
+  come from the same function). `fileBytes` is the named file alone: a `.gltf`'s `.bin` and textures are not counted. When a side is a model document its file size is the recipe's, so the line says
+  there is no size saving instead of a percentage.
+
+Viewing is local: nothing in the project is written, and no command runs.
+
 **Autotest.** Section N3 of `fa_editor_autotest` opens a model document and checks that the viewport drew its mesh, picks a node (its part is highlighted), clicks a
 slider (one `model.edit`, one undo step) and walks Undo and Redo through the editor's stack, picks a part in the list, adds a node, switches it off and removes it,
 orbits the view with the mouse, shows the figure and runs Check, and saves (the `.glb` exists). It is in the shortest shard.
+
+Section M8 covers the view modes and the Model compare window: Normals picked in the Model panel makes its picture again once, Compare with LOD 1 (a LOD made by
+`model.generate_lods`) opens the window on the document and its LOD in that mode with both pictures drawn, a mode picked in the window and a drag over the after picture each change both
+pictures, and both panes stay made for the same state of the view. It is in the shard with the fewest frames.
 
 Section M6 covers the knobs and variants: a kit document with a `width` knob, its slider dragged (the view follows, one undo step when it is let go, Undo and Redo), a bound
 parameter shown with the knob and Unbind as one undo step, a knob added with the form and removed (refused while a node uses it), and Make variants running in a child

@@ -29,3 +29,59 @@ void surface(in SurfaceInput i, inout Surface s) {}
 // asks for them (docs/design/ARCHITECTURE_RENDERING_GBUFFER.md). The vertex stage is the prepass's.
 @program gbuffer prepass_vs gbuffer_fs
 @program gbuffer_skin prepass_vs_skin gbuffer_fs
+// The debug views overdraw, cost and uvDensity (M88, Renderer::set_debug_view; renderer_draw.cpp, debug_view_pass): the meshes of the camera drawn
+// again into an image of counts, which prepass_view.glsl paints as a heat map. The vertex stage is the prepass's; the programs follow their
+// fragment stage, below.
+
+// One fragment of the debug views (M88). fa_dbg: x = the view (1 overdraw, 2 cost, 3 uv density), y = what one count is worth in the image
+// (1 in a half-float image; in the RGBA8 image of a GPU that cannot blend float images 8 / 255, so the counts stop at 31, and
+// 1 / 8 for the texel density, which stops at 8), z = the extra
+// passes of the draw's material (material_cost_report's extraPasses), w = 1 when the mesh part has texture coordinates.
+//   overdraw    r = one count per fragment the rasteriser makes (no depth test: every layer counts), added up by the pipeline's blending
+//   cost        r = (1 + the extra passes + the lights of the fragment's cluster) counts per fragment: the shading work, an upper bound
+//   uv density  r = y times the texels of the base colour texture one screen pixel covers (the longer of the two screen axes), g = 1 where the mesh
+//               has no texture coordinates, b = 1 where it has no texture (a 1x1 image), a = 1; drawn with the depth test, the nearest wins
+@fs debug_fs
+@include_block fa_fs_surface
+@include_block fa_cube_face
+@include_block fa_light_data
+layout(binding=4) uniform fa_debug_params {
+    vec4 fa_dbg;
+};
+in float fa_pre_depth;
+in vec3 fa_pre_r0;
+in vec3 fa_pre_r1;
+in vec3 fa_pre_r2;
+in vec3 fa_vel_cur;
+in vec3 fa_vel_prev;
+layout(location=0) out vec4 fa_frag_color;
+void main() {
+    fa_inst_load();
+    // The texel footprint first, outside any branch (a derivative inside flow control is an error for fxc where it cannot prove the
+    // condition uniform).
+    vec2 tex_size = vec2(textureSize(sampler2D(fa_tex, fa_smp), 0));
+    vec2 dx = dFdx(fa_uv) * tex_size;
+    vec2 dy = dFdy(fa_uv) * tex_size;
+    float density = sqrt(max(dot(dx, dx), dot(dy, dy)));
+    // Reads the varyings of the prepass's vertex stage (all finite) only so that this stage declares the inputs that stage writes: the
+    // backends that number the stage interface by position (HLSL, Metal) need both lists the same.
+    float keep = 0.0 * (fa_pre_depth + fa_pre_r0.x + fa_pre_r1.x + fa_pre_r2.x + fa_vel_cur.x + fa_vel_prev.x +
+                        fa_world_normal.x + fa_world_tangent.x + fa_vertex_color.x);
+    if (fa_dbg.x < 1.5) {
+        fa_frag_color = vec4(fa_dbg.y + keep, 0.0, 0.0, 0.0);
+        return;
+    }
+    if (fa_dbg.x < 2.5) {
+        // The lights the engine's light loop runs for this fragment (fa_light_count, light_loop.glsl): the directional ones and the local
+        // ones of its cluster; none for an unlit mesh (fa_emissive.w = 1), which runs no light loop.
+        ivec2 cluster = fa_cluster_lookup(fa_world_pos);
+        float lights = fa_emissive.w > 0.5 ? 0.0 : max(fa_cl_info.z, 0.0) + float(cluster.y);
+        fa_frag_color = vec4(fa_dbg.y * (1.0 + fa_dbg.z + lights) + keep, 0.0, 0.0, 0.0);
+        return;
+    }
+    fa_frag_color = vec4(density * fa_dbg.y + keep, fa_dbg.w > 0.5 ? 0.0 : 1.0, tex_size.x * tex_size.y <= 1.0 ? 1.0 : 0.0, 1.0);
+}
+@end
+
+@program debugview prepass_vs debug_fs
+@program debugview_skin prepass_vs_skin debug_fs

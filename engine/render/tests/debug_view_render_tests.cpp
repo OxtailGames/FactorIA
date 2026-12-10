@@ -1,0 +1,376 @@
+// M88: the counting debug views overdraw, cost and uvDensity (src/renderer_draw.cpp plan_debug_view / debug_view_pass, mesh.glsl
+// debug_fs, debug_quads.glsl, prepass_view.glsl modes 8-10). The camera's meshes and quads are drawn again into an image of counts that
+// the view paints over the picture. The tests read that image through RendererTestAccess::read_debug_view (a copy as floats, the red
+// channel decoded to the count or to the texels per pixel, forced on with force_debug_probe):
+//   - overdraw: one quad counts 1 and two stacked quads 2, for meshes and for sprites, in the float image and in the RGBA8 one of a GPU
+//     that cannot blend half floats (force_debug_rgba8), where the count is capped;
+//   - cost: a lit mesh under one directional light costs one more than an unlit one;
+//   - uvDensity: about one texel per pixel for a texture sized to its quad, the flags of a mesh with no texture and of one with no UVs;
+//   - one golden per mode (the heat map and its legend).
+// The values are rounded before they are compared: an exact count on every backend, far from the rounding of either image format.
+#include "test_util.h"
+
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/core/image.h"
+#include "fa/scene/animation.h"
+
+#include "glsl_source.h"
+#include "render_internal.h"
+#include "renderer_test_access.h"
+
+using namespace fa;
+using namespace fa::test;
+using namespace fa::render;
+
+namespace {
+
+constexpr int kW = 320, kH = 180;
+
+// A renderer of its own: the probe and the RGBA8 switch stay out of the shared one.
+struct Own {
+    Gfx& g;
+    Renderer r;
+    bool ok = false;
+    std::string error;
+    explicit Own(Gfx& gx, DebugView view, bool rgba8 = false) : g(gx) {
+        RendererDesc d;
+        d.designWidth = kW;
+        d.designHeight = kH;
+        d.sampleCount = 1;
+        d.headless = true;
+        d.adoptContext = true;
+        ok = r.init(d, g.gpu.environment(), &error);
+        if (!ok) return;
+        RendererTestAccess::force_debug_probe(r, true);
+        RendererTestAccess::force_debug_rgba8(r, rgba8);
+        r.set_debug_view(view);
+    }
+    ~Own() { r.shutdown(); }
+    Own(const Own&) = delete;
+    Own& operator=(const Own&) = delete;
+    Image draw(World& w) {
+        r.begin_frame();
+        r.render_world(w, 0.0f);
+        r.end_frame();
+        g.gpu.end_frame();
+        Image img;
+        std::string err;
+        const bool captured = r.capture(img, &err);
+        INFO("capture error: " << err);
+        REQUIRE(captured);
+        return img;
+    }
+};
+
+struct Counts {
+    std::vector<float> px;
+    int w = 0, h = 0;
+    const float* at(int x, int y) const { return &px[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4]; }
+    long count(int x, int y) const { return std::lround(at(x, y)[0]); }
+};
+Counts read(Own& o) {
+    Counts c;
+    std::string err;
+    const bool ok = RendererTestAccess::read_debug_view(o.r, c.px, c.w, c.h, &err);
+    INFO("read_debug_view: " << err);
+    REQUIRE(ok);
+    REQUIRE(c.w == kW);
+    REQUIRE(c.h == kH);
+    REQUIRE(c.px.size() == std::size_t(kW) * std::size_t(kH) * 4);
+    return c;
+}
+
+// A camera 10 m above the origin looking straight down (-Z turned to -Y), black behind the meshes.
+void add_camera_down(World& w) {
+    Entity cam = make(w, "cam", {0, 10, 0});
+    w.get<Transform>(cam)->rotation = {-90.0f, 0, 0};
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60.0f;
+    c.clearColor = Color{0, 0, 0, 1};
+    w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1};
+}
+// A horizontal plane (the built-in "plane", 1 x 1 m, facing up) of `size` metres at height `y`.
+Entity add_plane(World& w, const char* name, Vec3 pos, float size, bool unlit = true) {
+    Entity e = make(w, name, pos);
+    w.get<Transform>(e)->scale = {size, 1, size};
+    auto& m = w.add<MeshRenderer>(e);
+    m.mesh = "plane";
+    m.color = Color::white();
+    m.unlit = unlit;
+    return e;
+}
+
+// Seen from 10 m with a 60 degree field over 180 pixels, one metre at the ground is about 15.6 pixels: a 4 m plane at y = 0 covers
+// pixels 160 +- 31, a 2 m plane at y = 1 covers 160 +- 17.
+void stacked_planes(World& w) {
+    add_camera_down(w);
+    add_plane(w, "big", {0, 0, 0}, 4.0f);
+    add_plane(w, "small", {0, 1, 0}, 2.0f);
+}
+
+// A 2D camera and two 40 x 20 sprites, the second 20 px to the right: they overlap on x 150..169 around the centre.
+void stacked_sprites(World& w) {
+    Entity cam = make(w, "cam");
+    w.add<Camera>(cam).clearColor = Color{0, 0, 0, 1};
+    for (int i = 0; i < 2; ++i) {
+        Entity e = make(w, i == 0 ? "a" : "b", {float(i) * 20.0f - 10.0f, 0, 0});
+        auto& s = w.add<Sprite>(e);
+        s.size = {40, 20};
+        s.color = Color{0.2f, 0.6f, 1.0f, 1.0f};
+    }
+}
+
+Image checker(int cells, int px) {
+    Image img;
+    img.width = img.height = cells * px;
+    img.rgba.resize(std::size_t(img.width) * std::size_t(img.height) * 4);
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const bool on = ((x / px) + (y / px)) % 2 == 0;
+            std::uint8_t* p = &img.rgba[(std::size_t(y) * std::size_t(img.width) + std::size_t(x)) * 4];
+            p[0] = p[1] = p[2] = on ? 230 : 40;
+            p[3] = 255;
+        }
+    return img;
+}
+
+void install_file_from_repo(const char* repoRelative, const char* projectPath) {
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/" + repoRelative, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(!text.empty());
+    REQUIRE(fs::write_text(projectPath, text).ok());
+}
+
+}  // namespace
+
+TEST_CASE("debug view overdraw: one quad counts 1, two stacked quads 2, nothing 0 (meshes)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (bool rgba8 : {false, true}) {
+        INFO("rgba8 " << rgba8);
+        Own o(g, DebugView::Overdraw, rgba8);
+        REQUIRE(o.ok);
+        World w;
+        stacked_planes(w);
+        o.draw(w);
+        const DebugViewPrecision p = o.r.debug_view_precision();
+        if (rgba8) {
+            CHECK_FALSE(p.floatCounts);
+            CHECK(p.countCap == 31);
+            CHECK(p.format == "rgba8");
+        }
+        const Counts c = read(o);
+        CHECK(c.count(160, 90) == 2);
+        CHECK(c.count(160 + 24, 90) == 1);
+        CHECK(c.count(160, 90 + 24) == 1);
+        CHECK(c.count(5, 5) == 0);
+        CHECK(c.count(kW - 5, kH - 5) == 0);
+    }
+}
+
+TEST_CASE("debug view overdraw: hidden quads count too, and the count caps at 31 in the RGBA8 image") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_camera_down(w);
+    for (int i = 0; i < 40; ++i) add_plane(w, ("p" + std::to_string(i)).c_str(), {0, float(i) * 0.1f, 0}, 2.0f);
+    {
+        Own o(g, DebugView::Overdraw);
+        REQUIRE(o.ok);
+        o.draw(w);
+        CHECK(read(o).count(160, 90) == 40);
+    }
+    {
+        Own o(g, DebugView::Overdraw, true);
+        REQUIRE(o.ok);
+        o.draw(w);
+        CHECK(read(o).count(160, 90) == 31);
+    }
+}
+
+TEST_CASE("debug view overdraw: sprites count like meshes") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (bool rgba8 : {false, true}) {
+        INFO("rgba8 " << rgba8);
+        Own o(g, DebugView::Overdraw, rgba8);
+        REQUIRE(o.ok);
+        World w;
+        stacked_sprites(w);
+        o.draw(w);
+        const Counts c = read(o);
+        CHECK(c.count(160, 90) == 2);
+        CHECK(c.count(160 - 25, 90) == 1);
+        CHECK(c.count(160 + 25, 90) == 1);
+        CHECK(c.count(160, 90 + 20) == 0);
+        CHECK(c.count(5, 5) == 0);
+    }
+}
+
+TEST_CASE("debug view cost: an unlit mesh costs 1 per layer, a lit one adds the light that shades it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    add_camera_down(w);
+    add_plane(w, "unlit", {-2, 0, 0}, 2.0f, true);
+    add_plane(w, "lit", {2, 0, 0}, 2.0f, false);
+    Entity sun = make(w, "sun", {0, 5, 0});
+    w.get<Transform>(sun)->rotation = {-90.0f, 0, 0};
+    w.add<Light>(sun).type = LightType::Directional;
+    Own o(g, DebugView::Cost);
+    REQUIRE(o.ok);
+    o.draw(w);
+    const Counts c = read(o);
+    const int px = int(std::lround(2.0f * 15.6f));  // 2 m from the centre
+    CHECK(c.count(160 - px, 90) == 1);
+    CHECK(c.count(160 + px, 90) == 2);
+    CHECK(c.count(5, 5) == 0);
+}
+
+TEST_CASE("debug view uvDensity: texels per pixel of a textured quad, and the flags of no texture and no UVs") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    REQUIRE(save_png(checker(8, 8), "assets/uv_density_64.png").ok());
+    install_file_from_repo("engine/render/tests/data/skinned_two_bone.gltf", "assets/uv_density_rig.gltf");
+    for (bool rgba8 : {false, true}) {
+        INFO("rgba8 " << rgba8);
+        World w;
+        add_camera_down(w);
+        // 64 texels over 4 m, about 62 pixels: one texel per pixel; tiled 4 times, four.
+        Entity one = add_plane(w, "one", {-3, 0, 0}, 4.0f);
+        w.get<MeshRenderer>(one)->texture = "assets/uv_density_64.png";
+        Entity four = add_plane(w, "four", {3, 0, 0}, 4.0f);
+        w.get<MeshRenderer>(four)->texture = "assets/uv_density_64.png";
+        w.get<MeshRenderer>(four)->uvScale = {4, 4};
+        add_plane(w, "plain", {0, 0, -3}, 1.5f);  // no texture
+        Own o(g, DebugView::UvDensity, rgba8);
+        REQUIRE(o.ok);
+        o.draw(w);
+        const Counts c = read(o);
+        const int px = int(std::lround(3.0f * 15.6f));
+        const float* a = c.at(160 - px, 90);
+        CHECK(std::lround(a[0]) == 1);
+        CHECK(a[1] < 0.5f);
+        CHECK(a[2] < 0.5f);
+        CHECK(a[3] > 0.5f);
+        CHECK(std::lround(c.at(160 + px, 90)[0]) == 4);
+        const float* plain = c.at(160, 90 - px);  // -Z is up in the picture
+        CHECK(plain[2] > 0.5f);
+        CHECK(plain[3] > 0.5f);
+        CHECK(c.at(5, 5)[3] < 0.5f);
+    }
+    // A glTF with no TEXCOORD_0 (the test rig): flagged in green.
+    World w;
+    Entity cam = make(w, "cam", {0.5f, 1.2f, 4});
+    auto& cc = w.add<Camera>(cam);
+    cc.projection = Projection::Perspective;
+    cc.clearColor = Color{0, 0, 0, 1};
+    w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1};
+    Entity rig = make(w, "rig", {0, 0, 0});
+    auto& m = w.add<MeshRenderer>(rig);
+    m.mesh = "assets/uv_density_rig.gltf";
+    m.unlit = true;
+    Own o(g, DebugView::UvDensity);
+    REQUIRE(o.ok);
+    o.draw(w);
+    const Counts c = read(o);
+    int drawn = 0, noUv = 0;
+    for (int y = 0; y < c.h; ++y)
+        for (int x = 0; x < c.w; ++x) {
+            const float* p = c.at(x, y);
+            if (p[3] < 0.5f) continue;
+            ++drawn;
+            if (p[1] > 0.5f) ++noUv;
+        }
+    REQUIRE(drawn > 100);
+    CHECK(noUv == drawn);
+}
+
+TEST_CASE("debug view: the probe holds nothing without a counting view") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own o(g, DebugView::Depth);
+    REQUIRE(o.ok);
+    World w;
+    stacked_planes(w);
+    o.draw(w);
+    std::vector<float> px;
+    int ww = 0, hh = 0;
+    std::string err;
+    CHECK_FALSE(RendererTestAccess::read_debug_view(o.r, px, ww, hh, &err));
+    CHECK(err.find("counting debug view") != std::string::npos);
+}
+
+TEST_CASE("debug view: every float of the GLES3 and WebGL2 prepass view fragment source is highp (the checker and the "
+          "legend)") {
+    // The legend and the uv density's checker work in pixels (p = uv * size): in a mediump (fp16) float the position loses its digits
+    // above 1024 pixels and the checker turns to noise. sokol-shdc writes `precision mediump float;` as the default of a GLSL ES 3.00
+    // fragment shader and qualifies every declaration with highp; this decodes the generated source (glsl_source.h) and scans it.
+    const std::string src = glsl_source_from_header("prepass_view.glsl.h", "prepass_view_fs_source_glsl300es");
+    REQUIRE(!src.empty());
+    CHECK(src.find("highp") != std::string::npos);
+    const auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    std::vector<std::string> bad;
+    for (const char* type : {"float", "vec2", "vec3", "vec4", "mat2", "mat3", "mat4"}) {
+        const std::string t = type;
+        for (std::size_t at = src.find(t); at != std::string::npos; at = src.find(t, at + 1)) {
+            if (at > 0 && is_word(src[at - 1])) continue;
+            const std::size_t nl = src.rfind('\n', at);
+            const std::size_t lineStart = nl == std::string::npos ? 0 : nl + 1;
+            if (src.compare(lineStart, 9, "precision") == 0) continue;
+            std::size_t after = at + t.size();
+            if (after < src.size() && is_word(src[after])) continue;
+            while (after < src.size() && src[after] == ' ') ++after;
+            if (after < src.size() && src[after] == '(') continue;  // a constructor
+            std::size_t before = at;
+            while (before > 0 && src[before - 1] == ' ') --before;
+            if (!(before >= 5 && src.compare(before - 5, 5, "highp") == 0)) bad.push_back(src.substr(lineStart, 80));
+        }
+    }
+    for (const std::string& l : bad) MESSAGE("not highp: " << l);
+    CHECK(bad.empty());
+}
+
+TEST_CASE("debug view goldens: overdraw, cost and uvDensity") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    REQUIRE(save_png(checker(8, 8), "assets/uv_density_64.png").ok());
+    auto scene = [](World& w) {
+        add_camera_down(w);
+        add_plane(w, "floor", {0, 0, 0}, 9.0f, false);
+        add_plane(w, "a", {-2, 0.5f, 0}, 3.0f, false);
+        add_plane(w, "b", {-1, 1.0f, 0.5f}, 3.0f, false);
+        add_plane(w, "c", {-0.5f, 1.5f, 1.0f}, 2.0f, false);
+        Entity t = add_plane(w, "tex", {2.5f, 0.5f, 0}, 3.0f, false);
+        w.get<MeshRenderer>(t)->texture = "assets/uv_density_64.png";
+        Entity t4 = add_plane(w, "tex4", {2.5f, 0.6f, -2.5f}, 2.0f, false);
+        w.get<MeshRenderer>(t4)->texture = "assets/uv_density_64.png";
+        w.get<MeshRenderer>(t4)->uvScale = {6, 6};
+        Entity sun = make(w, "sun", {0, 5, 0});
+        w.get<Transform>(sun)->rotation = {-60.0f, 20.0f, 0};
+        w.add<Light>(sun).type = LightType::Directional;
+    };
+    const struct {
+        DebugView view;
+        const char* golden;
+    } cases[] = {{DebugView::Overdraw, "debug_view_overdraw"},
+                 {DebugView::Cost, "debug_view_cost"},
+                 {DebugView::UvDensity, "debug_view_uv_density"}};
+    for (const auto& k : cases) {
+        INFO(k.golden);
+        Own o(g, k.view);
+        REQUIRE(o.ok);
+        World w;
+        scene(w);
+        CHECK(expect_golden(o.draw(w), k.golden).ok());
+    }
+}

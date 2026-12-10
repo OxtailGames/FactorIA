@@ -182,6 +182,26 @@ Palette: when assets.json style.palette is set, the share of pixels off that pal
 | `paths` | array | no | The pictures of the kit, project-relative (3 to 300). Give this or `folder`. |
 | `style` | boolean | no | Judge the palette against assets.json style.palette when it is set. False compares the pictures with each other only. Default true. |
 
+## `assets.compare_models`
+
+Since 0.54.0.
+
+Compare two models (an original and its LOD, simplified or compressed copy) as one picture, before on the left and after on the right from the same camera, with triangles, vertices, materials, file bytes, bounds and what changed.
+
+Capabilities: read
+
+Loads `before` and `after` (a .glb, .gltf or .model.json each; a .glb that uses KHR_mesh_quantization or EXT_meshopt_compression is decoded as the game reads it) and draws them with the software renderer (no graphics device, the same pixels everywhere). One camera frames the union of both bounds, so a smaller model looks smaller. Example: {"before":"assets/models/tree.glb","after":"assets/models/tree.lod1.glb"}. Docs: docs/modeling/MODELING_GAME.md, "Comparing a model before and after".
+
+A row per `views` x `modes`: `views` are three_quarter (default), front, right, back, left, top; `modes` are shaded (default), normals (the world normal as colour), uvDensity (texels per pixel of the base colour texture against a target of 1: blue 1/4 or less, green 1, red 4 or more; magenta and grey checker without texture coordinates, grey without a texture) and overdraw (triangles covering each pixel: dark blue 1, green 2, yellow 4, red 8 or more), the colour scales of render.debug_view. The result has `before` and `after` ({triangles, vertices, materials, fileBytes, bounds}) and `differences` (bytesSaved, bytesSavedPercent, triangleRatio, vertexRatio, trianglesRemoved, boundsDelta); fileBytes is the named file alone, and bytesSaved and bytesSavedPercent are null when a side is a *.model.json (its size is the recipe's). The picture is returned as $image in a temporary file. Nothing in the project changes. With views and modes: {"before":"assets/models/tree.glb","after":"assets/models/tree.lod1.glb","views":["front","top"],"modes":["shaded","overdraw"]}. A side may have up to 2,000,000 triangles (compare a LOD of a bigger model).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `before` | string | yes | The original model: a project-relative .glb, .gltf or .model.json. Path the command reads. |
+| `after` | string | yes | The model to compare it with (a LOD, a simplified or compressed copy): a project-relative .glb, .gltf or .model.json. Path the command reads. |
+| `views` | array | no | The sides to draw, one row each (with modes: at most 12 pictures). Default ["three_quarter"]. |
+| `modes` | array | no | What to paint: shaded (default), normals, uvDensity or overdraw. |
+| `size` | integer | no | Pixels per side of each picture. Default 256. |
+
 ## `assets.contact_sheet` (modifies state)
 
 Since 0.16.0.
@@ -681,6 +701,26 @@ Example: assets.list {"folder":"assets","extension":".png"}
 | `folder` | string | no | Project-relative folder. Default "assets". |
 | `extension` | string | no | Only files with this extension, e.g. .png |
 
+## `assets.optimize_report`
+
+Since 0.54.0.
+
+Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory.
+
+Capabilities: read
+
+Reads every texture and glTF model of the project (or `folder`) and says, per platform, what each costs on disk and in video memory, what to change (`findings`: `kind`, `file`, `platforms`, `fix`, `saved`) and how much it saves, against the `budgets` of factoria.json. All numbers are ESTIMATES. Nothing is written. Details and example: docs/performance/PERFORMANCE_BUDGETS.md.
+
+Reads every texture and glTF model of the project (or `folder`) and, for each platform (windows, macos, linux, ios, android, web), works out the video memory it takes there: textures by their size and the format the export gives them (RGBA8, or UASTC/ETC1S block formats on phones and by import setting; never on the web), meshes by the renderer's vertex layout (52 bytes a vertex, 4 an index). `findings` lists what to fix, biggest saving first, each with `kind` (texture_oversized, texture_not_block_sized, texture_uncompressed, texture_duplicate, mesh_over_budget, texture_memory_over_budget, mesh_memory_over_budget), the `file`, the `platforms` it applies to, `fix` (the command or import setting to use) and `saved` {platform: {diskBytes, memoryBytes}}. The limits are the `budgets` of factoria.json (maxTextureSize, textureMemoryMB, meshMemoryMB, sceneMemoryMB, modelTriangles; a number or one per platform), else the engine's defaults and the model budgets of model.check; `deviceBudgets` is the table of device classes. With `scene` it also estimates the GPU memory of that scene (its textures, meshes, environment map, lightmaps, shadow atlas and render targets) per platform and says which device classes it fits; `measure` runs perf.measure on it and puts the measured texture memory beside the estimate. Every number is an ESTIMATE (the result says so and how it was made); nothing is written. Example: {"platforms":["android","web"],"largest":10,"scene":"scenes/main.scene.json"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `platforms` | array | no | The platforms to report. Default: all six. |
+| `folder` | string | no | Project-relative folder to look at (default: the whole project). Use it on a big project to read one part at a time. Path the command reads. |
+| `largest` | integer | no | How many findings, textures and meshes to list (the biggest first). Default 20. |
+| `scene` | string | no | A scene or prefab file: estimate its GPU memory per platform (textures, meshes, environment map, lightmaps, shadow atlas, render targets). Path the command reads. |
+| `measure` | boolean | no | With `scene`: run perf.measure on it (30 frames) and report the measured texture memory beside the estimate. Needs a GPU for a useful number. Default false. |
+
 ## `assets.pack_atlas` (modifies state)
 
 Since 0.3.0.
@@ -995,6 +1035,24 @@ Good for placeholders and simple effects; for richer sounds import a CC0 kit (do
 | `seed` | integer | no | Chooses the take: the same preset and seed always give the same file; change it for a variation (the noise changes and the pitch shifts up to 10 percent). Default 0. |
 | `seconds` | number | no | Length in seconds: the whole sound (envelopes, sweeps) is stretched to it. Default: the preset's own length. |
 | `overwrite` | boolean | no | Replace the file when it already exists. Default false. |
+
+## `assets.validate_model`
+
+Since 0.54.0.
+
+Check a .glb or .gltf of the project for faults in the file itself (broken accessors, indices out of range, NaN, bad normals, skin weights and joints, missing UVs, degenerate triangles, units, axes, unused data), each finding with where, what and how to fix it.
+
+Capabilities: read
+
+Reads a .glb or .gltf and reports what is wrong with it instead of refusing it: a file the game would refuse to load (an accessor past the end of its buffer) is reported, never read out of bounds. Every finding has `code`, `severity` (error, warning, info), `message`, `hint` (the fix, naming the command that does it when there is one), `count` and `samples` (JSON pointers into the file). assets.import runs the same check and appends the errors and warnings to its `warnings`, with all the findings in `details.validate`. Example: {"path":"assets/models/robot.glb"}
+
+Errors: `unreadable`, `buffer_missing`, `accessor_bounds`, `accessor_alignment`, `attribute_count`, `index_out_of_range`, `non_finite` (NaN or infinity in positions, normals or UVs), `joint_out_of_range`, `node_cycle`. Warnings: `bounds_mismatch` (accessor min/max against the data), `normals_not_unit`, `weights_not_normalised` (the loader renormalises them), `texcoord_missing` (a textured material on a primitive with no UVs), `degenerate` triangles, `mirrored_node` (negative scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 128: drawn in bind pose). Information: `tangents_missing`, `skin_joints_heavy` (over 64), `root_scale`, `up_axis` (probably Z-up), unused meshes, materials, textures, images, accessors and buffer views, and `compressed_data` / `sparse_skipped` / `truncated`: data compressed with EXT_meshopt_compression or KHR_draco_mesh_compression and sparse accessors are opaque to this check (their element checks are skipped; the file is not reported as broken for using them, nor for KHR_mesh_quantization); the element scans share a budget of 8 x importLimits.maxVertices elements and stop there with `truncated`. `ignore` lists codes not to report (e.g. ["unused_images"]); `samples` is how many places are listed per finding (default 6). `ok` is false when there is an error. `model` has the counts and the world bounds of the shown meshes. Nothing is written. Details: docs/assets/ASSETS_IMPORT.md, "Checking a model file: assets.validate_model".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model: a project-relative .glb or .gltf, e.g. "assets/models/robot.glb". Path the command reads. |
+| `ignore` | array | no | Finding codes not to report, e.g. ["unused_images"]. |
+| `samples` | number | no | Places (JSON pointers) listed per finding. Default 6. |
 
 ## `audio.bake` (modifies state)
 
@@ -2742,7 +2800,7 @@ The way to SEE a model. It builds the document in memory and draws it with a sof
 | `yaw` | number | no | The angle of the first view in degrees: 0 looks at the model's +Z side, 90 at its +X side. Default 30.0. |
 | `pitch` | number | no | Degrees above the horizon. Default 20.0. |
 | `cell` | number | no | Pixels per side of each view. Default 320.0. |
-| `mode` | string ["shaded","wireframe","shaded_wireframe"] | no | shaded draws surfaces, wireframe the triangle edges, shaded_wireframe both. Default "shaded". |
+| `mode` | string ["shaded","wireframe","shaded_wireframe","normals","uvDensity","overdraw"] | no | shaded draws surfaces, wireframe the triangle edges, shaded_wireframe both. normals paints the world normal as a colour (a surface facing up is green), uvDensity the texels of the base colour texture per pixel against a target of 1 (blue too few, green 1, red 4 or more; magenta and grey checker: no texture coordinates; grey: no texture) and overdraw the triangles covering each pixel, hidden ones too (dark blue 1, green 2, yellow 4, red 8 or more). The analysis modes draw no figure, ground or wireframe. Default "shaded". |
 | `figure` | boolean | no | Draw the 1.8 m reference figure beside the model. Default true. |
 | `ground` | boolean | no | Draw the grid on y = 0. Default true. |
 | `part` | string | no | A part of the model to draw in orange. |

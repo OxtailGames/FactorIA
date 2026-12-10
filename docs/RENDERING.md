@@ -21,7 +21,7 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [2D emission and light masks (M74.2)](rendering/RENDERING_2D_EMISSION.md): `Sprite.emissive` and the bloom, `lightLayers`, `Light2D.cookie`, the rim light and the normal maps generated from a sprite.
 - [2D global illumination (M74.3)](rendering/RENDERING_2D_GI.md): `GlobalIllumination2D`, radiance cascades, `quality`, the cost in passes and memory, who receives the light, and when it is off.
 - [Screen-space effects](rendering/RENDERING_EFFECTS.md): ambient occlusion and its cost, screen-space reflections, and the outline (both modes, where it is skipped).
-- [The passes of a frame](rendering/RENDERING_PASSES.md): every pass of the post-processing stack, when it runs and what it draws.
+- [The passes of a frame](rendering/RENDERING_PASSES.md): every pass of the post-processing stack, when it runs and what it draws; the overdraw and cost views.
 - [Soft 2D shadows and shadow casters (M74.1)](rendering/RENDERING_2D_SHADOWS.md): `ShadowCaster2D` (box, polygon, sprite alpha), `Light2D.size` penumbra, light layers, up to 256 shadowed lights, the caches, caps and costs.
 - [Lighting (M73)](rendering/RENDERING_LIGHTING.md): the Light, scene and material fields of the M73 lighting, which of them draw yet, and the `render.supports` rows.
 - [Lightmaps and baked light (M73.4)](rendering/RENDERING_LIGHTMAPS.md): baked lightmaps, the bake commands, light probes and mixed lights.
@@ -506,21 +506,18 @@ orthographic 3D camera.
   sample a float image (`render.supports` says `sampledDepth` is not available, and the effects that need it are skipped).
 - **Cost.** One more draw of every opaque batch, vertex work only plus the fragment work of a depth and normal write, and 16 bytes a
   pixel of memory at `RGBA32F` (8 at `RGBA16F`), returned to the pool when the frame ends.
-- **Seeing it.** The command `render.debug_view {"view":"depth"}` (or `"normals"`, `"none"` to go back; without `view` it
-  reports the current one) paints the prepass over the 3D picture of the frame, so `game.step` then `game.screenshot` shows what the
+- **Seeing it.** The command `render.debug_view {"view":"depth"}` (or `"normals"`; `"none"` goes
+  back) paints the prepass over the 3D picture of the frame, so `game.step` then `game.screenshot` shows what the
   depth-based effects read: depth as a grey, `10 / (10 + distance)` (white next to the camera), normals as the view-space direction
   mapped to colours (`x`, `y`, `z` as red, green, blue: a surface that faces the camera is blue), black where no opaque mesh was
-  drawn. `"ao"` paints the ambient occlusion instead (see [Screen-space effects](rendering/RENDERING_EFFECTS.md)). `"cascades"` tints the lit meshes by the cascade of the sun's shadow that covers them (see [Lighting](rendering/RENDERING_LIGHTING.md)). `"albedo"` and `"material"` paint the thin G-buffer (the albedo of what the camera sees; the roughness as red and the metalness as green; black where no opaque mesh was drawn), which the renderer draws only while one of them is shown (or DLSS Ray Reconstruction reads it); a mesh with a custom or layered material shows its mesh renderer's own colour, roughness and metallic. `"motionVectors"` paints the motion of every pixel since the previous frame (hue = direction, brightness = length, black = still, grey = no object wrote a vector: the sky, a blended or additive particle or sprite, and a skinned mesh of more than 128 joints); it turns the velocity image on while it is shown. `FA_RENDER_DEBUG_VIEW=depth`, `normals`, `ao`, `cascades`, `motionVectors`, `albedo` or `material` in the environment sets the first view at start (C++: `Renderer::set_debug_view`).
+  drawn. `"ao"` paints the ambient occlusion instead (see [Screen-space effects](rendering/RENDERING_EFFECTS.md)). `"cascades"` tints the lit meshes by the cascade of the sun's shadow that covers them (see [Lighting](rendering/RENDERING_LIGHTING.md)). `"albedo"`, `"material"` and `"motionVectors"` paint the thin G-buffer and the velocity image, and `"overdraw"`, `"cost"` and `"uvDensity"` show what a pixel costs (all in [The passes of a frame](rendering/RENDERING_PASSES.md), "Debug views of the G-buffer and the velocity image" and "Overdraw, cost and texel density"). `FA_RENDER_DEBUG_VIEW=<view>` sets the first view at start (C++: `Renderer::set_debug_view`).
   It is a way to check a scene, not an effect: it is not saved and a game does not set it. `game.screenshot` has no
   argument for it: set the view, step a frame, take the shot.
 - **What the image holds.** `r` is the depth, clamped to 60000 (the far value) so a half-float fallback never stores infinity;
   `a` is 1 where an opaque mesh was drawn and 0 elsewhere, and is the truth about coverage, not `r` (a surface at 60000 or more has
   `r` = 60000 too). A custom material whose shader was made before the prepass has no prepass programs: it is left out of the
   image, and the renderer logs one warning at load that says so (make the shader again).
-- **The velocity image (M76).** When a temporal effect, the per-object motion blur or the `motionVectors` debug view reads it, the prepass
-  also writes a second attachment (`RG16F`, where each pixel was in the frame before, from unjittered matrices) where the GPU can render to
-  `RG16F` (`render.supports` `motionVectors`); skinned meshes, material `vertex()` displacement, instances, terrain, foliage and impostors
-  move their pixels, and in a 2D game the sprites' own passes write it. Without the attachment the temporal passes rebuild the camera's own motion from the depth. See [UPSCALING.md](UPSCALING.md).
+- **The velocity image (M76)** is described in [The passes of a frame](rendering/RENDERING_PASSES.md), "Debug views of the G-buffer and the velocity image".
 
 ## Off-screen capture
 

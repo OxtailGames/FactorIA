@@ -26,7 +26,9 @@ Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every pag
 - **The maths.** `sigma(y) = density * exp(-falloff * max(y - base, 0))`; the optical depth to a point on the ray is the closed form
   (`tau_at` in the shader, `vol_optical_depth` on the CPU: a level stretch or a hardly changing density uses the density at the middle of the
   stretch, where the difference of two integrals loses its digits), the transmittance `exp(-tau)`. Ambient and directional lights take `steps` samples along
-  the ray; each point or spot light takes `samples` inside the part of the ray within its range. The phase is Henyey-Greenstein times 4 pi (1 = isotropic);
+  the ray; each point or spot light takes `samples` inside the part of the ray within its range. An ambient or directional step `[t0, t1]` weighs its light
+  (read at the jittered point) with `exp(-tau(t0)) - exp(-tau(t1))`, the exact scattered share of the stretch, so the steps telescope to `1 - T(len)` and a
+  uniform furnace keeps its energy; the point and spot loop keeps `min(sigma * dtl, 1) * T(t_jit)`, which is unbiased over the jitter. The phase is Henyey-Greenstein times 4 pi (1 = isotropic);
   the ambient term is `ambientLight * volumetricAmbient * albedo(fogColor)`. The jitter is interleaved gradient noise of the pixel of the march image
   (`vol_jitter`, with no frame term): no `rand`, no clock, no reprojection, so a still picture is bit-identical between frames.
 - **Shadows.** The sun: a copy of the shadow block of the mesh shader (`mesh_fa_shadows_t`, the same uniform block, `fa_shadow_cfg[2] = 1`) so it reads the

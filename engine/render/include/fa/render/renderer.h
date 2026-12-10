@@ -29,6 +29,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,7 +72,49 @@ struct RendererTestAccess;
 // wrote one), over the picture, with the prepass drawn only for it.
 // Albedo and Material (M79-P0c) paint the thin G-buffer's two images, which the renderer draws only while something asks for them: the albedo
 // (linear colour), and the roughness as red and the metalness as green; black where no opaque mesh was drawn.
-enum class DebugView : std::uint8_t { None, Depth, Normals, Ao, Cascades, Occlusion, MotionVectors, Albedo, Material };
+// Overdraw, Cost and UvDensity (M88) draw the camera's meshes again into an image of their own and paint it with a legend in the top left
+// corner (docs/rendering/RENDERING_PASSES.md, "Overdraw, cost and texel density"). Overdraw: how many fragments each pixel received (opaque and blended
+// meshes, skinned and instanced ones, and the world's sprites and particles that draw as plain quads), on a heat map 1, 2, 4, 8 and more.
+// Cost: the same fragments weighed by what shading them costs, in units of one fragment shaded once with no light: 1 + the lights its
+// cluster holds (the directional ones included) + the material's extra passes (material_cost_report's extraPasses), on a heat map 1, 4,
+// 16, 64 and more. UvDensity: the texels of the base colour texture per screen pixel of the nearest surface (blue too few, green one per
+// pixel, red too many), a checker where the mesh has no texture coordinates. See Renderer::debug_view_precision for the GPUs without
+// blendable float images.
+enum class DebugView : std::uint8_t {
+    None,
+    Depth,
+    Normals,
+    Ao,
+    Cascades,
+    Occlusion,
+    MotionVectors,
+    Albedo,
+    Material,
+    Overdraw,
+    Cost,
+    UvDensity
+};
+
+// The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
+// ("none", the game picture) first. The editor's View > Viewport view menu, render.debug_view and the environment variable all read it.
+struct DebugViewInfo {
+    DebugView view;
+    const char* name;   // "none", "depth", "normals", ... "uvDensity"
+    const char* label;  // "Lit", "Depth", ... for a person
+};
+std::span<const DebugViewInfo> debug_view_infos();
+const char* debug_view_name(DebugView view);                           // "none" for a value not in the list
+std::optional<DebugView> debug_view_from_name(std::string_view name);  // nullopt: not one of the names
+
+// What the counting debug views (DebugView::Overdraw, Cost, UvDensity) store their counts in on this GPU (Renderer::debug_view_precision).
+struct DebugViewPrecision {
+    // true: a half-float image (RGBA16F) with additive blending, exact counts far past any real scene. false: the GPU cannot blend
+    // half floats, so the counts go into an RGBA8 image, one count = 8/255: a pixel's count stops at `countCap` (more reads as
+    // countCap: the overdraw scale is whole, cost's 64 and more is out of reach); the texel density stops at 8 texels per pixel.
+    bool floatCounts = true;
+    int countCap = 0;    // 0 = no cap (floatCounts); else the highest count the image holds (31)
+    std::string format;  // "rgba16f" or "rgba8"
+};
 
 enum class ScaleMode : std::int32_t {
     Fit,          // keep aspect, letterbox (default)
@@ -946,11 +989,16 @@ public:
     // greys (near is light, 10 / (10 + distance) of the camera), normals as the view-space direction mapped to colours (x, y, z -> r, g, b)
     // and black where no opaque mesh is. Needs a perspective or orthographic 3D camera that draws opaque meshes; any other frame, a GPU
     // without float render targets and a frame that is split between cameras draw the game normally. A debugging aid: it does not change
-    // what a screenshot of the scene shows unless it is on. Ao shows the ambient occlusion alone, per camera, even in a split screen. The
-    // environment variable FA_RENDER_DEBUG_VIEW=depth|normals|ao sets it when
-    // the renderer starts. Main thread.
+    // what a screenshot of the scene shows unless it is on. Ao shows the ambient occlusion alone, per camera, even in a split screen.
+    // Overdraw, Cost and UvDensity (M88) are drawn per camera too (each camera of a split screen paints its own rectangle), never in an
+    // editor view or a realtime GI capture, for any camera that draws the world (2D or 3D). The environment variable
+    // FA_RENDER_DEBUG_VIEW=depth|normals|ao|cascades|occlusion|motionVectors|albedo|material|overdraw|cost|uvDensity sets it when the
+    // renderer starts. Main thread.
     void set_debug_view(DebugView view);
     DebugView debug_view() const;
+    // How the counting debug views store their counts on this GPU (DebugViewPrecision): render.debug_view reports it. Before init(), the
+    // float answer. Main thread.
+    DebugViewPrecision debug_view_precision() const;
 
     // Forgets what the custom post passes that read their own output of the frame before (fa_history,
     // docs/shaders/SHADERS_POST.md, "History") kept: from the next frame their history is not valid (fa_history_valid

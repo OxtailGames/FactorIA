@@ -2,6 +2,7 @@
 #include "color_space.h"
 #include "light_clusters.h"
 #include "light_layers.h"
+#include "material_cost.h"
 #include "physical_sky.h"
 #include "mesh_buffer_draw.h"
 #include "renderer_impl.h"
@@ -23,6 +24,7 @@
 #include <string>
 
 #include "fa/core/jobs.h"
+#include "shaders/debug_quads.glsl.h"
 #include "shaders/prepass_view.glsl.h"
 #include "shaders/quad_motion.glsl.h"
 
@@ -156,6 +158,10 @@ struct Renderer::Impl::DrawContext {
     // M79-P0c, the thin G-buffer: plan_prepass decided the job draws it (PostPlan::needsGbuffer, the GPU made the images); build_graph declares the
     // "gbuffer" pass and the images (PostPlan::gbufferAlbedo / gbufferMaterial).
     bool doGbuffer = false;
+    // M88, the counting debug views (overdraw, cost, uvDensity): plan_debug_view decided the job draws the "debug-view" pass and paints it.
+    // debugUnit: what one count adds to the image's red channel (1 in RGBA16F; 8/255 in RGBA8, 1/8 for the texel density there).
+    bool doDebugView = false;
+    float debugUnit = 1.0f;
     // The G-buffer programs of the terrain and of the impostor cards exist (plan_prepass makes them when the job's opaque batches hold such a draw, so
     // that none is made while the frame graph runs); gbuffer_pass draws their batches only when set.
     bool gbufferTerrainOk = false, gbufferImpostorOk = false;
@@ -1207,6 +1213,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     }
     plan_prepass(ctx);
     plan_quad_motion(ctx);
+    plan_debug_view(ctx);
     ctx.contactOn = wantContact && ctx.doPrepass;
     ctx.rtShadow = {};
     ctx.rtShadow.want = wantRtShadow && ctx.doPrepass;
@@ -4089,8 +4096,9 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
         return false;
     // A face of a realtime GI capture always has it: the distance of what the probe sees is made from it (renderer_gi.cpp).
     // The velocity alone (or its debug view) is worth a prepass only where collectPrev says the GPU can make the image.
+    // The counting views (M88: overdraw, cost, uvDensity) draw an image of their own (plan_debug_view), never the prepass.
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
-                           debugView != DebugView::Occlusion &&
+                           debugView != DebugView::Occlusion && !is_counting_view(debugView) &&
                            (debugView != DebugView::MotionVectors || ctx.collectPrev);
     if (!(ctx.plan.gi || ctx.hiz || pp.needsDepth || pp.needsNormals || (pp.needsVelocity && ctx.collectPrev) ||
           pp.needsGbuffer || debugPass))
@@ -4571,6 +4579,165 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
     cl.end_pass();
 }
 
+// M88, the counting debug views (Renderer::set_debug_view Overdraw, Cost, UvDensity; docs/rendering/RENDERING_PASSES.md, "Overdraw, cost
+// and texel density"): a job that draws the world through a camera (never an editor view or a realtime GI capture) draws the "debug-view" pass into
+// an image of its own, which "prepass-view" paints over the camera's rectangle. The image is Gpu::debug_view_target_format(): RGBA16F
+// when the GPU blends half floats, else RGBA8, where one count is 8/255 (kDebugViewByteCap counts at most) and the texel density 1/8 (8
+// texels per pixel at most). Reads: debugView, ctx.plan, ctx.fr, ctx.camPx. Writes: ctx.doDebugView, ctx.debugUnit.
+void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
+    ctx.doDebugView = false;
+    ctx.debugUnit = 1.0f;
+    if (!is_counting_view(debugView) || ctx.plan.view || ctx.plan.gi || !ctx.fr.wantWorld || ctx.camPx.w < 1 ||
+        ctx.camPx.h < 1 || !gpu.prepass_view_ready())
+        return;
+    const bool floats = gpu.debug_view_float_counts();
+    ctx.debugUnit = floats ? 1.0f : (debugView == DebugView::UvDensity ? 1.0f / 8.0f : 8.0f / 255.0f);
+    // The programs are made now (a frame graph pass makes nothing); one that does not compile leaves its draws out, with one logged error.
+    gpu.debug_view_ready();
+    if (debugView != DebugView::UvDensity) gpu.debug_quads_ready();
+    ctx.doDebugView = true;
+}
+
+// Draws the camera's meshes again into `t` (cleared to zero) with the "debugview" programs of mesh.glsl: the same batches, instances,
+// skins and uniforms as the prepass, opaque and blended ones. Overdraw and cost add every fragment (One/One, no depth test) and then the
+// world's quads (debug_quads.glsl); uvDensity keeps the nearest surface (depth test). Left out, as the engine's program cannot draw them:
+// terrain nodes, impostor cards, meshes placed from GPU buffers; a custom material is drawn with the engine's vertex stage (no vertex()).
+// Reads: ctx.opaque / opaqueBatches, ctx.blended / blendedBatches, ctx.mainInst, ctx.vuScene, ctx.gWorld, ctx.vbuf, ctx.debugUnit.
+// Writes: `t`; stats.drawCalls.
+void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
+    PassDesc pd = pass_into(t, "debug-view");
+    pd.colorLoad = gpu::LoadAction::Clear;
+    pd.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    pd.colorStore = gpu::StoreAction::Store;
+    pd.depthLoad = gpu::LoadAction::Clear;
+    pd.clearDepth = 1.0f;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_pass(pd);
+    const bool additive = debugView != DebugView::UvDensity;
+    const float view = debugView == DebugView::Overdraw ? 1.0f : debugView == DebugView::Cost ? 2.0f : 3.0f;
+    mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
+    copy_mat(vu.fa_light_vp, ctx.fr.cam.view);  // the prepass's vertex stage reads the view matrix there
+    mesh_fa_vel_params_t velU{};                // fa_vel_on.x = 0: the vertex stage skips the motion work
+    const bool meshesOk = gpu.debug_view_ready();
+    for (int phase = 0; phase < 2 && meshesOk; ++phase) {
+        const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
+        const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
+        for (const MeshBatch& batch : batches) {
+            if (batch.mainCount == 0) continue;
+            const MeshItem& mi = items[batch.rep];
+            if (mi.terrain || mi.impostor || !mi.mesh) continue;
+            const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
+            if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
+            vu.fa_uv_scale[0] = mi.mr->uvScale.x;
+            vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+            fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
+            mesh_fa_debug_params_t du{};
+            du.fa_dbg[0] = view;
+            du.fa_dbg[1] = ctx.debugUnit;
+            if (debugView == DebugView::Cost) {
+                MaterialAsset* mat = mi.material && mi.material->ok ? mi.material : nullptr;
+                Json report = material_cost_report(*mi.mr, mi.mesh, mat, physW, physH);
+                du.fa_dbg[2] = float(std::max(0, report["extraPasses"].get<int>()));
+            }
+            MaterialInputs inputs{};
+            for (const SubMesh& part : mi.mesh->parts) {
+                const bool skinned = mi.anim && part.skinVb.id;
+                const PartDraw pd0 = part_draw(ctx, mi, part);
+                const MaterialProgram* prog = &gpu.debug_view_program(skinned);
+                PartDraw bind = pd0;
+                bind.mat = nullptr;  // the engine's program has no material textures
+                const gpu::Pipeline pipe = gpu.debug_view_pipeline(
+                    pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned, additive);
+                if (!pipe.id) continue;
+                cl.set_pipeline(pipe);
+                gpu::Bindings b;
+                b.vertexBuffers[0] = part.vb;
+                b.vertexBuffers[1] = ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                if (skinned) b.vertexBuffers[2] = part.skinVb;
+                // The previous model of each instance is in the vertex layout: the instance buffer stands in (fa_vel_on.x is 0).
+                b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
+                b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.indexBuffer = part.ib;
+                b.indexBufferOffset = part.ibOffset;
+                bind_textures(ctx, b, bind, prog, inputs, false, false);
+                // The light data (the clusters) is read; the images of the frame graph (the shadow map, the prepass, the refraction atlas) are
+                // not, so the pass declares no read of them: the white image takes their slots.
+                if ((prog->viewMask >> VIEW_mesh_fa_shadow_tex) & 1u)
+                    b.views[VIEW_mesh_fa_shadow_tex] = ctx.white->view;
+                if ((prog->viewMask >> VIEW_mesh_fa_screen_tex) & 1u)
+                    b.views[VIEW_mesh_fa_screen_tex] = ctx.white->view;
+                if ((prog->viewMask >> VIEW_mesh_fa_lightmap) & 1u) b.views[VIEW_mesh_fa_lightmap] = ctx.white->view;
+                if (skinned) {
+                    if ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u)
+                        b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
+                    bind_skin_palette(ctx, gpu, b, prog);
+                }
+                cl.set_bindings(b);
+                apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                if (skinned && prog->has_ub(UB_mesh_fa_skin))
+                    apply_uniforms(cl, UB_mesh_fa_skin, pack_skin(ctx, *mi.anim, part.skin));
+                if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
+                    apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                du.fa_dbg[3] = part.hasUv ? 1.0f : 0.0f;
+                if (prog->has_ub(UB_mesh_fa_debug_params)) apply_uniforms(cl, UB_mesh_fa_debug_params, du);
+                cl.draw(0, part.indexCount, int(batch.mainCount));
+                ++stats.drawCalls;
+            }
+        }
+    }
+    // The world's quads (sprites, particles, tile maps): every fragment they rasterise, one unit each in both views (a quad's shading
+    // does not loop over lights). A built-in 2D effect, a batch from instance buffers and a clipped batch are left out.
+    const gpu::Pipeline qpipe = additive && ctx.vbuf.id ? gpu.debug_quads_pipeline(pd.format) : gpu::Pipeline{};
+    if (qpipe.id) {
+        debug_quads_debug_quads_vs_params_t qv{};
+        copy_mat(qv.view_proj, ctx.fr.cam.drawViewProj);
+        debug_quads_debug_quads_fs_params_t qf{};
+        qf.unit[0] = ctx.debugUnit;
+        for (const QuadBatch& qb : ctx.gWorld.batches) {
+            if (qb.effect || qb.instances > 0 || qb.quadCount == 0 || qb.clip.w > 0) continue;
+            cl.set_pipeline(qpipe);
+            apply_uniforms(cl, UB_debug_quads_debug_quads_vs_params, qv);
+            apply_uniforms(cl, UB_debug_quads_debug_quads_fs_params, qf);
+            std::uint32_t done = 0;
+            while (done < qb.quadCount) {
+                const std::uint32_t n = std::min<std::uint32_t>(qb.quadCount - done, kMaxQuadsPerDraw);
+                gpu::Bindings b;
+                b.vertexBuffers[0] = ctx.vbuf;
+                b.vertexBufferOffsets[0] = int((qb.firstQuad + done) * 4 * sizeof(Vertex2D));
+                b.indexBuffer = gpu.quad_index_buffer();
+                cl.set_bindings(b);
+                cl.draw(0, int(n * 6), 1);
+                ++stats.drawCalls;
+                done += n;
+            }
+        }
+    }
+    cl.end_pass();
+}
+
+bool Renderer::Impl::read_debug_view(std::vector<float>& out, int& w, int& h, std::string* error) {
+    if (!debugViewProbe.valid(gpu.device())) {
+        if (error)
+            *error = "no counting debug view was drawn (set_debug_view is not overdraw, cost or uvDensity, or no "
+                     "camera draws the world)";
+        return false;
+    }
+    w = debugViewProbe.w;
+    h = debugViewProbe.h;
+    if (!render::result_ok(gpu.device().read_image_rgba16f(debugViewProbe.color, w, h, out), error)) return false;
+    // The counts (or the texel density) in red as numbers, whatever the image's format.
+    const float decode = debugViewProbeUnit > 0.0f ? 1.0f / debugViewProbeUnit : 1.0f;
+    // A saturated byte (255) decodes to 31.9: the count is "the cap or more", read as the cap.
+    for (std::size_t i = 0; i + 3 < out.size(); i += 4) {
+        out[i] *= decode;
+        if (debugViewProbeCap > 0.0f) out[i] = std::min(out[i], debugViewProbeCap);
+    }
+    return true;
+}
+
 // The subsurface draw (M73.5, docs/design/ARCHITECTURE_SUBSURFACE.md): the opaque meshes that scatter, drawn again with the sss program of the mesh
 // shader into two images of the camera's size: `a` = the diffuse light the surface sends to the camera and its linear depth, `b` = the scatter radius
 // per colour channel and the strength. The geometry, the instances, the skin, the lightmap and every uniform are the main pass's; only the surface the
@@ -4668,7 +4835,13 @@ void Renderer::Impl::prepass_view_pass(DrawContext& ctx, const Target& t) {
                  : debugView == DebugView::MotionVectors ? 3.0f
                  : debugView == DebugView::Albedo        ? 5.0f
                  : debugView == DebugView::Material      ? 6.0f
+                 : debugView == DebugView::Overdraw      ? 8.0f
+                 : debugView == DebugView::Cost          ? 9.0f
+                 : debugView == DebugView::UvDensity     ? 10.0f
                                                          : 1.0f;
+    // The counting views (M88): what one stored unit counts for, and the row order of the image for the legend.
+    fu.mode[1] = ctx.debugUnit > 0.0f ? 1.0f / ctx.debugUnit : 1.0f;
+    fu.mode[2] = gpu.is_gl() ? 1.0f : 0.0f;
     apply_uniforms(cl, UB_prepass_view_prepass_view_fs_params, fu);
     cl.draw(0, 3, 1);
     ++stats.drawCalls;
@@ -6587,6 +6760,35 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             add("prepass-view", {viewRes, game}, {game}, [this, &ctx, viewRes](const PassContext& c) {
                 const Target* t = transient_targets().get(c.handle(viewRes));
                 if (t) prepass_view_pass(ctx, *t);
+            });
+        }
+        // M88, the counting debug views (plan_debug_view): the camera's meshes and quads again into an image of their own, painted over
+        // the camera's rectangle by "prepass-view".
+        if (ctx.doDebugView) {
+            TransientDesc dd;
+            dd.width = ctx.camPx.w;
+            dd.height = ctx.camPx.h;
+            dd.format = gpu.debug_view_target_format();
+            dd.label = plan.name + "/debug-view";
+            const ResourceId dvRes = graph.create_transient(dd);
+            add("debug-view", {}, {dvRes}, [this, &ctx, dvRes](const PassContext& c) {
+                if (const Target* t = transient_targets().get(c.handle(dvRes))) debug_view_pass(ctx, *t);
+            });
+            if (forceDebugProbe && (!probeCameraOnly || probeCamera == fr.cam.entity.bits()))
+                add(
+                    "debug-view-probe", {dvRes}, {},
+                    [this, &ctx, dvRes](const PassContext& c) {
+                        if (const Target* t = transient_targets().get(c.handle(dvRes))) {
+                            velocity_probe_pass(ctx, *t, debugViewProbe, "debug-view-probe", kPrepassViewRaw4);
+                            debugViewProbeUnit = ctx.debugUnit;
+                            debugViewProbeCap = ctx.debugUnit < 1.0f && debugView != DebugView::UvDensity
+                                                    ? float(kDebugViewByteCap)
+                                                    : 0.0f;
+                        }
+                    },
+                    true);
+            add("prepass-view", {dvRes, game}, {game}, [this, &ctx, dvRes](const PassContext& c) {
+                if (const Target* t = transient_targets().get(c.handle(dvRes))) prepass_view_pass(ctx, *t);
             });
         }
     }

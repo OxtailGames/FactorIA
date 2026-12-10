@@ -113,6 +113,20 @@ each.
   effect with `render::renderer_force_post_effects`; `Renderer::set_debug_view` (and `FA_RENDER_DEBUG_VIEW`) adds the "prepass-view"
   pass, which draws `prepass_view.glsl` over the game image (the main pass then keeps its multisampled colour). The tests read the image
   through that view because only RGBA8 can be read back.
+  **Counting debug views (M88).** `overdraw`, `cost` and `uvDensity` (`is_counting_view`) never ask for the prepass: `plan_debug_view`
+  (renderer_draw.cpp, after `plan_quad_motion`; not for a view job or a GI capture) sets `ctx.doDebugView` and the unit of one count
+  (`ctx.debugUnit`). `build_graph` adds, after the main pass, the transient `<job>/debug-view` (`Gpu::debug_view_target_format`: RGBA16F
+  where the GPU renders, blends and samples it, else RGBA8, at the camera's size with its own depth), the pass "debug-view"
+  (`debug_view_pass`: the opaque and blended batches again with the `debugview` / `debugview_skin` programs of `mesh.glsl`, the
+  prepass's vertex stage and `debug_fs`, then the world's plain quad batches with `debug_quads.glsl`; One/One blending and no depth test
+  for the counts, a depth test for the density) and "prepass-view" with modes 8-10 of `prepass_view.glsl`, which decode the count
+  (`mode.y` = 1 / unit), paint the heat map and draw the legend (bitmap digits in the shader; `mode.z` flips it on GL). The pass binds
+  the white image in the slots of the graph's images (shadow map, prepass, refraction atlas, lightmap) so it declares no read of them.
+  In RGBA8 one count is 8/255 (`kDebugViewByteCap` = 31) and one texel per pixel 1/8; `Renderer::debug_view_precision` and
+  `render.debug_view`'s `counts` report it, `Gpu::set_debug_view_force_rgba8` / `RendererTestAccess::force_debug_rgba8` force it. The
+  tests read the counts through `RendererTestAccess::read_debug_view` (the probe pass "debug-view-probe" copies the image with mode 7
+  into RGBA16F; red is decoded to the count, a saturated RGBA8 count reads as the cap). `SubMesh::hasUv` (glTF `TEXCOORD_0`) drives the
+  checker of a mesh with no UVs; the cost of a material is `material_cost_report`'s `extraPasses`.
 - **Depth of field and motion blur** (`src/renderer_dof.*`, `shaders/dof.glsl`, `motion_blur.glsl`). `SceneFx` (a member of `Impl`) plans
   per camera in `plan_job` (`PostPlan::sceneFx`: the clamped numbers, the autofocus, the previous-frame matrices) and `build_graph`
   declares its passes (`add_passes`) before the bloom, so they work on the scene colour: with a stack that has them `plan_job` makes the

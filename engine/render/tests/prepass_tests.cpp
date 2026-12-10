@@ -310,6 +310,18 @@ TEST_CASE("prepass: off by default - no node in the graph and the same draw call
         CHECK(index_of(order, "camera:0/game") < index_of(order, "camera:0/prepass-view"));
         CHECK(g.renderer.stats().drawCalls == base.drawCalls + base.meshBatches + 1);
     }
+    {  // a counting view (M88) draws an image of its own after the main pass, never the prepass, and paints it
+        DebugViewScope view(g.renderer, DebugView::Overdraw);
+        g.draw(w);
+        const std::vector<std::string> order = order_of(g.renderer);
+        INFO(joined(order));
+        CHECK(count_suffix(order, "/prepass") == 0);
+        REQUIRE(count_suffix(order, "/debug-view") == 1);
+        REQUIRE(count_suffix(order, "/prepass-view") == 1);
+        CHECK(index_of(order, "camera:0/game") < index_of(order, "camera:0/debug-view"));
+        CHECK(index_of(order, "camera:0/debug-view") < index_of(order, "camera:0/prepass-view"));
+        CHECK(g.renderer.stats().drawCalls == base.drawCalls + base.meshBatches + 1);
+    }
     g.draw(w);  // back to nothing
     CHECK(count_suffix(order_of(g.renderer), "/prepass") == 0);
     CHECK(g.renderer.stats().drawCalls == base.drawCalls);

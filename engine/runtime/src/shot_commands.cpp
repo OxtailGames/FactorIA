@@ -29,6 +29,17 @@ Json parse_schema(const char* text) {
     return r.value();
 }
 
+// The schema of render.debug_view: the enum of `view` is the table of Renderer's debug views (debug_view_infos), so a new view is one row
+// there and the schema, the argument check and its did-you-mean follow. (The prose of the description and of the details still names them: a
+// test of postprocess_commands_tests.cpp fails when one is missing.)
+Json debug_view_schema(const char* text) {
+    Json schema = parse_schema(text);
+    Json names = Json::array();
+    for (const DebugViewInfo& v : debug_view_infos()) names.push_back(v.name);
+    schema["properties"]["view"]["enum"] = std::move(names);
+    return schema;
+}
+
 std::string abs_path(const std::string& p) {
     if (fs::is_absolute(p)) return p;
     return fs::resolve(p).generic_string();
@@ -1847,7 +1858,9 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"render.debug_view",
          "Show the depth or the normals of the depth and normal prepass, the ambient occlusion, the cascades of the "
-         "sun's shadow or the occlusion culling, instead of the game picture, or report which view is on.",
+         "sun's shadow, the occlusion culling, the overdraw, the shading cost or the texel density, instead of the "
+         "game "
+         "picture, or report which view is on.",
          "A way to look at the data the depth-based post effects (ssao, depth of field, fog...) read: `depth` paints "
          "the "
          "prepass depth as a grey (10 / (10 + distance), white next to the camera), `normals` the view-space normal as "
@@ -1858,7 +1871,9 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "the directional light's shadow it falls in (red, green, blue, yellow for the first to the fourth, grey past "
          "the last or with no shadow); `none` shows the game "
          "again. It is a look at the data for a person or an AI checking a scene, not an effect: it is not saved and a "
-         "game does not set it. Without `view` it only reports the current one. Result: {view, previous}. The view "
+         "game does not set it. Without `view` it only reports the current one. Result: {view, previous}, plus "
+         "`counts` "
+         "while overdraw, cost or uvDensity is on. The view "
          "shows from the next frame (game.step, then game.screenshot). Example: render.debug_view "
          "{\"view\":\"depth\"}" FA_COMMAND_DETAILS "`motionVectors` paints the per-pixel motion image the prepass "
          "writes for temporal antialiasing (the direction "
@@ -1874,29 +1889,39 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "`occlusion` keeps the game picture and draws the Occluder boxes green and "
          "the boxes of the meshes the occlusion culling left out red, with a line of counts (docs/BIG_WORLDS_LOD.md, "
          "\"Occlusion\"; render.occlusion saves its depth buffer). "
+         "`overdraw`, `cost` and `uvDensity` (M88; docs/rendering/RENDERING_PASSES.md, \"Overdraw, cost and texel "
+         "density\") draw "
+         "every camera's meshes again into an image of their own, with a legend in the top left corner, and need "
+         "no prepass: `overdraw` counts the fragments of every pixel (opaque and blended meshes, skinned and "
+         "instanced ones, the world's sprites, tiles, text and CPU particles; no depth test, so hidden layers "
+         "count) on a heat map, dark blue 1, green 2, yellow 4, red 8 and more; `cost` weighs each fragment by "
+         "its shading work, in units of one fragment shaded once with no light: 1 + the lights of its cluster "
+         "(directional ones included; unlit meshes have none) + its material's extra passes "
+         "(render.material_cost's extraPasses), dark blue 1, green 4, yellow 16, red 64 and more (a quad counts "
+         "1); `uvDensity` paints the base colour texture's texels per screen pixel of the nearest surface "
+         "against a target of 1: blue 1/4 and less (blurry), green 1, red 4 and more (shimmering, wasted "
+         "memory), a magenta checker where the mesh has no texture coordinates, grey where it has no texture. "
+         "Not counted: terrain, impostor cards, meshes placed from GPU buffers, GPU particles, built-in 2D "
+         "effects, clipped quads and quads drawn from instance buffers; a custom material's vertex() is not run. "
+         "`counts` says how the image holds them: "
+         "{format: \"rgba16f\" | \"rgba8\", floatCounts, cap, note}; a GPU that cannot blend half floats "
+         "uses RGBA8, where a pixel's count stops at `cap` (31: the overdraw scale is whole, cost shows 31 and "
+         "more in the colour of 31, between yellow and red) and the density at 8 "
+         "texels per pixel, and `note` says so. "
          "The environment variable FA_RENDER_DEBUG_VIEW sets the first view "
-         "at start. The picture changes only on a frame "
+         "at start. `depth`, `normals` and `ao` change the picture only on a frame "
          "that draws the prepass (a post effect that reads the depth is on, see docs/RENDERING.md, \"Depth and "
          "normals\"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a "
-         "`view` that is not none, depth, normals, ao, cascades, occlusion, motionVectors, albedo or material (with a "
+         "`view` that is not none, depth, normals, ao, cascades, occlusion, motionVectors, albedo, material, "
+         "overdraw, cost or uvDensity (with a "
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",
-         parse_schema(R"({"type":"object","properties":{
-               "view":{"type":"string","enum":["none","depth","normals","ao","cascades","occlusion","motionVectors","albedo","material"],"description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo) or material (its roughness as red and metalness as green). Omitted: report the current view."}}})"),
+         debug_view_schema(R"({"type":"object","properties":{
+               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment) or uvDensity (texels per pixel: blue too few, green 1, red too many). Omitted: report the current view."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");
-            auto name_of = [](DebugView v) {
-                return v == DebugView::Depth           ? "depth"
-                       : v == DebugView::Normals       ? "normals"
-                       : v == DebugView::Ao            ? "ao"
-                       : v == DebugView::Cascades      ? "cascades"
-                       : v == DebugView::Occlusion     ? "occlusion"
-                       : v == DebugView::MotionVectors ? "motionVectors"
-                       : v == DebugView::Albedo        ? "albedo"
-                       : v == DebugView::Material      ? "material"
-                                                       : "none";
-            };
+            auto name_of = [](DebugView v) { return debug_view_name(v); };
             // The schema (enum) already turned a value that is not a string, or not one of the three, into an
             // invalid_arguments error with a did-you-mean hint before this runs.
             const bool set = a.is_object() && a.contains("view");
@@ -1906,17 +1931,24 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                                    "No renderer: the engine runs with graphics=false, so there is nothing to show.",
                                    "Run with graphics (headless needs Mesa/EGL on Linux), not graphics=false.");
             const DebugView previous = I.renderer->debug_view();
-            if (set)
-                I.renderer->set_debug_view(wanted == "depth"           ? DebugView::Depth
-                                           : wanted == "normals"       ? DebugView::Normals
-                                           : wanted == "ao"            ? DebugView::Ao
-                                           : wanted == "cascades"      ? DebugView::Cascades
-                                           : wanted == "occlusion"     ? DebugView::Occlusion
-                                           : wanted == "motionVectors" ? DebugView::MotionVectors
-                                           : wanted == "albedo"        ? DebugView::Albedo
-                                           : wanted == "material"      ? DebugView::Material
-                                                                       : DebugView::None);
-            return Json::object({{"view", name_of(I.renderer->debug_view())}, {"previous", name_of(previous)}});
+            if (set) I.renderer->set_debug_view(debug_view_from_name(wanted).value_or(DebugView::None));
+            const DebugView now = I.renderer->debug_view();
+            Json out = Json::object({{"view", name_of(now)}, {"previous", name_of(previous)}});
+            if (now == DebugView::Overdraw || now == DebugView::Cost || now == DebugView::UvDensity) {
+                const DebugViewPrecision p = I.renderer->debug_view_precision();
+                out["counts"] = Json::object(
+                    {{"format", p.format},
+                     {"floatCounts", p.floatCounts},
+                     {"cap", p.countCap},
+                     {"note",
+                      p.floatCounts
+                          ? std::string("Half-float image: exact counts.")
+                          : "This GPU cannot blend half-float images, so the counts are kept in an RGBA8 "
+                            "image: they stop at " +
+                                std::to_string(p.countCap) +
+                                " (a pixel of more reads as that many) and the texel density at 8 per pixel."}});
+            }
+            return out;
         });
 
     I.commands.add(

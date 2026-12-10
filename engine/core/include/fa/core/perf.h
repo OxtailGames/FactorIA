@@ -16,6 +16,11 @@ namespace fa {
 
 // CPU seconds (user + kernel, every thread) this process has used so far; only differences are meaningful.
 double process_cpu_seconds();
+// CPU seconds the CALLING thread has used so far (never the other threads of the process: a worker that measures a job while the UI
+// thread draws reads only its own work); only differences are meaningful. Windows: QueryThreadCycleTime scaled like
+// process_cpu_seconds (ARM64 and where the cycle counter is not usable: GetThreadTimes, whose tick alone is 15.6 ms); Linux, Android,
+// macOS and iOS: CLOCK_THREAD_CPUTIME_ID; web: the wall clock (cpu_time_is_wall_clock()).
+double thread_cpu_seconds();
 // How many times more time than an optimized build a test's speed budget gets in THIS build. MSVC's Debug configuration
 // (/Od, checked iterators, debug heap) runs the same code several times slower than an optimized build (script_instrument's
 // speed test measured 2.1x its budget on a PC), so a budget written for the others fails there for no reason; 1 everywhere else (including MSVC

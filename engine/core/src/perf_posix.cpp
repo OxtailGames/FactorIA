@@ -29,6 +29,16 @@ double process_cpu_seconds() {
 #endif
 }
 
+double thread_cpu_seconds() {
+#ifdef __EMSCRIPTEN__
+    return process_cpu_seconds();
+#else
+    timespec ts{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return 0.0;
+    return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+#endif
+}
+
 bool cpu_time_is_wall_clock() {
 #ifdef __EMSCRIPTEN__
     return true;

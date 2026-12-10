@@ -8,6 +8,8 @@
 #include <set>
 
 #include "assets_internal.h"
+#include "assets_model_views.h"
+#include "fa/tooling/optimize_report.h"
 #include "image_edit.h"
 #include "music_internal.h"
 #include "fa/core/asset_manifest.h"
@@ -422,6 +424,24 @@ Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<
         }
     }
     out.details = Json::object({{"buffers", buffers}, {"images", images}});
+    // The file checked for faults (assets.validate_model): the errors and warnings join the warnings, all findings go to `details`.
+    // The buffers come from the files this import is about to write, so a model with a missing .bin never gets here.
+    {
+        GltfValidateOptions vopts;
+        vopts.limits = request.limits;
+        vopts.readSidecar = [&](const std::string& uri, std::string&) -> const std::vector<std::uint8_t>* {
+            const std::string want = toDir + "/" + fs::normalize(uri);
+            for (std::size_t i = 1; i < out.files.size(); ++i)
+                if (out.files[i].path == want) return &out.files[i].bytes;  // no copy: out.files stays as it is
+            return nullptr;
+        };
+        const GltfValidateReport report = validate_gltf(out.files[0].bytes, request.dest, vopts);
+        for (const GltfFinding& f : report.findings)
+            if (f.severity != "info")
+                out.warnings.push_back("assets.validate_model " + f.code + " (" + f.severity + "): " + f.message +
+                                       " Fix: " + f.hint);
+        if (!report.findings.empty()) out.details["validate"] = gltf_validate_json(report);
+    }
     return out;
 }
 
@@ -1059,6 +1079,8 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_vfx_commands(registry, projectDir);
     register_audio_doc_commands(registry, projectDir);
     register_model_commands(registry, projectDir);
+    register_optimize_report_command(registry, projectDir);  // assets.optimize_report (assets_optimize_report.cpp)
+    register_compare_models_command(registry, projectDir);   // assets.compare_models (assets_compare_models.cpp)
     register_rig_commands(registry, projectDir);
     register_skin3d_commands(registry, projectDir);
     register_anim3d_commands(registry, projectDir);

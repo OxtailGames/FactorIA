@@ -265,6 +265,25 @@ std::vector<std::string> ProjectSettings::plugin_platforms(const PluginSettings&
     return native;
 }
 
+const std::vector<BudgetKey>& project_budget_keys() {
+    static const std::vector<BudgetKey> keys = {
+        {"maxTextureSize", 64, 16384, 2048, "pixels",
+         "The longest side of a texture the platform should ship (assets.optimize_report lists the textures over it). "
+         "Phones and browsers sample 2048 everywhere; most desktop GPUs take 16384."},
+        {"textureMemoryMB", 1, 65536, 256, "megabytes",
+         "The GPU memory of the textures of the whole project on the platform (assets.optimize_report adds them up as "
+         "the platform would hold them)."},
+        {"meshMemoryMB", 1, 65536, 128, "megabytes",
+         "The GPU memory of the meshes of the whole project on the platform (vertex and index buffers)."},
+        {"sceneMemoryMB", 1, 65536, 512, "megabytes",
+         "The GPU memory one scene may need: its textures, meshes, environment map, lightmaps, shadow atlas and the "
+         "render targets of the display size (an estimate; assets.optimize_report with `scene`)."},
+        {"modelTriangles", 100, 100000000, 50000, "triangles",
+         "The triangles of one model at its highest detail (default: the budget of model.check for the platform)."},
+    };
+    return keys;
+}
+
 std::string ProjectSettings::window_icon() const {
     const char* platform = runtime_platform();
     if (auto exp = raw.find("export"); exp != raw.end() && exp->is_object())
@@ -891,6 +910,53 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
             "scriptFrameBudgetMs", 0.0, kMaxScriptFrameBudgetMs, "milliseconds", "8",
             "The script time of one frame above which the engine warns (default 8; 0 turns the warning off). "
             "Example: \"scriptFrameBudgetMs\": {\"default\": 8, \"android\": 12}."));
+    }
+    if (auto it = j.find("budgets"); it != j.end() && !it->is_null()) {
+        // "budgets": what the game may cost per platform (docs/performance/PERFORMANCE_BUDGETS.md); each key a number or
+        // {"default": n, "<platform>": n}. Only checked here: assets.optimize_report compares the project against them.
+        if (!it->is_object()) return field_error("/budgets", "an object like {\"textureMemoryMB\": 256}", *it);
+        std::vector<std::string> names;
+        for (const BudgetKey& k : project_budget_keys()) names.push_back(k.name);
+        std::vector<std::string> platformKeys = {"default"};
+        for (const std::string& p : platform_names()) platformKeys.push_back(p);
+        for (auto e = it->begin(); e != it->end(); ++e) {
+            const BudgetKey* key = nullptr;
+            for (const BudgetKey& k : project_budget_keys())
+                if (e.key() == k.name) key = &k;
+            const std::string ptr = "/budgets/" + e.key();
+            if (!key)
+                return make_error(at(ptr) + ": '" + e.key() + "' is not a budget",
+                                  did_you_mean(e.key(), names) + " The budgets are listed in "
+                                                                 "docs/performance/PERFORMANCE_BUDGETS.md.");
+            const std::string example = std::format("{}", key->example);
+            auto check = [&](const Json& v, const std::string& p2) -> Result<void> {
+                if (!v.is_number()) return field_error(p2, std::string("a number of ") + key->unit, v, key->doc);
+                const double d = v.get<double>();
+                if (!(d >= key->lo && d <= key->hi))
+                    return make_error(at(p2) + ": " + std::format("{}", d) + " is out of range (at least " +
+                                          std::format("{}", key->lo) + ", at most " + std::format("{}", key->hi) + " " +
+                                          key->unit + ")",
+                                      key->doc);
+                return {};
+            };
+            if (e.value().is_object()) {
+                for (auto q = e.value().begin(); q != e.value().end(); ++q) {
+                    if (std::find(platformKeys.begin(), platformKeys.end(), q.key()) == platformKeys.end())
+                        return make_error(
+                            at(ptr + "/" + q.key()) + ": '" + q.key() + "' is neither \"default\" nor a platform",
+                            did_you_mean(q.key(), platformKeys) + " Use \"default\" for every platform not named.");
+                    FA_TRY(check(q.value(), ptr + "/" + q.key()));
+                }
+            } else if (e.value().is_number()) {
+                FA_TRY(check(e.value(), ptr));
+            } else {
+                return field_error(ptr,
+                                   std::string("a number of ") + key->unit + " like " + example +
+                                       ", or an object with one number per platform like {\"default\": " + example +
+                                       ", \"android\": ...}",
+                                   e.value(), key->doc);
+            }
+        }
     }
     if (auto it = j.find("input"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/input", "an object like {\"actions\": {...}}", *it);
@@ -1741,6 +1807,68 @@ constexpr const char* kSchemaText =
         }
       }
     },
+    "budgets": {
+      "type": "object",
+      "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
+      "additionalProperties": false,
+      "properties": {
+        "maxTextureSize": {
+          "description": "The longest side of a texture the platform should ship, in pixels (assets.optimize_report lists the textures over it). A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 64, "maximum": 16384 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 64, "maximum": 16384 }
+            }
+          ]
+        },
+        "textureMemoryMB": {
+          "description": "GPU memory of the textures of the whole project on the platform, in megabytes. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 65536 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 65536 }
+            }
+          ]
+        },
+        "meshMemoryMB": {
+          "description": "GPU memory of the meshes of the whole project on the platform (vertex and index buffers), in megabytes. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 65536 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 65536 }
+            }
+          ]
+        },
+        "sceneMemoryMB": {
+          "description": "GPU memory one scene may need: textures, meshes, environment map, lightmaps, shadow atlas and render targets (an estimate), in megabytes. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 65536 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 65536 }
+            }
+          ]
+        },
+        "modelTriangles": {
+          "description": "Triangles of one model at its highest detail. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 100, "maximum": 100000000 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 100, "maximum": 100000000 }
+            }
+          ]
+        }
+      }
+    },
     "importLimits": {
       "type": "object",
       "description": "Size limits every asset importer and decoder checks BEFORE it allocates what a file asks for (docs/assets/ASSETS_IMPORT.md, \"Import limits\"). A file over a limit is refused with an error that names the file, the limit and this setting. Leave a key out to keep its default; raise it when a file is meant to be that large, lower it to refuse hostile files earlier.",
@@ -2523,6 +2651,24 @@ constexpr const char* kSchemaText =
                 ]
               },
               "description": "Findings accepted as not secret: a glob string (every rule) or {\"path\", \"rule\"}. The error of a release export prints the exact entry for each finding."
+            }
+          }
+        },
+        "meshes": {
+          "type": "object",
+          "description": "What every export does to the glTF models (.glb, .gltf) it ships, never to the project's own files: two steps, each \"auto\", \"on\" or \"off\". A model's import settings in assets.json ({\"import\": {\"quantize\": \"off\"}}) override both for that file. The same settings apply to every platform: auto is what differs. See docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\".",
+          "properties": {
+            "quantize": {
+              "type": "string",
+              "enum": ["auto", "on", "off"],
+              "default": "auto",
+              "description": "KHR_mesh_quantization: static positions as int16 (one scale for the three axes and an offset, which the node or a child node carries), normals as 8 bit octahedral when compress is on (int16 normalised without it), UVs as unorm16, colours and skin weights as unorm8. Loses a little precision (positions: half of largest extent/65535 on every axis). Skinned, morphed and instanced meshes keep float positions; UVs, colours and normals that do not fit stay floats; a mesh on a node with children, animation or a skin joint gets a child node. auto: on for android, ios and web; off for windows, macos and linux."
+            },
+            "compress": {
+              "type": "string",
+              "enum": ["auto", "on", "off"],
+              "default": "auto",
+              "description": "EXT_meshopt_compression: vertex and index streams through the meshoptimizer codecs (lossless on its own). auto: on for every platform."
             }
           }
         },

@@ -6,6 +6,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/reflect.h"
+#include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/postprocess_presets.h"
 #include "fa/scene/postprocess.h"
@@ -532,7 +533,54 @@ TEST_CASE("render.debug_view teaches an unknown view, and says there is no rende
         CHECK(r.result["view"] == "depth");
         CHECK(r.result["previous"] == "none");
         CHECK(c.call("render.debug_view", Json::object()).result["view"] == "depth");
+        CHECK_FALSE(r.result.contains("counts"));  // only the counting views say how their image holds the counts
+        for (const char* v : {"overdraw", "cost", "uvDensity"}) {
+            INFO(v);
+            r = c.call("render.debug_view", Json{{"view", v}});
+            REQUIRE(r.ok);
+            CHECK(r.result["view"] == v);
+            REQUIRE(r.result.contains("counts"));
+            const Json& k = r.result["counts"];
+            const bool floats = k["floatCounts"].get<bool>();
+            CHECK(k["format"] == (floats ? "rgba16f" : "rgba8"));
+            CHECK(k["cap"].get<int>() == (floats ? 0 : 31));
+            CHECK_FALSE(k["note"].get<std::string>().empty());
+        }
         CHECK(c.call("render.debug_view", Json::parse(R"({"view":"none"})")).result["view"] == "none");
+    }
+    e.shutdown();
+}
+
+TEST_CASE("render.debug_view: the schema's views are the renderer's table and the prose names every one") {
+    TempProject p;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    const CommandInfo* info = e.commands().info("render.debug_view");
+    REQUIRE(info);
+    const Json& view = info->inputSchema["properties"]["view"];
+    const auto infos = debug_view_infos();
+    REQUIRE(view["enum"].size() == infos.size());
+    for (std::size_t i = 0; i < infos.size(); ++i) CHECK(view["enum"][i] == infos[i].name);
+    // Every value of the enum is in the table, under a name of its own that gives the value back.
+    int count = 0;
+    for (int v = int(DebugView::None); v <= int(DebugView::UvDensity); ++v, ++count) {
+        const auto dv = static_cast<DebugView>(v);
+        const std::string name = debug_view_name(dv);
+        INFO(v << " " << name);
+        CHECK((dv == DebugView::None || name != "none"));
+        CHECK(debug_view_from_name(name) == dv);
+    }
+    CHECK(std::size_t(count) == infos.size());
+    // The prose is written by hand: the description of `view` and the errors sentence of the details name every view.
+    const std::string description = view["description"].get<std::string>();
+    const std::size_t errors = info->details.find("Errors:");
+    REQUIRE(errors != std::string::npos);
+    const std::string errorText = info->details.substr(errors);
+    for (const DebugViewInfo& v : infos) {
+        INFO(v.name);
+        CHECK(description.find(v.name) != std::string::npos);
+        CHECK(errorText.find(v.name) != std::string::npos);
     }
     e.shutdown();
 }

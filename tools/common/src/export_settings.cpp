@@ -41,6 +41,15 @@ std::string ProjectExportSettings::icon_for(const std::string& platform) const {
     return own && !own->empty() ? *own : icon;
 }
 
+bool mesh_step_enabled(const std::string& mode, bool quantizeStep, const std::string& platform) {
+    if (mode == "on") return true;
+    if (mode == "off") return false;
+    // auto: compression is lossless, so every platform has it; quantisation loses a little and saves memory the phones and
+    // browsers are short of, so only those get it.
+    if (!quantizeStep) return true;
+    return platform == "android" || platform == "ios" || platform == "web";
+}
+
 int android_version_code_from(const std::string& v) {
     long parts[3] = {0, 0, 0};
     int idx = 0;
@@ -882,6 +891,22 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
         unknown_keys(o, base, names_of({"allowedHosts", "fallbackUrl", "frameAncestors"}));
     }
 
+    void meshes(const Json& o, const std::string& base, MeshExportSettings& s) {
+        const auto allowed = names_of({"auto", "on", "off"});
+        const std::pair<const char*, std::string*> keys[] = {{"quantize", &s.quantize}, {"compress", &s.compress}};
+        for (const auto& [key, field] : keys) {
+            std::string v;
+            if (!take_string(o, base, key, v, "Write \"auto\" (the default: the platform decides), \"on\" or \"off\"."))
+                continue;
+            if (std::find(allowed.begin(), allowed.end(), v) == allowed.end())
+                error(base + "/" + key, "unknown value '" + v + "'",
+                      did_you_mean(v, allowed) + " Write \"auto\", \"on\" or \"off\".");
+            else
+                *field = v;
+        }
+        unknown_keys(o, base, names_of({"quantize", "compress"}));
+    }
+
     void signing(const Json& o, const std::string& base, AndroidSigningSettings& s) {
         take_path(o, base, "keystore", s.keystore, /*allowAbsolute=*/true);
         take_string(o, base, "alias", s.alias, "Write the key alias as text, e.g. \"upload\".");
@@ -1197,6 +1222,7 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     known.push_back("protect");
     known.push_back("steam");
     known.push_back("web");
+    known.push_back("meshes");
     r.unknown_keys(exp, "/export", known);
     if (auto b = exp.find("scriptBytecode"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())
@@ -1422,6 +1448,8 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     if (const Json* o =
             r.object_member(exp, "/export", "web", "{\"allowedHosts\": [\"example.com\", \"*.itch.zone\"]}"))
         r.web(*o, "/export/web", s.web);
+    if (const Json* o = r.object_member(exp, "/export", "meshes", "{\"quantize\": \"auto\", \"compress\": \"on\"}"))
+        r.meshes(*o, "/export/meshes", s.meshes);
     if (const Json* o = r.object_member(exp, "/export", "windows", "{\"icon\": \"assets/icon.png\"}"))
         r.windows(*o, "/export/windows", s.windows);
     if (const Json* o = r.object_member(exp, "/export", "macos", "{\"category\": \"public.app-category.games\"}"))
@@ -1639,6 +1667,12 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
         sync_field(o, "fallbackUrl", before.web.fallbackUrl, now.web.fallbackUrl, def.web.fallbackUrl);
         sync_field(o, "frameAncestors", before.web.frameAncestors, now.web.frameAncestors, def.web.frameAncestors);
         finish("web");
+    }
+    if (!(before.meshes == now.meshes)) {
+        Json& o = object_at(exp, "meshes");
+        sync_field(o, "quantize", before.meshes.quantize, now.meshes.quantize, def.meshes.quantize);
+        sync_field(o, "compress", before.meshes.compress, now.meshes.compress, def.meshes.compress);
+        finish("meshes");
     }
     if (before.scriptBytecode != now.scriptBytecode) {
         sync_field(exp, "scriptBytecode", before.scriptBytecode, now.scriptBytecode, def.scriptBytecode);

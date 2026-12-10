@@ -80,6 +80,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         return make_error(std::format("cannot load the buffers of '{}'", path),
                           "External .bin files must sit next to the .gltf and inside the project.");
 
+    if (auto packed = gltf_decode_compressed(data, path, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data, path); !sound) return sound.error();
     GltfMesh out;
     const std::string dir = directory_of(fs::normalize(path));
@@ -122,9 +123,19 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                     emb.extension =
                         mime.find("jpeg") != std::string::npos || mime.find("jpg") != std::string::npos ? "jpg" : "png";
                     if (image->buffer_view) {
-                        const auto* src = static_cast<const std::uint8_t*>(image->buffer_view->buffer->data) +
-                                          image->buffer_view->offset;
-                        emb.bytes.assign(src, src + image->buffer_view->size);
+                        // cgltf_buffer_view_data: the decoded bytes of a compressed view, or NULL when its buffer has no data
+                        // (the fallback buffer of a compressed file) - never a read through a null buffer.
+                        const auto* src = static_cast<const std::uint8_t*>(cgltf_buffer_view_data(image->buffer_view));
+                        if (src)
+                            emb.bytes.assign(src, src + image->buffer_view->size);
+                        else
+                            out.warnings.push_back(std::format(
+                                "{}: material '{}': its texture is stored in a buffer view that has no data, so the "
+                                "material "
+                                "keeps its colour only (a view compressed with EXT_meshopt_compression holds picture "
+                                "bytes "
+                                "that are not a vertex or index stream; store pictures in an uncompressed view)",
+                                path, name));
                     } else {
                         const char* comma = std::strchr(image->uri, ',');
                         if (comma) {
@@ -248,7 +259,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                 positions.push_back(world[2] * p[0] + world[6] * p[1] + world[10] * p[2] + world[14]);
                 if (nrm) {
                     float n[3] = {0, 0, 1};
-                    cgltf_accessor_read_float(nrm, i, n, 3);
+                    gltf_read_vec3(nrm, i, n);
                     float x = inv[0] * n[0] + inv[3] * n[1] + inv[6] * n[2];
                     float y = inv[1] * n[0] + inv[4] * n[1] + inv[7] * n[2];
                     float z = inv[2] * n[0] + inv[5] * n[1] + inv[8] * n[2];

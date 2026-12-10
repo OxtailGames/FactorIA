@@ -221,6 +221,21 @@ struct WebExportSettings {
     bool operator==(const WebExportSettings&) const = default;
 };
 
+// export.meshes (M88): what the export does to the glTF models it ships (docs/exporting/EXPORTING_CONTENTS.md, "Meshes"). Each
+// of the two steps is "auto" (decided by the platform), "on" or "off"; a model's import settings in assets.json can override both
+// for that file ({"import": {"quantize": "off"}}).
+struct MeshExportSettings {
+    // KHR_mesh_quantization: positions, normals, UVs, colours and weights as normalised integers. auto: android, ios and web.
+    std::string quantize = "auto";
+    // EXT_meshopt_compression: vertex and index streams through the meshoptimizer codecs (lossless). auto: every platform.
+    std::string compress = "auto";
+    bool operator==(const MeshExportSettings&) const = default;
+};
+
+// "auto" | "on" | "off" for `platform` ("windows" | "macos" | "linux" | "android" | "ios" | "web"): `quantize` picks the
+// quantising step, else the compressing one. `mode` is what the settings or an assets.json override said.
+bool mesh_step_enabled(const std::string& mode, bool quantizeStep, const std::string& platform);
+
 struct ProjectSettings;  // fa/runtime/project.h
 
 // True when the export of `platform` ("windows" | "macos" | "linux" | ...) ships the engine's Steam plugin: factoria.json
@@ -254,6 +269,7 @@ struct ProjectExportSettings {
     ProtectExportSettings protect;  // export.protect: encrypt and sign game.pak of a release export
     SteamExportSettings steam;      // export.steam: the app id and whether a release export requires Steam
     WebExportSettings web;          // export.web: the hosts a web export may run on
+    MeshExportSettings meshes;      // export.meshes: quantise and compress the glTF models of every export
     WindowsExportSettings windows;
     MacosExportSettings macos;
     LinuxExportSettings linux;

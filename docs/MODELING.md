@@ -191,6 +191,7 @@ a `text` node: an engine font is data the binary ships; a project `.ttf` is a fi
 | `model.variants {path, count?, vary?, ranges?, seed?, out?, preview?, dryRun?, overwrite?}` | Draws `count` distinct knob sets from `seed` and writes each as `<name>.v<k>.model.json` with a preview picture; the result carries the `review.sheet` items to choose one. See "Variants". |
 | `model.hair_cards {path, region, guides, density?, rig?, ...}` | Grows hair cards in one call: the `hair_cards` node (or changes it, by `name`), the strand picture next to the model, a hair material (alpha clip, double sided), the bake, and with `rig` the chain of bones the cards follow when SpringBones runs; returns the counts and a picture. See "Hair cards" in MODELING_EDITING.md. |
 | `model.preview {path \| document, knobs?, views?, yaw?, pitch?, cell?, mode?, figure?, ground?, part?, out?, overwrite?}` | A turntable sheet PNG (4 to 8 views, shaded and/or wireframe) beside a 1.8 m figure, with the triangle count and size; returns the picture and `stats`. Read-only. See "Looking at a model". |
+| `assets.validate_model {path, ignore?, samples?}` | Checks a `.glb` / `.gltf` (accessors, indices, NaN, normals, joints and weights, UVs, units, up axis, unused data) and reports each fault with where and the fix, even when the importer would refuse the file. Read-only. |
 | `model.check {path \| document, expectedHeight?, tolerance?, platforms?, ignore?, samples?}` | Scale, origin, flipped and inconsistent triangles, open and non-manifold edges, degenerate triangles and the platform budgets, each finding with where, what and how to fix. Read-only; with no document it returns the catalog. |
 | `model.compare_reference {path \| document, image, view?, regions?, knobs?, out?, overwrite?}` | Draws the model from the side the reference picture shows and measures the silhouettes: overlap, outline distance and, per band of the height, overlap and outline direction, with a difference picture (orange model only, blue reference only). Several numbers, never one score. Read-only. See "Compare with a reference picture". |
 
@@ -217,6 +218,30 @@ mean" for operation names, fields, ids and materials:
 ```
 
 A bad `model.edit` writes nothing.
+
+## Compressed and quantised glTF files
+
+A `.glb` or `.gltf` written with `EXT_meshopt_compression` or `KHR_meshopt_compression` (what gltfpack writes) or with
+`KHR_mesh_quantization` loads like a plain one, wherever the engine reads a glTF: the renderer, mesh geometry for physics and
+occlusion, surfaces, skeletons and animation, the model `mesh` node and `assets.import`. The compressed buffer views are decoded
+when the file is read (vertex and index streams with the octahedral, quaternion, exponential and color filters).
+
+- Normals and tangents stored as four normalised bytes or shorts (`VEC4`) are read as xyz. Normalised 8 and 16 bit positions and
+  UVs are read as numbers in the range their type means; the node's scale and translation put a quantised position back where it
+  was. The transform of a skinned mesh is ignored, as in every glTF, so quantised positions of a skinned mesh are read as encoded.
+- The decoded bytes of all the views count against `importLimits.maxDecompressedBytes`. A stream that is damaged or cut short, a
+  `count` that does not match the `byteLength` of its view, a view that claims to decode to more than 1024 times the size of its
+  stream (the most a stream of zeros can reach), and an index that names a vertex the primitive does not have are refused before the
+  memory is asked for, with the file and the JSON pointer of the view in the error.
+- `factoria export` writes such files itself (docs/exporting/EXPORTING_CONTENTS.md, "Meshes"): `compress` is lossless, `quantize`
+  is not. The error bounds: a static position is within half of `extent / 65535` on every axis (extent: the size of the mesh's
+  LARGEST axis, one scale serves the three so the normals keep their direction; 0.00003 of a 2 m model, under a tenth of a
+  millimetre), a normal or tangent within about half a degree when `compress` stores it as 8 bit octahedral (int16 normalised,
+  with a smaller error, with `quantize` alone), a UV
+  inside 0..1 within 1/65535 (0.07 texel on a 4096 texture), a colour or skin weight within 1/255. Skinned, morphed and instanced
+  meshes keep float positions. A collider or an occlusion mesh built from an exported model reads the quantised positions. A file
+  that already uses either extension is never encoded twice.
+- A picture cannot live in a compressed view (those hold vertex and index streams): the material keeps its colour only and says why.
 
 ## Limits and known gaps
 

@@ -293,6 +293,9 @@ void set_project_root(const stdfs::path& root) {
     std::error_code ec;
     stdfs::path abs = stdfs::absolute(root, ec).lexically_normal();
     std::lock_guard<std::mutex> lock(state().mutex);
+    // The same root again writes nothing: a thread that reads project_root() meanwhile (a background model load)
+    // never sees the path being rewritten under it.
+    if (state().rootSet && state().root == abs) return;
     state().root = abs;
     state().rootSet = true;
 }

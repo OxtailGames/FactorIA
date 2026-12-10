@@ -24,6 +24,7 @@
       "additionalProperties": false,
       "properties": {
         "texture": { "$ref": "#/$defs/textureImport" },
+        "model": { "$ref": "#/$defs/modelImport" },
         "audio": { "$ref": "#/$defs/audioImport" }
       }
     },
@@ -40,7 +41,7 @@
       "properties": {
         "import": {
           "type": "object",
-          "description": "Import settings of this asset: the texture keys for images, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
+          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
         },
         "provenance": { "$ref": "#/$defs/provenance" },
         "sheet": { "$ref": "#/$defs/sheet" },
@@ -85,6 +86,25 @@
               "maxItems": 4
             }
           }
+        }
+      }
+    },
+    "modelImport": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Export settings of a glTF model (.glb, .gltf); the export reads them, the importers ignore them. They override export.meshes of factoria.json for that file (docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\").",
+      "properties": {
+        "quantize": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "KHR_mesh_quantization on the exported copy: integer positions, normals (8 bit octahedral only with compress on), UVs, colours and weights (a little precision is lost; skinned, morphed and instanced meshes keep float positions). auto: the platform decides (android, ios and web quantise, desktop does not)."
+        },
+        "compress": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "EXT_meshopt_compression on the exported copy (lossless). auto: every platform compresses."
         }
       }
     },
