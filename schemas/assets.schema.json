@@ -98,7 +98,7 @@
           "type": "string",
           "enum": ["auto", "on", "off"],
           "default": "auto",
-          "description": "KHR_mesh_quantization on the exported copy: integer positions, normals, UVs, colours and weights (a little precision is lost). auto: the platform decides (android, ios and web quantise, desktop does not)."
+          "description": "KHR_mesh_quantization on the exported copy: integer positions, normals (8 bit octahedral only with compress on), UVs, colours and weights (a little precision is lost; skinned, morphed and instanced meshes keep float positions). auto: the platform decides (android, ios and web quantise, desktop does not)."
         },
         "compress": {
           "type": "string",

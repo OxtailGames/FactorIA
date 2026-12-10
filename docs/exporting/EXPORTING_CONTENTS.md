@@ -103,13 +103,18 @@ reader of this engine (and gltfpack's tools) understands. Both steps are `auto`,
 | Step | What it does | `auto` |
 |---|---|---|
 | `compress` | `EXT_meshopt_compression`: vertex and index streams through the meshoptimizer codecs. Lossless: the vertices and triangles are the ones of the source. | every platform |
-| `quantize` | `KHR_mesh_quantization`: static positions as int16 across the mesh's bounding box (the node puts the scale and offset back), normals as 8 bit octahedral vectors, UVs as unorm16, colours and skin weights as unorm8. Loses a little: a position is off by at most half of `extent / 65535` per axis, a normal by about half a degree. | android, ios and web (not windows, macos, linux) |
+| `quantize` | `KHR_mesh_quantization`: static positions as int16 across the mesh's bounding box (one scale for the three axes, so normals keep their direction, and an offset per axis; the node puts them back), normals as 8 bit octahedral vectors when `compress` is on (int16 normalised without it, a smaller error), UVs as unorm16, colours and skin weights as unorm8. Loses a little: a position is off by at most half of `largest extent / 65535` on every axis (a thin mesh next to a long one gets fewer steps), a normal by about half a degree with `compress`. | android, ios and web (not windows, macos, linux) |
 
 - A model's own `import` settings in `assets.json` beat the project's: `{"assets": {"assets/models/tree.glb": {"import":
   {"quantize": "off"}}}}`, or `defaults.model` for every model. A value that is not `auto`, `on` or `off` is a warning and the
   project's setting is used. `export.meshes` is one setting for every platform; `auto` is what changes with the platform.
-- Skinned, morphed and instanced meshes keep float positions (a node transform does not apply to a skin), and an attribute whose
-  values do not fit (UVs outside 0..1, a normal that is not unit length) stays as it is; the report lists each case in `notes`.
+- Where `quantize` does not act (the report's `notes` say which): a skinned mesh (a node transform does not apply to a skin), a mesh
+  with morph targets, an instanced mesh and a mesh no node shows keep float positions; a position that is NaN or infinite
+  keeps them too; UVs or colours outside 0..1 and normals or tangents that are not unit length stay floats; a primitive
+  whose weight sets differ from another primitive's that shares them keeps its weights. Skin weights are normalised to add up
+  to one across all the WEIGHTS sets of a vertex. Where it adds a node: a mesh on a node with children, with animation (also
+  a pointer animation) or that is a joint or the skeleton root of a skin gets a child node of its own that carries the scale
+  and the offset (the node itself keeps its transform).
   Physics colliders and occlusion read the shipped positions, so they are the quantised ones.
 - A `.gltf` keeps its name and its `.bin` keeps its name. A `.bin` that two `.gltf` files use, a `.gltf` with more than one buffer,
   a file that already has either extension, and a file under 4096 bytes ship as they are (a warning says why when it is a

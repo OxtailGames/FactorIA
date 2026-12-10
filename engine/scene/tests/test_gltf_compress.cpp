@@ -96,11 +96,10 @@ CubeFile make_cube() {
                                     Json{{"buffer", 0}, {"byteOffset", 96}, {"byteLength", 96}, {"target", 34962}},
                                     Json{{"buffer", 0}, {"byteOffset", 192}, {"byteLength", 64}, {"target", 34962}},
                                     Json{{"buffer", 0}, {"byteOffset", 256}, {"byteLength", 72}, {"target", 34963}}});
-    d["accessors"] = Json::array(
-        {Json{{"bufferView", 0}, {"componentType", 5126}, {"count", 8}, {"type", "VEC3"}},
-         Json{{"bufferView", 1}, {"componentType", 5126}, {"count", 8}, {"type", "VEC3"}},
-         Json{{"bufferView", 2}, {"componentType", 5126}, {"count", 8}, {"type", "VEC2"}},
-         Json{{"bufferView", 3}, {"componentType", 5123}, {"count", 36}, {"type", "SCALAR"}}});
+    d["accessors"] = Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", 8}, {"type", "VEC3"}},
+                                  Json{{"bufferView", 1}, {"componentType", 5126}, {"count", 8}, {"type", "VEC3"}},
+                                  Json{{"bufferView", 2}, {"componentType", 5126}, {"count", 8}, {"type", "VEC2"}},
+                                  Json{{"bufferView", 3}, {"componentType", 5123}, {"count", 36}, {"type", "SCALAR"}}});
     d["meshes"] = Json::array({Json{
         {"primitives",
          Json::array({Json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}}})}}});
@@ -212,10 +211,17 @@ TEST_CASE("gltf_compress: a float cube read back by every reader, for each combi
                 const int v = byCorner[std::size_t(i)];
                 // The normal turns with the node: n' = R_y(90) n, so its length stays 1 and it points out of the corner.
                 float len = 0;
-                for (int a = 0; a < 3; ++a) len += d.normals[std::size_t(v) * 3 + a] * d.normals[std::size_t(v) * 3 + a];
+                for (int a = 0; a < 3; ++a)
+                    len += d.normals[std::size_t(v) * 3 + a] * d.normals[std::size_t(v) * 3 + a];
                 CHECK(std::fabs(std::sqrt(len) - 1.0f) < 0.02f);
+                // ... and its DIRECTION is the source's: (n.z, n.y, -n.x) of the corner's (sign x, sign y, sign z).
+                const float want[3] = {sign_of(i, 2), sign_of(i, 1), -sign_of(i, 0)};
+                float dot = 0;
+                for (int a = 0; a < 3; ++a) dot += d.normals[std::size_t(v) * 3 + a] * want[a] * 0.57735027f;
+                CHECK(dot / std::sqrt(len) > 0.9995f);
                 CHECK(d.uvs[std::size_t(v) * 2] == doctest::Approx(float(i & 1)).epsilon(1e-4));
-                CHECK(d.uvs[std::size_t(v) * 2 + 1] == doctest::Approx(float((i >> 1) & 1) * 0.5f + 0.25f).epsilon(1e-4));
+                CHECK(d.uvs[std::size_t(v) * 2 + 1] ==
+                      doctest::Approx(float((i >> 1) & 1) * 0.5f + 0.25f).epsilon(1e-4));
             }
             // Same triangles as the source (a triangle may start at another corner).
             CHECK(canonical(d.indices) == canonical(kTriangles));
@@ -223,7 +229,8 @@ TEST_CASE("gltf_compress: a float cube read back by every reader, for each combi
             // The run-time readers read through fa::fs.
             const std::filesystem::path dir = fs::make_temp_dir_until_exit("fa_gltf_compress").value();
             const std::string path = (dir / "cube.glb").string();
-            REQUIRE(fs::write_bytes(path, reinterpret_cast<const std::uint8_t*>(r->bytes.data()), r->bytes.size()).ok());
+            REQUIRE(
+                fs::write_bytes(path, reinterpret_cast<const std::uint8_t*>(r->bytes.data()), r->bytes.size()).ok());
             auto geometry = load_mesh_geometry(path);
             REQUIRE(geometry.ok());
             REQUIRE((*geometry)->positions.size() == 8);
@@ -233,7 +240,8 @@ TEST_CASE("gltf_compress: a float cube read back by every reader, for each combi
                 world_corner(i, w);
                 bool found = false;
                 for (const Vec3& p : (*geometry)->positions)
-                    found = found || (std::fabs(p.x - w[0]) < tol && std::fabs(p.y - w[1]) < tol && std::fabs(p.z - w[2]) < tol);
+                    found = found ||
+                            (std::fabs(p.x - w[0]) < tol && std::fabs(p.y - w[1]) < tol && std::fabs(p.z - w[2]) < tol);
                 CHECK(found);
             }
             auto surface = load_mesh_surface(path);
@@ -273,11 +281,14 @@ TEST_CASE("gltf_compress: the output is deterministic and a real mesh is much sm
                                       Json{{"buffer", 0}, {"byteOffset", vb * 12}, {"byteLength", vb * 12}},
                                       Json{{"buffer", 0}, {"byteOffset", vb * 24}, {"byteLength", vb * 8}},
                                       Json{{"buffer", 0}, {"byteOffset", vb * 32}, {"byteLength", idx.size() * 2}}});
-    doc["accessors"] = Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", vb}, {"type", "VEC3"}},
-                                    Json{{"bufferView", 1}, {"componentType", 5126}, {"count", vb}, {"type", "VEC3"}},
-                                    Json{{"bufferView", 2}, {"componentType", 5126}, {"count", vb}, {"type", "VEC2"}},
-                                    Json{{"bufferView", 3}, {"componentType", 5123}, {"count", idx.size()}, {"type", "SCALAR"}}});
-    doc["meshes"] = Json::array({Json{{"primitives", Json::array({Json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}}})}}});
+    doc["accessors"] =
+        Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", vb}, {"type", "VEC3"}},
+                     Json{{"bufferView", 1}, {"componentType", 5126}, {"count", vb}, {"type", "VEC3"}},
+                     Json{{"bufferView", 2}, {"componentType", 5126}, {"count", vb}, {"type", "VEC2"}},
+                     Json{{"bufferView", 3}, {"componentType", 5123}, {"count", idx.size()}, {"type", "SCALAR"}}});
+    doc["meshes"] = Json::array({Json{
+        {"primitives",
+         Json::array({Json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}}})}}});
     doc["nodes"] = Json::array({Json{{"mesh", 0}}});
     doc["scenes"] = Json::array({Json{{"nodes", Json::array({0})}}});
     const std::string source = make_glb(doc, bin);
@@ -316,10 +327,12 @@ TEST_CASE("gltf_compress: an animated or parented node keeps its transform, the 
     d["buffers"][0]["byteLength"] = bin.size();
     d["bufferViews"].push_back(Json{{"buffer", 0}, {"byteOffset", timesAt}, {"byteLength", 8}});
     d["bufferViews"].push_back(Json{{"buffer", 0}, {"byteOffset", valuesAt}, {"byteLength", 32}});
-    d["accessors"].push_back(Json{{"bufferView", 4}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}, {"min", {0}}, {"max", {1}}});
+    d["accessors"].push_back(
+        Json{{"bufferView", 4}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}, {"min", {0}}, {"max", {1}}});
     d["accessors"].push_back(Json{{"bufferView", 5}, {"componentType", 5126}, {"count", 2}, {"type", "VEC4"}});
-    d["animations"] = Json::array({Json{{"samplers", Json::array({Json{{"input", 4}, {"output", 5}}})},
-                                        {"channels", Json::array({Json{{"sampler", 0}, {"target", {{"node", 0}, {"path", "rotation"}}}}})}}});
+    d["animations"] = Json::array(
+        {Json{{"samplers", Json::array({Json{{"input", 4}, {"output", 5}}})},
+              {"channels", Json::array({Json{{"sampler", 0}, {"target", {{"node", 0}, {"path", "rotation"}}}}})}}});
     auto r = compress_glb(make_glb(d, bin), options(true, true));
     REQUIRE(r.ok());
     REQUIRE(r->changed);
@@ -508,4 +521,200 @@ TEST_CASE("gltf_compress: the skinned two-bone model keeps float positions, join
     for (std::size_t i = 0; i < meshWant->data.positions.size(); ++i)
         CHECK(meshGot->data.positions[i] == meshWant->data.positions[i]);
     CHECK(canonical(meshGot->data.indices) == canonical(meshWant->data.indices));
+}
+
+namespace {
+
+// A tube along +X, 10 long and 1 across: 6 rings of 8 vertices, normals radial (they curve around the tube), tangents along X.
+struct TubeFile {
+    Json doc;
+    std::string bin;
+    std::vector<float> normals;
+};
+
+TubeFile make_tube() {
+    constexpr int kRings = 6, kSides = 8;
+    std::vector<float> pos, nrm, tan;
+    for (int r = 0; r < kRings; ++r)
+        for (int k = 0; k < kSides; ++k) {
+            const float a = float(k) * 6.2831853f / float(kSides);
+            pos.insert(pos.end(), {float(r) * 2.0f, 0.5f * std::cos(a), 0.5f * std::sin(a)});
+            nrm.insert(nrm.end(), {0.0f, std::cos(a), std::sin(a)});
+            tan.insert(tan.end(), {1.0f, 0.0f, 0.0f, 1.0f});
+        }
+    std::vector<std::uint16_t> idx;
+    for (int r = 0; r + 1 < kRings; ++r)
+        for (int k = 0; k < kSides; ++k) {
+            const int a = r * kSides + k, b = r * kSides + (k + 1) % kSides;
+            for (int v : {a, a + kSides, b, b, a + kSides, b + kSides}) idx.push_back(std::uint16_t(v));
+        }
+    TubeFile f;
+    f.normals = nrm;
+    append(f.bin, pos);
+    append(f.bin, nrm);
+    append(f.bin, tan);
+    append(f.bin, idx);
+    while (f.bin.size() % 4) f.bin.push_back('\0');
+    const std::size_t n = std::size_t(kRings) * kSides;
+    Json& d = f.doc;
+    d["asset"] = {{"version", "2.0"}};
+    d["buffers"] = Json::array({Json{{"byteLength", f.bin.size()}}});
+    d["bufferViews"] = Json::array({Json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", n * 12}},
+                                    Json{{"buffer", 0}, {"byteOffset", n * 12}, {"byteLength", n * 12}},
+                                    Json{{"buffer", 0}, {"byteOffset", n * 24}, {"byteLength", n * 16}},
+                                    Json{{"buffer", 0}, {"byteOffset", n * 40}, {"byteLength", idx.size() * 2}}});
+    d["accessors"] =
+        Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", n}, {"type", "VEC3"}},
+                     Json{{"bufferView", 1}, {"componentType", 5126}, {"count", n}, {"type", "VEC3"}},
+                     Json{{"bufferView", 2}, {"componentType", 5126}, {"count", n}, {"type", "VEC4"}},
+                     Json{{"bufferView", 3}, {"componentType", 5123}, {"count", idx.size()}, {"type", "SCALAR"}}});
+    d["meshes"] = Json::array({Json{
+        {"primitives",
+         Json::array({Json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TANGENT", 2}}}, {"indices", 3}}})}}});
+    d["nodes"] = Json::array({Json{{"mesh", 0}}});
+    d["scenes"] = Json::array({Json{{"nodes", Json::array({0})}}});
+    return f;
+}
+
+}  // namespace
+
+TEST_CASE("gltf_compress: an elongated mesh keeps the direction of its normals, and NORMAL is a VEC3") {
+    for (const bool compress : {false, true}) {
+        INFO("compress " << compress);
+        const TubeFile f = make_tube();
+        auto r = compress_glb(make_glb(f.doc, f.bin), options(true, compress));
+        REQUIRE(r.ok());
+        REQUIRE(r->quantized);
+        const Json doc = json_of_glb(r->bytes);
+        // One scale for the three axes: a per-axis scale would tilt the normals of this 10 x 1 x 1 mesh.
+        const Json& node = doc["nodes"][0];
+        REQUIRE(node.contains("scale"));
+        CHECK(node["scale"][0] == node["scale"][1]);
+        CHECK(node["scale"][1] == node["scale"][2]);
+        const Json& attrs = doc["meshes"][0]["primitives"][0]["attributes"];
+        const Json& normal = doc["accessors"][attrs["NORMAL"].get<std::size_t>()];
+        const Json& tangent = doc["accessors"][attrs["TANGENT"].get<std::size_t>()];
+        CHECK(normal["type"] == "VEC3");
+        CHECK(tangent["type"] == "VEC4");
+        CHECK(normal["componentType"] == (compress ? 5120 : 5122));
+        CHECK(normal["normalized"] == true);
+        if (compress) {  // gltfpack's layout: four bytes per normal, the fourth is padding
+            const Json& view = doc["bufferViews"][normal["bufferView"].get<std::size_t>()];
+            CHECK(view["byteStride"] == 4);
+        }
+
+        auto mesh = read_gltf_mesh_bytes(to_bytes(r->bytes), "tube.glb");
+        REQUIRE(mesh.ok());
+        const MeshData& d = mesh->data;
+        REQUIRE(d.normals.size() == f.normals.size());
+        for (std::size_t v = 0; v < f.normals.size() / 3; ++v) {
+            float dot = 0, len = 0;
+            for (int a = 0; a < 3; ++a) {
+                dot += d.normals[v * 3 + a] * f.normals[v * 3 + a];
+                len += d.normals[v * 3 + a] * d.normals[v * 3 + a];
+            }
+            CHECK(dot / std::sqrt(len) > 0.9995f);
+        }
+    }
+}
+
+TEST_CASE("gltf_compress: a mesh on a joint or a skeleton root gets a child node, the joint keeps its scale") {
+    for (const char* key : {"joints", "skeleton"}) {
+        INFO(key);
+        TubeFile f = make_tube();
+        f.doc["nodes"] = Json::array({Json{{"mesh", 0}}, Json{{"name", "bone"}}});
+        Json skin = Json::object();
+        skin["joints"] = Json::array({0, 1});
+        if (std::string(key) == "skeleton") {
+            skin["joints"] = Json::array({1});
+            skin["skeleton"] = 0;
+        }
+        f.doc["skins"] = Json::array({skin});
+        auto r = compress_glb(make_glb(f.doc, f.bin), options(true, false));
+        REQUIRE(r.ok());
+        REQUIRE(r->quantized);
+        const Json doc = json_of_glb(r->bytes);
+        CHECK_FALSE(doc["nodes"][0].contains("scale"));
+        CHECK_FALSE(doc["nodes"][0].contains("mesh"));
+        REQUIRE(doc["nodes"][0].contains("children"));
+        const Json& child = doc["nodes"][doc["nodes"][0]["children"][0].get<std::size_t>()];
+        CHECK(child["mesh"] == 0);
+        CHECK(child.contains("scale"));
+        CHECK(child.contains("translation"));
+    }
+}
+
+TEST_CASE("gltf_compress: eight influences keep one total weight, not one per WEIGHTS set") {
+    constexpr int kVerts = 6;
+    std::vector<float> pos, w0, w1;
+    std::vector<std::uint8_t> j0, j1;
+    for (int v = 0; v < kVerts; ++v) {
+        pos.insert(pos.end(), {float(v), float(v % 2), 0.0f});
+        // set 0 holds 0.7 and set 1 holds 0.3 of the weight, spread differently on each vertex
+        const float a = 0.1f + 0.03f * float(v);
+        w0.insert(w0.end(), {a, 0.7f - a - 0.2f, 0.1f, 0.1f});
+        w1.insert(w1.end(), {0.05f, 0.05f, 0.1f, 0.1f});
+        for (int k = 0; k < 4; ++k) {
+            j0.push_back(std::uint8_t(k));
+            j1.push_back(std::uint8_t(4 + k));
+        }
+    }
+    std::string bin;
+    append(bin, pos);
+    const std::size_t o1 = bin.size();
+    append(bin, w0);
+    const std::size_t o2 = bin.size();
+    append(bin, w1);
+    const std::size_t o3 = bin.size();
+    append(bin, j0);
+    const std::size_t o4 = bin.size();
+    append(bin, j1);
+    Json d;
+    d["asset"] = {{"version", "2.0"}};
+    d["buffers"] = Json::array({Json{{"byteLength", bin.size()}}});
+    d["bufferViews"] = Json::array({Json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", o1}},
+                                    Json{{"buffer", 0}, {"byteOffset", o1}, {"byteLength", o2 - o1}},
+                                    Json{{"buffer", 0}, {"byteOffset", o2}, {"byteLength", o3 - o2}},
+                                    Json{{"buffer", 0}, {"byteOffset", o3}, {"byteLength", o4 - o3}},
+                                    Json{{"buffer", 0}, {"byteOffset", o4}, {"byteLength", bin.size() - o4}}});
+    d["accessors"] =
+        Json::array({Json{{"bufferView", 0}, {"componentType", 5126}, {"count", kVerts}, {"type", "VEC3"}},
+                     Json{{"bufferView", 1}, {"componentType", 5126}, {"count", kVerts}, {"type", "VEC4"}},
+                     Json{{"bufferView", 2}, {"componentType", 5126}, {"count", kVerts}, {"type", "VEC4"}},
+                     Json{{"bufferView", 3}, {"componentType", 5121}, {"count", kVerts}, {"type", "VEC4"}},
+                     Json{{"bufferView", 4}, {"componentType", 5121}, {"count", kVerts}, {"type", "VEC4"}}});
+    d["meshes"] = Json::array(
+        {Json{{"primitives",
+               Json::array({Json{
+                   {"attributes",
+                    {{"POSITION", 0}, {"WEIGHTS_0", 1}, {"WEIGHTS_1", 2}, {"JOINTS_0", 3}, {"JOINTS_1", 4}}}}})}}});
+    d["nodes"] = Json::array({Json{{"mesh", 0}, {"skin", 0}}, Json{{"name", "a"}}});
+    d["skins"] = Json::array({Json{{"joints", Json::array({1})}}});
+    d["scenes"] = Json::array({Json{{"nodes", Json::array({0, 1})}}});
+    auto r = compress_glb(make_glb(d, bin), options(true, false));
+    REQUIRE(r.ok());
+    REQUIRE(r->changed);
+    const std::string& out = r->bytes;
+    const Json doc = json_of_glb(out);
+    std::uint32_t jsonLen = 0;
+    std::memcpy(&jsonLen, out.data() + 12, 4);
+    const std::size_t binAt = 20 + jsonLen + 8;
+    auto bytes_of = [&](int accessor) {
+        const Json& a = doc["accessors"][std::size_t(accessor)];
+        CHECK(a["componentType"] == 5121);
+        CHECK(a["normalized"] == true);
+        const Json& v = doc["bufferViews"][a["bufferView"].get<std::size_t>()];
+        return binAt + (v.contains("byteOffset") ? v["byteOffset"].get<std::size_t>() : 0);
+    };
+    const std::size_t at0 = bytes_of(1), at1 = bytes_of(2);
+    for (int v = 0; v < kVerts; ++v) {
+        int s0 = 0, s1 = 0;
+        for (int k = 0; k < 4; ++k) {
+            s0 += std::uint8_t(out[at0 + std::size_t(v) * 4 + std::size_t(k)]);
+            s1 += std::uint8_t(out[at1 + std::size_t(v) * 4 + std::size_t(k)]);
+        }
+        INFO("vertex " << v);
+        CHECK(s0 + s1 == 255);           // the eight weights add up to one
+        CHECK(std::abs(s0 - 178) <= 2);  // set 0 keeps its 0.7 (it was not forced to 1)
+    }
 }

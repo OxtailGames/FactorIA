@@ -21,7 +21,7 @@ namespace fa::export_detail {
 namespace {
 
 // Part of every cache key: bump it when the encoder or its choices change.
-constexpr const char* kCacheTag = "fa-meshes-1 meshopt-1.3";
+constexpr const char* kCacheTag = "fa-meshes-2 meshopt-1.3";
 // A model smaller than this is not worth the extension's overhead (its JSON grows by about 400 bytes).
 constexpr std::size_t kMinBytes = 4096;
 
@@ -79,7 +79,8 @@ std::string bin_path_of(const std::string& gltfPath, const std::string& json) {
     if (uri.empty() || uri.find('%') != std::string::npos || uri.find(':') != std::string::npos || uri[0] == '/' ||
         uri.find('\\') != std::string::npos)
         return {};
-    const stdfs::path joined = (fs::path_from_utf8(gltfPath).parent_path() / fs::path_from_utf8(uri)).lexically_normal();
+    const stdfs::path joined =
+        (fs::path_from_utf8(gltfPath).parent_path() / fs::path_from_utf8(uri)).lexically_normal();
     const std::string rel = generic(joined);
     if (rel.empty() || rel.starts_with("../") || rel == "..") return {};
     return rel;
@@ -118,9 +119,10 @@ Result<void> convert_meshes(ExportAssets& ea) {
             const std::string v = setting(import, key);
             if (v == "auto" || v == "on" || v == "off") return v;
             if (!v.empty())
-                ea.report.warnings.push_back(path + ": the import setting " + key + " is \"" + v +
-                                             "\", which is not \"auto\", \"on\" or \"off\"; the project's export.meshes." +
-                                             key + " (\"" + projectMode + "\") is used");
+                ea.report.warnings.push_back(
+                    path + ": the import setting " + key + " is \"" + v +
+                    "\", which is not \"auto\", \"on\" or \"off\"; the project's export.meshes." + key + " (\"" +
+                    projectMode + "\") is used");
             return projectMode;
         };
         const bool quantize = mesh_step_enabled(mode("quantize", meshes.quantize), true, ea.platform);
@@ -137,8 +139,9 @@ Result<void> convert_meshes(ExportAssets& ea) {
             if (binPath.empty() || binUsers[binPath] != 1 ||
                 std::find(ea.files.begin(), ea.files.end(), binPath) == ea.files.end()) {
                 if (!binPath.empty() && binUsers[binPath] > 1)
-                    ea.report.warnings.push_back(path + " ships as it is: its buffer " + binPath +
-                                                 " is also used by another .gltf, and rewriting it would break that file");
+                    ea.report.warnings.push_back(
+                        path + " ships as it is: its buffer " + binPath +
+                        " is also used by another .gltf, and rewriting it would break that file");
                 continue;  // embedded data, or a buffer the export does not hold: nothing to replace
             }
             first = it->second;
@@ -193,8 +196,9 @@ Result<void> convert_meshes(ExportAssets& ea) {
             out.before = first.size() + second.size();
             out.after = out.before;
             if (!r.ok()) {
-                ea.report.warnings.push_back(path + " ships as it is: it could not be compressed (" + r.error().message +
-                                             (r.error().hint.empty() ? "" : " " + r.error().hint) + ")");
+                ea.report.warnings.push_back(path + " ships as it is: it could not be compressed (" +
+                                             r.error().message + (r.error().hint.empty() ? "" : " " + r.error().hint) +
+                                             ")");
                 continue;  // not cached: the file may be fixed, and the warning must come back every export
             }
             out.notes = r->notes;
@@ -203,7 +207,8 @@ Result<void> convert_meshes(ExportAssets& ea) {
                 std::string why;
                 const bool ok = write_file(mainFile, r->bytes, &why) && (!isGltf || write_file(binFile, r->bin, &why));
                 if (!ok) {
-                    ea.report.warnings.push_back(path + " ships as it is: the rewritten model could not be written (" + why + ")");
+                    ea.report.warnings.push_back(path + " ships as it is: the rewritten model could not be written (" +
+                                                 why + ")");
                     continue;
                 }
                 out.changed = true;
@@ -216,7 +221,8 @@ Result<void> convert_meshes(ExportAssets& ea) {
             }
             std::string why;
             if (!write_file(metaFile, to_json(out).dump(), &why))
-                ea.report.warnings.push_back(path + ": the export cache could not be written (" + why + "), so the next export encodes it again");
+                ea.report.warnings.push_back(path + ": the export cache could not be written (" + why +
+                                             "), so the next export encodes it again");
             outcome = std::move(out);
         }
 
@@ -239,7 +245,8 @@ Result<void> convert_meshes(ExportAssets& ea) {
         const bool q = mesh_step_enabled(meshes.quantize, true, ea.platform);
         const bool c = mesh_step_enabled(meshes.compress, false, ea.platform);
         ea.report.meshSteps = q && c ? "quantize + compress" : q ? "quantize" : c ? "compress" : "none";
-        if (meshes.quantize == "auto" || meshes.compress == "auto") ea.report.meshSteps += " (auto on " + ea.platform + ")";
+        if (meshes.quantize == "auto" || meshes.compress == "auto")
+            ea.report.meshSteps += " (auto on " + ea.platform + ")";
     }
 
     // The cache keeps what this export used, but not what no longer matches any model.

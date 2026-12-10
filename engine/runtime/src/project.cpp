@@ -2534,7 +2534,7 @@ constexpr const char* kSchemaText =
               "type": "string",
               "enum": ["auto", "on", "off"],
               "default": "auto",
-              "description": "KHR_mesh_quantization: static positions as int16 (the node carries the scale and offset), normals as 8 bit octahedral, UVs as unorm16, colours and skin weights as unorm8. Loses a little precision (positions: half of extent/65535 per axis). Skinned, morphed and instanced meshes keep float positions. auto: on for android, ios and web; off for windows, macos and linux."
+              "description": "KHR_mesh_quantization: static positions as int16 (one scale for the three axes and an offset, which the node or a child node carries), normals as 8 bit octahedral when compress is on (int16 normalised without it), UVs as unorm16, colours and skin weights as unorm8. Loses a little precision (positions: half of largest extent/65535 on every axis). Skinned, morphed and instanced meshes keep float positions; UVs, colours and normals that do not fit stay floats; a mesh on a node with children, animation or a skin joint gets a child node. auto: on for android, ios and web; off for windows, macos and linux."
             },
             "compress": {
               "type": "string",

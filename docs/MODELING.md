@@ -233,8 +233,10 @@ when the file is read (vertex and index streams with the octahedral, quaternion,
   stream (the most a stream of zeros can reach), and an index that names a vertex the primitive does not have are refused before the
   memory is asked for, with the file and the JSON pointer of the view in the error.
 - `factoria export` writes such files itself (docs/exporting/EXPORTING_CONTENTS.md, "Meshes"): `compress` is lossless, `quantize`
-  is not. The error bounds: a static position is within half of `extent / 65535` per axis (extent: the size of the mesh's bounding
-  box on that axis, so 0.00003 of a 2 m model, under a tenth of a millimetre), a normal or tangent within about half a degree, a UV
+  is not. The error bounds: a static position is within half of `extent / 65535` on every axis (extent: the size of the mesh's
+  LARGEST axis, one scale serves the three so the normals keep their direction; 0.00003 of a 2 m model, under a tenth of a
+  millimetre), a normal or tangent within about half a degree when `compress` stores it as 8 bit octahedral (int16 normalised,
+  with a smaller error, with `quantize` alone), a UV
   inside 0..1 within 1/65535 (0.07 texel on a 4096 texture), a colour or skin weight within 1/255. Skinned, morphed and instanced
   meshes keep float positions. A collider or an occlusion mesh built from an exported model reads the quantised positions. A file
   that already uses either extension is never encoded twice.

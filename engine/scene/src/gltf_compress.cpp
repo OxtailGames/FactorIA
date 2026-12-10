@@ -134,8 +134,8 @@ struct Src {
     std::size_t n = 0;  // components
     bool normalized = false;
     std::uint64_t count = 0;
-    std::size_t elem = 0;                           // bytes of one element
-    std::uint64_t offset = 0, stride = 0;           // position of element 0 in the buffer; bytes between elements
+    std::size_t elem = 0;                  // bytes of one element
+    std::uint64_t offset = 0, stride = 0;  // position of element 0 in the buffer; bytes between elements
 };
 
 struct Stream {
@@ -200,7 +200,8 @@ Result<std::optional<Src>> source_of(const Ctx& c, std::size_t acc) {
     s.comp = int(std::min<std::uint64_t>(comp, 1u << 20));
     s.n = type_count(type->get<std::string>());
     if (s.n == 0 || comp_size(s.comp) == 0 || count == 0) return std::optional<Src>();
-    s.normalized = member(a, "normalized") && member(a, "normalized")->is_boolean() && member(a, "normalized")->get<bool>();
+    s.normalized =
+        member(a, "normalized") && member(a, "normalized")->is_boolean() && member(a, "normalized")->get<bool>();
     s.count = count;
     s.elem = s.n * comp_size(s.comp);
     const Json* views = c.array("bufferViews");
@@ -210,7 +211,8 @@ Result<std::optional<Src>> source_of(const Ctx& c, std::size_t acc) {
     whole_member(view, "byteOffset", vOff);
     whole_member(a, "byteOffset", aOff);
     whole_member(view, "byteStride", vStride);
-    if (!whole_member(view, "buffer", buffer) || buffer != 0 || !whole_member(view, "byteLength", vLen)) return std::optional<Src>();
+    if (!whole_member(view, "buffer", buffer) || buffer != 0 || !whole_member(view, "byteLength", vLen))
+        return std::optional<Src>();
     if (vOff > c.bin.size() || vLen > c.bin.size() - vOff)
         return c.fail(pointer_of("bufferViews", bv), "the view reaches past the end of the buffer",
                       "Export the model again from the tool that made it.");
@@ -297,7 +299,10 @@ bool direction_stream(Ctx& c, const Src& s, bool tangent, Stream& st) {
     if (c.opt.compress) {  // octahedral: x, y, 1, w as four normalised bytes
         st.stride = 4;
         st.comp = kByte;
-        st.n = 4;
+        st.n =
+            tangent
+                ? 4
+                : 3;  // a NORMAL is a VEC3 whose fourth byte is padding (the filter needs a stride of 4); a TANGENT is a VEC4
         st.filter = "OCTAHEDRAL";
         st.data.assign(std::size_t(s.count) * 4, '\0');
         meshopt_encodeFilterOct(st.data.data(), std::size_t(s.count), 4, kNormalBits, in.data());
@@ -308,9 +313,10 @@ bool direction_stream(Ctx& c, const Src& s, bool tangent, Stream& st) {
         st.data.reserve(std::size_t(s.count) * 8);
         for (std::uint64_t i = 0; i < s.count; ++i) {
             for (int k = 0; k < 4; ++k)
-                put_u16(st.data, k < int(st.n) ? std::uint32_t(std::uint16_t(std::int16_t(
-                                                     quantize_snorm16(in[std::size_t(i) * 4 + k]))))
-                                               : 0u);
+                put_u16(st.data,
+                        k < int(st.n)
+                            ? std::uint32_t(std::uint16_t(std::int16_t(quantize_snorm16(in[std::size_t(i) * 4 + k]))))
+                            : 0u);
         }
     }
     return true;
@@ -342,32 +348,49 @@ bool unorm_stream(Ctx& c, const Src& s, std::size_t n, int bits, Stream& st) {
     return true;
 }
 
-// WEIGHTS_n: unorm8 that add up to exactly 255 (the extra or missing units go to the biggest weight).
-bool weights_stream(Ctx& c, const Src& s, Stream& st) {
-    if (!is_float(s, 4)) return false;
-    const std::vector<float> v = read_floats(c, s);
-    if (v.empty()) return false;
-    for (float f : v)
-        if (f < 0.0f || f > 1.001f) return false;
-    st.count = s.count;
-    st.formatChanged = true;
-    st.normalized = true;
-    st.n = 4;
-    st.comp = kUByte;
-    st.stride = 4;
-    st.data.assign(std::size_t(s.count) * 4, '\0');
-    for (std::uint64_t i = 0; i < s.count; ++i) {
-        const float* w = &v[std::size_t(i) * 4];
-        const double sum = double(w[0]) + w[1] + w[2] + w[3];
+// The WEIGHTS_n sets of ONE primitive: unorm8 that add up to exactly 255 over ALL the sets of a vertex (the extra or missing units
+// go to the biggest weight), so that a primitive with 8 influences keeps weights that sum to 1. False: the values do not fit.
+bool weights_streams(Ctx& c, const std::vector<Src>& sets, std::vector<Stream>& out) {
+    std::vector<std::vector<float>> v;
+    for (const Src& s : sets) {
+        if (!is_float(s, 4) || s.count != sets[0].count) return false;
+        v.push_back(read_floats(c, s));
+        if (v.back().empty()) return false;
+        for (float f : v.back())
+            if (f < 0.0f || f > 1.001f) return false;
+    }
+    out.assign(sets.size(), Stream{});
+    for (std::size_t k = 0; k < sets.size(); ++k) {
+        Stream& st = out[k];
+        st.count = sets[k].count;
+        st.formatChanged = true;
+        st.normalized = true;
+        st.n = 4;
+        st.comp = kUByte;
+        st.stride = 4;
+        st.data.assign(std::size_t(st.count) * 4, '\0');
+    }
+    const std::size_t total = sets.size() * 4;
+    std::vector<int> q(total);
+    for (std::uint64_t i = 0; i < sets[0].count; ++i) {
+        double sum = 0.0;
+        for (std::size_t k = 0; k < sets.size(); ++k)
+            for (int j = 0; j < 4; ++j) sum += v[k][std::size_t(i) * 4 + std::size_t(j)];
         if (!(sum > 0.0)) continue;  // an unweighted vertex stays zero
-        int q[4], total = 0, biggest = 0;
-        for (int k = 0; k < 4; ++k) {
-            q[k] = int(std::lround(w[k] / sum * 255.0));
-            total += q[k];
-            if (w[k] > w[biggest]) biggest = k;
+        int units = 0;
+        std::size_t biggest = 0;
+        float biggestWeight = -1.0f;
+        for (std::size_t m = 0; m < total; ++m) {
+            const float w = v[m / 4][std::size_t(i) * 4 + m % 4];
+            q[m] = int(std::lround(w / sum * 255.0));
+            units += q[m];
+            if (w > biggestWeight) {
+                biggestWeight = w;
+                biggest = m;
+            }
         }
-        q[biggest] = std::max(0, q[biggest] + 255 - total);
-        for (int k = 0; k < 4; ++k) st.data[std::size_t(i) * 4 + k] = char(q[k]);
+        q[biggest] = std::max(0, q[biggest] + 255 - units);
+        for (std::size_t m = 0; m < total; ++m) out[m / 4].data[std::size_t(i) * 4 + m % 4] = char(q[m]);
     }
     return true;
 }
@@ -484,7 +507,8 @@ Json array_of(const double* v, std::size_t n) {
     return a;
 }
 
-Result<GltfCompressed> unchanged(Ctx& c, std::string_view original, std::string_view bin, const std::string& why, bool json) {
+Result<GltfCompressed> unchanged(Ctx& c, std::string_view original, std::string_view bin, const std::string& why,
+                                 bool json) {
     GltfCompressed r;
     r.bytes = std::string(original);
     if (json) r.bin = std::string(bin);
@@ -498,7 +522,8 @@ Result<GltfCompressed> unchanged(Ctx& c, std::string_view original, std::string_
 Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std::string_view originalBin) {
     const bool json = !glb;
     Json& doc = c.doc;
-    if (!doc.is_object()) return c.fail("", "the glTF is not a JSON object", "Export the model again from the tool that made it.");
+    if (!doc.is_object())
+        return c.fail("", "the glTF is not a JSON object", "Export the model again from the tool that made it.");
     if (const Json* asset = member(doc, "asset"); !asset || !member(*asset, "version") ||
                                                   !member(*asset, "version")->is_string() ||
                                                   member(*asset, "version")->get<std::string>().rfind("2", 0) != 0)
@@ -522,8 +547,7 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
     if (!whole_member(buffer0, "byteLength", bufferLength) || bufferLength > c.bin.size())
         return c.fail("/buffers/0", "the buffer's byteLength is missing or longer than the data of the file",
                       "Export the model again from the tool that made it.");
-    if (glb ? uri != nullptr
-            : (uri == nullptr || !uri->is_string() || uri->get<std::string>().rfind("data:", 0) == 0))
+    if (glb ? uri != nullptr : (uri == nullptr || !uri->is_string() || uri->get<std::string>().rfind("data:", 0) == 0))
         return unchanged(c, original, originalBin,
                          glb ? "its buffer is a separate file" : "its buffer is not a file next to the .gltf", json);
     for (const Json& v : *views)
@@ -538,6 +562,10 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
         if (whole_of(a, i) && i < uses.size()) mark(uses[std::size_t(i)], k, mesh);
     };
     std::vector<MeshInfo> info(meshes->size());
+    std::vector<std::vector<std::size_t>> weightGroups;  // per primitive with weights
+    std::map<std::size_t, std::size_t> weightGroupOf;    // accessor -> its group
+    std::set<std::size_t> weightConflict;                // shared by two primitives with different sets: stays floats
+    std::map<std::size_t, Stream> weightsMade;           // the streams of a group, made when its first accessor comes
     for (std::size_t m = 0; m < meshes->size(); ++m) {
         const Json& mesh = (*meshes)[m];
         if (member(mesh, "weights")) info[m].morph = true;
@@ -548,13 +576,33 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
                 for (auto it = attrs->begin(); it != attrs->end(); ++it) {
                     const std::string& name = it.key();
                     Kind k = Kind::Plain;
-                    if (name == "POSITION") k = Kind::Position;
-                    else if (name == "NORMAL") k = Kind::Normal;
-                    else if (name == "TANGENT") k = Kind::Tangent;
-                    else if (name.rfind("TEXCOORD_", 0) == 0) k = Kind::Uv;
-                    else if (name.rfind("COLOR_", 0) == 0) k = Kind::Color;
-                    else if (name.rfind("WEIGHTS_", 0) == 0) k = Kind::Weights;
+                    if (name == "POSITION")
+                        k = Kind::Position;
+                    else if (name == "NORMAL")
+                        k = Kind::Normal;
+                    else if (name == "TANGENT")
+                        k = Kind::Tangent;
+                    else if (name.rfind("TEXCOORD_", 0) == 0)
+                        k = Kind::Uv;
+                    else if (name.rfind("COLOR_", 0) == 0)
+                        k = Kind::Color;
+                    else if (name.rfind("WEIGHTS_", 0) == 0)
+                        k = Kind::Weights;
                     use(&*it, k, int(m));
+                }
+                std::vector<std::size_t>
+                    group;  // the WEIGHTS_0, WEIGHTS_1... accessors of this primitive, in set order
+                for (int set = 0; set < 16; ++set) {
+                    std::uint64_t acc = 0;
+                    if (whole_member(*attrs, ("WEIGHTS_" + std::to_string(set)).c_str(), acc) && acc < uses.size())
+                        group.push_back(std::size_t(acc));
+                }
+                if (!group.empty()) {
+                    for (std::size_t acc : group) {
+                        auto [at, fresh] = weightGroupOf.emplace(acc, weightGroups.size());
+                        if (!fresh && weightGroups[at->second] != group) weightConflict.insert(acc);
+                    }
+                    weightGroups.push_back(std::move(group));
                 }
             }
             if (const Json* targets = member(p, "targets"); targets && targets->is_array() && !targets->empty()) {
@@ -599,6 +647,17 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
                     animated.insert(std::size_t(node));
             }
         }
+    // A node that is a joint of a skin, or a skeleton root, takes part in the skin's transforms: a scale put on it would scale the
+    // skeleton, so the mesh goes to a child node of its own.
+    std::set<std::size_t> jointNodes;
+    if (const Json* skins = c.array("skins"))
+        for (const Json& sk : *skins) {
+            std::uint64_t n = 0;
+            if (whole_member(sk, "skeleton", n)) jointNodes.insert(std::size_t(n));
+            if (const Json* js = member(sk, "joints"); js && js->is_array())
+                for (const Json& j : *js)
+                    if (j.is_number_unsigned()) jointNodes.insert(std::size_t(j.get<std::uint64_t>()));
+        }
     const Json* nodes = c.array("nodes");
     if (nodes)
         for (std::size_t n = 0; n < nodes->size(); ++n) {
@@ -621,7 +680,8 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
             if (mi.skinned || mi.morph || mi.instanced) {
                 c.note(std::format("mesh {}: positions stay floats ({})", m,
                                    mi.skinned ? "a skinned mesh ignores its node's transform"
-                                              : mi.morph ? "it has morph targets" : "it is instanced"));
+                                   : mi.morph ? "it has morph targets"
+                                              : "it is instanced"));
                 continue;
             }
             const Json* prims = member((*meshes)[m], "primitives");
@@ -658,11 +718,16 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
                 any = true;
             }
             if (!ok || !any) continue;
+            // ONE scale for the three axes (the largest half size) and a centre per axis: a node scale that differs per axis would
+            // tilt the normals, which readers transform by its inverse transpose.
+            float half = 0.0f;
             for (int k = 0; k < 3; ++k) {
                 mi.c[k] = float((lo[k] + hi[k]) * 0.5);
-                mi.h[k] = float((hi[k] - lo[k]) * 0.5);
-                if (!(mi.h[k] > 1e-20f) || !std::isfinite(mi.h[k]) || !std::isfinite(mi.c[k])) mi.h[k] = 1.0f;
+                half = std::max(half, float((hi[k] - lo[k]) * 0.5));
+                if (!std::isfinite(mi.c[k])) mi.c[k] = 0.0f;
             }
+            if (!(half > 1e-20f) || !std::isfinite(half)) half = 1.0f;
+            for (int k = 0; k < 3; ++k) mi.h[k] = half;
             mi.quantPosition = true;
         }
 
@@ -701,7 +766,30 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
             else
                 c.note(std::format("accessor {}: colours stay floats (outside 0..1 or not finite)", a));
         } else if (q && kind == Kind::Weights) {
-            if (weights_stream(c, s, made)) st = std::move(made);
+            const auto g = weightGroupOf.find(a);
+            if (g == weightGroupOf.end() || weightConflict.contains(a)) {
+                c.note(std::format("accessor {}: weights stay floats (shared by primitives with different weight sets)",
+                                   a));
+            } else {
+                if (!weightsMade.contains(a)) {
+                    std::vector<Src> sets;
+                    bool all = true;
+                    for (std::size_t member_acc : weightGroups[g->second]) {
+                        auto one = source_of(c, member_acc);
+                        if (!one.ok()) return one.error();
+                        if (!*one || weightConflict.contains(member_acc)) {
+                            all = false;
+                            break;
+                        }
+                        sets.push_back(**one);
+                    }
+                    std::vector<Stream> made_sets;
+                    if (all && weights_streams(c, sets, made_sets))
+                        for (std::size_t k = 0; k < sets.size(); ++k)
+                            weightsMade.emplace(weightGroups[g->second][k], std::move(made_sets[k]));
+                }
+                if (auto done = weightsMade.find(a); done != weightsMade.end()) st = std::move(done->second);
+            }
         }
         if (!st && (kind == Kind::Tris || kind == Kind::Seq)) {
             if (c.opt.compress && (s.comp == kUByte || s.comp == kUShort || s.comp == kUInt) && s.n == 1) {
@@ -781,21 +869,22 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
                     values[i] = v;
                 }
                 const std::uint32_t most = values.empty() ? 0 : *std::max_element(values.begin(), values.end());
-                const std::size_t bound = st.triangles ? meshopt_encodeIndexBufferBound(values.size(), std::size_t(most) + 1)
-                                                       : meshopt_encodeIndexSequenceBound(values.size(), std::size_t(most) + 1);
+                const std::size_t bound = st.triangles
+                                              ? meshopt_encodeIndexBufferBound(values.size(), std::size_t(most) + 1)
+                                              : meshopt_encodeIndexSequenceBound(values.size(), std::size_t(most) + 1);
                 packed.resize(bound);
-                const std::size_t used = st.triangles
-                                             ? meshopt_encodeIndexBuffer(reinterpret_cast<unsigned char*>(packed.data()), bound,
-                                                                         values.data(), values.size())
-                                             : meshopt_encodeIndexSequence(reinterpret_cast<unsigned char*>(packed.data()), bound,
-                                                                           values.data(), values.size());
+                const std::size_t used =
+                    st.triangles ? meshopt_encodeIndexBuffer(reinterpret_cast<unsigned char*>(packed.data()), bound,
+                                                             values.data(), values.size())
+                                 : meshopt_encodeIndexSequence(reinterpret_cast<unsigned char*>(packed.data()), bound,
+                                                               values.data(), values.size());
                 packed.resize(used);
             } else {
                 const std::size_t bound = meshopt_encodeVertexBufferBound(std::size_t(st.count), st.stride);
                 packed.resize(bound);
                 const std::size_t used = meshopt_encodeVertexBufferLevel(
-                    reinterpret_cast<unsigned char*>(packed.data()), bound, st.data.data(), std::size_t(st.count), st.stride,
-                    2, kVertexVersion);
+                    reinterpret_cast<unsigned char*>(packed.data()), bound, st.data.data(), std::size_t(st.count),
+                    st.stride, 2, kVertexVersion);
                 packed.resize(used);
             }
             if (packed.empty())
@@ -896,7 +985,7 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
             for (std::size_t n : info[m].users) {
                 Json& node = doc["nodes"][n];
                 const bool needsChild = (member(node, "children") && !(*member(node, "children")).empty()) ||
-                                        animated.contains(n) || anyPointer;
+                                        animated.contains(n) || anyPointer || jointNodes.contains(n);
                 if (needsChild) {
                     Json child = Json::object();
                     child["mesh"] = m;
@@ -907,7 +996,8 @@ Result<GltfCompressed> rewrite(Ctx& c, bool glb, std::string_view original, std:
                     if (!node.contains("children") || !node["children"].is_array()) node["children"] = Json::array();
                     node["children"].push_back(at);
                     doc["nodes"].push_back(std::move(child));
-                    c.note("a mesh on a node with children or animation gets a child node of its own that puts its positions back");
+                    c.note("a mesh on a node with children, animation or a skin joint gets a child node of its own "
+                           "that puts its positions back");
                     continue;
                 }
                 double mat[16];
@@ -990,8 +1080,9 @@ Result<GltfCompressed> compress_glb(std::string_view glb, const GltfCompressOpti
         const std::uint64_t len = get_u32(bytes + at);
         const std::uint32_t type = get_u32(bytes + at + 4);
         if (len > total - at - 8)
-            return make_error(std::format("'{}': a chunk of the binary glTF reaches past the end of the file", options.path),
-                              "Export the model again from the tool that made it.");
+            return make_error(
+                std::format("'{}': a chunk of the binary glTF reaches past the end of the file", options.path),
+                "Export the model again from the tool that made it.");
         const std::string_view body(glb.data() + at + 8, std::size_t(len));
         if (type == kJsonChunk && jsonText.empty())
             jsonText = body;
@@ -1008,12 +1099,14 @@ Result<GltfCompressed> compress_glb(std::string_view glb, const GltfCompressOpti
     auto doc = parse_json(jsonText, options.path);
     if (!doc.ok()) return doc.error();
     Ctx c{std::move(*doc), std::string(binChunk), options, {}, 0};
-    if (glb.size() < options.minBytes) return unchanged(c, glb, {}, "it is smaller than the minimum worth compressing", false);
+    if (glb.size() < options.minBytes)
+        return unchanged(c, glb, {}, "it is smaller than the minimum worth compressing", false);
     return rewrite(c, true, glb, {});
 }
 
 Result<GltfCompressed> compress_gltf(std::string_view json, std::string_view bin, const GltfCompressOptions& options) {
-    if (auto r = gltf_check_limits(reinterpret_cast<const std::uint8_t*>(json.data()), json.size(), options.path, options.limits);
+    if (auto r = gltf_check_limits(reinterpret_cast<const std::uint8_t*>(json.data()), json.size(), options.path,
+                                   options.limits);
         !r.ok())
         return r.error();
     auto doc = parse_json(json, options.path);
