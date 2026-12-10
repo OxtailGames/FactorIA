@@ -9,7 +9,8 @@ std::string viewport_view_label(DebugView shown, const DebugViewPrecision& preci
     std::string label = "View: ";
     for (const DebugViewInfo& i : debug_view_infos())
         if (i.view == shown) label += i.label;
-    if (!precision.floatCounts && (shown == DebugView::Overdraw || shown == DebugView::Cost || shown == DebugView::UvDensity)) {
+    if (!precision.floatCounts &&
+        (shown == DebugView::Overdraw || shown == DebugView::Cost || shown == DebugView::UvDensity)) {
         label += shown == DebugView::UvDensity
                      ? " (RGBA8 fallback: stops at 8 texels per pixel)"
                      : " (RGBA8 fallback: counts stop at " + std::to_string(precision.countCap) + ")";
@@ -18,10 +19,14 @@ std::string viewport_view_label(DebugView shown, const DebugViewPrecision& preci
 }
 
 const char* viewport_view_menu_tip() {
-    return "Draws the viewport with one of the renderer's debug views instead of the lit picture: depth, normals, overdraw, "
-           "shading cost, texel density and the others render.debug_view lists. Only the editor's viewport while you edit: "
-           "Play shows the game as it is, a screenshot, a thumbnail or an export is the lit picture, and the choice comes back "
-           "on Stop. An AI that wants the view in a screenshot sets render.debug_view itself. Some views need a 3D camera "
+    return "Draws the viewport with one of the renderer's debug views instead of the lit picture: depth, normals, "
+           "overdraw, "
+           "shading cost, texel density and the others render.debug_view lists. Only the editor's viewport while you "
+           "edit: "
+           "Play shows the game as it is, a screenshot, a thumbnail or an export is the lit picture, and the choice "
+           "comes back "
+           "on Stop. An AI that wants the view in a screenshot sets render.debug_view itself. Some views need a 3D "
+           "camera "
            "that draws opaque meshes and otherwise show the game";
 }
 

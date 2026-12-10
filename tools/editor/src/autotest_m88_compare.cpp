@@ -53,8 +53,8 @@ void Editor::at_section_M8(AtScript& at) {
     auto panes_current = [this] {
         const ModelerCompare* c = modeler_.pair.get();
         const ModelerUi& u = modeler_;
-        return c && c->ready() && u.panePic[0].view != 0 && u.panePic[1].view != 0 && u.paneRevision[0] == c->revision() &&
-               u.paneRevision[1] == c->revision();
+        return c && c->ready() && u.panePic[0].view != 0 && u.panePic[1].view != 0 &&
+               u.paneRevision[0] == c->revision() && u.paneRevision[1] == c->revision();
     };
     auto pane_centre = [this](int i) {
         return Vec2{modeler_.paneX0[i] + modeler_.paneW * 0.5f, modeler_.paneY0[i] + modeler_.paneH * 0.5f};
@@ -109,7 +109,8 @@ void Editor::at_section_M8(AtScript& at) {
     // ---- Compare with LOD 1 opens the window on the document and its LOD, in the mode the panel had
     click_widget("mod:compare_lod");
     wait_until([this, panes_current] {
-        return showModelCompare_ && modeler_.pair && modeler_.pair->ready() && panes_current() && at_visible("cmp:mode:overdraw");
+        return showModelCompare_ && modeler_.pair && modeler_.pair->ready() && panes_current() &&
+               at_visible("cmp:mode:overdraw");
     });
     step(3, [this, ms, doc] {
         const ModelerCompare& c = *modeler_.pair;
@@ -119,7 +120,8 @@ void Editor::at_section_M8(AtScript& at) {
         at_check(modeler_.paneRenders[0] >= 1 && modeler_.paneRenders[1] >= 1, "...and both panes drew their picture");
         at_check(modeler_.paneHash[0] != modeler_.paneHash[1], "...the LOD's picture differs from the original's");
         const Json& n = c.numbers();
-        const bool fewer = n.is_object() && n.contains("differences") && n["differences"].contains("trianglesRemoved") &&
+        const bool fewer = n.is_object() && n.contains("differences") &&
+                           n["differences"].contains("trianglesRemoved") &&
                            n["differences"]["trianglesRemoved"].get<long long>() > 0;
         at_check(fewer, "...and the numbers say the LOD has fewer triangles");
         at_check(at_visible("cmp:view0") && at_visible("cmp:view1") && at_visible("cmp:mode:shaded"),
@@ -133,8 +135,8 @@ void Editor::at_section_M8(AtScript& at) {
     // ---- a mode picked in the window changes BOTH pictures
     click_widget("cmp:mode:overdraw");
     wait_until([this, ms, panes_current] {
-        return modeler_.pair && modeler_.pair->mode() == ModelViewMode::Overdraw && modeler_.pair->revision() != ms->rev &&
-               panes_current();
+        return modeler_.pair && modeler_.pair->mode() == ModelViewMode::Overdraw &&
+               modeler_.pair->revision() != ms->rev && panes_current();
     });
     step(3, [this, ms] {
         const ModelerCompare& c = *modeler_.pair;
@@ -142,7 +144,8 @@ void Editor::at_section_M8(AtScript& at) {
         at_check(modeler_.paneHash[1] != ms->hash[1], "...and the after picture");
         at_check(modeler_.paneRevision[0] == modeler_.paneRevision[1] && modeler_.paneRevision[0] == c.revision(),
                  "...both made for the same state of the one view");
-        at_check(modeler_.model->view_mode() == ModelViewMode::Normals, "...and the Model panel's own mode is not touched");
+        at_check(modeler_.model->view_mode() == ModelViewMode::Normals,
+                 "...and the Model panel's own mode is not touched");
         ms->hash[0] = modeler_.paneHash[0];
         ms->hash[1] = modeler_.paneHash[1];
         ms->rev = c.revision();
@@ -158,7 +161,8 @@ void Editor::at_section_M8(AtScript& at) {
     step(2, [this, ms] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{ms->start.x + 6.0f, ms->start.y}); });
     step(2, [this, ms] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{ms->start.x + 24.0f, ms->start.y + 6.0f}); });
     step(2, [this, ms] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{ms->start.x + 24.0f, ms->start.y + 6.0f}); });
-    wait_until([this, ms, panes_current] { return modeler_.pair && modeler_.pair->revision() != ms->rev && panes_current(); });
+    wait_until(
+        [this, ms, panes_current] { return modeler_.pair && modeler_.pair->revision() != ms->rev && panes_current(); });
     step(3, [this, ms] {
         const ModelerCompare& c = *modeler_.pair;
         at_check(std::fabs(c.yaw() - ms->yaw) > 1.0f, "dragging over the after picture turned the camera");
