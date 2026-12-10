@@ -1206,7 +1206,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         else if (I.project.floatingOrigin.enabled) {
             // The rebase belongs to the Terrain feature (run_frame skips it): say so, instead of a setting that does nothing.
             const std::string problem =
-                "world.floatingOrigin: floating origin is not in this player (the 'playable' profile has no " +
+                "world.floatingOrigin: floating origin is not in this player (this player's profile has no " +
                 std::string(FeatureSet::doc(Feature::Terrain)) +
                 "), so factoria.json \"enabled\": true does nothing here. Export with the full web player (platform "
                 "web) "

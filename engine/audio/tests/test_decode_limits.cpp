@@ -489,9 +489,13 @@ namespace {
 // Runs `body` with the playable profile and puts the full one back, whatever the checks do.
 template <class F>
 void with_playable_profile(F body) {
+    // The full profile comes back when the scope ends, also when a REQUIRE in `body` throws.
+    struct Restore {
+        ~Restore() { set_player_features(FeatureSet::full()); }
+    };
     REQUIRE(set_player_features(FeatureSet::playable()));
+    const Restore restore;
     body();
-    REQUIRE(set_player_features(FeatureSet::full()));
 }
 }  // namespace
 

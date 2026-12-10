@@ -1518,7 +1518,9 @@ static void register_core_and_2d(TypeRegistry& r) {
         .asset_field(
             "font", &Text::font, "font",
             "Project-relative path of a .ttf font. Empty uses the built-in font, DejaVu Sans (Latin, Greek, "
-            "Cyrillic, Hebrew, Arabic). Other built-in fonts, by name: \"builtin:pixel\" (Press Start 2P, retro), "
+            "Cyrillic, Hebrew, Arabic; the small web player of a playable ad has a Latin-only copy, so name a font of "
+            "your own "
+            "there for the other scripts). Other built-in fonts, by name: \"builtin:pixel\" (Press Start 2P, retro), "
             "\"builtin:serif\" (Crimson Text, a book serif with real bold, italic and bold italic), \"builtin:hand\" "
             "(Kalam, "
             "handwriting, with bold), \"builtin:blackletter\" (UnifrakturMaguntia, for titles) and \"builtin:display\" "

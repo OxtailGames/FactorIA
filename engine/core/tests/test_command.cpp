@@ -1092,8 +1092,10 @@ TEST_CASE("command: a command the profile leaves out answers the teaching error,
     const std::string hint = r.error["hint"].get<std::string>();
     CHECK(message == "wfc.generate is not in this player: the 'playable' profile has no " +
                          std::string(FeatureSet::doc(Feature::DevCommands)));
-    CHECK(hint.find("Export with the full web player (platform web) or remove the call to wfc.generate") !=
-          std::string::npos);
+    // A development command is in no export: the hint does not send the author to the full web player.
+    CHECK(hint.find("development command") != std::string::npos);
+    CHECK(hint.find("Remove the call to wfc.generate") != std::string::npos);
+    CHECK(hint.find("full web player") == std::string::npos);
     CHECK(hint.find("Did you mean") == std::string::npos);
     CHECK(hint.find("math.add") == std::string::npos);
 

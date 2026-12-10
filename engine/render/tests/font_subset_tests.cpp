@@ -37,11 +37,20 @@ TEST_CASE("web player font: the cut-down DejaVu Sans covers Latin, Latin-1, Lati
     REQUIRE(whole->ok);
 
     std::vector<std::uint32_t> needed;
-    for (std::uint32_t cp = 0x21; cp < 0x7F; ++cp) needed.push_back(cp);      // printable ASCII: every message of the engine
-    for (std::uint32_t cp = 0xA1; cp < 0x100; ++cp) needed.push_back(cp);    // Latin-1 (U+00A0 is a space, drawn without a glyph)
-    for (std::uint32_t cp = 0x100; cp < 0x180; ++cp) needed.push_back(cp);   // Latin Extended-A: Polish, Czech, Turkish, Romanian...
+    for (std::uint32_t cp = 0x21; cp < 0x7F; ++cp)
+        needed.push_back(cp);  // printable ASCII: every message of the engine
+    for (std::uint32_t cp = 0xA1; cp < 0x100; ++cp)
+        needed.push_back(cp);  // Latin-1 (U+00A0 is a space, drawn without a glyph)
+    for (std::uint32_t cp = 0x100; cp < 0x180; ++cp)
+        needed.push_back(cp);  // Latin Extended-A: Polish, Czech, Turkish, Romanian...
     for (std::uint32_t cp : {0x2013u, 0x2014u, 0x2018u, 0x2019u, 0x201Cu, 0x201Du, 0x2022u, 0x2026u, 0x20ACu, 0x2122u,
                              0x2190u, 0x2191u, 0x2192u, 0x2193u, 0xFFFDu})
+        needed.push_back(cp);
+    // Every character web/README.txt promises in its "keep" list (what the README says is what the file has).
+    for (std::uint32_t cp = 0x2010; cp <= 0x2015; ++cp) needed.push_back(cp);  // dashes
+    for (std::uint32_t cp = 0x2018; cp <= 0x201B; ++cp) needed.push_back(cp);  // single quotes
+    for (std::uint32_t cp : {0x201Eu, 0x2020u, 0x2021u, 0x2030u, 0x2032u, 0x2033u, 0x2039u, 0x203Au, 0x2212u, 0x2260u,
+                             0x2264u, 0x2265u, 0x25A1u, 0x2713u, 0x2714u, 0x2605u, 0x2606u, 0x266Au})
         needed.push_back(cp);
     for (std::uint32_t cp : needed) {
         CAPTURE(cp);

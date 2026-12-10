@@ -1104,6 +1104,9 @@ MaterialRef Assets::sprite_material(const std::string& path, const Json& overrid
 // look (an empty MaterialRef), and each material is reported once (note_failure keeps one error per kind and path).
 bool Assets::material_cut_by_profile(const std::string& path) {
     if (feature_on(player_features(), Feature::CustomShaders)) return false;
+    // Asked per sprite per frame: the Error is built, and failures_ written, only the first time.
+    static const std::string kKind = "material-feature";
+    if (failure_logged(kKind, path)) return true;
     const Error why = feature_unavailable_error("The material '" + path + "'", Feature::CustomShaders,
                                                 "the Sprite.material or PostProcess custom pass that names it");
     note_failure("material-feature", path, why.message, why.hint);

@@ -27,14 +27,19 @@ namespace {
 
 using namespace tooling_detail;
 
-constexpr std::uintmax_t kMaxSceneBytes = 64u << 20;  // a scene or prefab file over this is not read (reported as not checked)
-constexpr int kMaxDepth = 64;                         // levels of "children" followed
-constexpr std::size_t kShown = 8;                     // findings written out in the error; the rest is counted
+constexpr std::uintmax_t kMaxSceneBytes =
+    64u << 20;                              // a scene or prefab file over this is not read (reported as not checked)
+constexpr int kMaxDepth = 64;               // levels of "children" followed
+constexpr std::size_t kShown = 8;           // findings written out in the error; the rest is counted
+constexpr std::size_t kMaxNotChecked = 16;  // "not checked" warnings written out; the rest is counted in one line
 
 struct Findings {
-    std::vector<std::string> lines;  // "<where>: <message>\n    -> <hint>", in the order found
+    std::vector<std::string>
+        lines;              // "<where>: <message>\n    -> <hint>", in the order found; only the first kShown are kept
+    std::size_t total = 0;  // every finding, kept or not
     void add(const std::string& where, const Error& teach) {
-        lines.push_back(where + ": " + teach.message + "\n    -> " + teach.hint);
+        ++total;
+        if (lines.size() < kShown) lines.push_back(where + ": " + teach.message + "\n    -> " + teach.hint);
     }
 };
 
@@ -73,7 +78,8 @@ void check_entity(const Json& node, const std::string& file, const std::string& 
         }
     if (auto it = node.find("children"); it != node.end() && it->is_array()) {
         std::size_t i = 0;
-        for (const Json& child : *it) check_entity(child, file, ptr + "/children/" + std::to_string(i++), depth + 1, out);
+        for (const Json& child : *it)
+            check_entity(child, file, ptr + "/children/" + std::to_string(i++), depth + 1, out);
     }
 }
 
@@ -173,11 +179,12 @@ void check_project_settings(const Project& p, std::vector<std::string>& warnings
     const auto enabled = fo->find("enabled");
     if (enabled == fo->end() || !enabled->is_boolean() || !enabled->get<bool>()) return;
     if (in_playable(Feature::Terrain)) return;
-    warnings.push_back(
-        "factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player (the 'playable' profile has no " +
-        std::string(FeatureSet::doc(Feature::Terrain)) +
-        "), so the setting does nothing there and the player lists it as a startup problem. Set it to false, or export with the "
-        "full web player (platform web)");
+    warnings.push_back("factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player "
+                       "(the 'playable' profile has no " +
+                       std::string(FeatureSet::doc(Feature::Terrain)) +
+                       "), so the setting does nothing there and the player lists it as a startup problem. Set it to "
+                       "false, or export with the "
+                       "full web player (platform web)");
 }
 
 }  // namespace
@@ -186,22 +193,31 @@ Result<void> check_playable_features(const Project& p, const std::vector<std::st
                                      std::vector<std::string>& warnings) {
     check_project_settings(p, warnings);
     Findings found;
+    std::vector<std::string>
+        notChecked;  // the files the check could not read: every one is counted, the first ones are listed
     for (const std::string& f : files) {  // sorted by collect_game_files: the findings come out in one order
         if (ends_with(f, ".scene.json") || ends_with(f, ".prefab.json"))
-            check_scene_file(p, f, found, warnings);
+            check_scene_file(p, f, found, notChecked);
         else if (to_lower(fs::extension(f)) == ".js")
             check_script_file(p, f, found);
     }
-    if (found.lines.empty()) return {};
-    std::string message = "export: " + std::to_string(found.lines.size()) +
-                          (found.lines.size() == 1 ? " place in the game uses" : " places in the game use") +
+    for (std::size_t i = 0; i < notChecked.size() && i < kMaxNotChecked; ++i) warnings.push_back(notChecked[i]);
+    if (notChecked.size() > kMaxNotChecked)
+        warnings.push_back("... and " + std::to_string(notChecked.size() - kMaxNotChecked) +
+                           " more files were not checked against the playable player");
+    if (found.total == 0) return {};
+    std::string message = "export: " + std::to_string(found.total) +
+                          (found.total == 1 ? " place in the game uses" : " places in the game use") +
                           " a part the playable player does not have:";
-    for (std::size_t i = 0; i < found.lines.size() && i < kShown; ++i) message += "\n  " + found.lines[i];
-    if (found.lines.size() > kShown) message += "\n  ... and " + std::to_string(found.lines.size() - kShown) + " more";
+    for (const std::string& line : found.lines) message += "\n  " + line;
+    if (found.total > found.lines.size())
+        message += "\n  ... and " + std::to_string(found.total - found.lines.size()) + " more";
     return err(message,
                "The playable player is the small 2D web player (no 3D meshes, lights, terrain, 3D physics or video; "
-               "docs/exporting/EXPORTING_PLAYABLE.md, \"What the export checks\"). Remove each one above, or export with platform "
-               "web to use the full player. A component's 3D fields, and a name a script builds at run time, are not checked.");
+               "docs/exporting/EXPORTING_PLAYABLE.md, \"What the export checks\"). Remove each one above, or export "
+               "with platform "
+               "web to use the full player. A component's 3D fields, and a name a script builds at run time, are not "
+               "checked.");
 }
 
 }  // namespace fa::export_detail

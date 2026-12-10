@@ -2,9 +2,9 @@
 //
 // One static table, the single source for the guards of register_builtin_commands (a profile without the feature leaves the
 // command out and marks its name unavailable, so a call answers the teaching "not in this player" error) and for the export
-// check of a game against the playable player (tools/common/src/export_playable_features.cpp reads it for the `fa.call("name")`
-// literals of the shipped scripts), which runs in a CLI that has every command registered and so
-// cannot learn this from registration.
+// check of a game against the playable player: tools/common/src/export_playable_features.cpp reads this table for the
+// `fa.call("name")` literals of the shipped scripts. The export runs in the CLI, where every command is registered, so only a static
+// table can say which of them the small player lacks.
 #pragma once
 
 #include <span>

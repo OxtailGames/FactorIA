@@ -376,23 +376,30 @@ bool CommandRegistry::unmark_unavailable(std::string_view name) {
 
 std::optional<CommandRegistry::Unavailable> CommandRegistry::find_unavailable(std::string_view name) const {
     if (unavailable_.empty() || name.empty()) return std::nullopt;
-    // MCP exposes names with '.' replaced by '_': both spellings are looked up.
-    std::string alt(name);
-    std::replace(alt.begin(), alt.end(), '_', '.');
-    for (const std::string& spelling : {std::string(name), alt}) {
-        if (commands_.find(spelling) != commands_.end()) return std::nullopt;
-        const Unavailable* best = nullptr;
-        for (const Unavailable& u : unavailable_) {
-            const bool prefix = u.name.back() == '.';
-            if (prefix ? (spelling.size() >= u.name.size() && spelling.compare(0, u.name.size(), u.name) == 0)
-                       : u.name == spelling) {
-                // An exact record wins, then the longest prefix.
-                if (!prefix) return u;
-                if (!best || u.name.size() > best->name.size()) best = &u;
+    // MCP exposes names with '.' replaced by '_': the call and the record are compared in that one spelling ('_' read as '.'), so a
+    // command whose own name has an underscore (scene.set_component) is found whichever way the caller wrote it.
+    const auto normalized = [](std::string_view n) {
+        std::string out(n);
+        std::replace(out.begin(), out.end(), '_', '.');
+        return out;
+    };
+    const std::string alt = normalized(name);
+    if (commands_.find(name) != commands_.end() || commands_.find(alt) != commands_.end()) return std::nullopt;
+    const Unavailable* best = nullptr;
+    std::size_t bestSize = 0;
+    for (const Unavailable& u : unavailable_) {
+        const std::string rec = normalized(u.name);
+        const bool prefix = rec.back() == '.';
+        if (prefix ? (alt.size() >= rec.size() && alt.compare(0, rec.size(), rec) == 0) : rec == alt) {
+            // An exact record wins, then the longest prefix.
+            if (!prefix) return u;
+            if (!best || rec.size() > bestSize) {
+                best = &u;
+                bestSize = rec.size();
             }
         }
-        if (best) return *best;
     }
+    if (best) return *best;
     return std::nullopt;
 }
 

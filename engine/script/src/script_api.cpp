@@ -6,6 +6,7 @@
 
 #include "fa/core/deprecation.h"
 #include "fa/core/reflect.h"
+#include "script_api_override.h"
 #include "script_internal.h"
 
 namespace fa {
@@ -137,7 +138,10 @@ std::string jsdoc(const std::string& doc, const std::string& indent) {
     return indent + "/**\n" + body + indent + " */\n";
 }
 
+Json* g_api_override = nullptr;
+
 const Json& api_data() {
+    if (g_api_override) return *g_api_override;
     static Json data = [] {
         Json j = Json::parse(embedded_script("api.json"), nullptr, false);
         return j.is_discarded() ? Json::object() : j;
@@ -374,6 +378,12 @@ std::string emit_plugins(const std::vector<ScriptPlugin>& plugins) {
 }
 
 }  // namespace
+
+ApiDataOverride::ApiDataOverride(Json data) { g_api_override = new Json(std::move(data)); }
+ApiDataOverride::~ApiDataOverride() {
+    delete g_api_override;
+    g_api_override = nullptr;
+}
 
 std::string ScriptSystem::Impl::typescript_declarations(const ScriptSystem::SinceFn& since) const {
     const Json& data = api_data();

@@ -261,7 +261,8 @@ i18n.t("ship_ready", { name: i18n.t("ship.skiff"), gender: i18n.gender("ship.ski
   (`Text.wordBreak` `auto`, TEXT.md, "Line breaking"). A reveal letter by letter is `Text.visibleCharacters` (TEXT.md,
   "Typewriter reveal"): the box has the size of the whole translation from the first character, so no script has to wrap
   or pad a line by hand.
-- **Fonts per language.** DejaVu Sans, the built-in font, has Latin, Greek, Cyrillic, Hebrew and Arabic letters; nothing
+- **Fonts per language.** DejaVu Sans, the built-in font, has Latin, Greek, Cyrillic, Hebrew and Arabic letters (the small web player of a playable ad has a Latin-only copy:
+  a playable ad in Greek, Cyrillic, Hebrew or Arabic ships a font for them); nothing
   else is built in. For Japanese, Korean, Chinese, Thai or an Indic script, ship a `.ttf` (Noto Sans has one per script)
   and list it in `factoria.json`: `languageFonts` for a font only that language needs, `fallbackFonts` for one every
   language needs (for example the font that draws the `$name` of every language in a language menu). A font is only

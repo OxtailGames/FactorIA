@@ -151,6 +151,11 @@ Selection select_changes(const World& w, const Instance& inst, const Json& a) {
     if (!rawComponent.empty()) {
         const TypeInfo* t = find_type(rawComponent);
         if (!t) {
+            // A component this profile left out: the teaching error, no suggestion of the full engine's names.
+            if (const auto cut = TypeRegistry::global().find_unavailable(rawComponent)) {
+                const Error e = feature_unavailable_error(cut->name, cut->feature, "the component of the call");
+                throw CommandError("feature_unavailable", e.message, e.hint);
+            }
             const std::string s = TypeRegistry::global().suggest(rawComponent);
             bad_arg("Unknown component '" + rawComponent + "'." + (s.empty() ? "" : " Did you mean '" + s + "'?"),
                     "api.components lists every component with its fields.");
