@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.54](chang
 
 ## Unreleased
 
+- **Tile rule layers and imported tilesets: data model (M102).** A Tilemap gains `logic` (a layer of integers 0..65535 with the size and row order of `tiles`; a scene file may write it as rows), `rules` (rules that dress cells from the logic values with N x N patterns, chance, weights, stamps, offsets, mirroring and `every`), `tileAnimations` (frames and milliseconds per tile) and `tileShapes` (rect and polygon collision shapes per tile, in tile pixels). `fa/scene/tile_rules.h` parses all three (`parse_tile_rules`, `parse_tile_animations`, `parse_tile_shapes`) and `check_tilemap` reports every problem with a JSON pointer and "did you mean" when a scene loads; `set_tilemap_logic` and `tilemap_logic_edits_since` count logic edits like tile edits. Later packages of M102 add the editing commands, the evaluator, the importers and the rendering and collision that read these fields.
+
 ## 0.55.0
 
 Playable ads and a small web player (M89): `factoria export --platform playable` makes an ad page for each network with its wrapper and checks, built on a feature profile (`FA_PLAYER_PROFILE=playable`) that cuts the 3D renderer, 3D physics, video and other parts out of a small 2D web player (8.3 MB of wasm against 11.9 MB) and checks the game against it before the export; it also brings the My games wall in the editor, `play.tune` to tune a level with bots, `project.upgrade_check`, smaller single-file web pages and a native `linux-playable` test tree with its CI job.
