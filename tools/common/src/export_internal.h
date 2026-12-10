@@ -353,10 +353,10 @@ std::optional<Error> playable_strict_error(const ExportOptions& options, const E
 // that need a feature the 'playable' profile lacks (the tables of component_features(), command_features(),
 // script_native_features()), and factoria.json for settings that do nothing there. An error lists each finding with file and JSON
 // pointer or line; a setting that only does nothing is a warning appended to `warnings`.
-// A text that changes when a file that check_playable_features reads (scene, prefab, script, factoria.json) changes size or time.
-std::string playable_check_key(const Project& p, const std::vector<std::string>& files);
 Result<void> check_playable_features(const Project& p, const std::vector<std::string>& files,
                                      std::vector<std::string>& warnings);
+// A text that changes when a file that check_playable_features reads (scene, prefab, script, factoria.json) changes size or time.
+std::string playable_check_key(const Project& p, const std::vector<std::string>& files);
 
 // The pieces of the single-file page that the playable page (export_playable.cpp) builds from too (export_web.cpp).
 // Replaces {{name}} in one pass; names without a value stay as they are and are listed in `unknown`.

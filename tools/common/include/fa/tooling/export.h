@@ -138,7 +138,8 @@ struct ExportOptions {
                          // The other platforms have one format and ignore it
     std::uint32_t scriptCheckMaxAgeMs =
         0;  // plan_export only: reuse, for this many milliseconds, the last result of the check that the scripts call only
-            // commands the player has, without reading the scripts or walking the project, unless factoria.json or the
+    // commands the player has (the playable row walks the shipped files and stats them, and reads the scenes and
+    // scripts only when the key changes), up to this age, unless factoria.json or the
     // output folder changed or forget_script_check() was called (the editor's Export window plans every platform
     // every two seconds). 0 = read the scripts now; export_project always does
     std::function<void(const std::string& line)> progress;  // optional: called from the exporting thread with each line

@@ -1078,6 +1078,18 @@ TEST_CASE("project content as data: the set is sorted and unique, the fence beat
     CHECK(fa::agent_report_marker("worker").find("worker") != std::string::npos);
 }
 
+TEST_CASE("command: an unavailable entry ending in an underscore is exact, one ending in a dot is a prefix") {
+    auto reg = make_registry();
+    reg.mark_unavailable("zz_exact_", Feature::Video);
+    reg.mark_unavailable("yy.", Feature::Video);
+    CHECK(reg.find_unavailable("zz_exact_").has_value());
+    CHECK(reg.find_unavailable("zz.exact.").has_value());  // MCP spelling of the same name
+    CHECK_FALSE(reg.find_unavailable("zz_exact_more").has_value());
+    CHECK_FALSE(reg.find_unavailable("zz.exact.more").has_value());
+    CHECK(reg.find_unavailable("yy.more").has_value());
+    CHECK(reg.find_unavailable("yy_more").has_value());
+}
+
 TEST_CASE("command: a command the profile leaves out answers the teaching error, with no near names") {
     auto reg = make_registry();
     reg.mark_unavailable("wfc.", Feature::DevCommands);

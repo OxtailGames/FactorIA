@@ -1,6 +1,7 @@
 // Machine-readable API description and TypeScript declarations. Both come from src/js/api.json (hand-written
 // signatures + docs) plus the component types reflected in TypeRegistry (so new components appear automatically).
 #include <algorithm>
+#include <atomic>
 #include <format>
 #include <set>
 
@@ -138,10 +139,10 @@ std::string jsdoc(const std::string& doc, const std::string& indent) {
     return indent + "/**\n" + body + indent + " */\n";
 }
 
-Json* g_api_override = nullptr;
+std::atomic<const Json*> g_api_override{nullptr};
 
 const Json& api_data() {
-    if (g_api_override) return *g_api_override;
+    if (const Json* o = g_api_override.load(std::memory_order_acquire)) return *o;
     static Json data = [] {
         Json j = Json::parse(embedded_script("api.json"), nullptr, false);
         return j.is_discarded() ? Json::object() : j;
@@ -379,11 +380,10 @@ std::string emit_plugins(const std::vector<ScriptPlugin>& plugins) {
 
 }  // namespace
 
-ApiDataOverride::ApiDataOverride(Json data) { g_api_override = new Json(std::move(data)); }
-ApiDataOverride::~ApiDataOverride() {
-    delete g_api_override;
-    g_api_override = nullptr;
+ApiDataOverride::ApiDataOverride(Json data) {
+    g_api_override.store(new Json(std::move(data)), std::memory_order_release);
 }
+ApiDataOverride::~ApiDataOverride() { delete g_api_override.exchange(nullptr, std::memory_order_acq_rel); }
 
 std::string ScriptSystem::Impl::typescript_declarations(const ScriptSystem::SinceFn& since) const {
     const Json& data = api_data();

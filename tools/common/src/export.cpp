@@ -700,8 +700,8 @@ struct PlayableCheckEntry {
 std::map<std::string, PlayableCheckEntry> g_playableCheckEntries;  // by project folder, under g_scriptCheckMutex
 
 // check_playable_features on the project's shipped files. With `maxAgeMs` > 0 (the editor's repeated plans) the result of the last
-// check of this project is reused while it is that young, and after that while the scenes, prefabs, scripts and factoria.json keep
-// their sizes and times (a walk and a stat per file, no read); forget_script_check() drops it. 0 = read everything now.
+// check of this project is reused while it is that young, and after that while the output folder, the scenes, prefabs, scripts and
+// factoria.json keep their names, sizes and times (a walk and a stat per file, no read); forget_script_check() drops it. 0 = read everything now.
 static Result<void> check_playable_features_of(const Project& p, const stdfs::path& outDirAbs, std::uint32_t maxAgeMs,
                                                std::vector<std::string>& warnings) {
     const std::string folder = generic(p.dir);
@@ -711,7 +711,7 @@ static Result<void> check_playable_features_of(const Project& p, const stdfs::pa
         const stdfs::path json = os_path(p.dir / "factoria.json");
         const auto size = stdfs::file_size(json, ec);
         const auto time = ec ? stdfs::file_time_type{} : stdfs::last_write_time(json, ec);
-        jsonKey = std::to_string(ec ? 0 : static_cast<std::uint64_t>(size)) + "@" +
+        jsonKey = generic(outDirAbs) + "|" + std::to_string(ec ? 0 : static_cast<std::uint64_t>(size)) + "@" +
                   std::to_string(ec ? 0 : static_cast<long long>(time.time_since_epoch().count()));
     }
     const auto reuse = [&](const PlayableCheckEntry& e) {
@@ -728,7 +728,7 @@ static Result<void> check_playable_features_of(const Project& p, const stdfs::pa
     const std::vector<std::string> files = collect_game_files(p, outDirAbs);
     std::string key;
     if (maxAgeMs > 0) {
-        key = playable_check_key(p, files);
+        key = generic(outDirAbs) + "|" + playable_check_key(p, files);
         std::lock_guard<std::mutex> lock(g_scriptCheckMutex);
         if (const auto it = g_playableCheckEntries.find(folder);
             it != g_playableCheckEntries.end() && it->second.key == key) {
