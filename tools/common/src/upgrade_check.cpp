@@ -49,6 +49,8 @@ struct Collector {
     std::map<std::pair<std::string, std::string>, Json> items;  // key: section + "\x01" + kind order is in the name key
     std::vector<Json> edits;
     std::size_t editsDropped = 0;
+    int breaking = 0, deprecatedCount = 0;           // every edit found, also the ones the cap leaves out of the list
+    Json skipped = Json::array();                    // files that could not be read: {file, why}
     std::map<std::string, DeprecatedUse> tables[3];  // commands, components, script
 
     static int section_index(const std::string& s) { return s == "commands" ? 0 : (s == "components" ? 1 : 2); }
@@ -104,7 +106,15 @@ struct Collector {
         push(it, std::move(e));
     }
 
+    void skip(const std::string& file, const std::string& why) {
+        skipped.push_back(Json::object({{"file", file}, {"why", why}}));
+    }
+
     void push(Json& it, Json e) {
+        if (e.value("kind", "") == "deprecated")
+            ++deprecatedCount;
+        else
+            ++breaking;
         if (edits.size() >= kMaxEdits) {
             ++editsDropped;
             return;
@@ -189,7 +199,7 @@ std::string pointer_token(const std::string& s) {
     return out;
 }
 
-void scan_entity(Collector& c, const std::string& file, const std::string& pointer, const Json& entity) {
+void scan_components(Collector& c, const std::string& file, const std::string& pointer, const Json& entity) {
     const auto comps = entity.find("components");
     if (comps == entity.end() || !comps->is_object()) return;
     for (auto it = comps->begin(); it != comps->end(); ++it) {
@@ -216,23 +226,36 @@ void scan_entity(Collector& c, const std::string& file, const std::string& point
     }
 }
 
+// An entity's own components, and the components a prefab instance overrides (`overrides`: child key -> {components}).
+void scan_entity(Collector& c, const std::string& file, const std::string& pointer, const Json& entity) {
+    scan_components(c, file, pointer, entity);
+    const auto ov = entity.find("overrides");
+    if (ov == entity.end() || !ov->is_object()) return;
+    for (auto it = ov->begin(); it != ov->end(); ++it)
+        if (it.value().is_object())
+            scan_components(c, file, pointer + "/overrides/" + pointer_token(it.key()), it.value());
+}
+
 void scan_scene_file(Collector& c, const stdfs::path& root, const std::string& rel, bool prefab) {
     const stdfs::path path = root / fs::path_from_utf8(rel);
     std::error_code ec;
     const auto size = stdfs::file_size(fs::os_path(path), ec);
-    if (ec || size > kMaxJsonBytes) return;
+    if (ec) return c.skip(rel, "cannot read it: " + ec.message());
+    if (size > kMaxJsonBytes) return c.skip(rel, "larger than 32 MiB");
     auto text = tooling_detail::read_file(path);
-    if (!text) return;
+    if (!text) return c.skip(rel, "cannot read it");
     const Json j = Json::parse(*text, nullptr, false);
-    if (!j.is_object()) return;
+    if (!j.is_object()) return c.skip(rel, "not a JSON object (run `factoria validate` to see where it breaks)");
+    bool tooDeep = false;
     auto visit = [&](const std::string& pointer, const Json& e) { scan_entity(c, rel, pointer, e); };
     if (prefab) {
-        if (j.contains("entity")) tooling_detail::for_each_entity(j["entity"], "/entity", visit);
+        if (j.contains("entity")) tooling_detail::for_each_entity(j["entity"], "/entity", visit, 64, &tooDeep);
     } else if (j.contains("entities") && j["entities"].is_array()) {
         int i = 0;
         for (const Json& e : j["entities"])
-            tooling_detail::for_each_entity(e, "/entities/" + std::to_string(i++), visit);
+            tooling_detail::for_each_entity(e, "/entities/" + std::to_string(i++), visit, 64, &tooDeep);
     }
+    if (tooDeep) c.skip(rel, "entities nested deeper than 64 levels: the deeper ones were not read");
 }
 
 // Every use of the deprecated script export `key` ("oldFn" or "NavAPI.oldMember") in code with comments and strings blanked.
@@ -263,10 +286,12 @@ void scan_script_file(Collector& c, const stdfs::path& root, const std::string& 
     const stdfs::path path = root / fs::path_from_utf8(rel);
     std::error_code ec;
     const auto size = stdfs::file_size(fs::os_path(path), ec);
-    if (ec || size > tooling_detail::kMaxScanScriptBytes) return;
+    if (ec) return c.skip(rel, "cannot read it: " + ec.message());
+    if (size > tooling_detail::kMaxScanScriptBytes)
+        return c.skip(rel, "script larger than 1 MiB (generated code is not scanned)");
     auto text = tooling_detail::read_file(path);
-    if (!text) return;
-    for (const tooling_detail::LiteralCall& call : tooling_detail::literal_calls(*text))
+    if (!text) return c.skip(rel, "cannot read it");
+    for (const tooling_detail::LiteralCall& call : tooling_detail::literal_calls(*text, true))
         if (const DeprecatedUse* u = c.deprecated("commands", call.name))
             c.add_edit("commands", call.name, *u,
                        Json::object({{"file", rel}, {"line", call.line}, {"column", call.column}}));
@@ -424,16 +449,24 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
         const stdfs::path path = root / fs::path_from_utf8(f);
         std::error_code ec;
         const auto size = stdfs::file_size(fs::os_path(path), ec);
-        if (ec || size > kMaxJsonBytes) continue;
+        if (ec || size > kMaxJsonBytes) {
+            c.skip(f, ec ? "cannot read it: " + ec.message() : "larger than 32 MiB");
+            continue;
+        }
         auto text = tooling_detail::read_file(path);
-        if (!text) continue;
+        if (!text) {
+            c.skip(f, "cannot read it");
+            continue;
+        }
         const Json j = Json::parse(*text, nullptr, false);
-        if (!j.is_discarded()) scan_hook_json(c, f, j, "", 0);
+        if (j.is_discarded())
+            c.skip(f, "not valid JSON");
+        else
+            scan_hook_json(c, f, j, "", 0);
     }
 
     // The deprecations of the span, even when the game does not use them.
     const char* sections[3] = {"commands", "components", "script"};
-    int deprecatedCount = 0, breaking = 0;
     for (int i = 0; i < 3; ++i)
         for (const auto& [key, u] : c.tables[i]) {
             if (u.dep.since != "unreleased" && !is_after(u.dep.since, from, to, installed)) continue;
@@ -443,13 +476,7 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
             if (!u.dep.use.empty()) it["use"] = u.dep.use;
             if (!u.removedIn.empty()) it["removedIn"] = u.removedIn;
         }
-    for (const Json& e : c.edits) {
-        const std::string kind = e.value("kind", "");
-        if (kind == "deprecated")
-            ++deprecatedCount;
-        else
-            ++breaking;
-    }
+    const int breaking = c.breaking, deprecatedCount = c.deprecatedCount;
 
     Json report = Json::object();
     report["from"] = from;
@@ -476,6 +503,7 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
     report["edits"] = Json::array();
     for (Json& e : c.edits) report["edits"].push_back(std::move(e));
     if (c.editsDropped > 0 || files.truncated) report["truncated"] = true;
+    report["skipped"] = c.skipped;
 
     Json next = Json::array();
     if (!fromKnown) next.push_back("factoria.json has no \"engine\" key: set it to the version the game was made with");
@@ -486,7 +514,10 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
     }
     if (c.editsDropped > 0)
         next.push_back("The list stops at " + std::to_string(kMaxEdits) + " edits (" + std::to_string(c.editsDropped) +
-                       " more): fix these and run project.upgrade_check again");
+                       " more, still counted in `summary`): fix these and run project.upgrade_check again");
+    if (!c.skipped.empty())
+        next.push_back("Some files could not be read (`skipped`: " + std::to_string(c.skipped.size()) +
+                       "): fix them (`factoria validate` shows where) and run project.upgrade_check again");
     if (files.truncated) next.push_back("The project has more than 200000 files: only the first ones were read");
     next.push_back("Run `factoria validate` (it checks scenes, prefabs and scripts against the installed engine)");
     if (added > 0)

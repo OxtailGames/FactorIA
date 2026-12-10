@@ -193,6 +193,38 @@ TEST_CASE("upgrade check: what the game uses that is deprecated, removed or unkn
           std::string::npos);
 }
 
+TEST_CASE("upgrade check: prefab overrides, every call of a command, and files it cannot read") {
+    RestoreDeprecations restore;
+    Deprecations::global().set(Json::parse(kFixtureDeprecations));
+    namespace stdfs = std::filesystem;
+    testing::TempDir tmp;
+    UpgradeCheckOptions o;
+    o.projectDir = project_with_engine(tmp, ",\"engine\":\"0.30\"");
+    o.to = "0.54";
+    testing::write_all(stdfs::path(o.projectDir) / "scenes" / "main.scene.json", R"({
+  "format": "factoria.scene/1",
+  "entities": [{"id": "i", "prefab": "prefabs/p.prefab.json",
+    "overrides": {"Panel/Title": {"components": {"Camera": {"bloom": true}, "Sprite": {"flipX": true}}}},
+    "children": [{"id": "k", "prefab": "prefabs/p.prefab.json", "overrides": {"c": {"components": {"Sprite": {"flipX": true}}}}}]}]})");
+    testing::write_all(stdfs::path(o.projectDir) / "scenes" / "broken.scene.json", "{ not json");
+    testing::write_all(stdfs::path(o.projectDir) / "scripts" / "b.js",
+                       "fa.call('game.step');\nfa.call('game.step');\n");
+    auto r = upgrade_check(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const std::string places = edit_places((*r)["edits"]);
+    INFO(places);
+    CHECK(places.find("scenes/main.scene.json /entities/0/overrides/Panel~1Title/components/Camera/bloom") !=
+          std::string::npos);
+    CHECK(places.find("scenes/main.scene.json /entities/0/overrides/Panel~1Title/components/Sprite/flipX") !=
+          std::string::npos);
+    CHECK(places.find("/entities/0/children/0/overrides/c/components/Sprite/flipX") != std::string::npos);
+    CHECK(places.find("scripts/b.js  1 ") != std::string::npos);
+    CHECK(places.find("scripts/b.js  2 ") != std::string::npos);
+    REQUIRE((*r)["skipped"].size() == 1);
+    CHECK((*r)["skipped"][0].value("file", "") == "scenes/broken.scene.json");
+    CHECK((*r)["nextSteps"].dump().find("could not be read") != std::string::npos);
+}
+
 TEST_CASE("upgrade check: a game from a newer engine, a bad version and a missing project are errors that teach") {
     testing::TempDir tmp;
     UpgradeCheckOptions o;
