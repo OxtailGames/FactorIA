@@ -209,7 +209,7 @@ if(FA_BUILD_TESTS)
     endif()
     if(_fa_playable_node_ok)
         add_test(NAME playable_wrapper
-            COMMAND ${FA_NODE_EXECUTABLE} --test ${FA_ROOT}/platforms/web/playable.test.mjs
+            COMMAND ${FA_NODE_EXECUTABLE} --test ${FA_ROOT}/platforms/web/playable.test.mjs ${FA_ROOT}/platforms/web/inflate.test.mjs
             WORKING_DIRECTORY ${FA_ROOT})
         set_tests_properties(playable_wrapper PROPERTIES TIMEOUT 120 LABELS "tooling")
     else()

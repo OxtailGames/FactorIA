@@ -337,6 +337,14 @@ std::string web_fill_page(const std::string& shell, const std::map<std::string, 
                           std::vector<std::string>& unknown);
 // Appends the file as base64 to `out`, chunk by chunk (the memory does not grow with the file).
 bool web_write_base64_of(std::ofstream& out, const stdfs::path& file);
+// Raw deflate (RFC 1951) of `data`, strongest miniz setting, deterministic; empty string when it cannot be made.
+std::string web_deflate_raw(std::string_view data);
+// Appends the wasm block of a page up to its data (`<script ... id="fa-wasm">` + the data, no closing tag): the wasm as raw
+// deflate in base64 with data-encoding="deflate-raw" and data-size (its size after inflating), or plain base64 with neither
+// attribute when deflate does not shrink it.
+bool web_write_wasm_block(std::ofstream& out, const stdfs::path& wasm);
+// Bytes that block's data takes in the page (what check_web_single_file counts).
+std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm);
 // Text for a <script type="text/plain"> block: "</" would end the element.
 std::string web_script_safe(const std::string& text);
 // The size of a file, 0 when it cannot be read.

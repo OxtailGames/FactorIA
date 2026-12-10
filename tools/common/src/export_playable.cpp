@@ -288,8 +288,9 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
     std::ofstream out(os_path(page), std::ios::binary | std::ios::trunc);
     if (!out) return err("export: cannot write " + generic(page));
     out.write(head.data(), static_cast<std::streamsize>(head.size()));
-    const std::pair<const char*, const stdfs::path*> parts[] = {
-        {"fa-wasm", &player.wasm}, {"fa-pak", &packFile}, {"fa-js", &player.js}};
+    if (!web_write_wasm_block(out, player.wasm) || !(out << "</script>\n"))  // deflated, like the single-file page
+        return err("export: cannot read " + generic(player.wasm) + " to inline it, or cannot write " + generic(page));
+    const std::pair<const char*, const stdfs::path*> parts[] = {{"fa-pak", &packFile}, {"fa-js", &player.js}};
     for (const auto& [id, file] : parts) {
         out << "<script type=\"application/octet-stream\" id=\"" << id << "\">";  // never run: the page decodes it
         if (!web_write_base64_of(out, *file))

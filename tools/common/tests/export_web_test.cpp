@@ -26,7 +26,9 @@
 #include "fa/tooling/player_slot_patch.h"
 #include "fa/core/player_slot.h"
 #include "fa/tooling/scaffold.h"
+#include "export_internal.h"  // web_wasm_page_bytes, web_deflate_raw
 #include "fa/tooling/setup.h"
+#include "fa_test_paths.h"  // FA_REPO_ROOT
 #include "test_helpers.h"
 
 using namespace fa;
@@ -508,6 +510,32 @@ std::string decoded(const std::string& base64) {
     return std::string(bytes.begin(), bytes.end());
 }
 
+// The text of the opening tag of the block `id` (everything between "<script" and the id), "" when there is none.
+std::string block_attributes(const std::string& html, const std::string& id) {
+    const std::size_t at = html.find("id=\"" + id + "\">");
+    if (at == std::string::npos) return "";
+    const std::size_t open = html.rfind("<script", at);
+    return open == std::string::npos ? "" : html.substr(open, at - open);
+}
+
+// The wasm bytes a page carries: the block's base64, inflated when its tag says data-encoding="deflate-raw".
+std::string page_wasm(const std::string& html) {
+    const auto block = inline_block(html, "fa-wasm");
+    REQUIRE(block.has_value());
+    const std::string bytes = decoded(*block);
+    const std::string tag = block_attributes(html, "fa-wasm");
+    if (tag.find("data-encoding=\"deflate-raw\"") == std::string::npos) return bytes;
+    std::size_t n = 0;
+    void* heap = buminiz::tinfl_decompress_mem_to_heap(bytes.data(), bytes.size(), &n, 0);
+    REQUIRE(heap != nullptr);
+    std::string out(static_cast<const char*>(heap), n);
+    std::free(heap);
+    const std::size_t sizeAt = tag.find("data-size=\"");
+    REQUIRE(sizeAt != std::string::npos);
+    CHECK(std::stoull(tag.substr(sizeAt + 11)) == out.size());
+    return out;
+}
+
 ExportOptions single_options(const testing::TempDir& tmp, const std::string& proj) {
     ExportOptions o = web_options(tmp, proj);
     o.singleFile = true;
@@ -551,7 +579,12 @@ TEST_CASE("export web singleFile: one page holds the player, the wasm and the ga
     REQUIRE(js.has_value());
     REQUIRE(pak.has_value());
     REQUIRE(notices.has_value());
-    CHECK(decoded(*wasm) == fake_wasm(build_fingerprint()));
+    CHECK(page_wasm(html) == fake_wasm(build_fingerprint()));
+    // The wasm is deflated inside the page (the stand-in is padding, so it shrinks): the block is smaller than plain base64.
+    CHECK(block_attributes(html, "fa-wasm").find("data-encoding=\"deflate-raw\"") != std::string::npos);
+    CHECK(wasm->size() < export_detail::base64_length(fake_wasm(build_fingerprint()).size()) / 2);
+    CHECK(export_detail::web_wasm_page_bytes(stdfs::path(o.playerBinary) / "factoria_player.wasm") ==
+          wasm->size());  // the size check counts what the page holds
     CHECK(decoded(*js) == "// fake emscripten glue\n");
     CHECK(wasm->find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") ==
           std::string::npos);  // nothing that could end a script block
@@ -566,6 +599,60 @@ TEST_CASE("export web singleFile: one page holds the player, the wasm and the ga
     CHECK(html.find("INLINE") != std::string::npos);
     // The size the page reports is the real one: base64 of the pack length.
     CHECK(html.size() > packBytes.size() * 4 / 3);
+}
+
+// The inputs of tools/common/tests/fixtures/inflate_cases.json, made the same way every time: nothing, noise (deflate stores it),
+// text with long repeats and a mix of both (dynamic Huffman blocks), and a short run (a fixed block).
+static std::vector<std::pair<std::string, std::string>> inflate_inputs() {
+    std::uint32_t state = 777;
+    auto noise = [&](std::size_t n) {
+        std::string s(n, '\0');
+        for (char& c : s) {
+            state = state * 1664525u + 1013904223u;
+            c = static_cast<char>(state >> 24);
+        }
+        return s;
+    };
+    std::string text;
+    for (int i = 0; i < 400; ++i)
+        text += "line " + std::to_string(i * 7 % 13) + ": the quick brown fox jumps over the lazy dog\n";
+    std::string mix = noise(500) + text.substr(0, 6000) + noise(300) + std::string(2000, 'z') + text.substr(3000, 5000);
+    return {{"empty", ""}, {"noise", noise(3000)}, {"text", text}, {"mix", mix}, {"short run", std::string(40, 'a')}};
+}
+
+TEST_CASE("export web singleFile: the deflate the page carries is the one the page's own inflate reads (fixture of "
+          "inflate.test.mjs)") {
+    Json cases = Json::array();
+    for (const auto& [name, input] : inflate_inputs()) {
+        const std::string packed = export_detail::web_deflate_raw(input);
+        REQUIRE_FALSE(packed.empty());
+        if (!input.empty()) {  // it inflates back with an independent inflater (miniz has no heap block for nothing)
+            std::size_t n = 0;
+            void* heap = buminiz::tinfl_decompress_mem_to_heap(packed.data(), packed.size(), &n, 0);
+            REQUIRE(heap != nullptr);
+            CHECK(std::string(static_cast<const char*>(heap), n) == input);
+            std::free(heap);
+        }
+        Json c = Json::object();
+        c["name"] = name;
+        c["input"] = base64_encode(input.data(), input.size());
+        c["deflate"] = base64_encode(packed.data(), packed.size());
+        cases.push_back(std::move(c));
+    }
+    const stdfs::path file =
+        stdfs::path(FA_REPO_ROOT) / "tools" / "common" / "tests" / "fixtures" / "inflate_cases.json";
+    Json doc = Json::object();
+    doc["note"] =
+        "Made by the 'export web singleFile: the deflate the page carries' case of export_web_test.cpp: the engine's "
+        "raw deflate (web_deflate_raw) of fixed inputs. platforms/web/inflate.test.mjs inflates each with the page's "
+        "code.";
+    doc["cases"] = std::move(cases);
+    if (std::getenv("FA_WRITE_INFLATE_FIXTURE")) testing::write_all(file, doc.dump(1) + "\n");
+    auto saved = parse_json(testing::read_all(file), "inflate_cases.json");
+    REQUIRE_MESSAGE(saved.ok(),
+                    "run this test once with FA_WRITE_INFLATE_FIXTURE=1 to write " << file.generic_string());
+    CHECK_MESSAGE((*saved)["cases"].dump() == doc["cases"].dump(),
+                  "the deflate output changed: rerun with FA_WRITE_INFLATE_FIXTURE=1 and commit the fixture");
 }
 
 TEST_CASE("export web singleFile: the size limit is checked from the file sizes before the page is built") {
@@ -827,7 +914,8 @@ TEST_CASE(
     const std::string html = testing::read_all(root / "web-test.html");
     const auto wasm = inline_block(html, "fa-wasm");
     REQUIRE(wasm.has_value());
-    const auto bytes = base64_decode(*wasm);
+    const std::string wasmBytes = page_wasm(html);
+    const std::vector<unsigned char> bytes(wasmBytes.begin(), wasmBytes.end());
     auto slot = read_player_slot_bytes(bytes, "the inlined wasm");
     REQUIRE_MESSAGE(slot.ok(), (slot.ok() ? "" : slot.error().message));
     CHECK_FALSE(slot->hasPackKey);  // sign only
