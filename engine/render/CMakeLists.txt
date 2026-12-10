@@ -3,10 +3,21 @@ fa_add_module(render
     PRIVATE_DEPS fa_ext_sokol fa_ext_stb fa_ext_cgltf fa_ext_basisu_transcoder fa_ext_harfbuzz fa_ext_sheenbidi)
 
 # Built-in fonts are embedded in the binary (namespace fa_render_fonts, header embedded_fonts.h).
-fa_embed_files(fa_render fa_render_fonts embedded_fonts
-    FILES ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/DejaVuSans.ttf
-          ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/PressStart2P-Regular.ttf
-    BASE ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts)
+# The web player built for size (FA_WEB_SIZE, preset web-playable) embeds assets/fonts/web/DejaVuSans.ttf instead: the same font cut down
+# to Latin, Latin-1, Latin Extended-A and common punctuation (47 KB instead of 760 KB; assets/fonts/web/README.txt says how it was made, and
+# font_subset_tests.cpp checks what it covers). Any other script needs a font of the game (Text.font, fallbackFonts). PressStart2P stays
+# whole: its license reserves the font name, so a cut-down copy could not keep it, and it is 118 KB.
+if(FA_WEB_SIZE AND EMSCRIPTEN)
+    fa_embed_files(fa_render fa_render_fonts embedded_fonts
+        FILES ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/web/DejaVuSans.ttf
+              ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/PressStart2P-Regular.ttf
+        BASE ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts)
+else()
+    fa_embed_files(fa_render fa_render_fonts embedded_fonts
+        FILES ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/DejaVuSans.ttf
+              ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/PressStart2P-Regular.ttf
+        BASE ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts)
+endif()
 
 # fa::material_template_hash(kind): SHA-256 of the template files of one material kind, the value the tooling writes into
 # every material twin of that kind (fa/tooling/shaders.h shader_template_hash(kind) returns it): per file, by name,

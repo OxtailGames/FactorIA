@@ -434,8 +434,17 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   seals a save with a rollback counter, which needs the secret store of the browser (`smoke secret: ok 8`). No threads, the same floating-point flags as
   every player (`-ffp-contract=off`, `-fmath-errno`, no fast-math), the same `-fwasm-exceptions`, `FORCE_FILESYSTEM` and idbfs.
   It also sets `FA_PLAYER_PROFILE=playable` (`cmake/FactoriaFeatures.cmake`), which defines `FA_FEATURES_FIXED` for every target so the
-  code behind a feature the profile lacks can be dropped (docs/design/ARCHITECTURE_CORE.md, "Feature profiles"); no engine feature is
-  cut by it yet: it is the same engine built for size. The `Web small player` job of `ci.yml` builds it, runs
+  code behind a feature the profile lacks can be dropped (docs/design/ARCHITECTURE_CORE.md, "Feature profiles").
+  It cuts the data a web player never uses, and no engine feature yet. **Every web build** (`web-release` too) leaves out the
+  ray tracing kernels (about 190 KB of SPIR-V and MSL: `rt_kernels.h` is empty under `__EMSCRIPTEN__`, a ray traced effect
+  answers "ray tracing is not available on this platform"). **`FA_WEB_SIZE=ON`** also embeds a cut-down DejaVu Sans (Latin,
+  Latin-1, Latin Extended-A and common punctuation, 47 KB instead of 760 KB; `engine/render/assets/fonts/web/README.txt` says
+  how it was made, `font_subset_tests.cpp` what it covers; a game that shows Greek, Cyrillic or another script names a font of
+  its own) and leaves out `api.json` (460 KB, read only by the typings, the API manifest and the checks of the tools: the
+  `api.scripting` command of such a player answers with no modules and an `unavailable` note). PressStart2P stays whole (its
+  license reserves the font name). What is left of the data, for the later cuts: the script prelude `factoria.js` (417 KB, needed),
+  libc++'s float printing tables (105 KB), the LTC tables of the area lights (98 KB), the basisu transcoder tables (about
+  150 KB) and the GLES3 shader blobs of the 3D programs (mesh, impostor, terrain, mesh_clip: about 140 KB). The `Web small player` job of `ci.yml` builds it, runs
   the export and headless Chrome smoke of `web` with it (the determinism hashes of `-Oz` must equal the committed ones) and
   measures it against `web-playable-wasm`. `-Oz` code can run slower than `-O3` code (not measured).
 - **When a budget fails.** The step prints the platform, the file, the size and the budget, the libraries that grew most

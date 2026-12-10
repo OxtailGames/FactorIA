@@ -537,6 +537,12 @@ Json ScriptSystem::Impl::api_manifest() const {
         }
     }
     out["modules"] = mods;
+    // A web player built for size carries no api.json (engine/script/CMakeLists.txt): say so instead of listing nothing.
+    if (!data.contains("modules"))
+        out["unavailable"] =
+            "This player was built without the description of the script API (the web player built for size, "
+            "FA_WEB_SIZE=ON), so `modules` is empty. Run `factoria api` or `factoria docs read scripting` on the "
+            "desktop tools for it.";
     out["components"] = TypeRegistry::global().describe_all();
     out["plugins"] = plugins_json();  // plugins.<name>.<function>(...args)
     out["lifecycle"] =
