@@ -68,6 +68,8 @@ struct MemoryStamp {
     bool exists = false;
     std::uintmax_t size = 0;
     std::filesystem::file_time_type time{};
+    std::size_t hash =
+        0;  // of the bytes: Windows file times step ~15 ms, so a same-size rewrite can keep size and time
     bool operator==(const MemoryStamp& o) const { return exists == o.exists && size == o.size && time == o.time; }
 };
 
@@ -144,7 +146,7 @@ public:
 private:
     CommandResult call(const std::string& name, const Json& args);
     bool fail(const CommandResult& r, const std::string& what);
-    MemoryStamp stamp_of_file() const;
+    MemoryStamp stamp_of_file(bool withHash) const;
     std::size_t entries_hash() const;  // of the entries read, not of the file's counters
     void drop_preview();  // a change made in the window: the dry run on screen no longer describes the file
     void record_after(MemoryUndoStep& step) const;

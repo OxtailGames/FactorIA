@@ -149,8 +149,10 @@ TEST_CASE("memory store: a change waits for another program's memory.lock, then 
     CHECK(has(problem, "memory.lock"));
     release = true;
     other.join();
-    std::ifstream in(proj.path / kMemoryFile, std::ios::binary);
-    CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == before);
+    {
+        std::ifstream in(proj.path / kMemoryFile, std::ios::binary);           // closed before the next change: Windows
+        CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == before);  // cannot replace a file open elsewhere
+    }
     CHECK(memory_upsert(proj.str(), entry("decision", "Stored now")));  // free again
 }
 
