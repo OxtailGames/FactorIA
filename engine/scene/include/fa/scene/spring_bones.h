@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
@@ -206,6 +207,6 @@ void update_spring_bones(World& world, float dt);
 void update_spring_bones2d(World& world, float dt);
 
 // Registers SpringBones and SpringBones2D (components.cpp, next to the other component groups).
-void register_spring_bones_components(TypeRegistry& registry);
+void register_spring_bones_components(TypeRegistry& registry, FeatureSet fs = player_features());
 
 }  // namespace fa

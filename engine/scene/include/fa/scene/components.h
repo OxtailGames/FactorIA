@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/typed_array.h"
@@ -1856,7 +1857,9 @@ struct SceneSettings {
 
 // Registers every component above (plus SceneSettings as a reflected type)
 // in the registry. Called once by World construction via ensure_builtin_components().
-void register_builtin_components(TypeRegistry& registry);
+// `fs` is the profile to register for (core/features.h): the blocks of a feature it lacks are not registered, their names go to
+// the registry's unavailable table (component_features.h lists them). The default is the build's profile.
+void register_builtin_components(TypeRegistry& registry, FeatureSet fs = player_features());
 void ensure_builtin_components();  // idempotent, registers into TypeRegistry::global()
 
 }  // namespace fa

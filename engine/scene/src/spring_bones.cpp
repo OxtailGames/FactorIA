@@ -8,6 +8,7 @@
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/bones2d.h"
+#include "fa/scene/component_features.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
 
@@ -263,7 +264,8 @@ void update_spring_bones2d(World& world, float dt) {
     }
 }
 
-void register_spring_bones_components(TypeRegistry& r) {
+// Feature::Mesh3D: SpringBones drives a skinned 3D skeleton.
+static void register_spring_bones3d(TypeRegistry& r) {
     r.add<SpringBones>(
          "SpringBones",
          "Secondary motion for the skinned model of the Animator on the same entity "
@@ -307,7 +309,9 @@ void register_spring_bones_components(TypeRegistry& r) {
                "model or the skeleton marks no chain.")
         .runtime_only()
         .read_only();
+}
 
+static void register_spring_bones2d(TypeRegistry& r) {
     r.add<SpringBones2D>(
          "SpringBones2D",
          "Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, \"Bones and IK\"): a tail, a scarf, "
@@ -339,6 +343,14 @@ void register_spring_bones_components(TypeRegistry& r) {
                "Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing.")
         .runtime_only()
         .read_only();
+}
+
+void register_spring_bones_components(TypeRegistry& r, FeatureSet fs) {
+    if (feature_on(fs, Feature::Mesh3D))
+        register_spring_bones3d(r);
+    else
+        mark_feature_components_unavailable(r, Feature::Mesh3D);
+    register_spring_bones2d(r);
 }
 
 }  // namespace fa

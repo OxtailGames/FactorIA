@@ -182,7 +182,25 @@ one definition of that, shared by the player, the CLI's export checks and the te
   The scene and prefab loader then answers a component of that name with "`Terrain` is not in this player: the 'playable'
   profile has no <doc>" and the hint "Export with the full web player (platform web) or remove it from `<file>#<pointer>`", with
   no "did you mean" (a similar name would be a component of the full player). An unmarked unknown name keeps "Unknown component".
-  No registration is guarded yet; the packages that cut each part do it, one feature at a time.
+  The built-in components are guarded (M89): `register_builtin_components(r, fs)`, `register_world_components(r, fs)` and
+  `register_spring_bones_components(r, fs)` take the profile (default `player_features()`), register each block under
+  `feature_on(fs, F)` and record the names of a block left out. The registration function of `components.cpp` is cut into
+  static functions at the boundaries of the blocks (`register_meshes_and_lights`, `register_lighting3d`, `register_physics3d`...)
+  so each guard is one call the compiler can drop, and the bodies keep their order and layout.
+- **The name -> Feature table of the components.** `component_features()` (`fa/scene/component_features.h`) is a static
+  `{name, Feature}` list of every built-in component that belongs to a feature (Mesh3D: MeshRenderer, Light, Decal, Animator, IK3D,
+  LodGroup, Occluder, OcclusionArea, OcclusionPortal, SpringBones; Lighting3D: ReflectionProbe, LightProbeGroup, RealtimeGI;
+  Terrain: Terrain, Foliage, ScatterRule, StreamedWorld, StreamingAnchor; Physics3D: RigidBody3D, Collider3D, Heightfield3D,
+  Joint3D, CharacterController3D, NavMesh3D, NavLink3D; Video: Video), with the names exactly as `r.add` spells them (the
+  `Terrain3D` struct is "Terrain"). It does not depend on what is registered, so the export check of the CLI, which registers every
+  feature, reads it to say which components of a project the playable player lacks. The `else` of a guarded block calls
+  `mark_feature_components_unavailable(r, F)`, which marks the names of the table, so the registration and the table cannot
+  differ. **A new component of a feature:** put its `r.add` inside the block of that feature and its name in the table (the
+  scene tests fail when a name of the table is not registered, and `fa_test_scene_playable` when a name is registered or left out
+  of the unavailable table in the playable profile). Components of no feature (2D, UI, Camera, MusicPlayer, PostProcess,
+  SceneSettings, SpringBones2D) are not in it. `fa_test_scene_playable` (ctest `scene_playable`) registers the built-ins with
+  `FeatureSet::playable()` in its own process (the type slots are process-global, so one process registers once) and loads a
+  scene with the teaching error and a 2D scene.
 - **`feature_on(fs, f)`** is `fs.has(f)` in a normal tree and, in a playable tree, the build's own profile with `fs` ignored: a
   constant expression, so a guard folds even when the set is a parameter of a function the compiler does not inline into its
   caller (`register_builtin_components(r, fs)` guards each block with `feature_on(fs, F)`). Where there is no parameter, use
