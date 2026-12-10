@@ -132,6 +132,14 @@ not load the tooling, an exported game, has an empty table and pays one atomic l
   the current version is that far, with "remove the API and this entry"; it also fails for an entry that names something
   that no longer exists (remove the entry), whose `use` does not exist or is deprecated itself, or without a `use` and a
   `note`. The removal and the deleted entry go in the same commit, with a line in CHANGELOG.md.
+- Recording a break for `project.upgrade_check` (`tools/common/src/upgrade_check.cpp`): the check lists what the game uses that
+  is in the `"deprecated"` table (`removedIn` is the version two minors after `since`: once the version it checks against
+  reaches it, the edit is `removed`, not `deprecated`) and what `api_since.json` says was added after the game's version. So
+  to make a break visible to it, deprecate first (entry with `since`, `use`, `note`) and keep the entry until the API goes.
+  When a field is removed, add its row to `removed_field_hint` in `engine/core/src/deprecation.cpp` in the same commit: the entry
+  is deleted with the field, and that row is what keeps naming it ("Camera.bloom was removed ..."). A removed component, command or
+  script export has no record after its entry is deleted: say it in CHANGELOG.md. A rename that skips the deprecation is
+  invisible to the check.
 
 
 ## Noise and erosion (fa_core, M75.5)

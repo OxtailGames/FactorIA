@@ -27,8 +27,7 @@ bool parse_engine_version(std::string_view text, std::array<int, 3>& out);
 int compare_engine_versions(std::string_view a, std::string_view b);
 
 // The report described above. Errors: no factoria.json, a project written by a newer engine than `to` (or than the
-// installed one), a version text that is not "0.52" / "0.52.1". Today the report carries from/to/installed and empty
-// sections: the full report lands with M89.
+// installed one), a version text that is not "0.52" / "0.52.1". The menuKit section is filled by menu_kit (empty here).
 Result<Json> upgrade_check(const UpgradeCheckOptions& options);
 
 // Registers `project.upgrade_check` (read-only) for the project at `projectDir`.
