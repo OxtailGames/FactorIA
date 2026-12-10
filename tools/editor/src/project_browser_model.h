@@ -2,7 +2,9 @@
 // that decide which files the list shows. No ImGui, no engine: tested in tools/editor/tests/project_browser_tests.cpp.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -155,6 +157,56 @@ struct BrowserActionUi {
     bool messageBad = false;
 };
 
+// What deleting a file would leave pointing nowhere (project.graph's `delete`), computed off the UI thread when the Delete
+// confirmation opens.
+struct DeleteBreaks {
+    std::string path;                // the file it is about
+    std::vector<std::string> lines;  // one per reference: "scenes/main.scene.json /entities/0/prefab (prefab)"
+    std::vector<std::string>
+        weakLines;   // the same for the entries of assets.json (a note about the file, not a use of it)
+    bool ok = true;  // false: the project could not be read, `lines` is empty
+};
+
+// The graph scan of one Delete confirmation, on its own thread. The thread owns a share of the state, so the panel never waits for
+// it: cancel() (another file, another project, and the move-assignment that replaces a handle) sets `cancel`, which
+// build_project_graph checks between files, and the thread ends by itself without anyone waiting. Only the destructor waits, up to
+// kCloseWaitMs, like GraphPreview's: a thread still running while the process tears down its statics (the type registry, the option
+// tables build_project_graph reads) would crash at exit, and a cancelled scan ends within a file or two. A handle that is a member (the panel's `deleteJob`) is
+// destroyed with its owner, so quitting waits that long at most; a scan that outlasts the wait is let go and ends by itself.
+struct DeleteScan {
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> done{false};  // `result` is complete (it is written before this is set)
+    DeleteBreaks result;
+};
+class DeleteScanHandle {
+public:
+    DeleteScanHandle() = default;
+    DeleteScanHandle(const DeleteScanHandle&) = delete;
+    DeleteScanHandle& operator=(const DeleteScanHandle&) = delete;
+    DeleteScanHandle(DeleteScanHandle&& o) noexcept : state_(std::move(o.state_)) {}
+    DeleteScanHandle& operator=(DeleteScanHandle&& o) noexcept {
+        if (this != &o) {
+            cancel();
+            state_ = std::move(o.state_);
+        }
+        return *this;
+    }
+    ~DeleteScanHandle();
+    static constexpr int kCloseWaitMs = 300;
+    // Starts a scan of `projectDir` for what deleting `path` would break (any scan in flight is cancelled).
+    void start(const std::string& projectDir, const std::string& path);
+    bool running() const { return state_ && !state_->done.load(); }
+    bool ready() const { return state_ && state_->done.load(); }
+    bool valid() const { return state_ != nullptr; }
+    // The finished result (ready() is true); the handle is empty afterwards.
+    DeleteBreaks take();
+    // Tells a scan in flight to stop and lets go of it, without waiting (the UI thread calls it on every other file).
+    void cancel();
+
+private:
+    std::shared_ptr<DeleteScan> state_;
+};
+
 // The panel's state (kept by the editor for the whole run).
 struct ProjectBrowser {
     ProjectListing listing;
@@ -165,6 +217,10 @@ struct ProjectBrowser {
     std::string selected;        // the clicked file (path)
     std::string deleteAsk;       // file waiting for the Delete confirmation
     std::string error;           // what the last drop or delete said when it failed
+    std::string deleteGraphFor;  // the file deleteBreaks is (or will be) about
+    bool deleteBreaksReady = false;
+    DeleteBreaks deleteBreaks;
+    DeleteScanHandle deleteJob;  // the graph scan of the file in deleteAsk
     std::string project;         // the project dir the listing is of
     int scans = 0;               // how many times the disk was walked (tests, and a check that drawing does not rescan)
     bool windowFocused = false;  // the panel had focus last frame

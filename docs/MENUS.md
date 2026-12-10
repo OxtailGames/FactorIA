@@ -17,6 +17,45 @@ The reference is split by topic (every heading keeps its name, so `docs.read men
 - [How it works, and what to change](menus/MENUS_HOW.md): What each part of the kit does and what to change in it, including editing a TextField (caret, selection, clipboard, IME).
 - [Recipes: slots, anchors, widgets, tooltips, charts and more](menus/MENUS_RECIPES.md): Save slots, text speed, anchors, gamepad cursor, choice cards, widgets from entities, tooltips, drag and drop, charts, a camera in the UI, a studio intro.
 
+## Checking a menu's look
+
+A menu built from the engine's defaults has a recognisable generic look: the built-in font, every text the same size, a
+centred column of identical buttons, grey-blue panels. `ui.check_layout` says whether texts fit; `ui.lint` says whether the
+menu looks designed (`factoria call ui.lint`, MCP `ui_lint`; `{"scene":"scenes/menu.scene.json"}` for one scene, every
+scene with UI otherwise). It loads each scene, lays it out at the design size and compares it with the `## UI` section of
+the project's `DESIGN.md` (new projects get a commented one). One `key: value` per line; a key left out is not checked:
+
+```markdown
+## UI
+heading font: assets/fonts/Heading.ttf
+body font: assets/fonts/Body.ttf
+type scale: 14, 18, 24, 40
+spacing unit: 8
+button variants: primary, secondary, quiet
+palette: ink=#101820, paper=#f4efe6, accent=#e4572e
+minimum contrast: 4.5
+```
+
+| Rule | Finds | Needs |
+|---|---|---|
+| `default-font` | a Text, Button, Toggle or Slider with no `font` | nothing |
+| `font-not-in-design` | a `font` that is neither the heading nor the body font | the fonts |
+| `type-scale` | a `fontSize` more than 0.5 px from every size of the scale | `type scale` |
+| `no-hierarchy` | every label of the scene in one size and weight (at least 3 labels), or a Text named title/heading/header that is not larger or bolder than the rest | nothing |
+| `button-stack` | 3 or more centred, vertically stacked Buttons of the same size and style: none is the primary | nothing |
+| `contrast` | text whose WCAG contrast against its background (the nearest ancestor with a fill; the Button's own fill; the camera clear colour when there is none; a textured fill is skipped) is below the minimum | `minimum contrast` (default 4.5) |
+| `uneven-spacing` | gaps between sibling widgets of a column or row more than 1 px apart | nothing |
+| `spacing-unit` | gaps that are not a multiple of the unit (info) | `spacing unit` |
+| `palette` | a fill, `color` or `textColor` more than 2/255 per channel from every palette colour | `palette` |
+
+Each finding has the scene, the entity, its path, its rectangle, the rule, `warning` or `info`, what it measured, what it
+expected and a concrete fix; they come sorted by scene, path and rule, with a count per rule. Without a `DESIGN.md`, or
+without its `## UI` section, the rules that need it do not run, `notes` says so once and `howToWriteDesign` shows the
+section. A line of the section that does not parse (prose, a misspelt key) does not fail the call: it becomes an entry of
+`notes` with its line number, what is wrong and the key it looks like (did you mean), and the lines that do parse still
+apply. Prose is fine under `## UI`; only a `#` or `##` heading ends the section, a `###` heading inside it does not. The layout is the one
+`project.validate` uses (text measured without a renderer), so run `ui.check_layout` for the exact fit.
+
 ## Add the kit with a command
 
 ```bash

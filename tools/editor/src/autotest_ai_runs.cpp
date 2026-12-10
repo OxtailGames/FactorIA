@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -913,6 +914,8 @@ void Editor::at_section_W(AtScript& at) {
                 orchestrator.provider = "anthropic";
                 if (orchestrator.model.empty()) orchestrator.model = "mock";
                 aiConfig_.limits.maxConcurrentRuns = 2;
+                aiConfig_.limits.folderLocks =
+                    false;  // this scenario is about the note after the fact: both chats write scripts/
             }
             reset_chats();
             focus_window("AI Assistant");
@@ -1056,6 +1059,96 @@ void Editor::at_section_W(AtScript& at) {
         step(2, [this, reset_chats] {
             reset_chats();
             focus_window("###Viewport");
+        });
+    }
+    // ---- the folder locks of limits.folderLocks, on stand-in runs (no agent thread): what ai_folder_lock_check takes, refuses
+    // and gives back, that ai_end_run releases a run's locks, and the Release button each held folder has.
+    {
+        auto stand_in = [this](const std::string& chat) {
+            auto run = std::make_unique<AiRun>(chat);
+            run->running = true;
+            const long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count();
+            run->lastActivityMs = nowMs;
+            run->startMs = nowMs;
+            aiRuns_.push_back(std::move(run));
+        };
+        step(2, [this, stand_in] {
+            aiLocks_.clear();
+            const std::string a = "lock-a", b = "lock-b", off = "lock-off";
+            stand_in(a);
+            stand_in(b);
+            stand_in(off);
+            ai_run_of(off)->folderLocks = false;
+            const Json write = Json::object({{"path", "scripts/lock_probe.js"}, {"content", "x"}});
+            at_check(!ai_folder_lock_check("", "fs.write", write) && aiLocks_.holder("scripts").empty(),
+                     "a command with no run's tag (the person's own action) takes no lock");
+            at_check(!ai_folder_lock_check(a, "fs.read", write) && aiLocks_.holder("scripts").empty(),
+                     "a read-only command never locks");
+            at_check(!ai_folder_lock_check(a, "scene.load", Json::object({{"path", "scenes/x.scene.json"}})) &&
+                         aiLocks_.holder("scenes").empty(),
+                     "a path a command only reads (scene.load) takes no lock");
+            at_check(!ai_folder_lock_check(a, "fs.write", write) && aiLocks_.holder("scripts") == a,
+                     "the first run that writes in scripts/ takes its lock");
+            const auto refused = ai_folder_lock_check(b, "fs.write", write);
+            at_check(refused && !refused->ok && refused->error.value("code", "") == "folder_locked" &&
+                         refused->error.value("message", "").find("fs.write was not run") != std::string::npos,
+                     "a second run that writes there is refused with folder_locked");
+            at_check(aiLocks_.held(b).empty(), "...and takes nothing");
+            at_check(!ai_folder_lock_check(off, "fs.write", write) && aiLocks_.held(off).empty(),
+                     "a run with limits.folderLocks off is neither refused by a lock nor takes one");
+            // A folder is its own lock, not the project root.
+            std::error_code ec;
+            stdfs::create_directories(projectDir_ + "/autotest_lockdir", ec);
+            at_check(!ai_folder_lock_check(b, "fs.delete",
+                                           Json::object({{"path", "autotest_lockdir"}, {"recursive", true}})) &&
+                         aiLocks_.holder("autotest_lockdir") == b && aiLocks_.holder("").empty(),
+                     "fs.delete of a folder locks that folder, not the project root");
+            // A call that fails gives back what it took.
+            at_check(!ai_folder_lock_check(b, "fs.write", Json::object({{"path", "scenes/lock_probe.json"}})) &&
+                         aiLocks_.holder("scenes") == b,
+                     "a write in a free folder takes it");
+            CommandResult failed;
+            failed.error = Json::object({{"code", "failed"}, {"message", "x"}});
+            ai_note_command(b, "fs.write", Json::object({{"path", "scenes/lock_probe.json"}}), failed);
+            at_check(aiLocks_.holder("scenes").empty() && aiLocks_.holder("autotest_lockdir") == b,
+                     "a call that fails gives back the folders it took (and only those)");
+            stdfs::remove_all(projectDir_ + "/autotest_lockdir", ec);
+            // A recursive fs.delete of a FILE locks the folder the file lives in, never "<file>/" as if it were a folder.
+            stdfs::create_directories(projectDir_ + "/autotest_lockdir2", ec);
+            {
+                std::ofstream(fs::path_from_utf8(projectDir_ + "/autotest_lockdir2/one.txt")) << "x";
+            }
+            const Json delFile = Json::object({{"path", "autotest_lockdir2/one.txt"}, {"recursive", true}});
+            at_check(!ai_folder_lock_check(b, "fs.delete", delFile) && aiLocks_.holder("autotest_lockdir2") == b,
+                     "fs.delete recursive of a file locks the folder it lives in");
+            stdfs::remove(projectDir_ + "/autotest_lockdir2/one.txt", ec);
+            CommandResult deleted;
+            deleted.ok = true;
+            deleted.result = Json::object({{"path", "autotest_lockdir2/one.txt"}});
+            ai_note_command(b, "fs.delete", delFile, deleted);
+            at_check(aiLocks_.holder("autotest_lockdir2/one.txt").empty() && aiLocks_.holder("autotest_lockdir2") == b,
+                     "...and the file is not locked as if it were a folder once it is gone");
+            stdfs::remove_all(projectDir_ + "/autotest_lockdir2", ec);
+            // The current chat's stand-in run shows one Release per folder it holds.
+            aiLocks_.release_run(b);
+            stand_in(chat_.current().id);
+            ai_folder_lock_check(chat_.current().id, "fs.write", Json::object({{"path", "assets/lock_probe.png"}}));
+            aiTabForce_ = 2;
+        });
+        step(3, [this] {
+            at_check(at_visible("ai:lock:release:assets"), "the status line has a Release button for each held folder");
+        });
+        step(2, [this] {
+            const std::string a = "lock-a";
+            AiRun* run = ai_run_of(a);
+            at_check(run && aiLocks_.holder("scripts") == a, "the first run still holds scripts/");
+            if (run) ai_end_run(*run, nullptr);
+            at_check(aiLocks_.held(a).empty(), "ai_end_run releases the locks of the run that ended");
+            for (const std::string& id : {std::string("lock-b"), std::string("lock-off"), chat_.current().id})
+                if (AiRun* r = ai_run_of(id)) ai_end_run(*r, nullptr);
+            aiLocks_.clear();
         });
     }
 }

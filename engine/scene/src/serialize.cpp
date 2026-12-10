@@ -904,6 +904,7 @@ Result<void> patch_component(World& world, Entity e, const TypeInfo& type, const
         }
         return make_error(type.name + ": " + msg, hint);
     }
+    world.bump_revision(e);  // a successful patch is an edit (a refused one changed nothing, see above)
     return {};
 }
 

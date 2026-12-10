@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
 
 using namespace fa;
@@ -687,4 +688,96 @@ TEST_CASE("world each: clear() inside the walk ends it") {
     });
     CHECK(calls == 1);
     CHECK(w.count<Sprite>() == 5);
+}
+
+TEST_CASE("world: entity_revision moves on every edit and stays put on reads") {
+    World w;
+    Entity a = w.create("A", "a");
+    Entity b = w.create("B", "b");
+    const std::uint64_t r0 = w.entity_revision(a);
+    CHECK(r0 != 0);
+    CHECK(w.entity_revision(a) != w.entity_revision(b));  // one counter for the world: two entities never share one
+    CHECK(w.entity_revision(kNullEntity) == 0);
+
+    // Reads: const get, info, id_of, a failed set_id, add() of a component the entity has.
+    const World& cw = w;
+    (void)cw.get<Transform>(a);
+    (void)cw.info(a);
+    (void)w.id_of(a);
+    (void)w.find("a");
+    CHECK(!w.set_id(a, "b").ok());
+    CHECK(w.entity_revision(a) == r0);
+
+    auto step = [&](const char* what, auto&& edit) {
+        const std::uint64_t before = w.entity_revision(a);
+        const std::uint64_t other = w.entity_revision(b);
+        edit();
+        CAPTURE(what);
+        CHECK(w.entity_revision(a) > before);
+        CHECK(w.entity_revision(b) == other);  // an edit of a does not touch b
+    };
+    step("add a component", [&] { w.add<Sprite>(a); });
+    const std::uint64_t afterAdd = w.entity_revision(a);
+    w.add<Sprite>(a);  // already there: not a change
+    CHECK(w.entity_revision(a) == afterAdd);
+    step("remove a component", [&] { w.remove<Sprite>(a); });
+    const std::uint64_t afterRemove = w.entity_revision(a);
+    w.remove<Sprite>(a);     // nothing to remove
+    w.remove<Transform>(a);  // refused
+    CHECK(w.entity_revision(a) == afterRemove);
+    step("set_id", [&] { CHECK(w.set_id(a, "hero").ok()); });
+    step("set_active", [&] { w.set_active(a, false); });
+    step("set_parent", [&] { w.set_parent(a, b); });
+    step("bump_revision", [&] { w.bump_revision(a); });
+
+    // The simulation's writes are not edits: physics and the feel system call set_world_position every frame.
+    const std::uint64_t beforeMove = w.entity_revision(a);
+    w.set_world_position(a, {5, 6, 0});
+    CHECK(w.entity_revision(a) == beforeMove);
+    // A value set again, or a child put back where it was, is not an edit either.
+    w.set_active(a, false);  // already false (step above)
+    w.set_parent(a, b);      // already b's only child, last place
+    w.set_parent(a, b, false, 0);
+    CHECK(w.entity_revision(a) == beforeMove);
+    Entity c2 = w.create("C2", "c2");
+    w.set_parent(c2, b);
+    const std::uint64_t kid = w.entity_revision(c2);
+    w.set_parent(c2, b, true, 0);  // reordered: a change
+    CHECK(w.entity_revision(c2) > kid);
+    w.set_parent(a, kNullEntity);
+    w.set_parent(a, kNullEntity);
+    w.destroy_immediate(c2);
+
+    // A destroyed entity has no revision, and a new one at the same index or id never repeats an old value.
+    const std::uint64_t last = w.entity_revision(a);
+    w.destroy_immediate(a);
+    CHECK(w.entity_revision(a) == 0);
+    Entity c = w.create("C", "hero");
+    CHECK(w.entity_revision(c) > last);
+
+    // clear() and a new entity with the id of an old one: never a revision an older entity had.
+    std::vector<std::uint64_t> seen;
+    for (Entity x : w.entities()) seen.push_back(w.entity_revision(x));
+    seen.push_back(last);
+    w.clear();
+    Entity d = w.create("D", "hero");
+    Entity f = w.create("F", "e1");
+    for (Entity x : {d, f}) {
+        w.bump_revision(x);
+        CHECK(std::find(seen.begin(), seen.end(), w.entity_revision(x)) == seen.end());
+    }
+}
+
+TEST_CASE("world: patch_component bumps the revision when it succeeds and leaves it when the patch is refused") {
+    World w;
+    Entity e = w.create("A", "a");
+    w.add<Sprite>(e);
+    const std::uint64_t r0 = w.entity_revision(e);
+    CHECK(patch_component(w, e, World::type_of<Sprite>(), Json::object({{"layer", 3}})).ok());
+    const std::uint64_t r1 = w.entity_revision(e);
+    CHECK(r1 > r0);
+    CHECK(!patch_component(w, e, World::type_of<Sprite>(), Json::object({{"noSuchField", 1}})).ok());
+    CHECK(w.entity_revision(e) == r1);
+    CHECK(patch_component(w, e, World::type_of<EntityInfo>(), Json::object({{"name", "B"}})).ok());
+    CHECK(w.entity_revision(e) > r1);
 }

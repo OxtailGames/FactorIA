@@ -268,6 +268,26 @@ TEST_CASE("ai.retrospective: candidatesOnly runs no model and files nothing") {
     CHECK(r.result["sessions"][0]["steps"] == 28);
 }
 
+TEST_CASE("ai.retrospective: <private> text the model copies from a transcript never reaches ENGINE_FEEDBACK.json") {
+    Fixture f;
+    f.session("20261026-100000-orchestrator", failing_run());
+    Json e = Json::parse(entry_json("c1", "Quantum flux <private>sk-title</private>calibration order"));
+    e["suggestion"] = "A topic guide for the order <PRIVATE>sk-suggestion</PRIVATE>of the calls, step by step";
+    e["waste"] = "Working out the order of the calls took many steps <private >sk-waste</private >of trial and error";
+    e["saveWhy"] = "the guide gives the calls in order <private>sk-why</private>";
+    e["whyNotCheaper"] = "A smaller change does not tell the order <private>sk-cheaper</private>of the calls";
+    e["searched"] = Json::array({"docs.search <private>sk-searched</private>order", "ai-guide"});
+    f.provider->script = {text_response(answer({e.dump()}))};
+    auto r = f.retro();
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json entries = f.entries();
+    REQUIRE(entries.size() == 1);
+    const std::string text = entries.dump();
+    for (const char* secret : {"sk-title", "sk-suggestion", "sk-waste", "sk-why", "sk-cheaper", "sk-searched"})
+        CHECK_MESSAGE(!has(text, secret), secret);
+    CHECK(has(text, "Quantum flux calibration order"));
+}
+
 TEST_CASE("ai.retrospective: the fast role writes the entry, the gate files it with measured numbers, a second run "
           "finds nothing new") {
     Fixture f;
@@ -371,6 +391,36 @@ TEST_CASE("ai.retrospective: a lesson about this game alone becomes a project-fa
     auto off = f.retro();
     REQUIRE(off.ok);
     CHECK(off.result["facts"].empty());
+}
+
+TEST_CASE(
+    "ai.retrospective: a <private> span of a proposed project fact is cut; a fact that is only private is dropped") {
+    Fixture f;
+    f.session("20261026-100000-orchestrator", repeat(30, {"Read", Json::object({{"file_path", "design/levels.md"}})}));
+    f.provider->script = {text_response(answer(
+        {},
+        R"([{"candidate":"c1","line":"design/levels.md holds the plan. <private>key sk-123</private>Read it once."}])"))};
+    auto r = f.retro();
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(r.result["facts"].size() == 1);
+    auto state = f.registry.call("ai.savers");
+    REQUIRE(state.ok);
+    REQUIRE(state.result["proposals"]["facts"].size() == 1);
+    const std::string line = state.result["proposals"]["facts"][0]["line"].get<std::string>();
+    CHECK(has(line, "design/levels.md"));
+    CHECK_FALSE(has(line, "sk-123"));
+    CHECK_FALSE(has(r.result["facts"][0]["line"].get<std::string>(), "sk-123"));
+
+    Fixture g;  // a second project: the first one's session is already analysed
+    g.session("20261026-100000-orchestrator", repeat(30, {"Read", Json::object({{"file_path", "design/levels.md"}})}));
+    g.provider->script = {
+        text_response(answer({}, R"([{"candidate":"c1","line":"<private>only a secret</private>"}])"))};
+    auto only = g.retro();
+    REQUIRE(only.ok);
+    CHECK(only.result["facts"].empty());
+    bool dropped = false;
+    for (const Json& d : only.result["dropped"]) dropped = dropped || d["code"] == "private";
+    CHECK(dropped);
 }
 
 TEST_CASE("ai.retrospective: since and sessions pick the transcripts; mistakes teach") {

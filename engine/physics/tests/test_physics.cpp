@@ -69,6 +69,17 @@ TEST_CASE("2d: falling body lands on static ground and rests") {
     CHECK(s.count(CollisionEvent::Phase::Begin, false) >= 1);
 }
 
+TEST_CASE("2d: a physics step that moves a body does not change its edit revision") {
+    Sim s;
+    add_ground(s.world);
+    Entity box = add_box(s.world, "box", {0, 100}, {32, 32}, BodyType::Dynamic);
+    const std::uint64_t before = s.world.entity_revision(box);
+    const Vec3 start = pos_of(s.world, box);
+    s.run(30);
+    CHECK(pos_of(s.world, box).y < start.y - 1.0f);  // it did move: the step wrote the position
+    CHECK(s.world.entity_revision(box) == before);
+}
+
 TEST_CASE("2d: velocity written by gameplay moves the body") {
     Sim s;
     s.world.settings().gravity2D = {0, 0};

@@ -10,6 +10,7 @@
 
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/hooks.h"
+#include "fa/ai/memory_consolidate.h"
 #include "fa/ai/project_settings.h"
 #include "fa/ai/retrospective.h"
 #include "fa/ai/savers.h"
@@ -135,6 +136,7 @@ Json SessionResult::to_json() const {
                            {"turns", turns},
                            {"transcript", transcriptPath}});
     if (!conversation.cliSessionId.empty()) j["sessionId"] = conversation.cliSessionId;
+    if (!escalations.empty()) j["escalations"] = Json(escalations);
     return j;
 }
 
@@ -158,7 +160,9 @@ Conversation Conversation::from_json(const Json& j) {
 // The ai.* commands are for people (they start other agents or spend money); ai.review_feedback is the exception: the agent that
 // writes a feedback entry's `share` text checks it with it.
 bool is_agent_tool_excluded(std::string_view name) {
-    return fa::starts_with(name, "ai.") && name != "ai.review_feedback";
+    // The project memory is the one part of ai.* an agent uses: it remembers what the user decides (ai.memory_set).
+    return fa::starts_with(name, "ai.") && name != "ai.review_feedback" && name != "ai.memory" &&
+           name != "ai.memory_set" && name != "ai.memory_delete";
 }
 
 std::string tool_name_for_command(std::string_view name) {
@@ -204,6 +208,10 @@ std::string mcp_tool_name_for(std::string_view commandName) {
     std::string out = tool_name_for_command(commandName);
     if (out.size() > 64) out.resize(64);
     return out;
+}
+
+bool cli_offers_ai_run(bool mayDelegate, int depth, bool viaEditorEndpoint) {
+    return mayDelegate && !(depth > 0 && viaEditorEndpoint);
 }
 
 std::vector<std::string> cli_disallowed_tools(const CommandRegistry& registry, std::string_view role,
@@ -331,7 +339,8 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
         images_.push_back(std::move(*img));
         imagePaths_.push_back(path);
     }
-    if (r.error.empty()) r = run_role(opt_.role, task, 0);
+    if (r.error.empty()) r = run_role(opt_.role, task, opt_.startDepth);
+    r.escalations = escalationLog_;
     if (r.conversation.key.empty()) r.conversation = opt_.conversation;  // nothing ran: the conversation is as it was
     maybe_retrospective(r);
     r.usage = totalUsage_;
@@ -345,6 +354,11 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     e.costUsd = totalCost_;
     e.assetCostUsd = totalAssetCost_;
     emit(e, 0, opt_.role);
+    // After the answer is out (the chat does not look hung while the memory is tidied); its cost, when a model was asked, still
+    // counts in the totals returned.
+    maybe_consolidate_memory(r);
+    r.usage = totalUsage_;
+    r.costUsd = totalCost_;
     return r;
 }
 
@@ -374,9 +388,80 @@ void AgentSession::maybe_retrospective(const SessionResult& r) {
     emit(info, 0, opt_.role);
 }
 
+bool AgentSession::may_delegate(const std::string& role, int depth) const {
+    if (!opt_.allowDelegation || !config_.can_delegate_to_anyone() || is_review_role(role)) return false;
+    if (depth >= config_.limits.maxAgentDepth) return false;
+    // A session at depth 0 (a chat or a run) delegates only as the orchestrator; an agent below it, of any role that is not a review
+    // role, may while the depth limit allows (ai.run starts its role at the depth its caller passed: startDepth).
+    return depth > 0 || role == kRoleOrchestrator;
+}
+
+namespace {
+// An error that says nothing about the model's strength: the network or the account, not the answer. The providers word their
+// errors in a fixed way (describe_http_error: "<Provider> API error <status> ...", "<Provider> request failed: ...", "transfer
+// interrupted", "stream error", "overloaded_error"), so the text is what tells a transport, authentication or rate-limit error
+// (no response, 401, 403, 404, 408, 429, 5xx) from the model's own failure (a 400, a broken answer). A model that is asked again
+// after a dropped connection or a 429 has not failed.
+bool is_transient_error(const std::string& message) {
+    for (const char* marker : {" request failed:", " transfer interrupted:", "overloaded_error", "rate_limit_error",
+                               " stream error", "stream ended before"})
+        if (message.find(marker) != std::string::npos) return true;
+    const std::string api = " API error ";
+    const std::size_t at = message.find(api);
+    if (at == std::string::npos) return false;
+    std::size_t i = at + api.size();
+    int status = 0, digits = 0;
+    for (; i < message.size() && message[i] >= '0' && message[i] <= '9' && digits < 4; ++i, ++digits)
+        status = status * 10 + (message[i] - '0');
+    if (digits == 0) return false;  // "API error: <message>" (an error body on a 200): the model's call went wrong
+    return status == 401 || status == 403 || status == 404 || status == 408 || status == 429 || status >= 500;
+}
+
+// What counts as a failure for escalation, in one place: the run ended in error, ran out of turns or was refused. A run the
+// user cancelled or that stopped at a cost or token limit did not fail on the model's strength, and a finished one succeeded;
+// an error of the network, the key or the rate limit (is_transient_error) did not either.
+bool is_escalation_failure(const SessionResult& r) {
+    if (r.ok) return false;
+    if (r.stopReason == "error") return !is_transient_error(r.error);
+    return r.stopReason == "max_turns" || r.stopReason == "refusal";
+}
+}  // namespace
+
+void AgentSession::maybe_consolidate_memory(const SessionResult& r) {
+    if (!r.ok || r.stopReason == "cancelled" || opt_.projectDir.empty())
+        return;  // a run that failed or was stopped does not count
+    std::string countProblem;
+    if (!memory_note_run(opt_.projectDir, config_.memory.consolidateEveryRuns, &countProblem)) {
+        if (!countProblem.empty()) {  // the count of this run was lost: say so, the run itself went well
+            AgentEvent info;
+            info.type = AgentEvent::Type::Info;
+            info.text = "The project memory did not count this run toward its tidy-up: " + countProblem;
+            emit(info, 0, opt_.role);
+        }
+        return;
+    }
+    ConsolidateOptions co;
+    co.useModel = config_.memory.consolidateWithModel;  // the automatic pass is free unless the user opted in
+    if (factoryInjected_) co.text.providerFactory = factory_;
+    if (opt_.env) co.text.runtime.env = opt_.env;
+    co.text.cancel = cancel_;
+    co.text.onUsage = [this](const Usage& u, double cost) { add_usage(u, cost); };
+    auto result = memory_consolidate(opt_.projectDir, config_, registry_, co);
+    AgentEvent info;
+    info.type = AgentEvent::Type::Info;
+    if (!result.ok())
+        info.text = "The project memory was not tidied: " + result.error().message;
+    else if (result->changed)
+        info.text = "Project memory tidied: " + result->summary() +
+                    " (the old file is kept as memory.json.bak; `ai.memory` lists it).";
+    else
+        return;  // nothing to tidy
+    emit(info, 0, opt_.role);
+}
+
 SessionResult AgentSession::run_role(const std::string& role, const std::string& task, int depth) {
     RoleConfig rc = config_.effective_role(role);  // a review role that is off runs on the orchestrator's model
-    if (depth == 0) {
+    if (depth == opt_.startDepth) {
         if (!opt_.providerOverride.empty()) {
             rc.provider = opt_.providerOverride;
             if (opt_.modelOverride.empty()) {
@@ -399,7 +484,68 @@ SessionResult AgentSession::run_role(const std::string& role, const std::string&
         res.hint = fa::did_you_mean(rc.provider, names);
         return res;
     }
-    return is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
+    // Escalation: the same role asked the same task failed `escalateAfterFailures` times in a row, so this attempt uses the next
+    // stronger model of the same provider (stronger_model), once per step, up to limits.maxEscalations.
+    const Limits& lim = config_.limits;
+    const std::string key = role + '\n' + task;
+    Json escalated;
+    if (lim.escalateAfterFailures > 0 && lim.maxEscalations > 0) {
+        EscalationState& st = escalation_[key];
+        if (!st.model.empty()) {
+            rc.model = st.model;
+            // The banner and the log say it on every attempt that runs on the escalated model, not only the first.
+            {
+                escalated = Json::object(
+                    {{"role", role}, {"from", st.fromModel}, {"to", st.model}, {"why", st.lastEscalationWhy}});
+                AgentEvent info;
+                info.type = AgentEvent::Type::Info;
+                info.text = "Running " + role + " on " + st.model + ", escalated from " + st.fromModel + ": " +
+                            st.lastEscalationWhy + ".";
+                emit(info, depth, role);
+            }
+        }
+        if (st.failures >= lim.escalateAfterFailures) {
+            if (st.steps < lim.maxEscalations) {
+                auto next = stronger_model(pc->kind, rc.model);
+                AgentEvent info;
+                info.type = AgentEvent::Type::Info;
+                if (next) {
+                    escalated = Json::object({{"role", role},
+                                              {"from", rc.model},
+                                              {"to", *next},
+                                              {"why", std::to_string(st.failures) + " failures in a row on this task" +
+                                                          (st.lastWhy.empty() ? "" : " (last: " + st.lastWhy + ")")}});
+                    info.text = "Escalating " + role + " from " + rc.model + " to " + *next + ": " +
+                                escalated["why"].get<std::string>() + ".";
+                    st.fromModel = rc.model;
+                    st.lastEscalationWhy = escalated["why"].get<std::string>();
+                    rc.model = *next;
+                    st.model = *next;
+                    ++st.steps;
+                } else {
+                    st.steps = lim.maxEscalations;  // said once: the next failures do not ask again
+                    info.text = "Not escalating " + role + " after " + std::to_string(st.failures) +
+                                " failures in a row: " + next.error().message + ". " + next.error().hint;
+                }
+                st.failures = 0;
+                emit(info, depth, role);
+                if (!escalated.is_null()) escalationLog_.push_back(escalated);
+            }
+        }
+    }
+    SessionResult out =
+        is_cli_kind(pc->kind) ? run_cli(role, rc, *pc, task, depth) : run_chat(role, rc, *pc, task, depth);
+    if (lim.escalateAfterFailures > 0 && lim.maxEscalations > 0) {
+        if (out.ok) {
+            escalation_.erase(key);  // a success resets the count and the climb
+        } else if (is_escalation_failure(out)) {
+            EscalationState& st = escalation_[key];
+            ++st.failures;
+            st.lastWhy = clip_text(out.error.empty() ? out.stopReason : out.error, 160);
+        }
+    }
+    if (!escalated.is_null()) out.escalations.push_back(escalated);
+    return out;
 }
 
 void AgentSession::emit_trust_notice(const std::string& role, int depth) {
@@ -466,8 +612,9 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     SessionResult res;
     emit_trust_notice(role, depth);
     // A CLI orchestrator delegates through the FactorIA MCP server it is attached to: ai.run starts the role from ai.json.
-    const bool canDelegate =
-        depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation && config_.can_delegate_to_anyone();
+    // Over the editor's HTTP endpoint (mcpUrl) the depth cannot travel to ai.run (it reads the editor's own environment), so a CLI
+    // agent below depth 0 gets no ai_run there: only the stdio `factoria mcp` carries FACTORIA_AGENT_DEPTH.
+    const bool canDelegate = cli_offers_ai_run(may_delegate(role, depth), depth, !opt_.mcpUrl.empty());
     PromptContext pctx{opt_.projectDir,
                        role,
                        canDelegate,
@@ -475,6 +622,7 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
                        "ai_run",
                        config_.assetSources,
                        config_.disabled_delegable_roles()};
+    pctx.memory = memory_for_prompt(opt_.projectDir, &pctx.memoryProblem);
     // The user's external tool servers for this role: the CLI connects to them itself (Claude Code through the MCP config
     // file, Codex through -c arguments, a generic CLI through {mcp_config}). A server whose key is missing is left out.
     std::vector<ResolvedToolServer> resolvedServers;
@@ -548,6 +696,7 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     req.disallowedTools = cli_disallowed_tools(registry_, role, canDelegate);
     req.readOnly = is_review_role(role);
     req.role = role;
+    req.agentDepth = depth + 1;  // an ai_run this CLI makes starts one level deeper (FACTORIA_AGENT_DEPTH)
     req.capabilities = role_capabilities(role);  // reaches the factoria the CLI starts (FACTORIA_CAPABILITIES)
     req.webDomains =
         asset_source_hosts(config_.assetSources);  // Claude Code: WebFetch for these sites, only these with onlyListed
@@ -760,7 +909,16 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
         tr.content = clip_text(dump(described), kMaxToolResultChars);
         return finish(tr, described);
     }
-    if (call.name == kDelegateTool && depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation) {
+    if (call.name == kDelegateTool && opt_.allowDelegation && !may_delegate(role, depth)) {
+        return fail(
+            "delegation_too_deep",
+            "agent_delegate is not available here: this agent is at depth " + std::to_string(depth) +
+                " and limits.maxAgentDepth is " + std::to_string(config_.limits.maxAgentDepth),
+            "Do this part of the task yourself and report. The limit is limits.maxAgentDepth in ai.json (or the "
+            "project's AI settings): 1 lets only the orchestrator delegate, 2 (the default) lets its sub-agents "
+            "delegate once more.");
+    }
+    if (call.name == kDelegateTool && may_delegate(role, depth)) {
         std::string r = str(call.input, "role");
         std::string task = str(call.input, "task");
         if (is_review_role(r)) {
@@ -791,11 +949,17 @@ ToolResult AgentSession::execute_tool(const ToolCall& original, const std::strin
                 dump(Json::object({{"code", "delegate_failed"},
                                    {"message", sub.error.empty() ? "sub-agent stopped: " + sub.stopReason : sub.error},
                                    {"stopReason", sub.stopReason},
-                                   {"partialResult", sub.finalText}}));
+                                   {"partialResult", sub.finalText},
+                                   {"escalated", !sub.escalations.empty()}}));
             tr.dataMarker = agent_report_marker(r);  // the partial result is another model's text
             return finish(tr, Json::parse(tr.content));
         }
         tr.content = sub.finalText.empty() ? "(sub-agent finished without a report)" : sub.finalText;
+        if (!sub.escalations.empty()) {
+            const Json& e = sub.escalations.back();
+            tr.content = "[Escalated: " + r + " ran on " + str(e, "to") + " instead of " + str(e, "from") + " after " +
+                         str(e, "why") + ".]\n" + tr.content;
+        }
         tr.dataMarker = agent_report_marker(r);  // another model's output reaches this one as data
         return finish(tr, Json(tr.content));
     }
@@ -956,8 +1120,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
     }
     emit_trust_notice(role, depth);
 
-    const bool canDelegate =
-        depth == 0 && role == kRoleOrchestrator && opt_.allowDelegation && config_.can_delegate_to_anyone();
+    const bool canDelegate = may_delegate(role, depth);
     PromptContext pctx{opt_.projectDir,
                        role,
                        canDelegate,
@@ -965,6 +1128,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
                        "",
                        config_.assetSources,
                        config_.disabled_delegable_roles()};
+    pctx.memory = memory_for_prompt(opt_.projectDir, &pctx.memoryProblem);
     // The user's external tool servers for this role: connect now (a program is started, a service is asked for its tools);
     // the ones that fail only give a note, the run goes on without them. They close when this function returns.
     McpToolSet toolServers;

@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #ifdef _WIN32
 #include <process.h>
@@ -101,6 +102,10 @@ public:
     std::string name() const override { return "fake"; }
     Result<ChatResponse> chat(const ChatRequest& req, const ChatHooks& hooks, const CancelFlag*) override {
         requests.push_back(req);
+        if (auto f = failAt.find(calls); f != failAt.end()) {  // this call (counted from 0) fails with that error text
+            ++calls;
+            return make_error(f->second);
+        }
         if (calls >= static_cast<int>(script.size())) return make_error("script exhausted");
         ChatResponse r = script[static_cast<std::size_t>(calls++)];
         if (hooks.onText && !r.message.text.empty()) hooks.onText(r.message.text);
@@ -108,6 +113,7 @@ public:
     }
     std::vector<ChatResponse> script;
     std::vector<ChatRequest> requests;
+    std::map<int, std::string> failAt;  // call index -> error message returned instead of the scripted response
     int calls = 0;
 };
 

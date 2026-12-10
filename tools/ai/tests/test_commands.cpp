@@ -57,6 +57,101 @@ TEST_CASE("ai.providers and ai.run commands") {
     CHECK_FALSE(invalid.ok);  // task is required
 }
 
+TEST_CASE("ai.run: FACTORIA_AGENT_DEPTH sets the depth of the agent it starts and limits.maxAgentDepth bounds it") {
+    const auto run_at = [](const std::string& depth, std::vector<std::string>* tools, int maxDepth = 2) {
+        TempDir dir;
+        CommandRegistry registry = make_registry();
+        auto provider = std::make_shared<FakeProvider>();
+        provider->script = {text_response("Task finished.")};
+        AiCommandOptions opt;
+        opt.loadConfig = [maxDepth] {
+            AiConfig cfg = default_config();
+            cfg.limits.maxAgentDepth = maxDepth;
+            return Result<AiConfig>(cfg);
+        };
+        opt.projectDir = [&] { return dir.str(); };
+        opt.runtime.env = fake_env({{"FACTORIA_AGENT_DEPTH", depth}});
+        opt.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+            return std::static_pointer_cast<ChatProvider>(provider);
+        };
+        register_ai_commands(registry, opt);
+        auto r = registry.call("ai.run", Json::object({{"task", "t"}, {"role", "worker"}}));
+        if (r.ok && tools && !provider->requests.empty())
+            for (auto& t : provider->requests[0].tools) tools->push_back(t.name);
+        return r;
+    };
+    std::vector<std::string> tools;
+    auto one = run_at("1", &tools);  // a worker one level down may delegate once more (default depth 2)
+    REQUIRE(one.ok);
+    CHECK(std::find(tools.begin(), tools.end(), "agent_delegate") != tools.end());
+    tools.clear();
+    auto two = run_at("2", &tools);  // at depth 2 it may not
+    REQUIRE(two.ok);
+    CHECK(std::find(tools.begin(), tools.end(), "agent_delegate") == tools.end());
+    auto three = run_at("3", nullptr);
+    REQUIRE_FALSE(three.ok);
+    CHECK(three.error["code"] == "delegation_too_deep");
+    CHECK(three.error["message"].get<std::string>().find("maxAgentDepth") != std::string::npos);
+    CHECK_FALSE(run_at("2", nullptr, 1).ok);
+    {  // an orchestrator cannot be started from inside another agent
+        TempDir dir;
+        CommandRegistry registry = make_registry();
+        AiCommandOptions opt;
+        opt.loadConfig = [] { return Result<AiConfig>(default_config()); };
+        opt.projectDir = [&] { return dir.str(); };
+        opt.runtime.env = fake_env({{"FACTORIA_AGENT_DEPTH", "1"}});
+        register_ai_commands(registry, opt);
+        auto r = registry.call("ai.run", Json::object({{"task", "t"}, {"role", "orchestrator"}}));
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["code"] == "delegation_too_deep");
+    }
+}
+
+TEST_CASE("ai.run: an unreadable or negative FACTORIA_AGENT_DEPTH counts as depth 0 and says so in the warnings") {
+    for (const char* text : {"abc", "-1", "1x", "2.5", " 1"}) {
+        CAPTURE(text);
+        TempDir dir;
+        CommandRegistry registry = make_registry();
+        auto provider = std::make_shared<FakeProvider>();
+        provider->script = {text_response("Task finished.")};
+        AiCommandOptions opt;
+        opt.loadConfig = [] { return Result<AiConfig>(default_config()); };
+        opt.projectDir = [&] { return dir.str(); };
+        opt.runtime.env = fake_env({{"FACTORIA_AGENT_DEPTH", text}});
+        opt.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+            return std::static_pointer_cast<ChatProvider>(provider);
+        };
+        register_ai_commands(registry, opt);
+        auto r = registry.call("ai.run", Json::object({{"task", "t"}, {"role", "orchestrator"}}));
+        REQUIRE(r.ok);  // depth 0: an orchestrator may start
+        bool warned = false;
+        for (auto& w : r.result["warnings"])
+            warned = warned || (w.get<std::string>().find("FACTORIA_AGENT_DEPTH") != std::string::npos &&
+                                w.get<std::string>().find("depth 0") != std::string::npos);
+        CHECK(warned);
+    }
+    {  // a good value and an unset one say nothing
+        for (const char* text : {"", "0", "1"}) {
+            TempDir dir;
+            CommandRegistry registry = make_registry();
+            auto provider = std::make_shared<FakeProvider>();
+            provider->script = {text_response("Task finished.")};
+            AiCommandOptions opt;
+            opt.loadConfig = [] { return Result<AiConfig>(default_config()); };
+            opt.projectDir = [&] { return dir.str(); };
+            opt.runtime.env = fake_env({{"FACTORIA_AGENT_DEPTH", text}});
+            opt.providerFactory = [&](const ProviderConfig&) -> Result<std::shared_ptr<ChatProvider>> {
+                return std::static_pointer_cast<ChatProvider>(provider);
+            };
+            register_ai_commands(registry, opt);
+            auto r = registry.call("ai.run", Json::object({{"task", "t"}, {"role", "worker"}}));
+            REQUIRE(r.ok);
+            for (auto& w : r.result["warnings"])
+                CHECK(w.get<std::string>().find("FACTORIA_AGENT_DEPTH") == std::string::npos);
+        }
+    }
+}
+
 TEST_CASE("ai.models lists the models of every available provider; one failure stays in its own entry") {
     AiConfig cfg;
     cfg.providers["anthropic"] = default_config().providers["anthropic"];

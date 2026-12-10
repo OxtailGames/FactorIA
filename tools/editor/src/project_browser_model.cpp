@@ -3,16 +3,60 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <thread>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/tooling/project_graph.h"
 #include "inspector_model.h"
 
 namespace fa::editor {
+
+void DeleteScanHandle::start(const std::string& projectDir, const std::string& path) {
+    cancel();
+    state_ = std::make_shared<DeleteScan>();
+    std::thread([state = state_, dir = projectDir, path] {
+        DeleteBreaks out;
+        out.path = path;
+        auto graph = build_project_graph(dir, &state->cancel);
+        if (!graph.ok()) {
+            out.ok = false;
+        } else {
+            std::vector<GraphEdge> strong, weak;
+            for (GraphEdge& e : graph_breaks_if_removed(*graph, path)) (e.weak ? weak : strong).push_back(std::move(e));
+            out.lines = graph_break_lines(strong);
+            out.weakLines = graph_break_lines(weak);
+        }
+        state->result = std::move(out);
+        state->done.store(true);
+    }).detach();
+}
+
+DeleteBreaks DeleteScanHandle::take() {
+    if (!state_) return {};
+    DeleteBreaks out = std::move(state_->result);
+    state_.reset();
+    return out;
+}
+
+void DeleteScanHandle::cancel() {
+    if (state_) state_->cancel.store(true);
+    state_.reset();
+}
+
+DeleteScanHandle::~DeleteScanHandle() {
+    if (!state_) return;
+    state_->cancel.store(true);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCloseWaitMs);
+    while (!state_->done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    state_.reset();  // a scan that outlasted the wait ends by itself: the thread holds its own share of the state
+}
 
 namespace stdfs = std::filesystem;
 

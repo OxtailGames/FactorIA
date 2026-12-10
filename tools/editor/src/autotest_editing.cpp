@@ -1638,6 +1638,8 @@ void Editor::at_section_N(AtScript& at) {
             at_check(save_png(img, project_file("assets/autotest_drop.png")).ok(),
                      "a picture was written for the Project panel test");
             write_file(project_file("assets/autotest_trash.txt"), "delete me");
+            // A document that names the file: Delete lists it (project.graph).
+            write_file(project_file("autotest_refs.json"), R"({"note":"assets/autotest_trash.txt"})");
             // The prefab comes from the open scene's coin, through the command the AI uses.
             std::string err;
             CommandResult r = edit_command(
@@ -1796,6 +1798,12 @@ void Editor::at_section_N(AtScript& at) {
             at_check(at_visible("proj:delete-confirm") && stdfs::exists(projectDir_ + "/assets/autotest_trash.txt"),
                      "Delete asks first; the file is still there");
         });
+        wait_until([this] { return projBrowser_.deleteBreaksReady; });
+        step(2, [this] {
+            const DeleteBreaks& d = projBrowser_.deleteBreaks;
+            at_check(d.ok && d.lines.size() == 1 && d.lines[0].find("autotest_refs.json") != std::string::npos,
+                     "Delete lists the document that names the file (project.graph)");
+        });
         snap("editor_project_delete.png");
         click_widget("proj:delete-confirm");
         wait_until([this] {
@@ -1806,6 +1814,9 @@ void Editor::at_section_N(AtScript& at) {
                      "confirming removes the file from disk (fs.delete)");
             at_check(!at_visible("proj:file:assets/autotest_trash.txt"),
                      "...and the panel stops listing it without a Refresh");
+            // the document made for the Delete check must not stay in the project the later sections use
+            std::error_code ec;
+            stdfs::remove(projectDir_ + "/autotest_refs.json", ec);
         });
     }
 }

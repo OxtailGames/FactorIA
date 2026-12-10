@@ -157,7 +157,52 @@ The height is kept with the layout.
   A Claude Code, Codex or other MCP client that waits for the card can hit its own tool-call timeout (often 60 to 120 seconds); if the
   call comes back abandoned the card stays, and approving it late still makes the picture, but the agent is not told: answer
   soon, or ask the agent to try again.
+- **Project memory.** The assistant remembers short facts, decisions and preferences about the project between chats (when you say
+  "always use the pixel font" it can keep that with `ai.memory_set`). They are stored in `.factoria/ai/memory.json` on this computer
+  (not in the project's git), the newest go into each chat's system prompt as data, and `ai.memory` lists them all. Put text between
+  `<private>` and `</private>` and it is never stored, nor written into `AGENTS.md` as a project fact. A deleted entry can be
+  brought back (`ai.memory_set {restore}`), and every 20 finished runs the memory is tidied (duplicates merged, facts about files that are
+  gone dropped, related entries linked; the five newest old files stay as `memory.json.bak`, `.bak.1` ...; what a merge replaces can be restored; `ai.memory_consolidate` does it on demand). Details:
+  [AI_PROVIDERS_EXTENSIONS.md](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#project-memory). **AI > Memory...** opens the
+  [Memory window](#memory-window) to read and change them yourself.
 - Chats are saved in `.factoria/ai/chats/` after each answer and when a tab closes; the open tabs come back when the project opens.
+
+### Memory window
+
+**AI > Memory...** (enabled with a project open) shows what the assistant remembers about the project, from
+`.factoria/ai/memory.json`. Every change is a call of an `ai.memory*` command made as you, so what you save is stored with the
+source `user`.
+
+- **Entries by kind.** Facts, decisions and preferences are three groups (a group with no entry is not shown). A row shows the id,
+  who wrote it (`user`, `ai` or `savers`; hover for what each means: an `ai` entry is the assistant's note and can be wrong), when it was
+  last written (hover for both times, UTC) and its text. **Search the memory** narrows the rows by text or id.
+- **Add.** Pick a kind, type a short statement (at most 1000 bytes) and press **Add** or Enter. Text between `<private>` and
+  `</private>` is cut out before anything is stored; a text that is only private cannot be added (the box says so). The window
+  says so when the `<private>` part will be cut.
+- **Edit.** **Edit** (or a double click on the text) opens the text and the kind in place; **Save** writes them with `ai.memory_set`.
+  A saved entry becomes yours (`user`), so **Tidy** never rewrites its text. **Undo** (top bar) takes back the edits, adds and deletes
+  made in this window, newest first (an undone edit gives back the old text, kind and source; Undo is forgotten when a Tidy is
+  applied, because an entry it names may have been merged away). Undo reads the file first and refuses, changing nothing, when
+  the entry is gone or the assistant (or another window) changed it since your step ("mem-3 was changed since ... Nothing was
+  changed"); undoing a Delete says that the entry's links to other entries did not come back.
+- **Delete** asks first (`Delete it` / `Keep it`; the question says how many links to the entry will go) and calls `ai.memory_delete`.
+  A deleted entry stays under **Recently removed**, with the ones Tidy merged or dropped; **Restore** brings one back with its id
+  (`ai.memory_set {restore}`). Its links to other entries do not come back.
+- **Links.** An entry's links are chips under its text; a click scrolls to the linked entry (opening its group and clearing the search
+  when they hide it) and marks it for a moment.
+- **Tidy** runs `ai.memory_consolidate` as a dry run on a worker thread and lists what it would merge, drop and link, with the reason of
+  each, and what a model proposal it ignored. Nothing is written until **Apply**; Apply keeps the old file as `memory.json.bak` and
+  what a merge replaces under Recently removed. **Dismiss** closes the preview. A preview belongs to the file it was made from:
+  a change of your own drops it, and a change by somebody else to the entries (not a chat run that only counts itself in the file) replaces **Apply** with "The memory
+  changed since this preview: run Tidy again". The box **Ask the AI model too** is off: with it off the
+  pass is the rules only (free); with it on a text model of the `fast` role is asked too, which uses tokens and can answer differently
+  when you apply than it did in the preview. While Tidy runs the other buttons wait (Refresh too), and the model refuses an
+  add, edit, delete, restore or Undo, so the file is not changed under the pass.
+- The window reads the file when it opens, after each change of its own and once more whenever the file's size or time changes (the
+  assistant wrote it, or an automatic Tidy ran), so it follows a chat that is running. A file that cannot be read is shown as an
+  error with the JSON pointer, and the list says the file cannot be read (it does not say "Nothing is remembered yet"); the first
+  change moves it aside as `memory.json.broken` and says so, as the commands do. In a narrow window the top bar's controls wrap onto
+  a second line and the search box shrinks.
 
 ### Several chats at once
 
@@ -174,8 +219,41 @@ chats, since they are the provider's.
   scene), both transcripts get an amber note: `Chat "Fix the menu" is running at the same time and also changed
   scripts/menu.js. ...`. The editor sees a file changed through the editor's commands, through Claude Code's own Write / Edit
   tools, and, when a run ends, through the checkpoint (a file a shell command wrote is credited to the run that has no other
-  claim on it). Each pair of runs is told once per file. Two runs writing the same
-  file is not prevented: the later write wins, and the note is there so you check the result.
+  claim on it). Each pair of runs is told once per file.
+- **A lock per folder:** the note above comes after the fact, so a run also takes a lock on the folder of each project file
+  it writes (`scripts/`, `scenes/`; a file in the project root locks the root, which is a folder of its own and not the
+  parent of the others) the first time a command of that run writes there. Until the run ends, is stopped or fails, another
+  chat's run that writes into the same folder gets an error from its command call (`folder_locked`) that names the chat, the
+  folder and what to do: work in another folder, wait for that chat to finish, or ask you to release the lock. The call is
+  not queued: the agent decides what to do next, and nothing was changed. The status line of a running chat lists the folders
+  it holds, each with a **Release** button that gives that folder back (the run takes it again the next time it writes there,
+  if nobody else has it by then). What you do in the editor yourself never takes a lock and is never refused; reading never
+  locks, and neither does a path a command only reads (`scene.load`, `project.test`, an argument the command's schema marks
+  `x-fa-path: read`). A path that is a folder (`fs.delete` of `scripts`) locks that folder itself, not the project root. On
+  Windows and macOS `Scripts/` and `scripts/` are one folder. A command that fails gives back the folders it took for that
+  call. Locks protect FILES: a change of the live world by a command that is not `scene.*` or `tilemap.set_tile` (anything that does
+  not name a project file, such as the `game.*` commands while playing) takes no lock and is never refused; it reaches a
+  file only when the scene is saved, and that save is a `scene.save` that does lock. Claude Code's own Write / Edit tools and shell commands are not stopped (they do not go through the editor's
+  commands), but a file they write takes the lock too when it is free. `limits.folderLocks` (default `true`, `ai.json` or the
+  project's AI settings) set to `false` turns locks off: two runs may then write the same file, the later write wins, and the
+  amber note is there so you check the result.
+- **Revisions:** a chat can also protect itself: `fs.read` returns a `revision` (16 hex characters of the sha256 of the file's bytes) and
+  `fs.write`, `fs.edit` and `fs.delete` take it as `expectedRevision`; if the file changed since, the call fails with
+  `stale_revision` and the hint holds the file's current first 2 KB, so the chat re-reads and re-applies its change.
+  `expectedRevision: null` on `fs.write` means "create only": it fails if the file exists. Without `expectedRevision`
+  nothing is checked. `fs.read` gives the `revision` of a text file up to 1 MiB; for a larger or a binary file the
+  `revision` comes from the result of the `fs.write` or `fs.edit` that last changed it. A file that exists but cannot be
+  read (open elsewhere on Windows) fails with "Cannot read", never as "does not exist". The hint of a stale binary file
+  says "binary file, N bytes, revision X", with no bytes. The check and the change run under one lock of the process (the
+  bytes are read once for both), so two chats of the editor, or two calls of `factoria mcp`, cannot both pass it; a program
+  outside FactorIA can still change the file between the check and the replacement.
+- **The same entity in two chats:** `scene.get_entity` and `scene.list_entities` return a `revision` for each entity, a number
+  that changes whenever a command, the Inspector, undo or a script adds or removes a component, sets component fields,
+  renames the id, enables or disables the entity or moves it in the hierarchy. `scene.set_component`, `scene.remove_component`,
+  `scene.set_parent` and `scene.destroy` take an optional `expectedRevision`: when the entity changed since that
+  revision, the call changes nothing and fails with `stale_revision`, and the hint carries the component (or the entity) as
+  it is now, so the agent reads it again and applies its change on top. Without `expectedRevision` the call works as before
+  (the later write wins). The movement of physics, feel and animation, written every frame, does not move the revision.
 - **Revert with several chats:** each run has its own checkpoint, taken when it started. Reverting a run while no other chat's
   run overlapped it works as before (the whole checkpoint goes back). If another chat's run was going at the same time (or ran
   after it), only the files this run changed go back, and the dialog lists the files both runs changed, and names the chats

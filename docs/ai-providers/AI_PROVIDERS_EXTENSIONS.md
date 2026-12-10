@@ -135,6 +135,94 @@ The state and the answers go through commands, so the CLI and MCP can use them:
 `ai.savers` (read-only: switches, thresholds, counts and proposals), `ai.saver_group {role, group, answer}` and
 `ai.saver_fact {id, answer, line?}` with `answer` of `accept`, `decline` or `forget` (`line` replaces the proposed text when accepting).
 
+## Project memory
+
+The editor's AI keeps short entries about the project between chats, in `<project>/.factoria/ai/memory.json` (the `.factoria/` folder
+is gitignored: the memory belongs to this computer). An entry is `{id, kind, text, links, source, created, lastSeen}`:
+
+* `kind`: `fact` (true about the project), `decision` (something the user chose) or `preference` (how the user likes things done).
+* `text`: one short statement, at most 1000 bytes; a project holds at most 500 entries (past a cap the error says what to delete).
+* `links`: ids of related entries (an unknown id is an error with a "did you mean"). An edit that leaves `links` out keeps the
+  entry's links; `links: []` clears them.
+* `source`: `user`, `ai` or `savers`. When an AI calls `ai.memory_set` (an agent session, the editor's MCP endpoint, a CLI agent)
+  the stored source is always `ai`, whatever it passes: `user` comes only from the user's own call (the editor's Memory window,
+  `factoria call`). Each line of the system prompt shows the source, `(user)`, `(ai)` or `(savers)`, so an AI's note is not read as
+  the user's word.
+* `lastSeen`: when the entry was last written by `ai.memory_set`; reading the memory never changes it.
+
+The newest entries go into the system prompt, in the "Project context" part, as fenced **data** like `REVIEW.md` (never as
+instructions): grouped by kind (decisions, preferences, facts), the newest first, at most 6 KB; a last line says how many entries
+were left out and that `ai.memory` lists them. The built-in agent and the CLI agents get the same section. The AI remembers with
+`ai.memory_set` when the user states a decision or a preference.
+
+**`<private>...</private>`.** Text inside a `<private>` tag is cut out before anything is written to the memory, and out of the
+project-fact lines the savers and the retrospective propose and the ones you accept into `AGENTS.md`, and out of the title, suggestion
+and reasons of the efficiency entries the retrospective files (an unclosed tag cuts to the end of the text). The tag is
+case-insensitive and may hold spaces: `<PRIVATE>` and `<private >` count. A text that is only private stores nothing, and the answer
+says so.
+
+A memory file that cannot be read (not JSON, or a wrong shape) is reported with the JSON pointer of the first problem. Reading
+(`ai.memory`, the system prompt) never moves the file; the prompt then carries one line saying the memory file is broken, and
+`ai.memory` says where. The next command that writes (`ai.memory_set`, `ai.memory_delete`, the consolidation) moves it aside as
+`memory.json.broken` (`.broken.1`, `.broken.2`... when that name is taken: an earlier broken file is never overwritten) and the memory
+starts empty, so nothing is lost. Ids are never reused: a deleted entry's id stays taken.
+
+Every change of the file (and the count of finished runs that triggers the consolidation) is made under a lock: a `memory.lock`
+file next to `memory.json` that two programs on the same project (the editor and `factoria call`, two editors) take one at a time,
+so one cannot overwrite the other's change. A change that cannot get it within about a second fails with a message that says so
+and changes nothing; a lock a crashed program left behind is taken over after about ten seconds. When the count of a finished run
+cannot be saved (the file is locked or cannot be written) the chat says so in an info line, and the run itself is not affected.
+
+**Deleting is recoverable.** `ai.memory_delete` (which the agent may call) and the consolidation keep what they remove in the file's
+`deleted` list, the last 200, newest last (a merge puts there both the entry that went away and the old text of the one that stayed; when the list is full the automatic ones go first and a deletion a person made last). `ai.memory {deleted: true}` lists them with `deletedAt` and `reason`, and
+`ai.memory_set {restore: id}` brings one back with the same id (links to entries that are gone are left out).
+
+**In the editor.** AI > Memory... is a window for all of this: the entries by kind with their source, a search, edit in place,
+delete after a question, add, the recently removed with Restore, links as chips, and Tidy with a preview before Apply
+([the Memory window](../editor/EDITOR_ASSISTANT.md#memory-window)).
+
+Commands: `ai.memory {kind?, query?, limit?, deleted?}` (read-only; `query` is a case-insensitive substring of the text),
+`ai.memory_set {id?, kind, text, links?, source?}` (adds, or edits the entry `id`; returns the id) or `ai.memory_set {restore}`,
+`ai.memory_delete {id}` (removes the entry and the links to it) and `ai.memory_consolidate`. The agent may call the first three; the
+other `ai.*` commands, `ai.memory_consolidate` included (it can spend tokens), are not offered to it.
+
+### Consolidating the memory
+
+`ai.memory_consolidate {dryRun?, model?}` tidies the memory in one pass and returns what it did: `merged`, `dropped` and `linked`,
+each row with a `reason` and `by` (`rules` or `model`), `ignored` (what the model proposed that was not applied, and why), `counts`,
+`modelUsed`, `modelNote` and a one-line `summary`.
+
+1. **Rules, always, no model.** Two entries of the same kind **and the same source** with the same text (case, spacing and punctuation
+   aside), or one whose text is inside the other as whole words (at least 12 characters: "speed is 4" is not inside "speed is 40"),
+   are merged: the older id stays with the longer text and their links are joined. The entry that went away, and the old text of the
+   survivor when it changed, go to the `deleted` list with the reason `merged into mem-N`, so `ai.memory_set {restore: id}` brings
+   them back. A user's entry is never merged with an AI's. A **fact** that names a project file (a path with a folder, written in
+   backticks or with a `/`; never a number like `16.6/33.3`, a URL, a drive path or a bare name) that is not in the project, or a
+   command (`scene.load`) that no longer exists, is dropped, with the file or command in the reason (a `project.<name>` command is
+   not judged when the project has `tools/*.js`: those tools may not be loaded); files under `.factoria/`, `build/` and
+   `node_modules/` are never judged, and a decision or a preference is never dropped. That rule does nothing, and `notes` says so,
+   when the folder has no `factoria.json` or when more than half of the (at least four) files the facts name are missing: the
+   project is probably not the one loaded. Entries that name the same file, command or `entity` (a word in backticks) are linked
+   both ways (a name that more than six entries share is too general and links nothing). A dropped entry goes to the `deleted` list.
+2. **A text model, when asked and an AI role can be reached** (the fast role, else the orchestrator; `model: false` skips it). It is
+   shown the newest 150 entries and asked for merges and links as one JSON object; its reply is checked against the memory: an id it
+   invented or was not shown, a merge across two kinds or a repeated id is ignored and listed in `ignored`; it can never remove a
+   user's entry, and a merge into one keeps the user's text (the text the model wrote is ignored); any other text it writes is stored
+   as source `ai`. At most 25 merges and 50 links of a reply are used; its texts go through `<private>` stripping. A model that
+   fails, or a reply that is not that JSON, changes nothing: the rules' result stands and `modelNote` says why. Its tokens and cost
+   count in the run that triggered it.
+
+The old file is copied to `memory.json.bak` before anything changes, and the five newest copies are kept (`.bak`, `.bak.1` ...
+`.bak.4`, the newest first). A dry run (`dryRun: true`) reports and writes nothing, no backup either. A pass that finds nothing to do
+writes nothing. A pass that would remove more entries than the `deleted` list has room for (without forgetting a deletion a person
+made) is not applied at all: `notes` says how to make room. A memory file that cannot be read is an error and is not moved aside.
+
+It also runs by itself: every `memory.consolidateEveryRuns` finished AI runs of a project (default 20; `0` = never; in `ai.json` or the
+project's `.factoria/ai/settings.json`, key `memory`) the run's session tidies the memory after its answer was shown, on the thread
+that ran the chat (never the editor's UI thread), and an Info line in the chat says what changed. That automatic pass uses the rules
+only (free); with `memory.consolidateWithModel: true` it asks the model too. Runs are counted only for a project that already has a
+memory file; a Stop or a run that ended in an error never counts.
+
 ## Retrospective
 
 Efficiency feedback without writing the report by hand ([ENGINE_FEEDBACK.md](../ENGINE_FEEDBACK.md), "Efficiency feedback"). The

@@ -46,4 +46,16 @@ Result<std::vector<ModelInfo>> list_models(const ProviderConfig& cfg, ProviderRu
 // not logged in yet): Claude Code's aliases default / opus / sonnet / haiku. Empty for every other kind.
 std::vector<ModelInfo> fallback_models(ProviderKind kind);
 
+// The models of a provider kind from the weakest to the strongest, the order escalation (limits.escalateAfterFailures) climbs.
+// Anthropic and Claude Code: the families "haiku", "sonnet", "opus" (matched inside the id, so the alias "sonnet" and the full
+// name "claude-sonnet-5-5" both belong to sonnet). OpenAI-compatible and Codex: exact ids. Empty for the kinds that have no
+// known order (generic CLIs, asset providers).
+std::vector<std::string> model_strength_order(ProviderKind kind);
+
+// The next stronger model of the same provider kind for `model`: for a family match the id with the family word replaced
+// ("claude-sonnet-5-5" -> "claude-opus-5-5", "sonnet" -> "opus"), for an exact id the next one of model_strength_order. An Error
+// (with a hint) when the model is already the strongest, or the engine does not know it (it is never guessed: a model that is not
+// in the order is not escalated). Never crosses to another provider.
+Result<std::string> stronger_model(ProviderKind kind, std::string_view model);
+
 }  // namespace fa::ai

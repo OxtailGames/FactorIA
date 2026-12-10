@@ -12,6 +12,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
 #include "fa/tooling/perf.h"
+#include "fa/tooling/project_graph.h"
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/play_auto.h"
@@ -22,6 +23,7 @@
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/sign.h"
 #include "fa/tooling/validator.h"
+#include "fa/tooling/ui_lint.h"
 #include "fa/tooling/video_check.h"
 
 namespace fa {
@@ -34,6 +36,8 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_fs_commands(registry, projectDir);
     register_asset_commands(registry, projectDir);
     register_validate_commands(registry, projectDir);
+    register_project_graph_commands(registry, projectDir);
+    register_ui_lint_commands(registry, projectDir);
     register_shader_commands(registry, projectDir);
     register_material_graph_commands(registry, projectDir);
     register_translation_commands(registry, projectDir);

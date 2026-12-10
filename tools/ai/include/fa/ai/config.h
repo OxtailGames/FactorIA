@@ -172,6 +172,10 @@ struct Limits {
     // How many AI chats the editor lets run at the same time (each chat has its own agent, status and Stop). Values outside
     // 1..kMaxConcurrentRunsCap are brought into that range with a warning. Only the editor reads it.
     int maxConcurrentRuns = 3;
+    // A chat's run that writes a project file takes the lock of the file's folder, and another run that writes in a folder a live
+    // run holds is refused with an error that names that run (limits.folderLocks). false = no locks: two chats may write in the
+    // same folder (the same-file warning still tells them). Only the editor reads it.
+    bool folderLocks = true;
     // Most the asset providers may charge, estimated in US dollars (limits.maxAssetCostUsd). A paid call that would pass it is refused
     // before the provider is called. 0 = no limit.
     double maxAssetCostPerRunUsd =
@@ -181,8 +185,20 @@ struct Limits {
     // A paid asset call whose estimate is above this waits for the user (limits.askAboveUsd). The fake provider and local programs
     // cost nothing and never ask.
     double askAboveUsd = 0.50;
+    // How deep agents may delegate to agents (limits.maxAgentDepth). The orchestrator is depth 0 and its sub-agents depth 1: a
+    // session at depth d may delegate (agent_delegate, or ai_run for a CLI agent) while d < maxAgentDepth. 1 = only the
+    // orchestrator delegates; 0 = nobody does. Past it agent_delegate answers `delegation_too_deep`.
+    int maxAgentDepth = 2;
+    // Escalation to a stronger model (docs/ai-providers/AI_PROVIDERS_AGENT.md, "Nested agents and escalation"): when a role's run fails this many
+    // times in a row on the same task (same role, same task text, in one session), the next attempt uses the next stronger
+    // model of the same provider (models.h stronger_model). 0 = never.
+    int escalateAfterFailures = 2;
+    // How many steps up one task may climb. Each step needs `escalateAfterFailures` more failures on the new model.
+    int maxEscalations = 1;
 };
 inline constexpr int kMaxConcurrentRunsCap = 8;
+inline constexpr int kMaxAgentDepthCap = 5;
+inline constexpr int kMaxEscalationsCap = 5;
 
 // The engine's own token savers ("savers" in ai.json; savers.h, docs/AI_PROVIDERS.md "Token savers"). They run in FactorIA's own
 // loop, that is for the API providers (anthropic, openai-compatible); Claude Code and Codex run their own.
@@ -206,6 +222,19 @@ struct Savers {
 
     bool operator==(const Savers&) const = default;
     bool is_default() const { return *this == Savers{}; }
+};
+
+// ai.json "memory": how the project memory (memory.h) looks after itself.
+struct MemorySettings {
+    // Every this many finished AI runs of a project the engine tidies its memory (memory_consolidate.h: merge duplicates, drop stale
+    // facts, link related entries; a text model also helps when a role can be reached). 0 = never; `ai.memory_consolidate` still works.
+    int consolidateEveryRuns = 20;
+    // The automatic pass asks a text model for more merges and links too (a short call that costs tokens). false (the default): the
+    // rules only, which cost nothing. `ai.memory_consolidate` called by hand asks the model unless it is given model:false.
+    bool consolidateWithModel = false;
+
+    bool operator==(const MemorySettings&) const = default;
+    bool is_default() const { return *this == MemorySettings{}; }
 };
 
 inline constexpr const char* kRoleOrchestrator = "orchestrator";
@@ -354,6 +383,7 @@ struct AiConfig {
     ExtensionsConfig
         extensions;  // plugins, skills and hooks the CLI agents load; empty unless the file sets "extensions"
     Limits limits;
+    MemorySettings memory;   // the project memory's upkeep (ai.json "memory")
     Savers savers;           // the token savers of the built-in loop; all on (no judge) unless the file sets "savers"
     std::string sourcePath;  // "" when defaults only
     std::vector<std::string> warnings;

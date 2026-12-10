@@ -49,6 +49,15 @@
       "additionalProperties": { "$ref": "#/$defs/toolServer" }
     },
     "extensions": { "$ref": "#/$defs/extensions" },
+    "memory": {
+      "type": "object",
+      "description": "How the project memory (the short facts, decisions and preferences the editor AI keeps in <project>/.factoria/ai/memory.json) looks after itself. `ai.memory_consolidate` tidies it on demand: merges duplicates, drops facts that name a file or command that no longer exists, links related entries, and (when an AI role can be reached) asks a text model for more merges and links, checked against the store. See docs/AI_PROVIDERS.md, \"Project memory\". Example: {\"consolidateEveryRuns\": 10}.",
+      "properties": {
+        "consolidateEveryRuns": { "type": "integer", "minimum": 0, "default": 20, "description": "Tidy the project's memory automatically after every this many finished AI runs of the project (the same pass as ai.memory_consolidate, on the thread that ran the chat, never the UI thread; the old file is kept as memory.json.bak). 0: never; the command still works." },
+        "consolidateWithModel": { "type": "boolean", "default": false, "description": "Let the automatic pass ask a text model for more merges and links too (one short call that costs tokens). false: the rules only, which are free. The command ai.memory_consolidate asks the model unless it is given model:false." }
+      },
+      "additionalProperties": false
+    },
     "savers": {
       "type": "object",
       "description": "The engine's own token savers, which run in FactorIA's own agent loop (the API providers: anthropic, openai-compatible; Claude Code and Codex run their own loops). Their cost counts in the run's costs and limits. Each has a switch in the editor's AI settings > Extensions tab. Loop guard: the same command failing with the same error code three times in one run gets ONE short redirect (what failed, the error's hint, try another way) without asking the model anything. Learned tool groups: the tools a project's runs load from the catalog are counted, and the editor proposes the groups to load up front; applied only when you accept, nothing is ever denied. Project facts: a command that fails the same way in several runs until a fix works proposes one line for the project's AGENTS.md; written only when you accept. `ai.savers` shows the state and the proposals, `ai.saver_group` and `ai.saver_fact` accept or decline them. Example: {\"loopGuard\": true, \"loopGuardJudge\": \"fast\", \"projectFacts\": false}. See docs/AI_PROVIDERS.md, \"Token savers\".",
@@ -86,6 +95,7 @@
         "maxTotalTokens": { "type": "integer", "minimum": 0, "description": "0 = unlimited." },
         "stuckAfterSeconds": { "type": "integer", "minimum": 0, "default": 180, "description": "The editor's AI panel warns that the agent may be stuck after this many seconds without any sign of activity (an event from the agent or a sub-agent), and offers Stop and Check activity. 0 = never warn." },
         "maxConcurrentRuns": { "type": "integer", "minimum": 1, "default": 3, "description": "How many AI chats the editor lets run at the same time (1 to 8; a value outside that range is brought into it with a warning). Each chat has its own agent, progress, usage and Stop; the plan limits of a provider are shared by all of them." },
+        "folderLocks": { "type": "boolean", "default": true, "description": "A chat's run that writes a project file takes the lock of that file's folder (the project root counts as a folder of its own) until the run ends, is stopped or fails. Another chat's run that writes into a folder a live run holds is refused with an error that names the chat and the folder: it is told to wait, work elsewhere, or have the person release the lock (the Release button in the holding chat's status line). Changes the person makes in the editor never take or hit a lock. false = no locks: two chats may write in the same folder, and the editor only warns about a file both changed." },
         "maxAssetCostUsd": {
           "type": "object",
           "description": "The most the asset providers (images, sound, music, voice, 3D models) may charge, in US dollars as ESTIMATED from the providers' price lists (assetPricing). It is checked before every paid call (assets.generate_*, image.inpaint, image.generate_layer): a call that would pass it is refused with a message that names the limit, what was spent and the estimate, and nothing is paid. A provider whose price is unknown is refused too while a limit is set. The fake provider and local programs cost nothing and are never limited.",
@@ -95,7 +105,10 @@
           },
           "additionalProperties": false
         },
-        "askAboveUsd": { "type": "number", "minimum": 0, "default": 0.5, "description": "A paid asset call (or batch of candidates) whose estimate is above this many US dollars waits for the user before it runs: the editor shows a card (Approve, Approve all for this run, Cancel); over MCP and the CLI the call returns needsApproval with the plan and runs only when called again with approved:true after the user said yes. A call whose price is unknown always waits. The fake provider and local programs never ask. 0 asks for every paid call; a large number asks for nothing (the limits above still hold)." }
+        "askAboveUsd": { "type": "number", "minimum": 0, "default": 0.5, "description": "A paid asset call (or batch of candidates) whose estimate is above this many US dollars waits for the user before it runs: the editor shows a card (Approve, Approve all for this run, Cancel); over MCP and the CLI the call returns needsApproval with the plan and runs only when called again with approved:true after the user said yes. A call whose price is unknown always waits. The fake provider and local programs never ask. 0 asks for every paid call; a large number asks for nothing (the limits above still hold)." },
+        "maxAgentDepth": { "type": "integer", "minimum": 0, "default": 2, "description": "How deep agents may delegate to agents. The orchestrator is depth 0, its sub-agents depth 1: a session at depth d may delegate (agent_delegate, or ai_run for a CLI agent) while d < maxAgentDepth (0 to 5; a larger value is brought into that range with a warning). 1 = only the orchestrator delegates, 0 = nobody does. Past it agent_delegate answers delegation_too_deep." },
+        "escalateAfterFailures": { "type": "integer", "minimum": 0, "default": 2, "description": "When a role's run fails this many times in a row on the same task (same role and task text in one session; a run that ends in error, max_turns or refusal), the next attempt uses the next stronger model of the same provider (never another provider; a model the engine does not know is not escalated). 0 = never." },
+        "maxEscalations": { "type": "integer", "minimum": 0, "default": 1, "description": "How many steps up one task may climb; each step needs escalateAfterFailures more failures on the new model." }
       },
       "additionalProperties": false
     }

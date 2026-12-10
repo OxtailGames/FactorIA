@@ -28,6 +28,7 @@
         "maxTotalTokens": { "type": "integer", "minimum": 0, "description": "0 = unlimited." },
         "stuckAfterSeconds": { "type": "integer", "minimum": 0, "description": "0 = never warn." },
         "maxConcurrentRuns": { "type": "integer", "minimum": 1 },
+        "folderLocks": { "type": "boolean", "description": "false = chats may write in the same folder at the same time (ai.json's limits.folderLocks)." },
         "maxAssetCostUsd": {
           "type": "object",
           "description": "The most the asset providers may charge in this project, in estimated US dollars (the same keys as ai.json's limits.maxAssetCostUsd). A call that would pass it is refused before it is paid. The project can set one of the two and keep the other from ai.json.",
@@ -37,7 +38,10 @@
           },
           "additionalProperties": false
         },
-        "askAboveUsd": { "type": "number", "minimum": 0, "description": "A paid asset call whose estimate is above this many US dollars waits for the user (ai.json's limits.askAboveUsd). 0 asks for every paid call." }
+        "askAboveUsd": { "type": "number", "minimum": 0, "description": "A paid asset call whose estimate is above this many US dollars waits for the user (ai.json's limits.askAboveUsd). 0 asks for every paid call." },
+        "maxAgentDepth": { "type": "integer", "minimum": 0, "description": "How deep agents may delegate to agents (ai.json's limits.maxAgentDepth). 1 = only the orchestrator delegates." },
+        "escalateAfterFailures": { "type": "integer", "minimum": 0, "description": "Failures in a row on the same task before the next attempt uses a stronger model (ai.json's limits.escalateAfterFailures). 0 = never." },
+        "maxEscalations": { "type": "integer", "minimum": 0, "description": "How many steps up one task may climb (ai.json's limits.maxEscalations)." }
       },
       "additionalProperties": false
     },
@@ -63,6 +67,15 @@
         "fonts": { "$ref": "#/$defs/siteList" },
         "other": { "$ref": "#/$defs/siteList" },
         "onlyListed": { "type": "boolean", "description": "false: look at these sites first and search the internet too. true: ONLY these sites." }
+      },
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "object",
+      "description": "How this project's memory (.factoria/ai/memory.json) looks after itself (the keys of ai.json's memory).",
+      "properties": {
+        "consolidateEveryRuns": { "type": "integer", "minimum": 0, "description": "Tidy the memory after every this many finished AI runs of this project (default 20; 0 = never)." },
+        "consolidateWithModel": { "type": "boolean", "description": "Let the automatic pass ask a text model too (costs tokens; default false: the rules only)." }
       },
       "additionalProperties": false
     },

@@ -60,6 +60,7 @@
 #include "fa/tooling/self_update.h"
 #include "fa/tooling/tooling.h"
 #include "ai_asset_approval.h"
+#include "ai_memory_model.h"
 #include "cell_edit.h"
 #include "ai_chat.h"
 #include "ai_runs.h"
@@ -390,6 +391,13 @@ public:
     // ai::save_asset_settings: only "assets", "assetSources" and the provider fields these need change in the user's ai.json.
     void open_ai_settings(bool rolesTab = false);  // rolesTab: show the Roles tab (else the tab the window had)
     void draw_ai_settings_window();
+    // Memory window (ai_memory_panel.cpp, ai_memory_model.h; AI > Memory...): the project memory the AI keeps (.factoria/ai/memory.json)
+    // by kind, a search box, an entry edited in place, deleted after a question, added, a Tidy button that shows the dry run before it
+    // applies, the recently removed ones with Restore, and links as chips that jump to the entry. Every change is an ai.memory* command.
+    void open_ai_memory();
+    void draw_ai_memory_window();
+    void
+    reset_ai_memory_state();  // project switch and quit: stops a Tidy that is running and forgets the window's state
     // Fills the draft from `cfg`. keepAssets / keepTools: carry that tab's unsaved edits over (a Save on the other tab).
     // `cfg` is the user's config (ai.json as loaded): the tool servers, extensions and providers come from it; the asset routes and
     // sites come from the open project's resolved config when a project is open (ai_window_config).
@@ -1259,6 +1267,25 @@ public:
     void ai_note_command(const std::string& chatId, const std::string& name, const Json& args,
                          const CommandResult& result);
     void ai_note_files(const std::string& chatId, const std::vector<std::string>& files);
+    // The same for the files of the command `name`: a folder it changes counts as the folder itself (ai_lock_entries).
+    void ai_note_files(const std::string& chatId, const std::string& name, const Json& args,
+                       const std::vector<std::string>& files);
+    std::vector<std::string> ai_lock_entries(const std::string& name, const Json& args,
+                                             std::vector<std::string> files) const;
+    // The project files a command writes (as ai_note_command sees them; `result` may be null before the call).
+    std::vector<std::string> ai_command_files(const std::string& name, const Json& args, const Json& result);
+    // limits.folderLocks (ai_runs.h, FolderLocks): before a command of an AI run (`chatId`) runs on the main thread, takes the lock of
+    // the folder of each file it writes; the refusal (code folder_locked) when another live run holds one. nullopt = go ahead.
+    std::optional<CommandResult> ai_folder_lock_check(const std::string& chatId, const std::string& name,
+                                                      const Json& args);
+    // The folders a lock check took for a command that answers in a later frame (sliced game.step, project.test): handed to the job
+    // when it is queued, given back when it fails.
+    struct AiLockRecord {
+        std::string chat;
+        std::vector<std::string> folders;
+    };
+    AiLockRecord ai_take_lock_record();
+    void ai_give_back_locks(const AiLockRecord& record, const CommandResult& result);
     void
     ai_warn_conflicts(const std::vector<FileConflict>& conflicts);  // queues them; ai_flush_conflicts tells the chats
     void ai_flush_conflicts();
@@ -1517,6 +1544,18 @@ public:
     void draw_disk_update_notice();
     std::string pendingScene_;  // open-scene request waiting for the unsaved-changes dialog
     std::string windowTitle_;   // what set_window_title last set ("FactorIA <version> — <project>")
+
+    // Memory window
+    bool showAiMemory_ = false, aiMemoryFocus_ = false;
+    std::unique_ptr<AiMemoryModel> aiMemory_;
+    struct AiMemoryUi {
+        std::string search, addText, editId, editText, confirmDelete, scrollTo, highlight;
+        int addKind = 0, editKind = 0;
+        bool tidyModel = false;
+        bool focusEdit = false;
+        double lastCheck = 0.0, highlightUntil = 0.0;
+        std::string openKind;  // a group that must be open this frame (a link jumped into it)
+    } aiMemoryUi_;
 
     // Play sessions window
     bool showPlaySessions_ = false, playSessionsFocus_ = false, playSessionsDirty_ = true;
@@ -1857,8 +1896,13 @@ public:
     std::set<u64> aiCardNotified_;           // cards of other chats the user was told about
     std::vector<FileConflict> aiConflicts_;  // same-file conflicts found this frame, not yet written into the chats
     RunTouchTracker
-        aiTouch_;   // main thread: which files each running chat changed (the same-file warning, Revert's scope)
-    AiChats chat_;  // the conversations (tabs); the active one is chat_.current()
+        aiTouch_;          // main thread: which files each running chat changed (the same-file warning, Revert's scope)
+    FolderLocks aiLocks_;  // main thread: which running chat holds which folder (limits.folderLocks)
+    std::vector<std::string>
+        aiLockTaken_;            // the folders the lock check of the command now running took (given back if it fails)
+    std::string aiLockTakenBy_;  // ... and the chat that took them
+    std::string aiDeleteDir_;  // the project-relative folder a recursive fs.delete now running removes ("" for a file)
+    AiChats chat_;             // the conversations (tabs); the active one is chat_.current()
     // The world as it was when a checkpoint was taken (before a run) or replaced (before a revert), by checkpoint id: restoring
     // that checkpoint puts the world back as ONE undo step. Memory only; after a restart the scene is read from disk instead.
     struct SceneAtCheckpoint {
@@ -2167,6 +2211,7 @@ public:
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
+    void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);

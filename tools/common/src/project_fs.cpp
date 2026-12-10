@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <mutex>
+#include <optional>
 #include <regex>
 #include <sstream>
 
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "util.h"
 
@@ -24,6 +27,13 @@ constexpr std::uintmax_t kMaxWriteBytes = 8u << 20;  // 8 MiB per fs.write
 constexpr std::uintmax_t kMaxSearchFileBytes = 2u << 20;
 
 bool is_binary(const std::string& s) { return s.find('\0') != std::string::npos; }
+
+// fs.write, fs.edit and fs.delete read the file, check its revision and change it under this one lock, so two threads of
+// this process (two MCP calls, two chats) cannot both pass the check and then overwrite each other.
+std::mutex& file_change_mutex() {
+    static std::mutex m;
+    return m;
+}
 
 // fs.list and fs.search skip the tools' folders (.factoria and the version-control folder), except the scratch folder
 // `.factoria/tmp` (fa::fs::kScratchDir), whose files commands may create and delete, so they can be listed there.
@@ -180,6 +190,57 @@ std::string mask_project_secrets(std::string_view text) {
     return rewrite_secret_values(text, [](const std::string& v) { return v.empty() ? v : std::string(kHiddenSecret); });
 }
 
+// The file revision: the first 16 hex characters of the sha256 of the bytes as stored (CRLF and all).
+std::string file_revision(std::string_view bytes) { return sha256_hex(bytes).substr(0, 16); }
+
+[[noreturn]] void fail_stale(const std::string& rel, const std::string& message, const std::string* current,
+                             bool masked) {
+    std::string hint =
+        "Read the file again with fs.read, re-apply your change to what it holds now and retry with the new "
+        "revision.";
+    if (current && is_binary(*current)) {
+        hint += " Current file: binary file, " + std::to_string(current->size()) + " bytes, revision " +
+                file_revision(*current) + ".";
+    } else if (current) {
+        std::string head = masked ? mask_project_secrets(*current) : *current;
+        if (head.size() > 2048) head = head.substr(0, 2048) + "...";
+        hint += " Current content (first 2 KB): " + head;
+    } else {
+        hint += " The file does not exist now.";
+    }
+    (void)rel;
+    fail("stale_revision", message, hint);
+}
+
+// Checks `expectedRevision` against the bytes on disk (`current`, nullptr when the file is missing). Absent: nothing
+// is checked. A string: the file must exist with that revision. null (only where `allowNull`): the file must not exist.
+void check_expected_revision(const Json& args, const std::string& rel, const std::string* current, bool allowNull,
+                             bool masked) {
+    auto it = args.find("expectedRevision");
+    if (it == args.end()) return;
+    if (it->is_null()) {
+        if (!allowNull)
+            fail("invalid_argument", "expectedRevision must be a string here, not null.",
+                 "null (the file must not exist yet) is only for fs.write; pass the 'revision' that fs.read returned.");
+        if (current)
+            fail_stale(rel,
+                       "'" + rel + "' already exists (revision " + file_revision(*current) +
+                           "), but expectedRevision null asked to create it.",
+                       current, masked);
+        return;
+    }
+    if (!it->is_string())
+        fail("invalid_argument", "expectedRevision must be a string.",
+             "Pass the 'revision' that fs.read or the last fs.write returned (16 hex characters).");
+    const std::string want = it->get<std::string>();
+    if (!current)
+        fail_stale(rel, "'" + rel + "' does not exist, but expectedRevision " + want + " was given.", nullptr, masked);
+    const std::string have = file_revision(*current);
+    if (want != have)
+        fail_stale(rel, "'" + rel + "' is at revision " + have + ", not " + want + ": it changed since you read it.",
+                   current, masked);
+}
+
 bool is_project_file_path(std::string_view rel) {
     // Any file called factoria.json, not only the one at the root: a project inside the project (an example, a copy) holds
     // a real secret just the same.
@@ -275,7 +336,13 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "any file called factoria.json (the project's, or one of a project inside it) the value of "
             "storage.encryptionSecret (the key that seals the game's saves) is "
             "shown as \"(hidden)\", here and in fs.search; fs.write of a file that says \"(hidden)\" keeps the "
-            "real secret.";
+            "real secret. The result's `revision` (16 hex characters: the sha256 of the file's bytes as stored, line "
+            "endings included, of the whole file even for a line range) is what fs.write, fs.edit and fs.delete take "
+            "as "
+            "expectedRevision, so a change made by another chat since you read the file is not overwritten. A text "
+            "file "
+            "up to 1 MiB gets its `revision` here; a larger or binary one cannot be read by fs.read, so its revision "
+            "comes only from the result of the fs.write or fs.edit that last changed it.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"properties",
@@ -312,7 +379,8 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
                                  {"content", content},
                                  {"startLine", start},
                                  {"totalLines", total},
-                                 {"bytes", text->size()}});
+                                 {"bytes", text->size()},
+                                 {"revision", file_revision(*text)}});
         });
     }
     // --------------------------------------------------------------- write
@@ -331,7 +399,15 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "and a warning is returned if invalid; run project.validate afterwards. The file is replaced atomically (a "
             "temporary file is renamed over it), so hot reload never reads a half-written file. Writing into "
             ".factoria/ is refused except "
-            ".factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save).";
+            ".factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save). Every write "
+            "returns the "
+            "file's new `revision`. With expectedRevision (a revision from fs.read, or null for \"the file must not "
+            "exist yet\") a file that changed since is not overwritten: stale_revision. The check and the write use "
+            "the "
+            "same bytes read once, under one lock that fs.edit and fs.delete share, so two calls of this process "
+            "cannot both pass the check; another process (a git checkout, an editor) can still change the "
+            "file "
+            "between the check and the rename.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"properties",
@@ -343,7 +419,15 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
                                               {"default", "utf8"},
                                               {"description", "\"utf8\" writes content as text; \"base64\" decodes it "
                                                               "and writes the bytes (images, audio)."}})},
-                   {"overwrite", bool_prop("Allow replacing an existing file.", true)}})},
+                   {"overwrite", bool_prop("Allow replacing an existing file.", true)},
+                   {"expectedRevision",
+                    Json::object(
+                        {{"type", Json::array({"string", "null"})},
+                         {"description",
+                          "The `revision` fs.read (or the last write) returned. A string: the write only happens "
+                          "if the file still has that revision, else the call fails with stale_revision and the "
+                          "hint holds the file's current first 2 KB. null: create-only, fails with stale_revision "
+                          "if the file already exists (two chats cannot both create it). Absent: no check."}})}})},
              {"required", Json::array({"path", "content"})}});
         registry.add(info, [projectDir](const Json& args) {
             stdfs::path root = root_of(projectDir);
@@ -383,16 +467,30 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             if (content.size() > kMaxWriteBytes) fail("too_large", "Content larger than 8 MiB.");
             std::error_code ec;
             bool existed = stdfs::exists(os(p), ec);
-            if (is_project_file_path(r) && content.find(kHiddenSecret) != std::string::npos) {
-                auto old = tooling_detail::read_file(p);
-                content = keep_hidden_secret(content, old ? *old : std::string());
-            }
             if (stdfs::is_directory(os(p), ec)) fail("invalid_argument", "'" + rel + "' is a directory.");
+            std::lock_guard<std::mutex> changing(file_change_mutex());
+            // One read of what is on disk serves the revision check and the hidden secret.
+            std::optional<std::string> old;
+            if (existed) old = tooling_detail::read_file(p);
+            if (existed && !old && args.contains("expectedRevision"))  // locked or unreadable: not a missing file
+                fail("failed", "Cannot read '" + rel + "' to check its revision.",
+                     "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                     "retry.");
+            // factoria.json holds the storage secret that fs.read hides: replacing a file that exists but cannot be read would
+            // drop the real secret (there is nothing to put it back from), so it is an error like fs.edit's, not a fresh write.
+            if (existed && !old && is_project_file_path(r))
+                fail("failed", "Cannot read '" + rel + "' to keep its hidden storage secret before replacing it.",
+                     "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                     "retry.");
+            check_expected_revision(args, r, old ? &*old : nullptr, /*allowNull=*/true, is_project_file_path(r));
+            if (is_project_file_path(r) && content.find(kHiddenSecret) != std::string::npos)
+                content = keep_hidden_secret(content, old ? *old : std::string());
             if (existed && !arg_bool(args, "overwrite", true))
                 fail("exists", "'" + rel + "' already exists.", "Pass overwrite=true or choose another path.");
             std::string err;
             if (!tooling_detail::write_file(p, content, &err)) fail("failed", err);
-            Json out = Json::object({{"path", r}, {"bytes", content.size()}, {"created", !existed}});
+            Json out = Json::object(
+                {{"path", r}, {"bytes", content.size()}, {"created", !existed}, {"revision", file_revision(content)}});
             if (ends_with(r, ".json")) {
                 auto parsed = parse_json(content, r);
                 if (!parsed.ok()) out["warning"] = "File written but is not valid JSON: " + parsed.error().to_string();
@@ -413,13 +511,20 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "Same write rule as fs.write (inside .factoria/ only .factoria/tmp/ may be edited). In a factoria.json the "
             "text "
             "is matched as fs.read shows it, with storage.encryptionSecret as \"(hidden)\": an edit that leaves "
-            "\"(hidden)\" as the secret keeps the real one.";
+            "\"(hidden)\" as the secret keeps the real one. With expectedRevision (the `revision` of fs.read or of the "
+            "last "
+            "write) the edit only happens if the file still has it, else stale_revision with the file's current first "
+            "2 KB; the result carries the new `revision`.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"properties", Json::object({{"path", path_prop("write", "Project-relative file path.")},
                                           {"find", str_prop("Exact text to find (whitespace-sensitive).")},
                                           {"replace", str_prop("Replacement text (may be empty to delete).")},
-                                          {"replaceAll", bool_prop("Replace every occurrence.", false)}})},
+                                          {"replaceAll", bool_prop("Replace every occurrence.", false)},
+                                          {"expectedRevision",
+                                           str_prop("The `revision` fs.read or the last write returned; the edit fails "
+                                                    "with stale_revision if the file has changed since. Absent: no "
+                                                    "check.")}})},
              {"required", Json::array({"path", "find", "replace"})}});
         registry.add(info, [projectDir](const Json& args) {
             stdfs::path root = root_of(projectDir);
@@ -429,10 +534,18 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
                 fail("invalid_argument", "'find' must not be empty.", "Use fs.write to create or replace whole files.");
             stdfs::path p = resolve_writable_or_throw(projectDir, rel);
             std::string r = rel_of(root, p);
+            std::lock_guard<std::mutex> changing(file_change_mutex());
             auto text = tooling_detail::read_file(p);
-            if (!text)
+            if (!text) {
+                std::error_code existsEc;
+                if (stdfs::exists(os(p), existsEc))
+                    fail("failed", "Cannot read '" + rel + "'.",
+                         "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                         "retry.");
                 fail("not_found", "File '" + rel + "' does not exist.", "Use fs.list, or fs.write to create it.");
+            }
             if (is_binary(*text)) fail("binary_file", "'" + rel + "' is a binary file.");
+            check_expected_revision(args, r, &*text, /*allowNull=*/false, is_project_file_path(r));
             // In factoria.json the match runs on what fs.read shows, with the secret as "(hidden)": a `find` that tried a
             // prefix of the real secret would otherwise tell by "matched" or "not found" whether it was right.
             const bool isProject = is_project_file_path(r);
@@ -468,7 +581,8 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             if (isProject && out.find(kHiddenSecret) != std::string::npos) out = keep_hidden_secret(out, realText);
             std::string err;
             if (!tooling_detail::write_file(p, out, &err)) fail("failed", err);
-            Json res = Json::object({{"path", r}, {"replacements", all ? positions.size() : size_t(1)}});
+            Json res = Json::object(
+                {{"path", r}, {"replacements", all ? positions.size() : size_t(1)}, {"revision", file_revision(out)}});
             if (ends_with(r, ".json")) {
                 auto parsed = parse_json(out, r);
                 if (!parsed.ok()) res["warning"] = "File is no longer valid JSON: " + parsed.error().to_string();
@@ -574,11 +688,17 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "Folders need recursive=true. factoria.json and ENGINE_FEEDBACK.json cannot be deleted. Not undoable "
             "unless the project is under version control. Inside .factoria/ (screenshots, saves, AI transcripts) "
             "only the scratch folder .factoria/tmp/ can be deleted, the same folder fs.write and scene.save may "
-            "write to. Example: {\"path\":\"scripts/old.js\"} or {\"path\":\".factoria/tmp\",\"recursive\":true}";
+            "write to. With expectedRevision (the `revision` of fs.read) a file that changed since is not deleted: "
+            "stale_revision; it applies to a file, not to a folder. Example: {\"path\":\"scripts/old.js\"} or "
+            "{\"path\":\".factoria/tmp\",\"recursive\":true}";
         info.inputSchema = Json::object(
             {{"type", "object"},
-             {"properties", Json::object({{"path", path_prop("write", "Project-relative path.")},
-                                          {"recursive", bool_prop("Delete a folder and everything in it.", false)}})},
+             {"properties",
+              Json::object({{"path", path_prop("write", "Project-relative path.")},
+                            {"recursive", bool_prop("Delete a folder and everything in it.", false)},
+                            {"expectedRevision", str_prop("The `revision` fs.read returned; the delete fails with "
+                                                          "stale_revision if the file has changed since. Files only. "
+                                                          "Absent: no check.")}})},
              {"required", Json::array({"path"})}});
         registry.add(info, [projectDir](const Json& args) {
             stdfs::path root = root_of(projectDir);
@@ -591,12 +711,24 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             std::error_code ec;
             if (!stdfs::exists(stdfs::symlink_status(os(p), ec))) fail("not_found", "'" + rel + "' does not exist.");
             if (stdfs::is_directory(os(p), ec) && !stdfs::is_symlink(os(p), ec)) {
+                if (args.contains("expectedRevision"))
+                    fail("invalid_argument", "expectedRevision applies to files, and '" + rel + "' is a folder.",
+                         "Leave expectedRevision out to delete a folder.");
                 if (!arg_bool(args, "recursive", false))
                     fail("invalid_argument", "'" + rel + "' is a folder.",
                          "Pass recursive=true to delete it with its contents.");
                 auto n = fs::remove_tree(p, ec);
                 if (ec) fail("failed", "Delete failed: " + ec.message());
                 return Json::object({{"path", r}, {"deleted", n}});
+            }
+            std::lock_guard<std::mutex> changing(file_change_mutex());
+            if (args.contains("expectedRevision")) {
+                auto cur = tooling_detail::read_file(p);
+                if (!cur)  // it exists (checked above) but cannot be read: not a missing file
+                    fail("failed", "Cannot read '" + rel + "' to check its revision.",
+                         "Close the program that has it open (a locked file on Windows) or check its permissions, then "
+                         "retry.");
+                check_expected_revision(args, r, cur ? &*cur : nullptr, /*allowNull=*/false, is_project_file_path(r));
             }
             fs::remove_file(os(p), ec);
             if (ec) fail("failed", "Delete failed: " + ec.message());

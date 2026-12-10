@@ -508,3 +508,153 @@ TEST_CASE("MainThreadQueue: a sliced command from one run is not overwritten by 
     CHECK(rb.ok);
     CHECK(ran == std::vector<std::string>{"long.a", "long.b"});
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FolderLocks (limits.folderLocks)
+
+namespace {
+// What the editor does before a command of a run executes: the files the command writes, then the lock of their folders.
+std::optional<FolderLockHit> try_write(FolderLocks& locks, const std::string& run, const std::string& command,
+                                       const Json& args) {
+    return locks.acquire(run, command_touched_files(command, args, Json(), false, false, "scenes/main.scene.json", ""));
+}
+}  // namespace
+
+TEST_CASE("FolderLocks: the folder of a file is its directory, and the project root is a folder of its own") {
+    CHECK(lock_folder_of("scripts/menu.js") == "scripts");
+    CHECK(lock_folder_of("assets/ui/button.png") == "assets/ui");
+    CHECK(lock_folder_of("factoria.json").empty());
+    CHECK(lock_folder_label("") == "the project root");
+    CHECK(lock_folder_label("scripts") == "scripts/");
+    FolderLocks l;
+    CHECK_FALSE(l.acquire("a", {"factoria.json"}));
+    CHECK_FALSE(l.acquire("b", {"scripts/x.js"}));  // the root is not the parent of the others
+    CHECK_FALSE(l.acquire("b", {"assets/ui/a.png"}));
+    CHECK_FALSE(l.acquire("a", {"assets/b.png"}));  // assets/ui is held, assets is a different folder
+    auto hit = l.acquire("a", {"other.json"});      // a holds the root already: its own lock never refuses it
+    CHECK_FALSE(hit);
+    hit = l.acquire("b", {"factoria.json"});
+    REQUIRE(hit);
+    CHECK(hit->folder.empty());
+    CHECK(hit->holder == "a");
+}
+
+TEST_CASE(
+    "FolderLocks: a second run that writes in a folder another run holds is refused, with a message that teaches") {
+    FolderLocks l;
+    CHECK_FALSE(try_write(l, "a", "fs.write", Json::object({{"path", "scripts/menu.js"}, {"content", "x"}})));
+    auto hit = try_write(l, "b", "fs.edit", Json::object({{"path", "scripts/player.js"}}));
+    REQUIRE(hit);
+    CHECK(hit->folder == "scripts");
+    CHECK(hit->holder == "a");
+    const std::string msg = folder_lock_message("Fix the menu", hit->folder, "fs.edit");
+    CHECK(msg.find("Fix the menu") != std::string::npos);
+    CHECK(msg.find("scripts/") != std::string::npos);
+    CHECK(msg.find("fs.edit was not run") != std::string::npos);
+    const std::string hint = folder_lock_hint(hit->folder);
+    CHECK(hint.find("another folder") != std::string::npos);
+    CHECK(hint.find("Release") != std::string::npos);
+    CHECK(hint.find("limits.folderLocks") != std::string::npos);
+    // The refused run took nothing, not even the other folders of the same call.
+    CHECK(l.held("b").empty());
+    CHECK(try_write(l, "b", "fs.write", Json::object({{"path", "scripts/x.js"}, {"to", "scenes/y.scene.json"}})));
+    CHECK(l.held("b").empty());
+    CHECK(l.holder("scenes").empty());
+}
+
+TEST_CASE("FolderLocks: different folders pass") {
+    FolderLocks l;
+    CHECK_FALSE(try_write(l, "a", "fs.write", Json::object({{"path", "scripts/menu.js"}})));
+    CHECK_FALSE(try_write(l, "b", "fs.write", Json::object({{"path", "scenes/level.scene.json"}})));
+    CHECK_FALSE(try_write(l, "a", "fs.write", Json::object({{"path", "scripts/other.js"}})));  // its own folder again
+    CHECK(l.held("a") == std::vector<std::string>{"scripts"});
+    CHECK(l.held("b") == std::vector<std::string>{"scenes"});
+    // A command that writes nothing a path names takes no lock.
+    CHECK_FALSE(try_write(l, "c", "game.step", Json::object({{"frames", 3}})));
+    CHECK(l.held("c").empty());
+}
+
+TEST_CASE("FolderLocks: the locks end with the run, and the person can release one earlier") {
+    FolderLocks l;
+    CHECK_FALSE(l.acquire("a", {"scripts/a.js", "scenes/a.scene.json"}));
+    CHECK(l.acquire("b", {"scenes/b.scene.json"}));
+    // Release of one folder: only the holder's, only if it holds it.
+    CHECK_FALSE(l.release("b", "scenes"));
+    CHECK(l.release("a", "scenes"));
+    CHECK_FALSE(l.release("a", "scenes"));
+    CHECK_FALSE(l.acquire("b", {"scenes/b.scene.json"}));
+    CHECK(l.acquire("a", {"scripts/b.js"}) == std::nullopt);  // a still holds scripts
+    CHECK(l.acquire("b", {"scripts/c.js"}));
+    // The run ended (done, stopped or failed): everything it held goes, nobody else's.
+    l.release_run("a");
+    CHECK(l.held("a").empty());
+    CHECK(l.held("b") == std::vector<std::string>{"scenes"});
+    CHECK_FALSE(l.acquire("b", {"scripts/c.js"}));
+    l.release_run("b");
+    CHECK(l.holder("scenes").empty());
+}
+
+TEST_CASE("FolderLocks: take_free takes what nobody holds and never refuses") {
+    FolderLocks l;
+    CHECK_FALSE(l.acquire("a", {"scripts/a.js"}));
+    l.take_free("b", {"scripts/b.js", "scenes/b.scene.json"});  // the write already happened
+    CHECK(l.holder("scripts") == "a");
+    CHECK(l.holder("scenes") == "b");
+}
+
+TEST_CASE("FolderLocks: a directory entry locks the folder itself, not the one it lives in") {
+    FolderLocks l;
+    CHECK_FALSE(l.acquire("a", {"scripts/"}));
+    CHECK(l.holder("scripts") == "a");
+    CHECK(l.holder("").empty());  // the project root stays free
+    CHECK_FALSE(l.acquire("b", {"factoria.json"}));
+    CHECK(l.acquire("b", {"scripts/x.js"}));  // a file in the held folder is refused
+    CHECK(lock_folder_of("assets/ui/") == "assets/ui");
+}
+
+TEST_CASE("FolderLocks: Scripts/ and scripts/ are one folder on a case-insensitive host, two on a case-sensitive one") {
+    FolderLocks ci(true), cs(false);
+    CHECK_FALSE(ci.acquire("a", {"Scripts/menu.js"}));
+    const auto hit = ci.acquire("b", {"scripts/player.js"});
+    REQUIRE(hit);
+    CHECK(hit->holder == "a");
+    CHECK(hit->folder == "Scripts");  // as the holder spelled it, for the message
+    CHECK(ci.holder("SCRIPTS") == "a");
+    CHECK(ci.release("a", "scripts"));
+    CHECK_FALSE(ci.acquire("b", {"scripts/player.js"}));
+    CHECK_FALSE(cs.acquire("a", {"Scripts/menu.js"}));
+    CHECK_FALSE(cs.acquire("b", {"scripts/player.js"}));
+}
+
+TEST_CASE("FolderLocks: acquire reports the folders it took, so a call that fails can give them back") {
+    FolderLocks l;
+    std::vector<std::string> taken;
+    CHECK_FALSE(l.acquire("a", {"scripts/a.js", "scenes/a.scene.json"}, &taken));
+    CHECK(taken == std::vector<std::string>{"scenes", "scripts"});
+    taken.clear();
+    CHECK_FALSE(l.acquire("a", {"scripts/b.js", "assets/b.png"}, &taken));  // scripts was already the run's
+    CHECK(taken == std::vector<std::string>{"assets"});
+    for (const std::string& f : taken) CHECK(l.release("a", f));
+    CHECK(l.held("a") == std::vector<std::string>{"scenes", "scripts"});
+}
+
+TEST_CASE("command_touched_files: a path a command only reads is not a change") {
+    // by name
+    CHECK(command_touched_files("scene.load", Json::object({{"path", "scenes/a.scene.json"}}), Json(), false, false, "",
+                                "")
+              .empty());
+    CHECK(command_touched_files("project.test", Json::object({{"files", Json::array({"tests/a.test.js"})}}), Json(),
+                                false, false, "", "")
+              .empty());
+    // by the schema's x-fa-path
+    const Json schema = Json::parse(
+        R"({"type":"object","properties":{"path":{"type":"string","x-fa-path":"read"},"to":{"type":"string","x-fa-path":"write"}}})");
+    const Json args = Json::object({{"path", "assets/in.wav"}, {"to", "assets/out.ogg"}});
+    CHECK(command_touched_files("assets.convert_audio", args, Json(), false, false, "", "", &schema) ==
+          std::vector<std::string>{"assets/out.ogg"});
+    // without the schema both count (the old behaviour)
+    CHECK(command_touched_files("assets.convert_audio", args, Json(), false, false, "", "").size() == 2);
+    // a result that echoes the read path does not count either
+    CHECK(command_touched_files("assets.convert_audio", args, Json::object({{"path", "assets/in.wav"}}), false, false,
+                                "", "", &schema) == std::vector<std::string>{"assets/out.ogg"});
+}

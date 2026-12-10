@@ -49,6 +49,9 @@ struct CliRunRequest {
     // it runs from its shell refuse what the role could not do (CommandCapabilityFloor; cli_process_environment). The editor's own
     // MCP endpoint (mcpUrl) enforces the role's set itself.
     std::string role;
+    // The depth of an agent that the `factoria mcp` this CLI starts would start with ai_run: the CLI's own depth plus one. It goes to
+    // that server as FACTORIA_AGENT_DEPTH (kAgentDepthEnvVar), where ai.run refuses a depth above limits.maxAgentDepth.
+    int agentDepth = 1;
     CapabilitySet capabilities = capability_sets::agent();
     // The user's external tool servers (ai.json "mcpServers") this run's role may use, with their keys filled in. Claude Code
     // gets them in the {mcp_config} file and `mcp__<name>` in --allowedTools; Codex (default argv) gets `-c mcp_servers.<name>.*`
@@ -173,6 +176,9 @@ inline constexpr long long kMcpToolTimeoutMs = kClaudeCodeMcpToolTimeoutMs;  // 
 Json make_mcp_config(const std::string& projectDir, const std::string& factoriaCommand, const std::string& mcpUrl = {},
                      const std::vector<ResolvedToolServer>& servers = {},
                      const std::map<std::string, std::string>& factoriaEnv = {});
+
+// The environment variable that carries the depth of the agent that ai.run starts (set by cli_capability_env, read by ai.run).
+inline constexpr const char* kAgentDepthEnvVar = "FACTORIA_AGENT_DEPTH";
 
 // The variables that hand a role's capabilities to the `factoria` a CLI agent starts: FACTORIA_CAPABILITIES (the set of the
 // request, narrowed by `calling`, the provider's own value and the process environment), FACTORIA_ROLE (when the request has

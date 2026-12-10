@@ -120,9 +120,10 @@ model of the old provider means nothing on the new one). What the file may hold:
 | Key | What it does |
 |---|---|
 | `roles.<role>` | `enabled`, `provider`, `model`, `effort`, `maxTokens`, `maxContextTokens`, `toolGroups` (see [Roles](#roles)); a role absent from the file keeps your value |
-| `limits` | `maxTurns`, `maxCostUsd`, `maxTotalTokens`, `stuckAfterSeconds`, `maxConcurrentRuns`, `askAboveUsd` and `maxAssetCostUsd.perRun` / `.perDay` ([AI_COSTS.md](../AI_COSTS.md#asset-generation)), key by key |
+| `limits` | `maxTurns`, `maxCostUsd`, `maxTotalTokens`, `stuckAfterSeconds`, `maxConcurrentRuns`, `folderLocks`, `askAboveUsd`, `maxAgentDepth`, `escalateAfterFailures`, `maxEscalations` and `maxAssetCostUsd.perRun` / `.perDay` ([AI_COSTS.md](../AI_COSTS.md#asset-generation)), key by key |
 | `assets.<kind>` | `provider`, `model`, `voice` of one kind of asset (`image`, `sound`, `music`, `voice`, `model3d`); the file must name the provider when your `ai.json` has no route for that kind. It cannot remove a route |
 | `assetSources` | a category (`images`, `models`, `audio`, `fonts`, `other`) given here **replaces** that category of `ai.json`; `onlyListed` replaces yours |
+| `memory` | `consolidateEveryRuns` (default 20, `0` = never): every this many finished AI runs of the project its [memory](AI_PROVIDERS_EXTENSIONS.md#consolidating-the-memory) is tidied by `ai.memory_consolidate`'s pass (rules only); `consolidateWithModel` (default `false`): that automatic pass asks a text model too, which costs tokens |
 | `savers` | `loopGuard`, `loopGuardJudge`, `learnedToolGroups`, `projectFacts`, `retrospective` (with `retrospectiveSteps` and `retrospectiveCostUsd`), key by key (the learned tool groups and saved facts of a project go on working: they stay in `.factoria/ai/savers.json`) |
 | `mcpServers` | `true` or `false` per **name** of a tool server of your `ai.json`: `{"scenario": false}` turns Scenario off in this project |
 | `extensions` | `true` or `false` per name of one of your plugins, skills or hooks, by kind: `{"plugins": {"notes": false}}`. The project's own extensions stay in `.factoria/extensions.json` ([trust](AI_PROVIDERS_EXTENSIONS.md#trusting-a-projects-extensions)) |
@@ -280,6 +281,35 @@ nobody configured, outside FactorIA's roles, costs and live view. FactorIA start
 `--disallowedTools Agent,Task` (and `mcp__factoria__ai_review`, so the orchestrator cannot start a review either), and the
 orchestrator's prompt says to use `ai_run`. Codex has no such switch in its
 command line: there the rule is only in the prompt.
+
+**How deep agents delegate.** `limits.maxAgentDepth` (default 2, 0 to 5) says how many levels of agents there may be below the
+orchestrator: the orchestrator is depth 0, its sub-agents depth 1, and a session at depth `d` may delegate while `d <
+maxAgentDepth`. With 2 a worker may hand a part of its task to a fast agent, and that one may not delegate; with 1 only the
+orchestrator delegates (the behaviour before M87); with 0 nobody does. Past the limit `agent_delegate` answers
+`delegation_too_deep` with the limit and what to do. For a CLI agent the limit holds through `ai_run` only where the depth can travel: the CLI is started with
+`FACTORIA_AGENT_DEPTH` (its depth plus one) and the stdio `factoria mcp` it starts passes it to `ai.run`, which starts its role at
+that depth, refuses (`delegation_too_deep`) a depth above the limit and refuses `role: "orchestrator"` below depth 0. The editor's
+agents reach FactorIA over its HTTP endpoint instead, where the depth cannot travel (`ai.run` there reads the editor's own
+environment): so over that endpoint a CLI agent below depth 0 is not offered `ai_run` at all (it is in `--disallowedTools`), and
+a CLI orchestrator at depth 0 can still call `ai.run`, whose agents start at depth 0 (a worker, fast, artist or audio agent
+cannot delegate from there). A value of the variable that is not a whole number of 0 or more is ignored (depth 0) and `ai.run` says so in its `warnings`. The variable stops a model that loops; it does not stop a child process that sets it on purpose.
+Only the orchestrator delegates from a chat or from
+`factoria ai run`; below it any role except the critics and reviewers may.
+
+**Escalation to a stronger model.** When a role's run fails `limits.escalateAfterFailures` times in a row on the same task
+(default 2, 0 = never), the next attempt uses the next stronger model of the same provider, at most `limits.maxEscalations` steps
+(default 1). A *failure* is a run that ends in error, runs out of turns (`max_turns`) or is refused; a cancelled run, a run
+stopped by a cost or token limit and a finished one are not (a success resets the count), and neither is an error of the network
+or the account (no response, a dropped transfer, 401, 403, 404, 408, 429, 5xx, an overloaded provider): asking the same model
+again after those is not a model that was too weak. The *same task* is the same role with the exact same task text (character
+for character) inside one session, so it applies when an orchestrator hands the same task to the same role again; the same job
+worded differently starts a new count. The escalated attempt keeps the role's `effort` as it is (the engine does not translate it): the
+default `fast` role runs `haiku` at `max`, a level the stronger `sonnet` and `opus` models of the same line take too. The order
+of strength is in the engine (`model_strength_order`): Anthropic and Claude Code `haiku` < `sonnet` < `opus` (an alias or a full
+name, `claude-sonnet-5-5` becomes `claude-opus-5-5`), OpenAI-compatible and Codex `gpt-5-nano` < `gpt-5-mini` < `gpt-5`. It never
+crosses to another provider, and a model it does not know (or the strongest one) is not escalated: the run's log says so once.
+An escalation is an Info event ("Escalating worker from X to Y: 2 failures in a row on this task (last: ...)"), a line at the top
+of the sub-agent's report to the orchestrator, and `escalations: [{role, from, to, why}]` in the run's result.
 
 `ai_run` blocks: the orchestrator's tool call returns when the sub-agent has finished, which can take many minutes, and the
 orchestrator is told so (it waits for the result and never promises to continue later or polls with Bash). While it runs:

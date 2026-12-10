@@ -75,6 +75,27 @@ TEST_CASE("project settings: the embedded schema is valid and accepts the docume
     CHECK_FALSE(validate_project_settings_json(Json::parse(R"({"roles": {"artist": {"effort": "huge"}}})")).empty());
 }
 
+TEST_CASE("project settings: the escalation and depth limits are in the schema and the resolved view") {
+    CHECK(validate_project_settings_json(
+              Json::parse(R"({"limits": {"maxAgentDepth": 1, "escalateAfterFailures": 0, "maxEscalations": 3}})"))
+              .empty());
+    CHECK_FALSE(validate_project_settings_json(Json::parse(R"({"limits": {"maxAgentDepth": -1}})")).empty());
+    CHECK_FALSE(validate_project_settings_json(Json::parse(R"({"limits": {"maxEscalations": "many"}})")).empty());
+    CHECK_FALSE(validate_project_settings_json(Json::parse(R"({"limits": {"escalateAfterFalures": 1}})")).empty());
+    Setup s;
+    auto before = s.resolve();
+    REQUIRE(before);
+    CHECK(before->source_of("/limits/maxAgentDepth") == SettingSource::Default);
+    REQUIRE(
+        s.save(Json::parse(R"({"limits": {"maxAgentDepth": 1, "escalateAfterFailures": 0, "maxEscalations": 3}})")));
+    auto r = s.resolve();
+    REQUIRE(r);
+    CHECK(r->config.limits.maxAgentDepth == 1);
+    CHECK(r->config.limits.escalateAfterFailures == 0);
+    CHECK(r->config.limits.maxEscalations == 3);
+    CHECK(r->source_of("/limits/maxEscalations") == SettingSource::Project);
+}
+
 TEST_CASE("project settings: a project without the file runs exactly as before and nothing is written") {
     Setup s;
     auto user = load_config(s.ai, kNoEnv);
@@ -622,6 +643,19 @@ TEST_CASE("project settings: an invalid ai.json is the user's error, not the pro
     auto r = s.resolve();
     REQUIRE_FALSE(r);
     CHECK(has(r.error().message, s.ai));
+}
+
+TEST_CASE("project settings: limits.folderLocks is on by default and a project can turn it off") {
+    Setup s;
+    auto before = s.resolve();
+    REQUIRE(before);
+    CHECK(before->config.limits.folderLocks);
+    CHECK(before->source_of("/limits/folderLocks") == SettingSource::Default);
+    REQUIRE(s.save(Json::parse(R"({"limits": {"folderLocks": false}})")));
+    auto r = s.resolve();
+    REQUIRE(r);
+    CHECK_FALSE(r->config.limits.folderLocks);
+    CHECK(r->source_of("/limits/folderLocks") == SettingSource::Project);
 }
 
 TEST_CASE("project settings: the asset cost limits are nested, merge leaf by leaf with the user's, and an AI-written "

@@ -1057,6 +1057,24 @@ Result<AiConfig> parse_config(const Json& j, std::string_view sourceName) {
             cfg.limits.maxAssetCostPerDayUsd = num(*ac, "perDay", cfg.limits.maxAssetCostPerDayUsd);
         }
         cfg.limits.askAboveUsd = num(*l, "askAboveUsd", cfg.limits.askAboveUsd);
+        if (const Json* fl = child(*l, "folderLocks"); fl && fl->is_boolean()) cfg.limits.folderLocks = fl->get<bool>();
+        cfg.limits.maxAgentDepth =
+            static_cast<int>(std::clamp(num(*l, "maxAgentDepth", cfg.limits.maxAgentDepth), -1e6, 1e6));
+        cfg.limits.escalateAfterFailures =
+            static_cast<int>(std::clamp(num(*l, "escalateAfterFailures", cfg.limits.escalateAfterFailures), -1e6, 1e6));
+        cfg.limits.maxEscalations =
+            static_cast<int>(std::clamp(num(*l, "maxEscalations", cfg.limits.maxEscalations), -1e6, 1e6));
+        const auto bring_in = [&](const char* key, int& value, int lo, int hi) {
+            if (value >= lo && value <= hi) return;
+            const int used = std::clamp(value, lo, hi);
+            cfg.warnings.push_back(std::string(sourceName) + ": limits." + key + " is " + std::to_string(value) +
+                                   "; it runs from " + std::to_string(lo) + " to " + std::to_string(hi) + ", so " +
+                                   std::to_string(used) + " is used.");
+            value = used;
+        };
+        bring_in("maxAgentDepth", cfg.limits.maxAgentDepth, 0, kMaxAgentDepthCap);
+        bring_in("escalateAfterFailures", cfg.limits.escalateAfterFailures, 0, 100);
+        bring_in("maxEscalations", cfg.limits.maxEscalations, 0, kMaxEscalationsCap);
         if (cfg.limits.maxConcurrentRuns < 1 || cfg.limits.maxConcurrentRuns > kMaxConcurrentRunsCap) {
             cfg.warnings.push_back(std::string(sourceName) + ": limits.maxConcurrentRuns is " +
                                    std::to_string(cfg.limits.maxConcurrentRuns) + "; the editor runs between 1 and " +
@@ -1087,6 +1105,12 @@ Result<AiConfig> parse_config(const Json& j, std::string_view sourceName) {
                                   fa::did_you_mean(cfg.savers.loopGuardJudge, names));
             }
         }
+    }
+    if (const Json* mv = child(j, "memory"); mv && mv->is_object()) {
+        if (const Json* v = child(*mv, "consolidateEveryRuns"); v && v->is_number() && v->get<double>() >= 0)
+            cfg.memory.consolidateEveryRuns = static_cast<int>(std::min(v->get<double>(), 100000.0));
+        if (const Json* v = child(*mv, "consolidateWithModel"); v && v->is_boolean())
+            cfg.memory.consolidateWithModel = v->get<bool>();
     }
     (void)anyApiKey;
     // The programs get the file's list from the provider / server they start (no config is passed down to them).
@@ -1313,6 +1337,9 @@ Json config_to_json(const AiConfig& cfg, bool redactKeys) {
     }
     if (Json ext = extensions_to_json(cfg.extensions, true); !ext.empty()) out["extensions"] = std::move(ext);
     if (!cfg.savers.is_default()) out["savers"] = savers_to_json(cfg.savers);
+    if (!cfg.memory.is_default())
+        out["memory"] = Json::object({{"consolidateEveryRuns", cfg.memory.consolidateEveryRuns},
+                                      {"consolidateWithModel", cfg.memory.consolidateWithModel}});
     Json roles = Json::object();
     for (const auto& [name, r] : cfg.roles) {
         Json rj = Json::object();
@@ -1331,9 +1358,13 @@ Json config_to_json(const AiConfig& cfg, bool redactKeys) {
                                   {"maxTotalTokens", cfg.limits.maxTotalTokens},
                                   {"stuckAfterSeconds", cfg.limits.stuckAfterSeconds},
                                   {"maxConcurrentRuns", cfg.limits.maxConcurrentRuns},
+                                  {"folderLocks", cfg.limits.folderLocks},
                                   {"maxAssetCostUsd", Json::object({{"perRun", cfg.limits.maxAssetCostPerRunUsd},
                                                                     {"perDay", cfg.limits.maxAssetCostPerDayUsd}})},
-                                  {"askAboveUsd", cfg.limits.askAboveUsd}});
+                                  {"askAboveUsd", cfg.limits.askAboveUsd},
+                                  {"maxAgentDepth", cfg.limits.maxAgentDepth},
+                                  {"escalateAfterFailures", cfg.limits.escalateAfterFailures},
+                                  {"maxEscalations", cfg.limits.maxEscalations}});
     return out;
 }
 

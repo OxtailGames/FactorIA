@@ -1940,6 +1940,71 @@ Try a hook before relying on it: runs the handlers configured for `event` whose 
 | `input` | object | no | The event's own fields, e.g. {tool_name, tool_input} for PreToolUse, {command, args} for beforeCommand, {prompt} for UserPromptSubmit. Default {}. |
 | `role` | string | no | Whose entries count for the AI events (the engine's command events use every role's). Default "orchestrator". |
 
+### `ai.memory`
+
+Since 0.53.0.
+
+List the project memory: the facts, decisions and preferences the AI keeps about this project.
+
+Capabilities: read
+
+The AI keeps short entries about THIS project between chats in .factoria/ai/memory.json (gitignored; docs/AI_PROVIDERS_EXTENSIONS.md, Project memory). The newest entries are in the system prompt of the editor AI; this lists them all. Returns {entries:[{id, kind fact|decision|preference, text, links:[id], source user|ai|savers, created, lastSeen}], count, total}, newest lastSeen first. With deleted:true it lists the entries that were deleted lately (the last 200, newest deletion first) instead, each with deletedAt and reason; ai.memory_set {restore:id} brings one back. A memory file that cannot be read is an error with the JSON pointer of the problem; this command only reads and leaves the file where it is (the next ai.memory_set moves it aside as memory.json.broken and starts empty). Read-only. Example: {"kind":"decision","query":"palette","limit":10}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string ["fact","decision","preference"] | no | Only entries of this kind. |
+| `query` | string | no | Only entries whose text contains this (case-insensitive). |
+| `limit` | integer | no | At most this many entries (default: all). |
+| `deleted` | boolean | no | List the deleted entries (what ai.memory_set restore can bring back) instead of the live ones. Default false. |
+
+### `ai.memory_consolidate` (modifies state)
+
+Since 0.53.0.
+
+Tidy the project memory: merge duplicates, drop facts about things that are gone, link related entries.
+
+Capabilities: read, writeProject, network, process, spend
+
+One pass over .factoria/ai/memory.json. Rules, no model: entries of the same kind and source with the same text, or one inside the other as whole words, are merged (the older id stays; what a merge removes or rewrites is kept as deleted "merged into mem-N", restorable); a FACT that names a project file or command that is gone is dropped (skipped, with a note, when there is no factoria.json or most files are missing); entries naming the same file, command or `entity` are linked. With model:true (default) and an AI role, a text model also proposes merges and links, checked against the store (an invented or unseen id, or removing a user entry, is ignored and listed in `ignored`; a user's text never changes). The five newest old files are kept (memory.json.bak, .bak.1 ...). dryRun:true writes nothing. It also runs by itself every `memory.consolidateEveryRuns` finished runs (rules only unless `memory.consolidateWithModel`); agents do not get it (tokens). Returns {dryRun, changed, backup, merged, dropped, linked, ignored, notes, counts, modelUsed, modelNote, model, summary}. Example: {"dryRun":true}. Details: docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, "Consolidating the memory".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dryRun` | boolean | no | Only report what would change: no file is written, no backup. Default false. |
+| `model` | boolean | no | Also ask a text model for merges and links when an AI role can be reached. false: the rules only (free). Default true. |
+
+### `ai.memory_delete` (modifies state)
+
+Since 0.53.0.
+
+Delete an entry of the project memory (and the links to it); it can be restored.
+
+Capabilities: read, writeProject
+
+Removes the entry `id` from .factoria/ai/memory.json and the links other entries had to it. The entry is kept in the file's list of deleted entries (the last 200): ai.memory with deleted:true lists them and ai.memory_set {restore:id} brings one back. An unknown id is an error with a did-you-mean. Returns {id, deleted, restorable}. Example: {"id":"mem-3"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The entry's id, as ai.memory shows it. |
+
+### `ai.memory_set` (modifies state)
+
+Since 0.53.0.
+
+Remember a fact, decision or preference about this project, edit an entry of the memory, or restore a deleted one.
+
+Capabilities: read, writeProject
+
+Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> (any letter case, spaces allowed inside the brackets) is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. An edit WITHOUT `links` keeps the entry's links; `links:[]` clears them. `source` says who spoke: when an AI calls this command (an agent session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; `user` is only kept when the user's own call (the editor's Memory window, `factoria call`) passes it. `restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with deleted:true lists them); it needs no other field and the links other entries had to it do not come back. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | no | Edit this entry (an id from ai.memory). Leave out to add a new one. |
+| `kind` | string ["fact","decision","preference"] | no | fact: true about the project; decision: the user chose it; preference: how the user likes things done. Required unless restore is given. |
+| `text` | string | no | The statement, at most 1000 bytes. <private>...</private> spans are removed. Required unless restore is given. |
+| `links` | array | no | Ids of related entries. Left out on an edit: the links stay. []: no links. |
+| `source` | string ["user","ai"] | no | Who said it (default ai; an edit keeps the entry's source). An AI caller always gets ai. |
+| `restore` | string | no | The id of a deleted entry to bring back (ai.memory with deleted:true lists them). No other field is used. |
+
 ### `ai.models` (modifies state)
 
 List the models each AI provider offers (the values for roles.<role>.model).
@@ -2063,7 +2128,7 @@ Run an AI agent on a task in the current project (blocks until it finishes).
 
 Capabilities: read, writeProject, network, process, spend
 
-Uses the provider/model mapped to `role` in ~/.factoria/ai.json with this project's AI settings laid over it (the project's .factoria/ai/settings.json, once the user accepted it; ai.settings.get says what the project runs with) (default role orchestrator). CLI providers (claude-code, codex) run their own loop with the FactorIA MCP server attached; API providers run the built-in tool loop. An orchestrator that is itself a CLI agent delegates with this tool: role "worker" (code), "fast" (small edits), "artist" (all the art) or "audio" (all the sound) and a self-contained task; the result's finalText is the sub-agent's report. The roles artCritic and reviewer are refused here: only the user asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is refused too (error role_off): do that work yourself. Example: {"task":"Add a pause menu","role":"orchestrator","maxCostUsd":2}
+Uses the provider/model mapped to `role` in ~/.factoria/ai.json with this project's AI settings laid over it (the project's .factoria/ai/settings.json, once the user accepted it; ai.settings.get says what the project runs with) (default role orchestrator). CLI providers (claude-code, codex) run their own loop with the FactorIA MCP server attached; API providers run the built-in tool loop. An orchestrator that is itself a CLI agent delegates with this tool: role "worker" (code), "fast" (small edits), "artist" (all the art) or "audio" (all the sound) and a self-contained task; the result's finalText is the sub-agent's report. The roles artCritic and reviewer are refused here: only the user asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is refused too (error role_off): do that work yourself. An agent started by another agent counts one level deeper (FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. Example: {"task":"Add a pause menu","role":"orchestrator","maxCostUsd":2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5088,12 +5153,13 @@ Delete a file or folder from the project.
 
 Capabilities: read, writeProject
 
-Folders need recursive=true. factoria.json and ENGINE_FEEDBACK.json cannot be deleted. Not undoable unless the project is under version control. Inside .factoria/ (screenshots, saves, AI transcripts) only the scratch folder .factoria/tmp/ can be deleted, the same folder fs.write and scene.save may write to. Example: {"path":"scripts/old.js"} or {"path":".factoria/tmp","recursive":true}
+Folders need recursive=true. factoria.json and ENGINE_FEEDBACK.json cannot be deleted. Not undoable unless the project is under version control. Inside .factoria/ (screenshots, saves, AI transcripts) only the scratch folder .factoria/tmp/ can be deleted, the same folder fs.write and scene.save may write to. With expectedRevision (the `revision` of fs.read) a file that changed since is not deleted: stale_revision; it applies to a file, not to a folder. Example: {"path":"scripts/old.js"} or {"path":".factoria/tmp","recursive":true}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | Project-relative path. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `recursive` | boolean | no | Delete a folder and everything in it. Default false. |
+| `expectedRevision` | string | no | The `revision` fs.read returned; the delete fails with stale_revision if the file has changed since. Files only. Absent: no check. |
 
 ### `fs.edit` (modifies state)
 
@@ -5101,7 +5167,7 @@ Replace exact text in a file (must match exactly once unless replaceAll).
 
 Capabilities: read, writeProject
 
-Example: {"path":"scripts/player.js","find":"speed = 300","replace":"speed = 360"}. Fails if 'find' is not found or matches several places; include more surrounding text to make it unique. Same write rule as fs.write (inside .factoria/ only .factoria/tmp/ may be edited). In a factoria.json the text is matched as fs.read shows it, with storage.encryptionSecret as "(hidden)": an edit that leaves "(hidden)" as the secret keeps the real one.
+Example: {"path":"scripts/player.js","find":"speed = 300","replace":"speed = 360"}. Fails if 'find' is not found or matches several places; include more surrounding text to make it unique. Same write rule as fs.write (inside .factoria/ only .factoria/tmp/ may be edited). In a factoria.json the text is matched as fs.read shows it, with storage.encryptionSecret as "(hidden)": an edit that leaves "(hidden)" as the secret keeps the real one. With expectedRevision (the `revision` of fs.read or of the last write) the edit only happens if the file still has it, else stale_revision with the file's current first 2 KB; the result carries the new `revision`.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5109,6 +5175,7 @@ Example: {"path":"scripts/player.js","find":"speed = 300","replace":"speed = 360
 | `find` | string | yes | Exact text to find (whitespace-sensitive). |
 | `replace` | string | yes | Replacement text (may be empty to delete). |
 | `replaceAll` | boolean | no | Replace every occurrence. Default false. |
+| `expectedRevision` | string | no | The `revision` fs.read or the last write returned; the edit fails with stale_revision if the file has changed since. Absent: no check. |
 
 ### `fs.list`
 
@@ -5131,7 +5198,7 @@ Read a text file (optionally a line range).
 
 Capabilities: read
 
-Example: {"path":"scripts/player.js","startLine":1,"endLine":80}. Binary files are refused. Set numbered=true to get line numbers for fs.edit planning. In any file called factoria.json (the project's, or one of a project inside it) the value of storage.encryptionSecret (the key that seals the game's saves) is shown as "(hidden)", here and in fs.search; fs.write of a file that says "(hidden)" keeps the real secret.
+Example: {"path":"scripts/player.js","startLine":1,"endLine":80}. Binary files are refused. Set numbered=true to get line numbers for fs.edit planning. In any file called factoria.json (the project's, or one of a project inside it) the value of storage.encryptionSecret (the key that seals the game's saves) is shown as "(hidden)", here and in fs.search; fs.write of a file that says "(hidden)" keeps the real secret. The result's `revision` (16 hex characters: the sha256 of the file's bytes as stored, line endings included, of the whole file even for a line range) is what fs.write, fs.edit and fs.delete take as expectedRevision, so a change made by another chat since you read the file is not overwritten. A text file up to 1 MiB gets its `revision` here; a larger or binary one cannot be read by fs.read, so its revision comes only from the result of the fs.write or fs.edit that last changed it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5163,7 +5230,7 @@ Create or overwrite a file (text, or binary via base64; parent folders are creat
 
 Capabilities: read, writeProject
 
-Example: {"path":"scripts/enemy.js","content":"export default class ..."}. For binary files such as PNG sprites pass encoding="base64" and the base64 of the bytes as content (e.g. {"path":"sprites/hero.png","encoding":"base64","content":"iVBORw0KGgo..."}). For small changes to an existing file prefer fs.edit. .json files are checked for syntax and a warning is returned if invalid; run project.validate afterwards. The file is replaced atomically (a temporary file is renamed over it), so hot reload never reads a half-written file. Writing into .factoria/ is refused except .factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save).
+Example: {"path":"scripts/enemy.js","content":"export default class ..."}. For binary files such as PNG sprites pass encoding="base64" and the base64 of the bytes as content (e.g. {"path":"sprites/hero.png","encoding":"base64","content":"iVBORw0KGgo..."}). For small changes to an existing file prefer fs.edit. .json files are checked for syntax and a warning is returned if invalid; run project.validate afterwards. The file is replaced atomically (a temporary file is renamed over it), so hot reload never reads a half-written file. Writing into .factoria/ is refused except .factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save). Every write returns the file's new `revision`. With expectedRevision (a revision from fs.read, or null for "the file must not exist yet") a file that changed since is not overwritten: stale_revision. The check and the write use the same bytes read once, under one lock that fs.edit and fs.delete share, so two calls of this process cannot both pass the check; another process (a git checkout, an editor) can still change the file between the check and the rename.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5171,6 +5238,7 @@ Example: {"path":"scripts/enemy.js","content":"export default class ..."}. For b
 | `content` | string | yes | Full new file content (base64 text when encoding=base64). |
 | `encoding` | string ["utf8","base64"] | no | "utf8" writes content as text; "base64" decodes it and writes the bytes (images, audio). Default "utf8". |
 | `overwrite` | boolean | no | Allow replacing an existing file. Default true. |
+| `expectedRevision` | any | no | The `revision` fs.read (or the last write) returned. A string: the write only happens if the file still has that revision, else the call fails with stale_revision and the hint holds the file's current first 2 KB. null: create-only, fails with stale_revision if the file already exists (two chats cannot both create it). Absent: no check. |
 
 ## game
 
@@ -8799,6 +8867,27 @@ Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, r
 | `allowPlayerMismatch` | boolean | no | Bundle the player (the desktop factoria_player, the web factoria_player.wasm, the prebuilt Android and iOS libraries) even when it was built from another commit than this factoria (its build fingerprint differs or is missing). By default that export stops with an error, because an old player may lack what the game uses (components, script API) or fail to start; the CLI flag is --allow-player-mismatch. Rebuild both from one checkout instead when you can. Default false. |
 | `dryRun` | boolean | no | Only check whether the export can run (project, player or mobile mode, output folder, and the scan for secrets: with release a secret is the error a real export gives): returns the plan or the error, writes nothing. Default false. |
 
+### `project.graph`
+
+Since 0.53.0.
+
+Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks.
+
+Capabilities: read
+
+Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
+
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "song", "material", "string"...); the files a .gltf names in its buffers and images ("buffer", "image"), the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | A project file ("assets/hero.png"): returns what it uses and what uses it. |
+| `unused` | boolean | no | true: list the files no root reaches (roots in the result). |
+| `rename` | object | no | What a rename or move would break. |
+| `delete` | string | no | A file or folder (project-relative): returns the references that would point nowhere. |
+
 ### `project.graphics` (modifies state)
 
 Since 0.36.0.
@@ -9822,11 +9911,12 @@ Destroy an entity and its children.
 
 Capabilities: read, state
 
-Destruction is applied immediately when called outside a frame. Example: scene.destroy {"id":"coin_3"}
+Destruction is applied immediately when called outside a frame. With `expectedRevision` (the `revision` scene.get_entity returned) it is refused with code stale_revision when the entity changed since, and the hint carries the entity as it is now. Example: scene.destroy {"id":"coin_3"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Entity id (or name). |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check. |
 
 ### `scene.format` (modifies state)
 
@@ -9847,11 +9937,11 @@ A file that is not valid JSON is reported in `errors` with its file, line and co
 
 ### `scene.get_entity`
 
-Get one entity with every component field (including defaults and runtime values).
+Get one entity with every component field (including defaults and runtime values) and its revision.
 
 Capabilities: read
 
-Accepts the entity id or its name. Example: scene.get_entity {"id":"player"}
+Accepts the entity id or its name. `revision` is the entity's edit revision: a number that changes whenever a command, the editor's Inspector, undo or a script adds or removes a component, sets component fields, renames or re-ids it, enables or disables it or moves it in the hierarchy (not the movement that physics, feel and animation write every frame). Pass it as `expectedRevision` to scene.set_component, scene.remove_component, scene.set_parent or scene.destroy to refuse the edit when somebody else changed the entity since you read it. Example: scene.get_entity {"id":"player"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9885,11 +9975,11 @@ Its position is the map's TOP-LEFT corner (+Y up, like Tilemap everywhere; an is
 
 ### `scene.list_entities`
 
-List entities (id, name, tags, components) with optional filters.
+List entities (id, name, tags, components, revision) with optional filters.
 
 Capabilities: read
 
-Filters: name (substring, case-insensitive), tag (exact), component (name). limit defaults to 100. Use scene.get_entity for full data. Example: scene.list_entities {"tag":"enemy","limit":20}
+Filters: name (substring, case-insensitive), tag (exact), component (name). limit defaults to 100. Each entity carries its `revision` (see scene.get_entity). Use scene.get_entity for full data. Example: scene.list_entities {"tag":"enemy","limit":20}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9980,12 +10070,13 @@ Remove a component from an entity.
 
 Capabilities: read, state
 
-Transform and EntityInfo cannot be removed. Example: scene.remove_component {"id":"player","component":"Script"}
+Transform and EntityInfo cannot be removed. With `expectedRevision` (the `revision` scene.get_entity returned) it is refused with code stale_revision when the entity changed since, and the hint carries the component as it is now. Example: scene.remove_component {"id":"player","component":"Script"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `id` | string | yes |  |
-| `component` | string | yes |  |
+| `id` | string | yes | Entity id (or name). |
+| `component` | string | yes | Component name, e.g. Script. |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is removed and the call fails with stale_revision. Omitted: no check. |
 
 ### `scene.save` (modifies state)
 
@@ -10006,7 +10097,7 @@ Add a component to an entity (if missing) and set the given fields.
 
 Capabilities: read, state
 
-`fields` is a partial object; unspecified fields keep their value. A value outside a field's range (see api.components) is refused, and a bad field changes nothing: errors name the field, the allowed values and the range. A field with free-form JSON content (Script.props) is REPLACED as a whole by default; with `merge` true `fields` is an RFC 7386 JSON merge-patch instead: an object for such a field is merged into the current one recursively (keys you do not mention stay, a null value deletes the key), and a null for any other field resets it to its default. Example: scene.set_component {"id":"player","component":"Sprite","fields":{"color":"red"}}; change one prop and keep the rest: scene.set_component {"id":"level","component":"Script","fields":{"props":{"levelIndex":3,"oldProp":null}},"merge":true}. The scene's own settings are the component "SceneSettings", written with NO `id`: scene.set_component {"component":"SceneSettings","fields":{"skyMaterial":"materials/dusk.material.json"}}.
+`fields` is a partial object; unspecified fields keep their value. A value outside a field's range (see api.components) is refused, and a bad field changes nothing: errors name the field, the allowed values and the range. A field with free-form JSON content (Script.props) is REPLACED as a whole by default; with `merge` true `fields` is an RFC 7386 JSON merge-patch instead: an object for such a field is merged into the current one recursively (keys you do not mention stay, a null value deletes the key), and a null for any other field resets it to its default. Example: scene.set_component {"id":"player","component":"Sprite","fields":{"color":"red"}}; change one prop and keep the rest: scene.set_component {"id":"level","component":"Script","fields":{"props":{"levelIndex":3,"oldProp":null}},"merge":true}. The scene's own settings are the component "SceneSettings", written with NO `id`: scene.set_component {"component":"SceneSettings","fields":{"skyMaterial":"materials/dusk.material.json"}}. To not overwrite somebody else's change (another chat, the editor), read the entity first and pass its `revision` as `expectedRevision`: when the entity changed since, the call fails with code stale_revision, changes nothing and the hint carries the component as it is now; the result carries the new `revision`. Without it nothing is checked.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -10014,6 +10105,7 @@ Capabilities: read, state
 | `component` | string | yes | Component name, e.g. Transform, Sprite, RigidBody2D. |
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
 
 ### `scene.set_parent` (modifies state)
 
@@ -10025,7 +10117,7 @@ Capabilities: read, state
 
 `parent` null or "" makes it a root. By default (`keepWorldTransform` true) the entity stays where it is on screen: its local Transform is recomputed for the new parent; with false the local Transform is kept, so the entity moves with the new parent. Into a parent that lays its children out (a Panel with a `layout`, a ScrollList) a widget's Transform.position becomes [0, 0] and the result says `positionReset` true. The entity becomes the LAST child unless `index` says where; moving under the SAME parent changes only the order. A cycle is refused. Example: scene.set_parent {"id":"coin_3","parent":"chest"}
 
-The exception (with `keepWorldTransform` true, into a DIFFERENT parent that lays its children out) applies to a widget and to a screen-space Text, Sprite or Shape2D: the position goes to its slot, as the layout would have put it, rotation and scale are kept. That decision looks only at the child's component type and space (ui_layout_places): the layout skips an inactive child, and a Text with no text or a Sprite with no size, which therefore also get position [0, 0] without being placed. `index` counts the new parent's other children (0 = first; index 0 on the last child makes it first); an index below 0 or above the number of other children is refused, and `index` needs a parent (top-level order is creation order). Scene files keep the order. A parent that is the entity itself or one of its children is refused (a cycle), and so is an entity being destroyed this frame or a new parent being destroyed.
+The exception (with `keepWorldTransform` true, into a DIFFERENT parent that lays its children out) applies to a widget and to a screen-space Text, Sprite or Shape2D: the position goes to its slot, as the layout would have put it, rotation and scale are kept. That decision looks only at the child's component type and space (ui_layout_places): the layout skips an inactive child, and a Text with no text or a Sprite with no size, which therefore also get position [0, 0] without being placed. `index` counts the new parent's other children (0 = first; index 0 on the last child makes it first); an index below 0 or above the number of other children is refused, and `index` needs a parent (top-level order is creation order). Scene files keep the order. A parent that is the entity itself or one of its children is refused (a cycle), and so is an entity being destroyed this frame or a new parent being destroyed. With `expectedRevision` (the `revision` scene.get_entity returned for the moved entity) the move is refused with code stale_revision when that entity changed since; the hint carries the entity as it is now, and the result carries its new `revision`.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -10033,6 +10125,7 @@ The exception (with `keepWorldTransform` true, into a DIFFERENT parent that lays
 | `parent` | any | no | New parent's id (or name); null or empty = top level. |
 | `keepWorldTransform` | boolean | no | true = keep the world position, rotation and scale (the local Transform changes); false = keep the local Transform. Default true. |
 | `index` | integer | no | Place among the new parent's other children (0 = first). Omitted = last. Needs a parent. |
+| `expectedRevision` | integer | no | The moved entity's `revision` from scene.get_entity. Given and different from its current one: nothing moves and the call fails with stale_revision. Omitted: no check. |
 
 ### `scene.spawn` (modifies state)
 
@@ -11601,6 +11694,23 @@ TouchStick and TouchButton with touchOnly (the default) are drawn only while the
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `enabled` | boolean | no | true: force the touch interface on; false: back to following the real last input. Default true. |
+
+### `ui.lint`
+
+Since 0.53.0.
+
+Find the generic look in game menus: default font, one text size, identical buttons, low contrast, uneven spacing, colours outside the palette.
+
+Capabilities: read
+
+Loads each scene with UI, lays it out at the design size and checks its look against the `## UI` section of the project's DESIGN.md (fonts, type scale, spacing unit, button variants, palette, minimum contrast). Each finding has scene, entity, path, rect, rule, severity (warning/info), measured, expected and a concrete fix. Example: {"scene":"scenes/menu.scene.json"}
+
+Rules: `default-font` (a label with no `font`), `font-not-in-design`, `type-scale` (a fontSize off the scale), `no-hierarchy` (every label of the scene in one size and weight (at least 3 labels), or a title that is not larger or bolder than the body), `button-stack` (3+ centred, stacked buttons with the same size and style: no primary), `contrast` (WCAG ratio of the text against the nearest filled ancestor, the button's own fill for a Button, else the camera clear colour; a textured background is skipped), `uneven-spacing` (gaps between siblings more than 1 px apart), `spacing-unit` (gaps off a multiple of the spacing unit, info) and `palette` (a fill or text colour more than 2/255 per channel from every palette colour). Without DESIGN.md (or with no `## UI` section) the rules that need it do not run, `notes` says so once and `howToWriteDesign` shows the section; the others use the engine defaults (contrast 4.5:1). A line of the section that cannot be read is skipped and listed in `notes` with its line number (the rest of the section still counts); a `### sub` heading keeps the section going. The layout is the one project.validate uses, with the approximate text measure of a run without a renderer, so a text that wraps differently in the player can shift a gap. Findings are sorted by scene, entity path and rule. Returns {ok, design: {file, found, hasUiSection}, checked[], skipped[] (scenes with no UI), summary: {findings, warnings, info, byRule}, findings[], notes[], howToWriteDesign?}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | no | Project-relative path of one scene, e.g. scenes/menu.scene.json. Default: every scene that has UI. |
+| `design` | string | no | Project-relative path of the design file with the `## UI` section. Default: DESIGN.md. |
 
 ### `ui.reset_layout_positions` (modifies state)
 

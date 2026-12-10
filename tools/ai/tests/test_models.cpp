@@ -165,3 +165,33 @@ TEST_CASE("list_models: Codex and generic CLIs cannot list their models") {
     custom.command = "mycli";
     CHECK_FALSE(list_models(custom).ok());
 }
+
+TEST_CASE("stronger_model: the next model of the same provider, never a guess") {
+    CHECK(*stronger_model(ProviderKind::Anthropic, "claude-haiku-5-5") == "claude-sonnet-5-5");
+    CHECK(*stronger_model(ProviderKind::Anthropic, "claude-sonnet-5-5") == "claude-opus-5-5");
+    CHECK(*stronger_model(ProviderKind::ClaudeCode, "sonnet") == "opus");
+    CHECK(*stronger_model(ProviderKind::ClaudeCode, "haiku") == "sonnet");
+    CHECK(*stronger_model(ProviderKind::Codex, "gpt-5-mini") == "gpt-5");
+    auto top = stronger_model(ProviderKind::Anthropic, "claude-opus-5-5");
+    REQUIRE_FALSE(top);
+    CHECK(top.error().message.find("already the strongest") != std::string::npos);
+    auto unknown = stronger_model(ProviderKind::ClaudeCode, "default");
+    REQUIRE_FALSE(unknown);
+    CHECK(unknown.error().message.find("not one the engine knows") != std::string::npos);
+    CHECK_FALSE(stronger_model(ProviderKind::OpenAICompatible, "llama-3"));
+    CHECK_FALSE(stronger_model(ProviderKind::GenericCli, "x"));
+    CHECK(model_strength_order(ProviderKind::Anthropic) == std::vector<std::string>{"haiku", "sonnet", "opus"});
+    CHECK(model_strength_order(ProviderKind::Fake).empty());
+}
+
+TEST_CASE("stronger_model: only ids it can vouch for are rewritten") {
+    CHECK(*stronger_model(ProviderKind::ClaudeCode, "sonnet[1m]") == "opus[1m]");
+    CHECK(*stronger_model(ProviderKind::Anthropic, "claude-haiku-4-5") == "claude-sonnet-4-5");
+    CHECK(*stronger_model(ProviderKind::Anthropic, "claude-sonnet-4") == "claude-opus-4");
+    for (const char* id : {"claude-haiku-4-5-20251001", "my-sonnet-proxy", "anthropic.claude-sonnet-4-5-v1:0",
+                           "claude-sonnet-", "claude-sonnet-x", "claude-sonnet-4-5-20250929"}) {
+        auto r = stronger_model(ProviderKind::Anthropic, id);
+        CHECK_MESSAGE(!r.ok(), id);
+        if (!r.ok()) CHECK(r.error().message.find("does not escalate it") != std::string::npos);
+    }
+}

@@ -9,6 +9,7 @@
 #include "fa/ai/config.h"
 #include "fa/ai/skills.h"
 #include "fa/ai/http.h"
+#include "fa/ai/memory.h"
 #include "fa/ai/mcp_client.h"
 #include "fa/ai/provider.h"
 #include "fa/ai/types.h"
@@ -48,6 +49,9 @@ struct SessionOptions {
     bool stream = true;
     bool saveTranscript = true;   // <project>/.factoria/ai/sessions/*.jsonl
     bool allowDelegation = true;  // orchestrator gets agent_delegate
+    // The depth this session's own role runs at: 0 for a chat or `factoria ai`; ai.run started by a CLI agent that is itself at
+    // depth d starts its role at d + 1 (FACTORIA_AGENT_DEPTH), so limits.maxAgentDepth bounds delegation through ai_run too.
+    int startDepth = 0;
     // false = the built-in agent gets every command as a tool with its full definition (about 80k tokens on every step); the
     // default offers the core commands and a catalog (tool_catalog.h). Tests and measurements set it.
     bool toolCatalog = true;
@@ -84,6 +88,8 @@ struct SessionResult {
     // estimatedCostUsd of their results, never an invoice. Not part of costUsd (that is the model's price) or of the cost budget.
     double assetCostUsd = 0;
     int turns = 0;
+    // The escalations this run made, in order: {role, from, to, why}. Empty when no role was moved to a stronger model.
+    std::vector<Json> escalations;
     std::string transcriptPath;  // main session transcript ("" when disabled)
     Conversation conversation;   // pass it back in SessionOptions::conversation to continue the chat
     Json to_json() const;
@@ -105,6 +111,9 @@ std::string mcp_tool_name_for(std::string_view commandName);
 // sub-agent tools (Agent, Task: their work is invisible to the editor and lost when the run ends), the FactorIA tools that
 // start other agents or reviews (mcp__factoria__ai_run unless `canDelegate`, always mcp__factoria__ai_review), and for the
 // read-only roles also the file-editing tools, Bash and every FactorIA command that is not is_read_only_tool.
+// Whether a CLI agent at `depth` is offered ai_run: only when it may delegate, and not below depth 0 when it reaches FactorIA over
+// the editor's HTTP endpoint (mcpUrl), because FACTORIA_AGENT_DEPTH travels only to the stdio `factoria mcp` it starts.
+bool cli_offers_ai_run(bool mayDelegate, int depth, bool viaEditorEndpoint);
 std::vector<std::string> cli_disallowed_tools(const CommandRegistry& registry, std::string_view role, bool canDelegate);
 // The agent_delegate tool (the orchestrator's way to start a sub-agent). Loop-internal: it is not a registry command.
 ToolDef delegate_tool_def();
@@ -151,6 +160,12 @@ struct PromptContext {
     // project that is not in the record (data, not
     // instructions), and lists its own skills in a fence even when the CLI lists skills itself. The default is the normal form.
     bool projectInTrustRecord = true;
+    // The project's memory (memory.h): what build_system_prompt puts, fenced as data, in "# Project context". Filled with
+    // memory_for_prompt(projectDir) by the caller; empty = no section.
+    std::vector<MemoryEntry> memory;
+    // Set when the memory file could not be read (memory_for_prompt): the prompt then says in one line that it is broken, and
+    // where ai.memory tells more.
+    std::string memoryProblem;
 };
 // The "External tools" section of the prompt of a role that got tool servers: each server with its note and how its tools are
 // named, and the rules for using them (they may cost credits; what they make comes into the project through assets_import).
@@ -219,6 +234,10 @@ private:
     // savers.retrospective: after a long run, the retrospective of this run's transcripts (retrospective.h). Its model call is added to
     // the run's usage and cost; a note says what it filed. Never after a cancelled run and never inside a retrospective.
     void maybe_retrospective(const SessionResult& r);
+    // memory.consolidateEveryRuns: counts this finished run and, every N-th, tidies the project's memory (memory_consolidate.h) on this
+    // thread (the one that ran the chat: never the UI's). Its model call, if any, is added to the run's usage and cost. Never after a
+    // cancelled run. A line says what changed.
+    void maybe_consolidate_memory(const SessionResult& r);
 
     // Whether the project is in the trust record, asked once per run (the first time a prompt needs it) and kept until the next run starts or a command that writes the project has run (what it wrote may be covered by the trust; execute_tool asks again). A check
     // that throws (a file it cannot read) counts as "not in the record" and the run says so in an Info event: nothing escapes to the thread.
@@ -243,6 +262,19 @@ private:
     double totalCost_ = 0;
     double totalAssetCost_ = 0;
     int delegateCount_ = 0;
+    // Failures in a row of one task (role + task text) and the steps it has climbed (limits.escalateAfterFailures).
+    struct EscalationState {
+        int failures = 0;
+        int steps = 0;
+        std::string model;  // "" until the first step up; then the model every attempt of this task uses
+        std::string lastWhy;
+        std::string fromModel;          // the model before the first step up
+        std::string lastEscalationWhy;  // why the last step up happened
+    };
+    std::map<std::string, EscalationState> escalation_;
+    std::vector<Json> escalationLog_;
+    // Whether a session of `role` at `depth` offers delegation (agent_delegate; ai_run for a CLI agent).
+    bool may_delegate(const std::string& role, int depth) const;
     std::string stamp_;
     std::string systemCache_;
     std::vector<ImageData> images_;  // the attached pictures of the current run (depth 0 only)

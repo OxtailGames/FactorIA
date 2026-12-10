@@ -56,6 +56,7 @@
 #include "js_scan.h"
 #include "shaders_internal.h"
 #include "player_commands.h"
+#include "project_refs.h"
 #include "script_lint.h"
 #include "util.h"
 
@@ -375,10 +376,10 @@ void check_component_assets(Ctx& c, const std::string& file, const std::string& 
             check_color_array(c, file, pointer + "/" + f.name, fields[f.name],
                               f.name == "emissive" && has_field(*t, "emissiveStrength") ? typeName + ".emissiveStrength"
                                                                                         : std::string());
-    for (const FieldInfo& f : t->fields) {
-        if (f.kind != FieldKind::Asset || !fields.contains(f.name)) continue;
-        check_asset_value(c, file, pointer + "/" + f.name, f, fields[f.name]);
-    }
+    tooling_detail::for_each_component_asset(typeName, fields, pointer,
+                                             [&](const std::string& ptr, const FieldInfo& f, const Json& value) {
+                                                 check_asset_value(c, file, ptr, f, value);
+                                             });
 }
 
 // The structure of Tilemap data (tiles vs width*height, rows, solidTiles) is checked by the scene loader; here the tile
@@ -673,7 +674,7 @@ void check_entity_assets(Ctx& c, const std::string& file, const std::string& poi
         for (const Json& t : entity["tags"])
             if (t.is_string()) c.entityTags.insert(t.get<std::string>());
     if (entity.contains("prefab") && entity["prefab"].is_string()) {
-        std::string pf = entity["prefab"].get<std::string>();
+        const std::string pf = tooling_detail::entity_prefab_path(entity);
         if (!stdfs::exists(stdfs::path(c.dir) / pf))
             c.error(file, pointer + "/prefab", "Prefab '" + pf + "' does not exist.",
                     "Create it under prefabs/ or fix the path.");

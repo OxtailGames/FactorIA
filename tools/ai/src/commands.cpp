@@ -1,7 +1,9 @@
+#include "fa/ai/cli_agent.h"
 #include "fa/ai/commands.h"
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -20,6 +22,8 @@
 #include "fa/ai/detect.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/mcp_client.h"
+#include "fa/ai/memory.h"
+#include "fa/ai/memory_consolidate.h"
 #include "fa/ai/plugin_install.h"
 #include "fa/ai/project_settings.h"
 #include "fa/ai/retrospective.h"
@@ -538,6 +542,201 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
     }
     {
         CommandInfo info;
+        info.name = "ai.memory";
+        info.category = "ai";
+        info.summary = "List the project memory: the facts, decisions and preferences the AI keeps about this project.";
+        info.description =
+            "The AI keeps short entries about THIS project between chats in .factoria/ai/memory.json (gitignored; "
+            "docs/AI_PROVIDERS_EXTENSIONS.md, Project memory). The newest entries are in the system prompt of the "
+            "editor AI; this lists them all. Returns {entries:[{id, kind fact|decision|preference, text, links:[id], "
+            "source user|ai|savers, created, lastSeen}], count, total}, newest lastSeen first. With deleted:true it "
+            "lists "
+            "the entries that were deleted lately (the last 200, newest deletion first) instead, each with deletedAt "
+            "and "
+            "reason; ai.memory_set {restore:id} brings one back. A memory file that cannot be read is an error with "
+            "the "
+            "JSON pointer of the problem; this command only reads and leaves the file where it is (the next "
+            "ai.memory_set "
+            "moves it aside as memory.json.broken and starts empty). Read-only. Example: "
+            "{\"kind\":\"decision\",\"query\":\"palette\",\"limit\":10}";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "kind":{"type":"string","enum":["fact","decision","preference"],"description":"Only entries of this kind."},
+            "query":{"type":"string","description":"Only entries whose text contains this (case-insensitive)."},
+            "limit":{"type":"integer","minimum":1,"description":"At most this many entries (default: all)."},
+            "deleted":{"type":"boolean","default":false,"description":"List the deleted entries (what ai.memory_set restore can bring back) instead of the live ones."}},
+            "additionalProperties":false})");
+        info.readOnly = true;
+        registry.add(std::move(info), [project_dir](const Json& args) -> Json {
+            double limit = num(args, "limit", 0);
+            limit = std::clamp(limit, 0.0, 100000.0);
+            if (flag(args, "deleted", false)) {
+                auto d = memory_deleted(project_dir());
+                if (!d) throw CommandError("memory_failed", d.error().message, d.error().hint);
+                Json entries = Json::array();
+                for (const MemoryDeleted& m : *d) {
+                    if (limit > 0 && entries.size() >= static_cast<std::size_t>(limit)) break;
+                    Json j = memory_entry_json(m.entry);
+                    j["deletedAt"] = m.deletedAt;
+                    j["reason"] = m.reason;
+                    entries.push_back(std::move(j));
+                }
+                return Json::object({{"entries", entries}, {"count", entries.size()}, {"total", d->size()}});
+            }
+            std::size_t total = 0;
+            auto r = memory_list(project_dir(), str(args, "kind"), str(args, "query"), static_cast<std::size_t>(limit),
+                                 &total);
+            if (!r)
+                throw CommandError(str(args, "kind").empty() ? "memory_failed" : "invalid_arguments", r.error().message,
+                                   r.error().hint);
+            Json entries = Json::array();
+            for (const MemoryEntry& e : *r) entries.push_back(memory_entry_json(e));
+            return Json::object({{"entries", std::move(entries)}, {"count", r->size()}, {"total", total}});
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "ai.memory_set";
+        info.category = "ai";
+        info.summary = "Remember a fact, decision or preference about this project, edit an entry of the memory, or "
+                       "restore a deleted one.";
+        info.description =
+            "Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when "
+            "the user states a decision or a preference that later chats should know (\"always use the pixel font\"), "
+            "one short statement per entry. Text inside <private>...</private> (any letter case, spaces allowed inside "
+            "the "
+            "brackets) is cut out before anything is stored; "
+            "a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. "
+            "`links` are ids of related entries; an unknown id is an error with a did-you-mean. An edit WITHOUT "
+            "`links` "
+            "keeps the entry's links; `links:[]` clears them. `source` says who spoke: when an AI calls this command "
+            "(an agent "
+            "session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; "
+            "`user` "
+            "is only kept when the user's own call (the editor's Memory window, `factoria call`) passes it. "
+            "`restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with "
+            "deleted:true lists them); it needs no other field and the links other entries had to it do not come back. "
+            "Returns {stored, id, created, privateRemoved, entry, note}. Example: "
+            "{\"kind\":\"preference\",\"text\":\"Menus use the pixel "
+            "font at 16 px\"}";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "id":{"type":"string","description":"Edit this entry (an id from ai.memory). Leave out to add a new one."},
+            "kind":{"type":"string","enum":["fact","decision","preference"],"description":"fact: true about the project; decision: the user chose it; preference: how the user likes things done. Required unless restore is given."},
+            "text":{"type":"string","description":"The statement, at most 1000 bytes. <private>...</private> spans are removed. Required unless restore is given."},
+            "links":{"type":"array","items":{"type":"string"},"description":"Ids of related entries. Left out on an edit: the links stay. []: no links."},
+            "source":{"type":"string","enum":["user","ai"],"description":"Who said it (default ai; an edit keeps the entry's source). An AI caller always gets ai."},
+            "restore":{"type":"string","description":"The id of a deleted entry to bring back (ai.memory with deleted:true lists them). No other field is used."}},
+            "additionalProperties":false})");
+        info.readOnly = false;
+        registry.add(std::move(info), [project_dir](const Json& args) -> Json {
+            if (const std::string restore = str(args, "restore"); !restore.empty()) {
+                auto r = memory_restore(project_dir(), restore);
+                if (!r) throw CommandError("memory_failed", r.error().message, r.error().hint);
+                return Json::object({{"stored", true},
+                                     {"id", r->entry.id},
+                                     {"created", true},
+                                     {"privateRemoved", false},
+                                     {"entry", memory_entry_json(r->entry)},
+                                     {"note", "Restored."}});
+            }
+            if (str(args, "kind").empty() || !args.contains("text"))
+                throw CommandError("invalid_arguments",
+                                   "ai.memory_set needs `kind` and `text` (or `restore` with a deleted id)",
+                                   "Example: {\"kind\":\"decision\",\"text\":\"Ten levels, no more\"}");
+            MemoryEntry in;
+            in.id = str(args, "id");
+            in.kind = str(args, "kind");
+            in.text = str(args, "text");
+            in.source = str(args, "source");
+            // Only the user's own call may sign as the user: an AI (agent session, MCP endpoint, CLI agent) is always `ai`.
+            if (command_caller() != CommandCaller::User) in.source = kMemorySourceAi;
+            bool setLinks = false;
+            if (const Json* links = child(args, "links"); links && links->is_array()) {
+                setLinks = true;
+                for (const Json& l : *links)
+                    if (l.is_string()) in.links.push_back(l.get<std::string>());
+            }
+            auto r = memory_upsert(project_dir(), std::move(in), setLinks);
+            if (!r) throw CommandError("memory_failed", r.error().message, r.error().hint);
+            Json out = Json::object({{"stored", r->stored}, {"privateRemoved", r->privateRemoved}});
+            if (!r->stored) {
+                out["id"] = "";
+                out["created"] = false;
+                out["note"] = "Nothing was stored: the text was empty or only <private> text.";
+                return out;
+            }
+            out["id"] = r->entry.id;
+            out["created"] = r->created;
+            out["entry"] = memory_entry_json(r->entry);
+            out["note"] = r->privateRemoved ? "Stored without the <private> text." : "Stored.";
+            return out;
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "ai.memory_delete";
+        info.category = "ai";
+        info.summary = "Delete an entry of the project memory (and the links to it); it can be restored.";
+        info.description =
+            "Removes the entry `id` from .factoria/ai/memory.json and the links other entries had to it. The entry is "
+            "kept "
+            "in the file's list of deleted entries (the last 200): ai.memory with deleted:true lists them and "
+            "ai.memory_set {restore:id} brings one back. An unknown id is an error with a did-you-mean. Returns "
+            "{id, deleted, restorable}. Example: {\"id\":\"mem-3\"}";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "id":{"type":"string","description":"The entry's id, as ai.memory shows it."}},
+            "required":["id"],"additionalProperties":false})");
+        info.readOnly = false;
+        registry.add(std::move(info), [project_dir](const Json& args) -> Json {
+            const std::string id = str(args, "id");
+            auto r = memory_remove(project_dir(), id);
+            if (!r) throw CommandError("memory_failed", r.error().message, r.error().hint);
+            return Json::object({{"id", id}, {"deleted", true}, {"restorable", true}});
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "ai.memory_consolidate";
+        info.category = "ai";
+        info.summary =
+            "Tidy the project memory: merge duplicates, drop facts about things that are gone, link related entries.";
+        info.description =
+            "One pass over .factoria/ai/memory.json. Rules, no model: entries of the same kind and source with the "
+            "same text, or one inside the other as whole words, are merged (the older id stays; what a merge removes "
+            "or rewrites is kept as deleted \"merged into mem-N\", restorable); a FACT that names a project file or "
+            "command that is gone is dropped (skipped, with a note, when there is no factoria.json or most files are "
+            "missing); entries naming the same file, command or `entity` are linked. With model:true (default) and "
+            "an AI role, a text model also proposes merges and links, checked against the store (an invented or "
+            "unseen id, or removing a user entry, is ignored and listed in `ignored`; a user's text never changes). "
+            "The five newest old files are kept (memory.json.bak, .bak.1 ...). dryRun:true writes nothing. It also "
+            "runs by itself every `memory.consolidateEveryRuns` finished runs (rules only unless "
+            "`memory.consolidateWithModel`); agents do not get it (tokens). Returns {dryRun, changed, backup, "
+            "merged, dropped, linked, ignored, notes, counts, modelUsed, modelNote, model, summary}. Example: "
+            "{\"dryRun\":true}. Details: docs/ai-providers/AI_PROVIDERS_EXTENSIONS.md, \"Consolidating the memory\".";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{
+            "dryRun":{"type":"boolean","default":false,"description":"Only report what would change: no file is written, no backup."},
+            "model":{"type":"boolean","default":true,"description":"Also ask a text model for merges and links when an AI role can be reached. false: the rules only (free)."}},
+            "additionalProperties":false})");
+        info.readOnly = false;
+        registry.add(std::move(info), [load, opts, project_dir, &registry](const Json& args) -> Json {
+            auto cfg = load();
+            if (!cfg) throw CommandError("invalid_config", cfg.error().message, cfg.error().hint);
+            const std::string dir = project_dir();
+            if (dir.empty())
+                throw CommandError("no_project", "Consolidating the memory needs a project",
+                                   "Open a project (or pass --project).");
+            ConsolidateOptions co;
+            co.dryRun = flag(args, "dryRun", false);
+            co.useModel = flag(args, "model", true);
+            co.text.providerFactory = opts->providerFactory;
+            co.text.runtime = opts->runtime;
+            co.text.cancel = opts->cancel;
+            auto r = memory_consolidate(dir, *cfg, registry, co);
+            if (!r) throw CommandError("memory_failed", r.error().message, r.error().hint);
+            return r->to_json();
+        });
+    }
+    {
+        CommandInfo info;
         info.name = "ai.plugin_install";
         info.category = "ai";
         info.summary = "Install a Claude Code marketplace plugin (the user's action) and add it to ai.json extensions.";
@@ -686,7 +885,8 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             "user "
             "asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is "
             "refused "
-            "too (error role_off): do that work yourself. Example: "
+            "too (error role_off): do that work yourself. An agent started by another agent counts one level deeper "
+            "(FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. Example: "
             "{\"task\":\"Add a pause menu\",\"role\":\"orchestrator\",\"maxCostUsd\":2}";
         info.inputSchema = Json::parse(R"({"type":"object","properties":{
             "task":{"type":"string","description":"What the agent should do."},
@@ -722,6 +922,47 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                 const Error off = role_off_error(so.role, so.projectDir, opts->aiConfigPath,
                                                  opts->runtime.env ? opts->runtime.env : system_env());
                 throw CommandError("role_off", off.message, off.hint);
+            }
+            // A CLI agent that called ai_run passed its own depth plus one (FACTORIA_AGENT_DEPTH, cli_capability_env): the agent this
+            // starts is one level deeper than its caller, and limits.maxAgentDepth bounds how deep that goes.
+            {
+                const EnvLookup envLookup = opts->runtime.env ? opts->runtime.env : system_env();
+                const std::string depthText = envLookup(kAgentDepthEnvVar);
+                int depthIn = 0;
+                if (!depthText.empty()) {
+                    const char* end = depthText.data() + depthText.size();
+                    int v = 0;
+                    const auto [ptr, ec] = std::from_chars(depthText.data(), end, v);
+                    if (ec == std::errc() && ptr == end && v >= 0) {
+                        depthIn = std::clamp(v, 0, 1000);
+                    } else {
+                        // Not a whole number of zero or more: the depth is unknown, so this run counts as depth 0. Say so, because
+                        // limits.maxAgentDepth cannot bound a chain of agents whose depth is lost.
+                        cfg->warnings.push_back(
+                            std::string(kAgentDepthEnvVar) + "=\"" + depthText.substr(0, 40) +
+                            "\" is not a whole number of 0 or more, so this agent counts as depth 0 and "
+                            "limits.maxAgentDepth cannot bound the agents below it. Unset it or set a "
+                            "number (the engine sets it itself for the agents it starts).");
+                    }
+                }
+                if (depthIn > cfg->limits.maxAgentDepth) {
+                    throw CommandError(
+                        "delegation_too_deep",
+                        "ai.run would start an agent at depth " + std::to_string(depthIn) +
+                            ", past limits.maxAgentDepth (" + std::to_string(cfg->limits.maxAgentDepth) + ")",
+                        "Do this part of the task yourself. The limit is limits.maxAgentDepth in ai.json or the "
+                        "project's "
+                        "AI settings (default 2: the orchestrator's sub-agents may delegate once more).");
+                }
+                if (depthIn > 0 && so.role == kRoleOrchestrator) {
+                    throw CommandError(
+                        "delegation_too_deep",
+                        "ai.run cannot start an orchestrator from inside another agent (depth " +
+                            std::to_string(depthIn) + ")",
+                        "Delegate with role worker, fast, artist or audio; an orchestrator is started only by "
+                        "the user.");
+                }
+                so.startDepth = depthIn;
             }
             so.providerOverride = str(args, "provider");
             so.modelOverride = str(args, "model");
@@ -1163,6 +1404,11 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
                 {"ai.savers", reads()},
                 {"ai.saver_group", writes_project()},  // .factoria/ai/savers.json
                 {"ai.saver_fact", writes_project()},   // the project's AGENTS.md
+                {"ai.memory", reads()},
+                {"ai.memory_set", writes_project()},     // .factoria/ai/memory.json
+                {"ai.memory_delete", writes_project()},  // .factoria/ai/memory.json
+                {"ai.memory_consolidate",
+                 modelAndFile},  // rewrites .factoria/ai/memory.json (and its .bak); one model call
                 {"ai.plugin_install",
                  CapabilitySet{Capability::Read, Capability::WriteAnywhere, Capability::Process, Capability::Network}},
                 {"ai.run", agentRun},

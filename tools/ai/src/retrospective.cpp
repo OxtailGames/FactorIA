@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 
+#include "fa/ai/memory.h"
 #include "fa/ai/savers.h"
 #include "fa/ai/text_model.h"
 #include "fa/core/build_info.h"
@@ -851,12 +852,16 @@ Result<RetrospectiveResult> run_retrospective(const AiConfig& cfg, const Retrosp
             return;
         }
         const std::string id = "retro:" + slug(c.id);
+        if (strip_private(line).find_first_not_of(" \t\r\n") == std::string::npos) {
+            drop(c.id, "private", "the line is only <private> text, so nothing is proposed");
+            return;
+        }
         if (!propose_fact(projectDir, id, c.command, line)) {
             drop(c.id, "failed", "the project's .factoria/ai/savers.json could not be written");
             return;
         }
         ++factCount;
-        result.facts.push_back(Json::object({{"candidate", c.id}, {"id", id}, {"line", line}}));
+        result.facts.push_back(Json::object({{"candidate", c.id}, {"id", id}, {"line", strip_private(line)}}));
     };
 
     if (const Json* list = child(reply, "entries"); list && list->is_array()) {
@@ -877,18 +882,25 @@ Result<RetrospectiveResult> run_retrospective(const AiConfig& cfg, const Retrosp
             Json spans = Json::array();
             for (const EfficiencySpan& sp : c->spans) spans.push_back(sp.to_json());
             const double share = std::clamp(num(e, "saveShare", c->maxShare), 0.01, c->maxShare);
-            Json args = Json::object(
-                {{"waste", str(e, "waste")},
-                 {"evidence", spans},
-                 {"fixType", str(e, "fixType")},
-                 {"appliesTo", str(e, "appliesTo")},
-                 {"expectedSaving", Json::object({{"share", round2(share)}, {"why", str(e, "saveWhy")}})}});
-            if (!str(e, "whyNotCheaper").empty()) args["whyNotCheaper"] = str(e, "whyNotCheaper");
-            if (const Json* s = child(e, "searched"); s && s->is_array()) args["searched"] = *s;
+            // The model read transcripts: whatever it copied out of a <private> span stays out of ENGINE_FEEDBACK.json too.
+            const auto clean = [&](const char* key) { return strip_private(str(e, key)); };
+            Json args =
+                Json::object({{"waste", clean("waste")},
+                              {"evidence", spans},
+                              {"fixType", str(e, "fixType")},
+                              {"appliesTo", str(e, "appliesTo")},
+                              {"expectedSaving", Json::object({{"share", round2(share)}, {"why", clean("saveWhy")}})}});
+            if (!clean("whyNotCheaper").empty()) args["whyNotCheaper"] = clean("whyNotCheaper");
+            if (const Json* s = child(e, "searched"); s && s->is_array()) {
+                Json searched = Json::array();
+                for (const Json& item : *s)
+                    searched.push_back(item.is_string() ? Json(strip_private(item.get<std::string>())) : item);
+                args["searched"] = std::move(searched);
+            }
             FeedbackInput base;
             base.category = str(e, "category");
-            base.title = str(e, "title");
-            base.suggestion = str(e, "suggestion");
+            base.title = clean("title");
+            base.suggestion = clean("suggestion");
             base.reporter = Json::object({{"kind", "ai"}, {"agent", "retrospective"}, {"model", modelInfo.model}});
             // The pattern is kept on the entry, so a later retrospective can compare it after a fix; a pattern an earlier fix did not remove
             // says so (afterFix), and that is what tells the engine developer the fix saved less than expected.

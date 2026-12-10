@@ -260,6 +260,7 @@ Editor::~Editor() {
     if (aiPluginThread_.joinable()) aiPluginThread_.join();
     fbRetro_->cancel = true;
     if (fbRetroThread_.joinable()) fbRetroThread_.join();
+    reset_ai_memory_state();  // a Tidy that is running is cancelled and joined
     if (atThread_.joinable()) atThread_.join();
     atWatchdogStop_ = true;
     if (atWatchdog_.joinable()) atWatchdog_.join();
@@ -646,6 +647,7 @@ bool Editor::boot(const std::string& dirIn) {
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops
     reset_auto_play_state();          // a bot still playing the previous project is stopped
+    reset_ai_memory_state();          // so is a Tidy of its memory
     reset_platform_settings_state();  // so does a keystore being created; the unsaved settings of the old project are dropped
     // Tear down: the panels' pictures, then the UI (its painter made them and owns the device they live on), then the
     // engine (owns the graphics context).
@@ -999,10 +1001,16 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     auto elapsed = [&] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     };
-    auto finish = [this, name, args](const std::shared_ptr<std::promise<CommandResult>>& promise, CommandResult r) {
+    auto finishNote = [this, name, args](const std::shared_ptr<std::promise<CommandResult>>& promise, CommandResult r) {
         after_command(name, args, r);
         promise->set_value(std::move(r));
     };
+
+    // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
+    // is refused before it runs. The person's own actions have no tag and never take or hit a lock.
+    if (const std::string tag = queue_.current_tag(); !tag.empty()) {
+        if (std::optional<CommandResult> refused = ai_folder_lock_check(tag, name, args)) return refused;
+    }
 
     // game.step with many frames: run it in slices of ~8 ms, one slice per UI frame. A first {frames:0} call applies
     // press/release (and reports bad input at once); the last one builds the same state summary a single call would,
@@ -1015,8 +1023,17 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         Json first = args;
         first["frames"] = 0;
         CommandResult r = engine_->commands().call(name, first);
-        if (!r.ok) return r;
+        if (!r.ok) {
+            ai_give_back_locks(ai_take_lock_record(), r);
+            return r;
+        }
         auto promise = queue_.take_current();
+        auto locks = std::make_shared<AiLockRecord>(ai_take_lock_record());
+        auto finish = [this, locks, done = finishNote](const std::shared_ptr<std::promise<CommandResult>>& pr,
+                                                       CommandResult res) {
+            ai_give_back_locks(*locks, res);
+            done(pr, std::move(res));
+        };
         auto left = std::make_shared<int>(args["frames"].get<int>());
         const std::size_t errs0 = error_count();
         const std::uint64_t seq0 = log_last_seq();
@@ -1069,6 +1086,12 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         }
         if (files.size() > 1) {
             auto promise = queue_.take_current();
+            auto locks = std::make_shared<AiLockRecord>(ai_take_lock_record());
+            auto finish = [this, locks, done = finishNote](const std::shared_ptr<std::promise<CommandResult>>& pr,
+                                                           CommandResult res) {
+                ai_give_back_locks(*locks, res);
+                done(pr, std::move(res));
+            };
             const std::string filter = args.is_object() ? args.value("filter", std::string()) : std::string();
             auto merged = std::make_shared<Json>(Json::object({{"passed", 0},
                                                                {"failed", 0},
@@ -2121,6 +2144,7 @@ void Editor::build_ui() {
     draw_review_window();
     draw_platform_settings_window();
     draw_ai_settings_window();
+    draw_ai_memory_window();
     draw_setup_window();
     draw_docs_window();
     draw_toasts();

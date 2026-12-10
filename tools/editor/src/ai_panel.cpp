@@ -800,6 +800,7 @@ void Editor::ai_launch(AiRun& run, const std::string& prompt, const std::vector<
     }
     ai::AiConfig cfg = std::move(*resolved);
     run.stuckAfterSeconds = cfg.limits.stuckAfterSeconds;
+    run.folderLocks = cfg.limits.folderLocks;
     ai::SessionOptions opt;
     opt.projectDir = projectDir_;
     // The orchestrator hands the work to the other roles itself (the "AI roles" popup). A review (ai_review.cpp) runs a critic or
@@ -858,6 +859,8 @@ void Editor::ai_stop(const char* cause) {
 
 void Editor::ai_end_run(AiRun& run, AiChat* c) {
     const std::string chatId = run.chatId;
+    aiLocks_.release_run(
+        chatId);  // the run's folder locks end with it, whatever ended it (done, Stop, failure, project closed)
     if (c) {
         for (ChatItem& it : c->items) {  // a tool call whose end never came (the call was cut off)
             if (it.kind == ChatItem::Kind::Tool && !it.done) {
@@ -1918,9 +1921,14 @@ void Editor::draw_ai_panel() {
     const bool showStuck = isRunTab && stuckSeconds > 0 && cardsH == 0 &&
                            static_cast<double>(now_ms() - run->lastActivityMs.load()) / 1000.0 >= stuckSeconds &&
                            now_seconds() >= run->snoozeUntil;
+    // The folders this run holds (limits.folderLocks), one line each with its Release button (the first kMaxLockLines).
+    constexpr std::size_t kMaxLockLines = 4;
+    const std::vector<std::string> heldFolders = isRunTab ? aiLocks_.held(chat.id) : std::vector<std::string>();
+    const float lockLines =
+        static_cast<float>(std::min(heldFolders.size(), kMaxLockLines) + (heldFolders.size() > kMaxLockLines ? 1 : 0));
     const float statusH = !isRunTab ? 0.0f
                                     : ImGui::GetFrameHeightWithSpacing() *
-                                          (1.0f + (showDetached ? 2.0f : 0.0f) + (showStuck ? 2.0f : 0.0f));
+                                          (1.0f + (showDetached ? 2.0f : 0.0f) + (showStuck ? 2.0f : 0.0f) + lockLines);
     const float footer = stripH + noticeH + statusH + cardsH + kGripH + ImGui::GetStyle().ItemSpacing.y + inputH +
                          ImGui::GetFrameHeightWithSpacing() * 1.4f;  // the buttons row
     ImGui::BeginChild("##chat", ImVec2(0, -footer), ImGuiChildFlags_Borders);
@@ -2079,6 +2087,19 @@ void Editor::draw_ai_panel() {
             ai::format_duration(idle).c_str(), activity.empty() ? "" : "  |  ", short_line(activity, 60).c_str(),
             assetSpent > 0 ? ("  |  assets ~" + ai::format_usd(assetSpent) + " (estimate)").c_str() : "");
         at_track("ai:status");
+        for (std::size_t i = 0; i < heldFolders.size() && i < kMaxLockLines; ++i) {
+            const std::string& folder = heldFolders[i];
+            ImGui::TextDisabled("Writing in %s: other chats cannot write there", lock_folder_label(folder).c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton(("Release##lock:" + folder).c_str())) aiLocks_.release(chat.id, folder);
+            at_track("ai:lock:release:" + folder);  // one id per folder: the autotest presses a given one
+            ImGui::SetItemTooltip("Gives %s back: another chat may write there now. This run takes it again the next "
+                                  "time it writes there, "
+                                  "if nobody else has it by then.",
+                                  lock_folder_label(folder).c_str());
+        }
+        if (heldFolders.size() > kMaxLockLines)
+            ImGui::TextDisabled("and %zu more folders", heldFolders.size() - kMaxLockLines);
         if (showStuck) {
             ImGui::TextColored(ImVec4(1, 0.6f, 0.35f, 1), "No activity for %s: the agent may be stuck.",
                                ai::format_duration(idle).c_str());
