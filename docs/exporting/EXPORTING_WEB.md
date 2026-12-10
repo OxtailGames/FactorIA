@@ -344,3 +344,14 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
   Console tells.
 
 The editor's File > Play on Phone... window is the front for this command ([EDITOR.md](../editor/EDITOR_SETUP.md#play-on-phone)).
+
+### Playable ads: platform `playable`
+
+`factoria export --platform playable` (aliases `playable-ad`, `ad`; the `project.export` argument `platform: "playable"`) writes
+ONE html page for an ad network into `<out>/<slug>-playable/`. It is built exactly like `--platform web --single-file`:
+singleFile is always on (the page is one file), the size limit is `singleFileMaxMb`, and a threaded web player is refused
+for the same reason (an ad runs in a frame without cross-origin isolation headers). The report says `platform: "playable"`.
+Not complete yet (M89): the ad wrapper (the MRAID start and install button, the end card, the hint hand) comes with the
+playable template and the per-network checks with the network table (`tools/common/data/ad_networks.json`, embedded; the
+`network` argument of `project.export` will pick one); until then the page is the plain web page and the export says so in
+its warnings. The web player is far bigger than most ad networks allow, so expect the size check to refuse it.

@@ -104,8 +104,11 @@ error, not a warning), and `factoria call scene.format '{"paths":[...]}'` is the
 `Script.props` keys that do not exist on the behaviour (typos) and a placeholder `types/factoria.d.ts` are reported as
 warnings. A `.gltf`/`.glb` whose texture or buffer file is missing is an error (docs/ASSETS.md, "Checks"), a `MeshRenderer.materialColors` key that is not a material of its model is an error with a "did you mean", and loudness warnings use the gain that `defaults.audio.normalize` applies. `--fix-types` regenerates `types/factoria.d.ts` from the engine (same as `factoria api --dts --project .`).
 
+### Upgrading a project: `project.upgrade_check`
+`factoria call project.upgrade_check` (read-only, optional `{"to":"0.53"}`) compares the engine version in factoria.json (`"engine"`, e.g. `"0.52"`) with the installed engine and reports `from`, `to`, `installed`, a `summary` and the sections `components[]`, `commands[]`, `script[]`, `menuKit{files[]}`, `edits[]` and `nextSteps[]`. A game made with a newer engine than the one checked against is an error that says which factoria to install. Not complete yet (M89): today only `from`, `to` and `installed` are filled and the sections are empty; the report of what was added, deprecated or removed will come with the rest of the milestone.
+
 ### `factoria export [project] [--platform P] [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]] [--allow-player-mismatch] [--allow-missing-plugins] [--player PATH] [--single-file [--single-file-max-mb N]] [--engine-root DIR] [--mobile-dir DIR] [--json]`
-Packages the game (linux/windows/macos bundle, Android APK or AAB, iOS project, `--platform web`: a page, the web player and `game.pak` plus a zip for itch.io). Without `--platform` the
+Packages the game (linux/windows/macos bundle, Android APK or AAB, iOS project, `--platform web`: a page, the web player and `game.pak` plus a zip for itch.io; `--platform playable`: one html page for ad networks, see [EXPORTING_WEB.md](exporting/EXPORTING_WEB.md#playable-ads-platform-playable)). Without `--platform` the
 current machine's platform is used; `--out` is the parent folder (default `<project>/build/export`); the export is written to `<out>/<slug>-<platform>/`,
 which is replaced only when it is empty or an earlier export wrote it (it holds `.factoria-export`): any other folder of
 that name is an error, never deleted ([EXPORTING.md](exporting/EXPORTING_CONTENTS.md#replacing-an-earlier-export)).

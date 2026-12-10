@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.53](chang
 
 ## Unreleased
 
+- **Upgrade check and playable export, first pieces (M89).** `project.upgrade_check {to?}` compares the engine version a game was made with (factoria.json `engine`, "0.52" or "0.52.1") with the installed engine and refuses a game made with a newer one; this first version reports from, to and installed with empty sections, the full report (what was added, deprecated or removed, menu kit files that differ) follows in this milestone. `project.export` and `factoria export` accept the platform `playable` (aliases `playable-ad`, `ad`): for now it writes the web single-file page into `<slug>-playable/` (a threaded web player is refused, as with `--single-file`); the ad wrapper comes with the playable template. `ExportOptions` gains `network` and the report a `playable` block. `tools/common/data/ad_networks.json` is the table of ad networks (size limits, calls, rules, sources, when it was checked), embedded in the binary.
+
 ## 0.54.0
 
 Asset optimisation and cost views (M88): `assets.optimize_report` says per platform what each texture and model costs on disk and in video memory against budgets, with the fixes; `assets.validate_model` checks a glTF file and says what is wrong; the export compresses and quantises meshes with the standard `EXT_meshopt_compression` and `KHR_mesh_quantization` (decoded at load) and reports each model's size and load time before and after; `render.debug_view` gains overdraw, shading cost and texel density views, also in the editor's viewport; `assets.compare_models` and the editor's Model compare window show a model and its LOD or exported copy side by side; and volumetric fog conserves energy.
