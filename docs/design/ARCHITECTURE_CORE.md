@@ -202,6 +202,19 @@ one definition of that, shared by the player, the CLI's export checks and the te
   `add<T>()` / `set<T>()` of one stops, with a message that says to guard the call: a component cannot be made without its
   type. `World::type_of<T>()` (a reference) still stops for an unregistered type: use it only for a type every player registers
   or after the feature check. The registered types pay the same one read of their type slot as before, plus a branch.
+- **Where a new command's feature goes.** `engine/runtime/include/fa/runtime/command_features.h` holds the one static table
+  (`command_features()`: a command name, or a prefix that ends in `.`, and its `Feature`; `command_feature_of(name, out)` looks one
+  up), read by `register_builtin_commands` and by the export check of a game against the playable player (the CLI has every command
+  registered, so it cannot learn this from registration). A command that needs a feature gets a row there and its registration is
+  guarded where the group or the command is added: `if (feature_on(fs, Feature::X)) register_x_commands(engine, I);`. At the start
+  of `register_builtin_commands` every row whose feature the profile lacks is marked unavailable, so a call answers
+  `feature_unavailable` and a `declare_command_capabilities` row for a command that is left out is skipped without an error. A
+  command with a 2D and a 3D form (`physics.raycast`, `physics.shape_cast`) stays; the test `command features:` in
+  `engine/runtime/tests/command_features_tests.cpp` checks that every row names a command that exists and that a playable-like
+  profile (`set_player_features`) leaves the rows out and keeps the rest. The per-frame systems of a cut feature (`update_ik3d`,
+  `update_spring_bones`, `update_videos`, the world streamer, `auto_rebase_origin`, native plugins, the validator gates) are guarded
+  in `Engine::run_frame` and `Engine::init` with `player_features().has(F)`. `scene.set_component` and the other commands that take a
+  component name answer `feature_unavailable` for a component the scene table marks unavailable.
 - **Adding a Feature.** Append it to the enum (the order is the bit), raise `kFeatureCount`, add its line to `kFeatureTable` in
   `features.cpp` (name = the enumerator, doc = a noun phrase) and decide whether `playable()` carries it (if so, change
   `FA_FEATURES_PLAYABLE_MASK` in `cmake/FactoriaFeatures.cmake` with it: the test "the profile of this build" fails in a playable
