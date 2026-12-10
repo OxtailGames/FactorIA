@@ -9,6 +9,7 @@
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/runtime/command_features.h"
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
 #include "fa/scene/serialize.h"
@@ -56,6 +57,11 @@ namespace {
 const TypeInfo& need_component_type(const std::string& name) {
     const TypeInfo* t = TypeRegistry::global().find_ci(name);
     if (!t) {
+        // A component of the full engine that this profile left out: say so, and suggest no similar name (the full player's).
+        if (const auto cut = TypeRegistry::global().find_unavailable(name)) {
+            const Error e = feature_unavailable_error(cut->name, cut->feature, "the component from the call");
+            throw CommandError("feature_unavailable", e.message, e.hint);
+        }
         std::string s = TypeRegistry::global().suggest(name);
         throw CommandError("not_found",
                            "Unknown component '" + name + "'." + (s.empty() ? "" : " Did you mean '" + s + "'?"),
@@ -301,6 +307,11 @@ void apply_input_lists(Engine::Impl& I, const Json& args) {
 }  // namespace
 
 void register_builtin_commands(Engine& engine, Engine::Impl& I) {
+    // The commands this profile leaves out (runtime/command_features.h, the one table): marked first, so a call answers "not in this
+    // player" and a declare_command_capabilities row for one is skipped. Each group below is registered only when its feature is on.
+    const FeatureSet fs = player_features();
+    for (const CommandFeature& cf : command_features())
+        if (!feature_on(fs, cf.feature)) I.commands.mark_unavailable(cf.name, cf.feature);
 
     // ------------------------------------------------------------ engine/project
     I.commands.add(
@@ -782,23 +793,27 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                    });
 
     register_level_commands(engine, I);  // scene.place_ascii, tilemap.set_tile, tilemap.cell_at, tilemap.cell_to_world
-    register_wfc_commands(engine, I);    // tilemap.generate
+    if (feature_on(fs, Feature::DevCommands))
+        register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
     register_terrain_commands(engine,
                               I);  // tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
-    register_world_commands(engine, I);            // world.origin, world.rebase, world.cells, world.stream_status
-    register_play_session_commands(engine, I);     // play.sessions, play.report
+    if (feature_on(fs, Feature::Terrain))
+        register_world_commands(engine, I);  // world.origin, .rebase, .cells, .stream_status
+    if (feature_on(fs, Feature::DevCommands)) register_play_session_commands(engine, I);  // play.sessions, play.report
     register_background_load_commands(engine, I);  // scene.preload, assets.preload, load.status, load.cancel
     register_i18n_commands(engine, I);             // i18n.state, i18n.set_language
-    register_ui_check_commands(engine, I);         // ui.check_layout
-    register_shot_commands(engine, I);             // game.screenshot, render.inspect, render.pick
-    register_compute_commands(engine, I);          // compute.create_buffer, .write_buffer, .read_buffer, .dispatch, ...
-    register_music_commands(engine, I);            // audio.music_state, audio.music
-    register_postprocess_commands(engine, I);      // postprocess.get, .set, .presets, .apply_preset
-    register_timeline_commands(engine, I);         // timeline.play, .stop, .seek, .state; fills Impl::timelineHost
-    register_vfx_commands(engine, I);              // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
+    if (feature_on(fs, Feature::DevCommands)) register_ui_check_commands(engine, I);  // ui.check_layout
+    register_shot_commands(engine, I);  // game.screenshot, render.inspect, render.pick
+    if (feature_on(fs, Feature::ComputeShaders))
+        register_compute_commands(engine, I);  // compute.create_buffer, .write_buffer, .read_buffer, .dispatch, ...
+    if (feature_on(fs, Feature::GenerativeAudio)) register_music_commands(engine, I);  // audio.music_state, audio.music
+    register_postprocess_commands(engine, I);  // postprocess.get, .set, .presets, .apply_preset
+    register_timeline_commands(engine, I);     // timeline.play, .stop, .seek, .state; fills Impl::timelineHost
+    register_vfx_commands(engine, I);          // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...
-    register_platform_commands(I.commands, I.platform);  // platform.state, platform.respond, ... (fa/services)
+    if (feature_on(fs, Feature::PlatformServices))
+        register_platform_commands(I.commands, I.platform);  // platform.state, platform.respond, ... (fa/services)
 
     // --------------------------------------------------------------------- game
     I.commands.add(
@@ -819,57 +834,64 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             return brief_state(I, errs, seq);
         });
 
-    I.commands.add(
-        {"input.record", "Record the input the game receives as an input replay (start / stop).",
-         "`start` begins recording every key, mouse, touch, gamepad and Back event the game receives (from a window, a "
-         "test, "
-         "game.input or a replay), the dt and fixed steps of each frame, the clipboard reads, the answers of "
-         "http.fetch and the "
-         "calendar date; what is held "
-         "at that moment (keys, buttons, pads) is part of it. `stop` ends it and returns the replay in `replay`: the "
-         "JSON that "
-         "`factoria run --headless --input <file>` plays (frame numbers count from the start; typed text, the mouse "
-         "wheel and "
-         "locked-mouse movement have no field in the format and are not recorded). `path` (with stop) also writes the "
-         "replay to "
-         "that project-relative file. A replay run from the same scene, seed and props reaches the same state. Start "
-         "and stop "
-         "between frames. Starting while recording begins again. Example: input.record {\"action\":\"start\"} ... "
-         "input.record {\"action\":\"stop\",\"path\":\"replays/run1.json\"}",
-         parse_schema(R"({"type":"object","required":["action"],"properties":{
+    if (feature_on(fs, Feature::DevCommands)) {  // input.record
+        I.commands.add(
+            {"input.record", "Record the input the game receives as an input replay (start / stop).",
+             "`start` begins recording every key, mouse, touch, gamepad and Back event the game receives (from a "
+             "window, a "
+             "test, "
+             "game.input or a replay), the dt and fixed steps of each frame, the clipboard reads, the answers of "
+             "http.fetch and the "
+             "calendar date; what is held "
+             "at that moment (keys, buttons, pads) is part of it. `stop` ends it and returns the replay in `replay`: "
+             "the "
+             "JSON that "
+             "`factoria run --headless --input <file>` plays (frame numbers count from the start; typed text, the "
+             "mouse "
+             "wheel and "
+             "locked-mouse movement have no field in the format and are not recorded). `path` (with stop) also writes "
+             "the "
+             "replay to "
+             "that project-relative file. A replay run from the same scene, seed and props reaches the same state. "
+             "Start "
+             "and stop "
+             "between frames. Starting while recording begins again. Example: input.record {\"action\":\"start\"} ... "
+             "input.record {\"action\":\"stop\",\"path\":\"replays/run1.json\"}",
+             parse_schema(R"({"type":"object","required":["action"],"properties":{
                "action":{"type":"string","enum":["start","stop"],"description":"start: begin recording now. stop: end it and return the replay."},
                "path":{"type":"string","x-fa-path":"write","description":"stop only: also write the replay to this project-relative file inside the project (e.g. replays/run1.json; absolute paths need writeAnywhere)."}}})"),
-         false, "game"},
-        [&engine, &I](const Json& a) {
-            const std::string action = a["action"].get<std::string>();
-            if (action == "start") {
-                const bool restarted = engine.input_recording();
-                engine.start_input_recording();
-                return Json::object({{"recording", true}, {"startFrame", I.frame}, {"restarted", restarted}});
-            }
-            if (!engine.input_recording())
-                throw CommandError("unavailable", "Nothing is being recorded.",
-                                   "Start with input.record {\"action\":\"start\"}.");
-            // The path is judged before the recording stops: a refused path must not throw the recording away.
-            std::string path;
-            const bool writeReplay = a.contains("path") && a["path"].is_string();
-            if (writeReplay) path = resolve_caller_project_path(a["path"].get<std::string>(), "input.record");
-            const std::size_t frames = engine.input_recording_frames();
-            Json replay = engine.stop_input_recording();
-            Json out = Json::object({{"recording", false}, {"frames", frames}, {"replay", replay}});
-            if (writeReplay) {
-                // The recording is already stopped: a failed write must not lose the replay, so the error carries it (and the path tried).
-                if (auto r = fs::write_text(path, replay.dump(1)); !r.ok())
-                    throw CommandError("failed",
-                                       "The replay could not be written to '" + path + "': " + r.error().message +
-                                           " The recording is stopped; the replay is in this error's `data.replay`.",
-                                       "Save `data.replay` with fs.write to a path that works, or record again. " +
-                                           r.error().hint,
-                                       Json::object({{"path", path}, {"frames", frames}, {"replay", replay}}));
-                out["path"] = path;
-            }
-            return out;
-        });
+             false, "game"},
+            [&engine, &I](const Json& a) {
+                const std::string action = a["action"].get<std::string>();
+                if (action == "start") {
+                    const bool restarted = engine.input_recording();
+                    engine.start_input_recording();
+                    return Json::object({{"recording", true}, {"startFrame", I.frame}, {"restarted", restarted}});
+                }
+                if (!engine.input_recording())
+                    throw CommandError("unavailable", "Nothing is being recorded.",
+                                       "Start with input.record {\"action\":\"start\"}.");
+                // The path is judged before the recording stops: a refused path must not throw the recording away.
+                std::string path;
+                const bool writeReplay = a.contains("path") && a["path"].is_string();
+                if (writeReplay) path = resolve_caller_project_path(a["path"].get<std::string>(), "input.record");
+                const std::size_t frames = engine.input_recording_frames();
+                Json replay = engine.stop_input_recording();
+                Json out = Json::object({{"recording", false}, {"frames", frames}, {"replay", replay}});
+                if (writeReplay) {
+                    // The recording is already stopped: a failed write must not lose the replay, so the error carries it (and the path tried).
+                    if (auto r = fs::write_text(path, replay.dump(1)); !r.ok())
+                        throw CommandError(
+                            "failed",
+                            "The replay could not be written to '" + path + "': " + r.error().message +
+                                " The recording is stopped; the replay is in this error's `data.replay`.",
+                            "Save `data.replay` with fs.write to a path that works, or record again. " + r.error().hint,
+                            Json::object({{"path", path}, {"frames", frames}, {"replay", replay}}));
+                    out["path"] = path;
+                }
+                return out;
+            });
+    }
 
     I.commands.add(
         {"game.input",
@@ -2037,37 +2059,43 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                        return Json::object({{"count", errs.size()}, {"errors", errs}, {"sceneIssues", I.sceneIssues}});
                    });
 
-    I.commands.add(
-        {"project.test", "Run the project's JavaScript tests (tests/*.test.js) headless and return the report.",
-         "Tests run inside this engine instance and change the world; reload the scene afterwards (scene.reload). "
-         "`files` runs only those test files: project-relative paths, folders or globs such as tests/ui*.test.js (a "
-         "path that is not a "
-         "*.test.js file is an error that says what to pass). A test gets {read, state} plus the capabilities it asks "
-         "for; in a project nobody trusted a test that asks for more is not run: the report counts it in `skipped` "
-         "(with `warning` when every test was skipped) and a trusted project's report lists what each test was granted "
-         "beyond {read, state} in `grantedCapabilities`. Example: project.test "
-         "{\"filter\":\"player\",\"files\":[\"tests/saves.test.js\"]}",
-         parse_schema(R"({"type":"object","properties":{
+    if (feature_on(fs, Feature::DevCommands)) {  // project.test
+        I.commands.add(
+            {"project.test", "Run the project's JavaScript tests (tests/*.test.js) headless and return the report.",
+             "Tests run inside this engine instance and change the world; reload the scene afterwards (scene.reload). "
+             "`files` runs only those test files: project-relative paths, folders or globs such as tests/ui*.test.js "
+             "(a "
+             "path that is not a "
+             "*.test.js file is an error that says what to pass). A test gets {read, state} plus the capabilities it "
+             "asks "
+             "for; in a project nobody trusted a test that asks for more is not run: the report counts it in `skipped` "
+             "(with `warning` when every test was skipped) and a trusted project's report lists what each test was "
+             "granted "
+             "beyond {read, state} in `grantedCapabilities`. Example: project.test "
+             "{\"filter\":\"player\",\"files\":[\"tests/saves.test.js\"]}",
+             parse_schema(R"({"type":"object","properties":{
                "filter":{"type":"string","description":"Only run test cases whose name contains this."},
                "files":{"type":"array","items":{"type":"string"},"description":"Test files, folders or globs, project-relative (default: every tests/**/*.test.js)."}}})"),
-         false, "project"},
-        [&I](const Json& a) {
-            I.refresh_from_disk();  // factoria.json input actions and edited scripts, like a scene load
-            std::vector<std::string> wanted;
-            if (a.contains("files") && a["files"].is_array())
-                for (const Json& f : a["files"]) wanted.push_back(f.get<std::string>());
-            auto resolved = resolve_test_files(wanted);
-            if (!resolved.ok()) throw CommandError("invalid_argument", resolved.error().message, resolved.error().hint);
-            const std::vector<std::string> files = *resolved;
-            TestReport rep = I.scripts.run_tests(files, a.value("filter", std::string()));
-            Json j = rep.to_json();
-            if (j.is_object()) {
-                j["ok"] = rep.ok();
-                j["summary"] = rep.summary();
-                j["files"] = files;
-            }
-            return j;
-        });
+             false, "project"},
+            [&I](const Json& a) {
+                I.refresh_from_disk();  // factoria.json input actions and edited scripts, like a scene load
+                std::vector<std::string> wanted;
+                if (a.contains("files") && a["files"].is_array())
+                    for (const Json& f : a["files"]) wanted.push_back(f.get<std::string>());
+                auto resolved = resolve_test_files(wanted);
+                if (!resolved.ok())
+                    throw CommandError("invalid_argument", resolved.error().message, resolved.error().hint);
+                const std::vector<std::string> files = *resolved;
+                TestReport rep = I.scripts.run_tests(files, a.value("filter", std::string()));
+                Json j = rep.to_json();
+                if (j.is_object()) {
+                    j["ok"] = rep.ok();
+                    j["summary"] = rep.summary();
+                    j["files"] = files;
+                }
+                return j;
+            });
+    }
 
     // ------------------------------------------------------------------ physics
     I.commands.add({"physics.raycast", "Cast a ray against colliders (2D segment or 3D ray) and return the first hit.",
@@ -2225,96 +2253,104 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             return hit_json(I.world, hit);
         });
 
-    I.commands.add(
-        {"nav.bake", "Bake the NavMesh3D walkable grid from the static 3D colliders and return its stats.",
-         "A NavMesh3D component marks a box of the level. Baking voxelizes the static colliders inside it (no "
-         "RigidBody3D "
-         "or a static one; triggers, Collider3D.navObstacle and Collider3D.navWalkable colliders are left out; "
-         "navWalkable ones are added as moving cells) into a grid of walkable cells: not "
-         "steeper than maxSlope, agentHeight of room above, agentRadius from walls and drops, neighbours joined when "
-         "they "
-         "differ by at most stepHeight. It is baked by itself when the scene loads and when the colliders change "
-         "(autoBake); call this to bake on demand, for example with autoBake off. mesh = id of the entity with the "
-         "NavMesh3D; omitted = every enabled one. Result: a list of {mesh, cellsX, cellsZ, cells, spans, "
-         "walkableCells, "
-         "regions, obstacles, links, walkableBodies}; NavLink3D entities add off-mesh links; no timing, so the same "
-         "level gives the same result. Example: nav.bake {\"mesh\":\"navmesh\"}",
-         parse_schema(
-             R"({"type":"object","properties":{"mesh":{"type":"string","description":"Id of the entity with the NavMesh3D to bake; omitted = all enabled ones."}}})"),
-         true, "physics"},
-        [&I](const Json& a) {
-            auto r = I.physics.nav_bake(I.world, a.value("mesh", std::string()));
-            if (!r.ok()) throw CommandError("nav_error", r.error().message, r.error().hint);
-            Json out = Json::array();
-            for (const NavBakeStats& s : r.value()) out.push_back(s.to_json());
-            return out;
-        });
+    if (feature_on(fs, Feature::Physics3D)) {  // nav.bake, nav.find_path, nav.find_paths
+        I.commands.add(
+            {"nav.bake", "Bake the NavMesh3D walkable grid from the static 3D colliders and return its stats.",
+             "A NavMesh3D component marks a box of the level. Baking voxelizes the static colliders inside it (no "
+             "RigidBody3D "
+             "or a static one; triggers, Collider3D.navObstacle and Collider3D.navWalkable colliders are left out; "
+             "navWalkable ones are added as moving cells) into a grid of walkable cells: not "
+             "steeper than maxSlope, agentHeight of room above, agentRadius from walls and drops, neighbours joined "
+             "when "
+             "they "
+             "differ by at most stepHeight. It is baked by itself when the scene loads and when the colliders change "
+             "(autoBake); call this to bake on demand, for example with autoBake off. mesh = id of the entity with the "
+             "NavMesh3D; omitted = every enabled one. Result: a list of {mesh, cellsX, cellsZ, cells, spans, "
+             "walkableCells, "
+             "regions, obstacles, links, walkableBodies}; NavLink3D entities add off-mesh links; no timing, so the "
+             "same "
+             "level gives the same result. Example: nav.bake {\"mesh\":\"navmesh\"}",
+             parse_schema(
+                 R"({"type":"object","properties":{"mesh":{"type":"string","description":"Id of the entity with the NavMesh3D to bake; omitted = all enabled ones."}}})"),
+             true, "physics"},
+            [&I](const Json& a) {
+                auto r = I.physics.nav_bake(I.world, a.value("mesh", std::string()));
+                if (!r.ok()) throw CommandError("nav_error", r.error().message, r.error().hint);
+                Json out = Json::array();
+                for (const NavBakeStats& s : r.value()) out.push_back(s.to_json());
+                return out;
+            });
 
-    I.commands.add(
-        {"nav.find_path", "Find a walkable path between two 3D points on the baked NavMesh3D.",
-         "A* over the walkable grid, then string pulling: the result is few corner points from `from` to `to` on the "
-         "walkable surface (meters). Result {found:true, points:[[x,y,z],...], length, complete, links?:[{point, "
-         "entity}], from, to, mesh} or "
-         "{found:false, reason, message, hint}: reason is start_off_mesh / goal_off_mesh (not on walkable ground; "
-         "nearest and nearestDistance say where the nearest walkable point is) or disconnected (the two are in "
-         "different walkable areas, a moving obstacle blocks the way, or a navWalkable platform is away). A start or "
-         "goal within `snap` meters of "
-         "walkable ground is moved onto it. closest=true returns a path to the reachable point nearest the goal "
-         "(complete=false) instead of failing when disconnected. radius = agent radius of this query; larger than the "
-         "NavMesh3D.agentRadius it was baked for is an error: bake for the bigger agent (a second NavMesh3D). "
-         "mesh = id of the NavMesh3D entity; omitted = the first enabled one that contains `from`. Scripts: "
-         "nav.findPath(from, to, {radius}). Example: nav.find_path {\"from\":[0,0,0],\"to\":[10,0,5]}",
-         parse_schema(R"({"type":"object","required":["from","to"],"properties":{
+        I.commands.add(
+            {"nav.find_path", "Find a walkable path between two 3D points on the baked NavMesh3D.",
+             "A* over the walkable grid, then string pulling: the result is few corner points from `from` to `to` on "
+             "the "
+             "walkable surface (meters). Result {found:true, points:[[x,y,z],...], length, complete, links?:[{point, "
+             "entity}], from, to, mesh} or "
+             "{found:false, reason, message, hint}: reason is start_off_mesh / goal_off_mesh (not on walkable ground; "
+             "nearest and nearestDistance say where the nearest walkable point is) or disconnected (the two are in "
+             "different walkable areas, a moving obstacle blocks the way, or a navWalkable platform is away). A start "
+             "or "
+             "goal within `snap` meters of "
+             "walkable ground is moved onto it. closest=true returns a path to the reachable point nearest the goal "
+             "(complete=false) instead of failing when disconnected. radius = agent radius of this query; larger than "
+             "the "
+             "NavMesh3D.agentRadius it was baked for is an error: bake for the bigger agent (a second NavMesh3D). "
+             "mesh = id of the NavMesh3D entity; omitted = the first enabled one that contains `from`. Scripts: "
+             "nav.findPath(from, to, {radius}). Example: nav.find_path {\"from\":[0,0,0],\"to\":[10,0,5]}",
+             parse_schema(R"({"type":"object","required":["from","to"],"properties":{
                "from":{"type":"array","items":{"type":"number"},"description":"Start point [x,y,z] in meters (the agent's feet)."},
                "to":{"type":"array","items":{"type":"number"},"description":"Goal point [x,y,z] in meters."},
                "radius":{"type":"number","description":"Agent radius for this query; must not exceed NavMesh3D.agentRadius. Default: the mesh's."},
                "snap":{"type":"number","description":"How far (meters) a start or goal off the walkable cells is moved onto the nearest one. Default: agentRadius + 2 cells."},
                "closest":{"type":"boolean","description":"When the goal is unreachable, return a path to the reachable point nearest to it (complete=false)."},
                "mesh":{"type":"string","description":"Id of the entity with the NavMesh3D to use. Default: the first enabled one that contains `from`."}}})"),
-         true, "physics"},
-        [&I](const Json& a) {
-            auto point = [&](const char* key) {
-                const Json v = a.value(key, Json());
-                bool ok = v.is_array() && v.size() == 3;
-                for (std::size_t i = 0; ok && i < v.size(); ++i) ok = v[i].is_number();
-                if (!ok)
-                    throw CommandError("invalid_argument",
-                                       std::string("'") + key + "' must be [x,y,z] numbers, but got " + v.dump() + ".",
-                                       "Pass 3D points in meters, for example \"" + std::string(key) + "\":[0,0,0].");
-                return Vec3{v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
-            };
-            const Vec3 from = point("from"), to = point("to");
-            NavPathOptions o;
-            o.radius = a.value("radius", -1.0f);
-            o.snap = a.value("snap", -1.0f);
-            o.closest = a.value("closest", false);
-            o.mesh = a.value("mesh", std::string());
-            auto r = I.physics.nav_find_path(I.world, from, to, o);
-            if (!r.ok()) throw CommandError("nav_error", r.error().message, r.error().hint);
-            return r.value().to_json();
-        });
+             true, "physics"},
+            [&I](const Json& a) {
+                auto point = [&](const char* key) {
+                    const Json v = a.value(key, Json());
+                    bool ok = v.is_array() && v.size() == 3;
+                    for (std::size_t i = 0; ok && i < v.size(); ++i) ok = v[i].is_number();
+                    if (!ok)
+                        throw CommandError(
+                            "invalid_argument",
+                            std::string("'") + key + "' must be [x,y,z] numbers, but got " + v.dump() + ".",
+                            "Pass 3D points in meters, for example \"" + std::string(key) + "\":[0,0,0].");
+                    return Vec3{v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
+                };
+                const Vec3 from = point("from"), to = point("to");
+                NavPathOptions o;
+                o.radius = a.value("radius", -1.0f);
+                o.snap = a.value("snap", -1.0f);
+                o.closest = a.value("closest", false);
+                o.mesh = a.value("mesh", std::string());
+                auto r = I.physics.nav_find_path(I.world, from, to, o);
+                if (!r.ok()) throw CommandError("nav_error", r.error().message, r.error().hint);
+                return r.value().to_json();
+            });
 
-    I.commands.add({"nav.find_paths",
-                    "Find many walkable paths on the baked NavMesh3D in one call (run in parallel on the job threads).",
-                    "The batch form of nav.find_path for crowds and AI planners: `queries` is a list of {from, to, "
-                    "radius?, snap?, closest?, "
-                    "mesh?}, and the top-level radius, snap, closest and mesh are the defaults of every query. Result: "
-                    "a list with one "
-                    "entry per query IN THE ORDER YOU ASKED, each exactly what nav.find_path returns for it "
-                    "(found:true with points, or "
-                    "found:false with reason, message and hint). The answers are the ones a loop of nav.find_path "
-                    "calls gives, and the same "
-                    "whatever the job thread count (runtime.jobThreads, inline included); with 8 or more queries they "
-                    "are searched on "
-                    "several threads, fewer are searched in order on the calling thread. A query that cannot be "
-                    "answered (no baked "
-                    "NavMesh3D, unknown `mesh`, `radius` bigger than the mesh was baked for) fails the whole call with "
-                    "its index before any "
-                    "search runs; a wrong argument names its JSON pointer (/queries/3/from). At most 10000 queries per "
-                    "call. Scripts: "
-                    "nav.findPaths(queries, opts). Example: nav.find_paths "
-                    "{\"queries\":[{\"from\":[0,0,0],\"to\":[10,0,5]},{\"from\":[2,0,2],\"to\":[-4,0,6]}]}",
-                    parse_schema(R"({"type":"object","required":["queries"],"properties":{
+        I.commands.add(
+            {"nav.find_paths",
+             "Find many walkable paths on the baked NavMesh3D in one call (run in parallel on the job threads).",
+             "The batch form of nav.find_path for crowds and AI planners: `queries` is a list of {from, to, "
+             "radius?, snap?, closest?, "
+             "mesh?}, and the top-level radius, snap, closest and mesh are the defaults of every query. Result: "
+             "a list with one "
+             "entry per query IN THE ORDER YOU ASKED, each exactly what nav.find_path returns for it "
+             "(found:true with points, or "
+             "found:false with reason, message and hint). The answers are the ones a loop of nav.find_path "
+             "calls gives, and the same "
+             "whatever the job thread count (runtime.jobThreads, inline included); with 8 or more queries they "
+             "are searched on "
+             "several threads, fewer are searched in order on the calling thread. A query that cannot be "
+             "answered (no baked "
+             "NavMesh3D, unknown `mesh`, `radius` bigger than the mesh was baked for) fails the whole call with "
+             "its index before any "
+             "search runs; a wrong argument names its JSON pointer (/queries/3/from). At most 10000 queries per "
+             "call. Scripts: "
+             "nav.findPaths(queries, opts). Example: nav.find_paths "
+             "{\"queries\":[{\"from\":[0,0,0],\"to\":[10,0,5]},{\"from\":[2,0,2],\"to\":[-4,0,6]}]}",
+             parse_schema(R"({"type":"object","required":["queries"],"properties":{
                "queries":{"type":"array","items":{"type":"object","required":["from","to"],"properties":{
                    "from":{"type":"array","items":{"type":"number"},"description":"Start point [x,y,z] in meters."},
                    "to":{"type":"array","items":{"type":"number"},"description":"Goal point [x,y,z] in meters."},
@@ -2326,17 +2362,18 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                "snap":{"type":"number","description":"Default snap distance of every query."},
                "closest":{"type":"boolean","description":"Default for every query."},
                "mesh":{"type":"string","description":"Default NavMesh3D entity id of every query."}}})"),
-                    true, "physics"},
-                   [&I](const Json& a) {
-                       auto queries = nav_parse_path_queries(a, "nav.find_paths");
-                       if (!queries.ok())
-                           throw CommandError("invalid_argument", queries.error().message, queries.error().hint);
-                       auto r = I.physics.nav_find_paths(I.world, queries.value());
-                       if (!r.ok()) throw CommandError("nav_error", r.error().message, r.error().hint);
-                       Json out = Json::array();
-                       for (const NavPath& p : r.value()) out.push_back(p.to_json());
-                       return out;
-                   });
+             true, "physics"},
+            [&I](const Json& a) {
+                auto queries = nav_parse_path_queries(a, "nav.find_paths");
+                if (!queries.ok())
+                    throw CommandError("invalid_argument", queries.error().message, queries.error().hint);
+                auto r = I.physics.nav_find_paths(I.world, queries.value());
+                if (!r.ok()) throw CommandError("nav_error", r.error().message, r.error().hint);
+                Json out = Json::array();
+                for (const NavPath& p : r.value()) out.push_back(p.to_json());
+                return out;
+            });
+    }
 
     I.commands.add(
         {"nav.find_tile_paths",
@@ -2443,15 +2480,18 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                        return r.value();
                    });
 
-    I.commands.add(
-        {"nav.info", "List the NavMesh3D components with their bounds, agent size, bake state and stats.",
-         "Use it to check that a level was baked and how much of it is walkable. Result: a list of {mesh, enabled, "
-         "autoBake, baked, error?, boundsMin, boundsMax, cellSize, agentRadius, agentHeight, stepHeight, maxSlope, "
-         "staleSinceBake, stats} (stats include links and walkableBodies). staleSinceBake is true when the colliders "
-         "changed after the last bake of a mesh with "
-         "autoBake off (call nav.bake).",
-         parse_schema(R"({"type":"object","properties":{}})"), true, "physics"},
-        [&I](const Json&) { return I.physics.nav_info(I.world); });
+    if (feature_on(fs, Feature::Physics3D)) {  // nav.info
+        I.commands.add(
+            {"nav.info", "List the NavMesh3D components with their bounds, agent size, bake state and stats.",
+             "Use it to check that a level was baked and how much of it is walkable. Result: a list of {mesh, enabled, "
+             "autoBake, baked, error?, boundsMin, boundsMax, cellSize, agentRadius, agentHeight, stepHeight, maxSlope, "
+             "staleSinceBake, stats} (stats include links and walkableBodies). staleSinceBake is true when the "
+             "colliders "
+             "changed after the last bake of a mesh with "
+             "autoBake off (call nav.bake).",
+             parse_schema(R"({"type":"object","properties":{}})"), true, "physics"},
+            [&I](const Json&) { return I.physics.nav_info(I.world); });
+    }
 
     // ---------------------------------------------------------------------- api
     I.commands.add({"api.components", "Describe every component type: fields, kinds, defaults, docs.",

@@ -104,6 +104,20 @@ StreamingAnchor, RigidBody3D, Collider3D, Heightfield3D, Joint3D, CharacterContr
 that has one fails to load that component with "<name> is not in this player" and the hint to export with the full web player.
 2D, UI, audio, cameras, post effects and scripts are all there.
 
+## What the small player's asset loading leaves out
+
+The renderer of the small player drops the asset code of the cut features (the compiler removes what no guard reaches):
+
+- **KTX2.** A `.ktx2` texture (and the `.ktx2` twin that sits next to a PNG) is not read: a texture, atlas, decal or layer image named `x.ktx2` fails with "x.ktx2 is not in this player: the 'playable' profile has no KTX2..." and the hint to use a PNG or WebP picture; `x.png` is read as the PNG even when `x.png.ktx2` exists. The Basis Universal transcoder is not linked.
+- **glTF models.** A glTF or GLB (a MeshRenderer or LodGroup that names one) is not decoded: the asset report lists one failure, "not in this player", and the mesh is an empty placeholder. cgltf stays linked only where the player still decodes a model outside the renderer's asset loading (the preload of `Renderer`, the lightmap geometry).
+- **Mesh scene, LODs and hierarchical LOD proxies.** `RenderScene` gathers no mesh, material, lightmap, reflection probe or LOD group (no `build_lod_groups`, no `add_hlod_proxies`).
+- **LTC tables and light atlas.** The light atlas bakes the LTC tables of area lights only with 3D lighting; the tables are not part of the small player.
+- **Decal and layer textures.** They read no `.ktx2` file, as above.
+- **Video.** A scene with no `Video` component asks the world for none (`gather_ui` never names the type, so a player without it never registers it).
+- **The feature report.** `Renderer::supports_report()` lists a cut feature (3D effects, ray tracing, compute shaders, custom shaders, the upscalers) with "not in this player" as the reason, and asks no upscaler, frame generation or latency provider.
+
+`Assets::build_material_checked` stays: 2D sprite materials, water, post effects and compute shaders still use it.
+
 ## Checks per network
 
 Every playable export checks what it wrote against the rules of the network (`network` given) or of every network of the table (no
@@ -172,6 +186,23 @@ harmless no-ops in a native build, in the editor and in `factoria run`; a headle
 (`game.playableEvents()`).
 
 On the web the player calls `window.faPlayable(kind, result)` of the page (`kind` is `"end"` or `"install"`).
+
+## Commands the playable player leaves out
+
+The small player the page carries (`web-playable`) registers only the commands a 2D game and its scripts need. These groups are
+left out, and calling one answers the error `feature_unavailable` ("`<name>` is not in this player: the 'playable' profile has no
+...", with the hint to export with the full web player or remove the call):
+
+- development commands (`DevCommands`): `game.screenshot`, `render.inspect`, `render.pick`, `input.record`, `project.test`,
+  `tilemap.generate*`, `play.sessions`, `play.report`, `ui.check_layout`, and native plugins;
+- compute shaders: `compute.*`; generative audio: `audio.music`, `audio.music_state`;
+- big-world streaming: `world.*` (floating origin, streamed cells); 3D navigation: `nav.bake`, `nav.find_path`, `nav.find_paths`,
+  `nav.info` (`nav.find_tile_path(s)` and `nav.flow_field` stay);
+- platform services: `platform.*`, and the validator, wallet, score and purchase gates behind them.
+
+The list is `command_features()` (`engine/runtime/include/fa/runtime/command_features.h`). The per-frame systems of 3D IK, spring
+bones, video and the world streamer do not run either. The page's own `faPlayable` calls and the 2D, UI, script and physics 2D
+commands are unchanged.
 
 ## Trying it
 
