@@ -670,7 +670,8 @@ std::vector<SpringIssue> spring_bones_check(const Json& chains, const Json& coll
 
 void update_spring_bones(World& world, float dt) {
     if (!(dt > 0.0f)) return;
-    for (Entity e : world.entities_with(&World::type_of<SpringBones>())) {
+    if (!player_features().has(Feature::Mesh3D)) return;  // the playable player has no 3D skeleton (core/features.h)
+    for (Entity e : world.entities_with<SpringBones>()) {
         if (!world.alive(e)) continue;
         SpringBones* sb = world.get<SpringBones>(e);
         Animator* an = world.get<Animator>(e);

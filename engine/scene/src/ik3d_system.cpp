@@ -373,7 +373,8 @@ std::vector<IKIssue> ik3d_check_solvers(const Json& solvers, const Rig3D* rig) {
 }
 
 void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
-    for (Entity e : world.entities_with(&World::type_of<IK3D>())) {
+    if (!player_features().has(Feature::Mesh3D)) return;  // the playable player has no 3D skeleton (core/features.h)
+    for (Entity e : world.entities_with<IK3D>()) {
         if (!world.alive(e) || !world.active_in_hierarchy(e)) continue;
         IK3D* ik = world.get<IK3D>(e);
         Animator* an = world.get<Animator>(e);

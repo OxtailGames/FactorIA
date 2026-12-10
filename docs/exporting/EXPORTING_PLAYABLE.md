@@ -86,6 +86,15 @@ Mintegral, Vungle, Moloco, ironSource and Meta; Google and TikTok were read on t
 other network gets one html page, even where the table says its size is measured on a zip (`measuredOn`). Try the upload in the
 network's own tester before you run a campaign.
 
+## Components the small player leaves out
+
+The small player of the `web-playable` build (profile `playable`; docs/design/ARCHITECTURE_CORE.md, "Feature profiles", repository only, not in the binary) does not
+register the components of 3D, terrain and 3D physics, nor `Video`: MeshRenderer, Light, Decal, Animator, IK3D, SpringBones,
+LodGroup, the occlusion components, ReflectionProbe, LightProbeGroup, RealtimeGI, Terrain, Foliage, ScatterRule, StreamedWorld,
+StreamingAnchor, RigidBody3D, Collider3D, Heightfield3D, Joint3D, CharacterController3D, NavMesh3D, NavLink3D and Video. A scene
+that has one fails to load that component with "<name> is not in this player" and the hint to export with the full web player.
+2D, UI, audio, cameras, post effects and scripts are all there.
+
 ## Checks per network
 
 Every playable export checks what it wrote against the rules of the network (`network` given) or of every network of the table (no

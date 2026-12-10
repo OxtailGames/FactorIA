@@ -1,0 +1,61 @@
+#include "fa/scene/component_features.h"
+
+#include <array>
+
+#include "fa/core/reflect.h"
+
+namespace fa {
+
+namespace {
+constexpr std::array<ComponentFeature, 26> kComponentFeatures{{
+    // Mesh3D: 3D meshes, lights, decals, skeletal animation, occlusion.
+    {"MeshRenderer", Feature::Mesh3D},
+    {"Light", Feature::Mesh3D},
+    {"Decal", Feature::Mesh3D},
+    {"Animator", Feature::Mesh3D},
+    {"IK3D", Feature::Mesh3D},
+    {"LodGroup", Feature::Mesh3D},
+    {"Occluder", Feature::Mesh3D},
+    {"OcclusionArea", Feature::Mesh3D},
+    {"OcclusionPortal", Feature::Mesh3D},
+    {"SpringBones", Feature::Mesh3D},
+    // Lighting3D: global illumination and probes.
+    {"ReflectionProbe", Feature::Lighting3D},
+    {"LightProbeGroup", Feature::Lighting3D},
+    {"RealtimeGI", Feature::Lighting3D},
+    // Terrain: terrain, foliage and the streamed big world (the Terrain3D struct is registered as "Terrain").
+    {"Terrain", Feature::Terrain},
+    {"Foliage", Feature::Terrain},
+    {"ScatterRule", Feature::Terrain},
+    {"StreamedWorld", Feature::Terrain},
+    {"StreamingAnchor", Feature::Terrain},
+    // Physics3D: bodies, colliders, joints, character controller, navigation.
+    {"RigidBody3D", Feature::Physics3D},
+    {"Collider3D", Feature::Physics3D},
+    {"Heightfield3D", Feature::Physics3D},
+    {"Joint3D", Feature::Physics3D},
+    {"CharacterController3D", Feature::Physics3D},
+    {"NavMesh3D", Feature::Physics3D},
+    {"NavLink3D", Feature::Physics3D},
+    // Video.
+    {"Video", Feature::Video},
+}};
+}  // namespace
+
+std::span<const ComponentFeature> component_features() { return kComponentFeatures; }
+
+bool component_feature_of(std::string_view name, Feature& out) {
+    for (const ComponentFeature& c : kComponentFeatures)
+        if (c.name == name) {
+            out = c.feature;
+            return true;
+        }
+    return false;
+}
+
+void mark_feature_components_unavailable(TypeRegistry& r, Feature feature) {
+    for (const ComponentFeature& c : kComponentFeatures)
+        if (c.feature == feature) r.mark_unavailable(c.name, feature);
+}
+
+}  // namespace fa
