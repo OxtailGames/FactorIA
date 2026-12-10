@@ -4285,7 +4285,7 @@ void Audio::update(World& world, float dt) {
 
     // ---- Video components: their sound goes to a PCM voice on the Video's bus. The decoder (advanced by update_videos from
     // the game clock) releases samples up to a short lead after its position, so a paused game goes silent.
-    for (Entity e : world.entities_with(&World::type_of<Video>())) {
+    for (Entity e : world.entities_with<Video>()) {
         if (!world.alive(e)) continue;
         Video* vid = world.get<Video>(e);
         if (!vid) continue;

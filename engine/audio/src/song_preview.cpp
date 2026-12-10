@@ -13,6 +13,7 @@
 #include "fa/audio/song_instruments.h"
 #include "fa/audio/song_theory.h"
 #include "fa/audio/soundfont.h"
+#include "fa/core/features.h"
 #include "fa/core/strings.h"
 #include "sfx_math.h"
 
@@ -322,6 +323,9 @@ struct Renderer {
         const SongSoundfont& sf = track.soundfont;
         auto found = fonts.find(sf.path);
         if (found == fonts.end()) {
+            if (!feature_on(player_features(), Feature::Soundfont))
+                return feature_unavailable_error("The SoundFont '" + sf.path + "' of the track `" + track.name + "`",
+                                                 Feature::Soundfont, "the track's soundfont");
             input(sf.path);
             auto loaded = Soundfont::load(sf.path);
             if (!loaded)

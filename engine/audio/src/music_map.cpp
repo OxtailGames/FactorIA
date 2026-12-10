@@ -9,6 +9,7 @@
 #include "fa/audio/music_player.h"
 #include "fa/audio/song_preview.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/log.h"
@@ -498,6 +499,10 @@ Result<std::shared_ptr<MusicSource>> music_load_stems(const SongDoc& song, const
 
 Result<std::shared_ptr<MusicSource>> music_load_source(std::string path, MusicMode mode, const MusicStemPlan& plan,
                                                        std::string* note) {
+    // A song is parsed, expanded and synthesised by the generative audio the playable player leaves out.
+    if (!feature_on(player_features(), Feature::GenerativeAudio))
+        return feature_unavailable_error("The song '" + path + "'", Feature::GenerativeAudio,
+                                         "it from the MusicPlayer (a playable plays .wav, .ogg or .qoa clips)");
     auto song = load_song(path);
     if (!song) return song.error();
     auto timeline = expand_song(*song);

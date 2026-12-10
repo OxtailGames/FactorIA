@@ -30,6 +30,15 @@ the report's `playable.player` says which it got (`playable` or `full`):
   (builds the preset `web-playable`, needs Emscripten, several minutes).
 - `--player <folder>` always wins, whichever player is in it (a full one gets the same warning).
 
+What the small player leaves out on the audio and video side, and how it answers (the teaching "is not in this player" error,
+never silence or a crash):
+
+- MP3 decoding: an `.mp3` clip fails to load; use `.ogg`, `.wav` or `.qoa`.
+- Generative audio: a `.song.json` on a `MusicPlayer` and an `.sfx.json` patch used by an audio document are not rendered. A
+  `MusicPlayer` still plays pre-rendered stems and clips of `.wav`, `.ogg` and `.qoa`.
+- SoundFont instruments (`.sf2`) of a song.
+- MPEG video: `VideoDecoder::open` refuses a video, so a `Video` component plays nothing.
+
 A `web` export never takes the small player (it lacks features the game may use): it skips it in the search, and `--player` with one
 is refused unless `allowPlayerMismatch` is on.
 
