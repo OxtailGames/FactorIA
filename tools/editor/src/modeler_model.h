@@ -25,6 +25,7 @@
 #include "fa/core/command.h"
 #include "fa/core/json.h"
 #include "fa/scene/model_doc.h"
+#include "fa/tooling/model_view.h"
 #include "image_model.h"
 
 namespace fa::editor {
@@ -186,6 +187,16 @@ public:
     int eval_count() const { return evals_; }
     double last_eval_ms() const { return evalMs_; }
 
+    // ---- how the software view paints (M88) -----------------------------------------------------------------------
+    // Shaded (today's picture) or one of the analysis modes (normals, texel density, overdraw). Only the picture changes: the document, the
+    // evaluation and the undo steps do not. The panel redraws its picture when the mode changes.
+    ModelViewMode view_mode() const { return viewMode_; }
+    bool set_view_mode(ModelViewMode mode);  // false: it was the mode already
+    std::uint64_t view_mode_revision() const { return viewModeRev_; }
+    // The size in pixels of the textures the evaluated mesh names, for UvDensity: read from the picture files' headers once per evaluation
+    // (the first call after a new build reads them; empty while there is no build).
+    const std::map<std::string, std::pair<int, int>>& view_texture_sizes();
+
     // ---- undo -------------------------------------------------------------------------------------------------------
     const ModelerStep* step(int id) const;
     bool apply_step(int id, bool forward);
@@ -236,6 +247,9 @@ private:
     ModelerBuildPtr build_;
     int evals_ = 0;
     double evalMs_ = 0;
+    ModelViewMode viewMode_ = ModelViewMode::Shaded;
+    std::uint64_t viewModeRev_ = 0, texSizesFor_ = ~0ULL;  // texSizesFor_: the buildRev_ texSizes_ was read for
+    std::map<std::string, std::pair<int, int>> texSizes_;
     struct Running {
         std::future<std::pair<ModelerBuildPtr, std::string>> future;
         std::uint64_t rev = 0;

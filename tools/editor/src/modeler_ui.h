@@ -1,4 +1,4 @@
-// The state of the Model panel (modeler_panel.cpp): which node and part are picked, how the viewport looks at the model, the texture it
+// The state of the Model panel (modeler_panel.cpp) and of the Model compare window: which node and part are picked, how the viewport looks at the model, the texture it
 // draws and the findings of the last check. The rules that need no window (the document, the edits, the evaluation, the undo steps) are in
 // modeler_model.h.
 #pragma once
@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "fa/core/json.h"
+#include "modeler_before_after.h"
 #include "modeler_model.h"
 
 namespace fa::editor {
@@ -88,6 +89,16 @@ struct ModelerUi {
     bool compareBad = false;
     Texture comparePic;              // the difference picture
     std::uint64_t compareCount = 0;  // results taken so far (the autotest waits for it to change)
+
+    // ---- the Model compare window (modeler_before_after_panel.cpp): two models from one camera
+    std::unique_ptr<ModelerCompare> pair;    // made on first use
+    std::string pickBefore, pickAfter;       // the two pickers' text
+    Texture panePic[2];                      // before, after: the pictures of the two panes
+    std::uint64_t paneRenders[2] = {0, 0};   // pictures made so far, by pane (the autotest waits for them to change)
+    std::uint64_t paneRevision[2] = {0, 0};  // the ModelerCompare::revision() each pane's picture was made for
+    std::uint64_t paneHash[2] = {0, 0};      // a hash of each pane's pixels
+    float paneX0[2] = {0, 0}, paneY0[2] = {0, 0}, paneW = 0, paneH = 0;  // the panes in screen coordinates (last frame)
+    bool paneDragging = false;                                           // the mouse is orbiting over either pane
 
     // ---- the last model.check
     Json check;

@@ -8,6 +8,8 @@
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/asset_import.h"
+#include "fa/tooling/model_before_after.h"
+#include "modeler_before_after.h"
 #include "modeler_model.h"
 
 using namespace fa;
@@ -480,4 +482,175 @@ TEST_CASE("the variants arguments name the open document, and model.variants wri
     // A second run does not replace them unless asked to.
     r = p.registry.call("model.variants", args);
     CHECK(!r.ok);
+}
+
+// ---- view modes and the compare window (M88) --------------------------------------------------------------------------------------
+
+namespace {
+
+// A second document whose bounds are not inside the first one's: a box 4 m to the +X side.
+void make_far_box(ModelerProject& p) {
+    p.ok("model.create", Json::parse(R"({"path":"assets/models/far.model.json","bake":false,"nodes":[
+        {"op":"box","id":"far","size":[1,1,1],"position":[4,0,0]}]})"));
+}
+
+}  // namespace
+
+TEST_CASE("the view mode is a state of the model: it changes the picture only, never the document or the mesh") {
+    ModelerProject p;
+    p.open();
+    CHECK(p.model->view_mode() == ModelViewMode::Shaded);
+    const std::uint64_t doc = p.model->doc_revision(), build = p.model->build_revision(),
+                        mode = p.model->view_mode_revision();
+    const std::size_t steps = p.model->step_count();
+    CHECK_FALSE(p.model->set_view_mode(ModelViewMode::Shaded));  // it was the mode already
+    CHECK(p.model->view_mode_revision() == mode);
+    CHECK(p.model->set_view_mode(ModelViewMode::Overdraw));
+    CHECK(p.model->view_mode() == ModelViewMode::Overdraw);
+    CHECK(p.model->view_mode_revision() != mode);
+    CHECK(p.model->set_view_mode(ModelViewMode::UvDensity));
+    CHECK(p.model->view_texture_sizes().empty());  // this model has no texture
+    CHECK(p.model->doc_revision() == doc);
+    CHECK(p.model->build_revision() == build);
+    CHECK(p.model->step_count() == steps);
+    CHECK(p.model->set_view_mode(ModelViewMode::Shaded));
+}
+
+TEST_CASE("the compare window's two panes have one size, side by side or stacked, whichever leaves them larger") {
+    const ModelerCompareLayout wide = modeler_compare_layout(1000, 300, 8);
+    CHECK_FALSE(wide.stacked);
+    CHECK(wide.width == 496);
+    CHECK(wide.height == 300);
+    const ModelerCompareLayout tall = modeler_compare_layout(300, 1000, 8);
+    CHECK(tall.stacked);
+    CHECK(tall.width == 300);
+    CHECK(tall.height == 496);
+    const ModelerCompareLayout tiny = modeler_compare_layout(40, 30, 8);
+    CHECK(tiny.width == 64);
+    CHECK(tiny.height == 64);
+    const ModelerCompareLayout huge = modeler_compare_layout(5000, 5000, 8);
+    CHECK(huge.width == 640);
+    CHECK(huge.height == 640);
+}
+
+TEST_CASE("compare: the numbers are assets.compare_models', and a missing file fails with a message and a hint") {
+    ModelerProject p;
+    p.open();
+    make_far_box(p);
+    ModelerCompare c(p.dir.string());
+    c.set_async(false);
+    CHECK(c.state() == ModelerCompare::State::Empty);
+    c.open(kModel, "assets/models/far.model.json");
+    REQUIRE(c.state() == ModelerCompare::State::Ready);
+    CommandResult r = p.registry.call(
+        "assets.compare_models",
+        Json::parse(R"({"before":"assets/models/t.model.json","after":"assets/models/far.model.json"})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    for (const char* key : {"before", "after", "differences"}) {
+        REQUIRE(c.numbers().contains(key));
+        CHECK(c.numbers()[key] == r.result[key]);  // the same function made both
+    }
+    c.open(kModel, "assets/models/nope.glb");
+    CHECK(c.state() == ModelerCompare::State::Failed);
+    CHECK(c.error().find("after") != std::string::npos);
+    CHECK(c.sides() == nullptr);
+    c.open(kModel, "assets/models/t.png");
+    CHECK(c.state() == ModelerCompare::State::Failed);
+    c.close();
+    CHECK(c.state() == ModelerCompare::State::Empty);
+}
+
+TEST_CASE("compare: one camera frames the union of both bounds and both panes are made from it") {
+    ModelerProject p;
+    p.open();
+    make_far_box(p);
+    ModelerCompare c(p.dir.string());
+    c.set_async(false);
+    c.open(kModel, "assets/models/far.model.json");
+    REQUIRE(c.ready());
+    const ModelCompareSides& s = *c.sides();
+    const Vec3 lo = min(s.before.lo, s.after.lo), hi = max(s.before.hi, s.after.hi);
+    const ModelViewFrame f = c.frame();
+    CHECK(f.center.x == doctest::Approx((lo.x + hi.x) * 0.5f).epsilon(1e-4));
+    CHECK(f.center.y == doctest::Approx((lo.y + hi.y) * 0.5f).epsilon(1e-4));
+    CHECK(f.radius == doctest::Approx(double(length(hi - lo)) * 0.5).epsilon(1e-4));
+    // Neither model alone would frame this much: the union is wider than the first model's own sphere.
+    CHECK(f.radius > double(length(s.before.hi - s.before.lo)) * 0.5);
+    // The options of the two panes are the same, so is the camera.
+    const ModelViewOptions o = c.options(200, 120);
+    CHECK(o.center.x == f.center.x);
+    CHECK(o.radius == f.radius);
+    const ModelViewCamera cam = c.camera(200, 120);
+    double sx = 0, sy = 0, depth = 0;
+    CHECK(cam.project(lo, sx, sy, depth));
+    CHECK(sx >= 0);
+    CHECK(cam.project(hi, sx, sy, depth));
+    CHECK(sx <= 200);
+    CHECK(sy <= 120);
+}
+
+TEST_CASE("compare: orbit, zoom and the mode move both pictures, which stay the size they were asked for") {
+    ModelerProject p;
+    p.open();
+    make_far_box(p);
+    ModelerCompare c(p.dir.string());
+    c.set_async(false);
+    c.open(kModel, "assets/models/far.model.json");
+    REQUIRE(c.ready());
+    using Side = ModelerCompare::Side;
+    const Image b0 = c.render(Side::Before, 160, 100, 1), a0 = c.render(Side::After, 160, 100, 1);
+    REQUIRE(b0.width == 160);
+    REQUIRE(b0.height == 100);
+    REQUIRE(a0.width == 160);
+    REQUIRE(a0.height == 100);
+    CHECK(b0.rgba == c.render(Side::Before, 160, 100, 1).rgba);  // deterministic
+    std::uint64_t rev = c.revision();
+    c.orbit(40, 10);
+    CHECK(c.revision() != rev);
+    CHECK(c.render(Side::Before, 160, 100, 1).rgba != b0.rgba);
+    CHECK(c.render(Side::After, 160, 100, 1).rgba != a0.rgba);
+    rev = c.revision();
+    c.zoom_by(3);
+    CHECK(c.zoom() > 1.0f);
+    CHECK(c.revision() != rev);
+    c.reset_view();
+    CHECK(c.yaw() == 30.0f);
+    CHECK(c.pitch() == 20.0f);
+    CHECK(c.zoom() == 1.0f);
+    CHECK(c.render(Side::Before, 160, 100, 1).rgba == b0.rgba);  // back to the first picture
+    rev = c.revision();
+    CHECK_FALSE(c.set_mode(ModelViewMode::Shaded));  // the same mode: nothing to redraw
+    CHECK(c.revision() == rev);
+    for (ModelViewMode m : {ModelViewMode::Normals, ModelViewMode::UvDensity, ModelViewMode::Overdraw}) {
+        CHECK(c.set_mode(m));
+        CHECK(c.options(10, 10).mode == m);  // one mode for both sides
+        CHECK(c.render(Side::Before, 160, 100, 1).rgba != b0.rgba);
+        CHECK(c.render(Side::After, 160, 100, 1).rgba != a0.rgba);
+    }
+    // Panes of another shape get the same scale: the camera scales with the smaller side.
+    CHECK(c.camera(300, 100).focal == doctest::Approx(c.camera(100, 100).focal));
+    const Image tall = c.render(Side::After, 90, 200, 1);
+    CHECK(tall.width == 90);
+    CHECK(tall.height == 200);
+}
+
+TEST_CASE("compare: the latest request is the one that shows, and a document compares with its exported .glb") {
+    ModelerProject p;
+    p.open();
+    make_far_box(p);
+    REQUIRE_MESSAGE(p.model->save().ok, "bake");
+    REQUIRE(p.model->baked_path() == "assets/models/t.glb");
+    ModelerCompare c(p.dir.string());  // async: the loads run in a worker
+    c.open(kModel, "assets/models/far.model.json");
+    c.open(kModel, "assets/models/t.glb");  // replaces the first request while it may still run
+    c.settle();
+    REQUIRE(c.ready());
+    CHECK(c.after_path() == "assets/models/t.glb");
+    CHECK(c.sides()->after.path == "assets/models/t.glb");
+    CHECK(c.numbers()["differences"]["trianglesRemoved"].is_number());
+    // The same document twice: nothing was lost, so nothing differs.
+    CHECK(c.numbers()["before"]["triangles"] == c.numbers()["after"]["triangles"]);
+    c.close();
+    c.settle();
+    CHECK(c.state() == ModelerCompare::State::Empty);  // a load still in flight does not bring it back
 }

@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/model_before_after.h"
 #include "fa/tooling/project_fs.h"
 #include "inspector_model.h"
 
@@ -769,6 +770,26 @@ void ModelerModel::settle() {
         }
         if (!busy()) return;
     }
+}
+
+// ---- the view mode ---------------------------------------------------------------------------------------------------------------------
+
+bool ModelerModel::set_view_mode(ModelViewMode mode) {
+    if (mode == viewMode_) return false;
+    viewMode_ = mode;
+    ++viewModeRev_;
+    return true;
+}
+
+const std::map<std::string, std::pair<int, int>>& ModelerModel::view_texture_sizes() {
+    if (!build_) {
+        texSizes_.clear();
+        texSizesFor_ = ~0ULL;
+    } else if (texSizesFor_ != buildRev_) {
+        texSizes_ = model_texture_sizes(projectDir_, build_->data);
+        texSizesFor_ = buildRev_;
+    }
+    return texSizes_;
 }
 
 // ---- undo ----------------------------------------------------------------------------------------------------------------------------

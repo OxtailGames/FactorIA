@@ -954,6 +954,19 @@ public:
     ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
     bool showModeler_ = false;
+    // View modes and "Model compare" (modeler_before_after_panel.cpp; View > Model compare, or the Model panel's "Compare with exported
+    // .glb" and "Compare with LOD 1"): two models from ONE camera, in one view mode, with assets.compare_models' numbers. The logic is
+    // ModelerCompare (modeler_before_after.h); viewing is local, nothing in the project is written.
+    bool draw_model_view_modes(ModelViewMode& mode,
+                               const char* trackPrefix);  // the mode radios; true when one was picked
+    void draw_model_view_legend(ModelViewMode mode);      // the colour scale and what the colours mean
+    void draw_modeler_compare_buttons(ModelerModel& m);   // the Model panel's two ways into the window
+    void draw_model_compare_panel();
+    void modeler_open_pair(const std::string& before,
+                           const std::string& after);  // shows the window and starts the load
+    ModelerCompare& modeler_ensure_pair();
+    void modeler_sweep_graveyard();  // destroys the textures replaced a few frames ago
+    bool showModelCompare_ = false;
     // Bone tools (bone_tools.cpp; View > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
     // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
     // skin.set_weights and scene.set_component through edit_command.
@@ -2219,6 +2232,7 @@ public:
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
+    void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);
