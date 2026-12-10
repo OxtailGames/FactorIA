@@ -5,6 +5,8 @@
 #include <deque>
 #include <cmath>
 #include <format>
+#include <map>
+#include <string>
 
 #include "assets_internal.h"
 #include "fa/core/strings.h"
@@ -89,7 +91,14 @@ Json validate_model_command(const std::string& projectDir, const Json& a) {
     const std::string dir = fs::parent(rel);
     std::deque<std::vector<std::uint8_t>>
         sidecars;  // the buffers read; the validator points into them and copies nothing
-    o.readSidecar = [&](const std::string& uri, std::string& why) -> const std::vector<std::uint8_t>* {
+    // One answer per uri: several buffers may name the same .bin (a file can have a buffer per mesh), and the validator asks
+    // for each. Reading it again would hold a second copy (up to maxFileBytes) for the whole run. A refusal is remembered too.
+    struct SidecarAnswer {
+        const std::vector<std::uint8_t>* bytes = nullptr;
+        std::string why;
+    };
+    std::map<std::string, SidecarAnswer> answers;
+    auto read_sidecar = [&](const std::string& uri, std::string& why) -> const std::vector<std::uint8_t>* {
         try {
             const stdfs::path side = project_file(projectDir, dir.empty() ? uri : dir + "/" + uri);
             std::error_code sec;
@@ -109,6 +118,16 @@ Json validate_model_command(const std::string& projectDir, const Json& a) {
             why = "'" + uri + "' cannot be read: " + e.what();
             return nullptr;
         }
+    };
+    o.readSidecar = [&](const std::string& uri, std::string& why) -> const std::vector<std::uint8_t>* {
+        auto it = answers.find(uri);
+        if (it == answers.end()) {
+            SidecarAnswer answer;
+            answer.bytes = read_sidecar(uri, answer.why);
+            it = answers.emplace(uri, std::move(answer)).first;
+        }
+        why = it->second.why;
+        return it->second.bytes;
     };
     auto bytes = read_bytes(file);
     if (!bytes.ok()) fail("failed", bytes.error().message, bytes.error().hint);

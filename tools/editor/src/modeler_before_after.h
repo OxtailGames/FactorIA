@@ -7,8 +7,9 @@
 // size, so the same pixels-per-metre whatever the window's shape. The numbers are the ones assets.compare_models returns (they come from the
 // same function, model_compare_numbers). Viewing is local: nothing in the project is written.
 //
-// The two models are read in a worker thread (a document is evaluated, a .glb is parsed), never on the UI thread. A load that is replaced
-// while it runs is dropped when it ends: only the latest request ever shows.
+// The two models are read in a worker thread (a document is evaluated, a .glb is parsed), never on the UI thread, while the VFS is on
+// this project (the usual case); a window whose project is not the VFS's reads them where tick() runs, with the root set for the load and
+// put back. A load that is replaced while it runs is dropped when it ends: only the latest request ever shows.
 #pragma once
 
 #include <cstdint>
@@ -51,6 +52,9 @@ public:
     void set_async(bool async) { async_ = async; }
     State state() const { return state_; }
     bool ready() const { return state_ == State::Ready; }
+    bool busy() const {
+        return running_.future.valid();
+    }  // a worker is still reading (or its result was not collected yet)
     const std::string& error() const { return error_; }  // why the last load failed, with the command's hint
     const std::string& before_path() const { return before_; }
     const std::string& after_path() const { return after_; }
@@ -91,7 +95,8 @@ private:
         ModelViewFrame frame;
         std::string error;
     };
-    static Loaded load(const std::string& projectDir, const std::string& before, const std::string& after);
+    static Loaded load(const std::string& projectDir, const std::string& before, const std::string& after,
+                       bool projectRootHeld);
     void apply(Loaded&& loaded);
     void start();
     void collect();

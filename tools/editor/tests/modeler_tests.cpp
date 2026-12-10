@@ -1,8 +1,10 @@
 // The Model panel's model (modeler_model.h): every edit is the model.edit call an AI would run and one undo step, a slider being dragged only
 // changes the copy the viewport evaluates, the mesh follows the edits, and Save bakes the .glb. No window: the model calls the real commands of
 // a temporary project.
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "doctest.h"
 #include "fa/core/command.h"
@@ -650,7 +652,29 @@ TEST_CASE("compare: the latest request is the one that shows, and a document com
     CHECK(c.numbers()["differences"]["trianglesRemoved"].is_number());
     // The same document twice: nothing was lost, so nothing differs.
     CHECK(c.numbers()["before"]["triangles"] == c.numbers()["after"]["triangles"]);
+    // A load that is still in flight when the window closes does not bring it back: tick() until the worker's result was collected.
+    c.open(kModel, "assets/models/far.model.json");
     c.close();
-    c.settle();
-    CHECK(c.state() == ModelerCompare::State::Empty);  // a load still in flight does not bring it back
+    for (int i = 0; i < 20000 && c.busy(); ++i) {
+        c.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_FALSE(c.busy());
+    CHECK(c.state() == ModelerCompare::State::Empty);
+    CHECK(c.sides() == nullptr);
+    CHECK(c.numbers().is_null());
+}
+
+TEST_CASE("compare: a window on a project that is not the VFS's loads where it is asked, with the root put back") {
+    ModelerProject p;
+    p.open();
+    make_far_box(p);
+    const stdfs::path root = fs::project_root();
+    fs::set_project_root(p.dir / "elsewhere");  // the VFS is on another project: no worker may read this one's files
+    ModelerCompare c(p.dir.string());
+    c.open(kModel, "assets/models/far.model.json");
+    CHECK_FALSE(c.busy());  // it ran inside open(): nothing was left to a worker
+    CHECK(c.ready());
+    CHECK(fs::project_root() == p.dir / "elsewhere");  // and the root is as it was
+    fs::set_project_root(root);
 }

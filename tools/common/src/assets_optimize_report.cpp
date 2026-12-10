@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 
 #include "assets_internal.h"
@@ -52,12 +53,13 @@ std::uint64_t ceil_div(std::uint64_t a, std::uint64_t b) { return (a + b - 1) / 
 double round2(double v) { return std::round(v * 100.0) / 100.0; }
 double mb_of(std::uint64_t bytes) { return round2(double(bytes) / double(kMiB)); }
 
-// Whether the export would compress this texture on `platform` (before the block-size rule).
+// Whether the export would write this texture as KTX2 on `platform` (before the block-size rule): the same rule as
+// export_textures.cpp mode_of. An explicit uastc or etc1s is honoured on every platform, the web included; "auto" (or an
+// unknown value: the export warns and uses auto) compresses on a phone only.
 bool compression_wanted(std::string_view platform, std::string_view compression) {
-    if (platform == "web") return false;
     if (compression == "uastc" || compression == "etc1s") return true;
     if (compression == "none") return false;
-    return is_mobile(platform);  // auto (or unknown: the export warns and uses auto)
+    return is_mobile(platform);
 }
 
 std::string with_commas(std::uint64_t n) {
@@ -163,6 +165,53 @@ std::string generic_rel(const stdfs::path& root, const stdfs::path& p) {
     return ec ? std::string() : fs::path_to_utf8(rel);
 }
 
+constexpr std::size_t kHeaderBytes = 256 * 1024;
+
+// SHA-256 of a file read in chunks (a texture can be 512 MB), "" when it cannot be read: such a file matches no other.
+std::string hash_file(const stdfs::path& file) {
+    fa::fs::ReadStream in(fs::os_path(file), std::ios::binary);
+    if (!in) return std::string();
+    Sha256 h;
+    std::string chunk(1 << 20, '\0');
+    while (in) {
+        in.read(chunk.data(), std::streamsize(chunk.size()));
+        if (in.gcount() > 0) h.update(chunk.data(), std::size_t(in.gcount()));
+    }
+    return in.eof() ? h.finish_hex() : std::string();
+}
+
+// The external buffers a .gltf names (its .bin files), as project paths; a data: URI is inside the JSON already.
+std::vector<std::string> gltf_buffer_files(const stdfs::path& file, const std::string& rel) {
+    std::vector<std::string> out;
+    auto text = tooling_detail::read_file(file);
+    if (!text) return out;
+    const Json j = Json::parse(*text, nullptr, false);
+    if (!j.is_object() || !j.contains("buffers") || !j["buffers"].is_array()) return out;
+    const std::string dir = fs::parent(rel);
+    for (const Json& b : j["buffers"]) {
+        if (!b.is_object() || !b.contains("uri") || !b["uri"].is_string()) continue;
+        const std::string uri = b["uri"].get<std::string>();
+        if (uri.starts_with("data:")) continue;
+        std::string decoded;  // a uri is percent-encoded ("my%20model.bin")
+        for (std::size_t i = 0; i < uri.size(); ++i) {
+            const auto hex = [](char c) {
+                if (c >= '0' && c <= '9') return c - '0';
+                const char lower = char(c | 32);
+                return lower >= 'a' && lower <= 'f' ? lower - 'a' + 10 : -1;
+            };
+            if (uri[i] == '%' && i + 2 < uri.size() && hex(uri[i + 1]) >= 0 && hex(uri[i + 2]) >= 0) {
+                decoded += char(hex(uri[i + 1]) * 16 + hex(uri[i + 2]));
+                i += 2;
+            } else {
+                decoded += uri[i];
+            }
+        }
+        auto norm = fs::normalize_checked(dir.empty() ? decoded : dir + "/" + decoded);
+        if (norm.ok() && std::find(out.begin(), out.end(), *norm) == out.end()) out.push_back(*norm);
+    }
+    return out;
+}
+
 bool skip_directory(const std::string& name) {
     return name.empty() || name[0] == '.' || name == "node_modules" || name == "build";
 }
@@ -182,6 +231,7 @@ Scan scan_project(const std::string& projectDir, const std::string& folder) {
     Scan scan;
     const stdfs::path root = fs::path_from_utf8(projectDir);
     std::vector<std::string> files;
+    const std::string lowerFolder = to_lower(folder);
     std::size_t visited = 0;
     std::error_code ec;
     for (stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
@@ -199,7 +249,9 @@ Scan scan_project(const std::string& projectDir, const std::string& folder) {
         if (!it->is_regular_file(e2)) continue;
         const std::string rel = generic_rel(root, it->path());
         if (rel.empty() || tooling_detail::dev_only_path(rel)) continue;
-        if (!folder.empty() && !(rel == folder || rel.starts_with(folder + "/"))) continue;
+        const std::string lowerRel = folder.empty() ? std::string() : to_lower(rel);
+        // Case-insensitive, like the file systems of Windows and macOS: "Assets/Models" names the folder "assets/models".
+        if (!folder.empty() && !(lowerRel == lowerFolder || lowerRel.starts_with(lowerFolder + "/"))) continue;
         files.push_back(rel);
     }
     std::sort(files.begin(), files.end());
@@ -216,25 +268,32 @@ Scan scan_project(const std::string& projectDir, const std::string& folder) {
                 note_skipped(scan, rel, "the file is over 512 MB");
                 continue;
             }
-            auto bytes = tooling_detail::read_file(file);
+            // The header is enough for the size; a file whose header is longer than the prefix (a JPEG with a big thumbnail
+            // in its metadata) is read whole.
+            auto bytes = tooling_detail::read_prefix(file, kHeaderBytes);
             if (!bytes) {
                 note_skipped(scan, rel, "the file could not be read");
                 continue;
             }
             auto dims = image_size(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+            if (!dims.ok() && size > bytes->size()) {
+                bytes = tooling_detail::read_file(file);
+                if (!bytes) {
+                    note_skipped(scan, rel, "the file could not be read");
+                    continue;
+                }
+                dims = image_size(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+            }
             if (!dims.ok() || dims->width <= 0 || dims->height <= 0) {
                 note_skipped(scan, rel,
                              "not a picture the engine reads: " + (dims.ok() ? std::string() : dims.error().message));
                 continue;
             }
-            Sha256 h;
-            h.update(*bytes);
             TextureRow t;
             t.path = rel;
             t.width = dims->width;
             t.height = dims->height;
             t.fileBytes = size;
-            t.hash = h.finish_hex();
             scan.textures.push_back(std::move(t));
         } else if (ext == ".glb" || ext == ".gltf") {
             if (meshes++ >= kMaxMeshesRead) {
@@ -243,6 +302,13 @@ Scan scan_project(const std::string& projectDir, const std::string& folder) {
             }
             scan.models.push_back(rel);
         }
+    }
+    // A copy has the size of the file it copies: only the files whose size another file shares are read and hashed.
+    std::map<std::uint64_t, std::vector<TextureRow*>> bySize;
+    for (TextureRow& t : scan.textures) bySize[t.fileBytes].push_back(&t);
+    for (auto& [size, rows] : bySize) {
+        if (rows.size() < 2) continue;
+        for (TextureRow* t : rows) t->hash = hash_file(root / fs::path_from_utf8(t->path));
     }
     return scan;
 }
@@ -270,6 +336,8 @@ struct SceneUse {
     int displayW = 1280, displayH = 720;
     int entities = 0;
     std::vector<std::string> missing;
+    std::vector<Json> notRead;           // {file, reason}: the file is there, but the report cannot read what it holds
+    std::vector<std::string> loadNotes;  // what the scene load reported: the estimate is for what loaded
 };
 
 void add_texture(SceneUse& use, const std::string& path) {
@@ -281,11 +349,16 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
     SceneUse use;
     tooling_detail::ProjectRootScope root(projectDir);
     World world;
-    if (scene.ends_with(".prefab.json")) {
-        LoadReport ignored;
-        instantiate_prefab(world, scene, kNullEntity, ignored);
-    } else {
-        load_scene_file(world, scene);
+    {
+        LoadReport loaded;
+        if (scene.ends_with(".prefab.json"))
+            instantiate_prefab(world, scene, kNullEntity, loaded);
+        else
+            loaded = load_scene_file(world, scene);
+        if (!loaded.ok())
+            use.loadNotes.push_back(
+                "'" + scene +
+                "' did not load completely, so this estimate counts only what loaded: " + loaded.summary());
     }
     {  // the display the render targets are sized for
         if (auto text = tooling_detail::read_file(stdfs::path(fs::path_from_utf8(projectDir)) / "factoria.json")) {
@@ -320,20 +393,34 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
     use.shadowBytes =
         std::uint64_t(std::clamp(st.shadowAtlasSize, 0, 16384)) * std::clamp(st.shadowAtlasSize, 0, 16384) * 4;
     if (!st.environmentMap.empty()) {
-        auto bytes = tooling_detail::read_file(stdfs::path(fs::path_from_utf8(projectDir)) /
-                                               fs::path_from_utf8(st.environmentMap));
+        const stdfs::path envFile = stdfs::path(fs::path_from_utf8(projectDir)) / fs::path_from_utf8(st.environmentMap);
+        std::error_code envEc;
         int w = 0, h = 0;
-        if (bytes && hdr_size(*bytes, w, h))
-            use.environmentBytes = ceil_div(std::uint64_t(w) * h * 8 * 4, 3);  // RGBA16F with its mip chain
-        else
+        if (!stdfs::is_regular_file(envFile, envEc)) {
             use.missing.push_back(st.environmentMap);
+        } else if (auto bytes = tooling_detail::read_prefix(envFile, 512);
+                   bytes && hdr_size(*bytes, w, h)) {                          // the header only
+            use.environmentBytes = ceil_div(std::uint64_t(w) * h * 8 * 4, 3);  // RGBA16F with its mip chain
+        } else {
+            use.notRead.push_back(Json::object(
+                {{"file", st.environmentMap},
+                 {"reason", "not a Radiance .hdr with a \"-Y <height> +X <width>\" size line in its first 512 bytes: "
+                            "its memory is not counted"}}));
+        }
     }
     if (!st.lightmaps.empty()) {
         auto lm = load_lightmap_manifest(st.lightmaps);
+        std::error_code lmEc;
         if (lm.ok())
             for (const LightmapPage& p : lm->pages) use.lightmapBytes += std::uint64_t(p.width) * p.height * 8;
-        else
+        else if (!stdfs::is_regular_file(stdfs::path(fs::path_from_utf8(projectDir)) / fs::path_from_utf8(st.lightmaps),
+                                         lmEc))
             use.missing.push_back(st.lightmaps);
+        else
+            use.notRead.push_back(Json::object({{"file", st.lightmaps},
+                                                {"reason", "the lightmap manifest cannot be read, so its pages are not "
+                                                           "counted: " +
+                                                               lm.error().message}}));
     }
     // The meshes (and the pictures inside them), from the files.
     std::uint64_t meshBytes = 0;
@@ -378,25 +465,28 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
                                             {"gpuMemoryMB", d.gpuMemoryMB},
                                             {"fits", double(total) <= d.gpuMemoryMB * double(kMiB)}}));
         }
-        perPlatform[p] = Json::object({{"textureMB", mb_of(tex)},
-                                       {"meshMB", mb_of(meshBytes)},
-                                       {"environmentMB", mb_of(use.environmentBytes)},
-                                       {"lightmapMB", mb_of(use.lightmapBytes)},
-                                       {"shadowAtlasMB", mb_of(use.shadowBytes)},
-                                       {"renderTargetsMB", mb_of(targetBytes)},
-                                       {"totalMB", mb_of(total)},
-                                       {"budgetMB", limit},
-                                       {"budgetFrom", budgets.is_object() && budgets.contains("sceneMemoryMB")
-                                                          ? "factoria.json budgets.sceneMemoryMB"
-                                                          : "device class " + def.id},
-                                       {"overBudget", double(total) > limit * double(kMiB)},
-                                       {"devices", devices}});
+        perPlatform[p] =
+            Json::object({{"textureMB", mb_of(tex)},
+                          {"meshMB", mb_of(meshBytes)},
+                          {"environmentMB", mb_of(use.environmentBytes)},
+                          {"lightmapMB", mb_of(use.lightmapBytes)},
+                          {"shadowAtlasMB", mb_of(use.shadowBytes)},
+                          {"renderTargetsMB", mb_of(targetBytes)},
+                          {"totalMB", mb_of(total)},
+                          {"budgetMB", limit},
+                          {"budgetFrom", budget_set(budgets, "sceneMemoryMB", p) ? "factoria.json budgets.sceneMemoryMB"
+                                                                                 : "device class " + def.id},
+                          {"overBudget", double(total) > limit * double(kMiB)},
+                          {"devices", devices}});
     }
     std::sort(use.missing.begin(), use.missing.end());
     use.missing.erase(std::unique(use.missing.begin(), use.missing.end()), use.missing.end());
     Json missing = Json::array();
     for (const std::string& m : use.missing) missing.push_back(m);
-    return Json::object(
+    Json notRead = Json::array(), warnings = Json::array();
+    for (const Json& n : use.notRead) notRead.push_back(n);
+    for (const std::string& w : use.loadNotes) warnings.push_back(w);
+    Json out = Json::object(
         {{"file", scene},
          {"estimate", true},
          {"basis",
@@ -420,7 +510,10 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
          {"textures", int(use.textures.size())},
          {"meshes", int(use.meshes.size())},
          {"missing", missing},
+         {"notRead", notRead},
          {"platforms", perPlatform}});
+    if (!warnings.empty()) out["warnings"] = warnings;
+    return out;
 }
 
 Json measure_scene(const CommandRegistry& registry, const std::string& scene, const Json& report) {
@@ -501,7 +594,9 @@ const DeviceBudget& default_device_budget(std::string_view platform) {
 }
 
 std::string texture_memory_format(std::string_view platform, std::string_view compression, int width, int height) {
-    if (!compression_wanted(platform, compression)) return "rgba8";
+    // The web loader transcodes a KTX2 file to RGBA8 when the browser has no compressed format of that kind (WebGL2
+    // guarantees none), so the memory held there is counted as RGBA8 whatever the file on disk is.
+    if (platform == "web" || !compression_wanted(platform, compression)) return "rgba8";
     if (std::min(width, height) < 4 || width % 4 != 0 || height % 4 != 0) return "rgba8";
     return compression == "etc1s" ? "etc1s" : "uastc";
 }
@@ -696,7 +791,7 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                                 budget_set(budgets, "maxTextureSize", p) ? "factoria.json budgets.maxTextureSize"
                                                                          : "the engine's default for the platform");
                 f.fix = std::format(
-                    "Draw or export the picture at {}x{} (a quarter of the pixels or less), then replace the file with "
+                    "Draw or export the picture at {}x{}, then replace the file with "
                     "assets.import {{\"source\":\"<the new picture>\",\"path\":\"{}\",\"overwrite\":true}}.",
                     nw, nh, t.path);
                 const double ratio = double(nw) * nh / (double(t.width) * t.height);
@@ -707,7 +802,9 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
             if (compression_wanted(p, t.compression) && std::min(t.width, t.height) >= 4 &&
                 (t.width % 4 != 0 || t.height % 4 != 0)) {
                 const int nw = round_up_4(t.width), nh = round_up_4(t.height);
-                const std::uint64_t newMem = texture_memory_bytes(nw, nh, "uastc");
+                const std::uint64_t newMem = texture_memory_bytes(nw, nh, "uastc");  // the KTX2 file's size
+                const std::uint64_t newGpu =
+                    texture_memory_bytes(nw, nh, texture_memory_format(p, t.compression, nw, nh));
                 Finding f;
                 f.kind = "texture_not_block_sized";
                 f.file = t.path;
@@ -721,10 +818,11 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                                     "(import setting `atlas`), whose pages are always sized for compression.",
                                     nw, nh, t.path);
                 findings.add(p, std::move(f),
-                             {t.fileBytes > newMem ? t.fileBytes - newMem : 0, mem > newMem ? mem - newMem : 0});
+                             {t.fileBytes > newMem ? t.fileBytes - newMem : 0, mem > newGpu ? mem - newGpu : 0});
             }
-            // 3. uncompressed where the platform could compress (desktop and phones; never the web)
-            if (p != "web" && fmt == "rgba8" && !compression_wanted(p, t.compression) &&
+            // 3. uncompressed where the platform could compress (desktop and phones; never counted on the web)
+            // (a texture set to compression "none" on purpose is left alone, and the web holds RGBA8 whatever it ships)
+            if (p != "web" && t.compression != "none" && fmt == "rgba8" && !compression_wanted(p, t.compression) &&
                 std::min(t.width, t.height) >= 4 && t.width % 4 == 0 && t.height % 4 == 0) {
                 const std::uint64_t newMem = texture_memory_bytes(t.width, t.height, "uastc");
                 if (mem > newMem && mem - newMem >= kMinUncompressedSavingBytes) {
@@ -745,7 +843,8 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
     // 4. the same bytes under two names (every platform)
     {
         std::map<std::string, std::vector<const TextureRow*>> groups;
-        for (const TextureRow& t : scan.textures) groups[t.hash].push_back(&t);
+        for (const TextureRow& t : scan.textures)
+            if (!t.hash.empty()) groups[t.hash].push_back(&t);
         for (auto& [hash, rows] : groups) {
             if (rows.size() < 2) continue;
             std::sort(rows.begin(), rows.end(),
@@ -770,6 +869,7 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
 
     // Meshes
     std::uint64_t meshesRead = 0;
+    std::set<std::string> countedBuffers;
     for (const std::string& rel : scan.models) {
         auto g = read_gltf_mesh(rel, limits);
         std::error_code ec;
@@ -779,7 +879,18 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
             continue;
         }
         ++meshesRead;
-        totalDisk += ec ? 0 : fileBytes;
+        // A .gltf is its JSON plus its .bin buffers: the export decides on the total (export_meshes.cpp), and the files are
+        // what a download carries. A .bin two models share counts once in the project total.
+        std::uint64_t modelBytes = ec ? 0 : fileBytes;
+        totalDisk += modelBytes;
+        if (fs::extension(rel) == ".gltf")
+            for (const std::string& buf : gltf_buffer_files(assets_detail::project_file(projectDir, rel), rel)) {
+                std::error_code bec;
+                const std::uint64_t n = stdfs::file_size(assets_detail::project_file(projectDir, buf), bec);
+                if (bec) continue;
+                modelBytes += n;
+                if (countedBuffers.insert(buf).second) totalDisk += n;
+            }
         MeshReportInfo info;
         info.path = rel;
         info.quantize = meshSettings.quantize;
@@ -795,7 +906,7 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
         }
         info.vertices = g->data.vertex_count();
         info.triangles = g->data.triangle_count();
-        info.fileBytes = ec ? 0 : fileBytes;
+        info.fileBytes = modelBytes;
         const std::uint64_t mem = mesh_memory_bytes(info.vertices, g->data.indices.size());
         for (const std::string& p : platforms) {
             meshBytes[p] += mem;
@@ -812,11 +923,13 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                 f.message = std::format("{} triangles, over the budget of {}", with_commas(info.triangles),
                                         with_commas(std::uint64_t(tris)));
                 f.fix = std::format(
-                    "Simplify it to about {} triangles: model.generate_lods {{\"model\":\"{}\",\"levels\":3}} adds "
-                    "lighter "
-                    "copies drawn when the model is small on screen; for the highest level, model.game_ready (with a "
-                    "model document) or a lower-poly source. model.check {{\"path\":\"{}\"}} lists what else is wrong. "
-                    "The saving counted is for bringing the top level down to the budget.",
+                    "Simplify it to about {} triangles. A mesh file no model document baked has nothing to attach LODs "
+                    "to: run model.import_clean {{\"source\":\"{}\"}} first (it makes a model document from it), then "
+                    "model.generate_lods {{\"model\":\"<that .model.json>\",\"levels\":3}} adds lighter copies "
+                    "drawn when the model is small on screen; for the highest level, model.game_ready on the document "
+                    "or a lower-poly source. A model that already has a document needs only model.generate_lods. "
+                    "model.check {{\"path\":\"{}\"}} lists what else is wrong. The saving counted is for bringing the "
+                    "top level down to the budget.",
                     with_commas(std::uint64_t(tris)), rel, rel);
                 const std::uint64_t newMem = mesh_memory_bytes(std::uint64_t(double(info.vertices) * keep),
                                                                std::uint64_t(double(g->data.indices.size()) * keep));
@@ -943,7 +1056,9 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                "`saved` is what the fix would give on that platform (diskBytes: the file; memoryBytes: video "
                "memory), measured against the current state.",
                "Textures count their whole mip chain (x4/3). Block formats (UASTC/ETC1S) take 1 byte a pixel on "
-               "the GPU; the web ships PNG because WebGL2 has no guaranteed compressed format."})}});
+               "the GPU. The web ships PNG unless a texture's import setting asks for uastc or etc1s, and it holds "
+               "RGBA8 either way: WebGL2 has no guaranteed compressed format, so the loader decodes KTX2 to RGBA8 "
+               "when the browser lacks one."})}});
     if (scan.truncated)
         result["warnings"] = Json::array(
             {"The project has more files than the report reads (" + std::to_string(kMaxFilesVisited) + " entries, " +

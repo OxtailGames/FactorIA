@@ -672,7 +672,10 @@ bool Editor::boot(const std::string& dirIn) {
         modeler_cancel_compare();        // ...and the one of a comparison with a reference
         modeler_.compareChoice.clear();  // the picks are the old project's pictures
         modeler_release_textures();
-        modeler_.pair.reset();     // (its load is waited for here)
+        modeler_.pair.reset();        // (its load is waited for here)
+        modeler_.pickBefore.clear();  // the two paths named files of the old project
+        modeler_.pickAfter.clear();
+        modeler_.compareButtonsFor.clear();
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)

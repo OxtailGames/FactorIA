@@ -121,12 +121,15 @@ reader of this engine (and gltfpack's tools) understands. Both steps are `auto`,
   problem). A file that cannot be read ships as it is with a warning; the export never fails because of a model.
 - The result lists every rewritten file with `bytesBefore` and `bytesAfter` (`geometry.files` in the JSON, a `Models:` line in the
   text). Each row also has `loadMsBefore` and `loadMsAfter`: the median CPU time, in milliseconds, of decoding the project's copy
-  and the shipped copy with the engine's glTF reader (up to 5 decodes, fewer for a big file, so a model costs about a second at
-  most). They are measured on the machine that exports, from process CPU time and not the wall clock, so another machine gives
-  other numbers, and a model that decodes faster than the clock's step reads `0`; the text says "on this machine" next to them.
-  The `Models:` line adds the total and one line per rewritten file, the most bytes saved first (`assets/models/rock.glb: 1.2 MB
-  -> 410 KB (-66%), load 3.1 ms -> 1.4 ms on this machine`); the editor's Export window lists the same rows under "Models" (the
-  notes of a row are its tooltip). The measured numbers are kept with the cached file, so a second export does not measure again.
+  and the shipped copy with the engine's glTF reader: each copy is decoded up to 5 times, and the repeats stop once they would add
+  up to more than about a second of CPU, but the first decode of each copy always runs, so a model costs at least two decodes
+  (a model that takes 3 s to decode adds about 6 s to its first export). They are measured on the machine that exports, from the
+  CPU time of the exporting thread and not the wall clock, so another machine gives other numbers, and a model that decodes
+  faster than the clock's step reads `0`; the text says "on this machine" next to them. A measurement that failed is made again
+  by the next export. The `Models:` line adds the total and one line per REWRITTEN file, the most bytes saved first
+  (`assets/models/rock.glb: 1.2 MB -> 410 KB (-66%), load 3.1 ms -> 1.4 ms on this machine`); the editor's Export window and its
+  "Copy report" list the same rewritten files under "Models" (the notes of a row are its tooltip), and a model the export left as
+  it was has a row in `geometry.files` of the JSON only. The measured numbers are kept with the cached file, so a second export does not measure again.
   The shipped file is cached by the source's content in `.factoria/export-cache/<platform>/` (the platform is part of the
   path), so only the first export of a model is slow; the output is the same bytes on every machine.
 

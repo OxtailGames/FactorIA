@@ -359,3 +359,39 @@ TEST_CASE("export window: the summary and the report name the format and the art
     CHECK(export_report_text(out).find("Artifact") == std::string::npos);
     CHECK(export_report_text(out).find("Format") == std::string::npos);
 }
+
+TEST_CASE("export window: the Models rows are the rewritten models, the most bytes saved first, with their notes") {
+    ExportReport r;
+    auto model = [](const char* file, std::uint64_t before, std::uint64_t after, bool compressed, const char* note) {
+        ExportGeometry g;
+        g.file = file;
+        g.bytesBefore = before;
+        g.bytesAfter = after;
+        g.compressed = compressed;
+        g.loadMsBefore = 3.14;
+        g.loadMsAfter = 1.5;
+        if (*note) g.notes.push_back(note);
+        return g;
+    };
+    r.geometry.push_back(model("assets/a.glb", 10000, 6000, true, ""));
+    r.geometry.push_back(model("assets/b.glb", 3 * 1024 * 1024, 1024 * 1024, true, "positions kept as floats"));
+    r.geometry.push_back(
+        model("assets/c.glb", 5000, 5000, false, "the rewritten file was not smaller"));  // shipped as it is
+    r.geometry.push_back(model("assets/d.glb", 10000, 6000, true, ""));  // the same saving as a: file order decides
+    const std::vector<ExportGeometryRow> rows = export_geometry_rows(r);
+    REQUIRE(rows.size() == 3);  // c was not rewritten: no row
+    CHECK(rows[0].text == "assets/b.glb: 3.0 MB -> 1.0 MB (-67%), load 3.1 ms -> 1.5 ms on this machine");
+    CHECK(rows[0].notes == "positions kept as floats");
+    CHECK(rows[1].text.rfind("assets/a.glb: 10 KB -> 6 KB (-40%)", 0) == 0);
+    CHECK(rows[2].text.rfind("assets/d.glb: ", 0) == 0);
+    CHECK(rows[1].notes.empty());
+    // The report text lists the same rows, one line each.
+    ExportOutcome out;
+    out.platform = "linux";
+    out.ok = true;
+    out.report = r;
+    const std::string text = export_report_text(out);
+    CHECK(text.find("Models:\n- assets/b.glb: ") != std::string::npos);
+    CHECK(text.find("assets/c.glb") == std::string::npos);
+    CHECK(export_geometry_rows(ExportReport{}).empty());
+}

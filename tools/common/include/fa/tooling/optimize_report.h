@@ -31,9 +31,10 @@ const DeviceBudget& default_device_budget(std::string_view platform);
 
 // How a texture is held in GPU memory on a platform: "rgba8" (4 bytes a pixel) or "uastc"/"etc1s" (the engine transcodes both
 // to the GPU's block format, 16 bytes per 4x4 block).
-// `compression` is the texture's import setting (auto, none, uastc, etc1s; "" = auto). Compression applies to the mobile
-// platforms under `auto` and to any platform under an explicit setting, except the web (WebGL2 has no guaranteed compressed
-// format) and a texture whose size is not a whole number of 4x4 blocks (those stay PNG).
+// `compression` is the texture's import setting (auto, none, uastc, etc1s; "" = auto). The export writes KTX2 on the mobile
+// platforms under `auto` and on any platform, the web included, under an explicit uastc or etc1s (a texture whose size is not a
+// whole number of 4x4 blocks stays PNG). This function says what the GPU holds: the web always answers "rgba8", because WebGL2
+// guarantees no compressed format and the loader transcodes the KTX2 file to RGBA8 when the browser has none.
 std::string texture_memory_format(std::string_view platform, std::string_view compression, int width, int height);
 // Bytes in GPU memory with the whole mip chain: RGBA8 is w*h*4 per level; a block format rounds each level up to whole blocks.
 std::uint64_t texture_memory_bytes(int width, int height, std::string_view format);
@@ -50,7 +51,9 @@ struct OptimizeFix {
 };
 struct MeshReportInfo {
     std::string path;
-    std::uint64_t vertices = 0, triangles = 0, fileBytes = 0;
+    std::uint64_t vertices = 0, triangles = 0;
+    std::uint64_t fileBytes =
+        0;  // on disk: a .gltf counts its JSON and its external .bin buffers (the export decides on the total)
     // What the project says for the model's export steps ("auto", "on" or "off", fa/tooling/export_settings.h): export.meshes of
     // factoria.json, or the import setting of the model in assets.json when it names one (then `...FromModel` is true).
     std::string quantize = "auto", compress = "auto";

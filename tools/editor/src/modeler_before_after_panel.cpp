@@ -45,8 +45,8 @@ std::vector<std::string> list_model_files(const std::string& projectDir) {
     std::vector<std::string> out;
     std::error_code ec;
     const std::filesystem::path root = fs::path_from_utf8(projectDir);
-    for (std::filesystem::recursive_directory_iterator it(root / "assets",
-                                                          std::filesystem::directory_options::skip_permission_denied, ec),
+    for (std::filesystem::recursive_directory_iterator
+             it(root / "assets", std::filesystem::directory_options::skip_permission_denied, ec),
          end;
          !ec && it != end; it.increment(ec)) {
         std::error_code e2;
@@ -112,8 +112,8 @@ void Editor::draw_model_view_legend(ModelViewMode mode) {
             dl->AddRectFilled(a, b, IM_COL32(int(c.r * 255 + 0.5f), int(c.g * 255 + 0.5f), int(c.b * 255 + 0.5f), 255));
             const bool dark = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b < 0.4;
             const ImVec2 ts = ImGui::CalcTextSize(swatches[k].label.c_str());
-            dl->AddText(ImVec2(a.x + (cw - ts.x) * 0.5f, a.y + 1.0f), dark ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 255),
-                        swatches[k].label.c_str());
+            dl->AddText(ImVec2(a.x + (cw - ts.x) * 0.5f, a.y + 1.0f),
+                        dark ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 255), swatches[k].label.c_str());
         }
         ImGui::Dummy(ImVec2(float(swatches.size()) * (cw + 2.0f), ch));
     }
@@ -146,8 +146,15 @@ void Editor::draw_modeler_compare_buttons(ModelerModel& m) {
     const std::string glb = m.baked_path();
     std::string lod;
     if (ends_with(glb, ".glb")) lod = glb.substr(0, glb.size() - 4) + ".lod1.glb";
-    const bool haveGlb = m.valid() && file_exists(projectDir_, glb);
-    const bool haveLod = m.valid() && file_exists(projectDir_, lod);
+    ModelerUi& u = modeler_;
+    if (u.compareButtonsFor != glb || uiFrame_ - u.compareButtonsFrame >= 30 || uiFrame_ < u.compareButtonsFrame) {
+        u.compareButtonsFor = glb;
+        u.compareButtonsFrame = uiFrame_;
+        u.haveCompareGlb = file_exists(projectDir_, glb);
+        u.haveCompareLod = file_exists(projectDir_, lod);
+    }
+    const bool haveGlb = m.valid() && u.haveCompareGlb;
+    const bool haveLod = m.valid() && u.haveCompareLod;
     ImGui::BeginDisabled(!haveGlb);
     if (ImGui::Button("Compare with exported .glb")) {
         modeler_open_pair(m.path(), glb);
@@ -156,9 +163,10 @@ void Editor::draw_modeler_compare_buttons(ModelerModel& m) {
     at_track("mod:compare_glb", haveGlb);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(haveGlb ? "Opens Model compare: this document as it is on disk on the left, the .glb the last Save "
-                                    "baked on the right, from one camera.\nNothing is written."
-                                  : "Save bakes the .glb first (there is none next to this document yet).");
+        ImGui::SetTooltip(
+            haveGlb ? "Opens Model compare: this document as it is on disk on the left, the .glb the last Save "
+                      "baked on the right, from one camera.\nNothing is written."
+                    : "Save bakes the .glb first (there is none next to this document yet).");
     ImGui::SameLine();
     ImGui::BeginDisabled(!haveLod);
     if (ImGui::Button("Compare with LOD 1")) {
@@ -168,10 +176,11 @@ void Editor::draw_modeler_compare_buttons(ModelerModel& m) {
     at_track("mod:compare_lod", haveLod);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(haveLod ? "Opens Model compare: this document on the left, its first level of detail (<name>.lod1.glb) "
-                                    "on the right, from one camera.\nNothing is written."
-                                  : "No <name>.lod1.glb next to the .glb yet: model.generate_lods (or gameReady.lodChain and a "
-                                    "Save) writes it.");
+        ImGui::SetTooltip(
+            haveLod ? "Opens Model compare: this document on the left, its first level of detail (<name>.lod1.glb) "
+                      "on the right, from one camera.\nNothing is written."
+                    : "No <name>.lod1.glb next to the .glb yet: model.generate_lods (or gameReady.lodChain and a "
+                      "Save) writes it.");
 }
 
 // ------------------------------------------------------------------------------------------------------------- the window --
@@ -180,6 +189,14 @@ void Editor::draw_model_compare_panel() {
     ModelerCompare& c = modeler_ensure_pair();
     c.tick();
     modeler_sweep_graveyard();
+    // Closed with the window's X: both models are forgotten (their meshes can be large) and a load in flight is dropped.
+    struct CloseWhenHidden {
+        const bool& shown;
+        ModelerCompare& pair;
+        ~CloseWhenHidden() {
+            if (!shown) pair.close();
+        }
+    } closeWhenHidden{showModelCompare_, c};
 
     first_floating_window(ImVec2(300, 150), ImVec2(1000, 640));
     if (!ImGui::Begin("Model compare", &showModelCompare_)) {
@@ -216,8 +233,9 @@ void Editor::draw_model_compare_panel() {
     at_track("cmp:go", canLoad);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Loads both models (a .glb, a .gltf or a *.model.json each) in the background and shows them from one "
-                          "camera.\nThe numbers are the ones assets.compare_models returns. Nothing is written.");
+        ImGui::SetTooltip(
+            "Loads both models (a .glb, a .gltf or a *.model.json each) in the background and shows them from one "
+            "camera.\nThe numbers are the ones assets.compare_models returns. Nothing is written.");
     if (modeler_.model && modeler_.model->is_open() && modeler_.model->valid()) {
         ImGui::SameLine();
         draw_modeler_compare_buttons(*modeler_.model);
@@ -265,17 +283,21 @@ void Editor::draw_model_compare_panel() {
         n["after"].contains("fileBytes")) {
         line += std::format("   File {} -> {}", bytes_text(n["before"]["fileBytes"].get<double>()),
                             bytes_text(n["after"]["fileBytes"].get<double>()));
-        if (n.contains("differences") && n["differences"].is_object() && n["differences"].contains("bytesSavedPercent") &&
-            n["differences"]["bytesSavedPercent"].is_number())
-        {
+        if (n.contains("differences") && n["differences"].is_object() &&
+            n["differences"].contains("bytesSavedPercent") && n["differences"]["bytesSavedPercent"].is_number()) {
             const double pct = n["differences"]["bytesSavedPercent"].get<double>();
             line += std::format(" ({:.1f}% {})", std::fabs(pct), pct >= 0 ? "smaller" : "larger");
+        } else if (c.sides() && (c.sides()->before.kind == ModelSideKind::Document ||
+                                 c.sides()->after.kind == ModelSideKind::Document)) {
+            line +=
+                " (a model document is a recipe: no size saving)";  // the numbers give null, not a percentage of a recipe
         }
     }
     ImGui::TextColored(kInfo, "%s", line.c_str());
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The numbers assets.compare_models returns. A file size is the named file alone: a .gltf's .bin and "
-                          "textures are not counted, and a *.model.json is the size of the document, not of the model it makes.");
+        ImGui::SetTooltip(
+            "The numbers assets.compare_models returns. A file size is the named file alone: a .gltf's .bin and "
+            "textures are not counted, and a *.model.json is the size of the document, not of the model it makes.");
 
     // Two panes of the same size, so the camera has the same scale on both whatever the window's shape.
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -307,10 +329,10 @@ void Editor::draw_model_compare_panel() {
 
     // The pictures, made again only when something they show changed; both in the same frame, so they never disagree.
     const ModelCompareSides* sides = c.sides();
-    const int supersample = (u.paneDragging || sides->before.mesh.triangle_count() > 60000 ||
-                             sides->after.mesh.triangle_count() > 60000)
-                                ? 1
-                                : 2;
+    const int supersample =
+        (u.paneDragging || sides->before.mesh.triangle_count() > 60000 || sides->after.mesh.triangle_count() > 60000)
+            ? 1
+            : 2;
     for (int i = 0; i < 2; ++i) {
         std::uint64_t key = 1469598103934665603ULL;
         for (std::uint64_t v : {c.revision(), std::uint64_t(w) * 4096 + std::uint64_t(h), std::uint64_t(supersample)})
@@ -327,20 +349,21 @@ void Editor::draw_model_compare_panel() {
                 tex = t;
                 ++u.paneRenders[i];
                 u.paneRevision[i] = c.revision();
-                u.paneHash[i] = hash_pixels(pic.rgba);
+                if (autotest_) u.paneHash[i] = hash_pixels(pic.rgba);  // only the autotest reads it
             }
         }
         u.paneX0[i] = origin[i].x;
         u.paneY0[i] = origin[i].y;
         if (tex.view)
-            ImGui::GetWindowDrawList()->AddImage(ImTextureRef(ImTextureID(ui::texture_from_view(tex.view, true))), origin[i],
-                                                 ImVec2(origin[i].x + float(w), origin[i].y + float(h)));
+            ImGui::GetWindowDrawList()->AddImage(ImTextureRef(ImTextureID(ui::texture_from_view(tex.view, true))),
+                                                 origin[i], ImVec2(origin[i].x + float(w), origin[i].y + float(h)));
     }
     u.paneW = float(w);
     u.paneH = float(h);
     if (hovered[0] || hovered[1])
-        ImGui::SetTooltip("Drag to orbit and wheel to zoom: both pictures move together. The camera frames both models, so a "
-                          "model that shrank shows smaller.");
+        ImGui::SetTooltip(
+            "Drag to orbit and wheel to zoom: both pictures move together. The camera frames both models, so a "
+            "model that shrank shows smaller.");
     ImGui::End();
 }
 

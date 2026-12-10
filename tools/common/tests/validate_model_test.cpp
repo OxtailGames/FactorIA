@@ -157,6 +157,36 @@ TEST_CASE("assets.validate_model: an external .bin is read, and a short, missing
     CHECK(message.find("Missing") == std::string::npos);
 }
 
+TEST_CASE("assets.validate_model: several buffers naming one .bin share one read, and a refusal is the same for each") {
+    AssetsProject p;
+    // Positions in buffer 0, indices in buffer 1: both are "ext.bin".
+    const std::string twoBuffers =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+      "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":1,"byteOffset":36,"byteLength":6}],
+      "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+                   {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],
+      "buffers":[{"byteLength":44,"uri":"ext.bin"},{"byteLength":44,"uri":"ext.bin"}]})";
+    write_all(p.file("assets/models/two.gltf"), twoBuffers);
+    write_all(p.file("assets/models/ext.bin"), triangle_bin(2));
+    const Json good = p.ok("assets.validate_model", {{"path", "assets/models/two.gltf"}});
+    CHECK(good["ok"] == true);
+    CHECK_FALSE(has_finding(good, "buffer_missing"));
+    write_all(p.file("assets/models/ext.bin"), triangle_bin(9));
+    CHECK(has_finding(p.ok("assets.validate_model", {{"path", "assets/models/two.gltf"}}), "index_out_of_range"));
+
+    // A .bin over the project's limit is refused once and the answer is given to each buffer that names it.
+    write_all(p.file("factoria.json"), R"({"name":"t","importLimits":{"maxFileBytes":3000}})");
+    write_all(p.file("assets/models/ext.bin"), std::string(5000, '\0'));
+    const Json big = p.ok("assets.validate_model", {{"path", "assets/models/two.gltf"}});
+    // The validator groups a code: one finding that counts both buffers, with the reason of the refusal.
+    int refused = 0;
+    for (const Json& f : big["findings"])
+        if (f["code"] == "buffer_missing" && f["message"].get<std::string>().find("maxFileBytes") != std::string::npos)
+            refused += f.contains("count") ? f["count"].get<int>() : 1;
+    CHECK(refused == 2);
+}
+
 TEST_CASE("assets.import: the .bin next to a model is checked too, from the files the import writes") {
     AssetsProject p;
     write_all(p.tmp.path / "src/ext.gltf", external_triangle("ext.bin"));

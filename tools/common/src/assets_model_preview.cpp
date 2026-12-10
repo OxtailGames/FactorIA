@@ -136,10 +136,10 @@ Subject load_subject(const char* command, const std::string& projectDir, const J
     if (!doc.ok()) invalid_doc(hasPath ? s.label : std::string(), doc.error(), issues);
     s.doc = std::move(*doc);
     {
-        // The editor's Model compare window loads on a worker thread while the VFS is already on this project: the root is then
-        // left alone (setting it from a worker would race with the UI thread's reads).
+        // The editor's Model compare window loads on a worker thread while the VFS is already on this project: its caller says so
+        // (tl_project_root_held) and the root is left alone, since setting it from a worker would race with the UI thread's reads.
         std::optional<ProjectRootGuard> root;
-        if (fs::project_root() != fs::path_from_utf8(projectDir)) root.emplace(projectDir);
+        if (!tl_project_root_held) root.emplace(projectDir);
         auto built = evaluate_model(s.doc, model_project_eval_options(projectDir));
         if (!built.ok()) fail("failed", s.label + ": " + built.error().message, built.error().hint);
         s.build = std::move(*built);

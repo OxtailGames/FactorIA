@@ -51,13 +51,19 @@ struct ModelCompareSides {
 
 // Loads `before` and `after` (a project-relative .glb, .gltf or .model.json each) exactly as assets.compare_models does: a document is
 // evaluated (with its gameReady settings, like model.preview), a .glb/.gltf is read as the game reads it (quantised or compressed
-// geometry decoded), and the texture sizes UvDensity needs are read. A side may have up to 2,000,000 triangles. An error carries the
-// command's message and hint (the JSON pointer of the argument, the nearest model files). Reads files: not for the UI thread of a big model.
+// geometry decoded), and the texture sizes UvDensity needs are read. A side may have up to 2,000,000 triangles. An error carries a
+// message and a hint: for a file that is not there or not a model, the JSON pointer of the argument ("/after") and the nearest model
+// files; for a side over the cap, the file and the cap only (the command's own error adds advice about its views and modes). Reads
+// files: not for the UI thread of a big model.
+// A document is evaluated with the VFS on `projectDir` (its fonts and pictures are read through it): the function sets the project root
+// for the call and puts it back, which is right on the thread that owns the VFS. `projectRootHeld` true says the VFS is ALREADY on
+// `projectDir` and stays so for the whole call (the caller checked it on the UI thread): nothing is set, so a worker thread can call it.
 Result<ModelCompareSides> load_compare_sides(const std::string& projectDir, const std::string& before,
-                                             const std::string& after);
+                                             const std::string& after, bool projectRootHeld = false);
 
 // {"before": side, "after": side, "differences": {...}} as assets.compare_models returns them: triangles, vertices, materials, fileBytes
 // and bounds of each side, and bytesSaved, bytesSavedPercent, triangleRatio, vertexRatio, trianglesRemoved and boundsDelta.
+// bytesSaved and bytesSavedPercent are null when a side is a model document (its size is the recipe's, not a mesh file's).
 Json model_compare_numbers(const ModelCompareSides& sides);
 
 }  // namespace fa

@@ -504,6 +504,11 @@ struct ProjectRootGuard {
     ~ProjectRootGuard() { fs::set_project_root(saved); }
 };
 
+// True on a thread whose caller already made the VFS project root this project and keeps it so (the editor's Model compare window,
+// which loads on a worker thread): load_subject then leaves the root alone instead of setting it, which from a worker would race with
+// the UI thread's reads.
+inline thread_local bool tl_project_root_held = false;
+
 // Throws unless assets.json is absent or a JSON object: the assets.* commands edit it, and fa::assets::update_entry
 // refuses a broken one, so they check before they write any file.
 void require_usable_manifest(const std::string& projectDir);

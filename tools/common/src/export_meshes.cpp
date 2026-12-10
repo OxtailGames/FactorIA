@@ -7,6 +7,8 @@
 // the other files that name them keep working. A .bin that more than one .gltf names stays as it is (rewriting it for one file
 // would break the other).
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <set>
@@ -18,6 +20,7 @@
 #include "fa/core/perf.h"
 #include "fa/scene/gltf_compress.h"
 #include "fa/scene/gltf_mesh.h"
+#include "setup_internal.h"
 
 namespace fa::export_detail {
 
@@ -101,9 +104,11 @@ std::string bin_path_of(const std::string& gltfPath, const std::string& json) {
 }
 
 // The median CPU time in milliseconds (one decimal) of decoding a model with the glTF reader of the engine, which is what a game
-// does when it loads it. Up to 5 decodes, fewer for a big file so that one model costs about a second at most. Never the wall
-// clock. A file the reader refuses gives 0 and `why` says so. A model that decodes in less than the clock's step (a few ms on
-// Windows) honestly reports 0.
+// does when it loads it. Up to 5 decodes of the file, and the repeats stop once they would add up to more than about a second of
+// CPU: the FIRST decode always runs, so a file that takes 3 s to decode costs 3 s (and the export decodes the project's copy and
+// the shipped one, so twice that). Never the wall clock, and the CPU time of THIS thread only (the editor draws on another thread
+// while an export runs: process_cpu_seconds would count it). A file the reader refuses gives 0 and `why` says so. A model that
+// decodes in less than the clock's step (a few ms on Windows) honestly reports 0.
 constexpr int kLoadRuns = 5;
 constexpr double kLoadBudgetSeconds = 1.0;
 
@@ -112,9 +117,9 @@ double load_ms(const stdfs::path& file, const ImportLimits& limits, std::string&
     std::vector<double> times;
     int runs = kLoadRuns;
     for (int i = 0; i < runs; ++i) {
-        const double t0 = process_cpu_seconds();
+        const double t0 = thread_cpu_seconds();
         auto r = read_gltf_mesh(utf8, limits);
-        const double dt = std::max(0.0, process_cpu_seconds() - t0);
+        const double dt = std::max(0.0, thread_cpu_seconds() - t0);
         if (!r.ok()) {
             why = r.error().message;
             return 0;
@@ -275,7 +280,11 @@ Result<void> convert_meshes(ExportAssets& ea) {
                 stdfs::path probe = mainFile;
                 stdfs::path probeDir;
                 if (isGltf) {  // the .gltf names its .bin by a relative uri: lay both out under the project's names
-                    probeDir = ea.cacheDir / ("probe-" + key);
+                    // The process and a counter are in the name: two exports at once (two editors, two threads) never share a folder.
+                    static std::atomic<unsigned> probeCounter{0};
+                    probeDir =
+                        ea.cacheDir / ("probe-" + key + "-" + std::to_string(setup_detail::current_process_id()) + "-" +
+                                       std::to_string(probeCounter.fetch_add(1)));
                     probe = probeDir / fs::path_from_utf8(path);
                     std::error_code pe;
                     stdfs::create_directories(os_path(probe.parent_path()), pe);
@@ -291,7 +300,7 @@ Result<void> convert_meshes(ExportAssets& ea) {
                 }
             }
             if (!why.empty() && outcome->notes.size() < 8) outcome->notes.push_back("load time not measured: " + why);
-            outcome->loadMeasured = true;
+            outcome->loadMeasured = why.empty();  // a failed measure is made again by the next export
             std::string werr;
             if (!write_file(metaFile, to_json(*outcome).dump(), &werr))
                 ea.report.warnings.push_back(path + ": the export cache could not be written (" + werr +
@@ -328,6 +337,13 @@ Result<void> convert_meshes(ExportAssets& ea) {
     for (stdfs::directory_iterator it(os_path(ea.cacheDir), ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
         if (name.starts_with("mesh-") && !usedCache.contains(name)) stdfs::remove(it->path(), ec);
+        // A probe folder lives for milliseconds; one that is still here was left by an export that died. Only the old ones go: a
+        // younger one may belong to an export running right now.
+        if (name.starts_with("probe-")) {
+            std::error_code te;
+            const auto age = stdfs::file_time_type::clock::now() - stdfs::last_write_time(it->path(), te);
+            if (!te && age > std::chrono::minutes(10)) stdfs::remove_all(it->path(), te);
+        }
     }
     return {};
 }

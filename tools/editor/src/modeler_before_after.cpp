@@ -4,12 +4,16 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
+#include <future>
+
+#include "fa/core/fs.h"
 
 namespace fa::editor {
 
 ModelerCompareLayout modeler_compare_layout(float availW, float availH, float gap, int minSize, int maxSize) {
-    const float sideW = (availW - gap) * 0.5f, sideH = availH;      // side by side
-    const float stackW = availW, stackH = (availH - gap) * 0.5f;    // one above the other
+    const float sideW = (availW - gap) * 0.5f, sideH = availH;    // side by side
+    const float stackW = availW, stackH = (availH - gap) * 0.5f;  // one above the other
     ModelerCompareLayout out;
     out.stacked = std::min(stackW, stackH) > std::min(sideW, sideH);
     const float w = out.stacked ? stackW : sideW, h = out.stacked ? stackH : sideH;
@@ -25,21 +29,27 @@ ModelerCompare::~ModelerCompare() {
 }
 
 ModelerCompare::Loaded ModelerCompare::load(const std::string& projectDir, const std::string& before,
-                                            const std::string& after) {
+                                            const std::string& after, bool projectRootHeld) {
     Loaded out;
-    auto loaded = load_compare_sides(projectDir, before, after);
-    if (!loaded.ok()) {
-        out.error = loaded.error().message;
-        if (!loaded.error().hint.empty()) out.error += " " + loaded.error().hint;
-        return out;
+    try {
+        auto loaded = load_compare_sides(projectDir, before, after, projectRootHeld);
+        if (!loaded.ok()) {
+            out.error = loaded.error().message;
+            if (!loaded.error().hint.empty()) out.error += " " + loaded.error().hint;
+            return out;
+        }
+        auto sides = std::make_shared<ModelCompareSides>(std::move(*loaded));
+        out.numbers = model_compare_numbers(*sides);
+        ModelViewItem a, b;
+        a.mesh = &sides->before.mesh;
+        b.mesh = &sides->after.mesh;
+        out.frame = frame_model_items({a, b});  // the sphere around the union of both bounds
+        out.sides = std::move(sides);
+    } catch (const std::exception& e) {
+        // An exception out of a worker would come back from future::get() on the UI thread: it becomes the window's error.
+        out = Loaded{};
+        out.error = std::string("The models could not be read: ") + e.what();
     }
-    auto sides = std::make_shared<ModelCompareSides>(std::move(*loaded));
-    out.numbers = model_compare_numbers(*sides);
-    ModelViewItem a, b;
-    a.mesh = &sides->before.mesh;
-    b.mesh = &sides->after.mesh;
-    out.frame = frame_model_items({a, b});  // the sphere around the union of both bounds
-    out.sides = std::move(sides);
     return out;
 }
 
@@ -62,24 +72,27 @@ void ModelerCompare::apply(Loaded&& loaded) {
 void ModelerCompare::start() {
     const std::string dir = projectDir_, before = before_, after = after_;
     running_.request = request_;
-    if (!async_) {
+    // Decided here, on the UI thread: a worker may only read the VFS's project when it already is this window's project (a document
+    // reads its fonts and pictures through it). Otherwise the load runs right here, which sets the root for the call and restores it.
+    const bool held = fs::project_root() == fs::path_from_utf8(dir);
+    if (!async_ || !held) {
         std::promise<Loaded> done;
-        done.set_value(load(dir, before, after));
+        done.set_value(load(dir, before, after, false));
         running_.future = done.get_future();
     } else {
-        running_.future = std::async(std::launch::async, [dir, before, after] { return load(dir, before, after); });
+        running_.future =
+            std::async(std::launch::async, [dir, before, after] { return load(dir, before, after, true); });
     }
 }
 
 void ModelerCompare::collect() {
-    if (running_.future.valid() &&
-        running_.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    if (running_.future.valid() && running_.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         Loaded loaded = running_.future.get();
         if (running_.request == request_) apply(std::move(loaded));  // an older request's result is dropped
     }
     if (state_ == State::Loading && !running_.future.valid()) {
         start();
-        if (!async_) collect();
+        collect();  // an inline load (no worker, or a project that is not the VFS's) is ready already
     }
 }
 
@@ -94,7 +107,7 @@ void ModelerCompare::open(const std::string& before, const std::string& after) {
     state_ = State::Loading;
     if (!running_.future.valid()) {
         start();
-        if (!async_) collect();
+        collect();  // an inline load (no worker, or a project that is not the VFS's) is ready already
     }
 }
 
