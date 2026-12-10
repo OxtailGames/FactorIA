@@ -616,11 +616,9 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
                 if (!t) {
                     // A component the profile of this player leaves out: say so, and do not suggest a similar name.
                     if (auto gone = TypeRegistry::global().find_unavailable(name)) {
-                        error(kptr,
-                              gone->name + " is not in this player: the 'playable' profile has no " +
-                                  std::string(FeatureSet::doc(gone->feature)),
-                              "Export with the full web player (platform web) or remove it from " + source_ + "#" +
-                                  kptr + ".");
+                        Error teach =
+                            feature_unavailable_error(gone->name, gone->feature, "it from " + source_ + "#" + kptr);
+                        error(kptr, std::move(teach.message), std::move(teach.hint));
                         continue;
                     }
                     error(kptr, "Unknown component '" + name + "'", did_you_mean(name, component_names(), 30));

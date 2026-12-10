@@ -182,9 +182,26 @@ one definition of that, shared by the player, the CLI's export checks and the te
   The scene and prefab loader then answers a component of that name with "`Terrain` is not in this player: the 'playable'
   profile has no <doc>" and the hint "Export with the full web player (platform web) or remove it from `<file>#<pointer>`", with
   no "did you mean" (a similar name would be a component of the full player). An unmarked unknown name keeps "Unknown component".
-  A component whose registration is guarded must not be read with `World::get<T>()` on a path the small player reaches (the world
-  looks a type up by its registration): guard that path with the same feature first. No registration is guarded yet; the
-  packages that cut each part do it, one feature at a time.
+  No registration is guarded yet; the packages that cut each part do it, one feature at a time.
+- **`feature_on(fs, f)`** is `fs.has(f)` in a normal tree and, in a playable tree, the build's own profile with `fs` ignored: a
+  constant expression, so a guard folds even when the set is a parameter of a function the compiler does not inline into its
+  caller (`register_builtin_components(r, fs)` guards each block with `feature_on(fs, F)`). Where there is no parameter, use
+  `player_features().has(F)`. A flag that is only known at run time (`if (ctx.rtLocal.want)`) does not fold: the guard must be
+  on the branch that contains the call (`if (player_features().has(F) && want)`).
+- **Commands a profile lacks.** `CommandRegistry::mark_unavailable(name, feature)` (or `mark_all_unavailable`) is the twin of the
+  component table: a name, or a prefix that ends in `.` (`"wfc."`) for a group, recorded in the `else` of the block that
+  registers the commands; `find_unavailable(name)` reads it (an exact record first, then the longest prefix; the `_` spelling of
+  MCP too) and says nothing for a name that is registered. Calling such a name answers code `feature_unavailable` with
+  "`wfc.generate` is not in this player: the 'playable' profile has no <doc>" and the hint "Export with the full web player
+  (platform web) or remove the call to `wfc.generate` from the game", with no "did you mean" of near names. The wording is one
+  function, `feature_unavailable_error(name, feature, removeFrom)` (features.h), shared with the scene loader.
+- **A World without the type.** A component type the profile did not register has no pool: `World::get<T>()` answers null,
+  `has<T>()` false, `remove<T>()` does nothing, `count<T>()` is 0, `entities_with<T>()` is empty and `each<T, ...>()` visits
+  nothing, in Debug and Release, so a system that a missed guard lets run does nothing instead of crashing (the guard is for the
+  size of the player, not for its safety). `World::type_of_or_null<T>()` is the lookup they share (null for such a type). Only
+  `add<T>()` / `set<T>()` of one stops, with a message that says to guard the call: a component cannot be made without its
+  type. `World::type_of<T>()` (a reference) still stops for an unregistered type: use it only for a type every player registers
+  or after the feature check. The registered types pay the same one read of their type slot as before, plus a branch.
 - **Adding a Feature.** Append it to the enum (the order is the bit), raise `kFeatureCount`, add its line to `kFeatureTable` in
   `features.cpp` (name = the enumerator, doc = a noun phrase) and decide whether `playable()` carries it (if so, change
   `FA_FEATURES_PLAYABLE_MASK` in `cmake/FactoriaFeatures.cmake` with it: the test "the profile of this build" fails in a playable

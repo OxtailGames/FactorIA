@@ -19,7 +19,20 @@ static_assert(player_features().has(Feature::Video) == bool((FA_FEATURES_FIXED >
 static_assert(player_features().has(Feature::Mesh3D) == bool((FA_FEATURES_FIXED >> 0) & 1u));
 static_assert(FeatureSet::playable().count() == 0 && FeatureSet::full().count() == kFeatureCount);
 
+// feature_on ignores its set in a fixed build: a constant expression whatever the caller passes.
+static_assert(feature_on(FeatureSet::full(), Feature::Mesh3D) == player_features().has(Feature::Mesh3D));
+static_assert(feature_on(FeatureSet::none(), Feature::Terrain) == player_features().has(Feature::Terrain));
+static_assert(feature_on(FeatureSet::none(), Feature::Terrain) == bool((FA_FEATURES_FIXED >> 2) & 1u));
+static_assert(!feature_on(FeatureSet::full(), Feature::PlatformServices));
+
 namespace {
+// A function that takes the profile as a parameter, like register_builtin_components(r, fs): the guard folds without inlining.
+constexpr int pick_from(FeatureSet fs) {
+    if (feature_on(fs, Feature::PlatformServices)) return 1;
+    return 2;
+}
+static_assert(pick_from(FeatureSet::full()) == 2);
+
 // The shape the engine uses: a condition the compiler knows, so the else branch is the only one that stays.
 constexpr int pick() {
     if (player_features().has(Feature::PlatformServices)) return 1;

@@ -162,3 +162,28 @@ TEST_CASE("features: a registry records the types a profile leaves out, by name 
     CHECK(smallReg.find("Terrain") == nullptr);
     CHECK(smallReg.find_unavailable("Terrain").has_value());
 }
+
+TEST_CASE("features: feature_on answers the profile of the build for a FeatureSet parameter") {
+    const FeatureSet some = FeatureSet::none().with(Feature::Terrain).with(Feature::Video);
+#ifdef FA_FEATURES_FIXED
+    // A playable tree ignores the set it is given: the compiler knows the answer whatever the caller passes.
+    CHECK(feature_on(FeatureSet::full(), Feature::Terrain) == player_features().has(Feature::Terrain));
+    CHECK_FALSE(feature_on(FeatureSet::full(), Feature::Mesh3D));
+    CHECK_FALSE(feature_on(some, Feature::Terrain));
+#else
+    CHECK(feature_on(some, Feature::Terrain));
+    CHECK(feature_on(some, Feature::Video));
+    CHECK_FALSE(feature_on(some, Feature::Mesh3D));
+    CHECK(feature_on(FeatureSet::full(), Feature::Mesh3D));
+    CHECK_FALSE(feature_on(FeatureSet::playable(), Feature::Terrain));
+    static_assert(feature_on(FeatureSet::full(), Feature::Terrain));
+    static_assert(!feature_on(FeatureSet::none(), Feature::Terrain));
+#endif
+}
+
+TEST_CASE("features: the unavailable error is one text for scenes and commands") {
+    const Error e = feature_unavailable_error("Terrain", Feature::Terrain, "it from a.scene.json#/x");
+    CHECK(e.message == "Terrain is not in this player: the 'playable' profile has no " +
+                           std::string(FeatureSet::doc(Feature::Terrain)));
+    CHECK(e.hint == "Export with the full web player (platform web) or remove it from a.scene.json#/x.");
+}

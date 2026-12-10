@@ -31,7 +31,8 @@ constexpr FeatureText kFeatureTable[kFeatureCount] = {
     {Feature::Soundfont, "Soundfont", "SoundFont instruments"},
     {Feature::Mp3, "Mp3", "MP3 decoding"},
     {Feature::Video, "Video", "MPEG video playback"},
-    {Feature::DevCommands, "DevCommands", "development commands (wfc, shot, play.auto, test runners, validators, plugins)"},
+    {Feature::DevCommands, "DevCommands",
+     "development commands (wfc, shot, play.auto, test runners, validators, plugins)"},
     {Feature::PlatformServices, "PlatformServices", "platform services (achievements, purchases, cloud saves)"},
 };
 
@@ -48,6 +49,12 @@ std::vector<std::string> all_names() {
 }
 
 }  // namespace
+
+Error feature_unavailable_error(std::string_view name, Feature feature, std::string_view removeFrom) {
+    return make_error(std::string(name) + " is not in this player: the 'playable' profile has no " +
+                          std::string(FeatureSet::doc(feature)),
+                      "Export with the full web player (platform web) or remove " + std::string(removeFrom) + ".");
+}
 
 std::string_view FeatureSet::name(Feature f) { return text_of(f).name; }
 std::string_view FeatureSet::doc(Feature f) { return text_of(f).doc; }
@@ -93,12 +100,12 @@ Result<FeatureSet> FeatureSet::parse(std::string_view text) {
     bool any = false;
     std::size_t i = 0;
     while (i < text.size()) {
-        while (i < text.size() && (text[i] == ',' || text[i] == ';' || text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
-                                   text[i] == '\r'))
+        while (i < text.size() && (text[i] == ',' || text[i] == ';' || text[i] == ' ' || text[i] == '\t' ||
+                                   text[i] == '\n' || text[i] == '\r'))
             ++i;
         std::size_t start = i;
-        while (i < text.size() && text[i] != ',' && text[i] != ';' && text[i] != ' ' && text[i] != '\t' && text[i] != '\n' &&
-               text[i] != '\r')
+        while (i < text.size() && text[i] != ',' && text[i] != ';' && text[i] != ' ' && text[i] != '\t' &&
+               text[i] != '\n' && text[i] != '\r')
             ++i;
         if (start == i) break;
         std::string_view token = text.substr(start, i - start);
@@ -118,10 +125,11 @@ Result<FeatureSet> FeatureSet::parse(std::string_view text) {
                 names.push_back("full");
                 names.push_back("playable");
                 names.push_back("none");
-                return Error{"Unknown feature '" + std::string(word) + "' in the feature list '" + std::string(text) + "'",
-                             did_you_mean(word, names, 20) +
-                                 " A list is names separated by commas, left to right: a name adds a feature, -name removes "
-                                 "one, and full, playable and none replace the set (for example \"full,-RayTracing\")."};
+                return Error{
+                    "Unknown feature '" + std::string(word) + "' in the feature list '" + std::string(text) + "'",
+                    did_you_mean(word, names, 20) +
+                        " A list is names separated by commas, left to right: a name adds a feature, -name removes "
+                        "one, and full, playable and none replace the set (for example \"full,-RayTracing\")."};
             }
             set = remove ? set.without(f) : set.with(f);
         }

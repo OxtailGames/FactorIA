@@ -781,3 +781,50 @@ TEST_CASE("world: patch_component bumps the revision when it succeeds and leaves
     CHECK(patch_component(w, e, World::type_of<EntityInfo>(), Json::object({{"name", "B"}})).ok());
     CHECK(w.entity_revision(e) > r1);
 }
+
+namespace {
+// A C++ type no registry knows: what a component of a feature the player's profile left out looks like to the world.
+struct NeverRegistered {
+    int x = 0;
+};
+}  // namespace
+
+TEST_CASE("world: a component type the player did not register has no owners and never crashes") {
+    World w;
+    const World& cw = w;
+    Entity a = w.create("A");
+    Entity b = w.create("B");
+    w.add<Sprite>(a);
+    w.add<Sprite>(b);
+    CHECK(World::type_of_or_null<NeverRegistered>() == nullptr);
+    CHECK(World::type_of_or_null<Sprite>() == &World::type_of<Sprite>());
+
+    CHECK(w.get<NeverRegistered>(a) == nullptr);
+    CHECK(cw.get<NeverRegistered>(a) == nullptr);
+    CHECK_FALSE(w.has<NeverRegistered>(a));
+    CHECK_FALSE(w.has<NeverRegistered>(Entity{}));
+    w.remove<NeverRegistered>(a);  // nothing to remove
+    CHECK(w.count<NeverRegistered>() == 0);
+    CHECK_FALSE(w.any<NeverRegistered>());
+    CHECK(w.entities_with<NeverRegistered>().empty());
+    CHECK(w.entities_with(nullptr).empty());
+
+    int visited = 0;
+    w.each<NeverRegistered>([&](Entity, NeverRegistered&) { ++visited; });
+    w.each<Sprite, NeverRegistered>([&](Entity, Sprite&, NeverRegistered&) { ++visited; });
+    w.each<NeverRegistered, Sprite>([&](Entity, NeverRegistered&, Sprite&) { ++visited; });
+    CHECK(visited == 0);
+
+    // The registered types keep working next to it.
+    CHECK(w.get<Sprite>(a) != nullptr);
+    CHECK(w.has<Sprite>(b));
+    CHECK(w.count<Sprite>() == 2);
+    CHECK(w.entities_with<Sprite>() == std::vector<Entity>{a, b});
+    w.each<Sprite>([&](Entity, Sprite&) { ++visited; });
+    CHECK(visited == 2);
+    w.remove<Sprite>(a);
+    CHECK_FALSE(w.has<Sprite>(a));
+    // A scene with such a component in a document does not reach the world: the loader says "not in this player" (test_serialize).
+    // add<NeverRegistered>() is the one call that stops (a component cannot be made without its type); it aborts the
+    // process, so it has no test case here.
+}
