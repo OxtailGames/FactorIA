@@ -444,11 +444,13 @@ TEST_CASE("gltf validate: damaged files never crash and never read outside the b
     for (std::size_t i = 0; i < good.size() && i < 700; i += 3) {
         auto bad = good;
         bad[i] = std::uint8_t(bad[i] ^ 0x5a);
-        n += validate(bad).findings.size() >= 0 ? 1 : 0;
+        (void)validate(bad);
+        ++n;
     }
     for (std::size_t len = 0; len < good.size(); len += 41) {
         const std::vector<std::uint8_t> cut(good.begin(), good.begin() + std::ptrdiff_t(len));
-        n += validate(cut).findings.size() >= 0 ? 1 : 0;
+        (void)validate(cut);
+        ++n;
     }
     CHECK(n > 0);
 
@@ -588,7 +590,7 @@ TEST_CASE("gltf validate: no degenerate triangles are reported when the position
     m.posMax = Json::array({11, 1.21, 0});
     m.idx.clear();
     for (int i = 0; i < 99; ++i) m.idx.push_back(std::uint16_t(i % 3));
-    for (std::uint16_t v : {0, 0, 1}) m.idx.push_back(v);  // elements 99..101: a triangle that repeats a vertex
+    for (std::uint16_t v : {std::uint16_t(0), std::uint16_t(0), std::uint16_t(1)}) m.idx.push_back(v);  // elements 99..101: a triangle that repeats a vertex
     const auto tweak = [](Json& j) {
         j["accessors"][3]["count"] = 99;
         const Json prim0 = j["meshes"][0]["primitives"][0];
