@@ -134,6 +134,55 @@ not load the tooling, an exported game, has an empty table and pays one atomic l
   `note`. The removal and the deleted entry go in the same commit, with a line in CHANGELOG.md.
 
 
+## Feature profiles (fa_core, M89)
+A player can leave out the big parts of the engine a game does not use: the small web player of a playable ad (preset
+`web-playable`) has no 3D, ray tracing, vendor upscalers, 3D physics, generative audio and so on. `fa/core/features.h` is the
+one definition of that, shared by the player, the CLI's export checks and the tests, so a warning cannot disagree with the player.
+
+- **`enum class Feature`** lists the parts (`Mesh3D`, `Lighting3D`, `Terrain`, `RayTracing`, `Upscalers`, `Physics3D`, `PostFx3D`,
+  `ComputeShaders`, `CustomShaders`, `KTX2`, `ComplexText`, `GenerativeAudio`, `Soundfont`, `Mp3`, `Video`, `DevCommands`,
+  `PlatformServices`). `FeatureSet` is a bit set: `full()`, `playable()` (today none of them: a 2D renderer, 2D physics, WAV and
+  OGG, scripts and UI stay), `none()`, `has/with/without`, `FeatureSet::name(f)` and `FeatureSet::doc(f)` (a noun phrase, one
+  line, that fits "the 'playable' profile has no <doc>"), and `FeatureSet::parse("full,-RayTracing")` (names in any case, `-name`
+  removes, `full`/`playable`/`none` replace the set; an error names the bad word with a "did you mean").
+- **`fa::player_features()`** is what engine code asks. With `-DFA_PLAYER_PROFILE=playable` (CMake, `cmake/FactoriaFeatures.cmake`;
+  the `web-playable` preset sets it) every target of the tree is compiled with `FA_FEATURES_FIXED=<mask>`: `player_features()` is
+  then `constexpr` and `has()` a compile-time constant. In the default `full` profile nothing is defined and it is a run-time value
+  (full until a test or tool calls `set_player_features()`, which returns false in a fixed build). A playable tree never mixes
+  modules built with another profile; the same unit tests run in a `FA_PLAYER_PROFILE=playable` tree on any platform. A
+  test file may define `FA_FEATURES_FIXED` itself to check the constexpr path (`test_features_fixed.cpp`).
+- **Guard at the dispatch point, not inside the feature.** The compiler can only drop what a constant condition skips, and
+  wasm-ld then drops the functions nothing reaches:
+
+  ```cpp
+  if (player_features().has(Feature::Terrain)) draw_terrain(frame);   // the call site decides; draw_terrain stays plain
+  ```
+
+  Guard where the engine chooses to use the feature (the component registration, a command group, a render pass the planner
+  schedules, a script API), never in `draw_terrain`: a guard inside leaves the function and everything it calls in the binary.
+  Do not put `#if` inside component structs: the C++ type stays in the header, only its registration and system go.
+- **Components a profile lacks.** `TypeRegistry::mark_unavailable(name, feature)` (or `mark_all_unavailable(feature, {names})`)
+  records a name, never a doc, in the `unavailable` table next to the registered types; `find_unavailable(name)` reads it (exact
+  spelling, then any case). Call it from the `else` of the registration block, so the full and the small player register from the
+  same code:
+
+  ```cpp
+  if (player_features().has(Feature::Terrain)) { r.add<Terrain3D>("Terrain", ...); r.add<Foliage>("Foliage", ...); }
+  else r.mark_all_unavailable(Feature::Terrain, {"Terrain", "Foliage"});
+  ```
+
+  The scene and prefab loader then answers a component of that name with "`Terrain` is not in this player: the 'playable'
+  profile has no <doc>" and the hint "Export with the full web player (platform web) or remove it from `<file>#<pointer>`", with
+  no "did you mean" (a similar name would be a component of the full player). An unmarked unknown name keeps "Unknown component".
+  A component whose registration is guarded must not be read with `World::get<T>()` on a path the small player reaches (the world
+  looks a type up by its registration): guard that path with the same feature first. No registration is guarded yet; the
+  packages that cut each part do it, one feature at a time.
+- **Adding a Feature.** Append it to the enum (the order is the bit), raise `kFeatureCount`, add its line to `kFeatureTable` in
+  `features.cpp` (name = the enumerator, doc = a noun phrase) and decide whether `playable()` carries it (if so, change
+  `FA_FEATURES_PLAYABLE_MASK` in `cmake/FactoriaFeatures.cmake` with it: the test "the profile of this build" fails in a playable
+  tree when the two differ). Tests: `engine/core/tests/test_features.cpp`, `test_features_fixed.cpp`; the loader error is in
+  `engine/scene/tests/test_serialize.cpp`.
+
 ## Noise and erosion (fa_core, M75.5)
 `fa/core/noise.h` and `fa/core/erosion.h` are the one shared, deterministic, pure-CPU implementation of procedural
 height data; the terrain generator (`terrain.generate`) is their first user. The older ad-hoc noise of the model and
