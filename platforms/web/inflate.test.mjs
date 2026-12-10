@@ -116,3 +116,20 @@ test('takeBlock: plain base64, DecompressionStream, and the script fallback', as
   page = load(odd, take(''), timers);
   await assert.rejects(page.takeBlock('fa-wasm'), /cannot read/);
 });
+
+test('takeBlock: a size that cannot be right is a damaged page, before anything is allocated', async () => {
+  const wasm = Buffer.concat([Buffer.from('\0asm\x01\0\0\0'), Buffer.alloc(30000, 5)]);
+  const packed = zlib.deflateRawSync(wasm, { level: 9 });
+  const take = (id) => new Uint8Array(packed);
+  const timers = { setTimeout: (fn) => fn() };
+  const globals = { ...timers, DecompressionStream, Response, Blob };
+  const blockOf = (size) => fakeDocument('fa-wasm', 'x', { 'data-encoding': 'deflate-raw', 'data-size': size });
+  // more than deflate can expand to (1032 times the data), none, or not a number
+  for (const size of [String(packed.length * 1032 + 1), '0', 'abc', null])
+    await assert.rejects(load(blockOf(size), take, globals).takeBlock('fa-wasm'), /damaged/, 'size ' + size);
+  // a size that fits the ratio but is not what the stream inflates to: refused on the DecompressionStream path too
+  await assert.rejects(load(blockOf(String(wasm.length - 1)), take, globals).takeBlock('fa-wasm'), /damaged/);
+  await assert.rejects(load(blockOf(String(wasm.length + 1)), take, globals).takeBlock('fa-wasm'), /damaged/);
+  // and the right size still works
+  assert.deepEqual(Buffer.from(await load(blockOf(String(wasm.length)), take, globals).takeBlock('fa-wasm')), wasm);
+});

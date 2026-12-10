@@ -14,10 +14,10 @@ namespace stdfs = std::filesystem;
 std::string normalize_project_path(const std::string& path) {
     if (path.empty()) return {};
     std::error_code ec;
-    stdfs::path p = stdfs::absolute(stdfs::path(path), ec);
-    if (ec) p = stdfs::path(path);
+    stdfs::path p = stdfs::absolute(fs::path_from_utf8(path), ec);
+    if (ec) p = fs::path_from_utf8(path);
     p = p.lexically_normal();
-    std::string s = p.generic_string();
+    std::string s = fs::path_to_utf8(p);
     while (s.size() > 1 && s.back() == '/' && !(s.size() == 3 && s[1] == ':')) s.pop_back();
     return s;
 }
@@ -34,7 +34,7 @@ void write_list(const std::string& file, const std::vector<std::string>& list) {
     Json j = Json::array();
     for (const auto& r : list) j.push_back(r);
     std::error_code ec;
-    stdfs::create_directories(stdfs::path(file).parent_path(), ec);
+    stdfs::create_directories(fs::path_from_utf8(file).parent_path(), ec);
     (void)save_json_file(file, j);
 }
 
@@ -48,14 +48,14 @@ void write_times(const std::string& recentFile, const std::map<std::string, std:
 
 std::string recent_times_file(const std::string& recentFile) {
     if (recentFile.empty()) return {};
-    return (stdfs::path(recentFile).parent_path() / "editor_recent_times.json").string();
+    return fs::path_to_utf8(fs::path_from_utf8(recentFile).parent_path() / "editor_recent_times.json");
 }
 
 std::map<std::string, std::int64_t> read_recent_times(const std::string& recentFile) {
     std::map<std::string, std::int64_t> out;
     const std::string file = recent_times_file(recentFile);
     std::error_code ec;
-    if (file.empty() || !stdfs::exists(file, ec)) return out;
+    if (file.empty() || !stdfs::exists(fs::path_from_utf8(file), ec)) return out;
     auto j = load_json_file(file);
     if (!j || !j->is_object()) return out;
     for (auto it = j->begin(); it != j->end(); ++it) {
@@ -69,7 +69,7 @@ std::map<std::string, std::int64_t> read_recent_times(const std::string& recentF
 std::vector<std::string> read_recent_projects(const std::string& file) {
     std::vector<std::string> out;
     std::error_code ec;
-    if (file.empty() || !stdfs::exists(file, ec)) return out;
+    if (file.empty() || !stdfs::exists(fs::path_from_utf8(file), ec)) return out;
     auto j = load_json_file(file);
     if (!j || !j->is_array()) return out;
     for (const auto& v : *j)
@@ -82,7 +82,7 @@ std::vector<std::string> existing_recent_projects(const std::vector<std::string>
     std::vector<std::string> out;
     std::error_code ec;
     for (const auto& r : list)
-        if (stdfs::exists(stdfs::path(r) / "factoria.json", ec)) out.push_back(r);
+        if (stdfs::exists(fs::path_from_utf8(r) / "factoria.json", ec)) out.push_back(r);
     return out;
 }
 
@@ -94,7 +94,8 @@ std::vector<std::string> remember_recent_project(const std::string& file, const 
     // Over the cap, missing folders go first (oldest first), so deleted worktrees never push out real projects.
     std::error_code ec;
     for (std::size_t i = out.size(); out.size() > kRecentProjectsMax && i-- > 1;)
-        if (!stdfs::exists(stdfs::path(out[i]) / "factoria.json", ec)) out.erase(out.begin() + std::ptrdiff_t(i));
+        if (!stdfs::exists(fs::path_from_utf8(out[i]) / "factoria.json", ec))
+            out.erase(out.begin() + std::ptrdiff_t(i));
     if (out.size() > kRecentProjectsMax) out.resize(kRecentProjectsMax);
     write_list(file, out);
     // When it was opened; the times of folders that are no longer in the list go.

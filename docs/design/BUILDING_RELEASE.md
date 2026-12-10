@@ -453,8 +453,8 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   from `<factoria dir>/web-playable/`, `build/web-playable/player/` of the checkout or `<home>/players/<version>/web-playable/` and
   falls back to the full one with a warning; a `web` export never takes it (docs/exporting/EXPORTING_PLAYABLE.md, "Which player the
   page carries"). `factoria setup webplayer --platforms playable` builds the preset into `build/web-playable/player/`. The release
-  package carries it as `FactorIA/web-playable/` (`factoria_player.js` and `.wasm`) next to `FactorIA/web/`: the `web-playable` job of
-  `release.yml` builds it and the package job downloads it. The local script `build/build-release-local.sh` (untracked) must also
+  package carries it as `FactorIA/web-playable/` (`factoria_player.js` and `.wasm`) next to `FactorIA/web/`: the `web-player` job of
+  `release.yml` builds it (it stages `web/` and `web-playable/` and checks the profile marker of each wasm) and the package job downloads it. The local script `build/build-release-local.sh` (untracked) must also
   build `--preset web-playable` and copy `build/web-playable/player/factoria_player.{js,wasm}` to `$STAGE/web-playable/`.
 - **When a budget fails.** The step prints the platform, the file, the size and the budget, the libraries that grew most
   against `baselineLibraries`, and what to do. If the player should not have grown, find what the change pulled in. If the

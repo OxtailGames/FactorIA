@@ -652,7 +652,9 @@ bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
     trust_check_join();         // a trust check of the project that closes ends first, and its answer is dropped
     write_project_cover(true);  // the game's last frame is this project's cover on the "My games" wall
-    wall_release_textures();    // the wall's pictures belong to the UI that is about to be torn down
+    coverPending_ = false;  // a cover a save asked for was just written (or is refused): it is never the next project's
+    coverWrittenAt_ = -1e9;   // the next project's first save may write its own
+    wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops
@@ -1202,6 +1204,10 @@ void Editor::on_frame(double dt) {
         Renderer::commit_context();
         return;  // fresh GPU state; start rendering next frame
     }
+    if (coverPending_) {  // a save in the last frame: the capture commits the GPU frame, so it runs here and not inside the ImGui build
+        coverPending_ = false;
+        if (play_ == PlayState::Edit) write_project_cover(false);
+    }
     if (!playAfterOpen_.empty()) poll_play_after_open();
     dpi_ = sapp_dpi_scale();
     if (autotest_) autotest_pre_frame();
@@ -1471,7 +1477,8 @@ bool Editor::save_scene_now() {
                    expanded.front().id + ": " + expanded.front().reason + "); they no longer follow their prefab file.",
                1);
     }
-    write_project_cover(false);  // the saved scene as the tile of the "My games" wall (at most once a minute)
+    coverPending_ =
+        true;  // the saved scene as the tile of the "My games" wall (at most once a minute): written at the start of the next frame, not inside this one's UI build
     return true;
 }
 

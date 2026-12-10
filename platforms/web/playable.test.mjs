@@ -187,6 +187,25 @@ test('the Install button of an end card shown before any touch does not open the
   assert.equal(p.install('button'), 'window.open');
 });
 
+test('playable.install() from a script after a tap that already ended opens at once, within the second of the touch', () => {
+  const win = fakeWindow();
+  const { p } = make(win);
+  p.touch();
+  p.gesture();
+  win.now = 5000;
+  p.touch();
+  win.now = 5010;
+  assert.equal(p.gesture(), '', 'pointerup and click of a fast tap come before the next game frame: nothing is queued yet');
+  win.now = 5200;
+  assert.equal(p.install('script'), 'window.open', 'the frame loop asks after the tap ended: it opens now, inside the grace');
+  win.now = 5300;
+  p.touch();  // another finger is down: a call now is queued for its end, as before
+  assert.equal(p.install('script'), 'queued');
+  assert.equal(p.gesture(), 'window.open');
+  win.now = 7000;
+  assert.equal(p.install('script'), '', 'the grace is still one second from the touch');
+});
+
 test('the first touch hides the hint and shows the install button; the end card comes once', () => {
   const { p, ui } = make(fakeWindow(), { hint: { enabled: true } });
   p.gameStarted();
@@ -343,11 +362,17 @@ function runPage(config = {}) {
   return { elements, listeners, ready: () => readyOptions, players: () => players, win };
 }
 
+// Waits (up to 10 s, a slow VM included) until the page asked for the player, instead of a fixed pause.
+async function until(done) {
+  for (let i = 0; i < 1000 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(done(), 'the page did not reach createFactoriaPlayer in 10 s');
+}
+
 test('the page: the hint hand (an svg) is shown by the game start and hidden by the first touch, by attribute', async () => {
   const page = runPage({ network: '', hint: { enabled: true, x: 0.5, y: 0.65 }, installButton: true });
   const hint = page.elements['fa-hint'];
   assert.ok(hint.hasAttribute('hidden'), 'hidden at the start');
-  await new Promise((r) => setTimeout(r, 200));
+  await until(() => page.players() === 1);
   assert.equal(page.players(), 1, 'the player was asked to start');
   page.ready().faReady();
   assert.ok(!hint.hasAttribute('hidden'), 'the hint is shown: the attribute is gone (a property on an svg would not remove it)');
@@ -364,7 +389,7 @@ test('the page: a store asked for by playable.install() opens at the end of the 
   const opened = [];
   const page = runPage({ network: '', storeUrl: 'https://store.example/app', hint: { enabled: true } });
   page.win.open = (u) => opened.push(u);
-  await new Promise((r) => setTimeout(r, 200));
+  await until(() => page.players() === 1);
   page.ready().faReady();
   page.listeners.pointerdown.forEach((fn) => fn({}));
   page.listeners.pointerdown.forEach((fn) => fn({}));
@@ -372,4 +397,17 @@ test('the page: a store asked for by playable.install() opens at the end of the 
   assert.deepEqual(opened, [], 'not inside the frame loop');
   page.listeners.pointerup.forEach((fn) => fn({}));
   assert.deepEqual(opened, ['https://store.example/app']);
+});
+
+test('the page: a key held down counts as one touch (keydown repeats are not touches)', async () => {
+  const page = runPage({ network: '', storeUrl: 'https://store.example/app', hint: { enabled: true } });
+  const opened = [];
+  page.win.open = (u) => opened.push(u);
+  await until(() => page.players() === 1);
+  page.ready().faReady();
+  page.listeners.keydown.forEach((fn) => fn({ type: 'keydown', repeat: false }));
+  for (let i = 0; i < 5; i++) page.listeners.keydown.forEach((fn) => fn({ type: 'keydown', repeat: true }));
+  page.win.faPlayable('install', '');
+  page.listeners.keyup.forEach((fn) => fn({ type: 'keyup' }));
+  assert.deepEqual(opened, [], 'the repeats of one key did not make a second touch: the first touch never opens the store');
 });

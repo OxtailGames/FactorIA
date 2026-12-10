@@ -22,8 +22,9 @@ constexpr std::uintmax_t kMaxProjectJsonBytes = std::uintmax_t(4) << 20;  // fac
 constexpr std::uintmax_t kMaxSessionJsonBytes = std::uintmax_t(1) << 20;  // session.json
 constexpr std::uintmax_t kMaxPictureBytes = std::uintmax_t(32) << 20;
 constexpr std::size_t kMaxNameBytes = 200;
-constexpr int kSessionsLooked = 5;       // the newest sessions whose end picture is tried
-constexpr int kSessionFoldersRead = 200;  // folders of .factoria/sessions looked at at most (a safety net: it is never near)
+constexpr int kSessionsLooked = 5;  // the newest sessions whose end picture is tried
+constexpr int kSessionFoldersRead =
+    200;  // folders of .factoria/sessions looked at at most (a safety net: it is never near)
 
 stdfs::path to_path(const std::string& utf8) { return fs::path_from_utf8(utf8); }
 
@@ -52,7 +53,8 @@ bool is_file(const stdfs::path& p) {
 std::string clip_name(std::string s) {
     if (s.size() > kMaxNameBytes) {
         s.resize(kMaxNameBytes);
-        while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();  // not in the middle of a character
+        while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80)
+            s.pop_back();  // not in the middle of a character
         if (!s.empty() && static_cast<unsigned char>(s.back()) >= 0xC0) s.pop_back();
     }
     return s;
@@ -66,8 +68,8 @@ std::int64_t seconds_of(const stdfs::path& file) {
 std::string folder_name(const std::string& dir) { return fs::path_to_utf8(to_path(dir).filename()); }
 
 bool plain_file_name(const std::string& s) {
-    return !s.empty() && s != "." && s != ".." && s.find('/') == std::string::npos && s.find('\\') == std::string::npos &&
-           s.find(':') == std::string::npos && s.find('\0') == std::string::npos;
+    return !s.empty() && s != "." && s != ".." && s.find('/') == std::string::npos &&
+           s.find('\\') == std::string::npos && s.find(':') == std::string::npos && s.find('\0') == std::string::npos;
 }
 
 }  // namespace
@@ -126,7 +128,8 @@ CoverPick find_cover(const std::string& projectDir, CoverKind from) {
         return pick;
     }
     // 2. the project's icon (inside the project folder: a path that climbs out of it is not followed)
-    if (auto j = from <= CoverKind::Icon ? read_small_json(root / "factoria.json", kMaxProjectJsonBytes) : std::nullopt) {
+    if (auto j =
+            from <= CoverKind::Icon ? read_small_json(root / "factoria.json", kMaxProjectJsonBytes) : std::nullopt) {
         if (j->contains("icon") && (*j)["icon"].is_string()) {
             const std::string icon = (*j)["icon"].get<std::string>();
             if (!icon.empty() && !fs::is_absolute(icon) && has_picture_extension(icon)) {
@@ -156,9 +159,8 @@ CoverPick find_cover(const std::string& projectDir, CoverKind from) {
         if (!it->is_directory(ec) || !is_file(json)) continue;
         sessions.push_back({seconds_of(json), fs::path_to_utf8(it->path().filename())});
     }
-    std::sort(sessions.begin(), sessions.end(), [](const Session& a, const Session& b) {
-        return a.time != b.time ? a.time > b.time : a.name > b.name;
-    });
+    std::sort(sessions.begin(), sessions.end(),
+              [](const Session& a, const Session& b) { return a.time != b.time ? a.time > b.time : a.name > b.name; });
     if (sessions.size() > std::size_t(kSessionsLooked)) sessions.resize(std::size_t(kSessionsLooked));
     for (const Session& s : sessions) {
         const stdfs::path folder = sdir / to_path(s.name);
@@ -214,6 +216,14 @@ CoverWrite write_cover(const std::string& projectDir, const Image& frame, std::s
         if (error) *error = "No project folder to write the cover picture into.";
         return CoverWrite::Failed;
     }
+    std::error_code ec;
+    if (!stdfs::is_regular_file(to_path(projectDir) / "factoria.json",
+                                ec)) {  // a deleted project: writing would make its folder again
+        if (error)
+            *error =
+                "'" + projectDir + "' has no factoria.json (the project was deleted or moved): no cover was written.";
+        return CoverWrite::Failed;
+    }
     const Image cover = make_cover(frame);
     if (cover.empty()) return CoverWrite::Blank;
     const std::string path = fs::path_to_utf8(to_path(projectDir) / ".factoria" / "cover.png");
@@ -240,9 +250,12 @@ GeneratedTile generated_tile(const std::string& name) {
         const std::size_t start = i;
         std::size_t len = 1;
         const unsigned char lead = static_cast<unsigned char>(name[i]);
-        if (lead >= 0xF0) len = 4;
-        else if (lead >= 0xE0) len = 3;
-        else if (lead >= 0xC0) len = 2;
+        if (lead >= 0xF0)
+            len = 4;
+        else if (lead >= 0xE0)
+            len = 3;
+        else if (lead >= 0xC0)
+            len = 2;
         len = std::min(len, name.size() - start);
         std::string ch = name.substr(start, len);
         if (ch.size() == 1) ch[0] = char(std::toupper(static_cast<unsigned char>(ch[0])));
@@ -261,12 +274,36 @@ GeneratedTile generated_tile(const std::string& name) {
     const float p = v * (1 - s), q = v * (1 - s * f), u = v * (1 - s * (1 - f));
     float rgb[3] = {v, u, p};
     switch (sector % 6) {
-        case 0: rgb[0] = v; rgb[1] = u; rgb[2] = p; break;
-        case 1: rgb[0] = q; rgb[1] = v; rgb[2] = p; break;
-        case 2: rgb[0] = p; rgb[1] = v; rgb[2] = u; break;
-        case 3: rgb[0] = p; rgb[1] = q; rgb[2] = v; break;
-        case 4: rgb[0] = u; rgb[1] = p; rgb[2] = v; break;
-        default: rgb[0] = v; rgb[1] = p; rgb[2] = q; break;
+        case 0:
+            rgb[0] = v;
+            rgb[1] = u;
+            rgb[2] = p;
+            break;
+        case 1:
+            rgb[0] = q;
+            rgb[1] = v;
+            rgb[2] = p;
+            break;
+        case 2:
+            rgb[0] = p;
+            rgb[1] = v;
+            rgb[2] = u;
+            break;
+        case 3:
+            rgb[0] = p;
+            rgb[1] = q;
+            rgb[2] = v;
+            break;
+        case 4:
+            rgb[0] = u;
+            rgb[1] = p;
+            rgb[2] = v;
+            break;
+        default:
+            rgb[0] = v;
+            rgb[1] = p;
+            rgb[2] = q;
+            break;
     }
     t.r = std::uint8_t(std::lround(rgb[0] * 255.0f));
     t.g = std::uint8_t(std::lround(rgb[1] * 255.0f));

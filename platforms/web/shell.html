@@ -145,7 +145,7 @@
 
   // fa-inflate:begin
   // Raw deflate (RFC 1951) to bytes: the fallback for a browser with no DecompressionStream (old WebViews). Our own code, tested
-  // in Node against the exporter's output (platforms/web/playable.test.mjs). `outLen` is the size after inflating (data-size).
+  // in Node against the exporter's output (platforms/web/inflate.test.mjs). `outLen` is the size after inflating (data-size).
   function faInflate(src, outLen) {
     var out = new Uint8Array(outLen), op = 0, ip = 0, buf = 0, cnt = 0;
     function bad(why) { throw new Error('The game data in this page is damaged (' + why + ').'); }
@@ -259,6 +259,8 @@
     var bytes = takeBase64(id);
     if (!encoding) return Promise.resolve(bytes);
     if (encoding !== 'deflate-raw') return Promise.reject(new Error('This page uses a data encoding this version cannot read (' + encoding + ').'));
+    // Deflate cannot expand a byte to more than 1032: a size over that, or none, is a damaged page (and would allocate for nothing).
+    if (!(size > 0) || size > bytes.length * 1032) return Promise.reject(new Error('The game data in this page is damaged (its size does not fit).'));
     var viaScript = function () { return faInflate(bytes, size); };
     if (typeof DecompressionStream !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') {
       return new Promise(function (resolve, reject) {
@@ -267,7 +269,10 @@
     }
     try {  // a browser that has DecompressionStream but not 'deflate-raw' throws here
       return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().then(
-        function (b) { return new Uint8Array(b); }, viaScript);
+        function (b) {
+          if (b.byteLength !== size) throw new Error('The game data in this page is damaged (it is not the size it should be).');
+          return new Uint8Array(b);
+        }, viaScript);
     } catch (e) {
       return new Promise(function (resolve, reject) { try { resolve(viaScript()); } catch (e2) { reject(e2); } });
     }

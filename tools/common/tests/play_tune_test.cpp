@@ -3,7 +3,14 @@
 #include <doctest.h>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
@@ -220,6 +227,135 @@ TEST_CASE("play.tune: a cancelled tuning stops, says so and removes the copy") {
     CHECK(code == "cancelled");
     CHECK(plays == 1);
     CHECK_FALSE(stdfs::exists(t.dir.path / ".factoria" / "tune" / "run-1"));
+}
+
+namespace {
+
+Json one_knob_args() {
+    return Json::object({{"knobs", Json::array({knob(kHp, Json::array({1}))})},
+                         {"target", Json::object({{"winRate", Json::array({0, 1})}})}});
+}
+
+void set_age_hours(const stdfs::path& dir, double hours) {
+    std::error_code ec;
+    stdfs::last_write_time(
+        dir, stdfs::file_time_type::clock::now() - std::chrono::seconds(static_cast<long long>(hours * 3600)), ec);
+    REQUIRE_FALSE(ec);
+}
+
+}  // namespace
+
+TEST_CASE("play.tune: a component of dots and spaces is outside the project, whatever Win32 would trim it to") {
+    Tune t;
+    const Json target = Json::object({{"winRate", Json::array({0.4, 0.6})}});
+    for (const char* bad :
+         {"scenes/.../main.scene.json#/a", "scenes/.. /main.scene.json#/a", "scenes/. ./main.scene.json#/a",
+          "scenes\\... \\main.scene.json#/a", " /main.scene.json#/a"})
+        CHECK_MESSAGE(
+            contains(t.error(Json::object({{"knobs", Json::array({knob(bad, Json::array({1}))})}, {"target", target}}),
+                             game),
+                     "not inside the project"),
+            bad);
+    // "." and a doubled separator are plain spellings of a folder inside the project.
+    CHECK_FALSE(contains(
+        t.error(
+            Json::object({{"knobs", Json::array({knob("./scenes//main.scene.json#/entities/0/zzz", Json::array({1}))})},
+                          {"target", target}}),
+            game),
+        "not inside the project"));
+}
+
+TEST_CASE("play.tune: the sweep removes only copies older than any run can be, whatever this run's budget") {
+    Tune t;
+    const stdfs::path tune = t.dir.path / ".factoria" / "tune";
+    for (const char* name : {"run-90", "run-91", "run-92", "other"}) {
+        stdfs::create_directories(tune / name);
+        t.write(std::string(".factoria/tune/") + name + "/marker.txt", "x");
+    }
+    set_age_hours(tune / "run-90", 30);  // older than the longest budget plus an hour: nothing runs it any more
+    set_age_hours(tune / "run-91", 3);   // another play.tune with a long budget may still be playing this copy
+    set_age_hours(tune / "other", 30);   // not a run folder: never touched
+    Json a = one_knob_args();
+    a["budgetSeconds"] = 60;  // a short budget must not sweep what a longer one keeps
+    t.run(a, game);
+    CHECK_FALSE(stdfs::exists(tune / "run-90"));
+    CHECK(stdfs::exists(tune / "run-91" / "marker.txt"));
+    CHECK(stdfs::exists(tune / "run-92" / "marker.txt"));
+    CHECK(stdfs::exists(tune / "other" / "marker.txt"));
+}
+
+TEST_CASE("play.tune: a link at .factoria/tune is refused and what it points to is left alone") {
+    Tune t;
+    const TempDir elsewhere;
+    stdfs::create_directories(elsewhere.path / "run-1");
+    REQUIRE(fs::write_text((elsewhere.path / "run-1" / "keep.txt").generic_string(), "x").ok());
+    set_age_hours(elsewhere.path / "run-1", 30);
+    stdfs::create_directories(t.dir.path / ".factoria");
+    std::error_code ec;
+    stdfs::create_directory_symlink(elsewhere.path, t.dir.path / ".factoria" / "tune", ec);
+    if (ec) return;  // no right to make a link here (Windows without developer mode)
+    std::string code;
+    const std::string e = t.error(one_knob_args(), game, &code);
+    CHECK(code == "failed");
+    CHECK(contains(e, ".factoria/tune is a link"));
+    CHECK(stdfs::exists(elsewhere.path / "run-1" / "keep.txt"));
+}
+
+TEST_CASE("play.tune: the copy leaves out exports, builds, sessions and caches in any letter case") {
+    Tune t;
+    t.write("Export/a.bin", "x");
+    t.write("BUILD/b.bin", "x");
+    t.write("Node_Modules/c.js", "x");
+    t.write(".Factoria/Sessions/s/session.json", "{}");
+    t.write(".factoria/CACHE/d.bin", "x");
+    t.write("assets/keep.txt", "x");
+    bool checked = false;
+    t.run(one_knob_args(), [&](const std::string& d, const Json& a, const CancelFlag* c) {
+        const stdfs::path copy(d);
+        CHECK(stdfs::exists(copy / "assets" / "keep.txt"));
+        for (const char* gone : {"Export", "export", "BUILD", "Node_Modules", ".Factoria/Sessions", ".factoria/CACHE"})
+            CHECK_MESSAGE(!stdfs::exists(copy / gone), gone);
+        checked = true;
+        return game(d, a, c);
+    });
+    CHECK(checked);
+}
+
+TEST_CASE("play.tune: a copy that cannot be removed is named in `leftover`, and a later run sweeps it once it is old") {
+#ifndef _WIN32
+    if (geteuid() == 0) return;  // root can remove a folder whatever its mode
+#endif
+    Tune t;
+#ifdef _WIN32
+    std::ifstream held;  // a file that is open cannot be deleted on Windows
+#endif
+    const Json out = t.run(one_knob_args(), [&](const std::string& d, const Json& a, const CancelFlag* c) {
+#ifdef _WIN32
+        if (!held.is_open()) held.open(stdfs::path(d) / "factoria.json", std::ios::binary);
+#else
+        const stdfs::path locked = stdfs::path(d) / "locked";  // a folder that cannot be emptied (the runner plays more than once)
+        if (!stdfs::exists(locked)) {
+            stdfs::create_directories(locked);
+            REQUIRE(fs::write_text((locked / "f.txt").generic_string(), "x").ok());
+            chmod(locked.c_str(), 0555);
+        }
+#endif
+        return game(d, a, c);
+    });
+    REQUIRE(out.contains("leftover"));
+    CHECK(out["leftover"].get<std::string>() == ".factoria/tune/run-1");
+    const stdfs::path left = t.dir.path / ".factoria" / "tune" / "run-1";
+    CHECK(stdfs::exists(left));
+#ifdef _WIN32
+    held.close();
+#else
+    chmod((left / "locked").c_str(), 0755);
+#endif
+    set_age_hours(left, 30);
+    t.run(one_knob_args(), game);
+    CHECK_FALSE(
+        stdfs::exists(left / "locked"));  // swept (the new run took the freed name, and removed its own copy again)
+    CHECK_FALSE(stdfs::exists(t.dir.path / ".factoria" / "tune"));
 }
 
 TEST_CASE("play.tune: the command is registered") {

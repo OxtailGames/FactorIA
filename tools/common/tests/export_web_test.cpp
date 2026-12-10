@@ -511,9 +511,21 @@ TEST_CASE("export playable: the small player is preferred, a full one is the fal
         CHECK(r->mode == "installed");
         CHECK(page_profile(*r) == "playable");
     }
-    SUBCASE("a small player of another build stops the export; the full one does not take its place") {
+    SUBCASE("a small player of another build loses to a full one of this build, with the larger-page warning") {
         testing::write_all(small / "factoria_player.js", "// stale small glue\n");
         testing::write_all(small / "factoria_player.wasm", fake_wasm("ffffffffffff", "playable"));
+        auto plan = plan_export(o);
+        REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().to_string()));
+        CHECK(plan->player == (full / "factoria_player.js").generic_string());
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(page_profile(*r) == "full");
+        CHECK(any_warning_has(*r, "full web player"));
+    }
+    SUBCASE("a small player of another build and no matching full one: the export stops on the mismatch") {
+        testing::write_all(small / "factoria_player.js", "// stale small glue\n");
+        testing::write_all(small / "factoria_player.wasm", fake_wasm("ffffffffffff", "playable"));
+        testing::write_all(full / "factoria_player.wasm", fake_wasm("eeeeeeeeeeee", "full"));
         auto r = export_project(o);
         REQUIRE_FALSE(r.ok());
         CHECK(r.error().message.find("was built from ffffffffffff") != std::string::npos);
@@ -1238,4 +1250,29 @@ TEST_CASE("export playable: the command accepts the platform and says what it is
     auto bad = reg.call("project.export", Json::object({{"platform", "playble"}}));
     REQUIRE_FALSE(bad.ok);
     CHECK(bad.error.dump().find("playable") != std::string::npos);
+}
+
+TEST_CASE("export web singleFile: planning does not compress the wasm, and the kept result follows the content") {
+    testing::TempDir tmp;
+    const stdfs::path wasm = tmp.path / "player.wasm";
+    const std::string padding(200000, 'p');
+    testing::write_all(wasm, padding);
+    // Nothing kept for this file yet: planning (compress false) estimates a third of the file and compresses nothing.
+    CHECK(export_detail::web_wasm_page_bytes(wasm, false) == export_detail::base64_length(padding.size() / 3));
+    const std::uint64_t packed = export_detail::web_wasm_page_bytes(wasm);  // the export: compresses and keeps it
+    CHECK(packed < export_detail::base64_length(padding.size()) / 10);
+    CHECK(export_detail::web_wasm_page_bytes(wasm, false) == packed);  // planning now reads the kept value
+    // The same size with other content (a rebuild inside one file-time tick) is not a hit: the key holds a CRC of the content.
+    std::string noise(padding.size(), '\0');
+    std::uint32_t state = 99;
+    for (char& c : noise) {
+        state = state * 1664525u + 1013904223u;
+        c = static_cast<char>(state >> 24);
+    }
+    testing::write_all(wasm, noise);
+    const std::uint64_t again = export_detail::web_wasm_page_bytes(wasm);
+    CHECK(again > packed * 10);
+    CHECK(again == export_detail::base64_length(
+                       noise.size()));  // deflate does not shrink noise: plain base64, and that is kept too
+    CHECK(export_detail::web_wasm_page_bytes(wasm, false) == again);
 }

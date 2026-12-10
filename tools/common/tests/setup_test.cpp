@@ -1276,6 +1276,20 @@ TEST_CASE(
     CHECK(installed_player(c, "web-playable").empty());
     CHECK_FALSE(is_there(small));
     CHECK_FALSE(installed_player(c, "web").empty());
+
+    // That install found no small player in its release: the next `--platforms web` is complete and downloads nothing...
+    o.force = false;
+    const std::size_t requested = w.requested.size();
+    CHECK(steps_of(setup_install(o, c).report) == "web=skipped");
+    CHECK(w.requested.size() == requested);
+    // ...but a web/ with neither web-playable/ nor that marker (installed by a factoria that did not know the small player) is
+    // not complete: the package is fetched again and brings it.
+    stdfs::remove(w.h() / "players" / "0.1.3" / "web" / ".no-web-playable");
+    w.unpackWebPlayable = true;
+    const SetupResult upgraded = setup_install(o, c);
+    REQUIRE_MESSAGE(upgraded.ok, upgraded.error.message);
+    CHECK(steps_of(upgraded.report) == "web=installed");
+    CHECK_FALSE(installed_player(c, "web-playable").empty());
 }
 
 TEST_CASE("setup players: playable is not a player to download, and the error says where the small player comes from") {

@@ -1753,8 +1753,10 @@ public:
     int playAfterOpenFrames_ = 0;
     int dlgSelectTab_ = -1;
     double coverWrittenAt_ = -1e9;  // time_ of the last cover written
-    bool atCoverOn_ = false;        // autotest: a section that tests the cover turns the writing on
-    std::string dlgDelete_;         // project waiting for the "Delete project?" confirmation
+    bool coverPending_ =
+        false;  // a save asked for a cover: it is written at the start of the next frame, outside the UI build
+    bool atCoverOn_ = false;  // autotest: a section that tests the cover turns the writing on
+    std::string dlgDelete_;   // project waiting for the "Delete project?" confirmation
     // The Examples tab (examples_browser.h, dialogs.cpp): the list and the create run on worker threads
     ExamplesBrowser examples_;
     std::string dlgExampleSel_;      // the example picked in the list

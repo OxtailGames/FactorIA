@@ -304,6 +304,7 @@ jobs:
           test -s web/factoria_player.js && test -s web/factoria_player.wasm
           test -s web-playable/factoria_player.js && test -s web-playable/factoria_player.wasm
           grep -q "FA-PLAYER-PROFILE:playable;" web-playable/factoria_player.wasm
+          grep -q "FA-PLAYER-PROFILE:full;" web/factoria_player.wasm
           ! grep -q "FA-PLAYER-PROFILE:playable;" web/factoria_player.wasm
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

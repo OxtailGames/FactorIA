@@ -155,7 +155,9 @@ playable.install();    // the player pressed a button in your game that means "i
 `playable.install()` counts only when the game calls it within a second of a touch that is not the first one: a store that opens
 by itself is what the networks reject, and otherwise the page logs a warning and does nothing. The call runs in the game's frame,
 which a browser does not treat as the player's own action (it may block a new tab opened there), so the page queues it and opens
-the store when that touch ends (pointer up, click or key up). A touch that ends more than a second after the call drops it.
+the store when that touch ends (pointer up, click or key up). A touch that ends more than a second after the call drops it. A fast
+tap can end before the game's next frame, so the call finds the touch already over: the page then opens the store at once (the
+second since the touch still holds). A key held down counts as one touch, not one per repeat.
 The Install buttons of the page work the same way: a button pressed by the first touch of the ad, for instance the end card of a
 game that ended before anybody touched it, does not open the store. The calls are
 harmless no-ops in a native build, in the editor and in `factoria run`; a headless run or test records them
