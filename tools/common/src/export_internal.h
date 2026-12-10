@@ -356,8 +356,10 @@ std::string web_deflate_raw(std::string_view data);
 // deflate in base64 with data-encoding="deflate-raw" and data-size (its size after inflating), or plain base64 with neither
 // attribute when deflate does not shrink it.
 bool web_write_wasm_block(std::ofstream& out, const stdfs::path& wasm);
-// Bytes that block's data takes in the page (what check_web_single_file counts).
-std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm);
+// Bytes that block's data takes in the page (what check_web_single_file counts). `compress` false never compresses (planning runs
+// on the editor's UI thread): the size of the last compressed result of this file when its size and time still match, else an
+// estimate of a third of the file.
+std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm, bool compress = true);
 // Text for a <script type="text/plain"> block: "</" would end the element.
 std::string web_script_safe(const std::string& text);
 // The size of a file, 0 when it cannot be read.
@@ -374,7 +376,8 @@ std::uint64_t base64_length(std::uint64_t bytes);
 bool wasm_uses_shared_memory(std::string_view wasm);
 
 // The single-file checks that need no pack: the player must not need a server, and its own base64 (JS plus wasm) must fit in
-// options.singleFileMaxBytes. `packBytes` (0 when the pack is not written yet) is added to the sum. Errors teach what to do.
+// options.singleFileMaxBytes. `packBytes` (0 when the pack is not written yet) is added to the sum. With packBytes 0 the wasm is
+// not compressed (only estimated, or taken from the last export): that is a plan, which can run on the UI thread. Errors teach what to do.
 Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes);
 
 // After the notices are in outRoot: <zipFile> holds the export folder (index.html at its root) for itch.io and other hosts. Sets

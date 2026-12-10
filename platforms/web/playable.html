@@ -107,7 +107,7 @@
     var now = env.now || function () { return Date.now(); };
     var later = env.setTimeout || function (fn, ms) { return win.setTimeout(fn, ms); };
     var net = Object.prototype.hasOwnProperty.call(NETWORKS, cfg.network || '') ? NETWORKS[cfg.network || ''] : NETWORKS[''];
-    var st = { started: false, ended: false, paused: false, interactions: 0, lastTouch: -1e9, installs: 0, timerSet: false, pendingInstall: null };
+    var st = { started: false, ended: false, paused: false, interactions: 0, lastTouch: -1e9, touchOpen: false, installs: 0, timerSet: false, pendingInstall: null };
     var audio = { open: false, ctxs: [] };
 
     function warn(text) { if (win.console && win.console.warn) win.console.warn('[playable] ' + text); }
@@ -243,7 +243,9 @@
     // button pressed by it (the end card shown before any touch, whose pointerdown is touch 1 and whose click follows) is ignored. A
     // script's call comes from the frame loop, which is not a user gesture (a browser may block window.open there): it counts only
     // just after a touch that is not the first one, and it is queued; gesture() runs it at the end of that touch (pointerup, click
-    // or keyup), inside the gesture.
+    // or keyup), inside the gesture. A fast tap can end (pointerup, click) before the frame loop runs the script: the call then finds
+    // the touch already over, and the store opens at once, still inside the browser's activation from that tap (the one second of
+    // CALL_GRACE_MS since the touch is the limit), instead of waiting for an end of touch that may come much later.
     function run() {
       st.installs++;
       return openStore();
@@ -254,6 +256,7 @@
           warn('playable.install() ignored: call it from the handler of a touch, after the first one');
           return '';
         }
+        if (!st.touchOpen) return run();
         st.pendingInstall = now();
         return 'queued';
       }
@@ -262,6 +265,7 @@
     }
     // The end of a touch (pointerup, click, keyup): runs the install a script asked for within the last second.
     function gesture() {
+      st.touchOpen = false;
       if (st.pendingInstall === null) return '';
       var asked = st.pendingInstall;
       st.pendingInstall = null;
@@ -290,6 +294,7 @@
     function touch() {
       st.interactions++;
       st.lastTouch = now();
+      st.touchOpen = true;
       if (st.interactions === 1) {
         audio.open = true;
         syncAudio();
@@ -408,7 +413,8 @@
 
   // A touch is the first thing the page counts; the capture phase on the window sees it before the player and its audio unlock.
   var touchEvents = window.PointerEvent ? ['pointerdown', 'keydown'] : ['touchstart', 'mousedown', 'keydown'];
-  touchEvents.forEach(function (name) { window.addEventListener(name, function () { core.touch(); }, true); });
+  // A key held down repeats keydown: only the first press is a touch.
+  touchEvents.forEach(function (name) { window.addEventListener(name, function (e) { if (!(e && e.repeat)) core.touch(); }, true); });
   // The end of a touch is where a store that playable.install() asked for opens (still inside the player's gesture).
   var endEvents = window.PointerEvent ? ['pointerup', 'click', 'keyup'] : ['touchend', 'mouseup', 'click', 'keyup'];
   endEvents.forEach(function (name) { window.addEventListener(name, function () { core.gesture(); }); });
@@ -445,7 +451,7 @@
 
   // fa-inflate:begin
   // Raw deflate (RFC 1951) to bytes: the fallback for a browser with no DecompressionStream (old WebViews). Our own code, tested
-  // in Node against the exporter's output (platforms/web/playable.test.mjs). `outLen` is the size after inflating (data-size).
+  // in Node against the exporter's output (platforms/web/inflate.test.mjs). `outLen` is the size after inflating (data-size).
   function faInflate(src, outLen) {
     var out = new Uint8Array(outLen), op = 0, ip = 0, buf = 0, cnt = 0;
     function bad(why) { throw new Error('The game data in this page is damaged (' + why + ').'); }
@@ -559,6 +565,8 @@
     var bytes = takeBase64(id);
     if (!encoding) return Promise.resolve(bytes);
     if (encoding !== 'deflate-raw') return Promise.reject(new Error('This page uses a data encoding this version cannot read (' + encoding + ').'));
+    // Deflate cannot expand a byte to more than 1032: a size over that, or none, is a damaged page (and would allocate for nothing).
+    if (!(size > 0) || size > bytes.length * 1032) return Promise.reject(new Error('The game data in this page is damaged (its size does not fit).'));
     var viaScript = function () { return faInflate(bytes, size); };
     if (typeof DecompressionStream !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') {
       return new Promise(function (resolve, reject) {
@@ -567,7 +575,10 @@
     }
     try {  // a browser that has DecompressionStream but not 'deflate-raw' throws here
       return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().then(
-        function (b) { return new Uint8Array(b); }, viaScript);
+        function (b) {
+          if (b.byteLength !== size) throw new Error('The game data in this page is damaged (it is not the size it should be).');
+          return new Uint8Array(b);
+        }, viaScript);
     } catch (e) {
       return new Promise(function (resolve, reject) { try { resolve(viaScript()); } catch (e2) { reject(e2); } });
     }

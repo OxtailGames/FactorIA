@@ -17,8 +17,8 @@ namespace fa::editor {
 
 namespace {
 
-constexpr std::size_t kWallMax = 36;     // tiles at most: the recent list (24) and the folders found by the scan
-constexpr int kLoadsPerFrame = 2;        // pictures decoded and uploaded in one frame: the window opens without a hitch
+constexpr std::size_t kWallMax = 36;  // tiles at most: the recent list (24) and the folders found by the scan
+constexpr int kLoadsPerFrame = 1;     // pictures decoded and uploaded in one frame: the window opens without a hitch
 constexpr int kPlayAfterOpenFrames = 3600;  // a project that never becomes ready (about a minute) is given up on
 
 }  // namespace
@@ -59,7 +59,8 @@ void Editor::write_project_cover(bool always) {
     if (!always && time_ - coverWrittenAt_ < 60.0) return;
     Image frame;
     std::string err;
-    if (!engine_->capture_scaled(frame, 1.0, &err)) {  // no renderer (headless) or a refused scale: no cover this time
+    if (!engine_->capture_frame(
+            frame, &err)) {  // the picture at the held render scale; no renderer (headless): no cover this time
         FA_DEBUG("editor", "cover picture not taken: {}", err);
         return;
     }
@@ -77,7 +78,8 @@ void Editor::poll_play_after_open() {
     if (!pendingOpen_.empty() || pendingWelcome_) return;  // the open itself still waits for the next frame start
     if (!engine_ || ++playAfterOpenFrames_ > kPlayAfterOpenFrames || trustShown_ || play_ != PlayState::Edit ||
         normalize_project_path(projectDir_) != normalize_project_path(playAfterOpen_)) {
-        playAfterOpen_.clear();  // another project opened meanwhile, it failed to open, or it asks for trust first: no Play
+        playAfterOpen_
+            .clear();  // another project opened meanwhile, it failed to open, or it asks for trust first: no Play
         return;
     }
     if (trustChecking_) return;  // the check of what the project would run ends first
@@ -89,8 +91,9 @@ void Editor::poll_play_after_open() {
 void Editor::draw_wall_tab() {
     if (wallStale_) rebuild_wall();
     if (wall_.empty()) {
-        ImGui::TextWrapped("The games you open or create appear here, each with a picture of where you left it. Open a project "
-                           "folder or create one in the Projects tab, or start from an example in the Examples tab.");
+        ImGui::TextWrapped(
+            "The games you open or create appear here, each with a picture of where you left it. Open a project "
+            "folder or create one in the Projects tab, or start from an example in the Examples tab.");
         at_track("wall:empty");
         return;
     }

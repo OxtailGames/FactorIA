@@ -54,10 +54,13 @@ bool inside_project(const std::string& name) {
     if (norm.empty() || norm == ".") return false;
     for (const auto& part : norm)
         if (part == "..") return false;
-    for (std::size_t from = 0; from <= name.size();) {  // '..' between either separator
+    // Each component between either separator. Win32 drops trailing dots and spaces from a name, so "... " or ".. " names the
+    // parent folder there: a component that is nothing but dots and spaces, other than "." itself, is refused on every platform.
+    for (std::size_t from = 0; from <= name.size();) {
         std::size_t to = name.find_first_of("/\\", from);
         if (to == std::string::npos) to = name.size();
-        if (name.compare(from, to - from, "..") == 0) return false;
+        const std::string part = name.substr(from, to - from);
+        if (!part.empty() && part != "." && part.find_first_not_of(". ") == std::string::npos) return false;
         from = to + 1;
     }
     return true;
@@ -282,7 +285,12 @@ struct RunDir {
     ~RunDir() { remove(); }
 };
 
-// Copies of earlier runs that could not be removed or whose process was killed: older than anything still running.
+// A copy older than this belongs to no run that is still going: the longest budget is 86400 s, plus an hour for the copy and the
+// last seed. A fixed age, not the budget of the run that sweeps: another play.tune of the project with a longer budget keeps its copy.
+constexpr double kSweepAgeSeconds = 86400.0 + 3600.0;
+
+// Copies of earlier runs that could not be removed or whose process was killed: older than anything still running. A link is never
+// followed or removed through: only real folders named run-* are.
 void sweep_old_runs(const stdfs::path& parent, double olderThanSeconds) {
     std::error_code ec;
     stdfs::directory_iterator it(fs::os_path(parent), ec), end;
@@ -290,7 +298,7 @@ void sweep_old_runs(const stdfs::path& parent, double olderThanSeconds) {
     for (; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
         const std::string name = fs::path_to_utf8(it->path().filename());
-        if (name.rfind("run-", 0) != 0 || !it->is_directory(e2)) continue;
+        if (name.rfind("run-", 0) != 0 || it->is_symlink(e2) || !it->is_directory(e2)) continue;
         const auto when = stdfs::last_write_time(it->path(), e2);
         if (e2 || std::chrono::duration<double>(now - when).count() < olderThanSeconds) continue;
         fs::remove_tree(it->path(), e2);
@@ -397,8 +405,14 @@ Json run_play_tune(const Json& a, const std::string& projectDir, const PlayTuneR
     RunDir run;
     run.parent = root / ".factoria" / "tune";
     std::error_code ec;
+    if (stdfs::is_symlink(stdfs::symlink_status(fs::os_path(run.parent), ec)))
+        throw CommandError(
+            "failed",
+            ".factoria/tune is a link: play.tune writes its copies of the project there and would sweep and fill "
+            "whatever the link points to.",
+            "Remove the link (or make .factoria/tune a real folder) and run play.tune again.");
     stdfs::create_directories(fs::os_path(run.parent), ec);
-    sweep_old_runs(run.parent, budget + 3600.0);
+    sweep_old_runs(run.parent, kSweepAgeSeconds);
     for (int n = 1; n < 100000 && run.dir.empty(); ++n) {
         const stdfs::path candidate = run.parent / ("run-" + std::to_string(n));
         if (stdfs::create_directory(fs::os_path(candidate), ec)) run.dir = candidate;

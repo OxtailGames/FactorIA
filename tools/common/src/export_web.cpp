@@ -168,33 +168,52 @@ std::string web_deflate_raw(std::string_view data) {
 
 namespace {
 
-// The wasm of a single-file page, as raw deflate (what DecompressionStream('deflate-raw') and the page's own inflate read), or
-// null when the file cannot be read or deflate does not make it smaller (the page then carries it as plain base64). Strongest
-// miniz setting; deterministic. The last result is kept: the size check and the writer both ask for it, and compressing a
-// 10 MB wasm takes seconds.
-std::shared_ptr<const std::string> packed_wasm_of(const stdfs::path& file) {
+// What packed_wasm_of knows about a wasm: `packed` is its raw deflate, null when deflate does not make it smaller (the page then
+// carries it as plain base64); `size` is the file's size before deflating.
+struct WasmPack {
+    bool known = false;  // false: not compressed yet (a planning call that found nothing kept)
+    std::shared_ptr<const std::string> packed;
+    std::uint64_t size = 0;
+};
+
+// The wasm of a single-file page, as raw deflate (what DecompressionStream('deflate-raw') and the page's own inflate read).
+// Strongest miniz setting; deterministic. The last result is kept, "does not shrink" included: the size check and the writer
+// both ask for it, and compressing a 10 MB wasm takes seconds. The cache key is the path, the size and a CRC32 of the content
+// (a same-size rebuild within one file-time tick of a coarse clock must not hit). With `compress` false (the editor's planning,
+// every two seconds on the UI thread) nothing is read or compressed: the kept result is returned when the file's size and time
+// still match it, and an unknown WasmPack otherwise.
+WasmPack packed_wasm_of(const stdfs::path& file, bool compress) {
     static std::mutex lock;
     static stdfs::path lastFile;
-    static std::uint64_t lastSize = 0;
+    static std::uint64_t lastSize = 0, lastCrc = 0;
     static stdfs::file_time_type lastTime;
-    static std::shared_ptr<const std::string> last;
+    static WasmPack last;  // known only once something was kept
     std::error_code ec;
     const std::uint64_t size = file_size_of(file);
     const auto time = stdfs::last_write_time(os_path(file), ec);
+    if (!compress) {
+        std::lock_guard<std::mutex> guard(lock);
+        if (!ec && last.known && lastFile == file && lastSize == size && lastTime == time) return last;
+        return {};
+    }
+    auto data = read_file(file);
+    if (!data || data->empty()) return {true, nullptr, size};
+    const std::uint64_t crc = buminiz::mz_crc32(buminiz::mz_crc32(0, nullptr, 0),
+                                                reinterpret_cast<const unsigned char*>(data->data()), data->size());
     std::lock_guard<std::mutex> guard(lock);
-    if (!ec && last && lastFile == file && lastSize == size && lastTime == time) return last;
-    std::shared_ptr<const std::string> result;
-    if (auto data = read_file(file); data && !data->empty()) {
-        std::string packed = web_deflate_raw(*data);
-        if (!packed.empty() && packed.size() < data->size())
-            result = std::make_shared<const std::string>(std::move(packed));
+    if (last.known && lastFile == file && lastSize == data->size() && lastCrc == crc) {
+        if (!ec) lastTime = time;
+        return last;
     }
-    if (!ec) {
-        lastFile = file;
-        lastSize = size;
-        lastTime = time;
-        last = result;
-    }
+    WasmPack result{true, nullptr, static_cast<std::uint64_t>(data->size())};
+    std::string packed = web_deflate_raw(*data);
+    if (!packed.empty() && packed.size() < data->size())
+        result.packed = std::make_shared<const std::string>(std::move(packed));
+    lastFile = file;
+    lastSize = data->size();
+    lastCrc = crc;
+    lastTime = ec ? stdfs::file_time_type{} : time;
+    last = result;
     return result;
 }
 
@@ -209,24 +228,29 @@ std::string web_fill_page(const std::string& shell, const std::map<std::string, 
 }
 bool web_write_base64_of(std::ofstream& out, const stdfs::path& file) { return write_base64_of(out, file); }
 bool web_write_wasm_block(std::ofstream& out, const stdfs::path& wasm) {
-    const auto packed = packed_wasm_of(wasm);
-    if (!packed) {
+    const WasmPack pack = packed_wasm_of(wasm, true);
+    if (!pack.packed) {
         out << "<script type=\"application/octet-stream\" id=\"fa-wasm\">";  // plain base64: the page decodes it
         return write_base64_of(out, wasm);
     }
-    // data-size: the bytes after inflating, so the page's own inflate allocates once and a damaged block is refused.
-    out << "<script type=\"application/octet-stream\" data-encoding=\"deflate-raw\" data-size=\"" << file_size_of(wasm)
+    const std::string& packed = *pack.packed;
+    // data-size: the bytes after inflating (of the content that was compressed), so the page's own inflate allocates once and a
+    // damaged block is refused.
+    out << "<script type=\"application/octet-stream\" data-encoding=\"deflate-raw\" data-size=\"" << pack.size
         << "\" id=\"fa-wasm\">";
-    for (std::size_t at = 0; at < packed->size(); at += static_cast<std::size_t>(kBase64Chunk)) {
+    for (std::size_t at = 0; at < packed.size(); at += static_cast<std::size_t>(kBase64Chunk)) {
         const std::string enc =
-            base64_encode(packed->data() + at, std::min(packed->size() - at, static_cast<std::size_t>(kBase64Chunk)));
+            base64_encode(packed.data() + at, std::min(packed.size() - at, static_cast<std::size_t>(kBase64Chunk)));
         out.write(enc.data(), static_cast<std::streamsize>(enc.size()));
     }
     return static_cast<bool>(out);
 }
-std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm) {
-    const auto packed = packed_wasm_of(wasm);
-    return base64_length(packed ? packed->size() : file_size_of(wasm));
+std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm, bool compress) {
+    const WasmPack pack = packed_wasm_of(wasm, compress);
+    if (pack.known) return base64_length(pack.packed ? pack.packed->size() : pack.size);
+    // Not compressed yet (planning): a wasm deflates to about a third, so this is on the low side. It only has to keep a plan
+    // from refusing an export that fits; the check with the pack (compress = true) in the export is the one that refuses.
+    return base64_length(file_size_of(wasm) / 3);
 }
 std::string web_script_safe(const std::string& text) { return script_safe(text); }
 std::uint64_t web_file_size_of(const stdfs::path& p) { return file_size_of(p); }
@@ -297,8 +321,9 @@ Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer
                    "the default web player of this FactorIA "
                    "(it uses no threads): `factoria setup players --platforms web`");
     const std::uint64_t jsBytes = file_size_of(player.js), wasmBytes = file_size_of(player.wasm);
-    const std::uint64_t wasmPage =
-        web_wasm_page_bytes(player.wasm);  // the wasm as the page carries it: deflated, base64
+    // The wasm as the page carries it: deflated, base64. Without a pack (packBytes 0: the plans of the editor and the CLI, which
+    // run on the UI thread) it is not compressed, only estimated or taken from the last export; the export checks again with the pack.
+    const std::uint64_t wasmPage = web_wasm_page_bytes(player.wasm, packBytes > 0);
     const std::uint64_t playerPage = base64_length(jsBytes) + wasmPage;
     const std::uint64_t page =
         playerPage > UINT64_MAX - base64_length(packBytes) ? UINT64_MAX : playerPage + base64_length(packBytes);
@@ -435,9 +460,15 @@ Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sou
     if (pool.empty() && wantPlayable)
         for (std::size_t i = 0; i < found.size(); ++i) pool.push_back(i);
     if (!pool.empty()) {
-        if (mine != "unknown")
+        if (mine != "unknown") {
             for (const std::size_t i : pool)
                 if (fingerprints[i] == mine) return found[i];
+            // No small player is of this build but a full one is: a playable export takes it (check_player_build warns that the
+            // page is larger) instead of stopping on a stale small player.
+            if (wantPlayable)
+                for (std::size_t i = 0; i < found.size(); ++i)
+                    if (found[i].profile != "playable" && fingerprints[i] == mine) return found[i];
+        }
         return found[pool.front()];
     }
     if (!found.empty())  // only small players, for a web export

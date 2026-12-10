@@ -59,7 +59,7 @@ Image gradient(int w, int h) {
 TEST_CASE("build_wall lists the projects by when they were opened, by name, without missing folders") {
     WallTemp t;
     const std::string a = t.project("alpha", R"({"name":"Alpha Quest"})");
-    const std::string b = t.project("beta");  // no name: the folder's
+    const std::string b = t.project("beta");                  // no name: the folder's
     const std::string c = t.project("gamma", R"({"name":)");  // damaged: the folder's
     const std::string gone = (t.dir / "gone").string();
     std::map<std::string, std::int64_t> times;
@@ -151,6 +151,12 @@ TEST_CASE("write_cover writes a 320 x 180 PNG, refuses a flat frame and keeps th
     CHECK(stdfs::file_size(t.dir / "game" / ".factoria" / "cover.png") == before);
     CHECK(write_cover("", gradient(64, 36), &err) == CoverWrite::Failed);
     CHECK_FALSE(err.empty());
+    // A folder with no factoria.json (a deleted project) gets no cover and is not made again.
+    const stdfs::path gone = t.dir / "deleted";
+    err.clear();
+    CHECK(write_cover(gone.string(), gradient(64, 36), &err) == CoverWrite::Failed);
+    CHECK(err.find("factoria.json") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(gone));
     CHECK(image_is_flat(flat));
     CHECK_FALSE(image_is_flat(gradient(8, 8)));
 }
@@ -176,12 +182,13 @@ TEST_CASE("generated_tile gives stable initials and colour from the name") {
     CHECK(generated_tile("solo").initials == "S");
     CHECK(generated_tile("  ").initials == "?");
     CHECK(generated_tile("").initials == "?");
-    const GeneratedTile a = generated_tile("Alpha Quest"), b = generated_tile("Alpha Quest"), c = generated_tile("Other");
+    const GeneratedTile a = generated_tile("Alpha Quest"), b = generated_tile("Alpha Quest"),
+                        c = generated_tile("Other");
     CHECK(a.r == b.r);
     CHECK(a.g == b.g);
     CHECK(a.b == b.b);
     CHECK((a.r != c.r || a.g != c.g || a.b != c.b));
-    CHECK(generated_tile("\xC3\x89mile Zola").initials.size() >= 2);  // a multi-byte first letter is kept whole
+    CHECK(generated_tile("\xC3\x89mile Zola").initials.size() >= 2);        // a multi-byte first letter is kept whole
     CHECK(generated_tile(std::string(1000, '\xFF')).initials.size() <= 4);  // hostile bytes
 }
 

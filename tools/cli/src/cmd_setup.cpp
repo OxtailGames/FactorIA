@@ -283,7 +283,9 @@ Command make_setup_command() {
                          {{"platforms", "LIST",
                            "Comma-separated: web (the full player, preset web-release; the default) and/or playable "
                            "(the small player of playable ads, preset web-playable)."},
-                          {"force", "", "Build again even when build/web-release/player is of this factoria's build."}},
+                          {"force", "",
+                           "Build again even when build/web-release/player (build/web-playable/player for playable) is "
+                           "of this factoria's build."}},
                          {"factoria setup webplayer", "factoria setup webplayer --platforms playable"}));
     g.subs.push_back(
         sub("cmake", "Install CMake 3.24+ (for the iOS export) unless one is found.",

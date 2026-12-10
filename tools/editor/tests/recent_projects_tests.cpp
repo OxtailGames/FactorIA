@@ -5,6 +5,7 @@
 #include <fstream>
 
 #include "doctest.h"
+#include "fa/core/fs.h"
 #include "recent_projects.h"
 
 using namespace fa::editor;
@@ -171,4 +172,16 @@ TEST_CASE("recent: a damaged times file is an empty map and does not stop the li
     CHECK(times[normalize_project_path("/z")] == 7);
     CHECK(remember_recent_project(t.file(), a, 5).size() == 1);
     CHECK(read_recent_times(t.file()).size() == 1);  // the entry of a folder that is not in the list went
+}
+
+TEST_CASE("recent: a home folder with accents keeps its list and its times (UTF-8 paths, never the ANSI code page)") {
+    TempDir t;
+    const stdfs::path home = t.dir / stdfs::path(u8"h\u00f3me-\u00e9");
+    const std::string file = fa::fs::path_to_utf8(home / "editor_recent.json");
+    const std::string a = t.project("a");
+    CHECK(fa::fs::path_from_utf8(recent_times_file(file)) == home / "editor_recent_times.json");
+    CHECK(remember_recent_project(file, a, 42).size() == 1);
+    CHECK(stdfs::exists(home / "editor_recent_times.json"));
+    CHECK(read_recent_projects(file).size() == 1);
+    CHECK(read_recent_times(file)[normalize_project_path(a)] == 42);
 }

@@ -175,6 +175,16 @@ bool web_complete(const stdfs::path& web) {
     return is_file(web / "factoria_player.js") && is_file(web / "factoria_player.wasm");
 }
 
+// Written into web/ when the release it came from has no small player of playable ads, so that the next `--platforms web` finds
+// the install complete instead of downloading the same package again to look for web-playable/.
+constexpr const char* kNoSmallPlayerMarker = ".no-web-playable";
+
+// The web player and, unless that release had none, the small player of playable ads: what `--platforms web` installs.
+bool web_players_complete(const stdfs::path& root) {
+    return web_complete(root / "web") &&
+           (web_complete(root / "web-playable") || is_file(root / "web" / kNoSmallPlayerMarker));
+}
+
 bool android_libs_complete(const stdfs::path& mobile) {
     for (const char* abi : kAndroidAbis)
         if (!is_file(mobile / "android" / "jniLibs" / abi / "libfactoria_player.so")) return false;
@@ -354,7 +364,7 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
         needMobile = false;
     }
     bool needWeb = sel.web;
-    if (needWeb && !opt.force && web_complete(root / "web")) {
+    if (needWeb && !opt.force && web_players_complete(root)) {
         SetupStep s;
         s.id = "web";
         s.title = "Web player";
@@ -580,6 +590,8 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
                 std::error_code rmEc;
                 stdfs::remove_all(root / "web-playable",
                                   rmEc);  // one of an older version of this folder would be stale
+                std::ofstream((root / "web" / kNoSmallPlayerMarker), std::ios::binary)
+                    << "This release has no small player of playable ads (web-playable/).\n";
             }
             SetupStep s;
             s.id = "web";
