@@ -61,9 +61,9 @@ const std::array<Feature, kFeatureCount>& FeatureSet::all_features() {
     return all;
 }
 
-bool FeatureSet::from_name(std::string_view name, Feature& out) {
+bool FeatureSet::from_name(std::string_view text, Feature& out) {
     for (const FeatureText& t : kFeatureTable)
-        if (iequals(t.name, name)) {
+        if (iequals(t.name, text)) {
             out = t.feature;
             return true;
         }

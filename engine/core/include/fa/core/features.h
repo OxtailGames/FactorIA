@@ -86,7 +86,7 @@ public:
     // Every feature, in enum order.
     static const std::array<Feature, kFeatureCount>& all_features();
     // Finds a feature by name, in any case; false (and `out` untouched) when there is none.
-    static bool from_name(std::string_view name, Feature& out);
+    static bool from_name(std::string_view text, Feature& out);
 
     // Reads a list of names separated by commas, semicolons or spaces, left to right: a name adds a feature, `-name` removes
     // one, and `full`, `playable` and `none` replace the set. "playable,Video" = the playable set plus video;
