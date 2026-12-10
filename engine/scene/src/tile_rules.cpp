@@ -905,6 +905,11 @@ Result<std::vector<TileAnimation>> parse_tile_animations(const Json& tileAnimati
     return out;
 }
 
+std::vector<TileAnimation> parse_tile_animations_lenient(const Json& tileAnimations) {
+    Sink sink;
+    return parse_animations_impl(tileAnimations, sink);
+}
+
 std::vector<TilemapIssue> tile_animations_issues(const Json& tileAnimations) {
     Sink sink;
     parse_animations_impl(tileAnimations, sink);

@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.54](chang
 
 ## Unreleased
 
+- **Animated tiles (M102).** A Tilemap draws `tileAnimations` (frames and milliseconds per tile index): each cell shows the frame of the engine clock in a loop and keeps its own flip bits, in the colour pass and in the 2D GI emission and occluder pictures, so the normal map and the emission match the frame. The table is parsed once per change of the field and costs nothing when it is empty; an entry with a problem is skipped and the others still animate. `parse_tile_animations_lenient` (`fa/scene/tile_rules.h`) is the renderer's reader.
 - **Tile rule layers and imported tilesets: data model (M102).** A Tilemap gains `logic` (a layer of integers 0..65535 with the size and row order of `tiles`; a scene file may write it as rows), `rules` (rules that dress cells from the logic values with N x N patterns, chance, weights, stamps, offsets, mirroring and `every`), `tileAnimations` (frames and milliseconds per tile) and `tileShapes` (rect and polygon collision shapes per tile, in tile pixels). `fa/scene/tile_rules.h` parses all three (`parse_tile_rules`, `parse_tile_animations`, `parse_tile_shapes`) and `check_tilemap` reports every problem with a JSON pointer and "did you mean" when a scene loads; `set_tilemap_logic` and `tilemap_logic_edits_since` count logic edits like tile edits. Later packages of M102 add the editing commands, the evaluator, the importers and the rendering and collision that read these fields.
 
 ## 0.55.0

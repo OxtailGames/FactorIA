@@ -432,13 +432,19 @@ void gi2d_gather(World& world, Frame& fr, const Gi2dGeometry& g, Gi2dGather& out
         emitKey.fix = tex->tex_fix(linear, true);
         GiBatch occKey = emitKey;
         occKey.mode = 4;
+        // Animated tiles: the picture shows the frame the engine clock says; whether a cell blocks light stays the authored
+        // tile's (solidTiles, like physics), so the shadows do not flicker with the frames.
+        TileAnimTable animScratch;
+        const TileAnimTable* anim =
+            tile_anim_table(fr.tileAnims, e.bits(), tm.tileAnimations, world.time() * 1000.0, animScratch);
         bool full = false;  // every list this tilemap writes is at kGi2dMaxQuads: the rest of the cells cannot be drawn
         for (int r = r0; r <= r1 && !full; ++r) {
             for (int c = c0; c <= c1; ++c) {
                 const int value = tilemap_tile_at(tm, grid, c, r);
                 if (value < 0) continue;
-                const int idx = tile_index(value), flags = tile_flags(value);
-                const bool isSolid = !solid.empty() && std::binary_search(solid.begin(), solid.end(), idx);
+                const int own = tile_index(value), flags = tile_flags(value);
+                const int idx = anim ? anim->frame_of(own) : own;  // the picture drawn
+                const bool isSolid = !solid.empty() && std::binary_search(solid.begin(), solid.end(), own);
                 if (!emits && !isSolid) continue;
                 if ((!emits || emit.full()) && (!isSolid || occ.full())) {
                     ++out.dropped;  // this cell and every cell after it: not walked (a map of tiny cells would take the whole frame)

@@ -14,6 +14,7 @@
 #include "gradient_ramp.h"
 #include "render_internal.h"
 #include "shadow2d.h"
+#include "tile_anim.h"
 
 namespace fa {
 class Compute;
@@ -101,6 +102,8 @@ struct Frame {
     bool* warnedSpriteMesh = nullptr;  // set once gather_2d warned about a Sprite mesh with too many cells (per scene)
     bool* warnedGradientStops = nullptr;  // set once gather_2d warned about malformed Shape2D gradientStops (per scene)
     ShadowCache* shadowCache = nullptr;   // the renderer's rows kept across frames; null = none kept
+    TileAnimCache* tileAnims =
+        nullptr;  // the animated tiles' tables kept across frames (tile_anim.h); null = none kept
     GradientRamps* ramps =
         nullptr;  // Shape2D gradient ramps (gradient_ramp.h); null = gradients with stops draw two-colour
     // Tint components (scene/components.h): set by gather_2d when the scene has at least one, which makes every visual walk its

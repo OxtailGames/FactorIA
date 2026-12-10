@@ -120,6 +120,9 @@ struct TileAnimation {
 };
 Result<std::vector<TileAnimation>> parse_tile_animations(const Json& tileAnimations);
 std::vector<TilemapIssue> tile_animations_issues(const Json& tileAnimations);
+// The animations parse_tile_animations() would keep, without failing on the others: an entry with a problem (and the second
+// entry of a tile) is skipped, the rest still animate. For the renderer, which never refuses to draw a map.
+std::vector<TileAnimation> parse_tile_animations_lenient(const Json& tileAnimations);
 
 // One collision shape of a tile, in tile pixels with the origin at the tile's top-left corner and +y down.
 struct TileShapePart {
