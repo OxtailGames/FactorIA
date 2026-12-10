@@ -2,11 +2,13 @@
 // from, for a development build whose version has no release (so `setup players --platforms web` has nothing that matches).
 //
 //   <checkout>/build/web-release/player/factoria_player.{js,wasm}     what the web export prefers (find_web_player)
+//   <checkout>/build/web-playable/player/factoria_player.{js,wasm}    the small player of playable ads (`--platforms playable`,
+//                                                                      preset web-playable), what platform playable prefers
 //   <checkout>/.cache/emsdk                                            the Emscripten SDK, only when none is found
 //
 // The steps: find the checkout (CMakePresets.json + engine/), find an Emscripten SDK ($EMSDK, an emcc on PATH, the checkout's
 // .cache/emsdk, ~/emsdk) or fetch the pinned one (kSetupEmscriptenVersion, the CI version) into .cache/, then run the
-// `web-release` preset through a shell that sources the SDK's emsdk_env, so the SDK's own Python and Node are used.
+// `web-release` preset (`web-playable` for the small player of playable ads) through a shell that sources the SDK's emsdk_env, so the SDK's own Python and Node are used.
 #include <algorithm>
 #include <fstream>
 #include <thread>
@@ -31,7 +33,18 @@ stdfs::path source_root(const SetupContext& ctx) {
     return stdfs::path(ctx.sourceRoot.empty() ? std::string(FA_SOURCE_ROOT) : ctx.sourceRoot);
 }
 
-stdfs::path player_dir(const stdfs::path& root) { return root / "build" / "web-release" / "player"; }
+// One player this component builds: the CMake preset (its build folder has the preset's name) and what the steps call it.
+struct Target {
+    const char* preset;  // "web-release" | "web-playable"
+    const char* stepId;
+    const char* what;
+    const char* pathName;  // the name in the report's paths
+};
+constexpr Target kWeb = {"web-release", "web-player", "Web player", "player"};
+constexpr Target kPlayable = {"web-playable", "web-playable-player", "Small web player (playable ads)",
+                              "playable-player"};
+
+stdfs::path player_dir(const stdfs::path& root, const Target& t = kWeb) { return root / "build" / t.preset / "player"; }
 
 stdfs::path toolchain_file(const stdfs::path& emsdk) {
     return emsdk / "upstream" / "emscripten" / "cmake" / "Modules" / "Platform" / "Emscripten.cmake";
@@ -180,6 +193,8 @@ SetupComponent webplayer_status(const SetupContext& ctx) {
     }
     c.canInstall = true;
     const stdfs::path dir = player_dir(root);
+    if (const stdfs::path small = player_dir(root, kPlayable); player_complete(small))
+        c.paths.emplace_back(kPlayable.pathName, small.string());  // `setup webplayer --platforms playable` built it
     if (player_complete(dir)) {
         c.paths.emplace_back("player", dir.string());
         if (player_matches(dir)) {
@@ -218,18 +233,40 @@ SetupResult webplayer_install(const SetupContext& ctx, const SetupInstallOptions
                     " has no CMakePresets.json and engine/), so it cannot build a web player.",
                 "Use the web player of a release: `factoria setup players --platforms web` (a download of FactorIA "
                 "carries it in web/), or build in a checkout of the engine (docs/design/BUILDING.md, \"Web\")."));
-    const stdfs::path dir = player_dir(root);
-    if (!opt.force && player_complete(dir) && player_matches(dir)) {
-        SetupStep s;
-        s.id = "web-player";
-        s.title = "Web player";
-        s.outcome = "skipped";
-        s.detail = "already built from this factoria's commit: " + dir.string();
-        s.path = dir.string();
-        in.add_step(s);
-        in.report.paths = {{"player", dir.string()}};
-        return in.finish();
+    // What to build: the full web player (the default) and/or the small one of playable ads.
+    std::vector<Target> targets;
+    const std::vector<std::string> valid = {"web", "playable"};
+    for (const std::string& raw : opt.platforms) {
+        const std::string p = to_lower(raw);
+        if (p != "web" && p != "playable")
+            return in.fail("invalid_argument",
+                           make_error("Unknown player '" + raw + "' for the web player.",
+                                      did_you_mean(raw, valid) +
+                                          " `web` builds the web-release preset, `playable` the web-playable preset "
+                                          "(the small player of playable ads)."));
+        const Target& t = p == "web" ? kWeb : kPlayable;
+        if (std::none_of(targets.begin(), targets.end(),
+                         [&](const Target& o) { return std::string(o.preset) == t.preset; }))
+            targets.push_back(t);
     }
+    if (targets.empty()) targets.push_back(kWeb);
+    std::vector<Target> toBuild;
+    for (const Target& t : targets) {
+        const stdfs::path dir = player_dir(root, t);
+        if (!opt.force && player_complete(dir) && player_matches(dir)) {
+            SetupStep s;
+            s.id = t.stepId;
+            s.title = t.what;
+            s.outcome = "skipped";
+            s.detail = "already built from this factoria's commit: " + dir.string();
+            s.path = dir.string();
+            in.add_step(s);
+            in.report.paths.emplace_back(t.pathName, dir.string());
+        } else {
+            toBuild.push_back(t);
+        }
+    }
+    if (toBuild.empty()) return in.finish();
 
     // ---- CMake
     const std::string cmake = find_cmake_path(ctx);
@@ -302,8 +339,10 @@ SetupResult webplayer_install(const SetupContext& ctx, const SetupInstallOptions
     }
 
     // ---- configure + build through a shell that loads the SDK's environment
-    {
+    for (const Target& t : toBuild) {
         StepTimer timer;
+        const stdfs::path dir = player_dir(root, t);
+        const std::string preset = t.preset;
         const bool windows = ctx.host_os() == "windows";
         const unsigned jobs = std::max(1u, std::thread::hardware_concurrency());
         const std::string cmakeDir = stdfs::path(cmake).parent_path().string();
@@ -315,41 +354,45 @@ SetupResult webplayer_install(const SetupContext& ctx, const SetupInstallOptions
         std::vector<std::string> argv;
         if (windows) {
             argv = {"cmd.exe", "/d", "/c",
-                    "call \"" + (emsdk / env_script(ctx)).string() + "\" >nul && \"" + cmake +
-                        "\" --preset web-release && \"" + cmake + "\" --build --preset web-release --parallel " +
-                        std::to_string(jobs)};
+                    "call \"" + (emsdk / env_script(ctx)).string() + "\" >nul && \"" + cmake + "\" --preset " + preset +
+                        " && \"" + cmake + "\" --build --preset " + preset + " --parallel " + std::to_string(jobs)};
         } else {
             argv = {"bash", "-c",
-                    ". \"$EMSDK/emsdk_env.sh\" >/dev/null 2>&1; \"" + cmake + "\" --preset web-release && \"" + cmake +
-                        "\" --build --preset web-release --parallel " + std::to_string(jobs)};
+                    ". \"$EMSDK/emsdk_env.sh\" >/dev/null 2>&1; \"" + cmake + "\" --preset " + preset + " && \"" +
+                        cmake + "\" --build --preset " + preset + " --parallel " + std::to_string(jobs)};
         }
-        ctx.say("Building the web player from " + root.string() +
-                " (the `web-release` preset; a first build takes several minutes)");
+        ctx.say("Building the web player from " + root.string() + " (the `" + preset +
+                "` preset; a first build takes several minutes)");
         if (auto f = run_step(ctx, argv, root, env, "Building the web player", kBuildHint)) return in.fail(*f);
         if (!player_complete(dir))
-            return in.fail(
-                "failed",
-                make_error("The `web-release` build finished but " + (dir / "factoria_player.js").string() +
-                               " and factoria_player.wasm are not there.",
-                           "Run `cmake --build --preset web-release` in " + root.string() + " and read its output."));
+            return in.fail("failed", make_error("The `" + preset + "` build finished but " +
+                                                    (dir / "factoria_player.js").string() +
+                                                    " and factoria_player.wasm are not there.",
+                                                "Run `cmake --build --preset " + preset + "` in " + root.string() +
+                                                    " and read its output."));
         SetupStep s;
-        s.id = "web-player";
-        s.title = "Web player";
+        s.id = t.stepId;
+        s.title = t.what;
         s.outcome = "installed";
         s.detail = "built from this checkout: " + dir.string() + " (factoria_player.wasm " +
                    format_bytes(file_bytes(dir / "factoria_player.wasm")) + ")";
         s.path = dir.string();
         s.seconds = timer.seconds();
         in.add_step(s);
+        in.report.paths.emplace_back(t.pathName, dir.string());
+        if (!player_matches(dir))
+            in.report.warnings.push_back(
+                "The web player was built from the commit " + player_fingerprint(dir) + " but this factoria is " +
+                build_fingerprint() +
+                " (uncommitted changes, or factoria was built before the last commit): rebuild "
+                "factoria too, or pass allowPlayerMismatch to the export.");
     }
-    in.report.paths = {{"player", dir.string()}, {"emsdk", emsdk.string()}};
-    if (!player_matches(dir))
-        in.report.warnings.push_back("The web player was built from the commit " + player_fingerprint(dir) +
-                                     " but this factoria is " + build_fingerprint() +
-                                     " (uncommitted changes, or factoria was built before the last commit): rebuild "
-                                     "factoria too, or pass allowPlayerMismatch to the export.");
-    in.report.nextSteps.push_back("`factoria export --platform web` now uses " + dir.string() +
-                                  " (the checkout's build/web-release comes before an installed player).");
+    in.report.paths.emplace_back("emsdk", emsdk.string());
+    for (const Target& t : toBuild)
+        in.report.nextSteps.push_back(std::string("`factoria export --platform ") +
+                                      (std::string(t.preset) == kPlayable.preset ? "playable" : "web") + "` now uses " +
+                                      player_dir(root, t).string() + " (the checkout's build/" + t.preset +
+                                      " comes before an installed player).");
     return in.finish();
 }
 

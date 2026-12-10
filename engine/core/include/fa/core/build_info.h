@@ -24,4 +24,13 @@ const char* engine_version();
 // replaced them on disk.
 std::string find_build_version(std::string_view fileBytes);
 
+// The feature profile this program was built with (docs/design/ARCHITECTURE_CORE.md, "Feature profiles"): "playable" when
+// the build fixed its features (FA_PLAYER_PROFILE=playable, FA_FEATURES_FIXED; the small web player of playable ads), "full"
+// otherwise. Written in the program's bytes next to the fingerprint.
+const char* build_profile();
+
+// The profile written in the bytes of a program file ("playable", "full"), "" when it has none (a program built before the
+// marker existed: every such program is a full one). `factoria export` uses it to tell the small web player from the full one.
+std::string find_build_profile(std::string_view fileBytes);
+
 }  // namespace fa

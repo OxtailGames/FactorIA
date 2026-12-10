@@ -221,8 +221,8 @@ int package_size_mb(const std::string& os) { return os == "windows" ? 13 : (os =
 
 std::string installed_player_path(const SetupContext& ctx, const std::string& platform) {
     const std::string os = to_lower(platform);
-    if (os == "web") {  // the path of factoria_player.js; factoria_player.wasm is next to it
-        const stdfs::path dir = players_root(ctx) / "web";
+    if (os == "web" || os == "web-playable") {  // the path of factoria_player.js; factoria_player.wasm is next to it
+        const stdfs::path dir = players_root(ctx) / os;
         return web_complete(dir) ? (dir / "factoria_player.js").string() : std::string();
     }
     if (os != "windows" && os != "linux" && os != "macos") return {};
@@ -310,6 +310,13 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
             std::string p = to_lower(raw);
             if (p == "win" || p == "win32") p = "windows";
             if (p == "mac" || p == "osx") p = "macos";
+            if (p == "playable")
+                return in.fail(
+                    "invalid_argument",
+                    make_error("'playable' is not a player to download.",
+                               "`--platforms web` installs the web player and, when the release has one, the "
+                               "small player of playable ads (web-playable/) with it; `setup webplayer "
+                               "--platforms playable` builds the small player from the engine checkout."));
             if (std::find(valid.begin(), valid.end(), p) == valid.end())
                 return in.fail("invalid_argument",
                                make_error("Unknown platform '" + raw + "' for the players.", did_you_mean(raw, valid)));
@@ -565,6 +572,15 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
                             "web player yourself, see docs/design/BUILDING.md, and pass it with `factoria export "
                             "--platform web --player <folder>`)."));
             if (auto f = replace_dir(src, root / "web")) return in.fail(*f);
+            // The small player of playable ads (platform playable) comes with it when the package has one; a package of an
+            // older release has none, and the export then falls back to the full player with a warning.
+            if (const stdfs::path small = top / "web-playable"; web_complete(small)) {
+                if (auto f = replace_dir(small, root / "web-playable")) return in.fail(*f);
+            } else {
+                std::error_code rmEc;
+                stdfs::remove_all(root / "web-playable",
+                                  rmEc);  // one of an older version of this folder would be stale
+            }
             SetupStep s;
             s.id = "web";
             s.title = "Web player";
@@ -586,6 +602,8 @@ SetupResult players_install(const SetupContext& ctx, const SetupInstallOptions& 
     in.report.paths = {{"players", root.string()}};
     if (needMobile) in.report.paths.emplace_back("mobile", (root / "mobile").string());
     if (needWeb) in.report.paths.emplace_back("web", (root / "web").string());
+    if (needWeb && web_complete(root / "web-playable"))
+        in.report.paths.emplace_back("web-playable", (root / "web-playable").string());
     in.report.nextSteps.push_back("`factoria export --platform <windows|linux|macos|android|ios>` now finds these "
                                   "players without --player or --mobile-dir.");
     if (fellBack)

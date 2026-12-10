@@ -81,7 +81,36 @@ bool looks_like_executable(const std::string& head) {
 }  // namespace
 
 Result<void> check_player_build(const ExportOptions& o, const stdfs::path& player, const std::string& platform,
-                                std::vector<std::string>& warnings) {
+                                std::vector<std::string>& warnings, const std::string& wantProfile) {
+    if (platform == "web" && !wantProfile.empty()) {
+        // A player with no profile marker (older) is a full one.
+        const auto bytes = read_file(player);
+        const std::string theirs = bytes ? find_build_profile(*bytes) : std::string();
+        const std::string profile = theirs == "playable" ? "playable" : "full";
+        if (wantProfile == "full" && profile == "playable") {
+            const std::string message = "export: the web player '" + generic(player) +
+                                        "' is the small player of playable ads (profile playable), which lacks engine "
+                                        "features the game may use";
+            if (!o.allowPlayerMismatch)
+                return err(
+                    message,
+                    "For a web export use the full web player: `factoria setup players --platforms web`, or build "
+                    "the preset web-release (docs/design/BUILDING.md) and pass its player/ folder with --player "
+                    "<folder>. For a playable ad use --platform playable. To bundle this player anyway: "
+                    "factoria export --allow-player-mismatch (export command: \"allowPlayerMismatch\": true).");
+            warnings.push_back(message +
+                               " (exported anyway because allowPlayerMismatch / --allow-player-mismatch is on)");
+        } else if (wantProfile == "playable" && profile == "full") {
+            warnings.push_back(
+                "export: the playable page carries the full web player '" + generic(player) +
+                "', not the small player of playable ads, so it will be larger (ad networks limit a playable to a few "
+                "MB). "
+                "Get the small one with `factoria setup players --platforms web` (the download carries web-playable/) "
+                "or, "
+                "from the engine source, `factoria setup webplayer --platforms playable` (preset web-playable), then "
+                "export again; --player <folder> picks a folder yourself.");
+        }
+    }
     const std::string mine = build_fingerprint();
     if (mine == "unknown") return {};
     auto data = read_file(player);

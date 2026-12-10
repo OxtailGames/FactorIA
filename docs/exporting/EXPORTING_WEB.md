@@ -356,6 +356,8 @@ a playable ad for an ad network into `<out>/<slug>-playable/`: ONE html page bui
 always one file, the size limit is `singleFileMaxMb`, and a threaded web player is refused for the same reason: an ad runs in a frame
 without cross-origin isolation headers), with the ad wrapper around the game: MRAID start and pause, the network's Install call, an
 end card, an Install button and a hint hand. Its options and what the page does for each network are in
-[Playable ads](EXPORTING_PLAYABLE.md). The web player is far bigger than most ad networks allow. The per-network size and API
+[Playable ads](EXPORTING_PLAYABLE.md). It carries the small web player (`web-playable`, with no 3D or physics 3D) when one is
+installed or built, and the full one, with a warning, otherwise ([which player](EXPORTING_PLAYABLE.md#which-player-the-page-carries));
+a `web` export never takes the small one. The full web player is far bigger than most ad networks allow. The per-network size and API
 checks come in the report later (`playable.checks` is empty for now), and today the only limit that is checked is
 `singleFileMaxMb`, so the page can be over a network's limit and the export does not say so.

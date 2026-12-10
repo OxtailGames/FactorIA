@@ -474,7 +474,8 @@ struct SetupInstallOptions {
     bool acceptLicenses =
         false;  // android, streamline, xess, fidelityfx: the user agreed to the license shown (status: licenses)
     std::vector<std::string>
-        platforms;       // players: "windows" | "linux" | "macos" | "mobile" | "web"; empty = the default
+        platforms;       // players: "windows" | "linux" | "macos" | "mobile" | "web"; empty = the default.
+                         // webplayer: "web" (preset web-release) and/or "playable" (preset web-playable); empty = "web"
     bool force = false;  // reinstall even when it is found (android, cmake)
 };
 
@@ -516,7 +517,8 @@ SetupResult setup_install(const SetupInstallOptions& options, const SetupContext
 
 // The factoria_player of `platform` ("windows" | "linux" | "macos") that `setup players` installed for this factoria's
 // version: <home>/players/<version>/<platform>/factoria_player[.exe]; "" when it is not there. "web" gives the path of
-// <home>/players/<version>/web/factoria_player.js (factoria_player.wasm is next to it).
+// <home>/players/<version>/web/factoria_player.js (factoria_player.wasm is next to it); "web-playable" the same in
+// <home>/players/<version>/web-playable/ (the small player of playable ads, installed with "web" when the package has one).
 std::string installed_player(const std::string& platform);
 std::string installed_player(const SetupContext& context, const std::string& platform);
 

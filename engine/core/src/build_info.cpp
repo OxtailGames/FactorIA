@@ -25,6 +25,18 @@ __attribute__((used))
 #endif
 const char kVersionMarker[] = FA_VERSION_PREFIX FA_ENGINE_VERSION ";";
 
+// The feature profile next to the fingerprint (FA_FEATURES_FIXED is defined for every target of a playable tree, cmake/FactoriaFeatures.cmake).
+#define FA_PROFILE_PREFIX "FA-PLAYER-PROFILE:"
+#ifdef FA_FEATURES_FIXED
+#define FA_PROFILE_NAME "playable"
+#else
+#define FA_PROFILE_NAME "full"
+#endif
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((used))
+#endif
+const char kProfileMarker[] = FA_PROFILE_PREFIX FA_PROFILE_NAME ";";
+
 }  // namespace
 
 const char* engine_version() { return FA_ENGINE_VERSION; }
@@ -35,11 +47,26 @@ const char* build_fingerprint() {
     (void)marker[0];
     const volatile char* version = kVersionMarker;
     (void)version[0];
+    const volatile char* profile = kProfileMarker;
+    (void)profile[0];
     return kFingerprint;
 }
 
+const char* build_profile() { return FA_PROFILE_NAME; }
+
 std::string find_build_fingerprint(std::string_view bytes) {
     constexpr std::string_view prefix = FA_FINGERPRINT_PREFIX;
+    for (std::size_t at = bytes.find(prefix); at != std::string_view::npos; at = bytes.find(prefix, at + 1)) {
+        std::size_t i = at + prefix.size();
+        const std::size_t start = i;
+        while (i < bytes.size() && (std::isalnum(static_cast<unsigned char>(bytes[i])) || bytes[i] == '-')) ++i;
+        if (i < bytes.size() && bytes[i] == ';' && i > start) return std::string(bytes.substr(start, i - start));
+    }
+    return {};
+}
+
+std::string find_build_profile(std::string_view bytes) {
+    constexpr std::string_view prefix = FA_PROFILE_PREFIX;
     for (std::size_t at = bytes.find(prefix); at != std::string_view::npos; at = bytes.find(prefix, at + 1)) {
         std::size_t i = at + prefix.size();
         const std::size_t start = i;

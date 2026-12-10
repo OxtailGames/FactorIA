@@ -45,7 +45,7 @@
 # per ABI; static archives per iOS SDK) and every package carries them in FactorIA/mobile/ (Android in all packages, iOS
 # in the macOS one), so `factoria export --platform android|ios` works from the download without the engine source
 # (docs/EXPORTING.md). The smoke tests export from the unpacked package and build with Gradle / Xcode.
-# Web: `web-player` builds factoria_player.js + .wasm with Emscripten once and every package carries them in FactorIA/web/.
+# Web: `web-player` builds factoria_player.js + .wasm with Emscripten once and every package carries them in FactorIA/web/ (the small player of playable ads in FactorIA/web-playable/).
 # Shaders: every package carries the pinned sokol-shdc next to factoria (scripts/bundle-sokol-shdc.sh, with the commit and
 # SHA-256 of fa/tooling/setup.h), so custom materials compile without `factoria setup shaders`.
 name: Release
@@ -240,12 +240,13 @@ jobs:
           if-no-files-found: ignore
 
   # The web player (factoria_player.js + .wasm), built once with Emscripten (the SDK version of docs/design/BUILDING.md, "Web") and
-  # carried by every package in FactorIA/web/, so `factoria export --platform web` works from the download. Like the
-  # Android libraries it does not depend on the game: the game is game.pak next to the page.
+  # carried by every package in FactorIA/web/, so `factoria export --platform web` works from the download, and the small player of
+  # playable ads (preset web-playable) in FactorIA/web-playable/, which `--platform playable` prefers. Like the
+  # Android libraries they do not depend on the game: the game is game.pak next to the page.
   web-player:
     name: Web player (Emscripten)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75  # two builds: web-release and web-playable
     env:
       EMSDK_VERSION: 6.0.10
       EMSDK_COMMIT: a2b92777574c2feda07994cd4f1079a3dfc151f8  # tag 6.0.10 of emscripten-core/emsdk
@@ -286,18 +287,35 @@ jobs:
           cmake --preset web-release -DFA_PLAYER_LINK_MAP=ON
           cmake --build --preset web-release
 
-      # The layout of the packages: FactorIA/web/factoria_player.js and .wasm (both are needed; the page is embedded in factoria).
+      - name: Build the small web player (web-playable)
+        run: |
+          EMSDK_QUIET=1 source ~/emsdk/emsdk_env.sh
+          cmake --preset web-playable
+          cmake --build --preset web-playable
+
+      # The layout of the packages: FactorIA/web/factoria_player.js and .wasm (both are needed; the page is embedded in factoria),
+      # and FactorIA/web-playable/ with the same two files of the small player.
       - name: Stage the player
         run: |
-          mkdir -p web
+          mkdir -p web web-playable
           cp build/web-release/player/factoria_player.js build/web-release/player/factoria_player.wasm web/
-          ls -l web
+          cp build/web-playable/player/factoria_player.js build/web-playable/player/factoria_player.wasm web-playable/
+          ls -l web web-playable
           test -s web/factoria_player.js && test -s web/factoria_player.wasm
+          test -s web-playable/factoria_player.js && test -s web-playable/factoria_player.wasm
+          grep -q "FA-PLAYER-PROFILE:playable;" web-playable/factoria_player.wasm
+          ! grep -q "FA-PLAYER-PROFILE:playable;" web/factoria_player.wasm
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: web-player
           path: web
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: web-playable-player
+          path: web-playable
           if-no-files-found: error
 
       # Last in the job: a player over its budget fails the job (so the release does not ship) after the artifacts are up.
@@ -484,12 +502,18 @@ jobs:
           path: dist/FactorIA/mobile
           merge-multiple: true
 
-      # FactorIA/web/: the web player, in every package.
+      # FactorIA/web/: the web player, in every package; FactorIA/web-playable/: the small player of playable ads.
       - name: Add the prebuilt web player
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: web-player
           path: dist/FactorIA/web
+
+      - name: Add the prebuilt small web player (playable ads)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: web-playable-player
+          path: dist/FactorIA/web-playable
 
       # FactorIA-<os>.zip (.tar.gz on macOS and Linux) with one folder, FactorIA/, inside.
       - name: Package
@@ -702,6 +726,9 @@ jobs:
           test -s "$tmp/FactorIA/web/factoria_player.js"
           test -s "$tmp/FactorIA/web/factoria_player.wasm"
           du -sh "$tmp/FactorIA/web"
+          test -s "$tmp/FactorIA/web-playable/factoria_player.js"
+          test -s "$tmp/FactorIA/web-playable/factoria_player.wasm"
+          du -sh "$tmp/FactorIA/web-playable"
           "$tmp/FactorIA/factoria${{ matrix.exe }}" export "$tmp/g" --platform web --out "$tmp/export-web"
           zip="$(ls "$tmp"/export-web/*-web.zip)"
           cmake -E tar tf "$zip" | grep -x "index.html" >/dev/null
