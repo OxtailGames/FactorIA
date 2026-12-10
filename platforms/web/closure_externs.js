@@ -14,6 +14,7 @@ faPageContract.faFatal;     // Module.faFatal(message): the game cannot start
 faPageContract.faBlocked;   // Module.faBlocked(message, address): export.web does not let the game run
 faPageContract.faReady;     // Module.faReady(): the game draws, the loading screen goes away
 faPageContract.writeFile;   // mod.FS.writeFile('/game.pak', ...) in preRun
+faPageContract.canOwn;      // the { canOwn: true } option of that call: the file system keeps the buffer instead of copying it
 faPageContract.faText;      // window.faText: the hidden input of the engine IME
 faPageContract.el;          // window.faText.el
 

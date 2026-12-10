@@ -425,7 +425,13 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   Compiler on the JS glue (`player/CMakeLists.txt`). Closure renames every property it cannot see used from outside, so the
   names the page and the engine's JS share (`Module.faFatal`, `mod.FS.writeFile`, `window.faText`, the `Module._fa_web_*`
   exports) are declared in `platforms/web/closure_externs.js`: a name the page starts to use needs a line there, or the player
-  fails in the browser with "x is not a function" (`scripts/web-smoke.sh` finds it). No threads, the same floating-point flags as
+  fails in the browser with "x is not a function" (`scripts/web-smoke.sh` finds it). The same goes for the JavaScript inside
+  `EM_JS`: **a key of an object that crosses between C++ and JavaScript through JSON, or that another program reads (the
+  secret store's request and answer, `FactoriaAudio`, a message to the audio worklet), is written quoted** (`req["names"]`,
+  `{ "ok": true }`), or declared in the externs, because Closure renames an unquoted key and the other side still looks for the
+  old name. The same for a property of a browser object that Closure does not know (`act["effects"]` of a gamepad's
+  vibration actuator). To see what a link renamed, pass `EMCC_CLOSURE_ARGS=--property_renaming_report=<file>`. The smoke
+  seals a save with a rollback counter, which needs the secret store of the browser (`smoke secret: ok 8`). No threads, the same floating-point flags as
   every player (`-ffp-contract=off`, `-fmath-errno`, no fast-math), the same `-fwasm-exceptions`, `FORCE_FILESYSTEM` and idbfs.
   It cuts no engine feature yet: it is the same engine built for size. The `Web small player` job of `ci.yml` builds it, runs
   the export and headless Chrome smoke of `web` with it (the determinism hashes of `-Oz` must equal the committed ones) and

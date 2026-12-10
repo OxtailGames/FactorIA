@@ -58,7 +58,7 @@ elseif(FA_PLATFORM STREQUAL "web")
     if(FA_WEB_SIZE)
         # Closure Compiler minifies the glue (preset web-playable). It renames every property it cannot see used from outside,
         # so the names the page shares with the engine's JS are declared in platforms/web/closure_externs.js.
-        target_link_options(factoria_player PRIVATE --closure 1
+        target_link_options(factoria_player PRIVATE "SHELL:--closure 1"
             "--closure-args=--externs=${FA_ROOT}/platforms/web/closure_externs.js")
         set_property(TARGET factoria_player APPEND PROPERTY LINK_DEPENDS ${FA_ROOT}/platforms/web/closure_externs.js)
     endif()
