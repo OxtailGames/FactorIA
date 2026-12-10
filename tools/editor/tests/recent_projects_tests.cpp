@@ -85,10 +85,10 @@ TEST_CASE("recent: the same project with and without a trailing slash is listed 
     CHECK(read_recent_projects(t.file()).size() == 1);
 }
 
-TEST_CASE("recent: the list is capped at 8, most recent first") {
+TEST_CASE("recent: the list is capped at kRecentProjectsMax, most recent first") {
     TempDir t;
     std::vector<std::string> opened;
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < int(kRecentProjectsMax) + 4; ++i) {
         opened.push_back(t.project("p" + std::to_string(i)));
         remember_recent_project(t.file(), opened.back());
     }
@@ -102,7 +102,8 @@ TEST_CASE("recent: over the cap, missing folders are dropped before real project
     TempDir t;
     const std::string real = t.project("real");
     remember_recent_project(t.file(), real);
-    for (int i = 0; i < 7; ++i) remember_recent_project(t.file(), t.project("gone" + std::to_string(i), false));
+    for (int i = 0; i < int(kRecentProjectsMax) - 1; ++i)
+        remember_recent_project(t.file(), t.project("gone" + std::to_string(i), false));
     REQUIRE(read_recent_projects(t.file()).size() == kRecentProjectsMax);
     const std::string next = t.project("next");
     auto list = remember_recent_project(t.file(), next);
@@ -135,4 +136,39 @@ TEST_CASE("recent: a corrupt, non-array or missing file is an empty list") {
     const std::string a = t.project("a");
     CHECK(remember_recent_project(t.file(), a).size() == 1);
     CHECK(forget_recent_project(t.file(), a).empty());
+}
+
+TEST_CASE("recent: the time a project was opened is kept next to the list and follows the list") {
+    TempDir t;
+    const std::string a = t.project("a"), b = t.project("b");
+    remember_recent_project(t.file(), a, 1000);
+    remember_recent_project(t.file(), b, 2000);
+    auto times = read_recent_times(t.file());
+    CHECK(times.size() == 2);
+    CHECK(times[normalize_project_path(a)] == 1000);
+    CHECK(times[normalize_project_path(b)] == 2000);
+    // The list itself stays the plain array of strings an older editor reads.
+    CHECK(read_recent_projects(t.file()).size() == 2);
+    remember_recent_project(t.file(), a, 3000);
+    CHECK(read_recent_times(t.file())[normalize_project_path(a)] == 3000);
+    forget_recent_project(t.file(), b);
+    times = read_recent_times(t.file());
+    CHECK(times.size() == 1);
+    CHECK(times.count(normalize_project_path(b)) == 0);
+}
+
+TEST_CASE("recent: a damaged times file is an empty map and does not stop the list") {
+    TempDir t;
+    const std::string a = t.project("a");
+    CHECK(read_recent_times(t.file()).empty());
+    write_raw(recent_times_file(t.file()), "{ not json");
+    CHECK(read_recent_times(t.file()).empty());
+    write_raw(recent_times_file(t.file()), "[1,2]");
+    CHECK(read_recent_times(t.file()).empty());
+    write_raw(recent_times_file(t.file()), "{\"/x\": \"soon\", \"/y\": -5, \"/z\": 7}");
+    auto times = read_recent_times(t.file());
+    CHECK(times.size() == 1);
+    CHECK(times[normalize_project_path("/z")] == 7);
+    CHECK(remember_recent_project(t.file(), a, 5).size() == 1);
+    CHECK(read_recent_times(t.file()).size() == 1);  // the entry of a folder that is not in the list went
 }

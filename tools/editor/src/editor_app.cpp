@@ -588,6 +588,7 @@ void Editor::on_cleanup() {
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
     queue_.close();
+    wall_release_textures();
     if (uiUp_) {
         ui::shutdown();
         uiUp_ = false;
@@ -620,19 +621,26 @@ std::string Editor::recent_projects_file() const {
 void Editor::load_recent_projects() {
     if (autotest_) return;
     recentProjects_ = existing_recent_projects(read_recent_projects(recent_projects_file()));
+    recentTimes_ = read_recent_times(recent_projects_file());
+    wallStale_ = true;
 }
 
 void Editor::remember_recent_project(const std::string& dir) {
     if (autotest_ || recent_projects_file().empty()) return;
     recentProjects_ = existing_recent_projects(fa::editor::remember_recent_project(recent_projects_file(), dir));
+    recentTimes_ = read_recent_times(recent_projects_file());
+    wallStale_ = true;
 }
 
 void Editor::forget_recent_project(const std::string& dir) {
     if (autotest_ || recent_projects_file().empty()) {
         std::erase(recentProjects_, normalize_project_path(dir));
+        wallStale_ = true;
         return;
     }
     recentProjects_ = existing_recent_projects(fa::editor::forget_recent_project(recent_projects_file(), dir));
+    recentTimes_ = read_recent_times(recent_projects_file());
+    wallStale_ = true;
 }
 
 bool Editor::open_project(const std::string& dir) {
@@ -642,7 +650,9 @@ bool Editor::open_project(const std::string& dir) {
 
 bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
-    trust_check_join();  // a trust check of the project that closes ends first, and its answer is dropped
+    trust_check_join();         // a trust check of the project that closes ends first, and its answer is dropped
+    write_project_cover(true);  // the game's last frame is this project's cover on the "My games" wall
+    wall_release_textures();    // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops
@@ -1192,6 +1202,7 @@ void Editor::on_frame(double dt) {
         Renderer::commit_context();
         return;  // fresh GPU state; start rendering next frame
     }
+    if (!playAfterOpen_.empty()) poll_play_after_open();
     dpi_ = sapp_dpi_scale();
     if (autotest_) autotest_pre_frame();
     ai_settings_changed_elsewhere();
@@ -1460,6 +1471,7 @@ bool Editor::save_scene_now() {
                    expanded.front().id + ": " + expanded.front().reason + "); they no longer follow their prefab file.",
                1);
     }
+    write_project_cover(false);  // the saved scene as the tile of the "My games" wall (at most once a minute)
     return true;
 }
 
@@ -1547,7 +1559,8 @@ void Editor::step_once() {
 
 void Editor::stop() {
     if (!engine_ || play_ == PlayState::Edit) return;
-    mark_finish(true);  // a note being typed is kept
+    write_project_cover(true);  // the last frame of the game, before the scene is put back
+    mark_finish(true);          // a note being typed is kept
     session_end();
     engine_->end_load_trace();  // a no-op after session_end; the editor's own reads after Stop are never recorded
     engine_->set_paused(true);

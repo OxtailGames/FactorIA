@@ -1,6 +1,7 @@
 #include "recent_projects.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 
 #include "fa/core/fs.h"
@@ -37,7 +38,33 @@ void write_list(const std::string& file, const std::vector<std::string>& list) {
     (void)save_json_file(file, j);
 }
 
+void write_times(const std::string& recentFile, const std::map<std::string, std::int64_t>& times) {
+    Json j = Json::object();
+    for (const auto& [dir, t] : times) j[dir] = t;
+    (void)save_json_file(recent_times_file(recentFile), j);
+}
+
 }  // namespace
+
+std::string recent_times_file(const std::string& recentFile) {
+    if (recentFile.empty()) return {};
+    return (stdfs::path(recentFile).parent_path() / "editor_recent_times.json").string();
+}
+
+std::map<std::string, std::int64_t> read_recent_times(const std::string& recentFile) {
+    std::map<std::string, std::int64_t> out;
+    const std::string file = recent_times_file(recentFile);
+    std::error_code ec;
+    if (file.empty() || !stdfs::exists(file, ec)) return out;
+    auto j = load_json_file(file);
+    if (!j || !j->is_object()) return out;
+    for (auto it = j->begin(); it != j->end(); ++it) {
+        if (!it.value().is_number_integer()) continue;
+        const std::int64_t t = it.value().get<std::int64_t>();
+        if (t > 0) out[normalize_project_path(it.key())] = t;
+    }
+    return out;
+}
 
 std::vector<std::string> read_recent_projects(const std::string& file) {
     std::vector<std::string> out;
@@ -59,7 +86,8 @@ std::vector<std::string> existing_recent_projects(const std::vector<std::string>
     return out;
 }
 
-std::vector<std::string> remember_recent_project(const std::string& file, const std::string& project) {
+std::vector<std::string> remember_recent_project(const std::string& file, const std::string& project,
+                                                 std::int64_t now) {
     std::vector<std::string> out;
     push_unique(out, project);
     for (const auto& r : read_recent_projects(file)) push_unique(out, r);
@@ -69,6 +97,15 @@ std::vector<std::string> remember_recent_project(const std::string& file, const 
         if (!stdfs::exists(stdfs::path(out[i]) / "factoria.json", ec)) out.erase(out.begin() + std::ptrdiff_t(i));
     if (out.size() > kRecentProjectsMax) out.resize(kRecentProjectsMax);
     write_list(file, out);
+    // When it was opened; the times of folders that are no longer in the list go.
+    if (now < 0)
+        now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+    std::map<std::string, std::int64_t> times = read_recent_times(file);
+    times[normalize_project_path(project)] = now;
+    for (auto it = times.begin(); it != times.end();)
+        it = std::find(out.begin(), out.end(), it->first) == out.end() ? times.erase(it) : std::next(it);
+    write_times(file, times);
     return out;
 }
 
@@ -77,6 +114,8 @@ std::vector<std::string> forget_recent_project(const std::string& file, const st
     const std::string n = normalize_project_path(project);
     std::erase(list, n);
     write_list(file, list);
+    std::map<std::string, std::int64_t> times = read_recent_times(file);
+    if (times.erase(n) > 0) write_times(file, times);
     return list;
 }
 

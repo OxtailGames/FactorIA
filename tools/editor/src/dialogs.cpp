@@ -271,6 +271,7 @@ void Editor::draw_project_dialog() {
     const bool forced = !engine_;
     if (!showProjectDialog_ && !forced) {
         close_examples_tab();  // a refresh or a create still running is cancelled and its result ignored
+        wall_release_textures();
         return;
     }
     if (forced) showProjectDialog_ = true;
@@ -287,6 +288,10 @@ void Editor::draw_project_dialog() {
                                                                         : fs::path_to_utf8(stdfs::current_path(ec));
         }
         if (dlgOpenPath_.empty() && !recentProjects_.empty()) dlgOpenPath_ = recentProjects_.front();
+        wallStale_ = true;
+        rebuild_wall();
+        dlgSelectTab_ =
+            wall_.empty() ? 1 : 0;  // nothing to show yet: start on Projects (open, new) instead of an empty wall
     }
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -307,8 +312,16 @@ void Editor::draw_project_dialog() {
     bool projectsTab = false;
     const bool tabs = ImGui::BeginTabBar("##projtabs");
     if (tabs) {
-        projectsTab = ImGui::BeginTabItem("Projects");
+        const bool wallTab =
+            ImGui::BeginTabItem("My games", nullptr, dlgSelectTab_ == 0 ? ImGuiTabItemFlags_SetSelected : 0);
+        at_track("project:tab-games");
+        if (wallTab) {
+            draw_wall_tab();
+            ImGui::EndTabItem();
+        }
+        projectsTab = ImGui::BeginTabItem("Projects", nullptr, dlgSelectTab_ == 1 ? ImGuiTabItemFlags_SetSelected : 0);
         at_track("project:tab-projects");
+        dlgSelectTab_ = -1;
     }
     if (projectsTab) {
         ImGui::SeparatorText("Open project");
@@ -440,6 +453,7 @@ void Editor::draw_project_dialog() {
             dlgError_ = delete_project_folder(dlgDelete_);
             forget_recent_project(dlgDelete_);
             std::erase(detectedProjects_, dlgDelete_);
+            wallStale_ = true;
             if (dlgOpenPath_ == dlgDelete_) dlgOpenPath_.clear();
             if (dlgError_.empty()) notify("Deleted project " + dlgDelete_, 0);
             dlgDelete_.clear();

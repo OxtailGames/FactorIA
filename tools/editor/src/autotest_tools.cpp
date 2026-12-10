@@ -515,6 +515,8 @@ void Editor::at_build_tools_script() {
     at_section_P4(at);
     section("X2");
     at_section_X2(at);
+    section("X3");
+    at_section_X3(at);
     section("P5");
     at_section_P5(at);
     section("T4");
