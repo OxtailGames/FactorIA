@@ -590,7 +590,8 @@ TEST_CASE("gltf validate: no degenerate triangles are reported when the position
     m.posMax = Json::array({11, 1.21, 0});
     m.idx.clear();
     for (int i = 0; i < 99; ++i) m.idx.push_back(std::uint16_t(i % 3));
-    for (std::uint16_t v : {std::uint16_t(0), std::uint16_t(0), std::uint16_t(1)}) m.idx.push_back(v);  // elements 99..101: a triangle that repeats a vertex
+    for (std::uint16_t v : {std::uint16_t(0), std::uint16_t(0), std::uint16_t(1)})
+        m.idx.push_back(v);  // elements 99..101: a triangle that repeats a vertex
     const auto tweak = [](Json& j) {
         j["accessors"][3]["count"] = 99;
         const Json prim0 = j["meshes"][0]["primitives"][0];
