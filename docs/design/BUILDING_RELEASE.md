@@ -389,7 +389,7 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   budget entries of its own (`linux-x64-vulkan`, `android-<abi>-vulkan`), measured next to the OpenGL player's in the same
   jobs (artifact `player-size-<key>`); their `maxBytes` stay `null` until a CI measurement sets the baseline.
 - **Where.** `scripts/player-size.sh measure --platform <key>` after the build: `ci.yml` jobs `Linux (Steam Runtime sniper)`
-  (`linux-x64`, the build that ships), `macOS` (`macos-arm64`), `Windows` (`windows-x64`, shard 1), `Web` (`web-wasm`) and
+  (`linux-x64`, the build that ships), `macOS` (`macos-arm64`), `Windows` (`windows-x64`, shard 1), `Web` (`web-wasm`), `Web small player` (`web-playable-wasm`) and
   `Android` (`android-arm64-v8a`; this job builds Release since a Debug size is meaningless), and `release.yml`: the Android
   ABIs, `ios-arm64`, `web-wasm` and the three packages (`macos-universal` among them). iOS is measured by `release.yml` only:
   `ci.yml` builds a Debug simulator app. In `ci.yml` the step is the last of its job, after the tests, and runs also when a
@@ -406,12 +406,36 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   its per-library numbers are of one slice (about half of the file): use them to see what grew, not to add up. Where there
   is no map the numbers are the sizes of archives, which are larger than what the linker keeps of them: for the web player
   (its linker's map is not read) the archives the player links (`player/player_libs-<config>.txt`, also written by the
-  option), and for iOS the measured archives themselves. A map the script cannot read (an unknown format, a binary file)
+  option), and for iOS the measured archives themselves. The small web player (`web-playable-wasm`, below) is the exception
+  among the web entries: its entry names the map (`"map"`), wasm-ld writes it in the lld format, and it counts what the
+  linker placed before wasm-opt shrinks the code (the code in the file is about 0.7 of it), so its table shows shares, not bytes of the file. Merged string
+  literals, which wasm-ld gives to no file, are listed as `(linker)`. A map the script cannot read (an unknown format, a binary file)
   never fails the step: the report's `note` says why, the numbers fall back to the archive list or to none, and only the
   comparison with `maxBytes` can fail. The report says which source it used.
   Input sections that belong to no file (lld's `<internal>` and `lto.tmp` with LTO) are counted under `(lto)`, so the table
   still adds up to the map's total. The artifact is uploaded when the size step ran, also when it failed; when the build
   failed the step is skipped and there is no report (the build's log says why).
+- **The biggest objects and functions.** `scripts/player-size.sh measure ... --top N` adds to the report the N biggest objects
+  (`libfa_render.a(embedded_fonts.cpp.o)`) and the N biggest functions and data sections of a wasm-ld map (the demangled name,
+  its library, the bytes before wasm-opt): what to cut first. Only a map in wasm-ld's format has them; the `Web small player`
+  job asks for 40. For sizes after wasm-opt, relink with `-DCMAKE_EXE_LINKER_FLAGS=--profiling-funcs` (the wasm keeps its
+  name section; about 5 MB larger) and read the function sizes of its code section.
+- **The small web player (`web-playable`).** The preset inherits `web-release` and builds for size: `-Oz` in the compile flags of
+  every library (the link line carries it too, so emcc runs wasm-opt with `-Oz`), and `FA_WEB_SIZE=ON`, which runs Closure
+  Compiler on the JS glue (`player/CMakeLists.txt`). Closure renames every property it cannot see used from outside, so the
+  names the page and the engine's JS share (`Module.faFatal`, `mod.FS.writeFile`, `window.faText`, the `Module._fa_web_*`
+  exports) are declared in `platforms/web/closure_externs.js`: a name the page starts to use needs a line there, or the player
+  fails in the browser with "x is not a function" (`scripts/web-smoke.sh` finds it). The same goes for the JavaScript inside
+  `EM_JS`: **a key of an object that crosses between C++ and JavaScript through JSON, or that another program reads (the
+  secret store's request and answer, `FactoriaAudio`, a message to the audio worklet), is written quoted** (`req["names"]`,
+  `{ "ok": true }`), or declared in the externs, because Closure renames an unquoted key and the other side still looks for the
+  old name. The same for a property of a browser object that Closure does not know (`act["effects"]` of a gamepad's
+  vibration actuator). To see what a link renamed, pass `EMCC_CLOSURE_ARGS=--property_renaming_report=<file>`. The smoke
+  seals a save with a rollback counter, which needs the secret store of the browser (`smoke secret: ok 8`). No threads, the same floating-point flags as
+  every player (`-ffp-contract=off`, `-fmath-errno`, no fast-math), the same `-fwasm-exceptions`, `FORCE_FILESYSTEM` and idbfs.
+  It cuts no engine feature yet: it is the same engine built for size. The `Web small player` job of `ci.yml` builds it, runs
+  the export and headless Chrome smoke of `web` with it (the determinism hashes of `-Oz` must equal the committed ones) and
+  measures it against `web-playable-wasm`. `-Oz` code can run slower than `-O3` code (not measured).
 - **When a budget fails.** The step prints the platform, the file, the size and the budget, the libraries that grew most
   against `baselineLibraries`, and what to do. If the player should not have grown, find what the change pulled in. If the
   growth is intended, take `player-size-<platform>.json` from the run's artifacts and run

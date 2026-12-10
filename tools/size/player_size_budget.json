@@ -401,7 +401,7 @@
       ],
       "maxBytes": 23475318,
       "baselineBytes": 21341198,
-      "note": "No link map (wasm-ld's is not asked for): the per-library numbers are the sizes of the archives the player links (player/player_libs-Release.txt, written with FA_PLAYER_LINK_MAP=ON).",
+      "note": "No `map` is named for this entry: the per-library numbers are the sizes of the archives the player links (player/player_libs-Release.txt, written with FA_PLAYER_LINK_MAP=ON). The link now also writes wasm-ld's map (web-playable reads it).",
       "baselineLibraries": {
         "fa_render": 28210796,
         "fa_scene": 28049234,
@@ -421,6 +421,57 @@
         "fa_ext_xatlas": 286568,
         "fa_ext_meshoptimizer": 206644,
         "fa_ext_sheenbidi": 114796
+      }
+    },
+    "web-playable-wasm": {
+      "description": "factoria_player.js + factoria_player.wasm of the small web player for playable ads: preset web-playable (Emscripten, -Oz and wasm-opt -Oz, Closure on the glue), uncompressed. Measured by ci.yml (job web-playable). The engine is not cut down yet (M89 slim player), so this is the size of the same player built for size.",
+      "kind": "binary",
+      "preset": "web-playable",
+      "files": [
+        {
+          "path": "player/factoria_player.js",
+          "strip": "none"
+        },
+        {
+          "path": "player/factoria_player.wasm",
+          "strip": "none"
+        }
+      ],
+      "map": "player/factoria_player.map",
+      "maxBytes": 14977996,
+      "note": "The per-library numbers are wasm-ld's map: what the linker placed, before wasm-opt shrinks the code (about 1.4x the code in the file), so they show shares, not bytes of the file.",
+      "baselineBytes": 13616360,
+      "baselineLibraries": {
+        "fa_render": 4824813,
+        "fa_scene": 2119147,
+        "fa_runtime": 1707977,
+        "fa_script": 1581789,
+        "(linker)": 1291323,
+        "fa_audio": 871067,
+        "fa_core": 784292,
+        "fa_ext_quickjs": 541460,
+        "fa_ext_basisu_transcoder": 525514,
+        "fa_physics": 519890,
+        "fa_services": 420294,
+        "fa_platform": 386600,
+        "fa_ext_harfbuzz": 348754,
+        "c++-legacyexcept": 309749,
+        "fa_ext_manifold": 276483,
+        "fa_ext_box2d": 148295,
+        "fa_ui": 141080,
+        "fa_ext_xatlas": 99376,
+        "c": 74470,
+        "fa_ext_sheenbidi": 28254,
+        "fa_ext_meshoptimizer": 23356,
+        "(objects)": 19701,
+        "dlmalloc": 10959,
+        "c++abi-legacyexcept": 10934,
+        "clang_rt.builtins-legacysjlj": 9128,
+        "c_optz": 3183,
+        "unwind-legacyexcept": 93,
+        "GL-webgl2-getprocaddr": 60,
+        "noexit": 5,
+        "stubs": 5
       }
     }
   }

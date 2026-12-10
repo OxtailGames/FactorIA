@@ -94,7 +94,7 @@ EM_JS(void, fa_web_secret_setup, (), {
         S.results[id] = JSON.stringify(r);
         try { Module._fa_web_secret_done(id); } catch (e) { delete S.results[id]; if (!S.stopped()) throw e; }
     };
-    S.fail = (id, e) => S.finish(id, { ok: false, kind: S.kind(e), error: S.why(e) });
+    S.fail = (id, e) => S.finish(id, { "ok": false, "kind": S.kind(e), "error": S.why(e) });
     // One readwrite transaction on "items" that runs `body(store)`; resolves when it is on disk.
     S.write = (body) => S.open().then((db) => new Promise((resolve, reject) => {
         const tx = db.transaction("items", "readwrite");
@@ -108,6 +108,8 @@ EM_JS(void, fa_web_secret_setup, (), {
 EM_JS(int, fa_web_secret_problem_length, (), { return lengthBytesUTF8(Module.faSecret.problem()); });
 EM_JS(void, fa_web_secret_problem_copy, (char* out, int capacity), { stringToUTF8(Module.faSecret.problem(), out, capacity); });
 
+// Every key of the JSON that crosses between this JavaScript and the C++ below is written quoted ({ "ok": true }, req["names"]):
+// Closure Compiler (the web-playable preset) renames the keys that are not, and the C++ reads them by name.
 // The request: { names: [{ name, key, keyMark, counter, counterMark }] (the IndexedDB keys), makeKeys, derivations:
 // [{ i, name, info (hex) }] }. The result: { ok, kind, error } or { ok: true, names: { <name>: { key, keyMark, counter (text
 // or null), counterMark } }, derived: [{ i, mac (hex) }] }.
@@ -115,24 +117,24 @@ EM_JS(void, fa_web_secret_prepare, (int id, const char* requestJson), {
     const S = Module.faSecret;
     const req = JSON.parse(UTF8ToString(requestJson));
     const problem = S.problem();
-    if (problem) { setTimeout(() => S.finish(id, { ok: false, kind: "unavailable", error: problem }), 0); return; }
+    if (problem) { setTimeout(() => S.finish(id, { "ok": false, "kind": "unavailable", "error": problem }), 0); return; }
     (async () => {
         const db = await S.open();
         // Candidate keys first, for the names that have neither a key nor its mark (a transaction closes when it waits for
         // anything that is not IndexedDB, so the keys cannot be generated inside it). A name another tab gives a key in the
         // meantime keeps that key; one whose key appears missing only later gets none in this prepare.
         const candidates = {};
-        if (req.makeKeys) {
+        if (req["makeKeys"]) {
             const missing = await new Promise((resolve, reject) => {
                 const tx = db.transaction("items", "readonly");
                 const store = tx.objectStore("items");
                 const out = [];
-                for (const n of req.names) {
+                for (const n of req["names"]) {
                     let left = 2, key, mark;
-                    const done = () => { if (--left === 0 && key === undefined && mark === undefined) out.push(n.name); };
-                    const rk = store.get(n.key);
+                    const done = () => { if (--left === 0 && key === undefined && mark === undefined) out.push(n["name"]); };
+                    const rk = store.get(n["key"]);
                     rk.onsuccess = () => { key = rk.result; done(); };
-                    const rm = store.get(n.keyMark);
+                    const rm = store.get(n["keyMark"]);
                     rm.onsuccess = () => { mark = rm.result; done(); };
                 }
                 tx.oncomplete = () => resolve(out);
@@ -143,44 +145,44 @@ EM_JS(void, fa_web_secret_prepare, (int id, const char* requestJson), {
                 candidates[name] = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"]);
         }
         const state = await new Promise((resolve, reject) => {
-            const tx = db.transaction("items", req.makeKeys ? "readwrite" : "readonly");
+            const tx = db.transaction("items", req["makeKeys"] ? "readwrite" : "readonly");
             const store = tx.objectStore("items");
             const names = {}, keys = {};
             let damaged = "";
             const decide = (n, got) => {
-                const out = { key: got.key !== undefined, keyMark: got.keyMark !== undefined,
-                              counter: got.counter === undefined ? null : String(got.counter),
-                              counterMark: got.counterMark !== undefined };
-                if (out.key && !(got.key instanceof CryptoKey)) damaged = damaged || n.name;
-                if (req.makeKeys) {
-                    if (!out.key && !out.keyMark && candidates[n.name]) {
+                const out = { "key": got["key"] !== undefined, "keyMark": got["keyMark"] !== undefined,
+                              "counter": got["counter"] === undefined ? null : String(got["counter"]),
+                              "counterMark": got["counterMark"] !== undefined };
+                if (out["key"] && !(got["key"] instanceof CryptoKey)) damaged = damaged || n["name"];
+                if (req["makeKeys"]) {
+                    if (!out["key"] && !out["keyMark"] && candidates[n["name"]]) {
                         // A new key: its counter at 0 when it was never made, then the key and its mark.
-                        if (out.counter === null && !out.counterMark) {
-                            store.put("0", n.counter);
-                            store.put(1, n.counterMark);
-                            out.counter = "0";
-                            out.counterMark = true;
-                        } else if (out.counter !== null && !out.counterMark) {
-                            store.put(1, n.counterMark);
-                            out.counterMark = true;
+                        if (out["counter"] === null && !out["counterMark"]) {
+                            store.put("0", n["counter"]);
+                            store.put(1, n["counterMark"]);
+                            out["counter"] = "0";
+                            out["counterMark"] = true;
+                        } else if (out["counter"] !== null && !out["counterMark"]) {
+                            store.put(1, n["counterMark"]);
+                            out["counterMark"] = true;
                         }
-                        store.put(candidates[n.name], n.key);
-                        store.put(1, n.keyMark);
-                        out.key = true;
-                        out.keyMark = true;
-                        keys[n.name] = candidates[n.name];
-                    } else if (out.key) {
-                        if (!out.keyMark) { store.put(1, n.keyMark); out.keyMark = true; }
-                        if (out.counter !== null && !out.counterMark) { store.put(1, n.counterMark); out.counterMark = true; }
-                        keys[n.name] = got.key;
+                        store.put(candidates[n["name"]], n["key"]);
+                        store.put(1, n["keyMark"]);
+                        out["key"] = true;
+                        out["keyMark"] = true;
+                        keys[n["name"]] = candidates[n["name"]];
+                    } else if (out["key"]) {
+                        if (!out["keyMark"]) { store.put(1, n["keyMark"]); out["keyMark"] = true; }
+                        if (out["counter"] !== null && !out["counterMark"]) { store.put(1, n["counterMark"]); out["counterMark"] = true; }
+                        keys[n["name"]] = got["key"];
                     }
                     // A mark without its key: lost, never made again here (secret_store_derive reports KeyLost).
-                } else if (out.key) {
-                    keys[n.name] = got.key;
+                } else if (out["key"]) {
+                    keys[n["name"]] = got["key"];
                 }
-                names[n.name] = out;
+                names[n["name"]] = out;
             };
-            for (const n of req.names) {
+            for (const n of req["names"]) {
                 const got = {};
                 let left = 4;
                 for (const part of ["key", "keyMark", "counter", "counterMark"]) {
@@ -191,21 +193,21 @@ EM_JS(void, fa_web_secret_prepare, (int id, const char* requestJson), {
                     };
                 }
             }
-            tx.oncomplete = () => resolve({ names: names, keys: keys, damaged: damaged });
+            tx.oncomplete = () => resolve({ "names": names, "keys": keys, "damaged": damaged });
             tx.onerror = () => reject(tx.error);
             tx.onabort = () => reject(tx.error || new Error("the IndexedDB transaction was aborted"));
         });
-        if (state.damaged) {
-            S.finish(id, { ok: false, kind: "damaged", error: "the entry of the key '" + state.damaged + "' is not a CryptoKey" });
+        if (state["damaged"]) {
+            S.finish(id, { "ok": false, "kind": "damaged", "error": "the entry of the key '" + state["damaged"] + "' is not a CryptoKey" });
             return;
         }
         const derived = [];
-        for (const d of req.derivations) {
-            const key = state.keys[d.name];
+        for (const d of req["derivations"]) {
+            const key = state["keys"][d["name"]];
             if (!key) continue;  // not there: the synchronous derive reports why
-            derived.push({ i: d.i, mac: S.toHex(await crypto.subtle.sign("HMAC", key, S.fromHex(d.info))) });
+            derived.push({ "i": d["i"], "mac": S.toHex(await crypto.subtle.sign("HMAC", key, S.fromHex(d["info"]))) });
         }
-        S.finish(id, { ok: true, names: state.names, derived: derived });
+        S.finish(id, { "ok": true, "names": state["names"], "derived": derived });
     })().catch((e) => S.fail(id, e));
 });
 
@@ -221,22 +223,22 @@ EM_JS(void, fa_web_secret_put_counter, (int id, const char* keyText, const char*
             if (digits(r.result)) { try { keep = BigInt(r.result) > BigInt(v); } catch (e) {} }
             if (!keep) store.put(v, k);
         };
-    }).then(() => S.finish(id, { ok: true }), (e) => S.fail(id, e));
+    }).then(() => S.finish(id, { "ok": true }), (e) => S.fail(id, e));
 });
 
 EM_JS(void, fa_web_secret_put_mark, (int id, const char* keyText), {
     const S = Module.faSecret;
     const k = UTF8ToString(keyText);
-    S.write((store) => store.put(1, k)).then(() => S.finish(id, { ok: true }), (e) => S.fail(id, e));
+    S.write((store) => store.put(1, k)).then(() => S.finish(id, { "ok": true }), (e) => S.fail(id, e));
 });
 
 EM_JS(void, fa_web_secret_delete, (int id, const char* keysJson), {
     const S = Module.faSecret;
     const keys = JSON.parse(UTF8ToString(keysJson));
-    S.write((store) => { for (const k of keys) store.delete(k); }).then(() => S.finish(id, { ok: true }), (e) => S.fail(id, e));
+    S.write((store) => { for (const k of keys) store.delete(k); }).then(() => S.finish(id, { "ok": true }), (e) => S.fail(id, e));
 });
 
-EM_JS(void, fa_web_secret_later, (int id), { setTimeout(() => Module.faSecret.finish(id, { ok: false, kind: "early" }), 0); });
+EM_JS(void, fa_web_secret_later, (int id), { setTimeout(() => Module.faSecret.finish(id, { "ok": false, "kind": "early" }), 0); });
 
 EM_JS(int, fa_web_secret_result_length, (int id), { return lengthBytesUTF8(Module.faSecret.results[id] || ""); });
 EM_JS(void, fa_web_secret_result_copy, (int id, char* out, int capacity), {

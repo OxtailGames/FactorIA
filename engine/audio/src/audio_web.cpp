@@ -46,8 +46,10 @@ EM_JS(int, fa_web_audio_open_impl, (int rate, int channels, int chunk, int targe
     }
     const ctx = new AudioContext({sampleRate: rate, latencyHint: 'interactive'});
     Module._saudio_context = ctx;  // the unlock below (and the tooling that looks for it) uses this name
-    const info = {backend: 'pending', rate: ctx.sampleRate, channels: channels, chunk: chunk, target: target,
-                  baseLatency: ctx.baseLatency || 0, underruns: 0, pulls: 0, framesPulled: 0};
+    // Quoted keys: FactoriaAudio is read from the browser console (docs/exporting/EXPORTING_WEB.md), and Closure Compiler
+    // (the web-playable preset) renames the keys that are not quoted.
+    const info = {"backend": 'pending', "rate": ctx.sampleRate, "channels": channels, "chunk": chunk, "target": target,
+                  "baseLatency": ctx.baseLatency || 0, "underruns": 0, "pulls": 0, "framesPulled": 0};
     Module.faAudio = info;
     globalThis.FactoriaAudio = info;  // for the browser console and test tooling: backend, latency, underruns
     let node = null;
@@ -55,17 +57,17 @@ EM_JS(int, fa_web_audio_open_impl, (int rate, int channels, int chunk, int targe
     const pull = (frames) => {
         const ptr = _fa_web_audio_pull(frames);
         if (!ptr) return null;
-        info.pulls++;
-        info.framesPulled += frames;
+        info["pulls"]++;
+        info["framesPulled"] += frames;
         return HEAPF32.slice(ptr >> 2, (ptr >> 2) + frames * channels);  // a copy: the wasm buffer is reused
     };
 
     const useScriptProcessor = (why) => {
         if (Module._saudio_context !== ctx) return;
-        info.backend = 'ScriptProcessorNode';
+        info["backend"] = 'ScriptProcessorNode';
         const size = 2048;
         node = ctx.createScriptProcessor(size, 0, channels);
-        info.scriptBufferFrames = size;
+        info["scriptBufferFrames"] = size;
         node.onaudioprocess = (event) => {
             const frames = event.outputBuffer.length;
             const data = pull(frames);
@@ -140,26 +142,26 @@ EM_JS(int, fa_web_audio_open_impl, (int rate, int channels, int chunk, int targe
             URL.revokeObjectURL(url);
             if (Module._saudio_context !== ctx) return;  // closed while loading
             node = new AudioWorkletNode(ctx, 'factoria-out', {
-                numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [channels],
-                processorOptions: {channels: channels, target: target}});
+                "numberOfInputs": 0, "numberOfOutputs": 1, "outputChannelCount": [channels],
+                "processorOptions": {"channels": channels, "target": target}});
             node.port.onmessage = (e) => {
-                const need = e.data.need | 0;
-                const under = e.data.underruns | 0;
-                if (under > info.underruns && performance.now() - (info.lastWarn || -1e9) > 1000) {
-                    info.lastWarn = performance.now();
+                const need = e.data["need"] | 0;  // quoted: the source of the worklet above is not compiled with the rest
+                const under = e.data["underruns"] | 0;
+                if (under > info["underruns"] && performance.now() - (info["lastWarn"] || -1e9) > 1000) {
+                    info["lastWarn"] = performance.now();
                     console.warn('factoria audio: underrun (' + under + ' so far): the main thread was too busy to feed the worklet in time');
                 }
-                info.underruns = under;
-                info.outputLatency = ctx.outputLatency || 0;
+                info["underruns"] = under;
+                info["outputLatency"] = ctx.outputLatency || 0;
                 const frames = Math.min(Math.max(Math.ceil(need / chunk), 1), 16) * chunk;
                 const data = pull(frames);
                 if (data) node.port.postMessage(data, [data.buffer]);
             };
             node.onprocessorerror = () => console.warn('factoria audio: the worklet processor failed');
             node.connect(ctx.destination);
-            info.backend = 'AudioWorkletNode';
+            info["backend"] = 'AudioWorkletNode';
             console.log('factoria audio: AudioWorkletNode, ' + ctx.sampleRate + ' Hz, chunks of ' + chunk + ' frames, queue target '
-                        + target + ' frames, base latency ' + (info.baseLatency * 1000).toFixed(1) + ' ms');
+                        + target + ' frames, base latency ' + (info["baseLatency"] * 1000).toFixed(1) + ' ms');
         }).catch((err) => {
             URL.revokeObjectURL(url);
             console.warn('factoria audio: the AudioWorklet module did not load (' + err + ')');

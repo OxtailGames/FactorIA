@@ -278,6 +278,7 @@ starts that build directory over, because CMake would otherwise keep using the o
 | `android-x86_64` | any host with the NDK | Ninja | Debug | no | Android emulator, ABI x86_64, API 26 |
 | `web-debug` | any host with the Emscripten SDK | Ninja | Debug | no | `EMSDK` set; WebAssembly, WebGL2; assertions on |
 | `web-release` | any host with the Emscripten SDK | Ninja | Release (`-O3`) | no | The web player: `build/web-release/player/factoria_player.{js,wasm}` |
+| `web-playable` | any host with the Emscripten SDK | Ninja | Release built for size (`-Oz`, wasm-opt `-Oz`, Closure on the JS glue) | no | The same web player, smaller and a little slower: `build/web-playable/player/factoria_player.{js,wasm}` (docs/design/BUILDING_RELEASE.md, "Player size budgets") |
 
 Desktop presets build the tools (`factoria` CLI, MCP server, AI agent, editor)
 and the unit tests. Mobile and web presets build the engine libraries and `factoria_player`.
