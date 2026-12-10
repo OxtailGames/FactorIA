@@ -530,16 +530,17 @@ TEST_CASE("gltf validate: a very long node chain is walked once, and a loop is r
             if (i == kNodes - 1) n["mesh"] = 0;
             nodes.push_back(std::move(n));
         }
+        // the scene's root is a node of its own: a scene root with a parent is a file cgltf refuses to read at all
+        nodes.push_back(Json::object({{"mesh", 0}}));
+        const int root = int(nodes.size()) - 1;
         j["nodes"] = std::move(nodes);
+        j["scenes"][0]["nodes"] = Json::array({root});
     });
     const auto l = validate(loop);
-    if (l.stats.parsed) {
-        const GltfFinding* f = find(l, "node_cycle");
-        REQUIRE(f);
-        CHECK(f->count == kNodes);
-    } else {
-        CHECK(find(l, "unreadable"));
-    }
+    REQUIRE(l.stats.parsed);
+    const GltfFinding* f = find(l, "node_cycle");
+    REQUIRE(f);
+    CHECK(f->count == kNodes);
 }
 
 TEST_CASE("gltf validate: Draco and other accessors with no buffer view are never read") {
@@ -567,6 +568,65 @@ TEST_CASE("gltf validate: Draco and other accessors with no buffer view are neve
     CHECK(find(draco, "non_finite") == nullptr);
     CHECK(find(draco, "normals_not_unit") == nullptr);
     CHECK(find(draco, "compressed_data"));
+}
+
+TEST_CASE("gltf validate: no degenerate triangles are reported when the position scan ran out of budget") {
+    // The budget is 8 x maxVertices elements (800 with 100); no accessor may have more than maxVertices elements and the primitives'
+    // vertices together may not pass it. Primitive 0 (12 vertices) reads its positions, normals and texture coordinates (36) and its 99
+    // indices twice (198): 234. Three more primitives share its vertices and read 99, 99 and 81 indices twice: 558, so 8 are left. The last
+    // primitive has a position accessor of its own (12 elements: the scan does not fit) and one triangle that repeats a vertex (3 + 3 fit).
+    // Its bounds are unknown, so the area threshold would be meaningless: the check is skipped, as the `truncated` finding says.
+    Model m;
+    m.pos.clear();
+    m.nrm.clear();
+    m.uv.clear();
+    for (int i = 0; i < 12; ++i) {
+        for (float v : {float(i), 0.01f * float(i * i), 0.0f}) m.pos.push_back(v);
+        for (float v : {0.0f, 0.0f, 1.0f}) m.nrm.push_back(v);
+        for (float v : {0.0f, 0.0f}) m.uv.push_back(v);
+    }
+    m.posMax = Json::array({11, 1.21, 0});
+    m.idx.clear();
+    for (int i = 0; i < 99; ++i) m.idx.push_back(std::uint16_t(i % 3));
+    for (std::uint16_t v : {0, 0, 1}) m.idx.push_back(v);  // elements 99..101: a triangle that repeats a vertex
+    const auto tweak = [](Json& j) {
+        j["accessors"][3]["count"] = 99;
+        const Json prim0 = j["meshes"][0]["primitives"][0];
+        for (int count : {99, 99, 81}) {
+            Json filler = j["accessors"][3];
+            filler["count"] = count;
+            j["accessors"].push_back(filler);
+            Json prim = prim0;
+            prim["indices"] = int(j["accessors"].size()) - 1;
+            j["meshes"][0]["primitives"].push_back(prim);
+        }
+        Json tail = j["accessors"][3];  // the repeated vertex: 198 bytes into the index view
+        tail["count"] = 3;
+        tail["byteOffset"] = 198;
+        const Json posCopy = j["accessors"][0];
+        j["accessors"].push_back(tail);
+        j["accessors"].push_back(posCopy);
+        Json last = prim0;
+        last["indices"] = int(j["accessors"].size()) - 2;
+        last["attributes"]["POSITION"] = int(j["accessors"].size()) - 1;
+        j["meshes"][0]["primitives"].push_back(last);
+    };
+    // with the default limits every scan runs and the repeated vertex is found
+    const auto whole = validate(m.bytes(tweak));
+    REQUIRE(whole.stats.parsed);
+    const GltfFinding* d = find(whole, "degenerate");
+    REQUIRE(d);
+    CHECK(d->count == 1);
+    CHECK(find(whole, "truncated") == nullptr);
+
+    GltfValidateOptions o;
+    o.limits.maxVertices = 100;
+    const auto r = validate(m.bytes(tweak), o);
+    REQUIRE(r.stats.parsed);
+    const GltfFinding* t = find(r, "truncated");
+    REQUIRE(t);
+    CHECK(t->severity == "info");
+    CHECK(find(r, "degenerate") == nullptr);
 }
 
 TEST_CASE("gltf validate: the element scans stop at a budget and say so") {

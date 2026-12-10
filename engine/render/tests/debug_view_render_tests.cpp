@@ -10,6 +10,7 @@
 // The values are rounded before they are compared: an exact count on every backend, far from the rounding of either image format.
 #include "test_util.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -21,6 +22,7 @@
 #include "fa/core/image.h"
 #include "fa/scene/animation.h"
 
+#include "glsl_source.h"
 #include "render_internal.h"
 #include "renderer_test_access.h"
 
@@ -306,6 +308,36 @@ TEST_CASE("debug view: the probe holds nothing without a counting view") {
     std::string err;
     CHECK_FALSE(RendererTestAccess::read_debug_view(o.r, px, ww, hh, &err));
     CHECK(err.find("counting debug view") != std::string::npos);
+}
+
+TEST_CASE("debug view: every float of the GLES3 and WebGL2 prepass view fragment source is highp (the checker and the "
+          "legend)") {
+    // The legend and the uv density's checker work in pixels (p = uv * size): in a mediump (fp16) float the position loses its digits
+    // above 1024 pixels and the checker turns to noise. sokol-shdc writes `precision mediump float;` as the default of a GLSL ES 3.00
+    // fragment shader and qualifies every declaration with highp; this decodes the generated source (glsl_source.h) and scans it.
+    const std::string src = glsl_source_from_header("prepass_view.glsl.h", "prepass_view_fs_source_glsl300es");
+    REQUIRE(!src.empty());
+    CHECK(src.find("highp") != std::string::npos);
+    const auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    std::vector<std::string> bad;
+    for (const char* type : {"float", "vec2", "vec3", "vec4", "mat2", "mat3", "mat4"}) {
+        const std::string t = type;
+        for (std::size_t at = src.find(t); at != std::string::npos; at = src.find(t, at + 1)) {
+            if (at > 0 && is_word(src[at - 1])) continue;
+            const std::size_t nl = src.rfind('\n', at);
+            const std::size_t lineStart = nl == std::string::npos ? 0 : nl + 1;
+            if (src.compare(lineStart, 9, "precision") == 0) continue;
+            std::size_t after = at + t.size();
+            if (after < src.size() && is_word(src[after])) continue;
+            while (after < src.size() && src[after] == ' ') ++after;
+            if (after < src.size() && src[after] == '(') continue;  // a constructor
+            std::size_t before = at;
+            while (before > 0 && src[before - 1] == ' ') --before;
+            if (!(before >= 5 && src.compare(before - 5, 5, "highp") == 0)) bad.push_back(src.substr(lineStart, 80));
+        }
+    }
+    for (const std::string& l : bad) MESSAGE("not highp: " << l);
+    CHECK(bad.empty());
 }
 
 TEST_CASE("debug view goldens: overdraw, cost and uvDensity") {

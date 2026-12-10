@@ -16,6 +16,25 @@ namespace fa::editor {
 
 using namespace at_support;
 
+namespace {
+
+// Its own 3D scene (the section must not depend on what an earlier one left in the world): a perspective camera, a sun and two cubes, one
+// in front of the other, so overdraw counts 2 where they overlap and the view differs from the lit picture.
+const char* const kViewsScene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "v2_camera", "components": { "Transform": { "position": [0, 1, 6] },
+        "Camera": { "projection": "perspective", "fov": 60, "primary": true } } },
+    { "id": "v2_sun", "components": { "Transform": { "rotation": [-50, 30, 0] }, "Light": { "intensity": 0.8 } } },
+    { "id": "v2_back", "components": { "Transform": { "position": [0, 0.5, -1], "scale": [2, 2, 2] },
+        "MeshRenderer": { "mesh": "cube", "color": [0.8, 0.4, 0.2, 1] } } },
+    { "id": "v2_front", "components": { "Transform": { "position": [0.5, 0.5, 1] },
+        "MeshRenderer": { "mesh": "cube", "color": [0.3, 0.6, 0.9, 1] } } }
+  ]
+})";
+
+}  // namespace
+
 void Editor::at_section_V2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     struct Vs {
@@ -25,8 +44,10 @@ void Editor::at_section_V2(AtScript& at) {
     // The mean absolute difference of two window captures over the viewport's image; -1 when they cannot be compared.
     auto diff = [this](const Image& a, const Image& b) {
         if (a.rgba.empty() || a.width != b.width || a.height != b.height) return -1.0;
-        const int x0 = std::clamp(int(vpImageMin_.x * dpi_), 0, a.width), x1 = std::clamp(int((vpImageMin_.x + vpImageSize_.x) * dpi_), 0, a.width);
-        const int y0 = std::clamp(int(vpImageMin_.y * dpi_), 0, a.height), y1 = std::clamp(int((vpImageMin_.y + vpImageSize_.y) * dpi_), 0, a.height);
+        const int x0 = std::clamp(int(vpImageMin_.x * dpi_), 0, a.width),
+                  x1 = std::clamp(int((vpImageMin_.x + vpImageSize_.x) * dpi_), 0, a.width);
+        const int y0 = std::clamp(int(vpImageMin_.y * dpi_), 0, a.height),
+                  y1 = std::clamp(int((vpImageMin_.y + vpImageSize_.y) * dpi_), 0, a.height);
         double sum = 0;
         long long n = 0;
         for (int y = y0; y < y1; ++y)
@@ -51,9 +72,11 @@ void Editor::at_section_V2(AtScript& at) {
         click("menu:viewport-view");
         wait_until([this, name] { return at_visible("menu:viewport-view:" + name); }, "the Viewport view submenu");
         click("menu:viewport-view:" + name);
-        step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{900, 884}); });  // off the menu and off the viewport's tooltip
+        step(3, [this] {
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{900, 884});
+        });  // off the menu and off the viewport's tooltip
     };
-    auto capture_into = [this, &step](Image Vs::*slot, std::shared_ptr<Vs> state, const char* what) {
+    auto capture_into = [this, &step](Image Vs::* slot, std::shared_ptr<Vs> state, const char* what) {
         step(3, [this, slot, state, what] {
             toasts_.clear();
             atPostFrame_.push_back([this, slot, state, what] { at_check(capture_window((*state).*slot), what); });
@@ -62,8 +85,10 @@ void Editor::at_section_V2(AtScript& at) {
     };
 
     // ---- the lit picture, as the window and as the engine's own screenshot
-    step(2, [this] {
+    step(2, [this, project_file] {
         stop();
+        write_file(project_file(scenePath_), kViewsScene);
+        reload_scene_from_disk();
         select_id("");
         showViewport_ = true;
         viewportView_ = DebugView::None;
@@ -90,12 +115,14 @@ void Editor::at_section_V2(AtScript& at) {
     step(2, [this, vs, diff] {
         const double d = diff(vs->lit, vs->over);
         FA_INFO("autotest", "viewport difference lit/overdraw: {:.1f}", d);
-        at_check(d > 6.0, "the viewport frame with Overdraw differs from the lit one (mean difference " + std::to_string(d) + ")");
+        at_check(d > 6.0, "the viewport frame with Overdraw differs from the lit one (mean difference " +
+                              std::to_string(d) + ")");
         std::string err;
         at_check(engine_->capture_frame(vs->shotOver, &err), "the engine's screenshot with the view on: " + err);
         const double s = diff(vs->shotLit, vs->shotOver);
-        at_check(s >= 0 && s < 1.0, "a screenshot taken while editing with the view on is the lit picture (mean difference " +
-                                        std::to_string(s) + ")");
+        at_check(s >= 0 && s < 1.0,
+                 "a screenshot taken while editing with the view on is the lit picture (mean difference " +
+                     std::to_string(s) + ")");
     });
 
     // ---- Play shows the game as it is, Stop gives the view back
@@ -103,19 +130,22 @@ void Editor::at_section_V2(AtScript& at) {
     wait_until([this] { return play_ == PlayState::Playing; }, "Play");
     step(8, [this] {
         at_check(viewportView_ == DebugView::Overdraw, "Play keeps the choice");
-        at_check(viewport_view_shown() == DebugView::None, "...but the viewport shows the game's own picture while it plays");
+        at_check(viewport_view_shown() == DebugView::None,
+                 "...but the viewport shows the game's own picture while it plays");
     });
     capture_into(&Vs::play, vs, "captured the window while the game plays");
     step(2, [this, vs, diff] {
         const double d = diff(vs->over, vs->play);
-        at_check(d > 6.0, "the viewport while playing is not the overdraw picture (mean difference " + std::to_string(d) + ")");
+        at_check(d > 6.0,
+                 "the viewport while playing is not the overdraw picture (mean difference " + std::to_string(d) + ")");
         stop();
     });
     step(8, [this] { at_check(viewport_view_shown() == DebugView::Overdraw, "Stop applies the chosen view again"); });
     capture_into(&Vs::back, vs, "captured the window after Stop");
     step(2, [this, vs, diff] {
         const double d = diff(vs->over, vs->back);
-        at_check(d >= 0 && d < 3.0, "after Stop the viewport is the overdraw picture again (mean difference " + std::to_string(d) + ")");
+        at_check(d >= 0 && d < 3.0,
+                 "after Stop the viewport is the overdraw picture again (mean difference " + std::to_string(d) + ")");
     });
 
     // ---- Lit again from the menu
@@ -128,6 +158,13 @@ void Editor::at_section_V2(AtScript& at) {
     step(2, [this, vs, diff] {
         const double d = diff(vs->lit, vs->litAgain);
         at_check(d >= 0 && d < 3.0, "Lit again is the lit picture (mean difference " + std::to_string(d) + ")");
+    });
+
+    // ---- back to the fixture the other sections expect
+    step(2, [this, project_file] {
+        write_file(project_file(scenePath_), kFixtureScene);
+        reload_scene_from_disk();
+        select_id("");
     });
 }
 

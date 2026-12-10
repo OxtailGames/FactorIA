@@ -1268,7 +1268,7 @@ bool Gpu::debug_view_float_counts() const {
 
 TargetFormat Gpu::debug_view_target_format() const {
     const gpu::PixelFormat c = debug_view_float_counts() ? gpu::PixelFormat::Rgba16F : gpu::PixelFormat::Rgba8;
-    return {c, gpu::PixelFormat::Depth, 1, c};
+    return {c, gpu::PixelFormat::Depth, 1};
 }
 
 bool Gpu::debug_view_ready() {

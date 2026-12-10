@@ -625,6 +625,9 @@ private:
                 if (cgltf_accessor_read_index(idx, i) >= pos->count) ++outOfRange;
         f_.hit("index_out_of_range", where, outOfRange);
         if (!triangles || !posScan || outOfRange || (prim.indices && !idx)) return;
+        // No bounds: the position scan did not run (its budget ran out: the `truncated` finding says so), so the area threshold would be
+        // taken from an extent of 0 and flag nearly every triangle.
+        if (!posScan->bounds.any) return;
         const std::size_t n = (idx ? idx->count : pos->count) / 3;
         if (!spend(sat_mul(n, 3))) return;
         const double ext = posScan->bounds.extent();
