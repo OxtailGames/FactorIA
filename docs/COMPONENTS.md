@@ -1388,6 +1388,22 @@ A visual effect placed in the scene, like a prefab (docs/PARTICLES.md, "Effect d
 | `time` | float | `0.0` | Runtime: seconds into the effect (before `speed`: the document's own clock). Assign to seek forward. Range 0.0..1000000.0. Runtime-only (not saved). |
 | `duration` | float | `0.0` | Runtime: length of the effect in seconds, from the document; 0 until the document is read. Read-only. Runtime-only (not saved). |
 
+### Timeline
+
+Since 0.52.0.
+
+A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. Property tracks move any field of any entity (a camera track moves the Camera component), animation items start clips, and cards (text), fades, sounds, music, events for scripts and a few commands happen at their time. `autoplay` starts it when the scene starts, or set `playing` to true (also `timeline.play`, and `fa.timeline.play()` in scripts); `factoria run --record-video` records it. Entity names in the document are resolved from this entity down (or by id). The time follows the game clock (it pauses with time.scale 0) and uses no clock or random numbers of its own: the same timeline at the same steps does the same on every run.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `path` | asset (timeline) | `""` | Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A file that is missing or has errors is logged once, with the JSON pointer of the first problem, and nothing plays. |
+| `autoplay` | bool | `false` | True: the timeline starts by itself the first time the system sees this entity active (scene start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true. |
+| `loop` | bool | `false` | True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the game event "timeline.ended", holds its last picture and `playing` becomes false. |
+| `speed` | float | `1.0` | Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false). Range 0.05..20.0. |
+| `playing` | bool | `false` | Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends. Runtime-only (not saved). |
+| `time` | float | `0.0` | Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`. Range 0.0..1000000.0. Runtime-only (not saved). |
+| `duration` | float | `0.0` | Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only. Runtime-only (not saved). |
+
 ## UI
 
 ### CameraView
@@ -3888,6 +3904,25 @@ Without `path` this bakes every *.audio.json of the project whose sound is missi
 | `overwrite` | boolean | no | Replace a file at the output that no audio document baked. Default false. |
 
 ## audio
+
+### `audio.beats`
+
+Since 0.52.0.
+
+Find the beats and bars of a song or any music file, in seconds, to cut or animate on the beat.
+
+Capabilities: read
+
+Where the beats fall in time, in seconds. A `.song.json` gives an exact grid from its data (`source` "song", `confidence` 1): a beat at every strong pulse of its meter and a bar at every bar line. A sound (.wav, .ogg, .mp3, .qoa) is estimated (`source` "audio"; the mean of its first two channels is analysed, so the centre and LFE of a 5.1 file do not count). Returns {path, source, exact, bpm, confidence, meter, beatsPerBar, meterGuess, offset, seconds, truncated, beatCount, barCount, beats, bars, message, ignored, nextSteps}; `beats` and `bars` are rounded to the millisecond. Silence and music with no steady beat are not errors: the lists are empty and `message` says why. Read-only and deterministic. Details: docs/assets/ASSETS_GENERATE.md, "Beats and bars of any music: audio.beats". Example: {"path":"assets/music/theme.ogg","minBpm":70,"maxBpm":180,"meter":3}
+
+How a sound is analysed: the onsets of the music (spectral flux of a log-magnitude spectrum), the tempo from their autocorrelation inside minBpm..maxBpm (default 60 to 200; a tempo and its double are told apart by preferring 90 to 160 BPM), the beats by dynamic programming (a steady grid is followed through a weak onset, drift is penalised), each beat moved onto its attack (accurate to a few milliseconds on clear music), and the bars from the accent of the beats on each bar phase. `meter` is the beats per bar for `bars` (default 4; 0 guesses among 2, 3 and 4; `meterGuess` reports the guess either way). `confidence` (0 to 1) is how regularly the onsets repeat at `bpm`; `offset` is the time of the first beat. For a song, a beat is every strong pulse of its meter (every beat; every third eighth in 6/8, 9/8 and 12/8), up to the end of the arrangement; minBpm, maxBpm and meter do not apply to it and are listed in `ignored`. Music too short for the range (4 beats at minBpm) has no beats and says so. Only the first 10 minutes of a file are analysed (`truncated` is true and `message` says so).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative music: a .song.json under assets/, or a .wav, .ogg, .mp3 or .qoa file. Path the command reads. |
+| `minBpm` | number | no | Slowest tempo to look for, default 60 (sounds only). |
+| `maxBpm` | number | no | Fastest tempo to look for, default 200, at least 1.2 times minBpm (sounds only). |
+| `meter` | integer | no | Beats per bar for `bars`: 2 to 12 (default 4), or 0 to guess among 2, 3 and 4 (sounds only; a song has its own meter). |
 
 ### `audio.bus` (modifies state)
 
@@ -8430,6 +8465,25 @@ The score of a second is a weighted sum: inputs x1 (clicks, taps, key and action
 | `frames` | integer | no | How many pictures the grid has, evenly spaced in the window and each labelled with its time. Default 12. |
 | `maxSeconds` | integer | no | The longest stretch of the session to replay, in seconds of engine time (cut at exactly that many fixed steps); a longer session is replayed up to there and the result is complete:false. This is the replay's time budget. Default 1800. |
 
+### `play.check` (modifies state)
+
+Since 0.52.0.
+
+Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins.
+
+Capabilities: read, state
+
+Runs the checks of video.check on the pictures a play session took: its marks, its phases (play.auto) and the end of the run. Each finding names the mark, phase or end picture that shows it (`at`) and has a PNG with the rectangle drawn. With `replay: true` it also replays the session's input.json headless (the same frames and seed, `factoria run --headless --record-video`) and runs video.check on that recording, so black and frozen stretches and the sound are checked too; that needs the `process` capability and a graphics device, and is drawn at most 1280 px wide and bounded by the session's frames and what an .avi holds. `session` defaults to the latest (play.sessions lists them). Example: {"session":"20260131-142500","replay":true}.
+
+The pictures are single moments, not a recording, so a black or frozen stretch is only found in the replay. A replay that fails (no graphics device, the game quit early) is reported under `replay.error` with its hint and makes the verdict "incomplete"; the pictures' result is kept. A replay that ends with an error code but wrote its recording is checked and the code goes in the notes. A longer session is replayed up to the frames an .avi holds (replay.notes says how many). Returns {session, store, verdict (clean, problems or incomplete), findingCount, screenshots: {pictures, findings: [{kind, ..., at: {kind, n, label, time, note, screenshot}, picture}], counts, notes, folder}, replay?: {the report of video.check, or error}, $image}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | Session folder name from play.sessions. Default: the latest. |
+| `store` | string | no | Where the game's video goes: youtube, steam, app_store, google_play, tiktok, vertical or broadcast. Default "youtube". |
+| `replay` | boolean | no | Also replay the session's input headless, record it and run video.check on the recording. Default false. |
+| `out` | string | no | Project folder for the finding pictures (needs writeProject, never inside .git or .factoria). Default .factoria/video-check/<session>/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
 ### `play.report`
 
 What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
@@ -11153,6 +11207,335 @@ Reads Tilemap.terrains of the entity `id` and returns {id, valid, issues, terrai
 |---|---|---|---|
 | `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
 
+## anim
+
+### `timeline.add_item` (modifies state)
+
+Since 0.52.0.
+
+Add an item to a track that has items (card, fade, sound, music, event, command, animation).
+
+Capabilities: read, writeProject
+
+`item` is {at, ...} with the keys of the track's kind: card {at, duration, text | words, style?, position?, fadeIn?, fadeOut?}; fade {at, duration, color?, from?, to?}; sound {at, sound, volume?, bus?}; music {at, music, volume?, fadeIn?, fadeOut?, duration?}; event {at, name, data?}; command {at, command, args?} (a command from the allowed list: feel.shake, feel.fade, vfx.play, ui.caption, ...); animation {at, clip, entity?, speed?, loop?}. The items stay sorted by `at`; fades and music of one track may not overlap (use a second track). An item that ends after the duration is refused unless `extendDuration`. Result: {path, track, item (its index after sorting), undo}. Example: timeline.add_item {"path":"assets/timelines/trailer.timeline.json","track":"titles","item":{"at":8,"duration":3,"text":"Find the light"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `item` | object | yes | The item: {at, ...} with the keys of the track's kind. |
+| `extendDuration` | boolean | no | Raise the duration when the item ends after it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.add_track` (modifies state)
+
+Since 0.52.0.
+
+Add a track to a timeline: a property track (keys) or a track of items (cards, fades, sounds...).
+
+Capabilities: read, writeProject
+
+`kind` is property, animation, card, fade, sound, music, event or command. A property track animates ONE field: give `entity` (an entity id, or names below the entity with the Timeline joined with '/'; "" or none = the Timeline's own entity), `component`, `field` ("position", "rotation.z", "orthoSize") and `keys` [{t, value, interp?}]; a camera move is a property track on the camera entity. The other kinds take `items` (see timeline.add_item for the keys of each kind) and an `entity` only for animation tracks. `name` must be unique (default: the kind and its index, "card2"). The track goes at the end, or at `index`; the unnamed tracks that move up keep the name they had (it is written into the file and listed in `pinnedNames`), and an unnamed new track whose kind + index is such a name gets the first free kind + number. Result: {path, track (index), name, pinnedNames, undo}. Example: timeline.add_track {"path":"assets/timelines/trailer.timeline.json","kind":"card","name":"titles","items":[{"at":2,"duration":4,"text":"Coming 2027","fadeIn":1,"fadeOut":1}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string ["property","animation","card","fade","sound","music","event","command"] | yes | What the track holds. |
+| `name` | string | no | Unique name; commands and the editor find the track by it. |
+| `muted` | boolean | no | A muted track does nothing and stays in the file. |
+| `entity` | string | no | property, animation: the entity (id, or names joined with '/' below the entity with the Timeline; "" = the Timeline's own). |
+| `component` | string | no | property: the reflected component, e.g. Transform or Camera. |
+| `field` | string | no | property: the field with an optional channel: "position", "rotation.z", "color.a". |
+| `keys` | array | no | property: [{t, value, interp?, in?, out?}]. |
+| `items` | array | no | every other kind: the items [{at, ...}]; see timeline.add_item. |
+| `index` | integer | no | Where to put the track among the others (default: the end). Track order is the stacking order of fades. |
+| `extendDuration` | boolean | no | Raise the duration to fit the keys and items. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `timeline.check`
+
+Since 0.52.0.
+
+Read a timeline file and list every problem, with its JSON pointer and the fix.
+
+Capabilities: read
+
+Returns {ok, path, duration, tracks: [{index, name, kind, count}], errors: [{pointer, message, fix}], warnings: [...], entities}. The errors are everything the game's parser refuses (a typo with its "did you mean", a command outside the allowed list, overlapping fades or music, an item that ends after the duration), a sound, music or font file that is not in the project, and an entity that does not resolve. Entities are checked in a scene: `scene` (a project path; default the scene that is loaded) and the entity that plays the file: `root` (an entity id), else the first entity whose Timeline.path is this file (compared as project paths, ./ and backslashes ignored, or as the same file on disk). A file that does not exist is refused with a did-you-mean. `ok` says whether the FILE is valid; `entities.checked` says whether the entities were checked at all: with no scene loaded and no `scene`, or no entity that plays the file, `entities` is `{checked:false, reason}` and only the file is checked, so ok:true then does not mean the entities resolve. Read-only. Example: timeline.check {"path":"assets/timelines/trailer.timeline.json","scene":"scenes/main.scene.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project path of the timeline, e.g. "assets/timelines/trailer.timeline.json". Path the command reads. |
+| `scene` | string | no | Project path of the scene to check the entities against (default: the loaded scene). Path the command reads. |
+| `root` | string | no | Id of the entity that has the Timeline (default: the first Timeline whose path is this file). |
+
+### `timeline.create` (modifies state)
+
+Since 0.52.0.
+
+Write a new timeline file (*.timeline.json).
+
+Capabilities: read, writeProject
+
+Creates the file with `duration` seconds and optionally its `tracks`, `markers` and `doc`, in the format of docs/animation/ANIMATION_TIMELINE.md (schemas/timeline.schema.json). Everything is checked with the game's own parser and nothing is written if it is wrong (errors name the JSON pointer and the fix). It refuses to replace a file unless `overwrite` is true. Result: {path, duration, tracks, undo} where `undo` is {command, args} that puts the file back (or deletes the new file); run it with timeline.restore. Then add tracks with timeline.add_track. Example: timeline.create {"path":"assets/timelines/trailer.timeline.json","duration":30}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `duration` | number | yes | Length of the timeline in seconds. |
+| `doc` | string | no | What the timeline is and where the game plays it. |
+| `tracks` | array | no | Tracks as in the file format; none = an empty timeline to fill with timeline.add_track. |
+| `markers` | array | no | Named moments [{t, name}]. |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `timeline.move_keys` (modifies state)
+
+Since 0.52.0.
+
+Move and scale a selection of keys of a property track in time.
+
+Capabilities: read, writeProject
+
+`times` selects keys by their time (default: every key). Each selected key goes to `pivot + (t - pivot) * scale + offset` (scale first, about `pivot`; the default pivot is the earliest selected key, scale 1, offset 0). Keys that are not selected stay. Refused (nothing written) when a key would land on another key, before 0 or after the duration (unless `extendDuration`). Result: {path, track, moved, keys: [{from, to}], undo}. Example: timeline.move_keys {"path":"assets/timelines/trailer.timeline.json","track":"camera","offset":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `times` | array | no | Times of the keys to move (default: all of the track). |
+| `offset` | number | no | Seconds added after scaling (negative moves earlier). Default 0. |
+| `scale` | number | no | Time scale about the pivot: 2 doubles the spacing, 0.5 halves it. Default 1. |
+| `pivot` | number | no | Seconds the scale is about (default: the earliest selected key). |
+| `extendDuration` | boolean | no | Raise the duration when a key moves past it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+## game
+
+### `timeline.play` (modifies state)
+
+Since 0.52.0.
+
+Play a timeline document (*.timeline.json) from its start, or from `from` seconds.
+
+Capabilities: read, state
+
+Starts the Timeline component of `entity`, or, with only `path`, the Timeline entity that already has that document (made when the scene has none). `path` on an entity with a Timeline sets its document. The file is read and checked now: an invalid one is an error naming the JSON pointer. The timeline advances with the game clock in fixed steps (game.step, time.scale 0 waits), so the same calls at the same steps give the same result. Its items at `from` fire (the ones before it do not); at the end it sends the game event "timeline.ended" {id, path, time}. Playing one that already plays starts it over. Example: timeline.play {"path":"assets/timelines/trailer.timeline.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline component. Without it: the one with `path`, or the only Timeline of the scene. |
+| `path` | string | no | Project path of the document, e.g. "assets/timelines/trailer.timeline.json". Replaces Timeline.path of `entity`; without `entity` it picks (or makes) the Timeline entity of that document. |
+| `from` | number | no | Seconds into the timeline to start at (clamped to its length). Default 0. |
+| `loop` | boolean | no | Replaces Timeline.loop: start again at the end. A timeline shorter than 0.1 s never loops. |
+
+## anim
+
+### `timeline.remove_item` (modifies state)
+
+Since 0.52.0.
+
+Remove an item from a track.
+
+Capabilities: read, writeProject
+
+`item` is its index in the track's `items` (sorted by `at`). Result: {path, track, removed (the item as it was), undo}. Example: timeline.remove_item {"path":"assets/timelines/trailer.timeline.json","track":"titles","item":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `item` | integer | yes | Index of the item in the track's items. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.remove_keys` (modifies state)
+
+Since 0.52.0.
+
+Remove keys of a property track by time.
+
+Capabilities: read, writeProject
+
+`times` lists the times of the keys to remove (a key within 0.0001 s counts); a time with no key is refused and the keys that exist are listed. A property track must keep at least one key: remove the track instead. Result: {path, track, removed, undo}. Example: timeline.remove_keys {"path":"assets/timelines/trailer.timeline.json","track":"camera","times":[5]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `times` | array | yes | Times (seconds) of the keys to remove. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.remove_track` (modifies state)
+
+Since 0.52.0.
+
+Remove a whole track (all its keys or items) from a timeline.
+
+Capabilities: read, writeProject
+
+`track` is the track's name or index. The unnamed tracks after it keep the name they had (kind + old index): it is written into the file and listed in `pinnedNames`. Result: {path, removed (the track as it was), pinnedNames, undo}. Example: timeline.remove_track {"path":"assets/timelines/trailer.timeline.json","track":"titles"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.restore` (modifies state)
+
+Since 0.52.0.
+
+Put a timeline file back to a whole document, or delete it: the undo and redo of the timeline.* edits.
+
+Capabilities: read, writeProject
+
+Every editing command returns `undo` = {command: "timeline.restore", args: {path, timeline}}; calling it writes `timeline` (the whole previous document, checked like any timeline) or, when `timeline` is null, deletes the file (the undo of timeline.create). Its own result carries the `undo` that goes forward again (redo). Example: timeline.restore {"path":"assets/timelines/trailer.timeline.json","timeline":null}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `timeline` | any | yes | The whole timeline document to write, or null to delete the file. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## game
+
+### `timeline.seek` (modifies state)
+
+Since 0.52.0.
+
+Move a timeline to a time and show the picture there; nothing fires.
+
+Capabilities: read, state
+
+Sets the time of the Timeline of `entity` (the only one when it is not given) to `t` seconds (clamped to its length). The property tracks (entity and camera moves) are applied at that time at the next step, and the cards, fades and music state follow while it plays; sounds, events, commands and animation starts of the time skipped do not fire. Use it with game.step to look at one moment: timeline.seek {"t": 12.5}, game.step {"frames": 1}, game.screenshot. Example: timeline.seek {"entity":"trailer","t":12.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: the only Timeline of the scene. |
+| `t` | number | yes | Seconds from the start of the timeline. |
+
+## anim
+
+### `timeline.set` (modifies state)
+
+Since 0.52.0.
+
+Set the duration, description or markers of a timeline.
+
+Capabilities: read, writeProject
+
+Give any of `duration` (seconds), `doc` and `markers` (the WHOLE list of {t, name}, replacing the old one). A duration shorter than the last key, item, card or fade is refused with the pointer of the one that no longer fits (move it with timeline.move_keys / timeline.set_item first). Result: {path, duration, tracks, undo}. Example: timeline.set {"path":"assets/timelines/trailer.timeline.json","duration":45,"markers":[{"t":12,"name":"drop"}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `duration` | number | no | Length of the timeline in seconds. |
+| `doc` | string | no | What the timeline is. |
+| `markers` | array | no | The whole list of markers [{t, name}]. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `timeline.set_item` (modifies state)
+
+Since 0.52.0.
+
+Change keys of an item (move it, change its text, volume, fade...).
+
+Capabilities: read, writeProject
+
+`item` is its index in the track's `items` (sorted by `at`), `set` the keys to change: a value replaces the key, null removes it (back to its default). Changing `at` moves the item and re-sorts the track, so the result says its new index. The result is checked like the whole file: refused with the pointer when it would be invalid. Result: {path, track, item (the new index), undo}. Example: timeline.set_item {"path":"assets/timelines/trailer.timeline.json","track":"titles","item":0,"set":{"at":3,"text":"Coming soon"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `item` | integer | yes | Index of the item in the track's items. |
+| `set` | object | yes | Keys to change; null removes a key. |
+| `extendDuration` | boolean | no | Raise the duration when the item ends after it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.set_keys` (modifies state)
+
+Since 0.52.0.
+
+Add or replace keys of a property track.
+
+Capabilities: read, writeProject
+
+Each key is {t, value, interp?, in?, out?}: a key at an existing time REPLACES that key, any other time adds one; the keys stay sorted. Numbers, vectors, colours and angles interpolate (`interp`: linear, step, bezier with in/out tangents, or an easing such as quadOut); bool, int, enum, asset and rect fields only step. A key past the duration is refused unless `extendDuration` is true. The track must exist (timeline.add_track) and be a property track. Result: {path, track, added, replaced, undo}. Example: timeline.set_keys {"path":"assets/timelines/trailer.timeline.json","track":"camera","keys":[{"t":0,"value":[0,0,10]},{"t":10,"value":[20,0,10],"interp":"quadOut"}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `keys` | array | yes |  |
+| `extendDuration` | boolean | no | Raise the timeline's duration when a key is later than it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.set_track` (modifies state)
+
+Since 0.52.0.
+
+Rename, mute, unmute or re-aim a track.
+
+Capabilities: read, writeProject
+
+Give any of `name` (must stay unique), `muted`, `entity` (property and animation tracks; "" = the Timeline's own entity), `component` and `field` (property tracks: the keys stay, so the new field must take their values). Result: {path, track, name, undo}. Example: timeline.set_track {"path":"assets/timelines/trailer.timeline.json","track":"titles","muted":true}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | The new name. |
+| `muted` | boolean | no | true: the track does nothing but stays in the file. |
+| `entity` | string | no | property, animation: the entity; "" = the Timeline's own. |
+| `component` | string | no | property: the component. |
+| `field` | string | no | property: the field. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `track` | any | yes | The track: its name ("titles") or its index in `tracks` (0). timeline.check and the file show them. |
+
+### `timeline.snap` (modifies state)
+
+Since 0.52.0.
+
+Move cuts, keys and markers onto the beats, bars, half beats or markers of the music.
+
+Capabilities: read, writeProject
+
+Moves the start (`at`) of the items, the time of the property keys and the markers to the nearest point of a grid, keeping every duration. `to` is "beat", "bar" (the first beat of each bar), "half" (every beat and the middle between two) or "marker" (the timeline's own markers). The grid comes from `music` (a .song.json or a sound, through audio.beats), else from the timeline's first music item. `tracks`, `what` and `tolerance` limit what moves; `dryRun` writes nothing. Nothing is written when an item would end past the duration (unless `extendDuration`), two keys would meet, or the parser would refuse the result. Result: {path, to, dryRun, grid, moved, unchanged, farther, snapped: [{track, what, index, from, to}], undo}. Details: docs/animation/ANIMATION_TIMELINE.md, "Cuts on the beat". Example: timeline.snap {"path":"assets/timelines/trailer.timeline.json","to":"bar","tolerance":0.5}
+
+The music starts at `musicAt` seconds on the timeline (default: the `at` of the first music item that plays that file, else 0); `minBpm`, `maxBpm` and `meter` are audio.beats' for a sound. `tracks` names or indexes (default every track except music tracks); `what` is "items", "keys" and/or "markers" (markers move only when `tracks` is not given, and never with `to` "marker"); what is farther than `tolerance` seconds from the grid stays. A point halfway between two grid points goes to the earlier one. Refused (nothing written): an item or key ending past the duration (unless `extendDuration`), two keys of a track on the same time, overlapping fades or music. `undo` is timeline.restore (null on dryRun or when nothing moved). `grid` is {path, source, bpm, meter, beatCount, barCount, points, musicAt, cached} for beat, bar and half, and {markers, points} (the number of markers) for "marker". The beats of one music file are analysed once and kept while the file and the options stay the same, so a `dryRun` followed by the real snap decodes once.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `to` | string ["beat","bar","half","marker"] | yes | What to snap to. |
+| `music` | string | no | Project path of the music (.song.json or a sound). Default: the file of the timeline's first music item. |
+| `musicAt` | number | no | Seconds on the timeline where the music starts (default: the `at` of the music item that plays it, else 0). |
+| `minBpm` | number | no | Sounds only: the slowest tempo to look for (audio.beats). |
+| `maxBpm` | number | no | Sounds only: the fastest tempo to look for (audio.beats). |
+| `meter` | integer | no | Sounds only: beats per bar for `bar` (audio.beats; default 4, 0 guesses). |
+| `tracks` | any | no | Array or null. Tracks to snap, by name or index (default: every track except music tracks). |
+| `what` | array | no | What to move (default: items, keys and markers). |
+| `tolerance` | number | no | Seconds: what is farther than this from the grid stays where it is. |
+| `dryRun` | any | no | Boolean or null (false). Report what would move and write nothing. Default false. |
+| `extendDuration` | any | no | Boolean or null (false). Raise the duration when something ends past it. Default false. |
+| `path` | string | yes | The timeline file (.timeline.json), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## game
+
+### `timeline.state`
+
+Since 0.52.0.
+
+Which timelines play, and where they are.
+
+Capabilities: read
+
+Returns {timelines: [{id, path, playing, ended, time, duration, loop, speed}], count} for the Timeline of `entity`, or for every one. `duration` is 0 until the document has been read (the first step after timeline.play or Timeline.autoplay). Example: timeline.state {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: all of them. |
+
+### `timeline.stop` (modifies state)
+
+Since 0.52.0.
+
+Stop a playing timeline where it is.
+
+Capabilities: read, state
+
+Ends the Timeline of `entity` (without `entity`: every one that plays): its music stops and its cards and fades are removed. What the property tracks wrote stays. No "timeline.ended" event is sent. Example: timeline.stop {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the Timeline. Without it: all of them. |
+
 ## ui
 
 ### `ui.caption` (modifies state)
@@ -12391,6 +12774,28 @@ Capabilities: read, state
 |---|---|---|---|
 | `id` | string | yes | The entity (id or name) with the Vfx, as vfx.play returned it. |
 | `immediate` | boolean | no | Remove it now instead of letting its particles finish. Default false. |
+
+## review
+
+### `video.check` (modifies state)
+
+Since 0.52.0.
+
+Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a store's safe margins, a soundtrack too loud, too quiet, clipping or silent.
+
+Capabilities: read, state
+
+Reads an .avi (a `factoria run --headless --record-video x.avi` recording, which needs nothing) or an .mp4, .mov, .webm, .mkv or .m4v (turned into a temporary .avi by ffmpeg, `factoria setup ffmpeg` installs one) and returns findings, each with its time, the picture that shows it (a PNG with the problem's rectangle drawn, under .factoria/video-check/<name>/ or `out`), the measured value against its limit and the fix. `store` picks the margins, the size the video is seen at and the loudness target. Example: {"path":"trailer.avi","store":"steam","intended":[{"t0":0,"t1":1}]}. Heuristics, not verdicts: docs/DEBUGGING.md, "Checking a recording".
+
+Findings: black, frozen, low_contrast, text_too_small, text_cut_off, outside_title_safe, outside_action_safe, loudness_high, loudness_low, true_peak, clipping, silence. Stores: youtube, steam, app_store, google_play, tiktok, vertical, broadcast; only broadcast has the numbers of a published standard (the broadcast safe areas, action 93 % and titles 90 %, and EBU R128 loudness, -23 LUFS), the others are conventions for the player overlays and a store's own page is the last word. The text detector finds text-LIKE areas, so a busy HUD can be taken for text. `intended` lists the stretches that are meant to be black or still (fades, holds): nothing is reported inside them. The work is bounded by counts: at most maxFrames pictures are analysed (the step grows for a long video), 24 are searched for text, and at most 20 findings of one kind are listed (`notes` says how many more there were). The sound is checked up to its first 300 seconds. A video that is not an .avi is read by ffmpeg at up to 10 pictures a second (never more than maxFrames), scaled to at most 1280 px wide; the copy lives under .factoria/tmp and is deleted afterwards, and it needs the `process` capability. `out` is a project folder for the pictures (needs writeProject; it is not emptied); without it the folder of the same name from an earlier check is emptied first. Returns {path, store, verdict (clean or problems), findingCount, counts (per kind), findings: [{kind, t0, t1, frame, rect, value, limit, message, fix, picture}], integratedLufs, truePeakDb, duration, frames, framesAnalysed, sampleStep, notes, folder, $image (the first finding's picture)}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The recording: an .avi, .mp4, .mov, .webm, .mkv or .m4v, relative to the project or absolute. Path the command reads. |
+| `store` | string | no | Where the video goes: youtube, steam, app_store, google_play, tiktok, vertical or broadcast. Default "youtube". |
+| `intended` | array | no | Stretches (seconds) that are meant to be black or still: fades, cuts to black, holds. Nothing is reported inside them. |
+| `maxFrames` | integer | no | At most this many pictures are analysed; a longer video is sampled. Default 3000. |
+| `out` | string | no | Project folder for the finding pictures (needs writeProject, never inside .git or .factoria). Default .factoria/video-check/<name of the file>/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
 ## world
 
@@ -13645,10 +14050,10 @@ declare module "factoria" {
      */
     range?: number;
     /**
-     * A subtitle for this sound, plain text. It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
+     * A subtitle for this sound, plain text, or an object that reveals it word by word: { words: [{ t: 0, text: "Find" }, { t: 0.4, text: "the" }, { t: 0.7, text: "light" }] } (t is seconds from the moment the sound starts, ascending; the Captions component shows only the words that have started, like a Timeline card's `words`; `text`, when given, must be the words joined with a space; `speaker` and `seconds` there are the options of the same names; captionKey cannot be combined with words). It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
      * @since 0.2.0
      */
-    caption?: string;
+    caption?: string | { text?: string; words: { t: number; text: string }[]; speaker?: string; seconds?: number };
     /**
      * Localization key of the subtitle (docs/LOCALIZATION.md): the line is the translation in the current language and changes with the language while it shows. `caption`, when also given, is the fallback for a key that no string table has.
      * @since 0.2.0
@@ -16205,6 +16610,80 @@ declare module "factoria" {
   }
 
   /**
+   * One Timeline component as timeline.state() and the other timeline calls report it.
+   * @since 0.52.0
+   */
+  export interface TimelineState {
+    /**
+     * The entity's id.
+     * @since 0.52.0
+     */
+    id: string;
+    /**
+     * The document the Timeline plays.
+     * @since 0.52.0
+     */
+    path: string;
+    /**
+     * True while it advances.
+     * @since 0.52.0
+     */
+    playing: boolean;
+    /**
+     * True when a timeline that does not loop reached its end and has not played since.
+     * @since 0.52.0
+     */
+    ended: boolean;
+    /**
+     * Seconds into the timeline (rounded to milliseconds).
+     * @since 0.52.0
+     */
+    time: number;
+    /**
+     * Length of the document in seconds; 0 until the first step after it was started.
+     * @since 0.52.0
+     */
+    duration: number;
+    /**
+     * Whether it starts again at the end.
+     * @since 0.52.0
+     */
+    loop: boolean;
+    /**
+     * Timeline.speed.
+     * @since 0.52.0
+     */
+    speed: number;
+  }
+
+  /**
+   * Timeline documents (*.timeline.json, docs/animation/ANIMATION_TIMELINE.md): tracks on one time line (entity and camera moves, cards, fades, sounds, music, events, commands). The same as the timeline.* commands; the timeline follows the game clock in fixed steps.
+   * @since 0.52.0
+   */
+  export interface TimelineAPI {
+    /**
+     * Plays a timeline from its start (or from `options.from` seconds; its items at that time fire, the ones before do not). `target` is an Entity with a Timeline component (or its id), or the path of a document (a string ending in ".timeline.json"): a path plays it on the Timeline entity that already has it, or on one the call makes. Without a target it is the only Timeline of the scene. `loop` replaces Timeline.loop. The file is read and checked now: an unreadable or invalid one throws with the JSON pointer of the problem. At its end it sends the game event "timeline.ended" {id, path, time}, so a script can wait for it with world.on.
+     * @since 0.52.0
+     */
+    play(target?: Entity | string, options?: { from?: number; loop?: boolean }): TimelineState;
+    /**
+     * Stops a timeline where it is (every playing one without an argument): its music stops and its cards and fades go. What its property tracks wrote stays. No "timeline.ended" event.
+     * @since 0.52.0
+     */
+    stop(entity?: Entity | string): void;
+    /**
+     * Moves a timeline to `t` seconds (clamped to its length). Its property tracks, cards and fades show that time at the next step; no sound, event or command of the time skipped fires.
+     * @since 0.52.0
+     */
+    seek(t: number, entity?: Entity | string): TimelineState;
+    /**
+     * The Timeline components of the scene (or of `entity`): id, path, playing, ended, time, duration, loop, speed.
+     * @since 0.52.0
+     */
+    state(entity?: Entity | string): TimelineState[];
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -16563,10 +17042,10 @@ declare module "factoria" {
      */
     speak(text: string, opts?: { interrupt?: boolean }): void;
     /**
-     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. Same as the ui.caption command. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }).
+     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. `words` ([{ t, text }], t in seconds from now, ascending, each before `seconds`) reveals the line word by word: only the words that have started show, and `text` is then "" (the words joined with a space). The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. The ui.caption command has no words. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }); ui.caption("", 2, { words: [{ t: 0, text: "Watch" }, { t: 0.5, text: "out!" }] }).
      * @since 0.2.0
      */
-    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string }): void;
+    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string; words?: { t: number; text: string }[] }): void;
     /**
      * Removes every caption now, also the ones of sounds that still play (the sounds are not stopped). Same as the ui.clear_captions command.
      * @since 0.2.0
@@ -18070,6 +18549,12 @@ declare module "factoria" {
    * @since 0.17.0
    */
   export const vfx: VfxAPI;
+
+  /**
+   * Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call.
+   * @since 0.52.0
+   */
+  export const timeline: TimelineAPI;
 
   /**
    * Game UI events and focus, text measurement.
@@ -24048,6 +24533,49 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
+   * A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. Property tracks move any field of any entity (a camera track moves the Camera component), animation items start clips, and cards (text), fades, sounds, music, events for scripts and a few commands happen at their time. `autoplay` starts it when the scene starts, or set `playing` to true (also `timeline.play`, and `fa.timeline.play()` in scripts); `factoria run --record-video` records it. Entity names in the document are resolved from this entity down (or by id). The time follows the game clock (it pauses with time.scale 0) and uses no clock or random numbers of its own: the same timeline at the same steps does the same on every run.
+   * 
+   * Category: 2D
+   * @since 0.52.0
+   */
+  export interface TimelineComponent {
+    /**
+     * Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A file that is missing or has errors is logged once, with the JSON pointer of the first problem, and nothing plays. (asset path: timeline)
+     * @since 0.52.0
+     */
+    path: string;
+    /**
+     * True: the timeline starts by itself the first time the system sees this entity active (scene start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true.
+     * @since 0.52.0
+     */
+    autoplay: boolean;
+    /**
+     * True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the game event "timeline.ended", holds its last picture and `playing` becomes false.
+     * @since 0.52.0
+     */
+    loop: boolean;
+    /**
+     * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false).
+     * @since 0.52.0
+     */
+    speed: number;
+    /**
+     * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends.
+     * @since 0.52.0
+     */
+    playing: boolean;
+    /**
+     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`.
+     * @since 0.52.0
+     */
+    time: number;
+    /**
+     * Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only.
+     * @since 0.52.0
+     */
+    readonly duration: number;
+  }
+  /**
    * A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. The camera is rendered into an image of the size of the rectangle (its aspect follows it; Camera.viewport is ignored) before the frame's UI is drawn, then that image is drawn in the rectangle. Give the camera primary = false, or it also draws in the main view; the camera and the widget must both be active. The background is drawn at `layer`, the picture at `layer` + 1: a widget meant to sit over the picture needs a layer of at least `layer` + 2. Camera.lighting = "studio" lights it with its own key, fill and rim lights, wherever it stands. bloom and colorFilter of the camera's PostProcess are ignored (the frame has one set of post effects). A pointer press, drag, release and the wheel over it are the game event `ui.viewPointer` ({id, phase, x, y, u, v, dx, dy, wheel}; `ui.on("viewPointer", fn)` in scripts) so a script can turn what it shows. It is a widget for hit-testing (it blocks clicks to the world below it) but is not focusable. Costs one more render pass per view per frame, and the image per view: keep it as small as the picture needs (see `resolution`). Defaults: 320 x 240, no background colour.
    * 
    * Category: UI
@@ -25762,6 +26290,7 @@ declare module "factoria" {
     Captions: CaptionsComponent;
     Video: VideoComponent;
     Vfx: VfxComponent;
+    Timeline: TimelineComponent;
     CameraView: CameraViewComponent;
     Chart: ChartComponent;
     Script: ScriptComponent;
@@ -25835,6 +26364,7 @@ declare module "factoria" {
     Captions: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; maxLines?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; font?: string; fontSize?: number; textColor?: ColorLike; speakerColor?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; spacing?: number };
     Video: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; path?: string; autoplay?: boolean; loop?: boolean; volume?: number; bus?: string; fit?: "contain" | "cover" | "stretch"; tint?: ColorLike; playing?: boolean; time?: number };
     Vfx: { effect?: string; autoplay?: boolean; playing?: boolean; loop?: boolean; autoDestroy?: boolean; speed?: number; time?: number };
+    Timeline: { path?: string; autoplay?: boolean; loop?: boolean; speed?: number; playing?: boolean; time?: number };
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };

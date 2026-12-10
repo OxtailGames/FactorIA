@@ -50,7 +50,16 @@ bool CaptionList::update(World& world, const I18n& i18n, const std::function<boo
         const std::size_t maxLines = static_cast<std::size_t>(std::max(1, c.maxLines));
         Json out = Json::array();
         for (std::size_t i = lines_.size() > maxLines ? lines_.size() - maxLines : 0; i < lines_.size(); ++i)
-            out.push_back(Json::object({{"text", lines_[i].text}, {"speaker", lines_[i].speaker}}));
+            if (lines_[i].words.empty()) {
+                out.push_back(Json::object({{"text", lines_[i].text}, {"speaker", lines_[i].speaker}}));
+            } else {
+                std::string shown;
+                for (const CaptionWord& w : lines_[i].words) {
+                    if (lines_[i].startsAt + w.t > now) break;
+                    shown += (shown.empty() ? "" : " ") + w.text;
+                }
+                if (!shown.empty()) out.push_back(Json::object({{"text", shown}, {"speaker", lines_[i].speaker}}));
+            }
         if (out != c.lines) {
             c.lines = std::move(out);
             changed = true;

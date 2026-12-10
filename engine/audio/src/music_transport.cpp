@@ -203,8 +203,9 @@ std::string section_list(const MusicMap& m) {
 }
 }  // namespace
 
-bool MusicTransport::start(std::shared_ptr<const MusicSource> src, int section, float intensity, std::string* error) {
-    const bool ok = start(src.get(), section, intensity, error);
+bool MusicTransport::start(std::shared_ptr<const MusicSource> src, int section, float intensity, std::string* error,
+                           double startFrame) {
+    const bool ok = start(src.get(), section, intensity, error, startFrame);
     if (ok) hold(src);
     return ok;
 }
@@ -226,7 +227,18 @@ bool MusicTransport::check_start(const MusicSource* src, int section, std::strin
     return true;
 }
 
-bool MusicTransport::start(const MusicSource* src, int section, float intensity, std::string* error) {
+double MusicTransport::start_position(const MusicSource* src, double startFrame, bool loop) {
+    const MusicMap& m = src->map;
+    double pos = startFrame;
+    if (loop && m.hasLoop && pos >= m.loopEnd && m.loopEnd > m.loopStart)
+        pos = m.loopStart + std::fmod(pos - m.loopStart, m.loopEnd - m.loopStart);
+    else if (loop && !m.hasLoop && m.playEnd > 0.0)
+        pos = std::fmod(pos, m.playEnd);
+    return std::min(pos, m.playEnd);
+}
+
+bool MusicTransport::start(const MusicSource* src, int section, float intensity, std::string* error,
+                           double startFrame) {
     if (!src || src->stems.empty()) {
         if (error) *error = "the song has no audio to play";
         return false;
@@ -237,7 +249,9 @@ bool MusicTransport::start(const MusicSource* src, int section, float intensity,
     }
     const MusicMap& m = src->map;
     double pos = 0.0;
-    if (section >= 0) {
+    if (startFrame >= 0.0 && std::isfinite(startFrame)) {
+        pos = start_position(src, startFrame, loop_);
+    } else if (section >= 0) {
         if (section >= int(m.sections.size()) || m.sections[std::size_t(section)].firstSpan < 0) {
             if (error) *error = "the section is not in the song";
             return false;

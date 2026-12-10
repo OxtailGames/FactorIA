@@ -215,3 +215,90 @@ TEST_CASE("captions: without a Captions entity captions are tracked but nothing 
     CHECK(drawn(e).empty());
     e.shutdown();
 }
+
+TEST_CASE("captions: words are revealed at their world times, from the start of the line") {
+    TempProject p("words");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.step(3);  // the line starts after some time has passed: word times count from its start
+    const double start = e.world().time();
+    eval(e, "ui.caption('', 2, { speaker: 'Mara', words: [{ t: 0, text: 'Find' }, { t: 0.5, text: 'the' }, { t: 1, "
+            "text: 'light' }] })");
+    CHECK(e.captions().lines()[0].text == "Find the light");  // game.captions() lists the whole line
+    CHECK(drawn(e).empty());                                  // nothing has been drawn yet
+    e.step(1);
+    REQUIRE(drawn(e).size() == 1);
+    CHECK(drawn(e)[0]["text"] == "Find");
+    CHECK(drawn(e)[0]["speaker"] == "Mara");
+    while (e.world().time() < start + 0.5 - 1e-9) {
+        CHECK(drawn(e)[0]["text"] == "Find");
+        e.step(1);
+    }
+    e.step(1);  // update runs with the clock past 0.5 s
+    CHECK(drawn(e)[0]["text"] == "Find the");
+    while (e.world().time() < start + 1.0 + 0.1) e.step(1);
+    CHECK(drawn(e)[0]["text"] == "Find the light");
+    while (e.world().time() < start + 2.0 + 0.1) e.step(1);
+    CHECK(drawn(e).empty());  // the line ended
+    e.shutdown();
+}
+
+TEST_CASE(
+    "captions: a line whose first word starts later shows nothing until then; a sound's caption takes words too") {
+    TempProject p("words_audio");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const double start = e.world().time();
+    eval(e, "audio.play('assets/sfx/line.wav', { caption: { words: [{ t: 0.2, text: 'Hello' }, { t: 0.4, text: 'there' "
+            "}], seconds: 3 } })");  // `seconds` makes the line independent of how long the sound is
+    e.step(1);
+    CHECK(drawn(e).empty());
+    while (e.world().time() < start + 0.25) e.step(1);
+    REQUIRE(drawn(e).size() == 1);
+    CHECK(drawn(e)[0]["text"] == "Hello");
+    while (e.world().time() < start + 0.45) e.step(1);
+    CHECK(drawn(e)[0]["text"] == "Hello there");
+    CHECK(e.captions().lines()[0].source == "audio:assets/sfx/line.wav");
+    // The old forms are unchanged: a plain string shows whole.
+    eval(e, "ui.caption('Plain', 5)");
+    e.step(1);
+    CHECK(drawn(e).back()["text"] == "Plain");
+    e.shutdown();
+}
+
+TEST_CASE("captions: a word list that is not ascending, past the end or malformed is refused with the fix") {
+    TempProject p("words_errors");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    auto fails = [&](const std::string& code, const std::string& needle) {
+        auto r = e.commands().call("script.eval", Json::object({{"code", code}}));
+        INFO(code << " -> " << r.error.dump());
+        CHECK_FALSE(r.ok);
+        CHECK(r.error.dump().find(needle) != std::string::npos);
+    };
+    fails("ui.caption('', 2, { words: [{ t: 1, text: 'a' }, { t: 0.5, text: 'b' }] })", "ascending");
+    fails("ui.caption('', 2, { words: [{ t: 0, text: 'a' }, { t: 2, text: 'b' }] })", "would never show");
+    fails("ui.caption('', 2, { words: [] })", "non-empty array");
+    fails("ui.caption('', 2, { words: [{ t: 0 }] })", "non-empty text");
+    fails("ui.caption('x', 2, { words: [{ t: 0, text: 'a' }] })", "say different things");
+    fails("audio.play('assets/sfx/line.wav', { caption: { words: [{ t: 1, text: 'a' }, { t: 0, text: 'b' }] } })",
+          "ascending");
+    fails("audio.play('assets/sfx/line.wav', { caption: { words: [{ t: 0, text: 'a' }, { t: 3, text: 'b' }], seconds: "
+          "3 } })",
+          "would never show");
+    fails("audio.play('assets/sfx/line.wav', { caption: { words: [{ t: 0, text: 'a' }], speed: 2 } })", "unknown key");
+    // The caps of a Timeline card: 400 words, 4000 bytes of text.
+    fails("ui.caption('', 100, { words: Array.from({ length: 401 }, (_, i) => ({ t: i * 0.1, text: 'w' })) })",
+          "at most 400 words");
+    fails("ui.caption('', 100, { words: [{ t: 0, text: 'x'.repeat(4001) }] })", "at most 4000 bytes");
+    fails("ui.caption('', 100, { words: Array.from({ length: 300 }, (_, i) => ({ t: i * 0.1, text: 'abcdefghijklmn' "
+          "})) })",
+          "at most 4000 bytes");
+    CHECK(e.captions().size() == 0);  // nothing was added by a refused call
+    eval(e, "ui.caption('', 100, { words: Array.from({ length: 400 }, (_, i) => ({ t: i * 0.1, text: 'w' })) })");
+    CHECK(e.captions().size() == 1);  // exactly 400 words is allowed
+    e.shutdown();
+}

@@ -106,7 +106,16 @@ Command make_run_command() {
          "Headless: write every frame (drawn at --render-scale, at the project's fixedHz fps) and the audio to a "
          "video. .avi (Motion-JPEG + PCM) needs nothing; .mp4 (H.264 + AAC) needs ffmpeg (FACTORIA_FFMPEG, "
          "publish.ffmpeg in ~/.factoria/export.json, or PATH). Relative to the current directory. Prints its progress "
-         "(frames written of the total) on stderr about every tenth of the run."},
+         "(frames written of the total) on stderr about every tenth of the run. A video that reaches the 2 GB limit of "
+         "an AVI "
+         "is closed with the frames it has, the report says `videoCutAtFrame`, and the run exits with code 2."},
+        {"timeline", "FILE",
+         "Headless: play this timeline document (*.timeline.json, docs/animation/ANIMATION_TIMELINE.md) from frame 0. "
+         "Without "
+         "--frames the run ends when the timeline does, so `factoria run --headless --timeline "
+         "assets/trailer.timeline.json "
+         "--record-video trailer.avi` records the whole trailer. Project path of the file; the entities it names are "
+         "checked first."},
         {"seed", "N", "World RNG seed (default 1)."},
         kDateFlag,
         {"allow-script-errors", "", "Headless: exit 0 even if scripts raised errors."},
@@ -158,7 +167,7 @@ Command make_run_command() {
         if (!a.has("headless")) {
             for (const char* f :
                  {"frames", "input", "screenshot-at", "render-scale", "screenshot-simulate", "screenshot-pattern",
-                  "state-out", "record-audio", "record-video", "render-all", "persist-storage"})
+                  "state-out", "record-audio", "record-video", "render-all", "persist-storage", "timeline"})
                 if (a.has(f))
                     throw UsageError(std::string("--") + f + " only works with --headless.", "Add --headless.");
             cfg.headless = false;
@@ -168,6 +177,10 @@ Command make_run_command() {
         HeadlessRunOptions ho;
         ho.frames = a.integer("frames", 60);
         if (ho.frames < 0) throw UsageError("--frames must be >= 0.");
+        if (a.has("timeline")) {
+            ho.timeline = a.str("timeline");
+            ho.framesFromTimeline = !a.has("frames");
+        }
         // Input files: the current directory first, then the project. Output files: relative to the current directory.
         if (a.has("input")) ho.inputReplayPath = resolve_input_path(a.str("input"), dir, "the --input file");
         if (a.has("screenshot-at")) ho.screenshotFrames = parse_frame_list(a.str("screenshot-at"));

@@ -110,6 +110,7 @@ bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
         notify("Stop the game before saving cells (play-mode changes are temporary).", 1);
         return false;
     }
+    timeline_unpose();  // the cell files take the entities' own values, not a timeline preview's
     const CellSaveReport rep = cells_.save(world(), only, i, j);
     cellsUi_.rowsKey = INT64_MIN;
     if (!rep.ok) {

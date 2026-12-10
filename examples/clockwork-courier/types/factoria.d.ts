@@ -1096,10 +1096,10 @@ declare module "factoria" {
      */
     range?: number;
     /**
-     * A subtitle for this sound, plain text. It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
+     * A subtitle for this sound, plain text, or an object that reveals it word by word: { words: [{ t: 0, text: "Find" }, { t: 0.4, text: "the" }, { t: 0.7, text: "light" }] } (t is seconds from the moment the sound starts, ascending; the Captions component shows only the words that have started, like a Timeline card's `words`; `text`, when given, must be the words joined with a space; `speaker` and `seconds` there are the options of the same names; captionKey cannot be combined with words). It shows on the Captions component while the sound plays and goes when the sound ends or is stopped (audio.stop, audio.stopAll). With no Captions entity it is only tracked (game.captions() in tests). Use captionKey for a text that follows the language.
      * @since 0.2.0
      */
-    caption?: string;
+    caption?: string | { text?: string; words: { t: number; text: string }[]; speaker?: string; seconds?: number };
     /**
      * Localization key of the subtitle (docs/LOCALIZATION.md): the line is the translation in the current language and changes with the language while it shows. `caption`, when also given, is the fallback for a key that no string table has.
      * @since 0.2.0
@@ -3656,6 +3656,80 @@ declare module "factoria" {
   }
 
   /**
+   * One Timeline component as timeline.state() and the other timeline calls report it.
+   * @since 0.52.0
+   */
+  export interface TimelineState {
+    /**
+     * The entity's id.
+     * @since 0.52.0
+     */
+    id: string;
+    /**
+     * The document the Timeline plays.
+     * @since 0.52.0
+     */
+    path: string;
+    /**
+     * True while it advances.
+     * @since 0.52.0
+     */
+    playing: boolean;
+    /**
+     * True when a timeline that does not loop reached its end and has not played since.
+     * @since 0.52.0
+     */
+    ended: boolean;
+    /**
+     * Seconds into the timeline (rounded to milliseconds).
+     * @since 0.52.0
+     */
+    time: number;
+    /**
+     * Length of the document in seconds; 0 until the first step after it was started.
+     * @since 0.52.0
+     */
+    duration: number;
+    /**
+     * Whether it starts again at the end.
+     * @since 0.52.0
+     */
+    loop: boolean;
+    /**
+     * Timeline.speed.
+     * @since 0.52.0
+     */
+    speed: number;
+  }
+
+  /**
+   * Timeline documents (*.timeline.json, docs/animation/ANIMATION_TIMELINE.md): tracks on one time line (entity and camera moves, cards, fades, sounds, music, events, commands). The same as the timeline.* commands; the timeline follows the game clock in fixed steps.
+   * @since 0.52.0
+   */
+  export interface TimelineAPI {
+    /**
+     * Plays a timeline from its start (or from `options.from` seconds; its items at that time fire, the ones before do not). `target` is an Entity with a Timeline component (or its id), or the path of a document (a string ending in ".timeline.json"): a path plays it on the Timeline entity that already has it, or on one the call makes. Without a target it is the only Timeline of the scene. `loop` replaces Timeline.loop. The file is read and checked now: an unreadable or invalid one throws with the JSON pointer of the problem. At its end it sends the game event "timeline.ended" {id, path, time}, so a script can wait for it with world.on.
+     * @since 0.52.0
+     */
+    play(target?: Entity | string, options?: { from?: number; loop?: boolean }): TimelineState;
+    /**
+     * Stops a timeline where it is (every playing one without an argument): its music stops and its cards and fades go. What its property tracks wrote stays. No "timeline.ended" event.
+     * @since 0.52.0
+     */
+    stop(entity?: Entity | string): void;
+    /**
+     * Moves a timeline to `t` seconds (clamped to its length). Its property tracks, cards and fades show that time at the next step; no sound, event or command of the time skipped fires.
+     * @since 0.52.0
+     */
+    seek(t: number, entity?: Entity | string): TimelineState;
+    /**
+     * The Timeline components of the scene (or of `entity`): id, path, playing, ended, time, duration, loop, speed.
+     * @since 0.52.0
+     */
+    state(entity?: Entity | string): TimelineState[];
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -4014,10 +4088,10 @@ declare module "factoria" {
      */
     speak(text: string, opts?: { interrupt?: boolean }): void;
     /**
-     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. Same as the ui.caption command. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }).
+     * Shows a subtitle line on the Captions component for `seconds` (default 3) of the game clock, for dialogue or hints that have no sound file; a sound's own subtitle is audio.play(path, { caption }). With `key` (a localization key) the line is the translation and follows a language change while it shows; `text` is then the fallback and may be "". `speaker` is a name drawn before the line. `words` ([{ t, text }], t in seconds from now, ascending, each before `seconds`) reveals the line word by word: only the words that have started show, and `text` is then "" (the words joined with a space). The newest Captions.maxLines lines show, the oldest drop first. Without a Captions entity the line is only tracked and the log says so once. The ui.caption command has no words. Example: ui.caption("Watch out!", 2, { speaker: "Mara" }); ui.caption("", 2, { words: [{ t: 0, text: "Watch" }, { t: 0.5, text: "out!" }] }).
      * @since 0.2.0
      */
-    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string }): void;
+    caption(text: string, seconds?: number, opts?: { key?: string; speaker?: string; words?: { t: number; text: string }[] }): void;
     /**
      * Removes every caption now, also the ones of sounds that still play (the sounds are not stopped). Same as the ui.clear_captions command.
      * @since 0.2.0
@@ -5521,6 +5595,12 @@ declare module "factoria" {
    * @since 0.17.0
    */
   export const vfx: VfxAPI;
+
+  /**
+   * Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call.
+   * @since 0.52.0
+   */
+  export const timeline: TimelineAPI;
 
   /**
    * Game UI events and focus, text measurement.
@@ -11499,6 +11579,49 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
+   * A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. Property tracks move any field of any entity (a camera track moves the Camera component), animation items start clips, and cards (text), fades, sounds, music, events for scripts and a few commands happen at their time. `autoplay` starts it when the scene starts, or set `playing` to true (also `timeline.play`, and `fa.timeline.play()` in scripts); `factoria run --record-video` records it. Entity names in the document are resolved from this entity down (or by id). The time follows the game clock (it pauses with time.scale 0) and uses no clock or random numbers of its own: the same timeline at the same steps does the same on every run.
+   * 
+   * Category: 2D
+   * @since 0.52.0
+   */
+  export interface TimelineComponent {
+    /**
+     * Project path of the timeline document, e.g. "assets/timelines/trailer.timeline.json". Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A file that is missing or has errors is logged once, with the JSON pointer of the first problem, and nothing plays. (asset path: timeline)
+     * @since 0.52.0
+     */
+    path: string;
+    /**
+     * True: the timeline starts by itself the first time the system sees this entity active (scene start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or `scene.set_component` sets `playing` to true.
+     * @since 0.52.0
+     */
+    autoplay: boolean;
+    /**
+     * True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the game event "timeline.ended", holds its last picture and `playing` becomes false.
+     * @since 0.52.0
+     */
+    loop: boolean;
+    /**
+     * Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 is clamped to that range (0 does not pause: set `playing` to false).
+     * @since 0.52.0
+     */
+    speed: number;
+    /**
+     * Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false to pause (the music of the timeline is silenced until it plays again; a sound already playing finishes). Becomes false when a timeline that does not loop ends.
+     * @since 0.52.0
+     */
+    playing: boolean;
+    /**
+     * Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the property tracks, cards and fades jump there and no sound, event or command in between fires; music that should be playing there starts as far into its file or song as the time is past the item's `at`.
+     * @since 0.52.0
+     */
+    time: number;
+    /**
+     * Runtime: length of the timeline in seconds, from the document; 0 until the document is read. Read-only.
+     * @since 0.52.0
+     */
+    readonly duration: number;
+  }
+  /**
    * A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. The camera is rendered into an image of the size of the rectangle (its aspect follows it; Camera.viewport is ignored) before the frame's UI is drawn, then that image is drawn in the rectangle. Give the camera primary = false, or it also draws in the main view; the camera and the widget must both be active. The background is drawn at `layer`, the picture at `layer` + 1: a widget meant to sit over the picture needs a layer of at least `layer` + 2. Camera.lighting = "studio" lights it with its own key, fill and rim lights, wherever it stands. bloom and colorFilter of the camera's PostProcess are ignored (the frame has one set of post effects). A pointer press, drag, release and the wheel over it are the game event `ui.viewPointer` ({id, phase, x, y, u, v, dx, dy, wheel}; `ui.on("viewPointer", fn)` in scripts) so a script can turn what it shows. It is a widget for hit-testing (it blocks clicks to the world below it) but is not focusable. Costs one more render pass per view per frame, and the image per view: keep it as small as the picture needs (see `resolution`). Defaults: 320 x 240, no background colour.
    * 
    * Category: UI
@@ -13213,6 +13336,7 @@ declare module "factoria" {
     Captions: CaptionsComponent;
     Video: VideoComponent;
     Vfx: VfxComponent;
+    Timeline: TimelineComponent;
     CameraView: CameraViewComponent;
     Chart: ChartComponent;
     Script: ScriptComponent;
@@ -13286,6 +13410,7 @@ declare module "factoria" {
     Captions: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; maxLines?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; font?: string; fontSize?: number; textColor?: ColorLike; speakerColor?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; spacing?: number };
     Video: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; path?: string; autoplay?: boolean; loop?: boolean; volume?: number; bus?: string; fit?: "contain" | "cover" | "stretch"; tint?: ColorLike; playing?: boolean; time?: number };
     Vfx: { effect?: string; autoplay?: boolean; playing?: boolean; loop?: boolean; autoDestroy?: boolean; speed?: number; time?: number };
+    Timeline: { path?: string; autoplay?: boolean; loop?: boolean; speed?: number; playing?: boolean; time?: number };
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };

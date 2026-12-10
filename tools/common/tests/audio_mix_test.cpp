@@ -371,3 +371,98 @@ TEST_CASE("assets.check_mix: when every sound is a recipe input the note says th
     CHECK(r.result["note"].get<std::string>().find("skipped") != std::string::npos);
     CHECK(r.result["note"].get<std::string>().find("No sounds found") == std::string::npos);
 }
+
+// ---- audio.beats ------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// Decaying 1 kHz hits every `period` seconds from `offset`, `seconds` long.
+std::vector<double> hits(double period, double seconds, double offset = 0.0) {
+    std::vector<double> x(std::size_t(seconds * kRate), 0.0);
+    for (double at = offset; at < seconds - 0.2; at += period)
+        for (std::size_t i = 0; i < std::size_t(0.1 * kRate); ++i) {
+            const std::size_t k = std::size_t(at * kRate) + i;
+            if (k < x.size())
+                x[k] += 0.5 * std::exp(-double(i) / kRate / 0.015) * std::sin(2.0 * kPiD * 1000.0 * double(i) / kRate);
+        }
+    return x;
+}
+
+}  // namespace
+
+TEST_CASE("audio.beats: a meter that is not a whole number is refused, not cut to one") {
+    Project p;
+    p.write("assets/music/clicks.wav", wav_of(hits(0.5, 14.0, 0.2)));
+    for (double meter : {2.5, 0.9, 3.01}) {
+        CommandResult r = p.registry.call("audio.beats", {{"path", "assets/music/clicks.wav"}, {"meter", meter}});
+        INFO(meter);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["message"].get<std::string>().find("meter") != std::string::npos);
+        CHECK_FALSE(r.error["hint"].get<std::string>().empty());
+    }
+    CHECK(p.registry.call("audio.beats", {{"path", "assets/music/clicks.wav"}, {"meter", 3.0}}).ok);
+}
+
+TEST_CASE("audio.beats: the beats and bars of a click track, in seconds rounded to the millisecond") {
+    Project p;
+    p.write("assets/music/clicks.wav", wav_of(hits(0.5, 14.0, 0.2)));
+    CommandResult r = p.registry.call("audio.beats", {{"path", "assets/music/clicks.wav"}, {"meter", 4}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["source"] == "audio");
+    CHECK(r.result["exact"] == false);
+    CHECK(r.result["bpm"].get<double>() == doctest::Approx(120.0).epsilon(0.01));
+    CHECK(r.result["confidence"].get<double>() > 0.5);
+    CHECK(r.result["meter"] == 4);
+    REQUIRE(r.result["beats"].size() >= 20);
+    CHECK(std::abs(r.result["beats"][0].get<double>() - 0.2) < 0.015);
+    CHECK(std::abs(r.result["beats"][1].get<double>() - 0.7) < 0.015);
+    CHECK(r.result["beatCount"] == r.result["beats"].size());
+    CHECK(r.result["barCount"] == r.result["bars"].size());
+    CHECK(r.result["bars"].size() * 4 >= r.result["beats"].size() - 3);
+    const double first = r.result["beats"][0].get<double>();
+    CHECK(std::round(first * 1000.0) / 1000.0 == first);
+    CHECK(r.result["truncated"] == false);
+}
+
+TEST_CASE("audio.beats: a song gives the exact grid, and says which options it ignored") {
+    Project p;
+    p.write("assets/music/t.song.json",
+            R"({"format": "factoria.song/1", "tempo": 90, "meter": "3/4", "key": "C", "mode": "major",
+                "tracks": {"lead": {"instrument": "keys", "patterns": {"a": "C4:4 E4 G4"}}},
+                "sections": [{"name": "main", "play": {"lead": "a*4"}}]})");
+    CommandResult r =
+        p.registry.call("audio.beats", {{"path", "assets/music/t.song.json"}, {"meter", 4}, {"minBpm", 80}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["source"] == "song");
+    CHECK(r.result["exact"] == true);
+    CHECK(r.result["confidence"] == 1.0);
+    CHECK(r.result["bpm"].get<double>() == doctest::Approx(90.0));
+    CHECK(r.result["meter"] == 3);  // the song's, not the 4 asked for
+    REQUIRE(r.result["beats"].size() == 12);
+    REQUIRE(r.result["bars"].size() == 4);
+    CHECK(r.result["beats"][1].get<double>() == doctest::Approx(60.0 / 90.0).epsilon(1e-3));
+    CHECK(r.result["bars"][1].get<double>() == doctest::Approx(3 * 60.0 / 90.0).epsilon(1e-3));
+    REQUIRE(r.result["ignored"].size() == 2);
+}
+
+TEST_CASE("audio.beats: silence has no beats and says why; bad arguments say what to use") {
+    Project p;
+    p.write("assets/music/silent.wav", wav_of(std::vector<double>(std::size_t(8 * kRate), 0.0)));
+    p.write("assets/music/clicks.wav", wav_of(hits(0.5, 8.0)));
+    CommandResult r = p.registry.call("audio.beats", {{"path", "assets/music/silent.wav"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["beats"].empty());
+    CHECK(r.result["bars"].empty());
+    CHECK(r.result["message"].get<std::string>().find("silent") != std::string::npos);
+
+    for (const Json& bad : {Json{{"path", "assets/music/clicks.wav"}, {"minBpm", 150}, {"maxBpm", 160}},
+                            Json{{"path", "assets/music/clicks.wav"}, {"meter", 1}},
+                            Json{{"path", "assets/music/clicks.wav"}, {"minBpm", "fast"}},
+                            Json{{"path", "assets/music/clicks.wav"}, {"minBpm", 5}},
+                            Json{{"path", "assets/music/clicks.wav"}, {"bmp", 120}},
+                            Json{{"path", "assets/readme.txt"}}, Json{{"path", "assets/music/missing.wav"}},
+                            Json{{"path", "assets/music/missing.song.json"}}, Json::object()}) {
+        CommandResult e = p.registry.call("audio.beats", bad);
+        CHECK_MESSAGE(!e.ok, bad.dump());
+    }
+}

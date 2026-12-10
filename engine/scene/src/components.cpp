@@ -4477,6 +4477,51 @@ void register_builtin_components(TypeRegistry& r) {
         .runtime_only()
         .read_only();
 
+    r.add<Timeline>(
+         "Timeline",
+         "A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a "
+         "*.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. Property "
+         "tracks move any field of any entity (a camera track moves the Camera component), animation items start "
+         "clips, and cards (text), fades, sounds, music, events for scripts and a few commands happen at their time. "
+         "`autoplay` starts it when the scene starts, or set `playing` to true (also `timeline.play`, and "
+         "`fa.timeline.play()` in scripts); `factoria run --record-video` records it. Entity names in the document are "
+         "resolved from this entity down (or by id). The time follows the game clock (it pauses with time.scale 0) and "
+         "uses no clock or random numbers of its own: the same timeline at the same steps does the same on every run.",
+         "2D")
+        .asset_field("path", &Timeline::path, "timeline",
+                     "Project path of the timeline document, e.g. \"assets/timelines/trailer.timeline.json\". "
+                     "Changing it reads that document and goes back to time 0 (it plays on when `playing` is true). A "
+                     "file that is missing or has errors is logged once, with the JSON pointer of the first problem, "
+                     "and nothing plays.")
+        .field("autoplay", &Timeline::autoplay,
+               "True: the timeline starts by itself the first time the system sees this entity active (scene "
+               "start, or spawn); it needs a `path`. False (default): it waits until `timeline.play`, a script or "
+               "`scene.set_component` sets `playing` to true.")
+        .field("loop", &Timeline::loop,
+               "True: at the end the timeline starts again from the beginning (the items at time 0 fire again); a "
+               "timeline shorter than 0.1 s plays once instead (logged once). False (default): it ends, sends the "
+               "game event \"timeline.ended\", holds its last picture and `playing` becomes false.")
+        .field("speed", &Timeline::speed,
+               "Speed of the timeline: 1 (default) = as written, 2 = twice as fast, 0.5 = half. It scales every "
+               "track together; the sounds and animations it starts keep their own speed. A value outside 0.05 .. 20 "
+               "is clamped to that range (0 does not pause: set `playing` to false).")
+        .range(0.05f, 20)
+        .field("playing", &Timeline::playing,
+               "Runtime: true while the timeline advances. Set true to play (from the start when it had ended), false "
+               "to pause (the music of the timeline is silenced until it plays again; a sound already playing "
+               "finishes). Becomes false when a timeline that does not loop ends.")
+        .runtime_only()
+        .field("time", &Timeline::time,
+               "Runtime: seconds into the timeline, 0 .. duration. Assign to seek (or call `timeline.seek`): the "
+               "property tracks, cards and fades jump there and no sound, event or command in between fires; music "
+               "that should be playing there starts as far into its file or song as the time is past the item's `at`.")
+        .runtime_only()
+        .range(0, 1000000)
+        .field("duration", &Timeline::duration,
+               "Runtime: length of the timeline in seconds, from the document; 0 until the document is read.")
+        .runtime_only()
+        .read_only();
+
     {
         auto cv = r.add<CameraView>(
             "CameraView",

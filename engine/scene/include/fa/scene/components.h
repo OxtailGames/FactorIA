@@ -1116,6 +1116,56 @@ struct Vfx {
     VfxRuntime rt;
 };
 
+// ------------------------------------------------------------ timeline ---
+struct TimelineDoc;  // a timeline document (timeline.h)
+
+// What the timeline system (timeline.h) keeps per Timeline at run time. Never serialized. Copying it gives an EMPTY state (a copy
+// starts its timeline again), moving it keeps the state.
+struct TimelineRuntime {
+    TimelineRuntime() = default;
+    TimelineRuntime(const TimelineRuntime&) {}
+    TimelineRuntime& operator=(const TimelineRuntime& o) {
+        if (this != &o) *this = TimelineRuntime();
+        return *this;
+    }
+    TimelineRuntime(TimelineRuntime&&) noexcept = default;
+    TimelineRuntime& operator=(TimelineRuntime&&) noexcept = default;
+
+    std::shared_ptr<const TimelineDoc> doc;  // the version of the document this play started with
+    std::string loadedPath;                  // the `path` the document was loaded for (a different `path` starts over)
+    bool tried = false;                      // loadedPath was tried (a file that failed is not read again every step)
+    bool seen = false;                       // the system has looked at this Timeline (autoplay applied)
+    bool finished = false;  // the timeline ran to its end (or was stopped): `playing` set true again restarts it
+    bool started = false;   // the first step of this play ran (the items at time 0 have fired)
+    // The clock the system steps (seconds into the timeline, in double so steps of any size add up the same): `Timeline.time` is
+    // this as a float. A `time` that is not the float of `lastTime` was assigned (a seek): the clock jumps there, nothing fires.
+    double clock = 0.0;
+    float lastTime = -1.0f;
+    bool stopRequested = false;  // timeline_stop was called: the next step ends the music and clears the overlay
+    bool presented = false;      // the host was given cards or fades that are still on screen
+    int musicTrack = -1, musicItem = -1;  // the music item that plays now (-1 = none)
+    bool musicMuted = false;              // the music is silenced because the timeline does not advance right now
+    bool musicSeeked =
+        false;  // the clock jumped (a seek, `from`) and the music has not followed yet: it starts where the clock is
+    std::vector<Entity> targets;  // per track: the entity a property track writes (resolved once, again when it dies)
+    std::vector<const Json*>
+        lastRaw;  // per track: the stepping value written last (not written again while it is the same)
+};
+
+// A timeline placed in the scene: plays the document `path` (a *.timeline.json, docs/animation/ANIMATION_TIMELINE.md): property
+// tracks move fields of entities (a camera track moves the Camera), and cards, fades, sounds, music, events and commands happen at
+// their time. It is how a game plays its trailer or a cut-scene.
+struct Timeline {
+    std::string path;       // project path of the *.timeline.json; changing it starts that timeline from the beginning
+    bool autoplay = false;  // start by itself when the system first sees this entity
+    bool loop = false;      // start again when the timeline ends
+    float speed = 1.0f;     // 1 = as written, 2 = twice as fast
+    bool playing = false;   // runtime: advancing; set true to start (from the start when it had ended), false to pause
+    float time = 0.0f;      // runtime: seconds into the timeline
+    float duration = 0.0f;  // runtime: length of the timeline in seconds; 0 until the document is read
+    TimelineRuntime rt;
+};
+
 // ------------------------------------------------------------------- 3D ---
 // The retro 3D look (M80.4, docs/rendering/RENDERING_RETRO3D.md): the whole-game defaults are SceneSettings.retro3d*, a MeshRenderer overrides
 // them field by field. MeshRenderer.affine and colorDither: inherit = the scene's value, off, on.

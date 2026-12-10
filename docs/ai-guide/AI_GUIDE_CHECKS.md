@@ -203,6 +203,7 @@ The session's `input.json` replays a problem: `factoria run --headless --input <
 means the game can be finished by a script, not that a person finds it clear or fun: that is still the user's call. In the
 editor the user can start the same run from **Play > Let the AI play**; it appears in the Play sessions list marked "auto".
 `play_best_window {"session": "..."}` picks the most eventful seconds of a session and returns them as a grid of frames, for the art critic or a trailer ([DEBUGGING.md](../DEBUGGING.md#the-best-stretch-of-a-session)).
+`video_check {"path": "out/run.avi", "store": "steam"}` finds black and frozen stretches, text that is hard to read or outside a store's safe margins and a soundtrack that is too loud, too quiet, clipping or silent in a recording (an .avi directly, an .mp4 through ffmpeg), with a picture of each; `play_check {"session": "..."}` checks the screenshots of a session, and with `replay: true` its recording too ([DEBUGGING.md](../DEBUGGING.md#checking-a-recording)).
 
 ## 12. Common mistakes
 

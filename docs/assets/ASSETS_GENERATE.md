@@ -226,6 +226,33 @@ bus, `default` for the rest) and `style.audio.toleranceLu` in `assets.json`, the
 set under the sound's `import`, a fade length in samples, `assets.generate_loop` for a seamless loop, ducking the music
 bus for a masked effect, a level to cut for a true peak.
 
+### Beats and bars of any music: audio.beats
+
+`audio.beats {"path": "assets/music/theme.ogg"}` says where the beats and the bars fall, in seconds from the start of the
+file, so a cut, a caption or a camera move can land on the beat (a trailer timeline snaps to this grid). It is read-only
+and deterministic.
+
+- A `.song.json` gives an exact grid from its data (`source: "song"`, `exact: true`, `confidence: 1`): a beat at every strong
+  pulse of the song's meter (every beat; every third eighth in 6/8, 9/8 and 12/8) and a bar at every bar line, at the
+  seconds of the tick they fall on, up to the end of the arrangement. `minBpm`, `maxBpm` and `meter` do not apply to it
+  and come back in `ignored`.
+- Any sound the engine decodes (.wav, .ogg, .mp3, .qoa) is estimated (`source: "audio"`). The onsets are the rises of a
+  log-magnitude spectrum; the tempo is the lag at which they repeat (autocorrelation) inside `minBpm` to `maxBpm` (default
+  60 to 200), where a tempo and its double are told apart by preferring 90 to 160 BPM; the beats follow that tempo by
+  dynamic programming, so a steady grid is kept through a weak onset and drift is penalised; each beat is moved onto its
+  attack; the bars start on the beat phase whose accent (including the low band, where kicks are) stands out most.
+  `meter` is the beats per bar used for `bars` (default 4; `0` guesses among 2, 3 and 4; `meterGuess` always reports the
+  guess). On a clear, steady recording the beats are within a few milliseconds of what is heard; music with a changing
+  tempo, a rubato or no percussion has a lower `confidence` (0 to 1, how regularly the onsets repeat at `bpm`).
+
+The result is `{path, source, exact, bpm, confidence, meter, beatsPerBar, meterGuess, offset, seconds, truncated,
+beatCount, barCount, beats, bars, message?, ignored?, nextSteps}`; `beats` and `bars` are seconds rounded to the
+millisecond, `offset` is the time of the first beat, `bpm` the typical tempo of the beats found. Silence, music too
+short for the range (four beats at `minBpm`) and music with no steady beat are not errors: the lists are empty and
+`message` says why. Only the first 10 minutes of a file are analysed (`truncated: true` and the message say so). If `bpm`
+is half or double of what you hear, narrow `minBpm`/`maxBpm` around the real tempo; if the bars start on the wrong beat,
+set `meter`.
+
 ### Sound effects without a provider or a kit: assets.synth_sound
 
 Free CC0 kits (for example Kenney's audio packs) have impacts, interface sounds and jingles, brought in with

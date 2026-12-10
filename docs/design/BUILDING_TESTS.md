@@ -198,8 +198,8 @@ bytes) and the decoders of the files a project brings: `image` (`decode_image` a
 GIF...), `gif` (`decode_gif` with narrow limits, and what decodes written again by `encode_gif` in both palette modes), `hdr` (`decode_hdr` and a re-encode: Radiance RGBE), `ktx2` (`ktx2_size` and `decode_ktx2`, the CPU transcode
 of Basis Universal UASTC and ETC1S), `gltf` (`parse_skeleton` and `read_gltf_mesh_bytes` on a `.glb` or `.gltf`), `font`
 (`rasterize_text` with a TrueType font in memory), `audio` (`decode_audio`; the first input byte picks `.wav`, `.ogg`,
-`.mp3` or `.qoa`), `midi` (`parse_midi` and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note)
-and `video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`), the importers of `tools/common` (`psd`,
+`.mp3` or `.qoa`), `midi` (`parse_midi` and `write_midi`), `soundfont` (`Soundfont::from_memory` and one rendered note),
+`video` (`VideoDecoder`: open, seek, play, picture and audio of an `.mpg`), `avi` (`AviReader`: the headers, the index and the scan of a Motion-JPEG recording, then its frames and audio, with narrow limits), the importers of `tools/common` (`psd`,
 `aseprite`, `obj`, `svg`, `zip`) and `ies_lut` (`parse_ies`, `parse_cube_lut`), `terrain` (`decode_terrain_heightmap`),
 `probes` (`decode_probe_set`), `websocket`, `sealed_blob`, `script_storage`, `blob_cache`, `gamepad_mapping`,
 `hid_reports`, `audio_docs` and `text_formats` (`parse_world_index`, `parse_rig_doc`, `parse_string_table`,

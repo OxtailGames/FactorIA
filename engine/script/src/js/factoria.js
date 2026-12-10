@@ -1719,6 +1719,42 @@
 
   // The last variant played per clip, so that the same take is not heard twice in a row (audio.play(path, { variants })).
   const lastVariant = new Map();
+  // The per-word timing of a caption: [{ t, text }], t in seconds from the start of the line, ascending. `seconds` (when the
+  // line's length is known) is where it ends: a word that starts there or later would never show.
+  // Bytes of a string in UTF-8 (a lone surrogate counts as the 3 bytes of U+FFFD).
+  function utf8Length(str) {
+    let n = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c < 0xdc00 && i + 1 < str.length && (str.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
+  function captionWords(words, where, seconds) {
+    const example = `e.g. [{ t: 0, text: "Find" }, { t: 0.4, text: "the" }, { t: 0.7, text: "light" }]`;
+    if (!Array.isArray(words) || words.length === 0) throw new Error(`${where}: words must be a non-empty array of { t, text }, ${example}, but got ${inspect(words)}`);
+    // The same limits as a Timeline card (kTimelineMaxWords, kTimelineMaxTextBytes): the words of a line, and their text together.
+    if (words.length > 400) throw new Error(`${where}: a caption has at most 400 words, this one has ${words.length}; split it into two lines`);
+    const out = [];
+    let last = 0;
+    let bytes = 0;
+    words.forEach((w, i) => {
+      if (w === null || typeof w !== "object" || typeof w.text !== "string" || w.text === "")
+        throw new Error(`${where}: words[${i}] must be { t: seconds, text: "word" } with a non-empty text, but got ${inspect(w)}`);
+      bytes += utf8Length(w.text) + (i > 0 ? 1 : 0);
+      if (bytes > 4000) throw new Error(`${where}: the words of a caption have at most 4000 bytes of text together (words[${i}] has ${utf8Length(w.text)} bytes and brings the running total to ${bytes}); split it into two lines`);
+      if (typeof w.t !== "number" || !Number.isFinite(w.t) || w.t < 0)
+        throw new Error(`${where}: words[${i}].t must be the seconds from the start of the line, 0 or more, but got ${inspect(w.t)}`);
+      if (w.t < last) throw new Error(`${where}: words[${i}].t (${w.t}) is before the previous word's (${last}); words are in the order they are said, ascending t`);
+      if (seconds !== undefined && w.t >= seconds) throw new Error(`${where}: words[${i}] ("${w.text}") starts at t=${w.t}, when the line ends (${seconds} s), so it would never show; use a smaller t or a longer line`);
+      last = w.t;
+      out.push({ t: w.t, text: w.text });
+    });
+    return out;
+  }
 
   const audio = {
     // variantPath(path, variant, count) -> the file name of baked variant `variant` (1..count) of `path`: "assets/sfx/step.wav", 3, 8 ->
@@ -1735,6 +1771,19 @@
     // A looping sound never ends, so with `loop` a caption needs captionSeconds.
     play(path, o = {}) {
       if (o === null || typeof o !== "object") throw new Error(`audio.play(path, options): the second argument is an options object such as { volume: 0.5, caption: "Hello" }, but got ${inspect(o)}`);
+      let words;
+      if (o.caption !== null && typeof o.caption === "object") {  // caption: { text?, words, speaker?, seconds? }: revealed word by word
+        const c = o.caption;
+        for (const k of Object.keys(c))
+          if (!["text", "words", "speaker", "seconds"].includes(k)) throw new Error(`audio.play(path, { caption: { ${k} } }): unknown key ${k}; a caption object has text, words, speaker and seconds, e.g. { caption: { words: [{ t: 0, text: "Hello" }, { t: 0.5, text: "there" }], speaker: "Mara" } }`);
+        if (c.seconds !== undefined && !(typeof c.seconds === "number" && c.seconds > 0)) throw new Error(`audio.play(path, { caption: { seconds } }): seconds must be a number above 0, but got ${inspect(c.seconds)}`);
+        if (o.captionKey) throw new Error(`audio.play(path, { caption: { words }, captionKey }): words are text of their own and cannot follow a localization key; drop captionKey, or use a plain caption: "text" with captionKey`);
+        const seconds = c.seconds ?? o.captionSeconds;
+        words = captionWords(c.words, "audio.play(path, { caption: { words } })", seconds);
+        const joined = words.map((w) => w.text).join(" ");
+        if (c.text !== undefined && c.text !== joined) throw new Error(`audio.play(path, { caption: { text, words } }): text and words say different things (the words read ${inspect(joined)}); leave text out, it is the words joined with a space`);
+        o = { ...o, caption: joined, speaker: c.speaker ?? o.speaker, captionSeconds: seconds };
+      }
       for (const k of ["caption", "captionKey", "speaker"])
         if (o[k] !== undefined && typeof o[k] !== "string") throw new Error(`audio.play(path, { ${k} }): ${k} must be a string, e.g. { caption: "Hello there.", captionKey: "intro.line1", speaker: "Mara" }, but got ${inspect(o[k])}`);
       if (o.captionSeconds !== undefined && !(typeof o.captionSeconds === "number" && o.captionSeconds > 0))
@@ -1806,7 +1855,7 @@
         at ? at[4] : 0, at ? at[5] : 0, at ? at[6] : 1,
         at ? at[7] : "", at ? at[8][0] : 0, at ? at[8][1] : 0, at ? at[8][2] : 0, at ? at[9][0] : 360, at ? at[9][1] : 360, at ? at[9][2] : 0,
         at ? at[10][0] : 0, at ? at[10][1] : 0, at ? at[10][2] : 0, at ? at[11] : 0,
-        at ? at[12][0] : false, at ? at[12][1] : -1, at ? at[12][2] : 0.4, at ? at[12][3] : 1500);
+        at ? at[12][0] : false, at ? at[12][1] : -1, at ? at[12][2] : 0.4, at ? at[12][3] : 1500, words ?? null);
       if (o.onEnded && id) voiceEnded.set(id, bindUntrusted(o.onEnded));  // a sound that did not start (id 0) never ends: no callback
       return id;
     },
@@ -2967,7 +3016,7 @@
       if (o.interrupt !== undefined && typeof o.interrupt !== "boolean") throw new Error(`ui.speak(text, { interrupt }): interrupt must be true (stop what is being said first, the default) or false (queue), but got ${inspect(o.interrupt)}`);
       N.speak(text, o.interrupt ?? true);
     },
-    // caption(text, seconds = 3, { key, speaker }): shows a line on the Captions component for `seconds` of the game clock, for
+    // caption(text, seconds = 3, { key, speaker, words }): shows a line on the Captions component for `seconds` of the game clock, for
     // dialogue or sounds without a sound file of their own (a sound's caption is audio.play(path, { caption })). `key` is a
     // localization key: the line is then the translation, and follows a language change while it shows (`text` is the fallback
     // and may be ""). `speaker` is a name drawn before the line. The newest Captions.maxLines lines show; with no Captions entity
@@ -2978,8 +3027,16 @@
       if (typeof seconds !== "number" || !(seconds > 0)) throw new Error(`ui.caption(text, seconds): seconds must be a number above 0 (how long the line shows), e.g. ui.caption(${inspect(text)}, 3), but got ${inspect(seconds)}`);
       for (const k of ["key", "speaker"])
         if (o[k] !== undefined && typeof o[k] !== "string") throw new Error(`ui.caption(text, seconds, { ${k} }): ${k} must be a string, but got ${inspect(o[k])}`);
-      if (text === "" && !o.key) throw new Error(`ui.caption("", seconds): there is nothing to show; pass the text or { key: "your.localization.key" }`);
-      N.captionAdd(text, o.key ?? "", o.speaker ?? "", seconds);
+      if (text === "" && !o.key && o.words === undefined) throw new Error(`ui.caption("", seconds): there is nothing to show; pass the text or { key: "your.localization.key" }`);
+      let words = null;
+      if (o.words !== undefined) {
+        if (o.key) throw new Error(`ui.caption(text, seconds, { words, key }): words are text of their own and cannot follow a localization key; drop key`);
+        words = captionWords(o.words, "ui.caption(text, seconds, { words })", seconds);
+        const joined = words.map((w) => w.text).join(" ");
+        if (text !== "" && text !== joined) throw new Error(`ui.caption(text, seconds, { words }): text and words say different things (the words read ${inspect(joined)}); pass "" as text, it is the words joined with a space`);
+        text = joined;
+      }
+      N.captionAdd(text, o.key ?? "", o.speaker ?? "", seconds, words);
     },
     // Removes every caption from the screen at once (also the ones that live with a sound; the sound keeps playing).
     clearCaptions() { N.captionClear(); },
@@ -3168,6 +3225,38 @@
       fa.call("vfx.stop", { id: plain(entity), immediate: !!options.immediate });
     },
     playing() { return fa.call("vfx.list").playing; },
+  };
+
+  // timeline.play(target?, { from, loop }) / stop(entity?) / seek(t, entity?) / state(entity?): the timeline documents (*.timeline.json,
+  // docs/animation/ANIMATION_TIMELINE.md). `target` is an Entity with a Timeline component (or its id), or the path of a document
+  // ("assets/timelines/intro.timeline.json"): a path plays it on the Timeline entity that has it, or on one the call makes.
+  const timeline = {
+    play(target, options = {}) {
+      if (!isObj(options) || Array.isArray(options))
+        throw new Error(`timeline.play(target, options): options is an object like { from: 4, loop: true }, but got ${inspect(options)}`);
+      const args = {};
+      if (target instanceof Entity) args.entity = plain(target);
+      else if (typeof target === "string" && /\.timeline\.json$/i.test(target)) args.path = target;
+      else if (typeof target === "string" && target) args.entity = target;
+      else if (target !== undefined && target !== null)
+        throw new Error(`timeline.play(target, options): target is an entity with a Timeline, its id, or the path of a document such as "assets/timelines/intro.timeline.json", but got ${inspect(target)}`);
+      if (options.from !== undefined) args.from = options.from;
+      if (options.loop !== undefined) args.loop = !!options.loop;
+      return fa.call("timeline.play", args);
+    },
+    stop(entity) {
+      if (entity !== undefined && entity !== null && !(entity instanceof Entity) && typeof entity !== "string")
+        throw new Error(`timeline.stop(entity): entity is an entity with a Timeline or its id (none = every timeline), but got ${inspect(entity)}`);
+      fa.call("timeline.stop", entity === undefined || entity === null ? {} : { entity: plain(entity) });
+    },
+    seek(t, entity) {
+      if (typeof t !== "number" || !Number.isFinite(t) || t < 0)
+        throw new Error(`timeline.seek(t, entity): t is a number of seconds from 0 such as 12.5, but got ${inspect(t)}`);
+      return fa.call("timeline.seek", entity === undefined || entity === null ? { t } : { t, entity: plain(entity) });
+    },
+    state(entity) {
+      return fa.call("timeline.state", entity === undefined || entity === null ? {} : { entity: plain(entity) }).timelines;
+    },
   };
 
   // plugins.<plugin>.<function>(...args): the functions of the game's native plugins (factoria.json "plugins",
@@ -4805,7 +4894,7 @@
 
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
-    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
+    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.

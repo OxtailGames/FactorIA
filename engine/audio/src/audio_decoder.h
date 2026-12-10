@@ -56,6 +56,10 @@ class Resampler {
 public:
     Resampler(std::shared_ptr<const Bytes> bytes, std::unique_ptr<Decoder> decoder, bool loop);
     std::size_t pull(float* out, std::size_t frames);  // stereo frames
+    // Makes the next output frame the one `frames` (output frames at kMixRate) after the start of the clip: a seek where the
+    // decoder has one (.ogg), else the frames before it are decoded and thrown away. With `loop` a position past the end wraps
+    // (the clip's length is known); without it, one past the end leaves nothing to pull. Call it before the first pull.
+    void skip(std::uint64_t frames);
     std::size_t resident_bytes() const { return src_.size() * sizeof(float); }
 
 private:

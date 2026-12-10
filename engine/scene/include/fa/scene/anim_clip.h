@@ -130,6 +130,14 @@ bool inline_event_usable(World& w, Entity e, bool sprite, std::size_t index, con
 bool read_clip_event(const Json& event, const std::string& pointer, float duration, bool durationKnown, ClipEvent& out,
                      std::vector<ClipIssue>& issues);
 
+// Reads ONE track object (the form of a clip file's "tracks": path, component, field, keys) the way parse_anim_clip does, for the
+// files that embed clip tracks (the timeline documents, timeline.h). `pointer` is the track's JSON pointer for the issues,
+// `duration` bounds the key times, `earlier` are the tracks already read (a second track on a channel an earlier one drives is an
+// error, as in a clip; only their path, component, field and channel are read, so `earlier` may be key-less copies). Returns
+// true and fills `out` when the track is fine; else false with its problems appended to `issues`.
+bool parse_clip_track(const Json& track, const std::string& pointer, float duration,
+                      const std::vector<ClipTrack>& earlier, ClipTrack& out, std::vector<ClipIssue>& issues);
+
 // The entity at `path` below `root` ("" = root itself): the first child with each name, walking down. The Error lists the
 // names at the level that failed with "did you mean", and where a name that exists deeper lives.
 Result<Entity> resolve_clip_path(const World& world, Entity root, std::string_view path);

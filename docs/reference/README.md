@@ -23,6 +23,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [SpriteSkin](components/2d.md#spriteskin): Deforms the Sprite on the same entity with bones (docs/ANIMATION.md, "Bones and IK"): each vertex of the sprite's 2D mesh follows up to 4 bones, so one picture bends at an elbow or a tail without cutting it in pieces. _Since 0.7.0._
 - [Text](components/2d.md#text): Draws a string with a TrueType font (or the built-in font).
 - [Tilemap](components/2d.md#tilemap): A grid of tiles drawn from a tileset texture; tile index -1 is empty.
+- [Timeline](components/2d.md#timeline): A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the document `path` (a *.timeline.json that puts tracks on one time line), the way a game makes a trailer or a cut-scene. _Since 0.52.0._
 - [Tint](components/2d.md#tint): Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. _Since 0.4.0._
 - [Vfx](components/2d.md#vfx): A visual effect placed in the scene, like a prefab (docs/PARTICLES.md, "Effect documents"): plays the effect document `effect` (a *.vfx.json that bundles emitters, a light flash, sounds and commands such as a camera shake on one timeline). _Since 0.17.0._
 - [Water2D](components/2d.md#water2d): A rectangle of water: it reflects what is above its surface, refracts what is below it and waves along its top edge. _Since 0.34.0._
@@ -175,6 +176,20 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`ik3d.check`](commands/anim.md#ik3dcheck): Check the `solvers` of an IK3D component against a baked rig: types, keys, number ranges, bone names ('did you mean') and chains (root -> mid -> end). _Since 0.16.0._
 - [`ik3d.key`](commands/anim.md#ik3dkey-modifies-state): Solve a 3D IK solver (two-bone with pole, or look-at) on a clip's pose at a time and key the bones it moved: the way an IK handle poses a chain. _Since 0.16.0._
 - [`ik3d.solve`](commands/anim.md#ik3dsolve): Run one IK3D solver offline on a baked rig (its rest pose, or a clip's pose at a time) and report whether it reached, the error and where the bones ended up. _Since 0.16.0._
+- [`timeline.add_item`](commands/anim.md#timelineadd_item-modifies-state): Add an item to a track that has items (card, fade, sound, music, event, command, animation). _Since 0.52.0._
+- [`timeline.add_track`](commands/anim.md#timelineadd_track-modifies-state): Add a track to a timeline: a property track (keys) or a track of items (cards, fades, sounds...). _Since 0.52.0._
+- [`timeline.check`](commands/anim.md#timelinecheck): Read a timeline file and list every problem, with its JSON pointer and the fix. _Since 0.52.0._
+- [`timeline.create`](commands/anim.md#timelinecreate-modifies-state): Write a new timeline file (*.timeline.json). _Since 0.52.0._
+- [`timeline.move_keys`](commands/anim.md#timelinemove_keys-modifies-state): Move and scale a selection of keys of a property track in time. _Since 0.52.0._
+- [`timeline.remove_item`](commands/anim.md#timelineremove_item-modifies-state): Remove an item from a track. _Since 0.52.0._
+- [`timeline.remove_keys`](commands/anim.md#timelineremove_keys-modifies-state): Remove keys of a property track by time. _Since 0.52.0._
+- [`timeline.remove_track`](commands/anim.md#timelineremove_track-modifies-state): Remove a whole track (all its keys or items) from a timeline. _Since 0.52.0._
+- [`timeline.restore`](commands/anim.md#timelinerestore-modifies-state): Put a timeline file back to a whole document, or delete it: the undo and redo of the timeline.* edits. _Since 0.52.0._
+- [`timeline.set`](commands/anim.md#timelineset-modifies-state): Set the duration, description or markers of a timeline. _Since 0.52.0._
+- [`timeline.set_item`](commands/anim.md#timelineset_item-modifies-state): Change keys of an item (move it, change its text, volume, fade...). _Since 0.52.0._
+- [`timeline.set_keys`](commands/anim.md#timelineset_keys-modifies-state): Add or replace keys of a property track. _Since 0.52.0._
+- [`timeline.set_track`](commands/anim.md#timelineset_track-modifies-state): Rename, mute, unmute or re-aim a track. _Since 0.52.0._
+- [`timeline.snap`](commands/anim.md#timelinesnap-modifies-state): Move cuts, keys and markers onto the beats, bars, half beats or markers of the music. _Since 0.52.0._
 
 ### [api](commands/api.md)
 
@@ -384,6 +399,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [audio](commands/audio.md)
 
+- [`audio.beats`](commands/audio.md#audiobeats): Find the beats and bars of a song or any music file, in seconds, to cut or animate on the beat. _Since 0.52.0._
 - [`audio.bus`](commands/audio.md#audiobus-modifies-state): Set a bus's volume and effects (low-pass, reverb, ducking), or read its state. _Since 0.3.0._
 - [`audio.log`](commands/audio.md#audiolog): List the sounds played so far (clip path, frame, volume, bus, source entity), oldest first.
 - [`audio.music`](commands/audio.md#audiomusic-modifies-state): Drive a MusicPlayer: play, stop, setIntensity, goToSection, playStinger or crossfadeTo. _Since 0.16.0._
@@ -500,6 +516,10 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`render.reset_post_history`](commands/game.md#renderreset_post_history-modifies-state): Start again the history of the custom post passes that read their own output of the frame before (fa_history). _Since 0.32.0._
 - [`render.supports`](commands/game.md#rendersupports): What this renderer can do on this graphics backend and GPU: float targets, linear colour, HDR output, post effects. _Since 0.31.0._
 - [`render.upscaler`](commands/game.md#renderupscaler-modifies-state): Reads or changes the upscaler setting: how a picture drawn at a lower resolution reaches the screen. _Since 0.36.0._
+- [`timeline.play`](commands/game.md#timelineplay-modifies-state): Play a timeline document (*.timeline.json) from its start, or from `from` seconds. _Since 0.52.0._
+- [`timeline.seek`](commands/game.md#timelineseek-modifies-state): Move a timeline to a time and show the picture there; nothing fires. _Since 0.52.0._
+- [`timeline.state`](commands/game.md#timelinestate): Which timelines play, and where they are. _Since 0.52.0._
+- [`timeline.stop`](commands/game.md#timelinestop-modifies-state): Stop a playing timeline where it is. _Since 0.52.0._
 - [`vfx.budget`](commands/game.md#vfxbudget): What an effect document costs on a phone: live particles and the screen they cover, with the fixes. _Since 0.17.0._
 - [`vfx.check`](commands/game.md#vfxcheck): Read an effect document (*.vfx.json) and list every problem, with its JSON pointer and the fix. _Since 0.17.0._
 - [`vfx.filmstrip`](commands/game.md#vfxfilmstrip-modifies-state): Film an effect playing in the game: one picture with a grid of frames, to see its timing and look at once. _Since 0.17.0._
@@ -564,6 +584,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 - [`play.auto`](commands/play.md#playauto-modifies-state): Let the game play itself, headless and fast, and write the run as a play session: phases, score, how it ended, problems found, pictures. _Since 0.18.0._
 - [`play.best_window`](commands/play.md#playbest_window-modifies-state): Find the most eventful stretch of a recorded play session and show it as a grid of frames (for the art critic and for trailers). _Since 0.50.0._
+- [`play.check`](commands/play.md#playcheck-modifies-state): Check the screenshots of a play session (and, with replay, a recording of its input) for unreadable text and text outside a store's safe margins. _Since 0.52.0._
 - [`play.report`](commands/play.md#playreport): What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
 - [`play.sessions`](commands/play.md#playsessions): List the recent play sessions (recorded by the editor on Play .. Stop, or by play.auto), newest first.
 - [`play.to_test`](commands/play.md#playto_test-modifies-state): Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees. _Since 0.49.0._
@@ -627,6 +648,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`review.list`](commands/review.md#reviewlist): List the review sheets of the project, newest first, with what was picked. _Since 0.18.0._
 - [`review.pick`](commands/review.md#reviewpick-modifies-state): Record which numbered thumbnail of a review sheet the person chose, and move the other candidates' files away (the pick itself deletes nothing; review.cleanup deletes the dropped files after 7 days, or never with droppedDays 0). _Since 0.18.0._
 - [`review.sheet`](commands/review.md#reviewsheet-modifies-state): Show N candidates as ONE picture with big numbers (images, scenes, prefabs, level seeds, vector art, effects, model variants) so a person can answer with one number. _Since 0.18.0._
+- [`video.check`](commands/review.md#videocheck-modifies-state): Check a recording without watching it: black and frozen stretches, text that is hard to read or outside a store's safe margins, a soundtrack too loud, too quiet, clipping or silent. _Since 0.52.0._
 
 ### [scene](commands/scene.md)
 

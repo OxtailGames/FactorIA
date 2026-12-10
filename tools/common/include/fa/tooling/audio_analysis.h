@@ -41,6 +41,9 @@ std::vector<ValidationIssue> check_audio_loudness(const std::string& projectDir)
 // assets.spectrogram and assets.check_mix (audio_mix_commands.cpp); register_audio_commands registers them too.
 void register_audio_mix_commands(CommandRegistry& registry, const std::string& projectDir);
 
+// audio.beats (audio_beats_commands.cpp); register_audio_commands registers it too.
+void register_audio_beats_commands(CommandRegistry& registry, const std::string& projectDir);
+
 // assets.analyze_audio
 void register_audio_commands(CommandRegistry& registry, const std::string& projectDir);
 

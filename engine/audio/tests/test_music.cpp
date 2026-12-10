@@ -677,6 +677,78 @@ TEST_CASE("music player: an unknown song or section is an error that says what t
     CHECK(r.error().message.find("MusicPlayer") != std::string::npos);
 }
 
+TEST_CASE("music: a transport started at a frame plays from there; a frame past the end wraps in the loop or ends") {
+    SongDoc song = parsed(demo_json());
+    auto src = fake_source(song, {{0.0f, 1000}});
+    std::string err;
+    // 3 beats in: bar 1 beat 4, the first beat the transport reports, at its frame 0
+    MusicTransport tr;
+    REQUIRE(tr.start(src, -1, 0.0f, &err, double(3 * kBeat)));
+    Rendered r = mix_blocks(tr, 2 * kBar, 1024);
+    std::vector<MusicEvent> beats;
+    for (const MusicEvent& e : r.events)
+        if (e.kind == MusicEventKind::Beat) beats.push_back(e);
+    REQUIRE(beats.size() >= 4);
+    CHECK(beats[0].frame == 0);
+    CHECK(beats[0].a == 1);
+    CHECK(beats[0].b == 4);
+    CHECK(beats[1].frame == kBeat);
+    CHECK(beats[1].a == 2);  // the loop's first bar
+    CHECK(beats[1].b == 1);
+    // 5 bars is past the loop of bars 2-3 (and the end of the song's 4): it wraps inside the loop
+    MusicTransport wrapped;
+    REQUIRE(wrapped.start(src, -1, 0.0f, &err, double(5 * kBar)));
+    Rendered w = mix_blocks(wrapped, kBar, 1024);
+    CHECK(wrapped.playing());
+    std::vector<MusicEvent> wb;
+    for (const MusicEvent& e : w.events)
+        if (e.kind == MusicEventKind::Beat) wb.push_back(e);
+    REQUIRE_FALSE(wb.empty());
+    CHECK(wb[0].frame == 0);
+    CHECK(wb[0].a >= 2);
+    CHECK(wb[0].a <= 3);  // inside the loop (bars 2-3)
+    // without a loop, a start at or past the end plays nothing
+    MusicTransport once;
+    once.set_loop(false);
+    REQUIRE(once.start(src, -1, 0.0f, &err, double(50 * kBar)));
+    mix_blocks(once, 4096, 1024);
+    CHECK(once.ended());
+    // a start frame that is not a number is the beginning of the song
+    MusicTransport nan;
+    REQUIRE(nan.start(src, -1, 0.0f, &err, std::nan("")));
+    Rendered n = mix_blocks(nan, kBeat, 1024);
+    std::vector<MusicEvent> nb;
+    for (const MusicEvent& e : n.events)
+        if (e.kind == MusicEventKind::Beat) nb.push_back(e);
+    REQUIRE_FALSE(nb.empty());
+    CHECK(nb[0].a == 1);
+    CHECK(nb[0].b == 1);
+}
+
+TEST_CASE("music player: music_play with a start second begins that far into the song, even when it plays already") {
+    PlayerFx fx;
+    fx.mp().playOnStart = false;
+    REQUIRE(fx.audio.music_play(fx.world, fx.e, "music/test.song.json", {}, -1.0f, 3.0).ok());
+    fx.step(0.1);
+    // 3 s at 120 BPM: bar 2, beat 3 (the section "main" began at 2 s); the first beat event is the one at the start
+    CHECK(fx.mp().playing);
+    CHECK(fx.mp().section == "main");
+    CHECK(fx.mp().bar == 2);
+    auto beats = fx.events("music.beat");
+    REQUIRE_FALSE(beats.empty());
+    CHECK(beats[0].data["bar"] == 2);
+    CHECK(beats[0].data["beat"] == 3);
+    // asked again with another second while it plays: it starts anew there (the same song and no start would be ignored)
+    fx.world.events().game.clear();
+    REQUIRE(fx.audio.music_play(fx.world, fx.e, "music/test.song.json", {}, -1.0f, 1.0).ok());
+    fx.step(0.1);
+    CHECK(fx.mp().section == "intro");
+    auto again = fx.events("music.beat");
+    REQUIRE_FALSE(again.empty());
+    CHECK(again[0].data["bar"] == 1);
+    CHECK(again[0].data["beat"] == 3);
+}
+
 // ---- hot reload, the device a test pretends to run on, the style loudness ---------------------------------------------------------------
 
 namespace {

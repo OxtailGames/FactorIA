@@ -328,6 +328,68 @@ or the pictures could not be taken. If the pictures of the screen change stop wo
 says from which). The command reports progress, stops when cancelled, and checks the session folder is writable before the
 second replay.
 
+## Checking a recording
+
+`video.check` (MCP `video_check`, `factoria call video.check`) finds what is wrong with a recording or a trailer without
+anyone watching it, and `play.check` does the same for the pictures of a play session.
+
+```
+factoria run --headless --frames 600 --input replays/run.json --record-video out/run.avi
+factoria call video.check '{"path":"out/run.avi","store":"steam","intended":[{"t0":0,"t1":1}]}'
+```
+
+A recording that reaches the 2 GB limit of an AVI is not lost: the file is closed with the frames it has (the sound is cut to
+them), the run's report has `videoCutAtFrame` (the frame where it stopped) and a line in `problems`, and the run exits with code 2
+(the same code as any video that stopped early).
+
+It reads an `.avi` (the recording `--record-video x.avi` writes) with nothing else installed. An `.mp4`, `.mov`, `.webm`,
+`.mkv` or `.m4v` is turned into a temporary Motion-JPEG `.avi` by ffmpeg first (`factoria setup ffmpeg` installs one; without
+it the error says so and that an `.avi` needs none). The copy lives under `.factoria/tmp` and is deleted when the check ends;
+starting ffmpeg needs the `process` capability. ffmpeg takes at most 10 pictures a second and never more than `maxFrames`
+(default 3000, at most 20000), scaled to at most 1280 px wide, and the first 300 seconds of the sound.
+
+Every finding has the time it lasts (`t0`, `t1`), the time of a picture that shows it, the rectangle in that picture, the
+measured `value` against its `limit`, a `message` and a `fix`. Each finding that has a picture also has a PNG with its rectangle
+drawn in red, `picture`, in `.factoria/video-check/<name of the file>/` (the folder of an earlier check of the same name is
+emptied first) or in the project folder `out` names (needs the `writeProject` capability; it is not emptied). The result
+adds `verdict` (`clean` or `problems`), `findingCount`, `counts` per kind and `notes`: the sampling step, a picture that
+could not be read, the findings of a kind beyond the 20 listed and what was cut.
+
+| Finding | What it means |
+|---|---|
+| `black`, `frozen` | A stretch of black frames, or of frames that do not change, longer than 0.5 s and 1 s. `intended` lists the fades and holds that are meant; nothing is reported inside them. |
+| `low_contrast` | Text-like area below WCAG contrast 4.5:1 (3:1 for large text, 4 % of the frame height or more). |
+| `text_too_small` | Text lines shorter than 12 px at the height the store's player shows the video. |
+| `text_cut_off`, `outside_title_safe`, `outside_action_safe` | Text cut by the frame edge, text outside the store's title margins, UI or text outside its action margins. |
+| `loudness_high`, `loudness_low` | Integrated loudness more than 2 LU over or 6 LU under the store's target. |
+| `true_peak`, `clipping`, `silence` | True peak above -1 dBTP, clipped samples, a silent stretch of 1.5 s or more. |
+
+The numbers come from a table per store (`store`: `youtube` by default, `steam`, `app_store`, `google_play`, `tiktok`,
+`vertical`, `broadcast`). Only `broadcast` follows a published standard: the broadcast safe areas (action 93 % of the picture,
+titles 90 %) and the EBU R128 loudness target of -23 LUFS with a true peak of at most -1 dBTP. Every other row is a convention:
+a careful general value for what that kind of player draws over the picture (a control bar along the bottom, buttons along the
+side of a phone player) and for the loudness web video settles at (-14 or -16 LUFS). Stores publish rules for sizes and
+lengths, not safe margins, so read the store's own page before relying on a number.
+
+The text detector finds text-LIKE areas (clusters of edges in a row with the stroke density of letters): a busy HUD or a
+pattern can be taken for text, so read the picture of a finding before fixing it. At most `maxFrames` pictures are analysed
+(a longer video is sampled and the notes say with which step), 24 of them are searched for text, and the sound is checked up
+to its first 300 seconds. The same recording and options give the same report: nothing reads the clock.
+
+`play.check {session?, store?, replay?, out?}` runs the picture checks on the screenshots of a session (its marks, the phases
+of a `play.auto` run and the picture taken when it ended). Each finding says which one shows it in `at` ({kind, n, label,
+time, note, screenshot}). The pictures are single moments, not a recording, so black and frozen stretches and the sound are
+not checked. With `replay: true` it also replays the session's `input.json` headless (`factoria run --headless --frames <the
+session's frames> --input ... --seed <its seed> --allow-script-errors --record-video`) and runs `video.check` on that
+recording: the result's `replay` holds that report (with `replayedFrames`, the frames the recording really holds). The input is
+the session's `inputFile` (default `input.json`). A classic `.avi` cannot pass 2 GB and a recording that reaches it is lost, so
+the replay is drawn at most 1280 px wide (`--render-scale`, from `display.width` of `factoria.json`) and replays only as many
+frames as fit at that size (estimated at 0.25 bytes a pixel plus the sound; never more than 36000); `replay.notes` gives the
+size and the frames, and says when the session was cut. A replay needs the `process` capability and a graphics device. A run that
+exits with a code (1 for a script error, 2 for a video that stopped early) but wrote its recording is checked, and the code and
+what it printed go in `replay.notes`; one that wrote nothing is reported under `replay.error` with what it printed, the verdict
+becomes `incomplete` and the result of the pictures is kept.
+
 ## Let the game play itself
 
 `play.auto` (MCP `play_auto`, `factoria call play.auto`) plays the game with a bot, headless, for a number of GAME seconds, and writes a

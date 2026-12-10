@@ -58,6 +58,7 @@ reader:parse_skeleton                   gltf
 reader:read_gltf_mesh_bytes             gltf
 reader:Soundfont::from_memory           soundfont
 reader:VideoDecoder                     video
+reader:AviReader                        avi
 reader:McpServer::handle_message        mcp_jsonrpc
 reader:parse_world_index               text_formats
 reader:parse_rig_doc                   text_formats

@@ -755,6 +755,43 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     }
     if (!options.audioOutPath.empty() || wantVideo) I.audio.start_recording();
 
+    // A timeline to play (--timeline): read and checked before the first frame, started at frame 0.
+    Entity timelineEntity;
+    int frameLimit = options.frames;
+    if (!options.timeline.empty()) {
+        auto doc = load_timeline(options.timeline);
+        if (!doc.ok()) {
+            report["error"] = "--timeline: " + doc.error().to_string();
+            return finish(2);
+        }
+        const Json played = Json::object({{"path", options.timeline}});
+        if (CommandResult r = I.commands.call("timeline.play", played); !r.ok) {
+            report["error"] = "--timeline: " + (r.error.is_object() ? r.error.value("message", std::string("failed")) +
+                                                                          " " + r.error.value("hint", std::string())
+                                                                    : std::string("failed"));
+            return finish(2);
+        }
+        for (Entity e : I.world.entities_with(&World::type_of<Timeline>()))
+            if (I.world.get<Timeline>(e)->path == options.timeline) timelineEntity = e;
+        std::vector<TimelineIssue> problems = timeline_check_entities(I.world, timelineEntity, **doc);
+        for (const TimelineIssue& p : problems)
+            if (p.error) {
+                report["error"] = "--timeline " + options.timeline + ": " + p.pointer + ": " + p.message +
+                                  (p.hint.empty() ? std::string() : " " + p.hint);
+                return finish(2);
+            }
+        if (options.framesFromTimeline) {
+            // The timeline's length in fixed steps at the speed it really runs (Timeline.speed, clamped like the system does, times the
+            // game's time.scale; a scale of 0 counts as 1, the run ends when the timeline does), and two more for the step that reaches
+            // the end and the one that shows it. A looping timeline never ends: the run lasts one lap, `--frames` says more.
+            const Timeline* tl = I.world.get<Timeline>(timelineEntity);
+            double rate = std::clamp(double(tl ? tl->speed : 1.0f), 0.05, 20.0);
+            const double scale = I.scripts.time_scale();
+            if (scale > 0.0) rate *= scale;
+            frameLimit = int(std::min(1.0e8, std::ceil((*doc)->duration / (engine.fixed_dt() * rate)) + 2.0));
+        }
+    }
+
     std::vector<int> shots = options.screenshotFrames;
     std::sort(shots.begin(), shots.end());
     Json shotPaths = Json::array();
@@ -791,7 +828,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         Profiler::get().set_enabled(true);
         profile.add_memory(engine.profile_memory());
     }
-    for (int f = 0; f < options.frames && !engine.quit_requested(); ++f) {
+    for (int f = 0; f < frameLimit && !engine.quit_requested(); ++f) {
         if (auto it = replay.find(f); it != replay.end()) apply_replay_entry(I, it->second, replayProblems, f);
         const double cpu0 = process_cpu_seconds();
         if (std::size_t(f) < timing.size()) {
@@ -840,10 +877,21 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                     if (auto b = avi.begin(aviPath, frameImg.width, frameImg.height, 1.0 / engine.fixed_dt()); !b.ok())
                         video_fail(b.error().to_string());
                 if (!videoFailed)
-                    if (auto a = avi.add_frame(encode_jpeg(frameImg, 85)); !a.ok())
-                        video_fail(a.error().to_string() + " The video stops here (" +
-                                   std::to_string(avi.frame_count()) + " frames); the run goes on.");
-                if (!videoFailed && options.videoProgress) options.videoProgress(avi.frame_count(), options.frames);
+                    if (auto a = avi.add_frame(encode_jpeg(frameImg, 85)); !a.ok()) {
+                        if (avi.hit_size_limit() && avi.frame_count() > 0) {
+                            // The size cap of an AVI is not a failure of the recording: the file is closed with the frames it
+                            // has, and the report says where it was cut.
+                            replayProblems.push_back(
+                                "video: " + a.error().to_string() + " The video was cut at frame " + std::to_string(f) +
+                                " and keeps its " + std::to_string(avi.frame_count()) + " frames; the run goes on.");
+                            report["videoCutAtFrame"] = f;
+                            videoStopped = true;
+                        } else {
+                            video_fail(a.error().to_string() + " The video stops here (" +
+                                       std::to_string(avi.frame_count()) + " frames); the run goes on.");
+                        }
+                    }
+                if (!videoFailed && options.videoProgress) options.videoProgress(avi.frame_count(), frameLimit);
             }
         }
         if (std::binary_search(shots.begin(), shots.end(), f)) {
@@ -853,6 +901,11 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                 shotPaths.push_back(fs::is_absolute(path) ? path : fs::resolve(path).generic_string());
             else
                 replayProblems.push_back("screenshot at frame " + std::to_string(f) + ": " + serr);
+        }
+        if (options.framesFromTimeline && !timelineEntity.is_null()) {
+            // The frame that reaches the end of the timeline is the last one (it was recorded above).
+            const Timeline* tl = I.world.get<Timeline>(timelineEntity);
+            if (!tl || (!tl->playing && tl->rt.finished)) break;
         }
     }
     engine.render_now();  // OnDemand: the last frame is drawn so renderStats / the final picture exist
@@ -870,6 +923,11 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         report["profile"] = profile.to_json();
     }
     report["frames"] = ran;
+    if (!timelineEntity.is_null())
+        if (const Timeline* tl = I.world.get<Timeline>(timelineEntity))
+            report["timeline"] = Json::object({{"path", options.timeline},
+                                               {"duration", std::round(double(tl->duration) * 1000.0) / 1000.0},
+                                               {"ended", !tl->playing && tl->rt.finished}});
     report["screenshots"] = shotPaths;
     // The scores the game submitted with a proof ({boardId, score, proof, frame, ...}): what the validator's replay reads.
     if (Json scores = engine.captured_scores(); scores.is_array() && !scores.empty())
@@ -936,9 +994,15 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         const bool audible =
             std::any_of(pcm.begin(), pcm.end(), [](std::int16_t v) { return v != 0; });  // a silent run has no track
         const int videoFrames = avi.frame_count();
+        // A video that stopped early (the size cap, a changed picture size) has less picture than the run had sound: the
+        // audio is cut to the frames kept, so it is not longer than the video and fits under the AVI cap with them.
+        std::size_t pcmFrames = pcm.size() / 2;
+        if (videoStopped && videoFrames > 0 && pcmRate > 0)
+            pcmFrames =
+                std::min(pcmFrames, std::size_t(std::llround(double(videoFrames) * engine.fixed_dt() * pcmRate)));
         auto w = videoFrames == 0
                      ? Result<void>(make_error("the run drew no frame (--frames 0?)", "Run at least one frame."))
-                     : avi.finish(audible ? pcm.data() : nullptr, audible ? pcm.size() / 2 : 0, pcmRate);
+                     : avi.finish(audible ? pcm.data() : nullptr, audible ? pcmFrames : 0, pcmRate);
         if (!w.ok()) {
             video_fail(w.error().to_string());
         } else if (videoExt == ".mp4") {
