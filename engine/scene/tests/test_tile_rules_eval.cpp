@@ -52,7 +52,8 @@ std::size_t count_tile(const Tilemap& m, int value) {
     return n;
 }
 
-const TilemapIssue* find_issue(const std::vector<TilemapIssue>& v, const std::string& pointer, const std::string& needle = "") {
+const TilemapIssue* find_issue(const std::vector<TilemapIssue>& v, const std::string& pointer,
+                               const std::string& needle = "") {
     for (const TilemapIssue& i : v)
         if (i.pointer == pointer && i.message.find(needle) != std::string::npos) return &i;
     return nullptr;
@@ -213,13 +214,17 @@ TEST_CASE("tile rules eval: mirrors write the flip bit, offset and stamps mirror
     }
     {  // vertical: "wall with ground below" / mirrored "above"
         Tilemap m = make_map(3, 3, {0, 1, 0, 0, 2, 0, 0, 2, 0});
-        eval(m, parse_rules(R"({"name":"edge","pattern":["* * *","* wall *","* ground *"],"tiles":[5],"mirrorY":true})"));
+        eval(m,
+             parse_rules(R"({"name":"edge","pattern":["* * *","* wall *","* ground *"],"tiles":[5],"mirrorY":true})"));
         CHECK(tile(m, 1, 1) == (5 | kTileFlipY));
         CHECK(count_tile(m, -1) == 8);
     }
     {  // both mirrors: a pattern that only matches mirrored in x and y
         Tilemap m = make_map(3, 3, {1, 0, 0, 0, 2, 0, 0, 0, 0});
-        eval(m, parse_rules(R"({"name":"d","pattern":["* * *","* wall *","* * ground"],"tiles":[5],"mirrorX":true,"mirrorY":true})"));
+        eval(
+            m,
+            parse_rules(
+                R"({"name":"d","pattern":["* * *","* wall *","* * ground"],"tiles":[5],"mirrorX":true,"mirrorY":true})"));
         CHECK(tile(m, 1, 1) == (5 | kTileFlipX | kTileFlipY));
     }
     {  // a mirrored match is the whole rule mirrored: the offset too
@@ -230,7 +235,8 @@ TEST_CASE("tile rules eval: mirrors write the flip bit, offset and stamps mirror
     }
     {  // and so does a stamp: its columns and its anchor
         Tilemap m = make_map(5, 1, {0, 1, 2, 0, 0});
-        eval(m, parse_rules(R"({"name":"s",)" + pattern + R"(,"stamp":{"w":2,"h":1,"tiles":[7,8]},"anchor":[0,0],"mirrorX":true})"));
+        eval(m, parse_rules(R"({"name":"s",)" + pattern +
+                            R"(,"stamp":{"w":2,"h":1,"tiles":[7,8]},"anchor":[0,0],"mirrorX":true})"));
         CHECK(tile(m, 2, 0) == (7 | kTileFlipX));
         CHECK(tile(m, 1, 0) == (8 | kTileFlipX));
     }
@@ -247,8 +253,7 @@ TEST_CASE("tile rules eval: offset and every") {
         Tilemap m = make_map(6, 4, std::vector<int>(24, 1));
         eval(m, parse_rules(R"({"name":"e","pattern":["ground"],"tiles":[5],"every":[2,3],"everyOffset":[1,1]})"));
         for (int r = 0; r < 4; ++r)
-            for (int c = 0; c < 6; ++c)
-                CHECK((tile(m, c, r) == 5) == ((c - 1) % 2 == 0 && (r - 1) % 3 == 0));
+            for (int c = 0; c < 6; ++c) CHECK((tile(m, c, r) == 5) == ((c - 1) % 2 == 0 && (r - 1) % 3 == 0));
         // cells to the left of the offset: (0 - 1) % 2 is -1 in C++, and column 0 is not on the grid of 1, 3, 5
         CHECK(tile(m, 0, 1) == -1);
     }
@@ -257,19 +262,26 @@ TEST_CASE("tile rules eval: offset and every") {
 TEST_CASE("tile rules eval: stop, continue and targets") {
     {
         Tilemap m = make_map(1, 1, {1});
-        eval(m, parse_rules(R"({"name":"a","pattern":["ground"],"tiles":[1]},{"name":"b","pattern":["ground"],"tiles":[2]})"));
+        eval(m, parse_rules(
+                    R"({"name":"a","pattern":["ground"],"tiles":[1]},{"name":"b","pattern":["ground"],"tiles":[2]})"));
         CHECK(tile(m, 0, 0) == 1);  // stop is the default: the first rule wins
     }
     {
         Tilemap m = make_map(1, 1, {1});
-        eval(m, parse_rules(R"({"name":"a","pattern":["ground"],"tiles":[1],"stop":false},{"name":"b","pattern":["ground"],"tiles":[2]})"));
+        eval(
+            m,
+            parse_rules(
+                R"({"name":"a","pattern":["ground"],"tiles":[1],"stop":false},{"name":"b","pattern":["ground"],"tiles":[2]})"));
         CHECK(tile(m, 0, 0) == 2);  // keep looking: the later write wins
     }
     {  // a stop rule of one target does not stop another target
         Tilemap m = make_map(1, 1, {1});
         Tilemap decor = make_map(1, 1);
-        auto out = eval(m, parse_rules(R"({"name":"a","pattern":["ground"],"tiles":[1]},{"name":"b","target":"decor","pattern":["ground"],"tiles":[2]},{"name":"c","pattern":["ground"],"tiles":[3]})"),
-                        {{"decor", &decor}});
+        auto out = eval(
+            m,
+            parse_rules(
+                R"({"name":"a","pattern":["ground"],"tiles":[1]},{"name":"b","target":"decor","pattern":["ground"],"tiles":[2]},{"name":"c","pattern":["ground"],"tiles":[3]})"),
+            {{"decor", &decor}});
         CHECK(tile(m, 0, 0) == 1);
         CHECK(tile(decor, 0, 0) == 2);
         REQUIRE(out.size() == 2);
@@ -287,7 +299,10 @@ TEST_CASE("tile rules eval: stop, continue and targets") {
     }
     {  // a rule that does not match does not stop the next one; a chance of 0 is not a match
         Tilemap m = make_map(1, 1, {1});
-        eval(m, parse_rules(R"({"name":"a","pattern":["wall"],"tiles":[1]},{"name":"z","pattern":["ground"],"tiles":[3],"chance":0},{"name":"b","pattern":["ground"],"tiles":[2]})"));
+        eval(
+            m,
+            parse_rules(
+                R"({"name":"a","pattern":["wall"],"tiles":[1]},{"name":"z","pattern":["ground"],"tiles":[3],"chance":0},{"name":"b","pattern":["ground"],"tiles":[2]})"));
         CHECK(tile(m, 0, 0) == 2);
     }
 }
@@ -358,7 +373,8 @@ TEST_CASE("tile rules eval: an incremental evaluation equals the whole map (prop
       {"name":"tree","pattern":[". . .",". ground .",". . ."],"stamp":{"w":2,"h":3,"tiles":[30,31,32,-1,34,35]},"anchor":[1,2],"every":[3,2],"chance":0.5,"stop":false},
       {"name":"shadow","target":"decor","pattern":["* * *","* wall *","* * ground"],"tiles":[40],"offset":[-2,-1],"mirrorY":true,"stop":false},
       {"name":"flower","target":"decor","pattern":["!. * *","* ground *","* * !wall"],"tiles":[41,42],"mirrorX":true,"mirrorY":true}
-    )", R"({"ground":1,"wall":2,"water":3})", R"(,"seed":11)");
+    )",
+                                        R"({"ground":1,"wall":2,"water":3})", R"(,"seed":11)");
     const TileRulesReach reach = tile_rules_reach(rules);
     CHECK(reach.window == 2);
     CHECK(reach.stamp == 2);
@@ -458,18 +474,23 @@ TEST_CASE("tile rules check: what does not hide a rule") {
     };
     const std::string wide = R"({"name":"first","pattern":["* * *","* wall *","* * *"],"tiles":[1]})";
     const std::string narrow = R"({"name":"second","pattern":["* * *","ground wall *","* * *"],"tiles":[2]})";
-    CHECK(hidden(wide, narrow));                    // wider tokens hide a narrower pattern
-    CHECK_FALSE(hidden(narrow, wide));              // the reverse does not
+    CHECK(hidden(wide, narrow));        // wider tokens hide a narrower pattern
+    CHECK_FALSE(hidden(narrow, wide));  // the reverse does not
     CHECK_FALSE(hidden(R"({"name":"first","pattern":["wall"],"tiles":[1],"stop":false})", narrow));
     CHECK_FALSE(hidden(R"({"name":"first","pattern":["wall"],"tiles":[1],"chance":0.5})", narrow));
     CHECK_FALSE(hidden(R"({"name":"first","pattern":["wall"],"tiles":[1],"every":[2,1]})", narrow));
     CHECK_FALSE(hidden(R"({"name":"first","target":"decor","pattern":["wall"],"tiles":[1]})", narrow));
-    CHECK(hidden(R"({"name":"first","pattern":["!ground"],"tiles":[1]})", R"({"name":"second","pattern":["wall"],"tiles":[2]})"));
-    CHECK(hidden(R"({"name":"first","pattern":["!ground"],"tiles":[1]})", R"({"name":"second","pattern":["."],"tiles":[2]})"));
-    CHECK(hidden(R"({"name":"first","pattern":["!."],"tiles":[1]})", R"({"name":"second","pattern":["wall"],"tiles":[2]})"));
-    CHECK_FALSE(hidden(R"({"name":"first","pattern":["!."],"tiles":[1]})", R"({"name":"second","pattern":["!ground"],"tiles":[2]})"));
+    CHECK(hidden(R"({"name":"first","pattern":["!ground"],"tiles":[1]})",
+                 R"({"name":"second","pattern":["wall"],"tiles":[2]})"));
+    CHECK(hidden(R"({"name":"first","pattern":["!ground"],"tiles":[1]})",
+                 R"({"name":"second","pattern":["."],"tiles":[2]})"));
+    CHECK(hidden(R"({"name":"first","pattern":["!."],"tiles":[1]})",
+                 R"({"name":"second","pattern":["wall"],"tiles":[2]})"));
+    CHECK_FALSE(hidden(R"({"name":"first","pattern":["!."],"tiles":[1]})",
+                       R"({"name":"second","pattern":["!ground"],"tiles":[2]})"));
     // a mirrored later rule is hidden only when every reading is covered
-    const std::string left = R"({"name":"second","pattern":["* * *","ground wall *","* * *"],"tiles":[2],"mirrorX":true})";
+    const std::string left =
+        R"({"name":"second","pattern":["* * *","ground wall *","* * *"],"tiles":[2],"mirrorX":true})";
     CHECK_FALSE(hidden(R"({"name":"first","pattern":["* * *","ground wall *","* * *"],"tiles":[1]})", left));
     CHECK(hidden(R"({"name":"first","pattern":["* * *","ground wall *","* * *"],"tiles":[1],"mirrorX":true})", left));
 }
@@ -505,7 +526,8 @@ TEST_CASE("tile rules check: a rule that matches nothing on the current map") {
 TEST_CASE("tile rules check: a long list ends with a count") {
     std::string rules;
     for (int i = 0; i < 150; ++i)
-        rules += std::string(i ? "," : "") + R"({"name":"r)" + std::to_string(i) + R"(","pattern":["wall"],"tiles":[1]})";
+        rules +=
+            std::string(i ? "," : "") + R"({"name":"r)" + std::to_string(i) + R"(","pattern":["wall"],"tiles":[1]})";
     Tilemap m = make_map(2, 1, {1, 1});
     const auto issues = check_tile_rules(m, parse_rules(rules), self_target(m));
     REQUIRE(issues.size() == std::size_t(kMaxTileRulesCheckIssues) + 1);
@@ -524,9 +546,12 @@ TEST_CASE("tile rules eval: a 256x256 map with 50 rules of 5x5 stays inside the 
             std::string row;
             for (int c = 0; c < 5; ++c) {
                 std::string t = "*";
-                if (r == 2 && c == 2) t = std::to_string(1 + i % 3);
-                else if ((r + c + i) % 6 == 0) t = std::to_string((r * 5 + c + i) % 4);
-                else if ((r + c + i) % 6 == 1) t = "!" + std::to_string((r + i) % 4);
+                if (r == 2 && c == 2)
+                    t = std::to_string(1 + i % 3);
+                else if ((r + c + i) % 6 == 0)
+                    t = std::to_string((r * 5 + c + i) % 4);
+                else if ((r + c + i) % 6 == 1)
+                    t = "!" + std::to_string((r + i) % 4);
                 row += (c ? " " : "") + t;
             }
             rows += (r ? "," : "") + std::string("\"") + row + "\"";

@@ -194,7 +194,8 @@ TileRegion tile_rules_whole_region(const Tilemap& source);
 // The smallest rectangle that holds the region (tile_rules_region(reach.total(), ...)) of every edit of the logic layer
 // (Tilemap::logicEdits, tilemap_logic_edits_since); `width` and `height` are the map's size. An edit outside the map is
 // ignored; the result is empty when no edit counts. To re-evaluate after "everything changed", use tile_rules_whole_region().
-TileRegion tile_rules_region_for_edits(std::span<const TileEdit> edits, const TileRulesReach& reach, int width, int height);
+TileRegion tile_rules_region_for_edits(std::span<const TileEdit> edits, const TileRulesReach& reach, int width,
+                                       int height);
 
 // Evaluates the rules over `region` (output cells, inclusive; clipped to the map): every cell of the region of every OUTPUT
 // layer (a target some rule names) is rewritten, and a cell no rule writes becomes -1 (empty). Only cells whose tile changes are
@@ -208,8 +209,8 @@ TileRegion tile_rules_region_for_edits(std::span<const TileEdit> edits, const Ti
 // when mirrorX / mirrorY) and `chance` lets it through; a mirrored match is the whole rule mirrored: offset, stamp, anchor and
 // the flip bit of every tile written. Chance and the choice among `tiles` come from autotile_hash of (rules.seed, rule.seed, col,
 // row), so the same map gives the same tiles on every machine and every run. Memory is bounded: a big region is done in bands.
-std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRules& rules, std::span<const TileRuleTarget> targets,
-                                             const TileRegion& region);
+std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRules& rules,
+                                             std::span<const TileRuleTarget> targets, const TileRegion& region);
 
 // Problems of a rule set that parse_tile_rules cannot see, for the logic layer and the targets as they are NOW. Pointers are
 // relative to the component ("/rules/rules/3/pattern/1"); the message names the rule. Kinds, in this order per rule: a target
@@ -219,6 +220,7 @@ std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRu
 // every cell the later one matches); a rule that matched no cell of the current map (warning, a hint: edit the logic and it
 // may). At most kMaxTileRulesCheckIssues are listed, then one line says how many more. Deterministic: rule order.
 constexpr int kMaxTileRulesCheckIssues = 100;
-std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRules& rules, std::span<const TileRuleTarget> targets);
+std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRules& rules,
+                                           std::span<const TileRuleTarget> targets);
 
 }  // namespace fa

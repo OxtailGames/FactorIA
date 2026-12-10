@@ -19,7 +19,7 @@ namespace fa {
 namespace {
 
 constexpr std::size_t kBandCells = std::size_t(1) << 22;  // cells of one band's window or output scratch, about 16 MB
-constexpr std::size_t kMaxHiddenRules = 1024;             // the "hidden by an earlier rule" check compares pairs: capped
+constexpr std::size_t kMaxHiddenRules = 1024;  // the "hidden by an earlier rule" check compares pairs: capped
 
 // ---- the logic window ----
 
@@ -34,7 +34,8 @@ struct Window {
     }
 };
 
-void fill_window(const Tilemap& src, const TilemapSize& size, int col0, int row0, int col1, int row1, int pad, Window& w) {
+void fill_window(const Tilemap& src, const TilemapSize& size, int col0, int row0, int col1, int row1, int pad,
+                 Window& w) {
     w.originCol = col0 - pad;
     w.originRow = row0 - pad;
     const std::size_t cols = std::size_t(col1 - col0 + 1) + 2 * std::size_t(pad);
@@ -218,13 +219,13 @@ TileRegion tile_rules_whole_region(const Tilemap& source) {
     return out;
 }
 
-TileRegion tile_rules_region_for_edits(std::span<const TileEdit> edits, const TileRulesReach& reach, int width, int height) {
+TileRegion tile_rules_region_for_edits(std::span<const TileEdit> edits, const TileRulesReach& reach, int width,
+                                       int height) {
     TileRegion out;
     if (width <= 0 || height <= 0) return out;
     for (const TileEdit& e : edits) {
         if (e.cell < 0) continue;
-        const TileRegion r =
-            tile_rules_region(reach.total(), e.cell % width, e.cell / width, width, height);
+        const TileRegion r = tile_rules_region(reach.total(), e.cell % width, e.cell / width, width, height);
         if (r.empty()) continue;
         if (out.empty()) {
             out = r;
@@ -320,8 +321,8 @@ std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRu
                     const int oy = row + var.sy * rule.offsetY;
                     if (!rule.hasStamp) {
                         if (out.contains(ox, oy) && !rule.tiles.empty())
-                            out.scratch[std::size_t(oy - out.row0) * std::size_t(out.width()) + std::size_t(ox - out.col0)] =
-                                rule.tiles[pick_tile(c, col, row)] ^ flip;
+                            out.scratch[std::size_t(oy - out.row0) * std::size_t(out.width()) +
+                                        std::size_t(ox - out.col0)] = rule.tiles[pick_tile(c, col, row)] ^ flip;
                     } else {
                         const TileStamp& s = rule.stamp;
                         for (int y = 0; y < s.h; ++y)
@@ -345,7 +346,8 @@ std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRu
             if (o.col1 < o.col0) continue;
             for (int r = o.row0; r <= o.row1; ++r)
                 for (int c = o.col0; c <= o.col1; ++c) {
-                    const int after = o.scratch[std::size_t(r - o.row0) * std::size_t(o.width()) + std::size_t(c - o.col0)];
+                    const int after =
+                        o.scratch[std::size_t(r - o.row0) * std::size_t(o.width()) + std::size_t(c - o.col0)];
                     const int before = tilemap_tile_at(*o.map, o.size, c, r);
                     if (before == after) continue;
                     if (set_tilemap_tile(*o.map, c, r, after)) o.changes.push_back({c, r, before, after});
@@ -447,7 +449,8 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
     std::set<int> used = {0};
     if (!source.logic.empty()) {
         const int* logic = std::as_const(source.logic).data();
-        const std::size_t n = std::min(source.logic.size(), std::size_t(size.empty() ? 0 : size.width) * std::size_t(size.height));
+        const std::size_t n =
+            std::min(source.logic.size(), std::size_t(size.empty() ? 0 : size.width) * std::size_t(size.height));
         for (std::size_t i = 0; i < n; ++i) used.insert(logic[i]);
     }
 
@@ -464,8 +467,7 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
         } else {
             target = find_target(rule.target);
             if (!target) {
-                add(true, ruleAt + "/target",
-                    label + "the target '" + rule.target + "' is not a Tilemap of this map",
+                add(true, ruleAt + "/target", label + "the target '" + rule.target + "' is not a Tilemap of this map",
                     nonEmptyNames.empty() ? "Target a sibling or child Tilemap entity by name, or \"\" for this one."
                                           : did_you_mean(rule.target, nonEmptyNames));
                 flagged[i] = 1;
@@ -491,8 +493,8 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
                         flagged[i] = 1;
                     }
         }
-        if (rule.hasStamp && (rule.anchorX < 0 || rule.anchorY < 0 || rule.anchorX >= rule.stamp.w ||
-                              rule.anchorY >= rule.stamp.h)) {
+        if (rule.hasStamp &&
+            (rule.anchorX < 0 || rule.anchorY < 0 || rule.anchorX >= rule.stamp.w || rule.anchorY >= rule.stamp.h)) {
             add(true, ruleAt + "/anchor",
                 label + "the anchor [" + std::to_string(rule.anchorX) + ", " + std::to_string(rule.anchorY) +
                     "] is outside the " + std::to_string(rule.stamp.w) + "x" + std::to_string(rule.stamp.h) + " stamp",
@@ -522,13 +524,16 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
                 add(false, ruleAt + "/pattern",
                     label + "hidden by the earlier rule '" + early.name +
                         "': it stops this target on every cell this one matches, so this rule never writes",
-                    "Move this rule before '" + early.name + "', narrow the earlier pattern, or set its stop to false.");
+                    "Move this rule before '" + early.name +
+                        "', narrow the earlier pattern, or set its stop to false.");
                 flagged[i] = 1;
                 break;
             }
     }
     if (count > kMaxHiddenRules)
-        add(false, "/rules/rules", "more than " + std::to_string(kMaxHiddenRules) + " rules: the check for rules hidden by an earlier stop rule was skipped",
+        add(false, "/rules/rules",
+            "more than " + std::to_string(kMaxHiddenRules) +
+                " rules: the check for rules hidden by an earlier stop rule was skipped",
             "Split the rules between Tilemaps.");
 
     // Rules that match no cell of the current logic: band by band, a rule drops out of the list when it matches.
@@ -552,7 +557,8 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
                 compile_variants(rules.rules[i], window.stride, compiled[i].variants);
                 for (int row = r0; row <= r1 && !fired[i]; ++row)
                     for (int col = 0; col < size.width; ++col)
-                        if (every_allows(rules.rules[i], col, row) && match_variant(compiled[i], window.at(col, row)) >= 0) {
+                        if (every_allows(rules.rules[i], col, row) &&
+                            match_variant(compiled[i], window.at(col, row)) >= 0) {
                             fired[i] = 1;
                             break;
                         }
@@ -565,7 +571,8 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
                     "This is a hint, not an error: it fires once the logic layer holds the cells it describes.");
     }
     if (dropped > 0)
-        issues.push_back({false, "/rules/rules", "... and " + std::to_string(dropped) + " more problems in the rules", ""});
+        issues.push_back(
+            {false, "/rules/rules", "... and " + std::to_string(dropped) + " more problems in the rules", ""});
     return issues;
 }
 
