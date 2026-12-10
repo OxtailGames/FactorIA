@@ -207,6 +207,41 @@ export default class LevelLoader extends Behaviour {
 - **In the editor**, View > Level generator (docs/EDITOR.md, "Level generator") is the loop a person uses: select the sample, press Next seed until a level looks right, Keep in the scene (one undo step, objects included) or Save level file. Tell the user to use it when they want to *choose* among levels; use the command yourself when you do not need to look.
 - **A level too big to keep loaded: stream it as chunks.** Build it as one Tilemap, then `tilemap.split_cells {scene, cellSize: 32}` (cellSize in TILES; add `dryRun: true` first) writes `<name>.world.json` (`"dimension": "2d"`) and one chunk scene per cell; put a `StreamedWorld` (`world`: the index) in the game scene and a `StreamingAnchor` on the player, and only the cells around the player are loaded. Chunks line up with no seam, the tiles and tile collision equal the unsplit map's (autotile is baked into the tiles, so paint and edit the SOURCE scene and split again; chunk files of an older split are not deleted), and `project.validate` checks that the chunks share tileset and tile size. Put level objects (enemies, coins) in the source scene only if they belong to the Tilemap: `tilemap.split_cells` writes the Tilemap alone. Turn `world.floatingOrigin` on for maps wider than a few thousand units (docs/BIG_WORLDS_STREAMING.md, "Tilemap chunks").
 
+#### Rule layers: dress tiles from a logic layer
+
+Paint WHAT a cell is (ground, wall, water) in the logic layer and let rules choose the tiles: a wall with a top, grass in three variants, a tree that is two tiles wide and three tall. `Tilemap.logic` holds one integer per cell (0 = empty, 1..65535 = what you decide), with the size and row order of `tiles`. `Tilemap.rules` holds the rules. The evaluator is `apply_tile_rules` and the checker `check_tile_rules` (fa/scene/tile_rules.h); both read only the Tilemap values.
+
+```json
+{"values": {"ground": 1, "wall": 2, "water": 3}, "seed": 0, "auto": true,
+ "rules": [{"name": "wall top", "pattern": ["* . *", "* wall *", "* * *"], "tiles": [12]}]}
+```
+
+A rule says: where this PATTERN of logic values surrounds a cell, write these tiles. Keys of a rule:
+
+- `name` (required, unique), `target` ("" = this Tilemap's own `tiles`; otherwise the NAME of another Tilemap entity of the same map: a layer for the decorations, one for the tops).
+- `pattern`: N rows of N space-separated tokens, N odd from 1 to 7 (`["wall"]` is 1x1). The CENTRE token is the cell being dressed. Tokens: a value name or number (`wall`, `2`), `*` anything, `!wall` anything but wall, `.` empty (0), `!.` not empty. Cells outside the map read as empty, so `. wall` tests the edge of the map too.
+- `tiles` (+ `weights`): candidate tiles, one is picked per cell (flip bits allowed); or `stamp` `{"w", "h", "tiles"}` (-1 = leave that cell) with `anchor` [x, y], the cell of the stamp put on the matched cell.
+- `chance` 0..1 and `seed`; `mirrorX`, `mirrorY`; `offset` [x, y]; `every` [x, y] and `everyOffset`; `stop` (default true).
+
+How a cell is evaluated: cells run row by row, rules in file order. A rule fires on a cell when `every` allows it (`(col - ox) % ex == 0` and the same for rows), the pattern matches and `chance` lets it through. It then writes at the cell plus `offset`. `stop: true` ends the rules of THAT target for this cell (a rule of another target still runs); `stop: false` keeps looking, and where two writes meet the later one wins. `mirrorX` / `mirrorY` also try the pattern mirrored (as written first, then x, y, both); a mirrored match is the whole rule mirrored: the offset, the stamp with its anchor, and the flip bit of every tile written.
+
+Determinism: the chance and the pick among `tiles` come from a hash of (`rules.seed`, the rule's `seed`, column, row), never from a clock or random state, so the same map gives the same tiles on every run and platform, and re-evaluating one area gives what evaluating the whole map gives there.
+
+Output layers: a Tilemap that any rule names as `target` (and the rules' own Tilemap for `""`) is an OUTPUT layer. Evaluating a region REWRITES every cell of that region on the output layers; a cell no rule writes becomes empty (-1). So a hand-painted tile on an output layer lasts only until the next evaluation around it; paint on a layer no rule writes (or in the logic layer) instead. After a logic edit at (c, r) only the cells within `tile_rules_reach(rules).total()` of it (window N/2 + offset + stamp extent) are evaluated again. A stamp that crosses the map edge writes only the cells inside the map. Tiles are written with `set_tilemap_tile`, so physics and navigation see them.
+
+Examples:
+
+```json
+[{"name": "wall top",   "pattern": ["* . *", "* wall *", "* * *"], "tiles": [12], "stop": false},
+ {"name": "wall front", "pattern": ["* wall *", "* wall *", "* * *"], "tiles": [13]},
+ {"name": "grass",      "pattern": ["ground"], "tiles": [1, 2, 3], "weights": [6, 2, 1]},
+ {"name": "tree", "target": "decor", "pattern": [". . .", ". ground .", ". . ."],
+  "stamp": {"w": 2, "h": 3, "tiles": [30, 31, 32, 33, 34, 35]}, "anchor": [0, 2],
+  "every": [4, 4], "chance": 0.5, "stop": false}]
+```
+
+`check_tile_rules` finds what parsing cannot see, with a JSON pointer and the rule name: a `target` that is not a Tilemap of the map (with did-you-mean), a tile outside the tileset, a stamp anchor outside the stamp, a pattern that asks for a value no cell holds (warning), a rule hidden by an earlier `stop` rule that matches everywhere it does (same target, chance 1, `every` 1x1; warning) and a rule whose pattern matches no cell on the current map (a hint, not an error: edit the logic and it may fire). Put the more specific rules first.
+
 **Editing blocks of tiles and the logic layer (M102).** Four commands edit a Tilemap of the running world (`scene.save` keeps it; ortho and isometric maps share the grid, row 0 = top row); each takes `layer: "tiles"` (default) or `"logic"` (the integer layer `Tilemap.logic`, values 0..65535):
 
 - `tilemap.set_tiles {id, cells: [{col, row, tile}]}`: a whole brush stroke in one call. Cells outside the map are skipped and counted in `outside`; one invalid value writes nothing.

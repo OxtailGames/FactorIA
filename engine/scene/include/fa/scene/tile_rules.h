@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -162,5 +163,64 @@ struct TileRegion {
 // The cells within `margin` of (col, row), clipped to a map of width x height cells (empty when (col, row) is outside the
 // map or the size is not positive). `margin` is tile_rules_reach(rules).total() for an edit.
 TileRegion tile_rules_region(int margin, int col, int row, int width, int height);
+
+// ---- THE EVALUATOR (pure functions over Tilemap values: no World, no clock, no random state) ----
+//
+// A Tilemap a rule writes to. `name` is what a rule's `target` says; "" is the Tilemap that holds the rules (list it with a
+// pointer to the SAME map you pass as `source`: the evaluator reads its logic and writes its tiles). A target is another Tilemap
+// entity of the same map; it should have the size of the source (cells are matched by column and row, and a write outside the
+// target is dropped). `tileCount` (tileset_tile_count(); 0 = unknown) is only read by check_tile_rules.
+struct TileRuleTarget {
+    std::string name;
+    Tilemap* map = nullptr;
+    int tileCount = 0;
+};
+
+// One cell an evaluation changed.
+struct TileRuleChange {
+    int col = 0;
+    int row = 0;
+    int before = -1;
+    int after = -1;
+};
+// What an evaluation changed in one output layer (a target some rule writes), row-major.
+struct TileRuleOutput {
+    std::string target;
+    std::vector<TileRuleChange> changes;
+};
+
+// The region of the whole map (empty when the map has no size).
+TileRegion tile_rules_whole_region(const Tilemap& source);
+// The smallest rectangle that holds the region (tile_rules_region(reach.total(), ...)) of every edit of the logic layer
+// (Tilemap::logicEdits, tilemap_logic_edits_since); `width` and `height` are the map's size. An edit outside the map is
+// ignored; the result is empty when no edit counts. To re-evaluate after "everything changed", use tile_rules_whole_region().
+TileRegion tile_rules_region_for_edits(std::span<const TileEdit> edits, const TileRulesReach& reach, int width,
+                                       int height);
+
+// Evaluates the rules over `region` (output cells, inclusive; clipped to the map): every cell of the region of every OUTPUT
+// layer (a target some rule names) is rewritten, and a cell no rule writes becomes -1 (empty). Only cells whose tile changes are
+// written, through set_tilemap_tile (so physics and navigation see them), and returned: one entry per output layer, in the order
+// of `targets`, each row-major. A rule whose target is not in `targets` is skipped (check_tile_rules says so).
+//
+// The result of a region is the result of the whole map restricted to that region: for the output cell c the evaluator looks at
+// every cell that could write c (tile_rules_reach(rules).source_margin() around the region) in row-major order, rules in file
+// order, and the last write wins. For a source cell, `stop` ends the rules of the SAME target only (a rule of another target
+// still runs). A rule fires on a cell when `every` allows it, the pattern matches (as written, then mirrored in x, in y, in both,
+// when mirrorX / mirrorY) and `chance` lets it through; a mirrored match is the whole rule mirrored: offset, stamp, anchor and
+// the flip bit of every tile written. Chance and the choice among `tiles` come from autotile_hash of (rules.seed, rule.seed, col,
+// row), so the same map gives the same tiles on every machine and every run. Memory is bounded: a big region is done in bands.
+std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRules& rules,
+                                             std::span<const TileRuleTarget> targets, const TileRegion& region);
+
+// Problems of a rule set that parse_tile_rules cannot see, for the logic layer and the targets as they are NOW. Pointers are
+// relative to the component ("/rules/rules/3/pattern/1"); the message names the rule. Kinds, in this order per rule: a target
+// that is not in `targets` (error, with did-you-mean); a tile outside the target's tileset (error, when tileCount is known); a
+// stamp anchor outside the stamp (error); a pattern that asks for a value no cell of the logic holds (warning: it matches nothing
+// on the current map); a rule an earlier `stop` rule hides (warning: same target, chance 1, every cell, and its pattern covers
+// every cell the later one matches); a rule that matched no cell of the current map (warning, a hint: edit the logic and it
+// may). At most kMaxTileRulesCheckIssues are listed, then one line says how many more. Deterministic: rule order.
+constexpr int kMaxTileRulesCheckIssues = 100;
+std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRules& rules,
+                                           std::span<const TileRuleTarget> targets);
 
 }  // namespace fa
