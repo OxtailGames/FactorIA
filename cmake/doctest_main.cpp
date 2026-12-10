@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
 #include <set>
@@ -142,6 +143,59 @@ void add_file_filters(doctest::Context& context, int argc, char** argv) {
     // --fa-files that names no file with a test case runs nothing (no filter at all would run everything).
     if (hasOnly && !anyOnly) context.addFilter("source-file", "fa:no source file has these names");
 }
+
+#ifdef FA_FEATURES_FIXED
+// A tree built with FA_PLAYER_PROFILE=playable (the slim player of a playable ad) registers no 3D, ray tracing, 3D physics and
+// the rest of the features it leaves out, so a test case that builds those components cannot run in it (World::add stops
+// with a message, or the case dereferences a type that is not there). cmake/playable_skip.txt, next to this file, lists
+// those test files ("file: name.cpp") and cases ("case: exact test name") with the reason, and the playable tree skips them
+// (docs/design/BUILDING_TESTS.md, "The playable tree"). A line "# ..." is a comment. A tree with every feature skips nothing.
+void add_playable_skips(doctest::Context& context) {
+    // The tests run with the repository root as the working directory (add_test); __FILE__ is relative to the build directory
+    // under some generators, so it is only the fallback for a program started by hand from another folder.
+    std::ifstream in("cmake/playable_skip.txt");
+    std::string path = "cmake/playable_skip.txt";
+    if (!in) {
+        path = __FILE__;
+        const std::size_t slash = path.find_last_of("/\\");
+        path = (slash == std::string::npos ? std::string() : path.substr(0, slash + 1)) + "playable_skip.txt";
+        in.open(path);
+    }
+    if (!in) {
+        std::fprintf(stderr,
+                     "fa: cmake/playable_skip.txt cannot be read (run from the repository root); the playable tree runs "
+                     "every case\n");
+        return;
+    }
+    std::set<std::string> files;
+    std::string cases, line;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const std::size_t colon = line.find(": ");
+        if (colon == std::string::npos) continue;
+        const std::string kind = line.substr(0, colon), value = line.substr(colon + 2);
+        if (kind == "file") {
+            files.insert(lower_ascii(value));
+        } else if (kind == "case") {
+            if (!cases.empty()) cases += ',';
+            for (char c : value) {
+                if (c == ',' || c == '\\') cases += '\\';
+                cases += c;
+            }
+        }
+    }
+    if (!cases.empty()) context.addFilter("test-case-exclude", cases.c_str());
+    std::set<std::string> seen;
+    for (const auto& tc : doctest::detail::getRegisteredTests()) {
+        const std::string file = tc.m_file.c_str();
+        if (!seen.insert(file).second) continue;
+        const std::size_t sl = file.find_last_of("/\\");
+        if (files.count(lower_ascii(sl == std::string::npos ? file : file.substr(sl + 1))))
+            context.addFilter("source-file-exclude", filter_of(file).c_str());
+    }
+}
+#endif
 
 void set_env(const char* name, const std::filesystem::path& value) {
 #ifdef _WIN32
@@ -468,6 +522,9 @@ int main(int argc, char** argv) {
 #endif
     doctest::Context context(argc, argv);
     add_file_filters(context, argc, argv);
+#ifdef FA_FEATURES_FIXED
+    add_playable_skips(context);
+#endif
     int result = context.run();
     trustFile.remove();
 #ifdef FA_TEST_HAS_SECRET_STORE

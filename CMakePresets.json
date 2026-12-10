@@ -32,6 +32,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "linux-playable",
+      "displayName": "Linux x64, Release, profile fixed to the small player of playable ads (FA_PLAYER_PROFILE=playable) with the tests that run in it (ctest -L playable); no editor",
+      "inherits": "linux-release",
+      "cacheVariables": { "FA_PLAYER_PROFILE": "playable", "FA_BUILD_EDITOR": "OFF" }
+    },
+    {
       "name": "linux-sniper",
       "displayName": "Linux x64, Release, static libstdc++ (built inside the Steam Runtime sniper SDK by scripts/build-sniper.sh)",
       "inherits": "linux-release",
@@ -206,6 +212,7 @@
   "buildPresets": [
     { "name": "linux-debug",        "configurePreset": "linux-debug",        "configuration": "Debug" },
     { "name": "linux-release",      "configurePreset": "linux-release",      "configuration": "Release" },
+    { "name": "linux-playable",     "configurePreset": "linux-playable",     "configuration": "Release" },
     { "name": "linux-sniper",       "configurePreset": "linux-sniper",       "configuration": "Release" },
     { "name": "linux-asan",         "configurePreset": "linux-asan",         "configuration": "Debug" },
     { "name": "linux-tsan",         "configurePreset": "linux-tsan",         "configuration": "Debug" },
@@ -227,6 +234,7 @@
   "testPresets": [
     { "name": "linux-debug",         "configurePreset": "linux-debug",         "configuration": "Debug",   "output": { "outputOnFailure": true } },
     { "name": "linux-release",       "configurePreset": "linux-release",       "configuration": "Release", "output": { "outputOnFailure": true } },
+    { "name": "linux-playable",     "configurePreset": "linux-playable",      "configuration": "Release", "output": { "outputOnFailure": true }, "filter": { "include": { "label": "playable" } } },
     { "name": "linux-asan",          "configurePreset": "linux-asan",          "configuration": "Debug",   "output": { "outputOnFailure": true } },
     { "name": "linux-tsan",          "configurePreset": "linux-tsan",          "configuration": "Debug",   "output": { "outputOnFailure": true } },
     { "name": "macos-debug",         "configurePreset": "macos-debug",         "configuration": "Debug",   "output": { "outputOnFailure": true } },

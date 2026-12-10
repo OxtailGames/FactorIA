@@ -12,6 +12,7 @@
 using namespace fa;
 
 TEST_CASE("component features: every name of the table is a registered component, once, of a known feature") {
+    if (kFeaturesFixed) return;  // a playable tree registers none of them: fa_test_scene_playable checks that half
     ensure_builtin_components();
     TypeRegistry& reg = TypeRegistry::global();
     std::set<std::string> seen;
@@ -38,14 +39,14 @@ TEST_CASE("component features: each feature lists the components of its block") 
             if (c.feature == f) out.insert(std::string(c.name));
         return out;
     };
-    CHECK(names_of(Feature::Mesh3D) == std::set<std::string>{"MeshRenderer", "Light", "Decal", "Animator", "IK3D", "LodGroup",
-                                                             "Occluder", "OcclusionArea", "OcclusionPortal", "SpringBones"});
+    CHECK(names_of(Feature::Mesh3D) == std::set<std::string>{"MeshRenderer", "Light", "Decal", "Animator", "IK3D",
+                                                             "LodGroup", "Occluder", "OcclusionArea", "OcclusionPortal",
+                                                             "SpringBones"});
     CHECK(names_of(Feature::Lighting3D) == std::set<std::string>{"ReflectionProbe", "LightProbeGroup", "RealtimeGI"});
     CHECK(names_of(Feature::Terrain) ==
           std::set<std::string>{"Terrain", "Foliage", "ScatterRule", "StreamedWorld", "StreamingAnchor"});
-    CHECK(names_of(Feature::Physics3D) ==
-          std::set<std::string>{"RigidBody3D", "Collider3D", "Heightfield3D", "Joint3D", "CharacterController3D", "NavMesh3D",
-                                "NavLink3D"});
+    CHECK(names_of(Feature::Physics3D) == std::set<std::string>{"RigidBody3D", "Collider3D", "Heightfield3D", "Joint3D",
+                                                                "CharacterController3D", "NavMesh3D", "NavLink3D"});
     CHECK(names_of(Feature::Video) == std::set<std::string>{"Video"});
     for (const ComponentFeature& c : component_features()) {
         const Feature f = c.feature;
@@ -55,7 +56,7 @@ TEST_CASE("component features: each feature lists the components of its block") 
 }
 
 TEST_CASE("component features: the full profile leaves nothing unavailable") {
-    ensure_builtin_components();  // registers with the default profile: full in a normal tree
+    ensure_builtin_components();                          // registers with the default profile: full in a normal tree
     if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree: the other executable checks it
     CHECK(TypeRegistry::global().unavailable().empty());
 }

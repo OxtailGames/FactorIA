@@ -2771,7 +2771,12 @@ NATIVE(hasComp) {
     SETUP;
     ENTITY(e, 0);
     JSValue exc = JS_UNDEFINED;
-    const TypeInfo* t = find_type(ctx, arg_str(ctx, argc, argv, 1), &exc);
+    const std::string name = arg_str(ctx, argc, argv, 1);
+    // A component the player's profile left out (RigidBody3D in the small player): no entity has it, so the answer is false.
+    // Not a mistake of the script: entity.isTouching() asks for the 3D bodies of every entity, and a game may check for them too.
+    if (const TypeRegistry& reg = TypeRegistry::global(); !reg.find(name) && reg.find_unavailable(name))
+        return JS_FALSE;
+    const TypeInfo* t = find_type(ctx, name, &exc);
     if (!t) return exc;
     return JS_NewBool(ctx, W.get(e, *t) != nullptr);
 }

@@ -8,6 +8,7 @@
 #include <string>
 
 #include "fa/core/features.h"
+#include "fa/core/reflect.h"
 #include "fa/script/native_features.h"
 #include "test_host.h"
 
@@ -79,4 +80,19 @@ TEST_CASE("script natives by feature: the full profile keeps the real natives") 
     CHECK(eval_error(h, "physics.raycast3d([0, 10, 0], [0, -1, 0])").empty());
     CHECK(eval_error(h, "physics.overlapSphere([0, 0, 0], 5)").empty());
     CHECK(eval_error(h, "mesh.list()").empty());
+}
+
+TEST_CASE(
+    "script natives by feature: has() of a component the profile left out is false, an unknown name still teaches") {
+    TestHost h("playable_has_cut");
+    TypeRegistry::global().mark_unavailable("FaCutByProfile", Feature::Mesh3D);
+    REQUIRE(h.start());
+    auto cut = h.scripts.eval("world.spawn({ id: 'e1' }).has('FaCutByProfile')");
+    REQUIRE(cut.ok());
+    CHECK(cut.value() == Json(false));
+    // The engine's own isTouching asks for RigidBody3D and Collider3D: no error in any profile.
+    CHECK(eval_error(h, "world.find('e1').isTouching([0, -1, 0])").empty());
+    const std::string typo = eval_error(h, "world.find('e1').has('Transfrom')");
+    CHECK(typo.find("unknown component 'Transfrom'") != std::string::npos);
+    TypeRegistry::global().unmark_unavailable("FaCutByProfile");
 }

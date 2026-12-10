@@ -56,6 +56,7 @@ jobs:
       code: ${{ steps.diff.outputs.code }}
       mobile: ${{ steps.diff.outputs.mobile }}
       web: ${{ steps.diff.outputs.web }}
+      playable: ${{ steps.diff.outputs.playable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -70,13 +71,13 @@ jobs:
           # benchBaselines ticked, only the `bench-baselines` job).
           if [[ "$PERF_ONLY" == "true" ]]; then
             echo "Only the perf baselines run"
-            { echo "code=false"; echo "mobile=false"; echo "web=false"; } >> "$GITHUB_OUTPUT"
+            { echo "code=false"; echo "mobile=false"; echo "web=false"; echo "playable=false"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # "Run workflow" and pushes without a usable base (git diff fails) run everything.
           if ! files="$(git diff --name-only "$BASE" HEAD)"; then
             echo "Everything runs ($GITHUB_EVENT_NAME $GITHUB_REF)"
-            { echo "code=true"; echo "mobile=true"; echo "web=true"; } >> "$GITHUB_OUTPUT"
+            { echo "code=true"; echo "mobile=true"; echo "web=true"; echo "playable=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "$files"
@@ -88,8 +89,10 @@ jobs:
           if grep -Eq "$mobile" <<< "$files"; then mobile=true; else mobile=false; fi
           # The web job builds the same things (engine, player, CLI, templates) and runs the export and its smoke script.
           web=$mobile
-          echo "code=$code mobile=$mobile web=$web"
-          { echo "code=$code"; echo "mobile=$mobile"; echo "web=$web"; } >> "$GITHUB_OUTPUT"
+          # The native tree of the small player's profile (job linux-playable) builds the same sources the web player does.
+          playable=$mobile
+          echo "code=$code mobile=$mobile web=$web playable=$playable"
+          { echo "code=$code"; echo "mobile=$mobile"; echo "web=$web"; echo "playable=$playable"; } >> "$GITHUB_OUTPUT"
 
   # Linux: GCC + Ninja. Tests run under Xvfb with Mesa llvmpipe, so headless
   # GPU code gets a software OpenGL/EGL renderer.
@@ -1789,6 +1792,79 @@ jobs:
           path: player-size/
           if-no-files-found: ignore
 
+  # The native tree of the small player's profile (FA_PLAYER_PROFILE=playable, the profile of the web-playable preset; M89): the
+  # tests of the engine run against a build that registers no 3D, ray tracing, 3D physics and the rest of what a playable ad
+  # leaves out, so a system that assumes one of them (an unguarded World::type_of, a get<> that is never null) fails here
+  # and not in a player on a phone. `ctest -L playable`: the module suites minus the cases and files of cmake/playable_skip.txt
+  # (3D tests, with the reason), the 2D example games. Release, GCC, a ccache of its own (docs/design/BUILDING_TESTS.md,
+  # "The playable tree").
+  linux-playable:
+    name: Linux small player profile (Ubuntu 24.04, GCC)
+    needs: changes
+    if: needs.changes.outputs.playable == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write  # "Delete this ref's older ccaches"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install build dependencies
+        run: ./scripts/bootstrap-linux.sh
+
+      # Not a prefix of another job's key (scripts/check-ci-cache-keys.py): `linux-playable-` against `gcc-`, `linux-asan-`...
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-linux-playable-${{ github.run_id }}
+          restore-keys: ccache-${{ runner.os }}-linux-playable-
+
+      # The editor is not built (it is not part of any player), everything else is: a target that does not compile with the
+      # profile fixed fails here.
+      - name: Configure and build (linux-playable)
+        id: build
+        run: |
+          ccache --zero-stats
+          cmake --preset linux-playable -DFA_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset linux-playable -- -k 0
+          ccache --show-stats --verbose
+
+      - name: Trim ccache to what this build used
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ccache --evict-older-than 7200s
+
+      - name: Save ccache
+        if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-linux-playable-${{ github.run_id }}
+
+      - name: Delete this ref's older ccaches
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ./scripts/ci-prune-caches.sh ccache-${{ runner.os }}-linux-playable-
+
+      - name: Test (ctest -L playable)
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ctest --preset linux-playable --parallel 4
+
+      - name: Upload test output on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: linux-playable-test-output
+          path: |
+            build/**/Testing/**
+            build/**/test-output/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Android: arm64-v8a player library with the preinstalled NDK on the runner.
   android:
     name: Android arm64 (NDK, Ninja)
@@ -2533,7 +2609,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, lint, linux, linux-asan, linux-tsan, linux-fuzz, linux-sniper, windows, macos, bench, ios-build, ios, android, android-apk, android-emulator, web, web-playable]
+    needs: [changes, lint, linux, linux-asan, linux-tsan, linux-fuzz, linux-sniper, windows, macos, bench, ios-build, ios, android, android-apk, android-emulator, web, web-playable, linux-playable]
     runs-on: ubuntu-24.04
     permissions:
       actions: write  # gh cache delete
