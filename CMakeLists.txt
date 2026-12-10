@@ -157,6 +157,10 @@ endforeach()
 # Before the first add_subdirectory: the flags reach every target, external/ included.
 include(FactoriaSanitize)
 
+# ---- feature profile (FA_PLAYER_PROFILE; docs/design/ARCHITECTURE_CORE.md, "Feature profiles") ----------------------------------
+# Also before the first add_subdirectory: a playable tree defines FA_FEATURES_FIXED for every target, so no module is built with another profile.
+include(FactoriaFeatures)
+
 # ---- third party ------------------------------------------------------------
 find_package(Threads REQUIRED)
 add_subdirectory(external)

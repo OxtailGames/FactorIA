@@ -433,7 +433,9 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   vibration actuator). To see what a link renamed, pass `EMCC_CLOSURE_ARGS=--property_renaming_report=<file>`. The smoke
   seals a save with a rollback counter, which needs the secret store of the browser (`smoke secret: ok 8`). No threads, the same floating-point flags as
   every player (`-ffp-contract=off`, `-fmath-errno`, no fast-math), the same `-fwasm-exceptions`, `FORCE_FILESYSTEM` and idbfs.
-  It cuts no engine feature yet: it is the same engine built for size. The `Web small player` job of `ci.yml` builds it, runs
+  It also sets `FA_PLAYER_PROFILE=playable` (`cmake/FactoriaFeatures.cmake`), which defines `FA_FEATURES_FIXED` for every target so the
+  code behind a feature the profile lacks can be dropped (docs/design/ARCHITECTURE_CORE.md, "Feature profiles"); no engine feature is
+  cut by it yet: it is the same engine built for size. The `Web small player` job of `ci.yml` builds it, runs
   the export and headless Chrome smoke of `web` with it (the determinism hashes of `-Oz` must equal the committed ones) and
   measures it against `web-playable-wasm`. `-Oz` code can run slower than `-O3` code (not measured).
 - **When a budget fails.** The step prints the platform, the file, the size and the budget, the libraries that grew most

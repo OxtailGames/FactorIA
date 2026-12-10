@@ -197,7 +197,8 @@
       "cacheVariables": {
         "CMAKE_C_FLAGS_RELEASE": "-Oz -DNDEBUG",
         "CMAKE_CXX_FLAGS_RELEASE": "-Oz -DNDEBUG",
-        "FA_WEB_SIZE": "ON"
+        "FA_WEB_SIZE": "ON",
+        "FA_PLAYER_PROFILE": "playable"
       }
     }
   ],
