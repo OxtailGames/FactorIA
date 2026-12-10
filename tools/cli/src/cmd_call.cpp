@@ -264,7 +264,7 @@ Command make_call_command() {
             const std::string cmd = r.value("command", std::string());
             allPerf = allPerf &&
                       (cmd.rfind("perf.", 0) == 0 || cmd == "assets.bake_sheet" || cmd == "assets.bake_directions" ||
-                       cmd == "play.auto" || cmd == "play.to_test" || cmd == "play.best_window");
+                       cmd == "play.auto" || cmd == "play.tune" || cmd == "play.to_test" || cmd == "play.best_window");
         }
         if (allPerf) so.gfx = Gfx::None;
         auto session = open_tool_session(ctx, so.gfx, &so);
