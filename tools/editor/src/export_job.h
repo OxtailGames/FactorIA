@@ -75,8 +75,9 @@ std::string export_summary(const ExportOutcome& outcome);
 // error and hint.
 std::string export_report_text(const ExportOutcome& outcome);
 // One row of the Models section of the report (ExportReport::geometry): "file: 1.2 MB -> 410 KB (-66%), load 3.1 ms -> 1.4 ms on
-// this machine" and the notes (what was left as it was and why) for its tooltip. Sorted by bytes saved, the most first; a model
-// the export did not rewrite comes last. The load times are CPU time on this machine, not a promise for another one.
+// this machine" and the notes (what was left as it was and why) for its tooltip. One row per model the export REWROTE (as the
+// "Models:" lines of the CLI), sorted by bytes saved, the most first, ties by file name; a model that shipped as it was has none (it is
+// in ExportReport::geometry and the JSON report). The load times are CPU time on this machine, not a promise for another one.
 struct ExportGeometryRow {
     std::string text, notes;
 };

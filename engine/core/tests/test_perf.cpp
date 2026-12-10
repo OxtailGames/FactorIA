@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <thread>
 #include <vector>
 
 #include "fa/core/perf.h"
@@ -42,4 +43,29 @@ TEST_CASE("perf probes: one busy thread never uses more CPU time than the wall c
         CHECK(now >= last);
         last = now;
     }
+}
+
+TEST_CASE("perf probes: thread CPU time counts the calling thread only, not the others of the process") {
+    // A second thread that burns CPU for 300 ms must not move this thread's clock (the process clock moves by about 300 ms).
+    const double mine0 = thread_cpu_seconds(), process0 = process_cpu_seconds();
+    std::thread busy([] {
+        const auto start = std::chrono::steady_clock::now();
+        volatile double sink = 0;
+        while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(300))
+            for (int i = 0; i < 10000; ++i) sink = sink + double(i) * 0.5;
+    });
+    busy.join();
+    const double mine = thread_cpu_seconds() - mine0, process = process_cpu_seconds() - process0;
+    CHECK(mine >= 0.0);
+    if (!cpu_time_is_wall_clock()) {
+        CHECK(process > 0.03);  // the other thread's work shows in the process clock
+        CHECK(mine < process * 0.5);
+    }
+    // Work on this thread advances it, and it never goes back.
+    const double t0 = thread_cpu_seconds();
+    volatile double sink = 0;
+    for (int i = 0; i < 20000000; ++i) sink = sink + double(i) * 0.5;
+    const double t1 = thread_cpu_seconds();
+    CHECK(t1 >= t0);  // ARM64 Windows steps in 15.6 ms ticks
+    CHECK(thread_cpu_seconds() >= t1);
 }

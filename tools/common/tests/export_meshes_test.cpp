@@ -211,6 +211,20 @@ TEST_CASE("export meshes: the report carries the load time of each model, measur
     for (const stdfs::path& p : f.cache_files("android", "probe-")) CHECK_MESSAGE(false, p.string());
 }
 
+TEST_CASE(
+    "export meshes: a probe folder left by an export that died is pruned, a young one (a running export's) stays") {
+    MeshFixture f;
+    (void)f.export_to("linux");
+    const stdfs::path cache = stdfs::path(f.proj) / ".factoria" / "export-cache" / "linux";
+    testing::write_all(cache / "probe-0123-77-0" / "assets" / "models" / "grid.glb", "left over");
+    testing::write_all(cache / "probe-4567-78-1" / "assets" / "models" / "grid.glb", "another export's, running");
+    stdfs::last_write_time(cache / "probe-0123-77-0", stdfs::file_time_type::clock::now() - std::chrono::hours(5));
+    (void)f.export_to("linux");
+    CHECK_FALSE(stdfs::exists(cache / "probe-0123-77-0"));
+    CHECK(stdfs::exists(cache / "probe-4567-78-1"));
+    CHECK(f.cache_files("linux", "mesh-").size() == 2);  // the real entries are untouched
+}
+
 TEST_CASE("export meshes: a .gltf's shipped copy is measured too") {
     MeshFixture f;
     Json doc;

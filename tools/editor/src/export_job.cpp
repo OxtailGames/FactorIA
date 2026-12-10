@@ -159,7 +159,8 @@ std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) 
         return std::string(buf);
     };
     std::vector<const ExportGeometry*> order;
-    for (const ExportGeometry& g : report.geometry) order.push_back(&g);
+    for (const ExportGeometry& g : report.geometry)
+        if (g.quantized || g.compressed) order.push_back(&g);  // like the CLI's Models: one row per REWRITTEN model
     std::stable_sort(order.begin(), order.end(), [](const ExportGeometry* a, const ExportGeometry* b) {
         return a->bytesBefore - std::min(a->bytesBefore, a->bytesAfter) >
                b->bytesBefore - std::min(b->bytesBefore, b->bytesAfter);

@@ -25,6 +25,8 @@ bool export_excluded(const std::vector<std::string>& globs, std::string_view rel
 bool dev_only_path(std::string_view rel);
 std::string today_utc();  // YYYY-MM-DD
 std::optional<std::string> read_file(const std::filesystem::path& p);
+// The first `limit` bytes of a file (all of it when it is shorter), without reading the rest: a picture's size is in its header.
+std::optional<std::string> read_prefix(const std::filesystem::path& p, std::size_t limit);
 bool write_file(const std::filesystem::path& p, std::string_view data, std::string* err = nullptr);  // creates dirs
 std::string slugify(std::string_view s, char sep);  // "My Game!" -> "my-game"
 // Loads a bundled schema ("schemas/project.schema.json"); null Json if missing.

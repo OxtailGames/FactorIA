@@ -171,6 +171,13 @@ TEST_CASE("model.preview: the same call draws the same pixels; the options chang
     const Image wire =
         load_picture(p.ok("model.preview", {{"path", kCratePath}, {"cell", 160}, {"mode", "shaded_wireframe"}}));
     CHECK(differing_pixels(a, wire) > 500);
+    // An analysis mode is a measurement: the ground grid is not drawn into it (nor the wireframe, which it ignores).
+    const Image density = load_picture(
+        p.ok("model.preview", {{"path", kCratePath}, {"cell", 160}, {"mode", "overdraw"}, {"ground", true}}));
+    CHECK(differing_pixels(
+              density,
+              load_picture(p.ok("model.preview",
+                                {{"path", kCratePath}, {"cell", 160}, {"mode", "overdraw"}, {"ground", false}}))) == 0);
     const Image part = load_picture(p.ok("model.preview", {{"path", kCratePath}, {"cell", 160}, {"part", "post"}}));
     CHECK(differing_pixels(a, part) > 100);
 }

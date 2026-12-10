@@ -65,6 +65,7 @@ View > Model compare shows two models side by side, an original and its export, 
 `*.model.json`: type the path or pick it from the list of the project's models, then **Compare**; the Model panel's **Compare with exported .glb** and **Compare with LOD 1** fill the
 two paths for you. The two models are read in the background (a document is evaluated, a `.glb` parsed; the same function `assets.compare_models` uses, so it reads a quantised or
 compressed `.glb` as the game does, and a side may have up to 2,000,000 triangles); a failure shows the command's message and hint, and a request replaced while it loads is dropped.
+Closing the window with its X forgets both models and drops a load in flight; opening another project clears the two paths.
 
 - **One camera.** Both pictures are made by ONE camera that frames the union of both bounds, so a model that shrank shows smaller instead of rescaled. Dragging over either picture
   orbits it, the wheel zooms it, and the other picture moves with it; **Ortho** and **Reset view** are shared too. The two panes always have the same size (side by side, or one above the
@@ -72,7 +73,8 @@ compressed `.glb` as the game does, and a side may have up to 2,000,000 triangle
 - **One mode.** The same view modes as the Model panel (Shaded, Normals, UV density, Overdraw, with the legend) apply to both pictures. Each picture is made again only when the load, the mode or the camera
   changes, and both in the same frame.
 - **Numbers.** Triangles, vertices, materials and file bytes of each side with how much the file shrank are the values `assets.compare_models` returns (`before`, `after` and `differences`
-  come from the same function). `fileBytes` is the named file alone: a `.gltf`'s `.bin` and textures are not counted.
+  come from the same function). `fileBytes` is the named file alone: a `.gltf`'s `.bin` and textures are not counted. When a side is a model document its file size is the recipe's, so the line says
+  there is no size saving instead of a percentage.
 
 Viewing is local: nothing in the project is written, and no command runs.
 

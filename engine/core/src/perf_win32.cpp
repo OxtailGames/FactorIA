@@ -63,6 +63,17 @@ double seconds_per_tsc_tick() {
 
 }  // namespace
 
+double thread_cpu_seconds() {
+    ULONG64 cycles = 0;
+#ifdef FA_PERF_TSC
+    if (QueryThreadCycleTime(GetCurrentThread(), &cycles) && cycles != 0)
+        return double(cycles) * seconds_per_tsc_tick();
+#endif
+    FILETIME created, exited, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return 0.0;
+    return filetime_seconds(kernel) + filetime_seconds(user);  // ARM64: one 15.6 ms tick at a time
+}
+
 double process_cpu_seconds() {
     // GetProcessTimes only advances once per scheduler tick (about 15.6 ms), too coarse for one frame, and it charges a
     // whole tick to the thread that happens to run when the tick fires. The cycle counter is precise.

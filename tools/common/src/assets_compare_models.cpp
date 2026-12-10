@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
+#include <optional>
 #include <set>
 
 #include "assets_model_views.h"
@@ -27,8 +29,9 @@ using picture::Rgb;
 constexpr const char* kCommand = "assets.compare_models";
 constexpr std::size_t kMaxTextures = 64;
 constexpr std::uint64_t kMaxTextureFileBytes = 256ull << 20;
-constexpr std::size_t kMaxCells = 12;           // views x modes
-constexpr std::size_t kMaxTriangles = 2000000;  // per side
+constexpr std::size_t kHeaderBytes = 256 * 1024;  // what model_texture_sizes reads of a picture
+constexpr std::size_t kMaxCells = 12;             // views x modes
+constexpr std::size_t kMaxTriangles = 2000000;    // per side
 
 double round_to(double v, int decimals) {
     const double k = std::pow(10.0, decimals);
@@ -153,8 +156,13 @@ void load_side(const std::string& projectDir, const char* key, Side& s) {
         LoadedModelMesh loaded = load_model_mesh(kCommand, projectDir, Json::object({{"path", s.path}}));
         s.mesh = std::move(loaded.mesh);
     } else {
-        auto read =
-            read_gltf_mesh(fs::path_to_utf8(project_file(projectDir, s.path)), project_import_limits(projectDir));
+        // read_gltf_mesh names a texture by its path under the VFS project root: the root is this project while it reads (unless
+        // the caller holds it, see tl_project_root_held).
+        std::optional<ProjectRootGuard> root;
+        if (!tl_project_root_held) root.emplace(projectDir);
+        // The project-relative path (like the other readers): a texture is then named by its project path, which the density view
+        // looks up; an absolute path would name it by the machine's path.
+        auto read = read_gltf_mesh(s.path, project_import_limits(projectDir));
         if (!read.ok())
             fail("failed", std::string(kCommand) + " " + ptr + ": " + *norm + ": " + read.error().message,
                  read.error().hint.empty()
@@ -215,20 +223,28 @@ std::string side_line(const Side& s) {
 }
 
 // Both sides of `a` ({before, after}), found, loaded and checked against the triangle cap; CommandError with the pointer of the argument.
-ModelCompareSides load_sides_checked(const std::string& projectDir, const Json& a) {
+// `forCommand` false (the editor's Model compare window): the too_large message names the file and the cap only, without the
+// command's argument pointer and the advice about its views and modes.
+ModelCompareSides load_sides_checked(const std::string& projectDir, const Json& a, bool forCommand = true) {
     ModelCompareSides sides;
     sides.before = find_side(projectDir, a, "before");
     sides.after = find_side(projectDir, a, "after");
     load_side(projectDir, "before", sides.before);
     load_side(projectDir, "after", sides.after);
     for (const Side* s : {&sides.before, &sides.after})
-        if (s->mesh.triangle_count() > kMaxTriangles)
+        if (s->mesh.triangle_count() > kMaxTriangles) {
+            if (!forCommand)
+                fail("too_large",
+                     std::format("'{}' has {} triangles; the most a side of the comparison may have is {}.", s->path,
+                                 with_commas(s->mesh.triangle_count()), with_commas(kMaxTriangles)),
+                     "Compare a lighter version of the model (a LOD, or the model simplified) instead: every triangle "
+                     "of both sides is drawn on the CPU.");
             fail("too_large",
                  std::format("{} /{}: '{}' has {} triangles; the most a side may have is {}.", kCommand,
                              s == &sides.before ? "before" : "after", s->path, s->mesh.triangle_count(), kMaxTriangles),
                  "The software renderer draws every triangle of every picture. Compare a LOD instead "
-                 "(model.generate_lods makes "
-                 "them), or ask for fewer views x modes.");
+                 "(model.generate_lods makes them), or ask for fewer views x modes.");
+        }
     return sides;
 }
 
@@ -239,12 +255,15 @@ Json numbers_json(const Side& before, const Side& after) {
     const double triRatio =
         haveTriangles ? double(after.mesh.triangle_count()) / double(before.mesh.triangle_count()) : 0;
     Json differences = Json::object(
-        {{"bytesSaved", std::int64_t(saved)},
-         {"boundsDelta", Json::object({{"min", vec3_json(after.lo - before.lo)},
+        {{"boundsDelta", Json::object({{"min", vec3_json(after.lo - before.lo)},
                                        {"max", vec3_json(after.hi - before.hi)},
                                        {"size", vec3_json((after.hi - after.lo) - (before.hi - before.lo))}})}});
+    // A model document's size is the size of its recipe, not of a mesh file: against a .glb it says nothing, so no saving
+    // is given (null) when either side is a document; the sizes are still in each side.
+    const bool comparableBytes = before.kind != Kind::Document && after.kind != Kind::Document;
+    differences["bytesSaved"] = comparableBytes ? Json(std::int64_t(saved)) : Json();
     differences["bytesSavedPercent"] =
-        before.fileBytes > 0 ? Json(round_to(saved * 100.0 / double(before.fileBytes), 2)) : Json();
+        comparableBytes && before.fileBytes > 0 ? Json(round_to(saved * 100.0 / double(before.fileBytes), 2)) : Json();
     differences["triangleRatio"] = haveTriangles ? Json(round_to(triRatio, 4)) : Json();
     differences["vertexRatio"] =
         before.mesh.vertex_count() > 0
@@ -283,9 +302,22 @@ Json compare_models(const std::string& projectDir, const Json& a) {
     ai.mesh = &after.mesh;
     const ModelViewFrame frame = frame_model_items({bi, ai});
 
-    constexpr int kPad = 8, kHeader = 76, kStrip = 22;
+    // Each picture has a strip under it with its label; a mode with a colour key (uvDensity, overdraw) gets a second line for
+    // the key, so it never covers the label. A narrow cell has no key (the legends list carries the words).
+    constexpr int kPad = 8, kHeader = 76, kStrip = 22, kKeyLine = 18;
+    const auto key_height = [&](ModelViewMode m) {
+        return cell >= 192 && !model_view_legend_swatches(m).empty() ? kKeyLine : 0;
+    };
+    const auto mode_of = [](const std::string& name) {
+        for (ModelViewMode m : kModes)
+            if (name == model_view_mode_name(m)) return m;
+        return ModelViewMode::Shaded;
+    };
     const int rows = int(views.size() * modes.size());
-    const int width = 2 * cell + 3 * kPad, height = kHeader + rows * (cell + kStrip + kPad) + kPad;
+    int height = kHeader + kPad;
+    for (const std::string& modeName : modes)
+        height += int(views.size()) * (cell + kStrip + key_height(mode_of(modeName)) + kPad);
+    const int width = 2 * cell + 3 * kPad;
     Canvas canvas(width, height, {22, 24, 28});
     canvas.text("before", kPad + 2, 6, 17, {235, 238, 245});
     canvas.text("after", 2 * kPad + cell + 2, 6, 17, {235, 238, 245});
@@ -298,8 +330,10 @@ Json compare_models(const std::string& projectDir, const Json& a) {
     const bool haveTriangles = !before.mesh.indices.empty();
     const double triRatio =
         haveTriangles ? double(after.mesh.triangle_count()) / double(before.mesh.triangle_count()) : 0;
-    std::string diff = std::format("file {}{} bytes", saved >= 0 ? "saves " : "grows by ",
-                                   with_commas(std::uint64_t(std::fabs(saved))));
+    const bool comparableBytes = before.kind != Kind::Document && after.kind != Kind::Document;
+    std::string diff = comparableBytes ? std::format("file {}{} bytes", saved >= 0 ? "saves " : "grows by ",
+                                                     with_commas(std::uint64_t(std::fabs(saved))))
+                                       : std::string("file sizes: not comparable (a model document is a recipe)");
     if (haveTriangles) diff += std::format("   triangles x{:.3f}", triRatio);
     canvas.text(diff, kPad + 2, 60, 12, {120, 200, 150});
 
@@ -309,19 +343,17 @@ Json compare_models(const std::string& projectDir, const Json& a) {
     vo.center = frame.center;
     vo.radius = frame.radius;
     vo.supersample = 2;
-    int row = 0;
+    int row = 0, y = kHeader;
     for (const std::string& view : views) {
         const ViewDef* def = nullptr;
         for (const ViewDef& d : kViews)
             if (view == d.name) def = &d;
         for (const std::string& modeName : modes) {
-            ModelViewMode mode = ModelViewMode::Shaded;
-            for (ModelViewMode m : kModes)
-                if (modeName == model_view_mode_name(m)) mode = m;
+            const ModelViewMode mode = mode_of(modeName);
+            const int key = key_height(mode);
             vo.yawDeg = def->yaw;
             vo.pitchDeg = def->pitch;
             vo.mode = mode;
-            const int y = kHeader + row * (cell + kStrip + kPad);
             for (int side = 0; side < 2; ++side) {
                 const Side& s = side == 0 ? before : after;
                 ModelViewItem item;
@@ -330,17 +362,15 @@ Json compare_models(const std::string& projectDir, const Json& a) {
                 const Image picture = render_model_view({item}, vo);
                 const int x = kPad + side * (cell + kPad);
                 draw_over(canvas.img, picture, x, y);
-                canvas.rect(x, y + cell, x + cell - 1, y + cell + kStrip - 1, {30, 33, 39});
+                canvas.rect(x, y + cell, x + cell - 1, y + cell + kStrip + key - 1, {30, 33, 39});
                 canvas.text(std::string(side == 0 ? "before" : "after") + "  " + view + "  " + modeName, x + 6,
                             y + cell + kStrip / 2, 12, {170, 178, 190}, 0, true);
-                if (side == 1 && cell >= 192) {
-                    const int w = model_view_legend_text(mode).empty() ? 0 : 5 * 26;
-                    draw_model_view_legend(canvas, mode, x + cell - w - 4, y + cell + 5);
-                }
+                if (side == 1 && key > 0) draw_model_view_legend(canvas, mode, x + 6, y + cell + kStrip + 2);
             }
             viewList.push_back(
                 Json::object({{"view", view}, {"mode", modeName}, {"yaw", def->yaw}, {"pitch", def->pitch}}));
             ++row;
+            y += cell + kStrip + key + kPad;
         }
     }
     for (const std::string& modeName : modes)
@@ -375,6 +405,12 @@ namespace fa {
 std::map<std::string, std::pair<int, int>> model_texture_sizes(const std::string& projectDir, const MeshData& mesh) {
     std::map<std::string, std::pair<int, int>> out;
     std::set<std::string> tried;
+    ImportLimits limits;
+    try {
+        limits = assets_detail::project_import_limits(projectDir);
+    } catch (const CommandError&) {
+        limits = ImportLimits{};
+    }
     for (const MeshSubmesh& sm : mesh.submeshes) {
         const std::string& t = sm.material.texture;
         if (t.empty() || starts_with(t, "embedded:") || tried.size() >= assets_detail::kMaxTextures ||
@@ -389,13 +425,24 @@ std::map<std::string, std::pair<int, int>> model_texture_sizes(const std::string
             continue;
         }
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(file, ec) ||
-            std::filesystem::file_size(file, ec) > assets_detail::kMaxTextureFileBytes)
-            continue;
-        auto bytes = tooling_detail::read_file(file);
+        if (!std::filesystem::is_regular_file(file, ec)) continue;
+        const std::uint64_t size = std::filesystem::file_size(file, ec);
+        if (ec || size > assets_detail::kMaxTextureFileBytes) continue;
+        // The size is in the header: read the first 256 KB, not the picture (a JPEG with a big thumbnail in its metadata
+        // needs the whole file).
+        auto bytes = tooling_detail::read_prefix(file, assets_detail::kHeaderBytes);
         if (!bytes) continue;
         auto dims = image_size(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
-        if (dims.ok() && dims->width > 0 && dims->height > 0) out[t] = {dims->width, dims->height};
+        if (!dims.ok() && size > bytes->size()) {
+            bytes = tooling_detail::read_file(file);
+            if (!bytes) continue;
+            dims = image_size(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
+        }
+        if (!dims.ok() || dims->width <= 0 || dims->height <= 0) continue;
+        // A picture over the project's limits is not decoded by the engine either: leave it unsized, never drawn at a size
+        // that would not load.
+        if (!check_image_size(limits, dims->width, dims->height, *norm).ok()) continue;
+        out[t] = {dims->width, dims->height};
     }
     return out;
 }
@@ -441,9 +488,15 @@ std::vector<ModelViewSwatch> model_view_legend_swatches(ModelViewMode mode) {
 }
 
 Result<ModelCompareSides> load_compare_sides(const std::string& projectDir, const std::string& before,
-                                             const std::string& after) {
+                                             const std::string& after, bool projectRootHeld) {
+    struct Held {
+        bool saved = assets_detail::tl_project_root_held;
+        explicit Held(bool on) { assets_detail::tl_project_root_held = on; }
+        ~Held() { assets_detail::tl_project_root_held = saved; }
+    } held(projectRootHeld);
     try {
-        return assets_detail::load_sides_checked(projectDir, Json::object({{"before", before}, {"after", after}}));
+        return assets_detail::load_sides_checked(projectDir, Json::object({{"before", before}, {"after", after}}),
+                                                 false);
     } catch (const CommandError& e) {
         return Error{e.what(), e.hint};
     }
@@ -501,7 +554,8 @@ void register_compare_models_command(CommandRegistry& registry, const std::strin
         "The result "
         "has `before` and `after` ({triangles, vertices, materials, fileBytes, bounds}) and `differences` (bytesSaved, "
         "bytesSavedPercent, triangleRatio, vertexRatio, trianglesRemoved, boundsDelta); fileBytes is the named file "
-        "alone. The "
+        "alone, and bytesSaved and bytesSavedPercent are null when a side is a *.model.json (its size is the "
+        "recipe's). The "
         "picture is returned as $image in a temporary file. Nothing in the project changes. With views and modes: "
         "{\"before\":\"assets/models/tree.glb\",\"after\":\"assets/models/"
         "tree.lod1.glb\",\"views\":[\"front\",\"top\"],"

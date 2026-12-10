@@ -1,5 +1,6 @@
 #include "util.h"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <ctime>
@@ -46,6 +47,15 @@ std::optional<std::string> read_file(const std::filesystem::path& p) {
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();
+}
+
+std::optional<std::string> read_prefix(const std::filesystem::path& p, std::size_t limit) {
+    fa::fs::ReadStream in(fs::os_path(p), std::ios::binary);
+    if (!in) return std::nullopt;
+    std::string out(limit, '\0');
+    in.read(out.data(), std::streamsize(limit));
+    out.resize(std::size_t(std::max<std::streamsize>(0, in.gcount())));
+    return out;
 }
 
 bool write_file(const std::filesystem::path& p, std::string_view data, std::string* err) {

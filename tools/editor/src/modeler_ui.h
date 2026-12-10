@@ -91,8 +91,13 @@ struct ModelerUi {
     std::uint64_t compareCount = 0;  // results taken so far (the autotest waits for it to change)
 
     // ---- the Model compare window (modeler_before_after_panel.cpp): two models from one camera
-    std::unique_ptr<ModelerCompare> pair;    // made on first use
-    std::string pickBefore, pickAfter;       // the two pickers' text
+    std::unique_ptr<ModelerCompare> pair;  // made on first use
+    std::string pickBefore, pickAfter;     // the two pickers' text
+    // Whether the .glb and the .lod1.glb the compare buttons name exist: looked up when the .glb path changes and every 30 frames
+    // after, not on every frame (a file system call each).
+    std::string compareButtonsFor;
+    std::uint64_t compareButtonsFrame = 0;
+    bool haveCompareGlb = false, haveCompareLod = false;
     Texture panePic[2];                      // before, after: the pictures of the two panes
     std::uint64_t paneRenders[2] = {0, 0};   // pictures made so far, by pane (the autotest waits for them to change)
     std::uint64_t paneRevision[2] = {0, 0};  // the ModelerCompare::revision() each pane's picture was made for
