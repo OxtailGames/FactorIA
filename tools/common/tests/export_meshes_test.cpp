@@ -180,6 +180,58 @@ TEST_CASE("export meshes: a desktop export compresses a model and keeps its posi
     CHECK(testing::read_all(stdfs::path(f.proj) / "assets/models/grid.glb") == f.source);
 }
 
+TEST_CASE("export meshes: the report carries the load time of each model, measured here, never asserted exactly") {
+    MeshFixture f;
+    auto r = f.export_to("android");
+    REQUIRE(r->geometry.size() == 1);
+    const ExportGeometry& g = r->geometry[0];
+    // CPU time on this machine: 0 is honest for a model that decodes faster than the clock's step, so only >= 0 is checked.
+    CHECK(g.loadMsBefore >= 0);
+    CHECK(g.loadMsAfter >= 0);
+    CHECK(g.loadMsBefore < 60000);
+    const Json j = r->to_json();
+    const Json& row = j["geometry"]["files"][0];
+    CHECK(row.contains("loadMsBefore"));
+    CHECK(row.contains("loadMsAfter"));
+    CHECK(row["loadMsBefore"].is_number());
+    bool total = false, perFile = false;
+    for (const std::string& l : r->size_lines()) {
+        total = total || l.find("load ") != std::string::npos && l.find("Models: 1 glTF file(s)") != std::string::npos;
+        perFile = perFile || l.find("assets/models/grid.glb: ") != std::string::npos &&
+                                 l.find(", load ") != std::string::npos &&
+                                 l.find("on this machine") != std::string::npos;
+    }
+    CHECK(total);
+    CHECK(perFile);
+
+    // A second export reads the cache entry: the measured numbers are the same and no probe is left behind.
+    auto again = f.export_to("android");
+    REQUIRE(again->geometry.size() == 1);
+    CHECK(again->geometry[0].loadMsBefore == g.loadMsBefore);
+    CHECK(again->geometry[0].loadMsAfter == g.loadMsAfter);
+    for (const stdfs::path& p : f.cache_files("android", "probe-")) CHECK_MESSAGE(false, p.string());
+}
+
+TEST_CASE("export meshes: a .gltf's shipped copy is measured too") {
+    MeshFixture f;
+    Json doc;
+    std::string bin;
+    make_grid(doc, bin, "grid.bin");
+    testing::write_all(stdfs::path(f.proj) / "assets/models/grid.gltf", doc.dump());
+    testing::write_all(stdfs::path(f.proj) / "assets/models/grid.bin", bin);
+    auto r = f.export_to("android");
+    bool seen = false;
+    for (const ExportGeometry& g : r->geometry)
+        if (g.file == "assets/models/grid.gltf") {
+            seen = true;
+            CHECK(g.loadMsBefore >= 0);
+            CHECK(g.loadMsAfter >= 0);
+            CHECK(g.notes.empty());  // no "load time not measured"
+        }
+    CHECK(seen);
+    for (const stdfs::path& p : f.cache_files("android", "probe-")) CHECK_MESSAGE(false, p.string());
+}
+
 TEST_CASE("export meshes: a mobile export also quantises, each platform has its own cache") {
     MeshFixture f;
     auto r = f.export_to("android");

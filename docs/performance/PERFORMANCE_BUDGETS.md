@@ -68,6 +68,7 @@ the fix saves on disk and in video memory):
 | `texture_uncompressed` | a desktop or phone holds a texture of 1 MB or more as RGBA8 | set the import setting `compression` to `uastc` in assets.json (memory and upload time: the file does not get smaller) |
 | `texture_duplicate` | two files have the same bytes | keep one, point everything at it |
 | `mesh_over_budget` | a model has more triangles than `modelTriangles` | `model.generate_lods`, `model.game_ready`, `model.check` |
+| `mesh_fix` | the export would not run a geometry step on this model for the platform: `export.meshes.compress` is `off` (or the model's `compress` import setting is), or `quantize` is `off` on android, ios or web | set it to `on` or `auto` (the fix names where); the saving is an ESTIMATE from the vertex and triangle counts, the export report's `geometry` rows have the real numbers. Models under 4096 bytes get none |
 | `texture_memory_over_budget`, `mesh_memory_over_budget` | the sum of the project is over `textureMemoryMB` or `meshMemoryMB` | apply the fixes above, the first rows of `textures` and `meshes` first |
 
 `textures` and `meshes` list the heaviest files with their size, the format on each platform and their memory.
