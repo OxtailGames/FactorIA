@@ -1669,6 +1669,7 @@
     "project.templates": "0.1.0",
     "project.test": "0.1.0",
     "project.trust_status": "0.40.0",
+    "project.upgrade_check": "unreleased",
     "project.validate": "0.1.0",
     "publish.appstore": "0.2.0",
     "publish.epic": "0.2.0",

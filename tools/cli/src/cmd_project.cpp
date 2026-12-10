@@ -352,7 +352,8 @@ Command make_export_command() {
         if (!platform.empty()) {
             std::string norm = normalize_export_platform(platform);
             if (norm.empty()) {
-                const std::vector<std::string> platforms = {"linux", "windows", "macos", "android", "ios", "web"};
+                const std::vector<std::string> platforms = {"linux", "windows", "macos",   "android",
+                                                            "ios",   "web",     "playable"};
                 throw UsageError("Unknown platform '" + platform + "'.", fa::did_you_mean(platform, platforms));
             }
             platform = norm;

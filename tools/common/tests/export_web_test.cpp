@@ -958,3 +958,58 @@ TEST_CASE("export web: a wrong export.web stops the export with its JSON pointer
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().to_string().find("/export/web/allowedHosts/0") != std::string::npos);
 }
+
+// ---- platform "playable": for now the web singleFile page, in its own folder -------------------------------------------
+
+TEST_CASE("export playable: the platform names are known and the export writes one html page") {
+    CHECK(normalize_export_platform("playable") == "playable");
+    CHECK(normalize_export_platform("Playable-Ad") == "playable");
+    CHECK(normalize_export_platform("ad") == "playable");
+
+    testing::TempDir tmp;
+    ExportOptions o = web_options(tmp, make_project(tmp));
+    o.platform = "playable";  // singleFile is forced: it is not set here
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path root = r->outputDir;
+    CHECK(root.filename() == "web-test-playable");
+    CHECK(r->platform == "playable");
+    CHECK(r->format == "html");
+    REQUIRE(stdfs::is_regular_file(root / "web-test.html"));
+    CHECK_FALSE(stdfs::exists(root.parent_path() / "web-test-web.zip"));
+    CHECK_FALSE(stdfs::exists(root / "game.pak"));
+    CHECK(r->to_json().value("platform", "") == "playable");
+    bool said = false;
+    for (const std::string& w : r->warnings) said = said || w.find("playable template") != std::string::npos;
+    CHECK(said);
+
+    auto plan = plan_export(o);
+    REQUIRE(plan.ok());
+    CHECK(plan->platform == "playable");
+    CHECK(plan->format == "html");
+}
+
+TEST_CASE("export playable: a threaded web player is refused, as with singleFile") {
+    testing::TempDir tmp;
+    ExportOptions o = web_options(tmp, make_project(tmp));
+    o.platform = "playable";
+    o.allowPlayerMismatch = true;
+    testing::write_all(stdfs::path(o.playerBinary) / "factoria_player.wasm", wasm_with_memory(3));
+    auto r = export_project(o);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("cross-origin isolation") != std::string::npos);
+}
+
+TEST_CASE("export playable: the command accepts the platform and says what it is for") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    CommandRegistry reg;
+    register_export_commands(reg, proj);
+    const CommandInfo* info = reg.info("project.export");
+    REQUIRE(info != nullptr);
+    CHECK(info->inputSchema.dump().find("playable") != std::string::npos);
+    CHECK(info->inputSchema["properties"].contains("network"));
+    auto bad = reg.call("project.export", Json::object({{"platform", "playble"}}));
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error.dump().find("playable") != std::string::npos);
+}

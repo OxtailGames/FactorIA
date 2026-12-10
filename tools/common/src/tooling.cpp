@@ -54,6 +54,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_crypto_commands(registry, scratchProject ? std::string() : projectDir);  // no project: the current folder
     register_ci_workflow_commands(registry, projectDir);
     register_menu_kit_commands(registry, projectDir);
+    register_upgrade_commands(registry, projectDir);
     register_graphics_settings_commands(registry, projectDir);
     register_perf_commands(registry, projectDir);
     register_play_auto_commands(registry, projectDir);

@@ -72,15 +72,18 @@ inline constexpr const char* kExportMarkerFile = ".factoria-export";
 
 struct ExportOptions {
     std::string projectDir;  // folder containing factoria.json
-    std::string platform;    // linux | windows | macos | android | ios | web ("" = the platform running factoria)
-    std::string outDir;      // parent folder of the export ("" = <projectDir>/build/export)
-    bool release = false;    // android: builds the release APK/AAB (signed with export.android.signing; without a
-                             // keystore it is an error unless allowDebugKey). linux/windows/macos: the game ships as
-                             // ONE archive, game.pak, with the scripts as bytecode (export.scriptBytecode). ios: only
-                             // changes the build commands of the script
-    bool vulkan = false;  // windows, linux, android: custom materials also ship their spirv_vk twin (SPIR-V, shaders.h
-                          // kShaderDialectVulkan) next to the platform's own. Nothing in the player reads it before the
-                          // Vulkan backend (M77), so it is off; the other platforms ship no SPIR-V either way
+    std::string
+        platform;  // linux | windows | macos | android | ios | web | playable ("" = the platform running factoria).
+                   // playable = one html page for ad networks: built like web with singleFile forced
+    std::string network;   // playable: the ad network (an id of fa::ad_networks()) to check the page against; "" = all
+    std::string outDir;    // parent folder of the export ("" = <projectDir>/build/export)
+    bool release = false;  // android: builds the release APK/AAB (signed with export.android.signing; without a
+                           // keystore it is an error unless allowDebugKey). linux/windows/macos: the game ships as
+                           // ONE archive, game.pak, with the scripts as bytecode (export.scriptBytecode). ios: only
+                           // changes the build commands of the script
+    bool vulkan = false;   // windows, linux, android: custom materials also ship their spirv_vk twin (SPIR-V, shaders.h
+    // kShaderDialectVulkan) next to the platform's own. Nothing in the player reads it before the
+    // Vulkan backend (M77), so it is off; the other platforms ship no SPIR-V either way
     bool allowDebugKey =
         false;  // android release without a keystore: sign with the debug key (fine to try on a device,
                 // Google Play rejects it) instead of failing
@@ -197,6 +200,8 @@ struct ExportProtect {
 };
 
 struct ExportReport {
+    std::string platform;  // "playable" for a playable export; empty for the others
+    Json playable;  // playable export: the wrapper, end card and per-network checks (empty object until they land)
     std::string outputDir;  // absolute folder that was written
     std::string mode;       // android/ios: "prebuilt" or "source" (see above); web: where the player came from;
                             // empty for desktop exports
@@ -262,7 +267,7 @@ Result<ExportReport> export_project(const ExportOptions& options);
 // either absent, empty or written by an earlier export). An error is the one
 // export_project would return. The editor's Export window shows it for each platform before an export.
 struct ExportPlan {
-    std::string platform;   // normalized: linux | windows | macos | android | ios | web
+    std::string platform;   // normalized: linux | windows | macos | android | ios | web | playable
     std::string outputDir;  // absolute folder the export replaces: <out>/<game-slug>-<platform>
     std::string mode;       // android/ios: "prebuilt" or "source"; web: where the player comes from ("explicit",
                             // "package", "installed" or "build"); empty for desktop exports

@@ -959,16 +959,31 @@ struct Plan {
     AppImagePlan appimage;     // linux, format "appimage"
     MsixPlan msix;             // windows, format "msix"
     std::vector<std::string> warnings;
+    bool playable = false;  // platform "playable": built as web singleFile (plan.platform is "web" inside the export)
 };
+
+// The options an export works with: platform "playable" builds like web with singleFile forced (the playable wrapper
+// comes with the playable template), so everything below sees a one-file web export.
+ExportOptions effective_options(const ExportOptions& requested) {
+    ExportOptions o = requested;
+    if (!o.platform.empty() && normalize_export_platform(o.platform) == "playable") {
+        o.platform = "web";
+        o.singleFile = true;
+    }
+    return o;
+}
 
 // With `forExport` the icon of a desktop or iOS export is decoded (it is used right away); a plan alone only checks
 // that its file exists (plan_export runs every few seconds in the editor), with the same error the export would give.
-Result<Plan> make_plan(const ExportOptions& options, bool forExport = false) {
+Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
     Plan plan;
-    plan.platform = normalize_export_platform(options.platform);
+    plan.platform = normalize_export_platform(requested.platform);
     if (plan.platform.empty())
-        return err("export: unknown platform '" + options.platform + "'",
-                   "use one of: linux, windows, macos, android, ios, web");
+        return err("export: unknown platform '" + requested.platform + "'",
+                   "use one of: linux, windows, macos, android, ios, web, playable");
+    plan.playable = plan.platform == "playable";
+    const ExportOptions options = effective_options(requested);
+    if (plan.playable) plan.platform = "web";
     if (options.singleFile && plan.platform != "web")
         return err("export: /singleFile applies to the web platform only (this export is for " + plan.platform + ")",
                    "pass platform \"web\" with singleFile, or leave singleFile out");
@@ -981,7 +996,7 @@ Result<Plan> make_plan(const ExportOptions& options, bool forExport = false) {
     const stdfs::path outParent = options.outDir.empty() ? p.dir / "build" / "export" : stdfs::path(options.outDir);
     plan.outParent = stdfs::weakly_canonical(stdfs::absolute(outParent, ec), ec);
     const std::string slug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
-    plan.outRoot = plan.outParent / (slug + "-" + plan.platform);
+    plan.outRoot = plan.outParent / (slug + "-" + (plan.playable ? std::string("playable") : plan.platform));
     if (is_inside(p.dir, plan.outRoot) || plan.outRoot == p.dir)
         return err("export: output folder '" + generic(plan.outRoot) + "' would contain the project",
                    "choose another --out folder");
@@ -1140,6 +1155,7 @@ std::string normalize_export_platform(const std::string& name) {
     if (n == "android") return "android";
     if (n == "ios" || n == "iphone") return "ios";
     if (n == "web" || n == "html5" || n == "browser" || n == "wasm") return "web";
+    if (n == "playable" || n == "playable-ad" || n == "playable_ad" || n == "ad") return "playable";
     return {};
 }
 
@@ -1245,6 +1261,8 @@ Json ExportReport::to_json() const {
     if (!mode.empty()) j["mode"] = mode;
     if (!format.empty()) j["format"] = format;
     if (!artifact.empty()) j["artifact"] = artifact;
+    if (!platform.empty()) j["platform"] = platform;
+    if (playable.is_object() && !playable.empty()) j["playable"] = playable;
     j["notices"] = notices;
     if (!pack.empty()) {
         j["pack"] = pack;
@@ -1376,9 +1394,10 @@ Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir,
     return run_secret_scan(p, outAbs == p.dir ? stdfs::path() : outAbs);
 }
 
-static ExportPlan export_plan_of(const ExportOptions& options, const Plan& plan) {
+static ExportPlan export_plan_of(const ExportOptions& requested, const Plan& plan) {
+    const ExportOptions options = effective_options(requested);
     ExportPlan out;
-    out.platform = plan.platform;
+    out.platform = plan.playable ? "playable" : plan.platform;
     out.outputDir = generic(plan.outRoot);
     if (plan.platform == "android" || plan.platform == "ios")
         out.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
@@ -1423,8 +1442,9 @@ Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretSca
     return export_plan_of(options, plan);
 }
 
-Result<ExportReport> export_project(const ExportOptions& options) {
-    auto planned = make_plan(options, true);  // every check first: a failed one leaves the previous export in place
+Result<ExportReport> export_project(const ExportOptions& requested) {
+    const ExportOptions options = effective_options(requested);
+    auto planned = make_plan(requested, true);  // every check first: a failed one leaves the previous export in place
     if (!planned.ok()) return planned.error();
     const Plan& plan = planned.value();
     Project p = plan.project;  // the asset steps fill p.staged
@@ -1432,6 +1452,12 @@ Result<ExportReport> export_project(const ExportOptions& options) {
     const stdfs::path& outRoot = plan.outRoot;
     ExportReport report;
     report.warnings = plan.warnings;
+    if (plan.playable) {
+        report.platform = "playable";
+        report.warnings.push_back(
+            "playable: this page is the web singleFile page for now; the ad wrapper (MRAID, end card, install button) "
+            "comes with the playable template, and per-network size checks with the network table");
+    }
     report.pluginsLeftOut = p.pluginsLeftOut;
 
     // Nothing private in the pack: before anything is baked or written, so that a release export that finds a secret leaves
@@ -1711,13 +1737,14 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
     info.inputSchema = Json::parse(R"({
       "type":"object",
       "properties":{
-        "platform":{"type":"string","description":"linux, windows, macos, android, ios or web (aliases win, mac, osx, html5 also work). web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria."},
+        "platform":{"type":"string","description":"linux, windows, macos, android, ios, web or playable (aliases win, mac, osx, html5, playable-ad, ad also work). playable: ONE html page for ad networks, built like web with singleFile (always one file, a threaded player is refused); the ad wrapper comes with the playable template. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria."},
         "out":{"type":"string","x-fa-path":"write","description":"Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export."},
         "format":{"type":"string","enum":["apk","aab","gradle","appimage","msix","folder"],"description":"Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it."},
         "release":{"type":"boolean","description":"Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script.","default":false},
         "allowDebugKey":{"type":"boolean","description":"Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android).","default":false},
         "player":{"type":"string","x-fa-path":"read","description":"The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another."},
         "singleFile":{"type":"boolean","description":"Web only: write ONE html file, <slug>-web/<slug>.html, with the player's JavaScript, the wasm, the icon and the game inlined (base64), that runs offline from a double click (file://) in a browser with no server. No zip, no loose files besides FACTORIA_NOTICES.txt. Refused with an error that says how to fix it when the page would be over singleFileMaxMb, or when the web player needs a server (a threaded build with shared memory needs cross-origin isolation headers, which a file cannot have). The CLI flag is --single-file.","default":false},
+        "network":{"type":"string","description":"Platform playable only: the ad network to check the page against (an id of the network table, e.g. \"unity\"); empty = every network of the table. The per-network checks land with the network table; for now the value is only kept."},
         "singleFileMaxMb":{"type":"number","minimum":1,"maximum":256,"description":"With singleFile: the biggest page to write, in megabytes (1 MB = 1048576 bytes; a fraction such as 1.5 is accepted, rounded to the nearest byte), from 1 to 256 (below 1 is refused); the size is worked out from the files BEFORE the page is built, so a game over it fails fast. Default 64. Browsers get slow with pages over about 100 MB, a page of 256 MB is about the biggest string a browser's JavaScript can hold, and base64 makes every file a third bigger. The CLI flag is --single-file-max-mb."},
         "allowMissingPlugins":{"type":"boolean","description":"Leave out a native plugin whose build for the target platform is missing (plugins/<name>/<platform>/, see docs_read EXTENDING.md) instead of stopping the export. Works for optional and non-optional plugins: a warning names each one and the result lists them in pluginsLeftOut[]. The exported game runs without the plugin (scripts that call it fail unless it is \"optional\" in factoria.json and they check for it). A plugin is built only for the computer you build it on (platform.add_backend and CMake): get the other platforms' builds from CI or another machine. The CLI flag is --allow-missing-plugins.","default":false},
         "allowPlayerMismatch":{"type":"boolean","description":"Bundle the player (the desktop factoria_player, the web factoria_player.wasm, the prebuilt Android and iOS libraries) even when it was built from another commit than this factoria (its build fingerprint differs or is missing). By default that export stops with an error, because an old player may lack what the game uses (components, script API) or fail to start; the CLI flag is --allow-player-mismatch. Rebuild both from one checkout instead when you can.","default":false},
@@ -1728,7 +1755,8 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         o.projectDir = projectDir;
         o.platform = tooling_detail::arg_string(args, "platform", false);
         if (!o.platform.empty() && normalize_export_platform(o.platform).empty()) {
-            const std::vector<std::string> platforms = {"linux", "windows", "macos", "android", "ios", "web"};
+            const std::vector<std::string> platforms = {"linux", "windows", "macos",   "android",
+                                                        "ios",   "web",     "playable"};
             throw CommandError("invalid_argument", "Unknown platform '" + o.platform + "'.",
                                did_you_mean(o.platform, platforms));
         }
@@ -1746,7 +1774,9 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
                                did_you_mean(o.format, all_export_formats()));
         o.release = tooling_detail::arg_bool(args, "release", false);
         o.singleFile = tooling_detail::arg_bool(args, "singleFile", false);
-        if (o.singleFile && !o.platform.empty() && normalize_export_platform(o.platform) != "web")
+        o.network = tooling_detail::arg_string(args, "network", false);
+        if (o.singleFile && !o.platform.empty() && normalize_export_platform(o.platform) != "web" &&
+            normalize_export_platform(o.platform) != "playable")
             throw CommandError("invalid_argument",
                                "/singleFile applies to platform \"web\" only, but /platform is \"" + o.platform + "\".",
                                "pass platform \"web\" together with singleFile, or leave singleFile out");

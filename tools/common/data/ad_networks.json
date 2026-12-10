@@ -1,0 +1,282 @@
+{
+  "checkedOn": "2026-12-10",
+  "note": "Figures come from official pages fetched on 2026-12-10 unless a field has unverified:true. Several official pages (Mintegral/Playturbo, Vungle/Liftoff, Moloco, Meta Help Center) returned 403, empty or JS-only content to the fetcher.",
+  "networks": [
+    {
+      "id": "google",
+      "name": "Google Ads (App campaigns HTML5/Playable)",
+      "maxBytes": 5242880,
+      "measuredOn": "zip",
+      "singleFile": false,
+      "zipAllowed": true,
+      "zipRequired": true,
+      "maxFiles": 512,
+      "externalRequests": "Not allowed except Google Fonts, Google-hosted jQuery, GreenSock (TweenLite, TweenMax, CSSPlugin, EasePack, TimelineLite, TimelineMax) and CreateJS (TweenJS, EaselJS, CreateJS); exitapi.js from tpc.googlesyndication.com",
+      "api": {
+        "kind": "own",
+        "ready": "none required",
+        "cta": "<script src exitapi.js (tpc.googlesyndication.com)> in <head>; call ExitApi.exit() from the click handler of the CTA",
+        "end": "none required",
+        "mraidEquivalent": "page says 'exitapi.js (or an MRAID equivalent)'; without it Google adds an automatic Install button / makes whole asset clickable"
+      },
+      "forbidden": [
+        "external references other than the allowlist",
+        "self-closing / inline-ending tags (explicit end tags required; inline SVG may need to be a separate file)",
+        "local storage methods (stated for Google Web Designer builds)",
+        "expandable ads",
+        "sound enabled before the user interacts",
+        "AMPHTML assets",
+        "serving in pre-registration or engagement App campaigns"
+      ],
+      "requiredHtml": "<!DOCTYPE html>, <html>, <body>; relative paths to files inside the ZIP; UTF-8; max 20 ZIPs per ad group",
+      "orientation": "<meta name=\"ad.orientation\" content=\"portrait|landscape|portrait,landscape\"> in <head>, or <meta name=\"ad.size\" content=\"width=320,height=480\"> (portrait) / 480x320 (landscape); design responsively, full-screen",
+      "notes": "CONFLICT: a different official page (answer/7584219 'About HTML5 for App campaigns', and Web Designer validator page) was reported by the search tool as 1 MB / 40 files. The newer page 9981650 says 5 MB / 512 files. 9981650 used here; re-check which one is live. 9981650 names no validator; Google publishes the Google Web Designer 'Ad Validator' (support.google.com/webdesigner/answer/7375764) and a help article 'Fix issues with HTML5 assets for App campaigns'.",
+      "unverified": true,
+      "unverifiedWhy": "Two official Google pages disagree on max size (5 MB vs 1 MB) and file count (512 vs 40); only 9981650 was fetched in full, 7584219 only seen as a search-tool summary.",
+      "validationTool": "Google Web Designer Ad Validator (https://support.google.com/webdesigner/answer/7375764) - page not fetched in full",
+      "sources": [
+        "https://support.google.com/google-ads/answer/9981650?hl=en",
+        "https://support.google.com/google-ads/answer/7584219?hl=en",
+        "https://support.google.com/webdesigner/answer/7375764?hl=en"
+      ]
+    },
+    {
+      "id": "meta",
+      "name": "Meta (Facebook/Instagram/Audience Network playable ads)",
+      "maxBytes": 5242880,
+      "measuredOn": "zip",
+      "singleFile": false,
+      "zipAllowed": true,
+      "htmlMaxBytes": 2097152,
+      "maxFiles": 100,
+      "externalRequests": "Not stated on the developer page. Third-party guides say external resources are not allowed (embed assets, e.g. base64).",
+      "api": {
+        "kind": "own",
+        "ready": "none documented",
+        "cta": "FbPlayableAd.onCTAClick() called from the CTA element (upload fails with a missing-CTA-call error otherwise)",
+        "end": "none documented"
+      },
+      "forbidden": [
+        "JavaScript redirect code to an external link (upload error)",
+        "HTML failing antivirus analysis (HTML not supported error)",
+        "zip > 5 MB, single HTML or index.html > 2 MB, zip with 100 or more files"
+      ],
+      "orientation": "not found on the developer page (details live in Meta Help Center article 412951382532338, which returned only a title)",
+      "notes": "Only App Installs objective supported. iPads not supported for testing. Upload via Ads Manager recommended, not API. 'Under 100 files' wording: the page says 100 or more is rejected. Meta's Ads Manager preview marks the CTA green once FbPlayableAd.onCTAClick runs (third-party report).",
+      "unverified": true,
+      "unverifiedWhy": "Sizes and CTA call confirmed on the developer page (via fetch summary); orientation, external-request rules and the preview tool were not confirmed on an official page.",
+      "validationTool": "Ads Manager playable preview (third-party report only)",
+      "sources": [
+        "https://developers.facebook.com/docs/app-ads/formats/playable-ad",
+        "https://www.facebook.com/business/help/412951382532338"
+      ]
+    },
+    {
+      "id": "applovin",
+      "name": "AppLovin (Axon)",
+      "maxBytes": 5242880,
+      "measuredOn": "html",
+      "singleFile": true,
+      "zipAllowed": false,
+      "externalRequests": "none (external network calls prohibited; all resources embedded)",
+      "api": {
+        "kind": "mraid2",
+        "ready": "MRAID v2.0; standard ready/viewable handling (page gives no event names)",
+        "cta": "mraid.open(url) for click-through (otherwise click-throughs fail)",
+        "end": "none required"
+      },
+      "forbidden": [
+        "external resources / external network calls",
+        "auto-click or auto-redirect to store without user interaction",
+        "redirect to store on the first tap",
+        "audio before the first interaction (must stay muted)"
+      ],
+      "orientation": "must work in both landscape and portrait",
+      "notes": "Timer must start only after the first user interaction. No playable-specific end-card rule on the page (image endcard spec only). 'Size: 5 MB or smaller' on best-practices page; ORTB creative-types page says 'smaller than 5 MB' (search-tool summary).",
+      "validationTool": "AppLovin Playable Preview page",
+      "sources": [
+        "https://support.applovin.com/en/growth/promoting-your-apps/creatives/best-practices-and-guidelines",
+        "https://support.applovin.com/en/max/demand-partners/demand-side-platforms/applovin-ortb-specification/creative-types"
+      ]
+    },
+    {
+      "id": "unity_ads",
+      "name": "Unity Ads (Unity User Acquisition)",
+      "maxBytes": 5242880,
+      "maxBytesExclusive": true,
+      "measuredOn": "html",
+      "singleFile": true,
+      "zipAllowed": false,
+      "externalRequests": "none at runtime (no XHR; no remote URLs or relative paths; assets inlined as base64). Analytics calls with no personal data may be permitted by Unity.",
+      "api": {
+        "kind": "mraid3",
+        "ready": "wait for MRAID ready event (check mraid.getState()==='loading'), then start only if mraid.isViewable(); pause/mute on viewableChange(false). Do not start on page load. MRAID script tag not needed (injected).",
+        "cta": "mraid.open(storeUrl) on a player tap on the CTA, after gameplay interaction; first tap cannot open the store",
+        "end": "none required; playable end cards must include a CTA button that opens the store"
+      },
+      "forbidden": [
+        "MRAID expand, resize, custom close buttons, sms, tel, calendar, storePicture",
+        "fake/custom close buttons, fake system UI, deceptive alerts",
+        "own attribution events",
+        "redirect without player interaction, deceptive redirects",
+        "interactive content in the top and bottom reserved areas",
+        "native video controls visible",
+        "audio when not viewable; audio ignoring iOS mute switch (use Web Audio API, HTMLAudioElement as fallback only)"
+      ],
+      "orientation": "portrait and landscape from one responsive build; orientation not selectable; single-orientation marked for deprecation",
+      "notes": "Single minified index.html, less than 5 MB, Android 5+/iOS 13+. Device downloads only the HTML. Page last_updated 2026-10-28.",
+      "validationTool": "not found on the spec page",
+      "sources": [
+        "https://docs.unity.com/en-us/user-acquisition/creatives/specifications/playable.md"
+      ]
+    },
+    {
+      "id": "ironsource",
+      "name": "ironSource (Unity LevelPlay / ironSource Exchange, MRAID tags)",
+      "maxBytes": 4194304,
+      "measuredOn": "html",
+      "singleFile": false,
+      "zipAllowed": false,
+      "externalRequests": "allowed only as absolute HTTPS URLs (no relative, no HTTP); payload counts all downloaded assets plus code",
+      "api": {
+        "kind": "mraid2",
+        "ready": "MRAID 2.0; loading screen required; autoplay required (no interaction needed to start)",
+        "cta": "mraid.open(\"https://...\")",
+        "end": "none required",
+        "sizeApi": "mraid.getMaxSize() is the only allowed source of ad size"
+      },
+      "forbidden": [
+        "third-party real-time blocking pixels (IAS, DV)",
+        "own timer or close button",
+        "accessing the top window object",
+        "HTTP URLs, relative URLs for external assets",
+        "full HTML documents as the tag (must be a snippet of raw HTML/JS)",
+        "single-line HTML comments",
+        "payload over 4 MB"
+      ],
+      "orientation": "landscape and portrait recommended",
+      "notes": "4 MB is 'all assets + code downloaded to the device' (so zip-vs-html does not apply: tag-based). This is the ironSource Exchange (programmatic) spec; ironSource Ads UA 'interactive requirements' page fetched had no content. 'dapi' not found in any official page. A third-party roundup claims ironSource Ads direct demand was sunset in 2026 (not confirmed officially).",
+      "unverified": true,
+      "unverifiedWhy": "No official LevelPlay/ironSource UA playable page found with content; sunset claim and dapi not confirmed. Exchange MRAID page is verified.",
+      "validationTool": "not found",
+      "sources": [
+        "https://docs.unity.com/en-us/grow/programmatic/ironsource-exchange/mraid-specifications-guidelines",
+        "https://docs.unity.com/grow/is-ads/user-acquisition/creatives/interactive-requirements"
+      ]
+    },
+    {
+      "id": "mintegral",
+      "name": "Mintegral (Playturbo / Mindworks review)",
+      "maxBytes": 5000000,
+      "measuredOn": "zip",
+      "singleFile": true,
+      "zipAllowed": true,
+      "externalRequests": "unknown",
+      "api": {
+        "kind": "own",
+        "ready": "Playturbo reviewer checks 'gameReady'; Needle maps it to notifyReady() after assets/scene setup (not confirmed officially)",
+        "cta": "App-store click API (Needle: open() from the install CTA handler; the 'install' check is tied to the CTA press)",
+        "end": "game-end call ('GameEnded' per Luna, notifyEnd() per Needle; 'gameEnd' name not confirmed)"
+      },
+      "forbidden": [
+        "MRAID is not used (Needle)"
+      ],
+      "orientation": "unknown (preview tool can switch orientation)",
+      "notes": "Zip layout per Luna: name.zip > name > name.html with identical names; names letters, digits, underscore. Mintegral's own help page only links to the Playturbo review doc (https://www.playturbo.com/review/doc), which the fetcher could not read (JS-only).",
+      "unverified": true,
+      "unverifiedWhy": "Only third-party docs (Luna, Needle) give size 5 MB and API names; window.gameReady/gameEnd/install not confirmed on an official page; the Playturbo doc returned no content.",
+      "validationTool": "Playturbo/Mindworks review tool (https://www.playturbo.com/review/doc); content not read",
+      "sources": [
+        "https://helpcenter.mintegral.com/en/docs/playable-ad-guide",
+        "https://www.playturbo.com/review/doc",
+        "https://docs.lunalabs.io/docs/playable/ad-networks/mintegral",
+        "https://engine.needle.tools/docs/how-to-guides/deployment/playable-ads/mintegral.md"
+      ]
+    },
+    {
+      "id": "vungle",
+      "name": "Vungle / Liftoff",
+      "maxBytes": 5242880,
+      "measuredOn": "zip",
+      "singleFile": true,
+      "zipAllowed": true,
+      "externalRequests": "unknown",
+      "api": {
+        "kind": "own",
+        "ready": "none documented",
+        "cta": "parent.postMessage('download','*') (verifier reports 'parent.postMessage('download','*') NOT found!'); only after user interaction",
+        "end": "parent.postMessage('complete','*') (usually after 3+ interactions; must not fire together with download) - playables only"
+      },
+      "forbidden": [
+        "download event without user interaction",
+        "calling App Store / Play Store directly",
+        "console errors; markup must validate"
+      ],
+      "orientation": "unknown",
+      "notes": "Main file ad.html (Luna) or index.html (Creative Verifier rejects bundles with no index.html). Total under 5 MB with compressed assets. Official Vungle support pages returned 403 to the fetcher; the facts here come from search-tool summaries of support.vungle.com and from Luna.",
+      "unverified": true,
+      "unverifiedWhy": "support.vungle.com and support.accelerate.liftoff.io returned 403; figures are from search summaries and a third-party page (Luna). postMessage payload exact format not read.",
+      "validationTool": "Vungle Creative Verifier (https://support.vungle.com/hc/en-us/articles/4908908675355)",
+      "sources": [
+        "https://support.vungle.com/hc/en-us/articles/4908908675355",
+        "https://support.vungle.com/hc/en-us/articles/360057064312",
+        "https://docs.lunalabs.io/docs/playable/ad-networks/vungle/"
+      ]
+    },
+    {
+      "id": "tiktok",
+      "name": "TikTok Ad Network (formerly Pangle)",
+      "maxBytes": 5242880,
+      "measuredOn": "zip",
+      "singleFile": false,
+      "zipAllowed": true,
+      "zipRequired": true,
+      "externalRequests": "none: no dynamic loading from external networks, no HTTP requests at all",
+      "api": {
+        "kind": "own",
+        "ready": "none documented",
+        "cta": "include TikTok js-sdk script at bottom of <body> before your own JS; call window.openAppStore() (network handles download/jump itself)",
+        "end": "none documented"
+      },
+      "forbidden": [
+        "mraid.js format",
+        "loading dynamic materials from external networks",
+        "any JS redirect",
+        "any HTTP request"
+      ],
+      "orientation": "config.json at zip root, field playable_orientation: 0 either, 1 portrait only, 2 landscape only; must support several device types",
+      "notes": "Size 'smaller than 5MB (after compression)'. Main file index.html in the first-level directory. Exact js-sdk script URL not captured in the fetch summary. Store jumps are disabled in preview.",
+      "validationTool": "none; preview via Creative Library (QR / link) on a device",
+      "sources": [
+        "https://ads.tiktok.com/help/article/how-to-create-tiktok-pangle-playable-ads"
+      ]
+    },
+    {
+      "id": "moloco",
+      "name": "Moloco (Playable / Interactive End Card)",
+      "maxBytes": 5242880,
+      "measuredOn": "html",
+      "singleFile": true,
+      "zipAllowed": false,
+      "externalRequests": "unknown",
+      "api": {
+        "kind": "none",
+        "ready": "unknown",
+        "cta": "unknown (third parties claim FbPlayableAd.onCTAClick() or mraid.open; not confirmed)",
+        "end": "unknown"
+      },
+      "forbidden": [],
+      "orientation": "portrait and landscape both supported (search summary of the help article)",
+      "notes": "Help article lists format HTML5 (.html/.htm), size under 5 MB, and says the uploader shows an error when a requirement is not met. The article itself returned 403 to the fetcher.",
+      "unverified": true,
+      "unverifiedWhy": "Help article not readable (403); figures from the search-tool summary of it. Third-party tables disagree (2 MB HTML / 5 MB zip).",
+      "validationTool": "upload tool error check (per search summary)",
+      "sources": [
+        "https://help.moloco.com/hc/articles/24124525963799"
+      ]
+    }
+  ],
+  "notCovered": [
+    "Other networks (e.g. Digital Turbine, Chartboost, InMobi, Snap, Smadex, Bigo) not researched: the brief asked for 'major' and the major ones above already took the time budget."
+  ]
+}
