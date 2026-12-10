@@ -479,8 +479,10 @@ factoria call --project games/x play.tune '{"knobs":[{"path":"prefabs/boss.prefa
   the middle of `target.winRate`, or, when none fits, the closest one with `fitsTarget: false`.
 - The game needs an end `play.auto` can see (the bot hook returns `{ end }`, or `game.phase(name, { ends })`). When no run ends `won` or
   `lost` the command fails and says what to add.
-- `budgetSeconds` (real time, default 1800) is a safety net: the tuning stops and reports the combinations it finished
-  (`budgetReached`). Each run is a child process, so plan minutes, not seconds. Cancelling stops it and removes the copy.
+- `budgetSeconds` (real time, default 1800, the copy of the project counts) is a safety net: the tuning stops after the seed it is in
+  and reports the combinations it finished (`budgetReached`; the one it was in is dropped and counted in `skippedCombinations`).
+  A copy that cannot be removed (an antivirus holding a file) is named in `leftover`. Each run is a child process, so plan minutes, not seconds. Cancelling stops it and removes the copy.
+- Project trust is per folder, so the copy has none: a project with native plugins plays without them, and `notes` says so. `scene` must be project-relative (the copy's scene is played).
 
 ## Under the hood
 

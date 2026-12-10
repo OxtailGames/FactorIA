@@ -11,6 +11,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/tooling/play_auto.h"
+#include "fa/tooling/play_tune.h"
 #include "test_helpers.h"
 
 using namespace fa;
@@ -119,4 +120,67 @@ TEST_CASE("play_auto_in_child: cancel kills a long child promptly and the comman
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     CHECK(code == "cancelled");
     CHECK(seconds < 60);  // far from the 120 s the child would have slept, and from the 900 s timeout
+}
+
+namespace {
+Json tune_args() {
+    return Json::object(
+        {{"knobs",
+          Json::array({Json::object({{"path", "scenes/main.scene.json#/a"}, {"values", Json::array({1, 2})}})})},
+         {"seeds", 2},
+         {"seconds", 7},
+         {"target", Json::object({{"winRate", Json::array({0.0, 1.0})}})}});
+}
+void make_tune_project(const stdfs::path& project) {
+    std::error_code ec;
+    stdfs::create_directories(project / "scenes", ec);
+    std::ofstream(project / "factoria.json", std::ios::binary) << R"({"name":"T"})";
+    std::ofstream(project / "scenes" / "main.scene.json", std::ios::binary) << R"({"a":1})";
+}
+}  // namespace
+
+TEST_CASE("play.tune with the real child path: each run gets the seed, no screenshots and the copy as its project") {
+    testing::TempDir tmp;
+    const stdfs::path project = tmp.path / "game";
+    make_tune_project(project);
+    const stdfs::path log = tmp.path / "child.log";
+    const std::string logPath = log.string();
+    ScopedExe exe(stand_in(tmp.path,
+                           "echo \"$PWD $@\" >> '" + logPath + "'\necho '{\"ended\":\"won\",\"gameSeconds\":3}'",
+                           "@echo %CD% %* >> \"" + logPath + "\"\r\n@echo {\"ended\":\"won\",\"gameSeconds\":3}"));
+    const Json r = run_play_tune(tune_args(), project.string(), {});
+    CHECK(r["combinations"].size() == 2);
+    CHECK(r["combinations"][0]["winRate"] == 1.0);
+    std::ifstream in(log);
+    std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(all.find("\"screenshots\":false") != std::string::npos);
+    CHECK(all.find("\"seed\":1") != std::string::npos);
+    CHECK(all.find("\"seed\":2") != std::string::npos);
+    CHECK(all.find("\"seconds\":7") != std::string::npos);
+    CHECK(all.find(".factoria") != std::string::npos);  // the child ran in .factoria/tune/run-N, not in the project
+    CHECK(all.find("run-1") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(project / ".factoria" / "tune" / "run-1"));
+    CHECK_FALSE(r.contains("leftover"));
+}
+
+TEST_CASE("play.tune with a live child: cancel kills it and the copy is removed") {
+    testing::TempDir tmp;
+    const stdfs::path project = tmp.path / "game";
+    make_tune_project(project);
+    ScopedExe exe(stand_in(tmp.path, "sleep 120", "ping -n 120 127.0.0.1 >nul"));
+    CancelFlag cancel{false};
+    CommandCancelScope scope(&cancel);
+    std::thread stopper([&cancel] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        cancel = true;
+    });
+    std::string code;
+    try {
+        run_play_tune(tune_args(), project.string(), {});
+    } catch (const CommandError& e) {
+        code = e.code;
+    }
+    stopper.join();
+    CHECK(code == "cancelled");
+    CHECK_FALSE(stdfs::exists(project / ".factoria" / "tune" / "run-1"));
 }
