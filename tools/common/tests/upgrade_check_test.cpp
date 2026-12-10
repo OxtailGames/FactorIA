@@ -4,6 +4,7 @@
 #include "fa/core/deprecation.h"
 #include "fa/core/engine_version.h"
 #include "fa/tooling/api_export.h"
+#include "fa/tooling/menu_kit.h"
 #include "fa/tooling/upgrade_check.h"
 #include "test_helpers.h"
 
@@ -259,4 +260,44 @@ TEST_CASE("upgrade check: a game from a newer engine, a bad version and a missin
     REQUIRE(none.ok());
     CHECK(none->value("from", "") == "0.1");
     CHECK((*none)["nextSteps"][0].get<std::string>().find("no \"engine\" key") != std::string::npos);
+}
+
+TEST_CASE("upgrade check: the menuKit section says which copied kit files need a look, and what to do") {
+    testing::TempDir tmp;
+    UpgradeCheckOptions o;
+    o.projectDir = project_with_engine(tmp, ",\"engine\":\"0.52\"");
+    {
+        auto r = upgrade_check(o);
+        REQUIRE(r.ok());
+        CHECK((*r)["menuKit"]["files"].empty());  // a game without the kit has nothing to report
+    }
+    MenuKitOptions kit;
+    kit.projectDir = o.projectDir;
+    kit.parts = {"credits"};
+    auto added = add_menu_kit(kit);
+    REQUIRE_MESSAGE(added.ok(), (added.ok() ? "" : added.error().to_string()));
+    auto clean = upgrade_check(o);
+    REQUIRE(clean.ok());
+    CHECK((*clean)["menuKit"]["manifest"] == true);
+    CHECK_FALSE((*clean)["menuKit"]["files"].empty());
+    for (const Json& f : (*clean)["menuKit"]["files"]) CHECK(f.value("status", "") == "unchanged");
+    CHECK((*clean)["summary"].value("kit", -1) == 0);
+
+    // Without the lock the copy is identical until the game edits it; an edit then counts as to look at.
+    const auto lock = std::filesystem::path(o.projectDir) / "menu-kit.lock.json";
+    std::filesystem::remove(lock);
+    const auto script = std::filesystem::path(o.projectDir) / "scripts" / "ui" / "credits.js";
+    testing::write_all(script, "// the game's own credits\n");
+    auto r = upgrade_check(o);
+    REQUIRE(r.ok());
+    CHECK((*r)["menuKit"]["manifest"] == false);
+    CHECK((*r)["summary"].value("kit", -1) == 1);
+    bool differs = false;
+    for (const Json& f : (*r)["menuKit"]["files"])
+        if (f.value("file", "") == "scripts/ui/credits.js") differs = f.value("status", "") == "differs";
+    CHECK(differs);
+    bool said = false;
+    for (const Json& n : (*r)["nextSteps"]) said = said || n.get<std::string>().find("Menu kit:") == 0;
+    CHECK(said);
+    CHECK_FALSE((*r)["menuKit"].contains("attention"));
 }
