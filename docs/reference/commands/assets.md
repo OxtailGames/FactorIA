@@ -184,7 +184,7 @@ Palette: when assets.json style.palette is set, the share of pixels off that pal
 
 ## `assets.compare_models`
 
-Not released yet (on main after 0.53.0).
+Since 0.54.0.
 
 Compare two models (an original and its LOD, simplified or compressed copy) as one picture, before on the left and after on the right from the same camera, with triangles, vertices, materials, file bytes, bounds and what changed.
 
@@ -703,7 +703,7 @@ Example: assets.list {"folder":"assets","extension":".png"}
 
 ## `assets.optimize_report`
 
-Not released yet (on main after 0.53.0).
+Since 0.54.0.
 
 Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory.
 
@@ -1038,7 +1038,7 @@ Good for placeholders and simple effects; for richer sounds import a CC0 kit (do
 
 ## `assets.validate_model`
 
-Not released yet (on main after 0.53.0).
+Since 0.54.0.
 
 Check a .glb or .gltf of the project for faults in the file itself (broken accessors, indices out of range, NaN, bad normals, skin weights and joints, missing UVs, degenerate triangles, units, axes, unused data), each finding with where, what and how to fix it.
 
