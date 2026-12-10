@@ -15,6 +15,7 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
   mirrored triangles, a wrong unit or up axis, unused data, and `EXT_meshopt_compression` views (opaque: an info finding).
   Each finding has a code, a severity, where (JSON pointers), and a hint with the fix. `assets.import` of a model
   adds the same findings as warnings and in `details.validate`.
+- **Viewport debug views in the editor (M88).** View > Viewport view picks Lit or any of the renderer's debug views (depth, normals, overdraw, shading cost, texel density...) for the editor's viewport, with a corner label that names the view and notes the RGBA8 fallback's count limit. The view applies while editing, is Lit during Play and comes back on Stop, never reaches a screenshot, thumbnail or export, and is kept in the editor's layout file. The menu sets an editor-side choice (no command); an AI reaches captures with `render.debug_view`. The renderer's list of views is now one table: `debug_view_infos()`, `debug_view_name()` and `debug_view_from_name()` in `fa/render/renderer.h`.
 - **Overdraw, cost and texel density views (M88).** `render.debug_view` takes `overdraw` (fragments per pixel, hidden ones
   included, on a heat map 1, 2, 4, 8+), `cost` (each fragment weighted by its shading work: 1 + the lights its light loop runs + its
   material's extra passes) and `uvDensity` (base colour texels per screen pixel against a target of 1, a checker where a mesh has no

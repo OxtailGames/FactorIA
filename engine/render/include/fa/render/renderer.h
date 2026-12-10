@@ -29,6 +29,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -93,6 +94,17 @@ enum class DebugView : std::uint8_t {
     Cost,
     UvDensity
 };
+
+// The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
+// ("none", the game picture) first. The editor's View > Viewport view menu, render.debug_view and the environment variable all read it.
+struct DebugViewInfo {
+    DebugView view;
+    const char* name;   // "none", "depth", "normals", ... "uvDensity"
+    const char* label;  // "Lit", "Depth", ... for a person
+};
+std::span<const DebugViewInfo> debug_view_infos();
+const char* debug_view_name(DebugView view);                           // "none" for a value not in the list
+std::optional<DebugView> debug_view_from_name(std::string_view name);  // nullopt: not one of the names
 
 // What the counting debug views (DebugView::Overdraw, Cost, UvDensity) store their counts in on this GPU (Renderer::debug_view_precision).
 struct DebugViewPrecision {

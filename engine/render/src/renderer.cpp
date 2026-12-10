@@ -572,18 +572,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     Impl& im = *impl_;
     im.desc = desc;
     if (const char* dv = std::getenv("FA_RENDER_DEBUG_VIEW"))
-        im.debugView = std::strcmp(dv, "depth") == 0           ? DebugView::Depth
-                       : std::strcmp(dv, "normals") == 0       ? DebugView::Normals
-                       : std::strcmp(dv, "ao") == 0            ? DebugView::Ao
-                       : std::strcmp(dv, "cascades") == 0      ? DebugView::Cascades
-                       : std::strcmp(dv, "occlusion") == 0     ? DebugView::Occlusion
-                       : std::strcmp(dv, "motionVectors") == 0 ? DebugView::MotionVectors
-                       : std::strcmp(dv, "albedo") == 0        ? DebugView::Albedo
-                       : std::strcmp(dv, "material") == 0      ? DebugView::Material
-                       : std::strcmp(dv, "overdraw") == 0      ? DebugView::Overdraw
-                       : std::strcmp(dv, "cost") == 0          ? DebugView::Cost
-                       : std::strcmp(dv, "uvDensity") == 0     ? DebugView::UvDensity
-                                                               : DebugView::None;
+        im.debugView = debug_view_from_name(dv).value_or(DebugView::None);
     // The device's backend (RendererDesc::backend). A sokol one runs on the sokol context; D3D12, Vulkan and Recording
     // make a device of their own and never touch the context.
     const gpu::Backend backend = device_backend_of(desc.backend);
@@ -1490,6 +1479,37 @@ render::ShadowRowsStats RendererTestAccess::shadow_rows_stats(Renderer& r) {
 
 void RendererTestAccess::force_post_effects(Renderer& r, std::uint32_t effects) {
     if (r.impl_) r.impl_->forceEffects = effects;
+}
+
+namespace {
+constexpr DebugViewInfo kDebugViews[] = {
+    {DebugView::None, "none", "Lit"},
+    {DebugView::Depth, "depth", "Depth"},
+    {DebugView::Normals, "normals", "Normals"},
+    {DebugView::Ao, "ao", "Ambient occlusion"},
+    {DebugView::Cascades, "cascades", "Shadow cascades"},
+    {DebugView::Occlusion, "occlusion", "Occlusion culling"},
+    {DebugView::MotionVectors, "motionVectors", "Motion vectors"},
+    {DebugView::Albedo, "albedo", "Albedo"},
+    {DebugView::Material, "material", "Roughness and metalness"},
+    {DebugView::Overdraw, "overdraw", "Overdraw"},
+    {DebugView::Cost, "cost", "Shading cost"},
+    {DebugView::UvDensity, "uvDensity", "Texel density"},
+};
+}  // namespace
+
+std::span<const DebugViewInfo> debug_view_infos() { return std::span<const DebugViewInfo>(kDebugViews); }
+
+const char* debug_view_name(DebugView view) {
+    for (const DebugViewInfo& i : kDebugViews)
+        if (i.view == view) return i.name;
+    return "none";
+}
+
+std::optional<DebugView> debug_view_from_name(std::string_view name) {
+    for (const DebugViewInfo& i : kDebugViews)
+        if (name == i.name) return i.view;
+    return std::nullopt;
 }
 
 void Renderer::set_debug_view(DebugView view) {

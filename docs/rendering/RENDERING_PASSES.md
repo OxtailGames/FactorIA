@@ -60,4 +60,4 @@ built-in 2D effects and clipped quads. A custom material is drawn with the engin
 **Precision.** The counts go into a half-float image (`RGBA16F`) with additive blending. A GPU that cannot blend half floats uses
 `RGBA8` instead. There a pixel's count stops at 31: the overdraw scale stays whole, and cost shows 31 or more in the colour of 31,
 between yellow and red. The density stops at 8 texels per pixel. The `counts` field of `render.debug_view`'s result reports the
-format (`format`, `floatCounts`, `cap`, and a `note`). C++: `Renderer::debug_view_precision()`.
+format (`format`, `floatCounts`, `cap`, and a `note`). C++: `Renderer::debug_view_precision()`. `debug_view_infos()` lists every view with its name and label (the editor's View > Viewport view menu is built from it), `debug_view_name` and `debug_view_from_name` convert between a view and its `render.debug_view` name.

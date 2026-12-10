@@ -261,6 +261,19 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "Draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a "
              "walkable moving body) and its off-mesh links (yellow lines), the ground nav.findPath walks on"));
     view.push_back(toggle("Selection overlay", showOverlay_));
+    {
+        // One radio item per view of the renderer's own list (debug_view_infos: the names render.debug_view takes), Lit first.
+        std::vector<Item> views;
+        for (const DebugViewInfo& info : debug_view_infos()) {
+            const DebugView v = info.view;
+            Item item = menu::action(info.label, [this, v] { viewportView_ = v; });
+            item.checked = viewportView_ == v;
+            item.atName = std::string("menu:viewport-view:") + info.name;
+            views.push_back(std::move(item));
+        }
+        view.push_back(
+            with(menu::submenu("Viewport view", std::move(views)), "menu:viewport-view", viewport_view_menu_tip()));
+    }
     view.push_back(menu::action("Reset layout", [this] { resetLayout_ = true; }));
 
     // ---- Play
