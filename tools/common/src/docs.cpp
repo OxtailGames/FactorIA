@@ -210,6 +210,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"assets-review", "Checking and choosing assets: sheets, candidates, art checks, the icon and store capsules.",
          aud({kGameAi, kUser})},
         {"assets-import", "Import settings, importing files and the asset checks.", aud({kGameAi, kUser})},
+        {"assets-import-limits", "The size limits every importer checks before it allocates, and how to raise them.",
+         aud({kGameAi, kUser})},
         {"cli", "Every `factoria` command line verb and flag.", aud({kGameAi, kUser})},
         {"debugging", "Debug scripts: breakpoints, the script debugger and the VS Code extension.",
          aud({kGameAi, kUser})},

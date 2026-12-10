@@ -563,23 +563,32 @@ TEST_CASE("furnace: screen-space ambient occlusion and reflections, the distance
     Gfx& g = gfx();
     REQUIRE(g.ok);
     const double model = modelled_gain(1.0, 0.0, inner_radius());
-    {
+    // A backend without half floats or the depth prepass (the effects' "needs", render.supports) runs neither pass: the case has nothing
+    // to check there, which is not a failure.
+    const bool hasSsao = g.renderer.supports("ssao"), hasSsr = g.renderer.supports("ssr");
+    if (!hasSsao) MESSAGE("skipped: this backend does not run ssao (render.supports)");
+    if (!hasSsr) MESSAGE("skipped: this backend does not run ssr (render.supports)");
+    if (hasSsao || hasSsr) {
         Furnace f(1.0f);
         PostProcess& p = f.w.add<PostProcess>(f.cam);
-        p.ssaoEnabled = true;
+        p.ssaoEnabled = hasSsao;
         const auto ran = [&](const char* pass) {
             for (const RenderStats::PassTime& t : g.renderer.stats().passes)
                 if (t.name.find(pass) != std::string::npos) return true;
             return false;
         };
         // Nothing else is in the scene: a convex sphere occludes nothing of itself, so the occlusion must leave it alone.
-        expect_furnace("ssao on", measure(g.render(f.w), inner_radius()), model, kTol, kSpreadDielectric);
-        CHECK_MESSAGE(ran("ssao"), "the ssao pass did not run: the case would pass without the effect");
+        if (hasSsao) {
+            expect_furnace("ssao on", measure(g.render(f.w), inner_radius()), model, kTol, kSpreadDielectric);
+            CHECK_MESSAGE(ran("ssao"), "the ssao pass did not run: the case would pass without the effect");
+        }
         p.ssaoEnabled = false;
-        p.ssrEnabled = true;
-        // The reflection rays leave the scene without a hit: the sky's reflection stays, nothing is added.
-        expect_furnace("ssr on", measure(g.render(f.w), inner_radius()), model, kTol, kSpreadDielectric);
-        CHECK_MESSAGE(ran("ssr"), "the ssr pass did not run: the case would pass without the effect");
+        p.ssrEnabled = hasSsr;
+        if (hasSsr) {
+            // The reflection rays leave the scene without a hit: the sky's reflection stays, nothing is added.
+            expect_furnace("ssr on", measure(g.render(f.w), inner_radius()), model, kTol, kSpreadDielectric);
+            CHECK_MESSAGE(ran("ssr"), "the ssr pass did not run: the case would pass without the effect");
+        }
     }
     {
         // The draw-distance fog of the furnace's own colour: what the sphere loses to the fog the background has.

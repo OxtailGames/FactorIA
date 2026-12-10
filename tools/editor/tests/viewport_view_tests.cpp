@@ -1,11 +1,15 @@
 // View > Viewport view (viewport_view.h, main_menu.cpp): the list the menu reads, what the viewport draws while editing and playing, the
 // corner label with the RGBA8 note, the scope that leaves the renderer as it was, and the saved name. The frame itself (the viewport
 // differs from Lit, Play resets, a screenshot is lit) is the editor autotest's section V2.
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 
 #include "doctest.h"
 #include "editor_internal.h"
+#include "fa/core/fs.h"
+#include "fa/runtime/engine.h"
 #include "menu_model.h"
 #include "viewport_view.h"
 
@@ -62,13 +66,71 @@ TEST_CASE("viewport view: the label names the view and the precision note shows 
 }
 
 TEST_CASE("viewport view: a scope without a renderer, or on one that is not started, changes nothing") {
-    { const ViewportViewScope none(nullptr, DebugView::Overdraw); }
+    {
+        const ViewportViewScope none(nullptr, DebugView::Overdraw);
+    }
     Renderer idle;  // not initialised
     {
         const ViewportViewScope scope(&idle, DebugView::Overdraw);
         CHECK(idle.debug_view() == DebugView::None);
     }
     CHECK(idle.debug_view() == DebugView::None);
+}
+
+TEST_CASE("viewport view: a scope on a started renderer sets the view and gives back the one that was set before") {
+    // A headless Engine in a temporary project (the GPU of the machine's headless context; without one the engine has no renderer and the
+    // case says so and checks nothing more, as the renderer tests do).
+    const std::filesystem::path dir = fs::make_temp_dir("fa_editor_view_scope").value();
+    {
+        std::ofstream(dir / "factoria.json")
+            << R"({"format":"factoria.project/1","name":"View Scope","id":"com.example.viewscope",
+            "mainScene":"scenes/main.scene.json","display":{"width":320,"height":180,"scaleMode":"pixelPerfect"}})";
+        std::filesystem::create_directories(dir / "scenes");
+        std::ofstream(dir / "scenes" / "main.scene.json")
+            << R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}}]})";
+        Engine engine;
+        EngineConfig c;
+        c.projectDir = dir.generic_string();
+        c.headless = true;
+        c.hotReload = false;
+        c.editorMode = true;
+        std::string err;
+        REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);
+        Renderer* r = engine.renderer();
+        if (!r || !r->initialized()) {
+            MESSAGE("no headless GPU here: the scope is checked on a renderer that is not started only");
+        } else {
+            CHECK(r->debug_view() == DebugView::None);
+            {
+                const ViewportViewScope scope(r, DebugView::Overdraw);
+                CHECK(r->debug_view() == DebugView::Overdraw);
+            }
+            CHECK(r->debug_view() == DebugView::None);  // set and restored
+            // Lit leaves the renderer alone, whatever it holds.
+            r->set_debug_view(DebugView::Normals);
+            {
+                const ViewportViewScope lit(r, DebugView::None);
+                CHECK(r->debug_view() == DebugView::Normals);
+            }
+            CHECK(r->debug_view() == DebugView::Normals);
+            // A view already set (render.debug_view, FA_RENDER_DEBUG_VIEW) comes back after the scope that replaced it.
+            {
+                const ViewportViewScope scope(r, DebugView::Cost);
+                CHECK(r->debug_view() == DebugView::Cost);
+            }
+            CHECK(r->debug_view() == DebugView::Normals);
+            const CommandResult set = engine.commands().call("render.debug_view", Json::parse(R"({"view":"depth"})"));
+            REQUIRE(set.ok);
+            {
+                const ViewportViewScope scope(r, DebugView::UvDensity);
+                CHECK(r->debug_view() == DebugView::UvDensity);
+            }
+            CHECK(r->debug_view() == DebugView::Depth);
+        }
+        engine.shutdown();
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }
 
 TEST_CASE("viewport view: View > Viewport view lists the renderer's views as radio items and a click chooses one") {

@@ -34,6 +34,21 @@ ends with the **upscale stage** ([UPSCALING.md](../UPSCALING.md)):
 | `hud-over-upscale` | the stage ran and screen-space items exist that the post stack would not change | The HUD and the UI drawn at the window's size, so their text stays sharp. |
 | `output-color-filter` | the stage ran and a colour filter is on | The accessibility colour filter over the output, after the HUD. |
 
+## Debug views of the G-buffer and the velocity image
+
+`render.debug_view` (see [Rendering](../RENDERING.md), "Depth and normals") also paints two images the renderer makes only for what reads them.
+
+- **`albedo`** and **`material`** paint the thin G-buffer: the albedo of what the camera sees, or the roughness as red and the metalness
+  as green; black where no opaque mesh was drawn. The renderer draws the G-buffer only while one of them is shown (or DLSS Ray
+  Reconstruction reads it). A mesh with a custom or layered material shows its mesh renderer's own colour, roughness and metallic.
+- **`motionVectors`** paints the motion of every pixel since the previous frame: hue = direction, brightness = length, black = still,
+  grey = no object wrote a vector (the sky, blended or additive particles and sprites, skinned meshes of over 128 joints). It turns the
+  velocity image on while it is shown.
+- **The velocity image (M76).** When a temporal effect, the per-object motion blur or the `motionVectors` debug view reads it, the prepass
+  also writes a second attachment (`RG16F`, where each pixel was in the frame before, from unjittered matrices) where the GPU can render to
+  `RG16F` (`render.supports` `motionVectors`); skinned meshes, material `vertex()` displacement, instances, terrain, foliage and impostors
+  move their pixels, and in a 2D game the sprites' own passes write it. Without the attachment the temporal passes rebuild the camera's own motion from the depth. See [UPSCALING.md](../UPSCALING.md).
+
 ## Overdraw, cost and texel density
 
 Three debug views (M88) show where a frame's pixel work goes. Set one with `render.debug_view {"view":"overdraw"}` (or `"cost"`,
@@ -56,6 +71,8 @@ the game's own picture is unchanged.
 
 **What is left out:** terrain, impostor cards, meshes placed from GPU buffers, GPU particles, quads drawn from instance buffers,
 built-in 2D effects and clipped quads. A custom material is drawn with the engine's vertex stage, so its `vertex()` does not run.
+An alpha-clipped cutout (a leaf card, a fence) counts as a whole quad in `overdraw` and `cost`: the views run no alpha test, so the
+discarded texels count too and a foliage-heavy scene reads hotter than the picture is.
 
 **Precision.** The counts go into a half-float image (`RGBA16F`) with additive blending. A GPU that cannot blend half floats uses
 `RGBA8` instead. There a pixel's count stops at 31: the overdraw scale stays whole, and cost shows 31 or more in the colour of 31,

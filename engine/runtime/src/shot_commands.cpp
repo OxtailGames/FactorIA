@@ -29,6 +29,17 @@ Json parse_schema(const char* text) {
     return r.value();
 }
 
+// The schema of render.debug_view: the enum of `view` is the table of Renderer's debug views (debug_view_infos), so a new view is one row
+// there and the schema, the argument check and its did-you-mean follow. (The prose of the description and of the details still names them: a
+// test of postprocess_commands_tests.cpp fails when one is missing.)
+Json debug_view_schema(const char* text) {
+    Json schema = parse_schema(text);
+    Json names = Json::array();
+    for (const DebugViewInfo& v : debug_view_infos()) names.push_back(v.name);
+    schema["properties"]["view"]["enum"] = std::move(names);
+    return schema;
+}
+
 std::string abs_path(const std::string& p) {
     if (fs::is_absolute(p)) return p;
     return fs::resolve(p).generic_string();
@@ -1905,8 +1916,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "overdraw, cost or uvDensity (with a "
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",
-         parse_schema(R"({"type":"object","properties":{
-               "view":{"type":"string","enum":["none","depth","normals","ao","cascades","occlusion","motionVectors","albedo","material","overdraw","cost","uvDensity"],"description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment) or uvDensity (texels per pixel: blue too few, green 1, red too many). Omitted: report the current view."}}})"),
+         debug_view_schema(R"({"type":"object","properties":{
+               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment) or uvDensity (texels per pixel: blue too few, green 1, red too many). Omitted: report the current view."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");
