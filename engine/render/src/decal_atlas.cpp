@@ -5,6 +5,7 @@
 #include <format>
 
 #include "fa/core/asset_manifest.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/import_limits.h"
 #include "fa/render/ktx2.h"
@@ -177,6 +178,9 @@ namespace {
 
 Result<Image> load_one(const std::string& file, const ImportLimits& limits) {
     if (fs::extension(file) == kTextureTwinExtension) {
+        if (!feature_on(player_features(), Feature::KTX2))  // the slim player has no Basis transcoder (M89)
+            return feature_unavailable_error(file, Feature::KTX2,
+                                             "the .ktx2 file from the project and use a PNG or WebP picture instead");
         auto bytes = fs::read_bytes(file);
         if (!bytes) return bytes.error();
         return decode_ktx2(bytes->data(), bytes->size(), limits, file);
@@ -189,9 +193,11 @@ Result<Image> load_project_image(const std::string& pathIn, const ImportLimits& 
     if (path.empty()) path = pathIn;
     // The order of Assets::load_texture: the atlas an export packed it into, then the compressed twin, then the file.
     if (const assets::PackedTexture packed = assets::packed_texture(path); !packed.atlas.empty()) {
-        auto atlas = load_one(fs::exists(packed.atlas + kTextureTwinExtension) ? packed.atlas + kTextureTwinExtension
-                                                                               : packed.atlas,
-                              limits);
+        const bool twinOn = feature_on(player_features(), Feature::KTX2);
+        auto atlas =
+            load_one(twinOn && fs::exists(packed.atlas + kTextureTwinExtension) ? packed.atlas + kTextureTwinExtension
+                                                                                : packed.atlas,
+                     limits);
         if (!atlas) return atlas.error();
         if (packed.x < 0 || packed.y < 0 || packed.w < 1 || packed.h < 1 || packed.x + packed.w > atlas->width ||
             packed.y + packed.h > atlas->height)
@@ -209,7 +215,9 @@ Result<Image> load_project_image(const std::string& pathIn, const ImportLimits& 
         return out;
     }
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
-    if (fs::exists(twin)) return load_one(twin, limits);
+    // In the slim player (no KTX2) a twin is ignored, but a path that is itself a .ktx2 goes to load_one, which says why it cannot load.
+    if (fs::exists(twin) && (feature_on(player_features(), Feature::KTX2) || twin == path))
+        return load_one(twin, limits);
     if (!fs::exists(path)) return make_error("file not found: " + path);
     return load_image(path, limits);
 }

@@ -4,6 +4,7 @@
 #include <functional>
 #include <string_view>
 
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/scene/postprocess.h"
 
@@ -663,6 +664,72 @@ int raytracing_row_index(std::string_view name) {
     return name == "raytracing" ? 0 : name == "raytracingPipeline" ? 1 : -1;
 }
 
+// The rows of the table that a feature profile can leave out (M89): the feature that carries each. A row not listed here is in every
+// profile (the 2D rows, the bloom and colour filters, the capabilities of the GPU, the engine's own spatial upscaler).
+struct RowFeature {
+    std::string_view row;
+    Feature feature;
+};
+constexpr RowFeature kRowFeatures[] = {
+    {"raytracing", Feature::RayTracing},
+    {"raytracingPipeline", Feature::RayTracing},
+    {"computeShaders", Feature::ComputeShaders},
+    {"lightmaps", Feature::Mesh3D},
+    {"clearCoat", Feature::Mesh3D},
+    {"sheen", Feature::Mesh3D},
+    {"anisotropy", Feature::Mesh3D},
+    {"hair", Feature::Mesh3D},
+    {"transmission", Feature::Mesh3D},
+    {"decals", Feature::Mesh3D},
+    {"lodCrossFade", Feature::Mesh3D},
+    {"hlod", Feature::Mesh3D},
+    {"retro3d", Feature::Mesh3D},
+    {"physicalSky", Feature::Lighting3D},
+    {"environmentMap", Feature::Lighting3D},
+    {"clusteredLights", Feature::Lighting3D},
+    {"areaLights", Feature::Lighting3D},
+    {"lightCookies", Feature::Lighting3D},
+    {"iesProfiles", Feature::Lighting3D},
+    {"lightProbes", Feature::Lighting3D},
+    {"cascadedShadows", Feature::Lighting3D},
+    {"pointShadows", Feature::Lighting3D},
+    {"spotShadows", Feature::Lighting3D},
+    {"reflectionProbes", Feature::Lighting3D},
+    {"realtimeGI", Feature::Lighting3D},
+    {"impostors", Feature::Terrain},
+    {"occlusionCpu", Feature::Terrain},
+    {"occlusionPortals", Feature::Terrain},
+    {"occlusionGpu", Feature::Terrain},
+    {"terrain", Feature::Terrain},
+    {"foliage", Feature::Terrain},
+    {"ssao", Feature::PostFx3D},
+    {"ssr", Feature::PostFx3D},
+    {"temporalAA", Feature::PostFx3D},
+    {"depthOfField", Feature::PostFx3D},
+    {"motionBlur", Feature::PostFx3D},
+    {"contactShadows", Feature::PostFx3D},
+    {"volumetricFog", Feature::PostFx3D},
+    {"subsurface", Feature::PostFx3D},
+    {"metalfx", Feature::Upscalers},
+    {"dlss", Feature::Upscalers},
+    {"dlssRayReconstruction", Feature::Upscalers},
+    {"xess", Feature::Upscalers},
+    {"fsr", Feature::Upscalers},
+    {"reflex", Feature::Upscalers},
+    {"antilag2", Feature::Upscalers},
+    {"xell", Feature::Upscalers},
+    {"dlssFrameGen", Feature::Upscalers},
+    {"fsrFrameGen", Feature::Upscalers},
+    {"xessFrameGen", Feature::Upscalers},
+};
+
+// The feature of the profile that carries a row, when the profile does not have it (the row then says "not in this player").
+const Feature* row_cut_by_profile(std::string_view row) {
+    for (const RowFeature& r : kRowFeatures)
+        if (r.row == row) return feature_on(player_features(), r.feature) ? nullptr : &r.feature;
+    return nullptr;
+}
+
 bool needs_met(const FeatureEnv& env, const char* needs, std::string* missing) {
     auto need = [&](const char* word, bool have, const char* what) {
         if (std::strstr(needs, word) && !have) {
@@ -727,6 +794,11 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
         return false;
     }
     const FeatureDef& f = t[std::size_t(index)];
+    // A feature the player's profile leaves out (M89) is not there, whatever the GPU says: the answer names the profile, not the GPU.
+    if (const Feature* cut = row_cut_by_profile(f.name)) {
+        if (why) *why = feature_unavailable_error(f.name, *cut, "the use of it").message;
+        return false;
+    }
     // The vendor upscalers are the providers' answer (their backends, GPU maker and installed library), not the table's columns.
     if (const int vendor = vendor_row_index(f.name); vendor >= 0) {
         if (!env.vendorAsked) {
@@ -939,15 +1011,17 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
         // engine's own rows are offered on neither yet (feature_backend_of answers Headless for them), the SDK rows say it by their
         // provider's backends.
         unsigned sdkRuns = 0;
-        if (const int vendor = vendor_row_index(f.name); vendor >= 0) {
+        // The providers are the vendor upscalers' own code: a profile without Upscalers asks none of them (they stay out of that player).
+        const bool upscalers = feature_on(player_features(), Feature::Upscalers);
+        if (const int vendor = vendor_row_index(f.name); upscalers && vendor >= 0) {
             sdkRuns = vendor_provider(vendor).backends();
-        } else if (const int fg = framegen_row_index(f.name); fg >= 0) {
+        } else if (const int fg = framegen_row_index(f.name); upscalers && fg >= 0) {
             // XeSS frame generation: D3D12 only; whatever provider is registered, the slot's SDK says.
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
-        } else if (const int lat = latency_row_index(f.name); lat >= 0) {
+        } else if (const int lat = latency_row_index(f.name); upscalers && lat >= 0) {
             const LatencyProvider* provider = latency_provider(LatencyDriver(int(LatencyDriver::Reflex) + lat));
             sdkRuns = provider ? provider->backends() : 0u;
         }

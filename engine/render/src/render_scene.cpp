@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/scene/retro3d.h"
@@ -310,6 +311,17 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     meshes_.clear();
     scope_ = scopeRoot;
     built_ = true;
+    if (!feature_on(player_features(), Feature::Mesh3D)) {
+        // The slim player draws no mesh (M89): nothing is gathered, so no model, material, lightmap, probe or LodGroup is read, and
+        // none of their code is in that player. The scene is built and empty, as a world with no MeshRenderer.
+        hlodRenderers_.clear();
+        lodGroups_.clear();
+        lodChains_.clear();
+        anyLods_ = false;
+        hasProbes_ = false;
+        probeLights_.clear();
+        return;
+    }
     // A build of a subtree (Renderer::capture_world) shares the cache without a frame of its own: end_frame would drop the
     // entries of the rest of the world.
     const bool wholeWorld = scopeRoot == kNullEntity;
@@ -324,7 +336,8 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         sm.streamProxy = std::as_const(world).info(e).streamedProxy;
     });
     hlodRenderers_.clear();
-    if (world.any<LodGroup>()) add_hlod_proxies(world, assets, scopeRoot);
+    if (feature_on(player_features(), Feature::Mesh3D) && world.any<LodGroup>())
+        add_hlod_proxies(world, assets, scopeRoot);
 
     // The asset lookups stay on this thread (a mesh, texture or material may be loaded), and so do the cache entries (a map
     // that grows); the jobs below only read the assets and write their own items and entries. Every active MeshRenderer is
@@ -499,7 +512,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     lodGroups_.clear();
     lodChains_.clear();
     anyLods_ = false;
-    if (world.any<LodGroup>()) build_lod_groups(world, scopeRoot);
+    if (feature_on(player_features(), Feature::Mesh3D) && world.any<LodGroup>()) build_lod_groups(world, scopeRoot);
 
     // The sort keys, once for every camera: ranks of names and values over the whole scene (a rebuilt table, so nothing
     // accumulates across frames). The lod levels are ranked too, for the cameras that swap them in.
