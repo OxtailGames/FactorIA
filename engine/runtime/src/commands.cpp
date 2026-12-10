@@ -797,6 +797,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
     register_terrain_commands(engine,
                               I);  // tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
+    register_tilemap_edit_commands(engine, I);  // tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy
     if (feature_on(fs, Feature::Terrain))
         register_world_commands(engine, I);  // world.origin, .rebase, .cells, .stream_status
     if (feature_on(fs, Feature::DevCommands)) register_play_session_commands(engine, I);  // play.sessions, play.report

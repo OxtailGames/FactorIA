@@ -2717,6 +2717,38 @@ NATIVE(tileSet) {  // (entity, col, row, tile) -> void; throws when outside the 
     return JS_UNDEFINED;
 }
 
+NATIVE(
+    tileLogicAt) {  // (entity, col, row) -> the logic value (0 when there is no logic layer or the cell is outside the map)
+    SETUP;
+    ENTITY(e, 0);
+    JSValue exc = JS_UNDEFINED;
+    Tilemap* tm = script_tilemap(I, ctx, e, &exc);
+    if (!tm) return exc;
+    const int col = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 1, 0))),
+              row = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 2, 0)));
+    return JS_NewInt32(ctx, tilemap_logic_at(*tm, tilemap_size(*tm), col, row));
+}
+
+NATIVE(tileLogicSet) {  // (entity, col, row, value) -> void; throws when outside the map or the value is not 0..65535
+    SETUP;
+    ENTITY(e, 0);
+    JSValue exc = JS_UNDEFINED;
+    Tilemap* tm = script_tilemap(I, ctx, e, &exc);
+    if (!tm) return exc;
+    const double c = arg_num(ctx, argc, argv, 1, 0), r = arg_num(ctx, argc, argv, 2, 0),
+                 v = arg_num(ctx, argc, argv, 3, 0);
+    if (!(v >= 0 && v <= 65535 && v == std::floor(v)) ||
+        !set_tilemap_logic(*tm, static_cast<int>(std::floor(c)), static_cast<int>(std::floor(r)),
+                           static_cast<int>(v))) {
+        const TilemapSize size = tilemap_size(*tm);
+        return throw_err(ctx,
+                         std::format("tilemap.setLogic({}, {}, {}) failed: the cell must be inside the {} x {} map "
+                                     "(0-based, row 0 = top) and the value a whole number 0..65535",
+                                     c, r, v, size.width, size.height));
+    }
+    return JS_UNDEFINED;
+}
+
 // Autotile terrains of entity.tilemap (fa/scene/autotile.h): the cells arrive normalised as an array of [col, row].
 Json terrain_result_json(const TerrainPaintResult& r) {
     constexpr std::size_t kMaxListed = 1000;
@@ -6659,6 +6691,8 @@ const Reg kRegs[] = {
     R(spriteAnimCall, 4),
     R(tileGet, 3),
     R(tileSet, 4),
+    R(tileLogicAt, 3),
+    R(tileLogicSet, 4),
     R(tileDims, 1),
     R(tileCellAt, 3),
     R(tileCellToWorld, 3),
