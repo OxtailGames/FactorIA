@@ -24,6 +24,7 @@
 #include "fa/scene/model_game_ready.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
+#include "fa/tooling/export_settings.h"
 #include "fa/script/script_budget.h"
 #include "util.h"
 
@@ -37,7 +38,8 @@ constexpr std::uint64_t kMiB = 1024ull * 1024ull;
 constexpr std::uint64_t kMaxTextureFileBytes = 512ull * kMiB;  // a bigger file is listed as skipped, never read
 constexpr std::size_t kMaxFilesVisited = 200000;               // directory entries looked at: a safety net
 constexpr std::size_t kMaxMeshesRead = 2000;                   // glTF files decoded (a deterministic count, not a time)
-constexpr std::uint64_t kMinUncompressedSavingBytes = kMiB;    // `texture_uncompressed` is only said for a texture this big
+constexpr std::uint64_t kMinUncompressedSavingBytes =
+    kMiB;  // `texture_uncompressed` is only said for a texture this big
 constexpr std::size_t kMaxSkippedListed = 10;
 constexpr double kRenderTargetBytesPerPixel =
     32.0;  // HDR colour 8 + depth 4 + normal/depth 12 + albedo 8, with the post chain folded in: an estimate
@@ -221,7 +223,8 @@ Scan scan_project(const std::string& projectDir, const std::string& folder) {
             }
             auto dims = image_size(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
             if (!dims.ok() || dims->width <= 0 || dims->height <= 0) {
-                note_skipped(scan, rel, "not a picture the engine reads: " + (dims.ok() ? std::string() : dims.error().message));
+                note_skipped(scan, rel,
+                             "not a picture the engine reads: " + (dims.ok() ? std::string() : dims.error().message));
                 continue;
             }
             Sha256 h;
@@ -314,9 +317,11 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
                 }
     });
     const SceneSettings& st = world.settings();
-    use.shadowBytes = std::uint64_t(std::clamp(st.shadowAtlasSize, 0, 16384)) * std::clamp(st.shadowAtlasSize, 0, 16384) * 4;
+    use.shadowBytes =
+        std::uint64_t(std::clamp(st.shadowAtlasSize, 0, 16384)) * std::clamp(st.shadowAtlasSize, 0, 16384) * 4;
     if (!st.environmentMap.empty()) {
-        auto bytes = tooling_detail::read_file(stdfs::path(fs::path_from_utf8(projectDir)) / fs::path_from_utf8(st.environmentMap));
+        auto bytes = tooling_detail::read_file(stdfs::path(fs::path_from_utf8(projectDir)) /
+                                               fs::path_from_utf8(st.environmentMap));
         int w = 0, h = 0;
         if (bytes && hdr_size(*bytes, w, h))
             use.environmentBytes = ceil_div(std::uint64_t(w) * h * 8 * 4, 3);  // RGBA16F with its mip chain
@@ -399,14 +404,18 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
               {"Textures: header size x the platform's format (RGBA8 4 bytes a pixel, block formats 1 byte a pixel), "
                "with the whole mip chain (x4/3).",
                "Meshes: 52 bytes per vertex and 4 per index, as the renderer stores them (skin weights not counted).",
-               "Environment map: RGBA16F with mips. Lightmap pages: RGBA16F. Shadow atlas: 4 bytes a texel, always counted.",
+               "Environment map: RGBA16F with mips. Lightmap pages: RGBA16F. Shadow atlas: 4 bytes a texel, always "
+               "counted.",
                "Render targets: " + std::format("{:.0f}", kRenderTargetBytesPerPixel) + " bytes a pixel at the " +
                    std::to_string(use.displayW) + "x" + std::to_string(use.displayH) +
                    " display of factoria.json: an average, real use depends on the effects switched on."})},
-         {"counted", Json::array({"Sprite textures (texture, normalMap, emissiveMap)", "MeshRenderer meshes, lods, texture, normalMap",
-                                  "the pictures and base colour textures of the .glb files", "SceneSettings environmentMap, lightmaps, shadowAtlasSize"})},
-         {"notCounted", Json::array({"particle, tilemap, UI and decal textures", "custom material textures",
-                                     "terrain and foliage", "audio", "realtime GI, ray tracing and reflection probe buffers"})},
+         {"counted", Json::array({"Sprite textures (texture, normalMap, emissiveMap)",
+                                  "MeshRenderer meshes, lods, texture, normalMap",
+                                  "the pictures and base colour textures of the .glb files",
+                                  "SceneSettings environmentMap, lightmaps, shadowAtlasSize"})},
+         {"notCounted",
+          Json::array({"particle, tilemap, UI and decal textures", "custom material textures", "terrain and foliage",
+                       "audio", "realtime GI, ray tracing and reflection probe buffers"})},
          {"entities", use.entities},
          {"textures", int(use.textures.size())},
          {"meshes", int(use.meshes.size())},
@@ -417,8 +426,10 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
 Json measure_scene(const CommandRegistry& registry, const std::string& scene, const Json& report) {
     const CommandResult r = registry.call("perf.measure", Json::object({{"frames", 30}, {"scene", scene}}));
     if (!r.ok)
-        return Json::object({{"error", r.error.is_object() && r.error.contains("message") ? r.error["message"] : Json("perf.measure failed")},
-                             {"hint", "Run `factoria call --no-graphics perf.measure {\"scene\":\"" + scene + "\"}` to see why."}});
+        return Json::object(
+            {{"error",
+              r.error.is_object() && r.error.contains("message") ? r.error["message"] : Json("perf.measure failed")},
+             {"hint", "Run `factoria call --no-graphics perf.measure {\"scene\":\"" + scene + "\"}` to see why."}});
     const Json& s = r.result.contains("sample") ? r.result["sample"] : r.result;
     const double measured = s.value("textureMB", -1.0);
     const std::string host = script_platform_name();
@@ -429,12 +440,13 @@ Json measure_scene(const CommandRegistry& registry, const std::string& scene, co
                            {"estimatedTextureMB", est},
                            {"measuredDrawCalls", s.value("drawCalls", -1)},
                            {"measuredEntities", s.value("entities", -1)}});
-    j["note"] = measured > 0
-                    ? "The measured number is what the renderer held after 30 frames of a headless run on this machine "
-                      "(textures only); the estimate is for the same platform. A large gap means the scene loads "
-                      "pictures the estimate does not count (script-spawned objects, UI) or the engine transcodes to RGBA8."
-                    : "This run had no GPU (or no textures loaded), so there is nothing to compare: run it on a machine with "
-                      "a GPU, without --no-graphics.";
+    j["note"] =
+        measured > 0
+            ? "The measured number is what the renderer held after 30 frames of a headless run on this machine "
+              "(textures only); the estimate is for the same platform. A large gap means the scene loads "
+              "pictures the estimate does not count (script-spawned objects, UI) or the engine transcodes to RGBA8."
+            : "This run had no GPU (or no textures loaded), so there is nothing to compare: run it on a machine with "
+              "a GPU, without --no-graphics.";
     return j;
 }
 
@@ -444,18 +456,37 @@ Json measure_scene(const CommandRegistry& registry, const std::string& scene, co
 
 const std::vector<DeviceBudget>& device_budgets() {
     static const std::vector<DeviceBudget> v = {
-        {"phone-low", "Low-end phone (2 GB of RAM, shared GPU memory)", {"android", "ios"}, 256,
+        {"phone-low",
+         "Low-end phone (2 GB of RAM, shared GPU memory)",
+         {"android", "ios"},
+         256,
          "What a game may plan for textures, meshes and render targets together on a phone that cannot keep much "
          "in memory before the system closes the app."},
-        {"phone-mid", "Mid-range phone or tablet (4 to 6 GB)", {"android", "ios"}, 512,
+        {"phone-mid",
+         "Mid-range phone or tablet (4 to 6 GB)",
+         {"android", "ios"},
+         512,
          "The usual target of a mobile game."},
         {"phone-high", "Recent phone or tablet (8 GB and more)", {"android", "ios"}, 1536, "A flagship device."},
-        {"web", "Browser tab", {"web"}, 256,
+        {"web",
+         "Browser tab",
+         {"web"},
+         256,
          "A tab shares memory with the page and with other tabs; WebGL2 has no guaranteed compressed texture format."},
-        {"desktop-integrated", "Desktop or laptop with an integrated GPU", {"windows", "macos", "linux"}, 1024,
+        {"desktop-integrated",
+         "Desktop or laptop with an integrated GPU",
+         {"windows", "macos", "linux"},
+         1024,
          "A GPU that shares the system memory."},
-        {"desktop-mid", "Desktop with a 6 to 8 GB graphics card", {"windows", "macos", "linux"}, 4096, "The usual PC player."},
-        {"desktop-high", "Desktop with a 12 GB or larger card", {"windows", "macos", "linux"}, 8192,
+        {"desktop-mid",
+         "Desktop with a 6 to 8 GB graphics card",
+         {"windows", "macos", "linux"},
+         4096,
+         "The usual PC player."},
+        {"desktop-high",
+         "Desktop with a 12 GB or larger card",
+         {"windows", "macos", "linux"},
+         8192,
          "A high-end card; also a good figure for a console."},
     };
     return v;
@@ -490,9 +521,49 @@ std::uint64_t texture_memory_bytes(int width, int height, std::string_view forma
 
 std::uint64_t mesh_memory_bytes(std::uint64_t vertices, std::uint64_t indices) { return vertices * 52 + indices * 4; }
 
-std::vector<OptimizeFix> optimize_extra_mesh_fixes(const MeshReportInfo&, std::string_view) {
-    // Geometry compression at export is built by another package; the orchestrator wires its fixes here.
-    return {};
+std::vector<OptimizeFix> optimize_extra_mesh_fixes(const MeshReportInfo& mesh, std::string_view platform) {
+    // The export leaves a model under this size alone (export_meshes.cpp kMinBytes).
+    constexpr std::uint64_t kMinFileBytes = 4096;
+    std::vector<OptimizeFix> fixes;
+    if (mesh.fileBytes < kMinFileBytes || mesh.vertices == 0) return fixes;
+    const std::string plat(platform);
+    const std::uint64_t indices = mesh.triangles * 3;
+    // Where to turn it on: the model's own import setting when that is what says "off", else the project's.
+    auto where = [&](const char* key, bool fromModel) {
+        return fromModel ? std::format("set \"{0}\": \"on\" in this model's import settings in assets.json", key)
+                         : std::format("set export.meshes.{0} to \"on\" in factoria.json (or \"auto\")", key);
+    };
+    const bool compressOn = mesh_step_enabled(mesh.compress, false, plat);
+    const bool quantizeOn = mesh_step_enabled(mesh.quantize, true, plat);
+    // Compression (lossless): the vertex streams shrink by about 8 bytes a vertex and the indices from 2 or 4 bytes to about 1.
+    if (!compressOn) {
+        OptimizeFix f;
+        f.command = "export.meshes.compress";
+        f.savedDiskBytes = std::min(mesh.fileBytes, mesh.vertices * 8 + indices * 2);
+        f.text = std::format(
+            "The export would ship this mesh uncompressed on {}: {}. That stores the vertex and index streams with "
+            "EXT_meshopt_compression (lossless, decoded when the game loads it), an ESTIMATED {} saved on disk; the "
+            "export "
+            "report's geometry rows give the real number.",
+            plat, where("compress", mesh.compressFromModel), with_commas(f.savedDiskBytes) + " bytes");
+        fixes.push_back(std::move(f));
+    }
+    // Quantisation (a little precision for size) matters where the export's auto turns it on: phones and browsers.
+    if (!quantizeOn && (plat == "android" || plat == "ios" || plat == "web")) {
+        OptimizeFix f;
+        f.command = "export.meshes.quantize";
+        f.savedDiskBytes = std::min(mesh.fileBytes, mesh.vertices * 12);
+        f.text = std::format("The export would keep this mesh's positions, normals and UVs as 32-bit floats on {}: {}. "
+                             "That stores them with "
+                             "KHR_mesh_quantization (16-bit positions and UVs, packed normals; positions move by at "
+                             "most 1/65535 of the mesh's "
+                             "size, colliders built from the mesh included), an ESTIMATED {} saved on disk. The "
+                             "renderer reads floats back, so "
+                             "memory in the game does not change.",
+                             plat, where("quantize", mesh.quantizeFromModel), with_commas(f.savedDiskBytes) + " bytes");
+        fixes.push_back(std::move(f));
+    }
+    return fixes;
 }
 
 namespace {
@@ -505,15 +576,17 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
     std::vector<std::string> platforms;
     if (auto it = a.find("platforms"); it != a.end()) {
         if (!it->is_array() || it->empty())
-            assets_detail::arg_error(kCommand, "/platforms", "platforms must be a non-empty list of platform names",
-                                     "Example: [\"android\", \"web\"]. Leave it out for all six: " + join(allPlatforms, ", ") + ".");
+            assets_detail::arg_error(
+                kCommand, "/platforms", "platforms must be a non-empty list of platform names",
+                "Example: [\"android\", \"web\"]. Leave it out for all six: " + join(allPlatforms, ", ") + ".");
         for (std::size_t i = 0; i < it->size(); ++i) {
             const Json& v = (*it)[i];
             const std::string name = v.is_string() ? v.get<std::string>() : std::string();
             if (std::find(allPlatforms.begin(), allPlatforms.end(), name) == allPlatforms.end())
                 assets_detail::arg_error(kCommand, "/platforms/" + std::to_string(i),
                                          "unknown platform " + (v.is_string() ? "'" + name + "'" : v.dump()),
-                                         v.is_string() ? did_you_mean(name, allPlatforms) : "Use one of " + join(allPlatforms, ", ") + ".");
+                                         v.is_string() ? did_you_mean(name, allPlatforms)
+                                                       : "Use one of " + join(allPlatforms, ", ") + ".");
             if (std::find(platforms.begin(), platforms.end(), name) == platforms.end()) platforms.push_back(name);
         }
         std::sort(platforms.begin(), platforms.end());
@@ -526,7 +599,8 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
     if (!folder.empty()) {
         auto norm = fs::normalize_checked(folder);
         if (!norm.ok())
-            assets_detail::arg_error(kCommand, "/folder", "folder is not a project-relative path: " + norm.error().message,
+            assets_detail::arg_error(kCommand, "/folder",
+                                     "folder is not a project-relative path: " + norm.error().message,
                                      "Example: \"assets/textures\".");
         folder = *norm;
         std::error_code ec;
@@ -564,6 +638,21 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
         const Json j = Json::parse(*text, nullptr, false);
         if (j.is_object() && j.contains("budgets") && j["budgets"].is_object()) budgets = j["budgets"];
     }
+    // export.meshes of factoria.json, read leniently like the budgets (project.validate reports a wrong value).
+    MeshExportSettings meshSettings;
+    if (auto text = tooling_detail::read_file(stdfs::path(fs::path_from_utf8(projectDir)) / "factoria.json")) {
+        const Json j = Json::parse(*text, nullptr, false);
+        if (j.is_object() && j.contains("export") && j["export"].is_object() && j["export"].contains("meshes") &&
+            j["export"]["meshes"].is_object()) {
+            for (const char* key : {"quantize", "compress"}) {
+                const Json& m = j["export"]["meshes"];
+                if (!m.contains(key) || !m[key].is_string()) continue;
+                const std::string v = m[key].get<std::string>();
+                if (v != "auto" && v != "on" && v != "off") continue;
+                (std::string(key) == "quantize" ? meshSettings.quantize : meshSettings.compress) = v;
+            }
+        }
+    }
     const ImportLimits limits = assets_detail::project_import_limits_or_default(projectDir);
 
     tooling_detail::ProjectRootScope root(projectDir);
@@ -589,7 +678,8 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
             const int side = std::max(t.width, t.height);
             if (side > limit) {
                 const double scale = limit / side;
-                int nw = std::max(1, int(std::floor(t.width * scale))), nh = std::max(1, int(std::floor(t.height * scale)));
+                int nw = std::max(1, int(std::floor(t.width * scale))),
+                    nh = std::max(1, int(std::floor(t.height * scale)));
                 if (compression_wanted(p, t.compression)) {
                     nw = std::max(4, nw / 4 * 4);
                     nh = std::max(4, nh / 4 * 4);
@@ -600,10 +690,11 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                 f.kind = "texture_oversized";
                 f.file = t.path;
                 f.command = "assets.import";
-                f.message = std::format("{}x{} is longer than the {} px a platform of this kind should ship ({})", t.width,
-                                        t.height, int(limit),
-                                        budget_set(budgets, "maxTextureSize", p) ? "factoria.json budgets.maxTextureSize"
-                                                                                 : "the engine's default for the platform");
+                f.message =
+                    std::format("{}x{} is longer than the {} px a platform of this kind should ship ({})", t.width,
+                                t.height, int(limit),
+                                budget_set(budgets, "maxTextureSize", p) ? "factoria.json budgets.maxTextureSize"
+                                                                         : "the engine's default for the platform");
                 f.fix = std::format(
                     "Draw or export the picture at {}x{} (a quarter of the pixels or less), then replace the file with "
                     "assets.import {{\"source\":\"<the new picture>\",\"path\":\"{}\",\"overwrite\":true}}.",
@@ -621,14 +712,16 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                 f.kind = "texture_not_block_sized";
                 f.file = t.path;
                 f.command = "assets.import";
-                f.message = std::format("{}x{} is not a multiple of 4 pixels, so the export keeps it as an uncompressed PNG", t.width,
-                                        t.height);
-                f.fix = std::format(
-                    "Resize it to {}x{} (multiples of 4) and replace the file with assets.import "
-                    "{{\"source\":\"<the new picture>\",\"path\":\"{}\",\"overwrite\":true}}, or put it in an atlas group "
-                    "(import setting `atlas`), whose pages are always sized for compression.",
-                    nw, nh, t.path);
-                findings.add(p, std::move(f), {t.fileBytes > newMem ? t.fileBytes - newMem : 0, mem > newMem ? mem - newMem : 0});
+                f.message =
+                    std::format("{}x{} is not a multiple of 4 pixels, so the export keeps it as an uncompressed PNG",
+                                t.width, t.height);
+                f.fix = std::format("Resize it to {}x{} (multiples of 4) and replace the file with assets.import "
+                                    "{{\"source\":\"<the new picture>\",\"path\":\"{}\",\"overwrite\":true}}, or put "
+                                    "it in an atlas group "
+                                    "(import setting `atlas`), whose pages are always sized for compression.",
+                                    nw, nh, t.path);
+                findings.add(p, std::move(f),
+                             {t.fileBytes > newMem ? t.fileBytes - newMem : 0, mem > newMem ? mem - newMem : 0});
             }
             // 3. uncompressed where the platform could compress (desktop and phones; never the web)
             if (p != "web" && fmt == "rgba8" && !compression_wanted(p, t.compression) &&
@@ -640,7 +733,8 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                     f.file = t.path;
                     f.message = std::format("held as RGBA8, {} in video memory with its mips", human_bytes(mem));
                     f.fix = "Set its import setting `compression` to \"uastc\" in assets.json (\"" + t.path +
-                            "\": {\"import\": {\"compression\": \"uastc\"}}): the export writes a KTX2 file the GPU samples "
+                            "\": {\"import\": {\"compression\": \"uastc\"}}): the export writes a KTX2 file the GPU "
+                            "samples "
                             "compressed, a quarter of the video memory. The file on disk stays about as large as it "
                             "is in memory (UASTC is not entropy coded), so the gain is memory and upload time.";
                     findings.add(p, std::move(f), {0, mem - newMem});
@@ -654,15 +748,17 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
         for (const TextureRow& t : scan.textures) groups[t.hash].push_back(&t);
         for (auto& [hash, rows] : groups) {
             if (rows.size() < 2) continue;
-            std::sort(rows.begin(), rows.end(), [](const TextureRow* x, const TextureRow* y) { return x->path < y->path; });
+            std::sort(rows.begin(), rows.end(),
+                      [](const TextureRow* x, const TextureRow* y) { return x->path < y->path; });
             for (std::size_t i = 1; i < rows.size(); ++i) {
                 for (const std::string& p : platforms) {
                     Finding f;
                     f.kind = "texture_duplicate";
                     f.file = rows[i]->path;
                     f.message = "byte for byte the same picture as " + rows[0]->path;
-                    f.fix = "Keep one file: point the scenes, prefabs and scripts that use \"" + rows[i]->path + "\" at \"" +
-                            rows[0]->path + "\" and delete the copy (project.validate lists what refers to a missing file).";
+                    f.fix = "Keep one file: point the scenes, prefabs and scripts that use \"" + rows[i]->path +
+                            "\" at \"" + rows[0]->path +
+                            "\" and delete the copy (project.validate lists what refers to a missing file).";
                     const std::uint64_t mem = texture_memory_bytes(
                         rows[i]->width, rows[i]->height,
                         texture_memory_format(p, rows[i]->compression, rows[i]->width, rows[i]->height));
@@ -686,6 +782,17 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
         totalDisk += ec ? 0 : fileBytes;
         MeshReportInfo info;
         info.path = rel;
+        info.quantize = meshSettings.quantize;
+        info.compress = meshSettings.compress;
+        {
+            const Json imp = assets::import_settings(rel);
+            for (const char* key : {"quantize", "compress"}) {
+                const std::string v = tooling_detail::string_setting(imp, key, "");
+                if (v != "auto" && v != "on" && v != "off") continue;
+                (std::string(key) == "quantize" ? info.quantize : info.compress) = v;
+                (std::string(key) == "quantize" ? info.quantizeFromModel : info.compressFromModel) = true;
+            }
+        }
         info.vertices = g->data.vertex_count();
         info.triangles = g->data.triangle_count();
         info.fileBytes = ec ? 0 : fileBytes;
@@ -702,16 +809,19 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                 f.kind = "mesh_over_budget";
                 f.file = rel;
                 f.command = "model.generate_lods";
-                f.message = std::format("{} triangles, over the budget of {}", with_commas(info.triangles), with_commas(std::uint64_t(tris)));
+                f.message = std::format("{} triangles, over the budget of {}", with_commas(info.triangles),
+                                        with_commas(std::uint64_t(tris)));
                 f.fix = std::format(
-                    "Simplify it to about {} triangles: model.generate_lods {{\"model\":\"{}\",\"levels\":3}} adds lighter "
+                    "Simplify it to about {} triangles: model.generate_lods {{\"model\":\"{}\",\"levels\":3}} adds "
+                    "lighter "
                     "copies drawn when the model is small on screen; for the highest level, model.game_ready (with a "
                     "model document) or a lower-poly source. model.check {{\"path\":\"{}\"}} lists what else is wrong. "
                     "The saving counted is for bringing the top level down to the budget.",
                     with_commas(std::uint64_t(tris)), rel, rel);
                 const std::uint64_t newMem = mesh_memory_bytes(std::uint64_t(double(info.vertices) * keep),
                                                                std::uint64_t(double(g->data.indices.size()) * keep));
-                findings.add(p, std::move(f), {std::uint64_t(double(info.fileBytes) * (1.0 - keep)), mem > newMem ? mem - newMem : 0});
+                findings.add(p, std::move(f),
+                             {std::uint64_t(double(info.fileBytes) * (1.0 - keep)), mem > newMem ? mem - newMem : 0});
             }
             for (const OptimizeFix& x : optimize_extra_mesh_fixes(info, p)) {
                 Finding f;
@@ -749,8 +859,10 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                     f.file = folder.empty() ? "(project)" : folder;
                     f.command = tex ? "assets.optimize_report" : "model.generate_lods";
                     f.message = std::format("{} MB of {} on {}, over the budget of {} MB (budgets.{})", mb_of(used),
-                                            tex ? "textures" : "meshes", p, limit, k.name);  // one per platform: the numbers differ
-                    f.fix = std::string("Apply the fixes of the largest files listed here, starting with the first row of ") +
+                                            tex ? "textures" : "meshes", p, limit,
+                                            k.name);  // one per platform: the numbers differ
+                    f.fix = std::string(
+                                "Apply the fixes of the largest files listed here, starting with the first row of ") +
                             (tex ? "`textures`" : "`meshes`") + ", until the total is under the budget.";
                     findings.add(p, std::move(f), {0, used - std::uint64_t(limit * double(kMiB))});
                 }
@@ -768,7 +880,8 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
         return x->kind < y->kind;
     });
     Json findingsJson = Json::array();
-    for (std::size_t i = 0; i < sorted.size() && int(i) < largest; ++i) findingsJson.push_back(finding_json(*sorted[i]));
+    for (std::size_t i = 0; i < sorted.size() && int(i) < largest; ++i)
+        findingsJson.push_back(finding_json(*sorted[i]));
 
     std::vector<const TextureRow*> byMem(scan.textures.size());
     for (std::size_t i = 0; i < byMem.size(); ++i) byMem[i] = &scan.textures[i];
@@ -825,25 +938,30 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
          {"skipped", skipped},
          {"deviceBudgets", devices},
          {"notes",
-          Json::array({"Every number is an estimate made from file headers and the engine's layouts; nothing was run on a GPU. "
-                       "`saved` is what the fix would give on that platform (diskBytes: the file; memoryBytes: video "
-                       "memory), measured against the current state.",
-                       "Textures count their whole mip chain (x4/3). Block formats (UASTC/ETC1S) take 1 byte a pixel on "
-                       "the GPU; the web ships PNG because WebGL2 has no guaranteed compressed format."})}});
+          Json::array(
+              {"Every number is an estimate made from file headers and the engine's layouts; nothing was run on a GPU. "
+               "`saved` is what the fix would give on that platform (diskBytes: the file; memoryBytes: video "
+               "memory), measured against the current state.",
+               "Textures count their whole mip chain (x4/3). Block formats (UASTC/ETC1S) take 1 byte a pixel on "
+               "the GPU; the web ships PNG because WebGL2 has no guaranteed compressed format."})}});
     if (scan.truncated)
-        result["warnings"] = Json::array({"The project has more files than the report reads (" + std::to_string(kMaxFilesVisited) +
-                                          " entries, " + std::to_string(kMaxMeshesRead) +
-                                          " models): pass `folder` to look at one part at a time."});
+        result["warnings"] = Json::array(
+            {"The project has more files than the report reads (" + std::to_string(kMaxFilesVisited) + " entries, " +
+             std::to_string(kMaxMeshesRead) + " models): pass `folder` to look at one part at a time."});
     if (!scene.empty()) {
         result["scene"] = scene_report(projectDir, fs::normalize(scene), platforms, budgets, limits);
         if (measure) result["scene"]["measure"] = measure_scene(registry, fs::normalize(scene), result["scene"]);
     }
     Json steps = Json::array();
     if (sorted.empty())
-        steps.push_back("Nothing to fix for the budgets in use. Set `budgets` in factoria.json (docs/performance/PERFORMANCE_BUDGETS.md) to judge the project against your own limits.");
+        steps.push_back("Nothing to fix for the budgets in use. Set `budgets` in factoria.json "
+                        "(docs/performance/PERFORMANCE_BUDGETS.md) to judge the project against your own limits.");
     else
-        steps.push_back("Start with the first finding (the biggest saving); each `fix` says what to run or change. Run the report again after.");
-    if (scene.empty()) steps.push_back("Add `scene` to estimate the GPU memory one scene needs, and `measure: true` to compare it with a headless run.");
+        steps.push_back("Start with the first finding (the biggest saving); each `fix` says what to run or change. Run "
+                        "the report again after.");
+    if (scene.empty())
+        steps.push_back("Add `scene` to estimate the GPU memory one scene needs, and `measure: true` to compare it "
+                        "with a headless run.");
     result["nextSteps"] = steps;
     return result;
 }
@@ -855,26 +973,38 @@ void register_optimize_report_command(CommandRegistry& registry, const std::stri
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = true;
-    info.summary = "Report what the project's textures and meshes cost on each platform (disk and video memory), what to change "
-                   "and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory.";
+    info.summary =
+        "Report what the project's textures and meshes cost on each platform (disk and video memory), what to change "
+        "and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory.";
     info.description =
-        "Reads every texture and glTF model of the project (or `folder`) and says, per platform, what each costs on disk "
+        "Reads every texture and glTF model of the project (or `folder`) and says, per platform, what each costs on "
+        "disk "
         "and in video memory, what to change (`findings`: `kind`, `file`, `platforms`, `fix`, `saved`) and how much it "
         "saves, against the `budgets` of factoria.json. All numbers are ESTIMATES. Nothing is written. Details and "
         "example: docs/performance/PERFORMANCE_BUDGETS.md." FA_COMMAND_DETAILS
-"Reads every texture and glTF model of the project (or `folder`) and, for each platform (windows, macos, linux, ios, "
-        "android, web), works out the video memory it takes there: textures by their size and the format the export gives "
+        "Reads every texture and glTF model of the project (or `folder`) and, for each platform (windows, macos, "
+        "linux, ios, "
+        "android, web), works out the video memory it takes there: textures by their size and the format the export "
+        "gives "
         "them (RGBA8, or UASTC/ETC1S block formats on phones and by import setting; never on the web), meshes by the "
-        "renderer's vertex layout (52 bytes a vertex, 4 an index). `findings` lists what to fix, biggest saving first, each "
-        "with `kind` (texture_oversized, texture_not_block_sized, texture_uncompressed, texture_duplicate, mesh_over_budget, "
-        "texture_memory_over_budget, mesh_memory_over_budget), the `file`, the `platforms` it applies to, `fix` (the command "
+        "renderer's vertex layout (52 bytes a vertex, 4 an index). `findings` lists what to fix, biggest saving first, "
+        "each "
+        "with `kind` (texture_oversized, texture_not_block_sized, texture_uncompressed, texture_duplicate, "
+        "mesh_over_budget, "
+        "texture_memory_over_budget, mesh_memory_over_budget), the `file`, the `platforms` it applies to, `fix` (the "
+        "command "
         "or import setting to use) and `saved` {platform: {diskBytes, memoryBytes}}. The limits are the `budgets` of "
-        "factoria.json (maxTextureSize, textureMemoryMB, meshMemoryMB, sceneMemoryMB, modelTriangles; a number or one per "
-        "platform), else the engine's defaults and the model budgets of model.check; `deviceBudgets` is the table of device "
+        "factoria.json (maxTextureSize, textureMemoryMB, meshMemoryMB, sceneMemoryMB, modelTriangles; a number or one "
+        "per "
+        "platform), else the engine's defaults and the model budgets of model.check; `deviceBudgets` is the table of "
+        "device "
         "classes. With `scene` it also estimates the GPU memory of that scene (its textures, meshes, environment map, "
-        "lightmaps, shadow atlas and render targets) per platform and says which device classes it fits; `measure` runs "
-        "perf.measure on it and puts the measured texture memory beside the estimate. Every number is an ESTIMATE (the result "
-        "says so and how it was made); nothing is written. Example: {\"platforms\":[\"android\",\"web\"],\"largest\":10,"
+        "lightmaps, shadow atlas and render targets) per platform and says which device classes it fits; `measure` "
+        "runs "
+        "perf.measure on it and puts the measured texture memory beside the estimate. Every number is an ESTIMATE (the "
+        "result "
+        "says so and how it was made); nothing is written. Example: "
+        "{\"platforms\":[\"android\",\"web\"],\"largest\":10,"
         "\"scene\":\"scenes/main.scene.json\"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md.";
     info.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"properties":{
         "platforms":{"type":"array","minItems":1,"items":{"type":"string","enum":["windows","macos","linux","ios","android","web"]},"description":"The platforms to report. Default: all six."},

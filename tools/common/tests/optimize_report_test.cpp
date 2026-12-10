@@ -45,7 +45,35 @@ TEST_CASE("optimize report: texture memory counts the whole mip chain and the pl
     CHECK(texture_memory_format("windows", "uastc", 256, 256) == "uastc");
     CHECK(texture_memory_format("web", "uastc", 256, 256) == "rgba8");  // WebGL2: no guaranteed compressed format
     CHECK(mesh_memory_bytes(100, 300) == 100 * 52 + 300 * 4);
-    CHECK(optimize_extra_mesh_fixes(MeshReportInfo{}, "web").empty());
+    CHECK(optimize_extra_mesh_fixes(MeshReportInfo{}, "web").empty());  // no file, nothing to estimate
+
+    // The hook: a step the export would not run gives a fix with an estimate; one it runs, and a small file, give nothing.
+    MeshReportInfo m;
+    m.vertices = 2000;
+    m.triangles = 3000;
+    m.fileBytes = 80000;
+    CHECK(optimize_extra_mesh_fixes(m, "web").empty());      // auto: compress on everywhere, quantize on web
+    CHECK(optimize_extra_mesh_fixes(m, "windows").empty());  // auto: compress on, quantize is not offered on a desktop
+    m.compress = "off";
+    m.quantize = "off";
+    auto web = optimize_extra_mesh_fixes(m, "web");
+    REQUIRE(web.size() == 2);
+    CHECK(web[0].command == "export.meshes.compress");
+    CHECK(web[0].savedDiskBytes == 2000 * 8 + 9000 * 2);
+    CHECK(web[0].text.find("ESTIMATED") != std::string::npos);
+    CHECK(web[0].text.find("export.meshes.compress") != std::string::npos);
+    CHECK(web[1].command == "export.meshes.quantize");
+    CHECK(web[1].savedDiskBytes == 2000 * 12);
+    auto desktop = optimize_extra_mesh_fixes(m, "linux");
+    REQUIRE(desktop.size() == 1);
+    CHECK(desktop[0].command == "export.meshes.compress");
+    m.compress = "on";
+    m.compressFromModel = true;
+    CHECK(optimize_extra_mesh_fixes(m, "linux").empty());
+    m.compress = "off";
+    CHECK(optimize_extra_mesh_fixes(m, "linux")[0].text.find("assets.json") != std::string::npos);
+    m.fileBytes = 1000;  // under the size the export leaves alone
+    CHECK(optimize_extra_mesh_fixes(m, "web").empty());
 }
 
 TEST_CASE("optimize report: the device table names every platform's class") {
@@ -58,9 +86,9 @@ TEST_CASE("optimize report: the device table names every platform's class") {
 
 TEST_CASE("optimize report: findings per platform, with what each saves") {
     AssetsProject p;
-    write_png(p.file("assets/big.png"), make_image(2200, 1100, {10, 20, 30, 255}));       // over 2048 on phones and web
-    write_png(p.file("assets/odd.png"), make_image(30, 30, {200, 0, 0, 255}));            // not whole blocks
-    write_png(p.file("assets/flat.png"), make_image(1024, 1024, {0, 200, 0, 255}));       // uncompressed on desktop
+    write_png(p.file("assets/big.png"), make_image(2200, 1100, {10, 20, 30, 255}));  // over 2048 on phones and web
+    write_png(p.file("assets/odd.png"), make_image(30, 30, {200, 0, 0, 255}));       // not whole blocks
+    write_png(p.file("assets/flat.png"), make_image(1024, 1024, {0, 200, 0, 255}));  // uncompressed on desktop
     write_png(p.file("assets/copy_a.png"), make_image(64, 64, {1, 2, 3, 255}));
     write_png(p.file("assets/copy_b.png"), make_image(64, 64, {1, 2, 3, 255}));
     const Json r = p.ok("assets.optimize_report", Json::object());
@@ -104,7 +132,8 @@ TEST_CASE("optimize report: findings per platform, with what each saves") {
             seen = true;
             CHECK(t["format"]["android"] == "uastc");
             CHECK(t["format"]["windows"] == "rgba8");
-            CHECK(t["memoryBytes"]["android"].get<std::uint64_t>() * 3 < t["memoryBytes"]["windows"].get<std::uint64_t>());
+            CHECK(t["memoryBytes"]["android"].get<std::uint64_t>() * 3 <
+                  t["memoryBytes"]["windows"].get<std::uint64_t>());
         }
     CHECK(seen);
 
@@ -115,8 +144,9 @@ TEST_CASE("optimize report: findings per platform, with what each saves") {
 TEST_CASE("optimize report: budgets of factoria.json move the limits, per platform") {
     AssetsProject p;
     write_png(p.file("assets/mid.png"), make_image(1500, 1500, {10, 20, 30, 255}));
-    write_text(p, "factoria.json",
-               R"({"name":"x","budgets":{"maxTextureSize":{"default":4096,"web":1000},"textureMemoryMB":{"default":1000,"ios":1}}})");
+    write_text(
+        p, "factoria.json",
+        R"({"name":"x","budgets":{"maxTextureSize":{"default":4096,"web":1000},"textureMemoryMB":{"default":1000,"ios":1}}})");
     const Json r = p.ok("assets.optimize_report", Json{{"platforms", Json::array({"web", "windows", "ios"})}});
     const Json* mid = find_finding(r, "texture_oversized", "assets/mid.png");
     REQUIRE(mid);
@@ -131,8 +161,9 @@ TEST_CASE("optimize report: budgets of factoria.json move the limits, per platfo
 
 TEST_CASE("optimize report: a model over its triangle budget names model.generate_lods") {
     AssetsProject p;
-    write_text(p, "assets/models/crate.model.json",
-               R"({"format":"factoria.model/1","nodes":[{"op":"rounded_box","size":[1,1,1],"radius":0.05,"position":[0,0.5,0]}]})");
+    write_text(
+        p, "assets/models/crate.model.json",
+        R"({"format":"factoria.model/1","nodes":[{"op":"rounded_box","size":[1,1,1],"radius":0.05,"position":[0,0.5,0]}]})");
     p.ok("model.bake", Json{{"path", "assets/models/crate.model.json"}});
     write_text(p, "factoria.json", R"({"name":"x","budgets":{"modelTriangles":100}})");
     const Json r = p.ok("assets.optimize_report", Json{{"platforms", Json::array({"android"})}});
@@ -147,20 +178,24 @@ TEST_CASE("optimize report: a model over its triangle budget names model.generat
 TEST_CASE("optimize report: the scene estimate adds textures, meshes and render targets per platform") {
     AssetsProject p;
     write_png(p.file("assets/hero.png"), make_image(256, 256, {200, 100, 50, 255}));
-    write_text(p, "scenes/main.scene.json",
-               Json::object({{"format", "factoria.scene/1"},
-                             {"entities", Json::array({Json::object(
-                                              {{"id", "hero"},
-                                               {"components", Json::object({{"Sprite", Json::object({{"texture", "assets/hero.png"}})}})}})})}})
-                   .dump());
-    const Json r = p.ok("assets.optimize_report", Json{{"scene", "scenes/main.scene.json"},
-                                                      {"platforms", Json::array({"android", "windows"})}});
+    write_text(
+        p, "scenes/main.scene.json",
+        Json::object(
+            {{"format", "factoria.scene/1"},
+             {"entities",
+              Json::array({Json::object(
+                  {{"id", "hero"},
+                   {"components", Json::object({{"Sprite", Json::object({{"texture", "assets/hero.png"}})}})}})})}})
+            .dump());
+    const Json r = p.ok("assets.optimize_report",
+                        Json{{"scene", "scenes/main.scene.json"}, {"platforms", Json::array({"android", "windows"})}});
     const Json& s = r["scene"];
     CHECK(s["estimate"] == true);
     CHECK(s["textures"] == 1);
     CHECK(s["platforms"]["windows"]["textureMB"].get<double>() > s["platforms"]["android"]["textureMB"].get<double>());
     CHECK(s["platforms"]["android"]["renderTargetsMB"].get<double>() > 20);  // 1280x720 at 32 bytes a pixel
-    CHECK(s["platforms"]["android"]["totalMB"].get<double>() > s["platforms"]["android"]["renderTargetsMB"].get<double>());
+    CHECK(s["platforms"]["android"]["totalMB"].get<double>() >
+          s["platforms"]["android"]["renderTargetsMB"].get<double>());
     CHECK(s["platforms"]["android"]["overBudget"] == false);
     CHECK(s["platforms"]["android"]["devices"].size() >= 2);
     CHECK(s["basis"].size() >= 3);
@@ -193,4 +228,37 @@ TEST_CASE("optimize report: bad arguments say where and how to fix them") {
         auto r = p.call("assets.optimize_report", Json{{"largest", 0}});
         REQUIRE_FALSE(r.ok);
     }
+}
+
+TEST_CASE(
+    "optimize report: a mesh the export would not compress gets a fix with an estimate, one it compresses gets none") {
+    AssetsProject p;
+    write_text(p, "assets/models/ball.model.json",
+               R"({"format":"factoria.model/1","nodes":[{"op":"sphere","radius":0.5,"position":[0,0.5,0]}]})");
+    p.ok("model.bake", Json{{"path", "assets/models/ball.model.json"}});
+    const std::string file = "assets/models/ball.glb";
+
+    // the default: compression runs everywhere, quantisation on the web: nothing to say
+    write_text(p, "factoria.json", R"({"name":"x"})");
+    Json r = p.ok("assets.optimize_report", Json{{"platforms", Json::array({"web", "windows"})}});
+    CHECK(find_finding(r, "mesh_fix", file) == nullptr);
+
+    write_text(p, "factoria.json", R"({"name":"x","export":{"meshes":{"compress":"off","quantize":"off"}}})");
+    r = p.ok("assets.optimize_report", Json{{"platforms", Json::array({"web", "windows"})}});
+    const Json* fix = find_finding(r, "mesh_fix", file);
+    REQUIRE(fix);
+    CHECK(applies_to(*fix, "web"));
+    bool onWindows = false;  // one finding per platform: the fix text names the platform
+    for (const Json& f : r["findings"])
+        if (f["kind"] == "mesh_fix" && f["file"] == file && applies_to(f, "windows")) onWindows = true;
+    CHECK(onWindows);
+    CHECK((*fix)["fix"].get<std::string>().find("ESTIMATED") != std::string::npos);
+    CHECK((*fix)["saved"]["web"]["diskBytes"].get<std::uint64_t>() > 0);
+
+    // the model's own import setting wins over the project's
+    write_text(
+        p, "assets.json",
+        R"({"format": "factoria.assets/1", "assets": {"assets/models/ball.glb": {"import": {"compress": "on", "quantize": "on"}}}})");
+    r = p.ok("assets.optimize_report", Json{{"platforms", Json::array({"web", "windows"})}});
+    CHECK(find_finding(r, "mesh_fix", file) == nullptr);
 }

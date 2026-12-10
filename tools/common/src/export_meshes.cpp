@@ -7,6 +7,7 @@
 // the other files that name them keep working. A .bin that more than one .gltf names stays as it is (rewriting it for one file
 // would break the other).
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -14,7 +15,9 @@
 #include "export_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
+#include "fa/core/perf.h"
 #include "fa/scene/gltf_compress.h"
+#include "fa/scene/gltf_mesh.h"
 
 namespace fa::export_detail {
 
@@ -34,6 +37,8 @@ std::string setting(const Json& s, const char* key) {
 struct Outcome {
     bool changed = false, quantized = false, compressed = false;
     std::uint64_t before = 0, after = 0, meshesQuantized = 0;
+    bool loadMeasured = false;  // loadMs* hold a measurement (a cache entry of an older version has none)
+    double loadMsBefore = 0, loadMsAfter = 0;
     std::vector<std::string> notes;
 };
 
@@ -44,6 +49,9 @@ Json to_json(const Outcome& o) {
                          {"before", o.before},
                          {"after", o.after},
                          {"meshesQuantized", o.meshesQuantized},
+                         {"loadMeasured", o.loadMeasured},
+                         {"loadMsBefore", o.loadMsBefore},
+                         {"loadMsAfter", o.loadMsAfter},
                          {"notes", o.notes}});
 }
 
@@ -60,6 +68,12 @@ std::optional<Outcome> outcome_of(const Json& j) {
     o.before = whole("before");
     o.after = whole("after");
     o.meshesQuantized = whole("meshesQuantized");
+    o.loadMeasured = flag("loadMeasured");
+    auto ms = [&](const char* k) {
+        return j.contains(k) && j[k].is_number() ? std::max(0.0, j[k].get<double>()) : 0.0;
+    };
+    o.loadMsBefore = ms("loadMsBefore");
+    o.loadMsAfter = ms("loadMsAfter");
     if (j.contains("notes") && j["notes"].is_array())
         for (const Json& n : j["notes"])
             if (n.is_string() && o.notes.size() < 8) o.notes.push_back(n.get<std::string>());
@@ -84,6 +98,35 @@ std::string bin_path_of(const std::string& gltfPath, const std::string& json) {
     const std::string rel = generic(joined);
     if (rel.empty() || rel.starts_with("../") || rel == "..") return {};
     return rel;
+}
+
+// The median CPU time in milliseconds (one decimal) of decoding a model with the glTF reader of the engine, which is what a game
+// does when it loads it. Up to 5 decodes, fewer for a big file so that one model costs about a second at most. Never the wall
+// clock. A file the reader refuses gives 0 and `why` says so. A model that decodes in less than the clock's step (a few ms on
+// Windows) honestly reports 0.
+constexpr int kLoadRuns = 5;
+constexpr double kLoadBudgetSeconds = 1.0;
+
+double load_ms(const stdfs::path& file, const ImportLimits& limits, std::string& why) {
+    const std::string utf8 = fs::path_to_utf8(file);
+    std::vector<double> times;
+    int runs = kLoadRuns;
+    for (int i = 0; i < runs; ++i) {
+        const double t0 = process_cpu_seconds();
+        auto r = read_gltf_mesh(utf8, limits);
+        const double dt = std::max(0.0, process_cpu_seconds() - t0);
+        if (!r.ok()) {
+            why = r.error().message;
+            return 0;
+        }
+        times.push_back(dt);
+        if (i == 0 && dt * kLoadRuns > kLoadBudgetSeconds)
+            runs = std::max(1, std::min(kLoadRuns, int(kLoadBudgetSeconds / dt)));
+    }
+    std::sort(times.begin(), times.end());
+    const double median =
+        times.size() % 2 ? times[times.size() / 2] : (times[times.size() / 2 - 1] + times[times.size() / 2]) / 2.0;
+    return std::round(median * 1e4) / 10.0;
 }
 
 }  // namespace
@@ -174,6 +217,7 @@ Result<void> convert_meshes(ExportAssets& ea) {
         usedCache.insert(binName);
 
         std::optional<Outcome> outcome;
+        bool fresh = false;
         std::error_code ec;
         if (stdfs::exists(os_path(metaFile), ec)) {  // the name carries the hash of what the files hold
             if (auto text = read_file(metaFile)) {
@@ -219,11 +263,39 @@ Result<void> convert_meshes(ExportAssets& ea) {
             } else if (r->changed) {
                 out.notes.push_back("the rewritten file was not smaller");
             }
-            std::string why;
-            if (!write_file(metaFile, to_json(out).dump(), &why))
-                ea.report.warnings.push_back(path + ": the export cache could not be written (" + why +
-                                             "), so the next export encodes it again");
+            fresh = true;
             outcome = std::move(out);
+        }
+        if (fresh || !outcome->loadMeasured) {
+            // What loading the model costs before and after: measured once per cache entry, on this machine.
+            std::string why;
+            outcome->loadMsBefore = load_ms(ea.project.dir / fs::path_from_utf8(path), limits, why);
+            outcome->loadMsAfter = outcome->loadMsBefore;
+            if (outcome->changed) {
+                stdfs::path probe = mainFile;
+                stdfs::path probeDir;
+                if (isGltf) {  // the .gltf names its .bin by a relative uri: lay both out under the project's names
+                    probeDir = ea.cacheDir / ("probe-" + key);
+                    probe = probeDir / fs::path_from_utf8(path);
+                    std::error_code pe;
+                    stdfs::create_directories(os_path(probe.parent_path()), pe);
+                    stdfs::create_directories(os_path((probeDir / fs::path_from_utf8(binPath)).parent_path()), pe);
+                    stdfs::copy_file(os_path(mainFile), os_path(probe), stdfs::copy_options::overwrite_existing, pe);
+                    stdfs::copy_file(os_path(binFile), os_path(probeDir / fs::path_from_utf8(binPath)),
+                                     stdfs::copy_options::overwrite_existing, pe);
+                }
+                outcome->loadMsAfter = load_ms(probe, limits, why);
+                if (!probeDir.empty()) {
+                    std::error_code pe;
+                    stdfs::remove_all(os_path(probeDir), pe);
+                }
+            }
+            if (!why.empty() && outcome->notes.size() < 8) outcome->notes.push_back("load time not measured: " + why);
+            outcome->loadMeasured = true;
+            std::string werr;
+            if (!write_file(metaFile, to_json(*outcome).dump(), &werr))
+                ea.report.warnings.push_back(path + ": the export cache could not be written (" + werr +
+                                             "), so the next export encodes it again");
         }
 
         ExportGeometry row;
@@ -233,6 +305,8 @@ Result<void> convert_meshes(ExportAssets& ea) {
         row.quantized = outcome->changed && outcome->quantized;
         row.compressed = outcome->changed && outcome->compressed;
         row.notes = outcome->notes;
+        row.loadMsBefore = outcome->loadMsBefore;
+        row.loadMsAfter = outcome->loadMsAfter;
         ea.report.geometry.push_back(std::move(row));
         if (!outcome->changed) continue;
         ea.replace(path, path, mainFile);

@@ -1,7 +1,10 @@
 // The Export window's logic (export_job.h): rows from fa::plan_export, exports with fa::export_project.
 #include "export_job.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 
 namespace fa::editor {
@@ -139,6 +142,43 @@ std::string export_summary(const ExportOutcome& outcome) {
     return s;
 }
 
+std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) {
+    auto bytes = [](std::uint64_t b) {
+        char buf[32];
+        if (b >= 1024ull * 1024)
+            std::snprintf(buf, sizeof buf, "%.1f MB", double(b) / (1024.0 * 1024.0));
+        else if (b >= 1024)
+            std::snprintf(buf, sizeof buf, "%.0f KB", double(b) / 1024.0);
+        else
+            std::snprintf(buf, sizeof buf, "%llu B", static_cast<unsigned long long>(b));
+        return std::string(buf);
+    };
+    auto ms = [](double v) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%.1f ms", v);
+        return std::string(buf);
+    };
+    std::vector<const ExportGeometry*> order;
+    for (const ExportGeometry& g : report.geometry) order.push_back(&g);
+    std::stable_sort(order.begin(), order.end(), [](const ExportGeometry* a, const ExportGeometry* b) {
+        return a->bytesBefore - std::min(a->bytesBefore, a->bytesAfter) >
+               b->bytesBefore - std::min(b->bytesBefore, b->bytesAfter);
+    });
+    std::vector<ExportGeometryRow> rows;
+    for (const ExportGeometry* g : order) {
+        ExportGeometryRow r;
+        const int pct =
+            g->bytesBefore
+                ? int(std::lround(100.0 * (double(g->bytesAfter) - double(g->bytesBefore)) / double(g->bytesBefore)))
+                : 0;
+        r.text = g->file + ": " + bytes(g->bytesBefore) + " -> " + bytes(g->bytesAfter) + " (" + std::to_string(pct) +
+                 "%), load " + ms(g->loadMsBefore) + " -> " + ms(g->loadMsAfter) + " on this machine";
+        for (const std::string& n : g->notes) r.notes += (r.notes.empty() ? "" : "\n") + n;
+        rows.push_back(std::move(r));
+    }
+    return rows;
+}
+
 std::string export_report_text(const ExportOutcome& outcome) {
     std::string t;
     if (outcome.cancelled) return "Export for " + label_of(outcome.platform) + " cancelled.\n";
@@ -152,6 +192,10 @@ std::string export_report_text(const ExportOutcome& outcome) {
     if (!r.format.empty()) t += "Format: " + export_format_label(r.format) + "\n";
     if (!r.artifact.empty()) t += "Artifact: " + r.artifact + "\n";
     if (!r.mode.empty()) t += "Mode: " + r.mode + "\n";
+    if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
+        t += "Models:\n";
+        for (const ExportGeometryRow& g : geometry) t += "- " + g.text + "\n";
+    }
     if (!r.warnings.empty()) {
         t += "Warnings:\n";
         for (const std::string& w : r.warnings) t += "- " + w + "\n";

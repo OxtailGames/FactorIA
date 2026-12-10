@@ -24,6 +24,7 @@ Older versions, one file per minor version with its patch releases: [0.52](chang
   floats the counts stop at 31, and the result's `counts` says so (C++: `Renderer::debug_view_precision`). See
   docs/rendering/RENDERING_PASSES.md, "Overdraw, cost and texel density".
 - **Mesh compression and quantisation in the export (M88).** `factoria export` rewrites the glTF models it ships with the standard `EXT_meshopt_compression` (lossless, every platform) and `KHR_mesh_quantization` (int16 positions, octahedral normals, unorm16 UVs; android, ios and web by default). `export.meshes` `{quantize, compress}` (`auto`, `on`, `off`) and the `quantize` and `compress` import settings of a model in `assets.json` choose; skinned and morphed meshes keep float positions. The result reports `bytesBefore` and `bytesAfter` of each file, and the rewritten file is cached per platform. The encoder is `compress_glb` in `fa_scene`.
+- **Export geometry report (M88).** Each model of an export report (`geometry.files`, the `Models:` text and the editor's Export window) now carries `loadMsBefore` and `loadMsAfter`, the median CPU time of decoding it with the engine's glTF reader before and after the rewrite, measured on the exporting machine and labelled so, with one line per model ("1.2 MB -> 410 KB (-66%), load 3.1 ms -> 1.4 ms on this machine") sorted by bytes saved. `assets.optimize_report` gets a `mesh_fix` finding for a model whose export would not compress (or, on phones and the web, quantise) it, naming the setting and an estimated saving.
 
 ## 0.53.0
 

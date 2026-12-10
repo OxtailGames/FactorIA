@@ -120,7 +120,14 @@ reader of this engine (and gltfpack's tools) understands. Both steps are `auto`,
   a file that already has either extension, and a file under 4096 bytes ship as they are (a warning says why when it is a
   problem). A file that cannot be read ships as it is with a warning; the export never fails because of a model.
 - The result lists every rewritten file with `bytesBefore` and `bytesAfter` (`geometry.files` in the JSON, a `Models:` line in the
-  text). The shipped file is cached by the source's content in `.factoria/export-cache/<platform>/` (the platform is part of the
+  text). Each row also has `loadMsBefore` and `loadMsAfter`: the median CPU time, in milliseconds, of decoding the project's copy
+  and the shipped copy with the engine's glTF reader (up to 5 decodes, fewer for a big file, so a model costs about a second at
+  most). They are measured on the machine that exports, from process CPU time and not the wall clock, so another machine gives
+  other numbers, and a model that decodes faster than the clock's step reads `0`; the text says "on this machine" next to them.
+  The `Models:` line adds the total and one line per rewritten file, the most bytes saved first (`assets/models/rock.glb: 1.2 MB
+  -> 410 KB (-66%), load 3.1 ms -> 1.4 ms on this machine`); the editor's Export window lists the same rows under "Models" (the
+  notes of a row are its tooltip). The measured numbers are kept with the cached file, so a second export does not measure again.
+  The shipped file is cached by the source's content in `.factoria/export-cache/<platform>/` (the platform is part of the
   path), so only the first export of a model is slow; the output is the same bytes on every machine.
 
 ### Size of the player
