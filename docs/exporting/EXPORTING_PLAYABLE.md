@@ -98,11 +98,17 @@ network's own tester before you run a campaign.
 ## Components the small player leaves out
 
 The small player of the `web-playable` build (profile `playable`; docs/design/ARCHITECTURE_CORE.md, "Feature profiles", repository only, not in the binary) does not
-register the components of 3D, terrain and 3D physics, nor `Video`: MeshRenderer, Light, Decal, Animator, IK3D, SpringBones,
+register the components of 3D, terrain and 3D physics, nor `Video`: MeshRenderer, Light, Decal, IK3D, SpringBones,
 LodGroup, the occlusion components, ReflectionProbe, LightProbeGroup, RealtimeGI, Terrain, Foliage, ScatterRule, StreamedWorld,
 StreamingAnchor, RigidBody3D, Collider3D, Heightfield3D, Joint3D, CharacterController3D, NavMesh3D, NavLink3D and Video. A scene
 that has one fails to load that component with "<name> is not in this player" and the hint to export with the full web player.
 2D, UI, audio, cameras, post effects and scripts are all there.
+
+The `Animator` is there too, for what a 2D game uses it for: the keyframed clips of `clips` (`*.anim.json`), their `layers` and
+state machine, the events and `entity.animator`. Only its glTF skeleton is left out: an Animator with a `model` plays nothing and logs once "An Animator with the glTF model '...' is not in this
+player", and `entity.animator.play` of such a clip throws the same error; the export stops at `.../components/Animator/model`. A script
+that asks for a component the player leaves out (`entity.get("Light")`, `entity.add(...)`) gets that error too, not "unknown component"
+(`entity.has(...)` answers false).
 
 ## What the export checks
 
@@ -235,7 +241,8 @@ left out, and calling one answers the error `feature_unavailable` ("`<name>` is 
 ...", with the hint to export with the full web player or remove the call):
 
 - development commands (`DevCommands`): `game.screenshot`, `render.inspect`, `render.pick`, `input.record`, `project.test`,
-  `tilemap.generate*`, `play.sessions`, `play.report`, `ui.check_layout`, and native plugins;
+  `play.sessions`, `play.report`, `ui.check_layout`, and native plugins (`tilemap.generate`, `.generate_start`, `.generate_step`
+  and `.generate_cancel`, the procedural level generation a game calls when it starts, stay);
 - compute shaders: `compute.*`; generative audio: `audio.music`, `audio.music_state`;
 - big-world streaming: `world.*` (floating origin, streamed cells); 3D navigation: `nav.bake`, `nav.find_path`, `nav.find_paths`,
   `nav.info` (`nav.find_tile_path(s)` and `nav.flow_field` stay);

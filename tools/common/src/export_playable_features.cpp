@@ -4,7 +4,7 @@
 // (fa/script/native_features.h) needs. The CLI has every feature registered, so it cannot learn this from registration, and it
 // builds no second TypeRegistry or World: it reads names out of JSON and source text.
 //
-// Not checked (the docs list them): a field of a component that is in the player but needs a 3D feature (Camera.projection
+// A field is checked for the Animator only (its `model`, a glTF skeleton). Not checked (the docs list them): the other fields of a component that is in the player but needs a 3D feature (Camera.projection
 // "perspective", PostProcess ssao/ssr/taa/dof, a custom shader on Sprite.material, the 3D fields of SceneSettings), a command or native a script
 // reaches through a name made at run time, and a script that is not shipped.
 #include <algorithm>
@@ -27,9 +27,10 @@ namespace {
 
 using namespace tooling_detail;
 
-constexpr std::uintmax_t kMaxSceneBytes = 64u << 20;  // a scene or prefab file over this is not read (reported as not checked)
-constexpr int kMaxDepth = 64;                         // levels of "children" followed
-constexpr std::size_t kShown = 8;                     // findings written out in the error; the rest is counted
+constexpr std::uintmax_t kMaxSceneBytes =
+    64u << 20;                     // a scene or prefab file over this is not read (reported as not checked)
+constexpr int kMaxDepth = 64;      // levels of "children" followed
+constexpr std::size_t kShown = 8;  // findings written out in the error; the rest is counted
 
 struct Findings {
     std::vector<std::string> lines;  // "<where>: <message>\n    -> <hint>", in the order found
@@ -54,6 +55,18 @@ void check_components(const Json& comps, const std::string& file, const std::str
     if (!comps.is_object()) return;
     for (auto it = comps.begin(); it != comps.end(); ++it) {
         const ComponentFeature* row = component_row(it.key());
+        if (!row && iequals(it.key(), "Animator")) {
+            // The Animator is in the playable player (its keyframed 2D clips are 2D game functionality); only a glTF `model` is not.
+            const Json& fields = *it;
+            const auto model = fields.is_object() ? fields.find("model") : fields.end();
+            if (model != fields.end() && model->is_string() && !model->get<std::string>().empty()) {
+                const std::string at = file + "#" + ptr + "/" + escape_token(it.key()) + "/model";
+                out.add(at, feature_unavailable_error(
+                                "An Animator with the glTF model '" + model->get<std::string>() + "'", Feature::Mesh3D,
+                                "the `model` of the Animator at " + at + " (animate with `clips`, the 2D clip files)"));
+            }
+            continue;
+        }
         if (!row || in_playable(row->feature)) continue;
         const std::string at = file + "#" + ptr + "/" + escape_token(it.key());
         out.add(at, component_unavailable_error(row->name, row->feature, at));
@@ -73,7 +86,8 @@ void check_entity(const Json& node, const std::string& file, const std::string& 
         }
     if (auto it = node.find("children"); it != node.end() && it->is_array()) {
         std::size_t i = 0;
-        for (const Json& child : *it) check_entity(child, file, ptr + "/children/" + std::to_string(i++), depth + 1, out);
+        for (const Json& child : *it)
+            check_entity(child, file, ptr + "/children/" + std::to_string(i++), depth + 1, out);
     }
 }
 
@@ -173,11 +187,12 @@ void check_project_settings(const Project& p, std::vector<std::string>& warnings
     const auto enabled = fo->find("enabled");
     if (enabled == fo->end() || !enabled->is_boolean() || !enabled->get<bool>()) return;
     if (in_playable(Feature::Terrain)) return;
-    warnings.push_back(
-        "factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player (the 'playable' profile has no " +
-        std::string(FeatureSet::doc(Feature::Terrain)) +
-        "), so the setting does nothing there and the player lists it as a startup problem. Set it to false, or export with the "
-        "full web player (platform web)");
+    warnings.push_back("factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player "
+                       "(the 'playable' profile has no " +
+                       std::string(FeatureSet::doc(Feature::Terrain)) +
+                       "), so the setting does nothing there and the player lists it as a startup problem. Set it to "
+                       "false, or export with the "
+                       "full web player (platform web)");
 }
 
 }  // namespace
@@ -200,8 +215,10 @@ Result<void> check_playable_features(const Project& p, const std::vector<std::st
     if (found.lines.size() > kShown) message += "\n  ... and " + std::to_string(found.lines.size() - kShown) + " more";
     return err(message,
                "The playable player is the small 2D web player (no 3D meshes, lights, terrain, 3D physics or video; "
-               "docs/exporting/EXPORTING_PLAYABLE.md, \"What the export checks\"). Remove each one above, or export with platform "
-               "web to use the full player. A component's 3D fields, and a name a script builds at run time, are not checked.");
+               "docs/exporting/EXPORTING_PLAYABLE.md, \"What the export checks\"). Remove each one above, or export "
+               "with platform "
+               "web to use the full player. A component's 3D fields, and a name a script builds at run time, are not "
+               "checked.");
 }
 
 }  // namespace fa::export_detail

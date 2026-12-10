@@ -198,6 +198,14 @@ const TypeInfo* find_type(JSContext* ctx, const std::string& name, JSValue* exc)
                     "warning shows once)");
     }
     if (!t) {
+        // A component the player's profile left out (a RigidBody3D in the small player) exists in the full player: say that it is
+        // not in this one, with the same words as the scene loader, and do not suggest a similar name.
+        if (const auto gone = reg.find_unavailable(name)) {
+            *exc = throw_err(ctx, feature_unavailable_error(gone->name, gone->feature,
+                                                            "the script call that names the component '" + name + "'")
+                                      .to_string());
+            return nullptr;
+        }
         const std::string sug = reg.suggest(name);
         // The closest names by edit distance (case-insensitive), nearest first, so a wrong guess still shows where to look.
         std::vector<std::pair<std::size_t, std::string>> ranked;

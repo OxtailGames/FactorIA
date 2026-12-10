@@ -2797,8 +2797,9 @@ static void register_lighting3d(TypeRegistry& r) {
                "captures (use it for the player or for particles). Default [].");
 }
 
-// Feature::Mesh3D
-static void register_animation3d(TypeRegistry& r) {
+// No feature: the keyframed 2D clips of `clips` are 2D game functionality, so the playable profile has the Animator too. Only its
+// glTF skeleton path (`model`, a MeshRenderer's glTF) needs Feature::Mesh3D (animation.cpp: resolve_skeleton).
+static void register_animator(TypeRegistry& r) {
     r.add<Animator>(
          "Animator",
          "Plays animation clips: the skeletal clips of a skinned glTF model (the model of the MeshRenderer on the "
@@ -2808,11 +2809,12 @@ static void register_animation3d(TypeRegistry& r) {
          "machine (`params`, `states`, `transitions`) and, for 2D clips, `layers`. It runs in the fixed step, so "
          "headless runs and replays match. Scripts: entity.animator.play(\"Run\", 0.2), .set(\"speed\", 3), "
          ".stop(); events reach world.on(name, ...).",
-         "3D")
+         "2D")
         .field(
             "model", &Animator::model,
             "Project-relative .gltf/.glb path with the skin and the clips. Empty = the `mesh` of the MeshRenderer on "
-            "the same entity (usual case: leave it empty).")
+            "the same entity (usual case: leave it empty). A glTF model needs the 3D player: the 'playable' profile "
+            "(the small web player of an ad) has no skeletons and says so; its 2D clips (`clips`) play.")
         .field("clip", &Animator::clip,
                "Name of the clip playing now: a glTF animation, or a key of `clips` (see entity.animator.clips). "
                "Assigning it "
@@ -2887,7 +2889,10 @@ static void register_animation3d(TypeRegistry& r) {
         .runtime_only()
         .field("values", &Animator::values, "Runtime state: current value of every state machine parameter.")
         .runtime_only();
+}
 
+// Feature::Mesh3D
+static void register_ik3d(TypeRegistry& r) {
     r.add<IK3D>(
          "IK3D",
          "3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, \"3D "
@@ -4382,7 +4387,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_lighting3d(r);
     else
         mark_feature_components_unavailable(r, Feature::Lighting3D);
-    if (feature_on(fs, Feature::Mesh3D)) register_animation3d(r);
+    register_animator(r);
+    if (feature_on(fs, Feature::Mesh3D)) register_ik3d(r);
     register_physics2d(r);
     if (feature_on(fs, Feature::Physics3D))
         register_physics3d(r);

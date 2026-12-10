@@ -96,3 +96,23 @@ TEST_CASE(
     CHECK(typo.find("unknown component 'Transfrom'") != std::string::npos);
     TypeRegistry::global().unmark_unavailable("FaCutByProfile");
 }
+
+TEST_CASE(
+    "script natives by feature: get, add and set of a component the profile left out say it is not in this player") {
+    TestHost h("playable_get_cut");
+    TypeRegistry::global().mark_unavailable("FaCutByProfile2", Feature::Mesh3D);
+    REQUIRE(h.start());
+    for (const char* call :
+         {"world.spawn({ id: 'e2' }).get('FaCutByProfile2')", "world.find('e2').add('FaCutByProfile2', {})",
+          "world.find('e2').set('FaCutByProfile2', { a: 1 })", "world.find('e2').remove('FaCutByProfile2')"}) {
+        const std::string e = eval_error(h, call);
+        INFO(call, " -> ", e);
+        CHECK(e.find("FaCutByProfile2 is not in this player: the 'playable' profile has no ") != std::string::npos);
+        CHECK(e.find("Did you mean") == std::string::npos);
+        CHECK(e.find("unknown component") == std::string::npos);
+    }
+    // A misspelling of a component the player has still gets did-you-mean.
+    CHECK(eval_error(h, "world.find('e2').get('Transfrom')")
+              .find("unknown component 'Transfrom'; did you mean 'Transform'") != std::string::npos);
+    TypeRegistry::global().unmark_unavailable("FaCutByProfile2");
+}

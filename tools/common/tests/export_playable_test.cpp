@@ -600,6 +600,25 @@ TEST_CASE("export playable: a 3D component in a scene, a prefab or an override s
     CHECK_MESSAGE(w.ok(), (w.ok() ? "" : w.error().to_string()));
 }
 
+TEST_CASE("export playable: an Animator with 2D clips passes, one with a glTF model stops the export at its model") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(proj, "scenes/extra.scene.json",
+             R"({"format":"factoria.scene/1","entities":[
+                {"id":"a","components":{"Transform":{},"Sprite":{},"Animator":{"clips":{"walk":"anim/walk.anim.json"},"clip":"walk"}}},
+                {"id":"b","components":{"Transform":{},"Animator":{"model":"assets/models/hero.glb","clip":"Run"}}},
+                {"id":"c","components":{"Transform":{},"Animator":{"model":""}}}]})");
+    ExportOptions o = playable_options(tmp, proj);
+    auto r = export_project(o);
+    REQUIRE_FALSE(r.ok());
+    const std::string& m = r.error().message;
+    CHECK(has(m, "scenes/extra.scene.json#/entities/1/components/Animator/model: An Animator with the glTF model "
+                 "'assets/models/hero.glb' is not in this player: the 'playable' profile has no 3D meshes"));
+    CHECK_FALSE(has(m, "entities/0/"));
+    CHECK_FALSE(has(m, "entities/2/"));
+    CHECK(has(m, "1 place in the game uses a part the playable player does not have"));
+}
+
 TEST_CASE("export playable: a command of a cut feature, or a 3D native, in a shipped script stops the export") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);

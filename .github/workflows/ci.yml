@@ -89,8 +89,10 @@ jobs:
           if grep -Eq "$mobile" <<< "$files"; then mobile=true; else mobile=false; fi
           # The web job builds the same things (engine, player, CLI, templates) and runs the export and its smoke script.
           web=$mobile
-          # The native tree of the small player's profile (job linux-playable) builds the same sources the web player does.
-          playable=$mobile
+          # The native tree of the small player's profile (job linux-playable) builds every target of the tree and runs the example
+          # games' checks (examples/) and the tests of the tools (tools/), so its own pattern adds them to the mobile one.
+          playable='^(engine/|player/|platforms/|external/|cmake/|templates/|examples/|tools/|scripts/|CMakeLists\.txt$|CMakePresets\.json$|\.github/workflows/ci\.yml$)'
+          if grep -Eq "$playable" <<< "$files"; then playable=true; else playable=false; fi
           echo "code=$code mobile=$mobile web=$web playable=$playable"
           { echo "code=$code"; echo "mobile=$mobile"; echo "web=$web"; echo "playable=$playable"; } >> "$GITHUB_OUTPUT"
 

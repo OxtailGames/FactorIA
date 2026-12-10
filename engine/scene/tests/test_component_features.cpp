@@ -39,8 +39,8 @@ TEST_CASE("component features: each feature lists the components of its block") 
             if (c.feature == f) out.insert(std::string(c.name));
         return out;
     };
-    CHECK(names_of(Feature::Mesh3D) == std::set<std::string>{"MeshRenderer", "Light", "Decal", "Animator", "IK3D",
-                                                             "LodGroup", "Occluder", "OcclusionArea", "OcclusionPortal",
+    CHECK(names_of(Feature::Mesh3D) == std::set<std::string>{"MeshRenderer", "Light", "Decal", "IK3D", "LodGroup",
+                                                             "Occluder", "OcclusionArea", "OcclusionPortal",
                                                              "SpringBones"});
     CHECK(names_of(Feature::Lighting3D) == std::set<std::string>{"ReflectionProbe", "LightProbeGroup", "RealtimeGI"});
     CHECK(names_of(Feature::Terrain) ==

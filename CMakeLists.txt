@@ -249,7 +249,7 @@ endif()
 
 # The tests that run in a tree built with FA_PLAYER_PROFILE=playable (preset linux-playable, `ctest -L playable`; the CI job
 # linux-playable): the module suites that do not need a window or a GPU, with the cases of cmake/playable_skip.txt left out by
-# cmake/doctest_main.cpp, and the example games that need no 3D, 3D physics or Animator. A test that opens a window, needs a
+# cmake/doctest_main.cpp, and the example games that need no 3D or 3D physics. A test that opens a window, needs a
 # graphics API (render, render_*), the editor or the full set of tools (tooling_*, cli_*) is not here: the full tree runs it.
 # docs/design/BUILDING_TESTS.md, "The playable tree".
 if(FA_BUILD_TESTS AND FA_PLAYER_PROFILE STREQUAL "playable")

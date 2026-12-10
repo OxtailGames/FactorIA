@@ -7,7 +7,7 @@ namespace fa {
 namespace {
 
 constexpr std::array kTable = {
-    // The development commands: generators, session reports, layout and picture inspection, the input recorder, test runners.
+    // The development commands: session reports, layout and picture inspection, the input recorder, test runners.
     CommandFeature{"game.screenshot", Feature::DevCommands},
     CommandFeature{"input.record", Feature::DevCommands},
     CommandFeature{"play.report", Feature::DevCommands},
@@ -15,10 +15,6 @@ constexpr std::array kTable = {
     CommandFeature{"project.test", Feature::DevCommands},
     CommandFeature{"render.inspect", Feature::DevCommands},
     CommandFeature{"render.pick", Feature::DevCommands},
-    CommandFeature{"tilemap.generate", Feature::DevCommands},
-    CommandFeature{"tilemap.generate_cancel", Feature::DevCommands},
-    CommandFeature{"tilemap.generate_start", Feature::DevCommands},
-    CommandFeature{"tilemap.generate_step", Feature::DevCommands},
     CommandFeature{"ui.check_layout", Feature::DevCommands},
     // Compute shaders.
     CommandFeature{"compute.", Feature::ComputeShaders},

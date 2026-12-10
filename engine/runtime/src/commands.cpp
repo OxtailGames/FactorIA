@@ -793,8 +793,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                    });
 
     register_level_commands(engine, I);  // scene.place_ascii, tilemap.set_tile, tilemap.cell_at, tilemap.cell_to_world
-    if (feature_on(fs, Feature::DevCommands))
-        register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
+    // Procedural level generation is game functionality (a dungeon made when the game starts), so every profile has it.
+    register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
     register_terrain_commands(engine,
                               I);  // tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
     if (feature_on(fs, Feature::Terrain))
