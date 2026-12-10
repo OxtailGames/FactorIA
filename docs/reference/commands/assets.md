@@ -182,6 +182,26 @@ Palette: when assets.json style.palette is set, the share of pixels off that pal
 | `paths` | array | no | The pictures of the kit, project-relative (3 to 300). Give this or `folder`. |
 | `style` | boolean | no | Judge the palette against assets.json style.palette when it is set. False compares the pictures with each other only. Default true. |
 
+## `assets.compare_models`
+
+Not released yet (on main after 0.53.0).
+
+Compare two models (an original and its LOD, simplified or compressed copy) as one picture, before on the left and after on the right from the same camera, with triangles, vertices, materials, file bytes, bounds and what changed.
+
+Capabilities: read
+
+Loads `before` and `after` (a .glb, .gltf or .model.json each; a .glb that uses KHR_mesh_quantization or EXT_meshopt_compression is decoded as the game reads it) and draws them with the software renderer (no graphics device, the same pixels everywhere). One camera frames the union of both bounds, so a smaller model looks smaller. Example: {"before":"assets/models/tree.glb","after":"assets/models/tree.lod1.glb"}. Docs: docs/modeling/MODELING_GAME.md, "Comparing a model before and after".
+
+A row per `views` x `modes`: `views` are three_quarter (default), front, right, back, left, top; `modes` are shaded (default), normals (the world normal as colour), uvDensity (texels per pixel of the base colour texture against a target of 1: blue 1/4 or less, green 1, red 4 or more; magenta and grey checker without texture coordinates, grey without a texture) and overdraw (triangles covering each pixel: dark blue 1, green 2, yellow 4, red 8 or more), the colour scales of render.debug_view. The result has `before` and `after` ({triangles, vertices, materials, fileBytes, bounds}) and `differences` (bytesSaved, bytesSavedPercent, triangleRatio, vertexRatio, trianglesRemoved, boundsDelta); fileBytes is the named file alone. The picture is returned as $image in a temporary file. Nothing in the project changes. With views and modes: {"before":"assets/models/tree.glb","after":"assets/models/tree.lod1.glb","views":["front","top"],"modes":["shaded","overdraw"]}. A side may have up to 2,000,000 triangles (compare a LOD of a bigger model).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `before` | string | yes | The original model: a project-relative .glb, .gltf or .model.json. Path the command reads. |
+| `after` | string | yes | The model to compare it with (a LOD, a simplified or compressed copy): a project-relative .glb, .gltf or .model.json. Path the command reads. |
+| `views` | array | no | The sides to draw, one row each (with modes: at most 12 pictures). Default ["three_quarter"]. |
+| `modes` | array | no | What to paint: shaded (default), normals, uvDensity or overdraw. |
+| `size` | integer | no | Pixels per side of each picture. Default 256. |
+
 ## `assets.contact_sheet` (modifies state)
 
 Since 0.16.0.
@@ -2780,7 +2800,7 @@ The way to SEE a model. It builds the document in memory and draws it with a sof
 | `yaw` | number | no | The angle of the first view in degrees: 0 looks at the model's +Z side, 90 at its +X side. Default 30.0. |
 | `pitch` | number | no | Degrees above the horizon. Default 20.0. |
 | `cell` | number | no | Pixels per side of each view. Default 320.0. |
-| `mode` | string ["shaded","wireframe","shaded_wireframe"] | no | shaded draws surfaces, wireframe the triangle edges, shaded_wireframe both. Default "shaded". |
+| `mode` | string ["shaded","wireframe","shaded_wireframe","normals","uvDensity","overdraw"] | no | shaded draws surfaces, wireframe the triangle edges, shaded_wireframe both. normals paints the world normal as a colour (a surface facing up is green), uvDensity the texels of the base colour texture per pixel against a target of 1 (blue too few, green 1, red 4 or more; magenta and grey checker: no texture coordinates; grey: no texture) and overdraw the triangles covering each pixel, hidden ones too (dark blue 1, green 2, yellow 4, red 8 or more). The analysis modes draw no figure, ground or wireframe. Default "shaded". |
 | `figure` | boolean | no | Draw the 1.8 m reference figure beside the model. Default true. |
 | `ground` | boolean | no | Draw the grid on y = 0. Default true. |
 | `part` | string | no | A part of the model to draw in orange. |

@@ -1153,18 +1153,38 @@ std::vector<std::string> ExportReport::size_lines() const {
     }
     if (!geometry.empty()) {
         std::uint64_t before = 0, after = 0, changed = 0;
+        double loadBefore = 0, loadAfter = 0;
         for (const ExportGeometry& g : geometry) {
             before += g.bytesBefore;
             after += g.bytesAfter;
+            loadBefore += g.loadMsBefore;
+            loadAfter += g.loadMsAfter;
             if (g.quantized || g.compressed) ++changed;
         }
+        auto ms_text = [](double ms) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.1f ms", ms);
+            return std::string(buf);
+        };
         std::string line = "Models: " + std::to_string(geometry.size()) + " glTF file(s), " + size_text(before) +
                            " -> " + size_text(after) + "; steps " + meshSteps +
                            " (export.meshes, or the import settings quantize and compress of a model); " +
-                           std::to_string(changed) + " rewritten";
-        for (const ExportGeometry& g : geometry) {
-            if (!g.quantized && !g.compressed) continue;
-            line += "\n  " + g.file + "  " + size_text(g.bytesBefore) + " -> " + size_text(g.bytesAfter);
+                           std::to_string(changed) + " rewritten; load " + ms_text(loadBefore) + " -> " +
+                           ms_text(loadAfter) + " on this machine (CPU time to decode every model)";
+        // Most bytes saved first.
+        std::vector<const ExportGeometry*> order;
+        for (const ExportGeometry& g : geometry)
+            if (g.quantized || g.compressed) order.push_back(&g);
+        std::stable_sort(order.begin(), order.end(), [](const ExportGeometry* a, const ExportGeometry* b) {
+            return a->bytesBefore - a->bytesAfter > b->bytesBefore - b->bytesAfter;
+        });
+        for (const ExportGeometry* g : order) {
+            const int pct = g->bytesBefore ? int(std::lround(100.0 * (double(g->bytesAfter) - double(g->bytesBefore)) /
+                                                             double(g->bytesBefore)))
+                                           : 0;
+            line += "\n  " + g->file + ": " + size_text(g->bytesBefore) + " -> " + size_text(g->bytesAfter) + " (" +
+                    std::to_string(pct) + "%), load " + ms_text(g->loadMsBefore) + " -> " + ms_text(g->loadMsAfter) +
+                    " on this machine";
         }
         out.push_back(line);
     }
@@ -1284,7 +1304,9 @@ Json ExportReport::to_json() const {
                                    {"bytesBefore", g.bytesBefore},
                                    {"bytesAfter", g.bytesAfter},
                                    {"quantized", g.quantized},
-                                   {"compressed", g.compressed}});
+                                   {"compressed", g.compressed},
+                                   {"loadMsBefore", g.loadMsBefore},
+                                   {"loadMsAfter", g.loadMsAfter}});
             if (!g.notes.empty()) r["notes"] = g.notes;
             rows.push_back(std::move(r));
         }

@@ -390,6 +390,14 @@ void Editor::draw_export_window() {
             ImGui::TextDisabled(
                 "%zu files. %s holds the licenses of the engine inside the game: keep it in what you ship.",
                 r.files.size(), r.notices.c_str());
+            if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
+                ImGui::Spacing();
+                ImGui::Text("Models (%zu)", geometry.size());
+                for (const ExportGeometryRow& g : geometry) {
+                    ImGui::BulletText("%s", g.text.c_str());
+                    if (!g.notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g.notes.c_str());
+                }
+            }
             if (!r.warnings.empty()) {
                 ImGui::Spacing();
                 ImGui::TextColored(kWarn, "Warnings");

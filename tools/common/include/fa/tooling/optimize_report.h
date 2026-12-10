@@ -51,10 +51,18 @@ struct OptimizeFix {
 struct MeshReportInfo {
     std::string path;
     std::uint64_t vertices = 0, triangles = 0, fileBytes = 0;
+    // What the project says for the model's export steps ("auto", "on" or "off", fa/tooling/export_settings.h): export.meshes of
+    // factoria.json, or the import setting of the model in assets.json when it names one (then `...FromModel` is true).
+    std::string quantize = "auto", compress = "auto";
+    bool quantizeFromModel = false, compressFromModel = false;
 };
 // THE HOOK for the fixes that only the export can do for a mesh (geometry compression, `export.meshes`): the fixes a mesh
-// can have on `platform` beyond simplifying it. It returns nothing until the export step exists; the report adds whatever
-// it returns to the mesh's findings. Keep this function the one place that knows about them.
+// can have on `platform` beyond simplifying it. A step that the export would not run for this mesh on `platform` (the setting
+// is "off", or it is "auto" and the platform does not get it) gives a fix that names the setting to turn on and an ESTIMATE of
+// the disk bytes it saves (from the vertex and triangle counts, no encoder runs: the real number is in the export report's
+// geometry rows). Nothing when the export already runs the step, for a model under the size the export leaves alone, and for
+// quantisation on a desktop platform (lossy, and the export's own default leaves it off there). The report adds whatever it
+// returns to the mesh's findings. Keep this function the one place that knows about them.
 std::vector<OptimizeFix> optimize_extra_mesh_fixes(const MeshReportInfo& mesh, std::string_view platform);
 
 void register_optimize_report_command(CommandRegistry& registry, const std::string& projectDir);
