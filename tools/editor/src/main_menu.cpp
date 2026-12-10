@@ -238,6 +238,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                         "Edit a 3D model document (*.model.json): its operation tree, the parameters of the picked "
                         "node as sliders and a live view of the mesh, with the picked part highlighted; every edit is "
                         "a model.edit command and Save bakes the .glb"));
+    view.push_back(
+        with(toggle("Model compare", showModelCompare_), "menu:modelcompare",
+             "Two models side by side (an original and its export, a LOD, a simplified or compressed copy) from ONE "
+             "camera: orbit or zoom over either and both move. Pick a view mode (shaded, normals, texel density, "
+             "overdraw); the numbers are the ones assets.compare_models returns. Nothing is written"));
     view.push_back(with(
         toggle("Bone tools", showBoneTools_), "menu:bonetools",
         "Draw a bone chain by clicking in the viewport, bind a sprite to bones, paint weights and drag IK targets"));

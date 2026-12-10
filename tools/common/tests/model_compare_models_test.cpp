@@ -4,6 +4,7 @@
 
 #include "asset_test_helpers.h"
 #include "fa/core/image.h"
+#include "fa/tooling/model_before_after.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -89,4 +90,39 @@ TEST_CASE("assets.compare_models: the errors teach") {
     CHECK(error_text(with("size", 10)).find("/size") != std::string::npos);
     CHECK(error_text(with("size", 128.5)).find("/size") != std::string::npos);
     CHECK(error_text(with("sizes", 128)).find("size") != std::string::npos);
+}
+
+TEST_CASE("load_compare_sides and model_compare_numbers: what the command and the editor's compare window share") {
+    AssetsProject p;
+    write_all(p.file("assets/models/ball.model.json"), kBall);
+    p.ok("model.generate_lods", {{"model", "assets/models/ball.model.json"}, {"levels", 1}});
+    const std::string before = "assets/models/ball.glb", after = "assets/models/ball.lod1.glb";
+    auto sides = load_compare_sides(p.dir, before, after);
+    REQUIRE_MESSAGE(sides.ok(), (sides.ok() ? std::string() : sides.error().message));
+    CHECK(sides->before.mesh.triangle_count() > sides->after.mesh.triangle_count());
+    CHECK(sides->before.hi.x > sides->before.lo.x);
+    // The same numbers the command returns.
+    const Json command = p.ok("assets.compare_models", {{"before", before}, {"after", after}, {"size", 96}});
+    const Json numbers = model_compare_numbers(*sides);
+    for (const char* key : {"before", "after", "differences"}) CHECK(numbers[key] == command[key]);
+
+    // A missing file is an error with the pointer and the nearest file, never an exception.
+    auto missing = load_compare_sides(p.dir, before, "assets/models/ball.lod2.glb");
+    REQUIRE_FALSE(missing.ok());
+    CHECK(missing.error().message.find("/after") != std::string::npos);
+    CHECK(missing.error().hint.find("ball.lod1.glb") != std::string::npos);
+    CHECK_FALSE(load_compare_sides(p.dir, "assets/models/ball.png", after).ok());
+
+    // The legend swatches are the palette the view paints, in the order of the legend.
+    CHECK(model_view_legend_swatches(ModelViewMode::Shaded).empty());
+    CHECK(model_view_legend_swatches(ModelViewMode::Normals).empty());
+    const auto uv = model_view_legend_swatches(ModelViewMode::UvDensity);
+    REQUIRE(uv.size() == 5);
+    CHECK(uv[2].label == "1");
+    CHECK(uv[2].color.g == model_view_density_color(0.5).g);
+    const auto ov = model_view_legend_swatches(ModelViewMode::Overdraw);
+    REQUIRE(ov.size() == 4);
+    CHECK(ov[3].label == "8+");
+    CHECK(std::string(model_view_mode_name(ModelViewMode::UvDensity)) == "uvDensity");
+    CHECK(model_view_legend_text(ModelViewMode::Overdraw).find("dark blue 1") != std::string::npos);
 }

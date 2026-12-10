@@ -79,17 +79,8 @@ std::vector<std::string> name_list(const Json& a, const char* key, const std::ve
     return out;
 }
 
-enum class Kind { Document, Glb, Gltf };
-
-struct Side {
-    std::string path;
-    Kind kind = Kind::Glb;
-    MeshData mesh;
-    std::uint64_t fileBytes = 0;
-    std::size_t materials = 0;
-    Vec3 lo{}, hi{};
-    std::map<std::string, std::pair<int, int>> textureSizes;
-};
+using Kind = ModelSideKind;
+using Side = ModelCompareSide;
 
 const char* kind_name(Kind k) { return k == Kind::Document ? "document" : k == Kind::Glb ? "glb" : "gltf"; }
 
@@ -223,6 +214,47 @@ std::string side_line(const Side& s) {
                        with_commas(s.fileBytes));
 }
 
+// Both sides of `a` ({before, after}), found, loaded and checked against the triangle cap; CommandError with the pointer of the argument.
+ModelCompareSides load_sides_checked(const std::string& projectDir, const Json& a) {
+    ModelCompareSides sides;
+    sides.before = find_side(projectDir, a, "before");
+    sides.after = find_side(projectDir, a, "after");
+    load_side(projectDir, "before", sides.before);
+    load_side(projectDir, "after", sides.after);
+    for (const Side* s : {&sides.before, &sides.after})
+        if (s->mesh.triangle_count() > kMaxTriangles)
+            fail("too_large",
+                 std::format("{} /{}: '{}' has {} triangles; the most a side may have is {}.", kCommand,
+                             s == &sides.before ? "before" : "after", s->path, s->mesh.triangle_count(), kMaxTriangles),
+                 "The software renderer draws every triangle of every picture. Compare a LOD instead "
+                 "(model.generate_lods makes "
+                 "them), or ask for fewer views x modes.");
+    return sides;
+}
+
+// {"before", "after", "differences"}: the numbers of the result, and of the editor's Model compare window.
+Json numbers_json(const Side& before, const Side& after) {
+    const double saved = double(before.fileBytes) - double(after.fileBytes);
+    const bool haveTriangles = !before.mesh.indices.empty();
+    const double triRatio =
+        haveTriangles ? double(after.mesh.triangle_count()) / double(before.mesh.triangle_count()) : 0;
+    Json differences = Json::object(
+        {{"bytesSaved", std::int64_t(saved)},
+         {"boundsDelta", Json::object({{"min", vec3_json(after.lo - before.lo)},
+                                       {"max", vec3_json(after.hi - before.hi)},
+                                       {"size", vec3_json((after.hi - after.lo) - (before.hi - before.lo))}})}});
+    differences["bytesSavedPercent"] =
+        before.fileBytes > 0 ? Json(round_to(saved * 100.0 / double(before.fileBytes), 2)) : Json();
+    differences["triangleRatio"] = haveTriangles ? Json(round_to(triRatio, 4)) : Json();
+    differences["vertexRatio"] =
+        before.mesh.vertex_count() > 0
+            ? Json(round_to(double(after.mesh.vertex_count()) / double(before.mesh.vertex_count()), 4))
+            : Json();
+    differences["trianglesRemoved"] =
+        std::int64_t(before.mesh.triangle_count()) - std::int64_t(after.mesh.triangle_count());
+    return Json::object({{"before", side_json(before)}, {"after", side_json(after)}, {"differences", differences}});
+}
+
 Json compare_models(const std::string& projectDir, const Json& a) {
     check_arg_keys(kCommand, a, "", {"before", "after", "views", "modes", "size"});
     const std::vector<std::string> views = name_list(a, "views", view_names(), {"three_quarter"}, "views");
@@ -241,18 +273,9 @@ Json compare_models(const std::string& projectDir, const Json& a) {
                       "The side of each picture; the default is 256.");
         cell = int(a["size"].get<double>());
     }
-    Side before = find_side(projectDir, a, "before");
-    Side after = find_side(projectDir, a, "after");
-    load_side(projectDir, "before", before);
-    load_side(projectDir, "after", after);
-    for (const Side* s : {&before, &after})
-        if (s->mesh.triangle_count() > kMaxTriangles)
-            fail("too_large",
-                 std::format("{} /{}: '{}' has {} triangles; the most a side may have is {}.", kCommand,
-                             s == &before ? "before" : "after", s->path, s->mesh.triangle_count(), kMaxTriangles),
-                 "The software renderer draws every triangle of every picture. Compare a LOD instead "
-                 "(model.generate_lods makes "
-                 "them), or ask for fewer views x modes.");
+    ModelCompareSides sides = load_sides_checked(projectDir, a);
+    Side& before = sides.before;
+    Side& after = sides.after;
 
     // One camera for both sides: framed on the union of their bounds, so a size difference reads as one.
     ModelViewItem bi, ai;
@@ -325,23 +348,7 @@ Json compare_models(const std::string& projectDir, const Json& a) {
             if (modeName == model_view_mode_name(m) && !model_view_legend_text(m).empty())
                 legends.push_back(Json::object({{"mode", modeName}, {"legend", model_view_legend_text(m)}}));
 
-    Json differences = Json::object(
-        {{"bytesSaved", std::int64_t(saved)},
-         {"boundsDelta", Json::object({{"min", vec3_json(after.lo - before.lo)},
-                                       {"max", vec3_json(after.hi - before.hi)},
-                                       {"size", vec3_json((after.hi - after.lo) - (before.hi - before.lo))}})}});
-    differences["bytesSavedPercent"] =
-        before.fileBytes > 0 ? Json(round_to(saved * 100.0 / double(before.fileBytes), 2)) : Json();
-    differences["triangleRatio"] = haveTriangles ? Json(round_to(triRatio, 4)) : Json();
-    differences["vertexRatio"] =
-        before.mesh.vertex_count() > 0
-            ? Json(round_to(double(after.mesh.vertex_count()) / double(before.mesh.vertex_count()), 4))
-            : Json();
-    differences["trianglesRemoved"] =
-        std::int64_t(before.mesh.triangle_count()) - std::int64_t(after.mesh.triangle_count());
-
-    Json result =
-        Json::object({{"before", side_json(before)}, {"after", side_json(after)}, {"differences", differences}});
+    Json result = numbers_json(before, after);
     result["views"] = viewList;
     result["legends"] = legends;
     result["picture"] =
@@ -361,23 +368,30 @@ Json compare_models(const std::string& projectDir, const Json& a) {
 
 }  // namespace
 
+}  // namespace fa::assets_detail
+
+namespace fa {
+
 std::map<std::string, std::pair<int, int>> model_texture_sizes(const std::string& projectDir, const MeshData& mesh) {
     std::map<std::string, std::pair<int, int>> out;
     std::set<std::string> tried;
     for (const MeshSubmesh& sm : mesh.submeshes) {
         const std::string& t = sm.material.texture;
-        if (t.empty() || starts_with(t, "embedded:") || tried.size() >= kMaxTextures || !tried.insert(t).second)
+        if (t.empty() || starts_with(t, "embedded:") || tried.size() >= assets_detail::kMaxTextures ||
+            !tried.insert(t).second)
             continue;
         auto norm = fs::normalize_checked(t);
         if (!norm.ok() || norm->empty()) continue;
-        stdfs::path file;
+        std::filesystem::path file;
         try {
-            file = project_file(projectDir, *norm);
+            file = assets_detail::project_file(projectDir, *norm);
         } catch (const CommandError&) {
             continue;
         }
         std::error_code ec;
-        if (!stdfs::is_regular_file(file, ec) || stdfs::file_size(file, ec) > kMaxTextureFileBytes) continue;
+        if (!std::filesystem::is_regular_file(file, ec) ||
+            std::filesystem::file_size(file, ec) > assets_detail::kMaxTextureFileBytes)
+            continue;
         auto bytes = tooling_detail::read_file(file);
         if (!bytes) continue;
         auto dims = image_size(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size());
@@ -414,19 +428,46 @@ std::string model_view_legend_text(ModelViewMode mode) {
     return "";
 }
 
+std::vector<ModelViewSwatch> model_view_legend_swatches(ModelViewMode mode) {
+    std::vector<ModelViewSwatch> out;
+    if (mode == ModelViewMode::UvDensity) {
+        const char* labels[] = {".25", ".5", "1", "2", "4"};
+        for (int k = 0; k < 5; ++k) out.push_back({model_view_density_color(k / 4.0), labels[k]});
+    } else if (mode == ModelViewMode::Overdraw) {
+        const char* labels[] = {"1", "2", "4", "8+"};
+        for (int k = 0; k < 4; ++k) out.push_back({model_view_heat_color(k / 3.0), labels[k]});
+    }
+    return out;
+}
+
+Result<ModelCompareSides> load_compare_sides(const std::string& projectDir, const std::string& before,
+                                             const std::string& after) {
+    try {
+        return assets_detail::load_sides_checked(projectDir, Json::object({{"before", before}, {"after", after}}));
+    } catch (const CommandError& e) {
+        return Error{e.what(), e.hint};
+    }
+}
+
+Json model_compare_numbers(const ModelCompareSides& sides) {
+    return assets_detail::numbers_json(sides.before, sides.after);
+}
+
+}  // namespace fa
+
+namespace fa::assets_detail {
+
 int draw_model_view_legend(Canvas& canvas, ModelViewMode mode, int x, int y) {
     if (mode != ModelViewMode::UvDensity && mode != ModelViewMode::Overdraw) return 0;
-    const bool uv = mode == ModelViewMode::UvDensity;
-    const char* uvLabels[] = {".25", ".5", "1", "2", "4"};
-    const char* ovLabels[] = {"1", "2", "4", "8+"};
-    const int n = uv ? 5 : 4;
+    const std::vector<ModelViewSwatch> swatches = model_view_legend_swatches(mode);
+    const int n = int(swatches.size());
     for (int k = 0; k < n; ++k) {
-        const Color c = uv ? model_view_density_color(k / 4.0) : model_view_heat_color(k / 3.0);
+        const Color c = swatches[std::size_t(k)].color;
         const Rgb rgb{std::uint8_t(c.r * 255 + 0.5f), std::uint8_t(c.g * 255 + 0.5f), std::uint8_t(c.b * 255 + 0.5f)};
         const int x0 = x + k * 26;
         canvas.rect(x0, y, x0 + 23, y + 11, rgb);
         const bool dark = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b < 0.4;
-        canvas.text(uv ? uvLabels[k] : ovLabels[k], x0 + 12, y + 6, 10, dark ? Rgb{255, 255, 255} : Rgb{0, 0, 0}, 1,
+        canvas.text(swatches[std::size_t(k)].label, x0 + 12, y + 6, 10, dark ? Rgb{255, 255, 255} : Rgb{0, 0, 0}, 1,
                     true);
     }
     return n * 26;

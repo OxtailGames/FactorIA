@@ -310,7 +310,8 @@ void Editor::at_build_tools_script() {
             showTerrainTool_ = false;
             foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
             showFoliageTool_ = false;
-            showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ = false;
+            showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
+                showModelCompare_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
             particle_ = ParticleUi{};
             showParticle_ = false;
@@ -351,6 +352,7 @@ void Editor::at_build_tools_script() {
             modeler_cancel_compare();
             modeler_close_document();  // section N3: the Model panel and its document are not carried over
             modeler_release_textures();
+            modeler_.pair.reset();
             modeler_.model.reset();
             modeler_ = ModelerUi{};
             vector_release_textures();
@@ -523,6 +525,8 @@ void Editor::at_build_tools_script() {
     at_section_M7(at);
     section("V2");
     at_section_V2(at);
+    section("M8");
+    at_section_M8(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

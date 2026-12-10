@@ -103,9 +103,25 @@ void Editor::modeler_release_textures() {
     if (u.picture.image || u.picture.view) ui::destroy_texture(u.picture.image, u.picture.view);
     if (u.comparePic.image || u.comparePic.view) ui::destroy_texture(u.comparePic.image, u.comparePic.view);
     u.comparePic = ModelerUi::Texture{};
+    for (ModelerUi::Texture& t : u.panePic) {
+        if (t.image || t.view) ui::destroy_texture(t.image, t.view);
+        t = ModelerUi::Texture{};
+    }
     for (const ModelerUi::Dead& d : u.graveyard) ui::destroy_texture(d.image, d.view);
     u.picture = ModelerUi::Texture{};
     u.graveyard.clear();
+}
+
+void Editor::modeler_sweep_graveyard() {
+    ModelerUi& u = modeler_;
+    for (std::size_t i = 0; i < u.graveyard.size();) {  // textures replaced a few frames ago can go now
+        if (u.graveyard[i].frame + 4 < uiFrame_) {
+            ui::destroy_texture(u.graveyard[i].image, u.graveyard[i].view);
+            u.graveyard.erase(u.graveyard.begin() + long(i));
+        } else {
+            ++i;
+        }
+    }
 }
 
 void Editor::modeler_edited(const ModelerEditOutcome& out) {
@@ -162,14 +178,7 @@ void Editor::draw_modeler_panel() {
     ModelerModel& m = modeler_ensure_model();
     // One tick per frame: collects a finished evaluation and starts the next one.
     if (m.is_open()) m.tick();
-    for (std::size_t i = 0; i < u.graveyard.size();) {  // textures replaced a few frames ago can go now
-        if (u.graveyard[i].frame + 4 < uiFrame_) {
-            ui::destroy_texture(u.graveyard[i].image, u.graveyard[i].view);
-            u.graveyard.erase(u.graveyard.begin() + long(i));
-        } else {
-            ++i;
-        }
-    }
+    modeler_sweep_graveyard();
 
     first_floating_window(ImVec2(240, 110), ImVec2(1100, 700));
     if (!ImGui::Begin("Model", &showModeler_)) {
@@ -419,20 +428,28 @@ void Editor::draw_modeler_tree(ModelerModel& m) {
 // ---------------------------------------------------------------------------------------------------------------- viewport --
 void Editor::draw_modeler_viewport(ModelerModel& m) {
     ModelerUi& u = modeler_;
-    // The options of the view.
+    // The options of the view. The analysis modes (normals, texel density, overdraw) draw no wireframe, ground or highlight.
+    const bool analysis = m.view_mode() != ModelViewMode::Shaded;
+    ImGui::BeginDisabled(analysis);
     ImGui::Checkbox("Shaded", &u.shaded);
-    at_track("mod:shaded");
+    at_track("mod:shaded", !analysis);
     ImGui::SameLine();
     ImGui::Checkbox("Wire", &u.wireframe);
-    at_track("mod:wire");
+    at_track("mod:wire", !analysis);
+    ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::Checkbox("Ortho", &u.orthographic);
     ImGui::SameLine();
+    ImGui::BeginDisabled(analysis);
     ImGui::Checkbox("Ground", &u.ground);
+    ImGui::EndDisabled();
     ImGui::SameLine();
+    ImGui::BeginDisabled(analysis);
     ImGui::Checkbox("1.8 m figure", &u.figure);
-    at_track("mod:figure");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stands a 1.8 m figure beside the model, to judge its scale.");
+    at_track("mod:figure", !analysis);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Stands a 1.8 m figure beside the model, to judge its scale (shaded view only).");
     ImGui::SameLine();
     if (ImGui::Button("Reset view")) {
         u.yaw = 30;
@@ -440,6 +457,11 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
         u.zoom = 1;
     }
     at_track("mod:reset_view");
+    // What the picture paints, and the two ways into the Model compare window.
+    ModelViewMode mode = m.view_mode();
+    if (draw_model_view_modes(mode, "mod")) m.set_view_mode(mode);
+    draw_modeler_compare_buttons(m);
+    draw_model_view_legend(m.view_mode());
     if (!m.eval_error().empty()) ImGui::TextColored(kBad, "The model cannot be evaluated: %s", m.eval_error().c_str());
     draw_modeler_compare(m);
 
@@ -487,6 +509,7 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     mix(std::uint64_t(u.shaded) | std::uint64_t(u.wireframe) << 1 | std::uint64_t(u.orthographic) << 2 |
         std::uint64_t(u.ground) << 3 | std::uint64_t(u.figure) << 4 | std::uint64_t(u.dragging) << 5);
     mix(std::hash<std::string>{}(u.highlight));
+    mix(std::uint64_t(m.view_mode()) + 1);
     if (key != u.picture.key) {
         const auto t0 = std::chrono::steady_clock::now();  // UI timing only
         const MeshData& fig = model_reference_figure();
@@ -494,7 +517,7 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
         item.mesh = &build->data;
         item.highlightPart = u.highlight;
         std::vector<ModelViewItem> items = {item};
-        if (u.figure && !fig.positions.empty()) {
+        if (u.figure && !analysis && !fig.positions.empty()) {
             ModelViewItem f;
             f.mesh = &fig;
             f.flat = true;
@@ -513,6 +536,8 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
         o.ground = u.ground;
         o.zoom = double(u.zoom);
         o.supersample = (u.dragging || build->stats.triangles > 60000) ? 1 : 2;
+        o.mode = m.view_mode();
+        if (o.mode == ModelViewMode::UvDensity) o.textureSizes = m.view_texture_sizes();
         const Image pic = render_model_view(items, o);
         ModelerUi::Texture t;
         if (!pic.empty() && ui::make_texture(pic.width, pic.height, pic.rgba.data(), t.image, t.view)) {
