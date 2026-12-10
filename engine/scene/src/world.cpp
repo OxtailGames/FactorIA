@@ -472,6 +472,15 @@ Result<void> World::set_id(Entity e, std::string_view newId) {
 }
 
 // ------------------------------------------------------------ components --
+void World::add_unregistered() {
+    detail::assert_fail(
+        "TypeRegistry::global().of<T>() != nullptr",
+        "add<T>() of a component this player did not register: its feature is not in the player's profile "
+        "(core/features.h, TypeRegistry::unavailable()). Guard the call with player_features().has(<Feature>), "
+        "or call ensure_builtin_components() first if the type was never registered",
+        __FILE__, __LINE__);
+}
+
 void* World::add(Entity e, const TypeInfo& type) {
     FA_ASSERT(alive(e), "World::add on a dead or null entity");
     note_mutable_access(e, type);

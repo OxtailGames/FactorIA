@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "fa/core/command.h"
+#include "fa/core/features.h"
 #include "fa/core/json_schema.h"
 #include "fa/core/log.h"
 
@@ -1075,4 +1076,56 @@ TEST_CASE("project content as data: the set is sorted and unique, the fence beat
     CHECK(fa::fence_content("plain").rfind("```\n", 0) == 0);
     CHECK(fa::wrap_content_for_model("marker", "x") == "marker\n```\nx\n```");
     CHECK(fa::agent_report_marker("worker").find("worker") != std::string::npos);
+}
+
+TEST_CASE("command: a command the profile leaves out answers the teaching error, with no near names") {
+    auto reg = make_registry();
+    reg.mark_unavailable("wfc.", Feature::DevCommands);
+    reg.mark_unavailable("math.sub", Feature::Video);
+    reg.mark_unavailable("math.add", Feature::Video);  // a command of that name is registered: not recorded
+    REQUIRE(reg.unavailable().size() == 2);
+
+    auto r = reg.call("wfc.generate", Json::object());  // a prefix record covers the group
+    REQUIRE(!r.ok);
+    CHECK(r.error["code"] == "feature_unavailable");
+    const std::string message = r.error["message"].get<std::string>();
+    const std::string hint = r.error["hint"].get<std::string>();
+    CHECK(message == "wfc.generate is not in this player: the 'playable' profile has no " +
+                         std::string(FeatureSet::doc(Feature::DevCommands)));
+    CHECK(hint.find("Export with the full web player (platform web) or remove the call to wfc.generate") !=
+          std::string::npos);
+    CHECK(hint.find("Did you mean") == std::string::npos);
+    CHECK(hint.find("math.add") == std::string::npos);
+
+    auto exact = reg.call("math.sub", Json::object());  // near "math.add", and still no suggestion
+    REQUIRE(!exact.ok);
+    CHECK(exact.error["code"] == "feature_unavailable");
+    CHECK(exact.error["message"].get<std::string>().find(std::string(FeatureSet::doc(Feature::Video))) !=
+          std::string::npos);
+    CHECK(reg.find_unavailable("wfc_generate")->name == "wfc.");  // the MCP spelling
+    CHECK(reg.call("wfc_generate", Json::object()).error["code"] == "feature_unavailable");
+
+    CHECK_FALSE(reg.find_unavailable("math.add"));
+    CHECK_FALSE(reg.find_unavailable("wfcx.generate"));                             // a prefix is the group "wfc." only
+    CHECK(reg.call("math.ad", Json::object()).error["code"] == "unknown_command");  // other unknown names are unchanged
+    CHECK(reg.call("math.add", Json::object({{"a", 1}})).ok);
+
+    // The longest prefix wins, an exact record beats a prefix, and an unmarked name is unknown again.
+    reg.mark_unavailable("wfc.deep.", Feature::Video);
+    reg.mark_unavailable("wfc.exact", Feature::Mp3);
+    CHECK(reg.find_unavailable("wfc.deep.x")->feature == Feature::Video);
+    CHECK(reg.find_unavailable("wfc.exact")->feature == Feature::Mp3);
+    CHECK(reg.find_unavailable("wfc.other")->feature == Feature::DevCommands);
+    CHECK(reg.unmark_unavailable("wfc."));
+    CHECK_FALSE(reg.unmark_unavailable("wfc."));
+    CHECK(reg.call("wfc.generate", Json::object()).error["code"] == "unknown_command");
+
+    // A command registered after its mark answers normally.
+    reg.mark_unavailable("late.cmd", Feature::Video);
+    CommandInfo late;
+    late.name = "late.cmd";
+    late.category = "late";
+    reg.add(late, [](const Json&) { return Json::object(); });
+    CHECK_FALSE(reg.find_unavailable("late.cmd"));
+    CHECK(reg.call("late.cmd").ok);
 }

@@ -124,9 +124,18 @@ public:
     Result<void> set_id(Entity e, std::string_view newId);
 
     // ------------------------------------------------------- typed components
+    // A component type the player's profile did not register (core/features.h: a feature the profile leaves out) is a type
+    // the world has no pool for: get<T>() answers null, has<T>() false, remove<T>() does nothing, count<T>() 0, any<T>()
+    // false, entities_with<T>() nothing and each<T, ...>() visits nothing, in every build. So a system that a missed guard
+    // lets run does nothing instead of crashing. Only add<T>() / set<T>() of such a type is a bug (a component cannot be
+    // created without its type) and stops with a message that names the way out. The registered types pay one branch on the
+    // type slot they already read.
     template <class T>
     T& add(Entity e) {
-        return *static_cast<T*>(add(e, type_of<T>()));
+        const TypeInfo* t = type_of_or_null<T>();
+        if (!t) [[unlikely]]
+            add_unregistered();
+        return *static_cast<T*>(add(e, *t));
     }
     template <class T>
     T& set(Entity e, T value) {
@@ -136,19 +145,22 @@ public:
     }
     template <class T>
     T* get(Entity e) {
-        return static_cast<T*>(get(e, type_of<T>()));
+        const TypeInfo* t = type_of_or_null<T>();
+        return t ? static_cast<T*>(get(e, *t)) : nullptr;
     }
     template <class T>
     const T* get(Entity e) const {
-        return static_cast<const T*>(get(e, type_of<T>()));
+        const TypeInfo* t = type_of_or_null<T>();
+        return t ? static_cast<const T*>(get(e, *t)) : nullptr;
     }
     template <class T>
     bool has(Entity e) const {
-        return get(e, type_of<T>()) != nullptr;
+        const TypeInfo* t = type_of_or_null<T>();
+        return t && get(e, *t) != nullptr;
     }
     template <class T>
     void remove(Entity e) {
-        remove(e, type_of<T>());
+        if (const TypeInfo* t = type_of_or_null<T>()) remove(e, *t);
     }
 
     // Calls fn(Entity, Ts&...) for every alive entity having all Ts (active or
@@ -166,7 +178,9 @@ public:
     template <class... Ts, class Fn>
     void each(Fn&& fn) {
         static_assert(sizeof...(Ts) > 0, "World::each needs at least one component type");
-        const TypeInfo* types[] = {&type_of<Ts>()...};
+        const TypeInfo* types[] = {type_of_or_null<Ts>()...};
+        for (const TypeInfo* t : types)
+            if (!t) return;  // a type the profile did not register has no owners
         std::size_t driver = 0;
         std::size_t fewest = count(types[0]);
         for (std::size_t i = 1; i < sizeof...(Ts); ++i) {
@@ -216,11 +230,16 @@ public:
     bool any(const TypeInfo* type) const { return count(type) > 0; }
     template <class T>
     std::size_t count() const {
-        return count(&type_of<T>());
+        return count(type_of_or_null<T>());
     }
     template <class T>
     bool any() const {
-        return count(&type_of<T>()) > 0;
+        return count(type_of_or_null<T>()) > 0;
+    }
+    // The entities that own a T, in insertion order (a snapshot); empty for a type the profile did not register.
+    template <class T>
+    std::vector<Entity> entities_with() const {
+        return entities_with(type_of_or_null<T>());
     }
 
     // ------------------------------------------------------------- hierarchy
@@ -453,6 +472,14 @@ public:
     int on_destroy(EntityCallback cb);  // called right before an entity is erased
     void remove_observer(int id);
 
+    // The registered type of T, or null when this player's profile left it out (see the note at add<T>()).
+    template <class T>
+    static const TypeInfo* type_of_or_null() {
+        return TypeRegistry::global().of<T>();
+    }
+    // The registered type of T. For a caller that has already checked the feature (or a type every player registers:
+    // Transform, Sprite...): stops with a message when T is not registered. A system that may run in a player without T
+    // asks type_of_or_null<T>() or uses get<T>() / each<T>() / entities_with<T>(), which are null-safe.
     template <class T>
     static const TypeInfo& type_of() {
         const TypeInfo* t = TypeRegistry::global().of<T>();
@@ -463,6 +490,8 @@ public:
 
 private:
     struct Impl;
+    // add<T>() of a type the profile did not register: stops with a message that says what to do.
+    [[noreturn]] static void add_unregistered();
     // A mutable reference to a component of `type` of `e` is about to be given out: drops what the hierarchy cache
     // keeps when it is a Transform or an EntityInfo.
     void note_mutable_access(Entity e, const TypeInfo& type);

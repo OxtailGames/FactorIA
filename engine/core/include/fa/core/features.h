@@ -109,15 +109,30 @@ static_assert(kFeatureCount <= 64, "FeatureSet is a 64-bit mask");
 inline namespace features_fixed {
 inline constexpr bool kFeaturesFixed = true;
 // The profile the build fixed: constexpr, so `if (player_features().has(X))` is decided by the compiler.
-constexpr FeatureSet player_features() noexcept { return FeatureSet::from_mask(static_cast<std::uint64_t>(FA_FEATURES_FIXED)); }
+constexpr FeatureSet player_features() noexcept {
+    return FeatureSet::from_mask(static_cast<std::uint64_t>(FA_FEATURES_FIXED));
+}
+// Whether `f` is on: the profile of the build, ignoring `fs`. A constant expression, so a guard folds even when `fs` is a
+// parameter of a function the compiler does not inline into its caller (docs/design/ARCHITECTURE_CORE.md, "Feature profiles").
+constexpr bool feature_on(FeatureSet /*fs*/, Feature f) noexcept { return player_features().has(f); }
 }  // namespace features_fixed
 #else
 inline namespace features_runtime {
 inline constexpr bool kFeaturesFixed = false;
 // The profile of this process: full() until set_player_features() says another. Cheap (one atomic load).
 FeatureSet player_features();
+// Whether `f` is in `fs`. Use it, not `fs.has(f)`, for a guard on a FeatureSet parameter (a registration function that
+// takes the profile to register for): in a playable tree it answers from the build's own profile, so the guard folds.
+constexpr bool feature_on(FeatureSet fs, Feature f) noexcept { return fs.has(f); }
 }  // namespace features_runtime
 #endif
+
+// The error for a name (a component, a command) that exists in the full engine but not in a player whose profile lacks
+// `feature`: message "<name> is not in this player: the 'playable' profile has no <doc of the feature>", hint "Export with the
+// full web player (platform web) or remove <removeFrom>." (`removeFrom` finishes that sentence: "it from scenes/a.scene.json#/x",
+// "the call to <name>"). It names no similar name: a near spelling would be something the full player has. One function, so the
+// scene loader, the command registry and the editor words it the same way.
+Error feature_unavailable_error(std::string_view name, Feature feature, std::string_view removeFrom);
 
 // Sets the run-time profile (a test, a tool that checks a project against the playable player). Returns false and changes
 // nothing in a build that fixed its profile.

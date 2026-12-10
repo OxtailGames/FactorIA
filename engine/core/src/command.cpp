@@ -357,6 +357,48 @@ CommandResult CommandRegistry::call(std::string_view name, const Json& argsIn) c
     return result;
 }
 
+void CommandRegistry::mark_unavailable(std::string_view name, Feature feature) {
+    if (name.empty() || commands_.find(name) != commands_.end()) return;
+    for (const Unavailable& u : unavailable_)
+        if (u.name == name) return;
+    unavailable_.push_back({std::string(name), feature});
+}
+
+bool CommandRegistry::unmark_unavailable(std::string_view name) {
+    for (auto it = unavailable_.begin(); it != unavailable_.end(); ++it)
+        if (it->name == name) {
+            unavailable_.erase(it);
+            return true;
+        }
+    return false;
+}
+
+std::optional<CommandRegistry::Unavailable> CommandRegistry::find_unavailable(std::string_view name) const {
+    if (unavailable_.empty() || name.empty()) return std::nullopt;
+    // MCP exposes names with '.' replaced by '_': both spellings are looked up.
+    std::string alt(name);
+    std::replace(alt.begin(), alt.end(), '_', '.');
+    for (const std::string& spelling : {std::string(name), alt}) {
+        if (commands_.find(spelling) != commands_.end()) return std::nullopt;
+        const Unavailable* best = nullptr;
+        for (const Unavailable& u : unavailable_) {
+            const bool prefix = u.name.back() == '.';
+            if (prefix ? (spelling.size() >= u.name.size() && spelling.compare(0, u.name.size(), u.name) == 0)
+                       : u.name == spelling) {
+                // An exact record wins, then the longest prefix.
+                if (!prefix) return u;
+                if (!best || u.name.size() > best->name.size()) best = &u;
+            }
+        }
+        if (best) return *best;
+    }
+    return std::nullopt;
+}
+
+void CommandRegistry::mark_all_unavailable(Feature feature, std::initializer_list<std::string_view> names) {
+    for (std::string_view n : names) mark_unavailable(n, feature);
+}
+
 CommandResult CommandRegistry::call_inner(std::string_view name, const Json& argsIn) const {
     // The depth of nested call()s is per thread (a command can run on a job thread while the main thread runs another)
     // and per registry (a handler may call into a second registry, whose own outermost call still runs its hook).
@@ -375,6 +417,13 @@ CommandResult CommandRegistry::call_inner(std::string_view name, const Json& arg
     DepthGuard depth(this);
     auto it = commands_.find(name);
     if (it == commands_.end()) {
+        if (!unavailable_.empty()) {
+            if (auto gone = find_unavailable(name)) {
+                const Error teach = feature_unavailable_error(name, gone->feature,
+                                                              "the call to " + std::string(name) + " from the game");
+                return fail("feature_unavailable", teach.message, teach.hint);
+            }
+        }
         std::vector<std::string> names;
         for (const auto& [n, e] : commands_) names.push_back(n);
         // MCP exposes names with '.' replaced by '_'; accept that spelling too.
