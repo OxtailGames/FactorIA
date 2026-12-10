@@ -102,7 +102,8 @@ factoria call assets.compare_models '{"before":"assets/models/tree.glb","after":
 `before` and `after` are a `.glb`, a `.gltf` or a `.model.json` (a `.glb` stored with `KHR_mesh_quantization` or meshopt
 compression is decoded as the game reads it). The sheet has before on the left and after on the right for each `views` entry
 (`three_quarter` default, `front`, `right`, `back`, `left`, `top`) times each `modes` entry (`shaded` default, `normals`,
-`uvDensity`, `overdraw`; at most 12 pictures), `size` pixels per picture (96 to 512, default 256). The result lists, for `before`
+`uvDensity`, `overdraw`; at most 12 pictures), `size` pixels per picture (96 to 512, default 256). A side may have up to 2,000,000 triangles: for a bigger model compare a LOD
+(`model.generate_lods`) or ask for fewer views and modes. The result lists, for `before`
 and `after`, `triangles`, `vertices`, `materials`, `fileBytes` and `bounds`, and `differences`: `bytesSaved` (negative when the file
 grew), `bytesSavedPercent`, `triangleRatio` and `vertexRatio` (after over before), `trianglesRemoved` and `boundsDelta` (after
 minus before). `fileBytes` is the named file only: a `.gltf`'s external `.bin` and textures are not counted. A picture inside a

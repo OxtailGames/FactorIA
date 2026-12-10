@@ -116,12 +116,15 @@ void fill_triangle(Buffers& bf, const ShadedVertex& v0, const ShadedVertex& v1, 
     static const V3d toLight = norm3({-0.4, 0.6, -0.7});  // view space: toward the camera, above and to the left
     for (int y = y0; y <= y1; ++y) {
         for (int x = x0; x <= x1; ++x) {
-            const double px = x + 0.5, py = y + 0.5;
+            // Overdraw counts exact coverage: a sample on an edge shared by two triangles must be in one of them only, so its sample
+            // point is nudged off the pixel centre by an amount no edge passes through, and the test is strict.
+            const bool strict = style.mode == ModelViewMode::Overdraw;
+            const double px = x + (strict ? 0.5 + 0.000091 : 0.5), py = y + (strict ? 0.5 + 0.000137 : 0.5);
             const double w0 = ((v1.p.sx - px) * (v2.p.sy - py) - (v2.p.sx - px) * (v1.p.sy - py)) * inv;
             const double w1 = ((v2.p.sx - px) * (v0.p.sy - py) - (v0.p.sx - px) * (v2.p.sy - py)) * inv;
             const double w2 = 1.0 - w0 - w1;
             constexpr double kEdge = -1e-9;
-            if (w0 < kEdge || w1 < kEdge || w2 < kEdge) continue;
+            if (strict ? (w0 <= 0 || w1 <= 0 || w2 <= 0) : (w0 < kEdge || w1 < kEdge || w2 < kEdge)) continue;
             const double key = w0 * v0.p.key + w1 * v1.p.key + w2 * v2.p.key;
             const std::size_t at = std::size_t(y) * std::size_t(bf.w) + std::size_t(x);
             if (style.mode == ModelViewMode::Overdraw) {  // no depth test, back faces too
@@ -383,7 +386,8 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
         const bool hasC = m.colors.size() == vc * 4;
         // Per vertex: screen position, view-space normal. The colour is per submesh (and per vertex colour).
         std::vector<Projected> proj(vc);
-        std::vector<V3d> nrm(vc), wnrm(vc);
+        std::vector<V3d> nrm(vc), wnrm;
+        if (o.mode == ModelViewMode::Normals) wnrm.resize(vc);
         const bool hasUv = m.hasUvs && m.uvs.size() == vc * 2;
         for (std::size_t i = 0; i < vc; ++i) {
             V3d p{m.positions[i * 3] + item.offset.x, m.positions[i * 3 + 1] + item.offset.y,
@@ -392,7 +396,7 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
             if (hasN) {
                 V3d wn{m.normals[i * 3], m.normals[i * 3 + 1], m.normals[i * 3 + 2]};
                 nrm[i] = {dot3(wn, cam.right), dot3(wn, cam.up), dot3(wn, cam.forward)};
-                wnrm[i] = norm3(wn);
+                if (!wnrm.empty()) wnrm[i] = norm3(wn);
             }
         }
         for (const MeshSubmesh& sm : m.submeshes) {
@@ -453,7 +457,7 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
                     }
                     if (hasN) {
                         tri[c].n = nrm[id[c]];
-                        tri[c].wn = wnrm[id[c]];
+                        if (!wnrm.empty()) tri[c].wn = wnrm[id[c]];
                     }
                 }
                 if (!hasN) {  // flat normal from the triangle

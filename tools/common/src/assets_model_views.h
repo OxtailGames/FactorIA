@@ -25,6 +25,7 @@ std::string model_view_legend_text(ModelViewMode mode);
 // modes with no scale). The colours are the GPU view's (model_view_heat_color, model_view_density_color).
 int draw_model_view_legend(picture::Canvas& canvas, ModelViewMode mode, int x, int y);
 
-void register_compare_models_command(CommandRegistry& registry, const std::string& projectDir);  // assets.compare_models
+void register_compare_models_command(CommandRegistry& registry,
+                                     const std::string& projectDir);  // assets.compare_models
 
 }  // namespace fa::assets_detail

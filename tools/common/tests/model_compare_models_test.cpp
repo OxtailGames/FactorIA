@@ -56,12 +56,11 @@ TEST_CASE("assets.compare_models: a model against its LOD gives consistent numbe
     CHECK(load_picture(p.ok("assets.compare_models", args)).rgba == one.rgba);
 
     // Rows: views x modes, every mode drawn, and the legends named.
-    const Json rows = p.ok("assets.compare_models",
-                           {{"before", "assets/models/ball.model.json"},
-                            {"after", "assets/models/ball.lod1.glb"},
-                            {"views", {"front", "top"}},
-                            {"modes", {"shaded", "normals", "uvDensity", "overdraw"}},
-                            {"size", 96}});
+    const Json rows = p.ok("assets.compare_models", {{"before", "assets/models/ball.model.json"},
+                                                     {"after", "assets/models/ball.lod1.glb"},
+                                                     {"views", {"front", "top"}},
+                                                     {"modes", {"shaded", "normals", "uvDensity", "overdraw"}},
+                                                     {"size", 96}});
     CHECK(rows["views"].size() == 8);
     CHECK(rows["before"]["kind"] == "document");
     CHECK(rows["legends"].size() == 3);
@@ -78,9 +77,11 @@ TEST_CASE("assets.compare_models: the errors teach") {
         args[key] = value;
         return p.call("assets.compare_models", args);
     };
-    CHECK(error_text(with("after", "assets/models/ball.lod2.glb")).find("ball.lod1.glb") != std::string::npos);  // did you mean
+    CHECK(error_text(with("after", "assets/models/ball.lod2.glb")).find("ball.lod1.glb") !=
+          std::string::npos);  // did you mean
     CHECK(error_text(with("after", "assets/models/ball.png")).find("not a model") != std::string::npos);
-    CHECK(error_text(p.call("assets.compare_models", {{"before", "assets/models/ball.glb"}})).find("after") != std::string::npos);
+    CHECK(error_text(p.call("assets.compare_models", {{"before", "assets/models/ball.glb"}})).find("after") !=
+          std::string::npos);
     const std::string mode = error_text(with("modes", {"overdrawn"}));
     CHECK(mode.find("/modes/0") != std::string::npos);
     CHECK(mode.find("overdraw") != std::string::npos);

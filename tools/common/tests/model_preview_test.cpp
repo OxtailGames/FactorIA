@@ -496,3 +496,56 @@ TEST_CASE("model.preview: the analysis modes draw the picture, name their scale 
     CHECK_FALSE(bad.ok);
     CHECK(bad.error.dump().find("overdraw") != std::string::npos);
 }
+
+namespace {
+
+// How many pixels of an overdraw picture hold each layer count, from the heat colours (1 dark blue, 2 green, 4 yellow).
+struct Layers {
+    int one = 0, two = 0, other = 0, empty = 0;
+};
+Layers count_layers(const Image& img) {
+    Layers l;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Px p = pixel(img, x, y);
+            if (p.r + p.g + p.b == 0)
+                ++l.empty;
+            else if (p.b > 180 && p.g < 80)
+                ++l.one;
+            else if (p.g > 180 && p.r < 80 && p.b < 80)
+                ++l.two;
+            else
+                ++l.other;
+        }
+    return l;
+}
+
+}  // namespace
+
+TEST_CASE("model view modes: overdraw has no double count on the diagonal of a quad or the edges of a cube") {
+    const MeshData quad = quads(1, false, "");
+    ModelViewItem q;
+    q.mesh = &quad;
+    for (int size : {64, 96, 100, 128}) {
+        ModelViewOptions o = flat_options(ModelViewMode::Overdraw);
+        o.width = o.height = size;
+        const Layers l = count_layers(render_model_view({q}, o));
+        CHECK(l.two == 0);
+        CHECK(l.other == 0);
+        CHECK(l.one > 0);
+    }
+    const MeshData cube = built_mesh(R"({"format":"factoria.model/1","nodes":[{"op":"box","size":[1,1,1]}]})");
+    ModelViewItem c;
+    c.mesh = &cube;
+    for (double yaw : {0.0, 30.0}) {
+        ModelViewOptions o = flat_options(ModelViewMode::Overdraw);
+        o.yawDeg = yaw;
+        o.pitchDeg = yaw > 0 ? 20 : 0;
+        o.orthographic = false;
+        o.width = o.height = 128;
+        const Layers l = count_layers(render_model_view({c}, o));
+        CHECK(l.one == 0);  // front and back faces both cover every pixel of the silhouette
+        CHECK(l.other == 0);
+        CHECK(l.two > 100);
+    }
+}
