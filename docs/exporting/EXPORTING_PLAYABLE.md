@@ -146,7 +146,7 @@ The slim player has no 3D physics or 3D meshes: the same profile decides in phys
 - Script natives of a cut feature stay installed under their names but throw the teaching error ("physics.raycast3d() is not in this
   player: the 'playable' profile has no 3D physics ...", never a `TypeError`): `physics.raycast3d`, `raycast3dAll`, `overlapSphere`,
   `moveCharacter`, `shapeCast` with 3D vectors, `nav.findPath`, `nav.findPaths` and `nav.bake` (`Physics3D`); `mesh.create`,
-  `update`, `destroy`, `info`, `list` and `save` (`Mesh3D`). `physics.raycast` with 3D vectors needs `raycast3d` too. The list is
+  `update`, `destroy`, `list` and `save`, and the `mesh.exists()` and `Mesh.alive` that read the mesh store through the same native (`Mesh3D`). `physics.raycast` with 3D vectors needs `raycast3d` too. The list is
   `script_native_features()` (`fa/script/native_features.h`).
 
 ## From the game's scripts

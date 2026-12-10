@@ -34,9 +34,9 @@ TEST_CASE("script natives by feature: the list names each cut native once, with 
         CHECK(!row.api.empty());
         CHECK((row.feature == Feature::Physics3D || row.feature == Feature::Mesh3D));
     }
-    for (const char* name : {"raycast3d", "raycast3dAll", "shapeCast3d", "overlapSphere", "moveCharacter", "navFindPath",
-                             "navFindPaths", "navBake", "meshCreate", "meshUpdate", "meshDestroy", "meshInfo", "meshList",
-                             "meshSave"})
+    for (const char* name :
+         {"raycast3d", "raycast3dAll", "shapeCast3d", "overlapSphere", "moveCharacter", "navFindPath", "navFindPaths",
+          "navBake", "meshCreate", "meshUpdate", "meshDestroy", "meshInfo", "meshList", "meshSave"})
         CHECK_MESSAGE(seen.count(name) == 1, name, " is missing from script_native_features()");
     // What stays in every profile: the 2D twins.
     for (const char* name : {"raycast2d", "raycast2dAll", "shapeCast2d", "overlapCircle", "overlapBox", "isTouching"})

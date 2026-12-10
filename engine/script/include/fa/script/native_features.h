@@ -17,7 +17,7 @@ namespace fa {
 struct ScriptNativeFeature {
     std::string_view native;  // the name on the native object ("raycast3d")
     Feature feature;          // the feature that has to be on for the native to work
-    std::string_view api;     // the script API it serves, as a game writes the call ("nav.bake()"): what the error names
+    std::string_view api;  // the script API it serves, as a game writes the call ("nav.bake()"): what the error names
 };
 
 // Every native that belongs to a feature, in a fixed order. A native not in the list works in every profile.

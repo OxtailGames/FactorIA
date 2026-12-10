@@ -12,6 +12,8 @@ endif()
 # The physics facade of a player that fixed its profile without Physics3D (M89): physics.cpp, the 2D back-end and the 2D tile
 # navigation, compiled with FA_FEATURES_FIXED=0 and linked WITHOUT the 3D sources. It links only when nothing of the facade still
 # reaches detail::Physics3D, Box2D aside: a guard of physics.cpp that does not fold is an undefined reference here, on any host.
+# The sources are listed by hand: a new 2D or tile-navigation .cpp that physics.cpp (or a file already here) uses must be added to
+# the list below, or this target stops linking. It must link at -O0 too (every 3D use in physics.cpp is an `if constexpr`).
 # In a FA_PLAYER_PROFILE=playable tree every target is already built that way (fa_physics itself), so the target is not made there.
 if(FA_BUILD_TESTS AND NOT FA_PLAYER_PROFILE STREQUAL "playable")
     set(_fa_phys_src ${CMAKE_CURRENT_SOURCE_DIR}/src)

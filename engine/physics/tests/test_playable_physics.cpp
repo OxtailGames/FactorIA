@@ -93,7 +93,8 @@ TEST_CASE("playable physics: a 2D body falls and lands as in the full profile") 
     CHECK(physics.raycast2d(world, {0, 100}, {0, -300}, -1).has_value());
 }
 
-TEST_CASE("playable physics: a Physics made under the full profile keeps its 3D back-end when the profile changes later") {
+TEST_CASE(
+    "playable physics: a Physics made under the full profile keeps its 3D back-end when the profile changes later") {
     World world;
     Physics physics;  // made under the full profile
     physics.init(PhysicsSettings{});
@@ -101,7 +102,8 @@ TEST_CASE("playable physics: a Physics made under the full profile keeps its 3D 
     world.get<RigidBody3D>(floor)->type = BodyType::Static;
     physics.sync(world);
     {
-        ProfileScope scope(FeatureSet::playable());  // a run-time profile is read when the Physics is made, not on every call
+        ProfileScope scope(
+            FeatureSet::playable());  // a run-time profile is read when the Physics is made, not on every call
         CHECK(physics.raycast3d(world, {0, 10, 0}, {0, -1, 0}, 100.0f, RaycastOptions{}).has_value());
     }  // and the destructor of `physics` runs under the full profile again: no leak, no crash
 }
