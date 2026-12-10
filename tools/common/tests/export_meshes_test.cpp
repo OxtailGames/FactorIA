@@ -196,10 +196,9 @@ TEST_CASE("export meshes: the report carries the load time of each model, measur
     CHECK(row["loadMsBefore"].is_number());
     bool total = false, perFile = false;
     for (const std::string& l : r->size_lines()) {
-        total = total || l.find("load ") != std::string::npos && l.find("Models: 1 glTF file(s)") != std::string::npos;
-        perFile = perFile || l.find("assets/models/grid.glb: ") != std::string::npos &&
-                                 l.find(", load ") != std::string::npos &&
-                                 l.find("on this machine") != std::string::npos;
+        const auto has = [&l](const char* s) { return l.find(s) != std::string::npos; };
+        if (has("load ") && has("Models: 1 glTF file(s)")) total = true;
+        if (has("assets/models/grid.glb: ") && has(", load ") && has("on this machine")) perFile = true;
     }
     CHECK(total);
     CHECK(perFile);
