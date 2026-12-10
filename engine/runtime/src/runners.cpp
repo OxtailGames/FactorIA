@@ -69,6 +69,10 @@ void apply_input_requests(WindowedState& st) {
     if (in.keyboard_shown() != st.keyboardShown) app_show_keyboard(st.keyboardShown = in.keyboard_shown());
     for (float seconds : in.vibrations()) app_vibrate(seconds);  // headless runs keep the list; a window plays it
     in.clear_vibrations();
+    for (const Input::PlayableEvent& e : in.playable_events())
+        app_playable_event(e.kind == Input::PlayableEventKind::Install,
+                           e.won);  // headless runs keep the list; a web ad page plays it
+    in.clear_playable_events();
     apply_gamepad_rumble(in);  // the motors of the pads follow Input's rumble (XInput, the browser's Gamepad API)
     in.clear_rumble_requests();
 }

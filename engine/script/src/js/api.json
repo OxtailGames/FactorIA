@@ -3024,6 +3024,21 @@
     },
     {
      "kind": "interface",
+     "name": "PlayableAPI",
+     "doc": "Playable ads (`factoria export --platform playable`): tell the ad page the game is over, or ask it to open the store. A no-op everywhere else; tests read the calls with game.playableEvents().",
+     "members": [
+      {
+       "sig": "end(result?: \"won\" | \"lost\"): void",
+       "doc": "The game is over, for an ad: result is \"won\" (the default) or \"lost\". In the page `factoria export --platform playable` writes it shows the end card (the game's name, its icon and an Install button) and keeps the game's last picture behind it; in every other player (desktop, phones, a plain web page) and in headless runs it does nothing but leave a record that a test reads with game.playableEvents(). Throws for any other result. Example: playable.end(\"won\") when the last enemy falls."
+      },
+      {
+       "sig": "install(): void",
+       "doc": "Asks the ad page to open the store, as its Install button does. Ad networks forbid a store opening nobody asked for, so the page honours it only within one second of a touch that is not the first one of the ad (call it from the handler of a button the player pressed); otherwise it ignores it and logs a console warning. Does nothing outside the page of `factoria export --platform playable`; a test reads the request with game.playableEvents()."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "ClipboardAPI",
      "doc": "The clipboard. A game with a window reads and writes the system clipboard on Windows, macOS, Linux and the web; headless runs and tests have an in-memory one (it starts empty in every test); phones and tablets have none yet: window.supports(\"clipboard\") is false there and read() rejects with code \"unsupported\". A focused TextField already pastes with Ctrl+V (Cmd+V) and copies with Ctrl+C (Cmd+C), without any script.",
      "members": [
@@ -5256,6 +5271,12 @@
     },
     {
      "kind": "const",
+     "name": "playable",
+     "type": "PlayableAPI",
+     "doc": "Playable ads: playable.end(result) and playable.install()."
+    },
+    {
+     "kind": "const",
      "name": "render",
      "type": "RenderAPI",
      "doc": "Textures made at run time: a picture of the game for a save slot (captureTexture, textureFromPNG)."
@@ -6803,6 +6824,10 @@
       {
        "sig": "vibrations(): number[]",
        "doc": "The pulses input.vibrate() asked for since the test started, in seconds, oldest first (cleared before each test)."
+      },
+      {
+       "sig": "playableEvents(): Array<{ kind: \"end\"; result: \"won\" | \"lost\" } | { kind: \"install\" }>",
+       "doc": "What playable.end() and playable.install() asked for since the test started, oldest first (cleared before each test): { kind: \"end\", result } or { kind: \"install\" }."
       },
       {
        "sig": "gamepad(index?: number): TestGamepad",

@@ -1,0 +1,392 @@
+// `factoria export --platform playable` (docs/exporting/EXPORTING_PLAYABLE.md): the page with the ad wrapper around the game, the
+// options and their errors, the package of each ad network (one html, or a zip for google and tiktok) and the report's block.
+// The wrapper's own logic is tested in Node (platforms/web/playable.test.mjs). The player is a fake, as in export_web_test.cpp.
+#include <doctest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+
+#include "export_zip.h"
+#include "fa/core/build_info.h"
+#include "fa/core/json.h"
+#include "fa/core/strings.h"
+#include "fa/tooling/ad_networks.h"
+#include "fa/tooling/export.h"
+#include "fa/tooling/scaffold.h"
+#include "test_helpers.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+std::string fake_wasm() {
+    std::string bytes = std::string("\0asm\1\0\0\0", 8) + "FA-BUILD-FINGERPRINT:" + build_fingerprint() + ";";
+    return bytes + std::string(1008 - bytes.size(), 'w');
+}
+
+std::string make_project(const testing::TempDir& tmp, const std::string& orientation = "") {
+    const std::string dir = tmp.sub("proj");
+    ScaffoldOptions so;
+    so.name = "Ad Test";
+    so.id = "com.example.adtest";
+    auto r = create_project(dir, "2d-platformer", so);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    if (!orientation.empty()) {
+        const stdfs::path file = stdfs::path(dir) / "factoria.json";
+        auto j = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(j.ok());
+        (*j)["display"]["orientation"] = orientation;
+        testing::write_all(file, j->dump(2));
+    }
+    return dir;
+}
+
+ExportOptions playable_options(const testing::TempDir& tmp, const std::string& proj) {
+    ExportOptions o;
+    o.projectDir = proj;
+    o.platform = "playable";
+    o.outDir = tmp.sub("out");
+    const stdfs::path player = tmp.sub("web-player");
+    testing::write_all(player / "factoria_player.js", "// fake emscripten glue\n");
+    testing::write_all(player / "factoria_player.wasm", fake_wasm());
+    o.playerBinary = player.string();
+    o.storeUrl = "https://play.google.com/store/apps/details?id=com.example.adtest";
+    return o;
+}
+
+// The page without its data blocks (player, wasm, pack, notices): what the wrapper and the template are made of.
+std::string page_text(std::string html) {
+    for (const char* id : {"fa-wasm", "fa-pak", "fa-js", "fa-notices"}) {
+        const std::size_t at = html.find(std::string("id=\"") + id + "\">");
+        if (at == std::string::npos) continue;
+        const std::size_t start = at + std::string(id).size() + 6, end = html.find("</script>", start);
+        if (end != std::string::npos) html.erase(start, end - start);
+    }
+    return html;
+}
+
+Json config_of(const std::string& html) {
+    const std::string open = "<script type=\"application/json\" id=\"fa-playable-config\">";
+    const std::size_t at = html.find(open);
+    REQUIRE(at != std::string::npos);
+    const std::size_t start = at + open.size(), end = html.find("</script>", start);
+    REQUIRE(end != std::string::npos);
+    auto j = parse_json(html.substr(start, end - start), "playable config");
+    REQUIRE_MESSAGE(j.ok(), (j.ok() ? "" : j.error().to_string()));
+    return *j;
+}
+
+std::size_t count_of(const std::string& text, const std::string& what) {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) ++n;
+    return n;
+}
+
+bool mentions(const std::vector<std::string>& v, const std::string& text) {
+    return std::any_of(v.begin(), v.end(), [&](const std::string& s) { return s.find(text) != std::string::npos; });
+}
+
+}  // namespace
+
+TEST_CASE("export playable: the page holds the ad wrapper, the options and no address") {
+    testing::TempDir tmp;
+    ExportOptions o = playable_options(tmp, make_project(tmp));
+    o.iosUrl = "https://apps.apple.com/app/id1";
+    o.endCardTitle = "Play <b>now</b>";
+    o.endCardText = "Free to play";
+    o.endCardButton = "Get it";
+    o.maxSeconds = 25;
+    o.hintX = 0.25;
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path page = stdfs::path(r->outputDir) / "ad-test.html";
+    REQUIRE(stdfs::is_regular_file(page));
+    CHECK(r->artifact == page.generic_string());
+    CHECK(r->format == "html");
+
+    const std::string html = testing::read_all(page);
+    CHECK(html.find("{{") == std::string::npos);
+    CHECK(html.find("<title>Ad Test</title>") != std::string::npos);
+    CHECK(html.find("Two scripts follow the data") == std::string::npos);  // the template's own comment is not shipped
+    for (const char* wrapper : {"id=\"fa-playable-core\"", "viewableChange", "isViewable", "getMaxSize", "mraid.open", "FbPlayableAd",
+                                "openAppStore", "ExitApi.exit", "window.faPlayable", "fa-end", "fa-install", "fa-hint"})
+        CHECK_MESSAGE(html.find(wrapper) != std::string::npos, wrapper);
+    // The player is inline and read by the page itself: no fetch of anything.
+    for (const char* id : {"fa-wasm", "fa-pak", "fa-js", "fa-notices"})
+        CHECK_MESSAGE(html.find(std::string("id=\"") + id + "\">") != std::string::npos, id);
+
+    const std::string text = page_text(html);
+    CHECK(text.find("fetch(") == std::string::npos);
+    CHECK(text.find("XMLHttpRequest") == std::string::npos);
+    // The config JSON is the one place the developer's own URLs go; everything else has no address.
+    std::string withoutConfig = text;
+    const std::size_t cfgAt = withoutConfig.find("id=\"fa-playable-config\">");
+    REQUIRE(cfgAt != std::string::npos);
+    withoutConfig.erase(cfgAt, withoutConfig.find("</script>", cfgAt) - cfgAt);
+    CHECK(withoutConfig.find("http://") == std::string::npos);
+    CHECK(withoutConfig.find("https://") == std::string::npos);
+    CHECK(withoutConfig.find("src=\"http") == std::string::npos);
+
+    const Json cfg = config_of(html);
+    CHECK(cfg.value("network", "x") == "");
+    CHECK(cfg.value("storeUrl", "") == o.storeUrl);
+    CHECK(cfg.value("iosUrl", "") == o.iosUrl);
+    CHECK(cfg["maxSeconds"] == 25);
+    CHECK(cfg["installButton"] == true);
+    CHECK(cfg["hint"]["enabled"] == true);
+    CHECK(cfg["hint"]["x"] == 0.25);
+    CHECK(cfg["endCard"].value("title", "") == "Play <b>now</b>");  // the page sets it as text, never as markup
+    CHECK(cfg["endCard"].value("buttonText", "") == "Get it");
+    CHECK(html.find("Play <b>now</b>") == std::string::npos);  // "<" is escaped inside the script block
+
+    // The report says what was written, and the checks stay empty (they come with the network table's own package).
+    REQUIRE(r->playable.is_object());
+    CHECK(r->playable.value("package", "") == "html");
+    CHECK(r->playable.value("page", "") == "ad-test.html");
+    REQUIRE(r->playable.contains("checks"));
+    CHECK(r->playable["checks"].is_array());
+    CHECK(r->playable["checks"].empty());
+    CHECK(r->playable["rules"].size() >= 4);
+    CHECK(r->to_json()["playable"]["files"][0] == "ad-test.html");
+    CHECK_FALSE(mentions(r->warnings, "for now"));
+    CHECK_FALSE(mentions(r->warnings, "playable template"));
+}
+
+TEST_CASE("export playable: the network picks the install call, the meta tags and the package") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp, "portrait");
+    struct Row {
+        const char* id;
+        const char* call;
+        bool zip;
+    };
+    const Row rows[] = {{"google", "ExitApi.exit()", true},
+                        {"meta", "FbPlayableAd.onCTAClick()", false},
+                        {"applovin", "mraid.open(url)", false},
+                        {"unity_ads", "mraid.open(url)", false},
+                        {"ironsource", "mraid.open(url)", false},
+                        {"mintegral", "install()", false},
+                        {"vungle", "parent.postMessage('download', '*')", false},
+                        {"tiktok", "window.openAppStore()", true},
+                        {"moloco", "none known", false}};
+    // Every network of the table has a row here, and no row names a network the table does not have.
+    const Json& table = ad_networks()["networks"];
+    REQUIRE(table.is_array());
+    CHECK(table.size() == sizeof(rows) / sizeof(rows[0]));
+    for (const Row& row : rows) {
+        CAPTURE(row.id);
+        CHECK(ad_network(row.id).is_object());
+        ExportOptions o = playable_options(tmp, proj);
+        o.network = row.id;
+        std::error_code ec;
+        stdfs::remove(stdfs::path(o.outDir) / "ad-test-playable.zip", ec);  // the zip of the row before
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        const stdfs::path root = r->outputDir;
+        CHECK(root.filename() == "ad-test-playable");
+        CHECK(r->playable.value("network", "") == row.id);
+        CHECK(r->playable.value("installCall", "").find(row.call) == 0);
+        CHECK(r->playable.value("package", "") == (row.zip ? "zip" : "html"));
+        CHECK(r->playable["checks"].empty());
+        const std::string page = testing::read_all(root / (row.zip ? "index.html" : "ad-test.html"));
+        CHECK(config_of(page).value("network", "") == row.id);
+        CHECK(config_of(page).value("orientation", "") == "portrait");
+        const std::string text = page_text(page);
+        CHECK(count_of(text, "exitapi.js") == (std::string(row.id) == "google" ? 1u : 0u));
+        CHECK((text.find("name=\"ad.orientation\" content=\"portrait\"") != std::string::npos) == (std::string(row.id) == "google"));
+        if (row.zip) {
+            const stdfs::path zip = root.parent_path() / "ad-test-playable.zip";
+            CHECK(r->format == "zip");
+            CHECK(r->artifact == zip.generic_string());
+            auto names = export_detail::zip_entry_names(zip);
+            REQUIRE_MESSAGE(names.ok(), (names.ok() ? "" : names.error().to_string()));
+            if (std::string(row.id) == "tiktok") {
+                CHECK(*names == std::vector<std::string>{"index.html", "config.json"});
+                auto cfg = export_detail::zip_read_entry(zip, "config.json");
+                REQUIRE(cfg.ok());
+                auto j = parse_json(*cfg, "config.json");
+                REQUIRE(j.ok());
+                CHECK((*j)["playable_orientation"] == 0);  // portrait
+            } else {
+                CHECK(*names == std::vector<std::string>{"index.html"});
+            }
+            auto inZip = export_detail::zip_read_entry(zip, "index.html");
+            REQUIRE(inZip.ok());
+            CHECK(*inZip == page);  // the zip holds the page as it is in the folder
+        } else {
+            CHECK(r->format == "html");
+            CHECK_FALSE(stdfs::exists(root.parent_path() / "ad-test-playable.zip"));
+            CHECK_FALSE(stdfs::exists(root / "config.json"));
+        }
+        CHECK_FALSE(stdfs::exists(root / "game.pak"));
+    }
+}
+
+TEST_CASE("export playable: google's page names the one script it loads, and nothing else") {
+    testing::TempDir tmp;
+    ExportOptions o = playable_options(tmp, make_project(tmp));
+    o.network = "google";
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    REQUIRE(r->playable["externalScripts"].size() == 1);
+    const std::string url = r->playable["externalScripts"][0].get<std::string>();
+    const std::string text = page_text(testing::read_all(stdfs::path(r->outputDir) / "index.html"));
+    CHECK(text.find("<script src=\"" + url + "\"></script>") != std::string::npos);
+    std::string rest = text;
+    const std::size_t at = rest.find(url);
+    REQUIRE(at != std::string::npos);
+    rest.erase(at, url.size());
+    const std::size_t cfg = rest.find("id=\"fa-playable-config\">");
+    rest.erase(cfg, rest.find("</script>", cfg) - cfg);
+    CHECK(rest.find("https://") == std::string::npos);
+    CHECK(rest.find("http://") == std::string::npos);
+}
+
+TEST_CASE("export playable: the plan says what the export will write") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    ExportOptions o = playable_options(tmp, proj);
+    auto plain = plan_export(o);
+    REQUIRE(plain.ok());
+    CHECK(plain->platform == "playable");
+    CHECK(plain->format == "html");
+    CHECK(stdfs::path(plain->artifact).filename() == "ad-test.html");
+    o.network = "TikTok";  // upper case is accepted
+    auto zipped = plan_export(o);
+    REQUIRE(zipped.ok());
+    CHECK(zipped->format == "zip");
+    CHECK(stdfs::path(zipped->artifact).filename() == "ad-test-playable.zip");
+}
+
+TEST_CASE("export playable: options that cannot work are refused with their pointer, before anything is written") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    auto refused = [&](ExportOptions o, const std::string& pointer) -> Error {
+        auto plan = plan_export(o);
+        REQUIRE_FALSE(plan.ok());
+        CHECK_MESSAGE(plan.error().message.find(pointer) != std::string::npos, plan.error().to_string());
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK_FALSE(stdfs::exists(tmp.sub("out")));
+        return plan.error();
+    };
+    SUBCASE("an unknown network names the ids of the table, with the closest first") {
+        ExportOptions o = playable_options(tmp, proj);
+        o.network = "unity";
+        const Error e = refused(o, "/network");
+        CHECK(e.hint.find("unity_ads") != std::string::npos);
+        CHECK(e.hint.find("tiktok") != std::string::npos);
+    }
+    SUBCASE("a network with another platform says it applies to playable only") {
+        ExportOptions o = playable_options(tmp, proj);
+        o.platform = "web";
+        o.network = "google";
+        const Error e = refused(o, "/network");
+        CHECK(e.message.find("only to platform \"playable\"") != std::string::npos);
+    }
+    SUBCASE("every playable option is refused on another platform") {
+        ExportOptions o = playable_options(tmp, proj);
+        o.platform = "web";
+        o.storeUrl = "";
+        o.hintHand = false;
+        o.maxSeconds = 5;
+        const Error e = refused(o, "/maxSeconds");
+        CHECK(e.message.find("/hintHand") != std::string::npos);
+    }
+    SUBCASE("a store URL that is not a store link") {
+        for (const char* bad : {"javascript:alert(1)", "data:text/html,x", "play.google.com/store", "https://a b", "ftp://x"}) {
+            ExportOptions o = playable_options(tmp, proj);
+            o.iosUrl = bad;
+            refused(o, "/iosUrl");
+        }
+    }
+    SUBCASE("numbers out of range") {
+        ExportOptions o = playable_options(tmp, proj);
+        o.maxSeconds = 601;
+        refused(o, "/maxSeconds");
+        o.maxSeconds = 0;
+        o.hintY = 1.5;
+        refused(o, "/hintPosition");
+        o.hintY = 0.5;
+        o.endCardTitle = std::string(200, 'x');
+        refused(o, "/endCard/title");
+    }
+}
+
+TEST_CASE("export playable: a developer's text cannot end the page's script block") {
+    testing::TempDir tmp;
+    ExportOptions o = playable_options(tmp, make_project(tmp));
+    o.storeUrl = "https://example.com/</script><script>alert(1)</script>";
+    o.endCardText = "</script><!-- \xe2\x80\xa8";
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const std::string html = testing::read_all(stdfs::path(r->outputDir) / "ad-test.html");
+    CHECK(html.find("<script>alert(1)") == std::string::npos);
+    const Json cfg = config_of(html);
+    CHECK(cfg.value("storeUrl", "") == o.storeUrl);
+    CHECK(cfg["endCard"].value("text", "") == o.endCardText);
+}
+
+TEST_CASE("export playable: no store URL is a warning on the networks that need one, and on those that do not it is not") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    {
+        ExportOptions o = playable_options(tmp, proj);
+        o.storeUrl = "";
+        o.network = "unity_ads";
+        auto r = export_project(o);
+        REQUIRE(r.ok());
+        CHECK(mentions(r->warnings, "no store URL"));
+    }
+    {
+        ExportOptions o = playable_options(tmp, proj);
+        o.storeUrl = "";
+        o.network = "meta";
+        auto r = export_project(o);
+        REQUIRE(r.ok());
+        CHECK_FALSE(mentions(r->warnings, "no store URL"));
+    }
+}
+
+TEST_CASE("export playable: the icon of the game is the end card's, unless the option says no") {
+    testing::TempDir tmp;
+    ExportOptions o = playable_options(tmp, make_project(tmp));
+    o.endCardIcon = false;
+    auto r = export_project(o);
+    REQUIRE(r.ok());
+    const Json plain = config_of(testing::read_all(stdfs::path(r->outputDir) / "ad-test.html"));
+    CHECK_FALSE(plain["endCard"].contains("icon"));
+    CHECK(r->playable["endCard"]["icon"] == false);
+}
+
+TEST_CASE("export playable: the command takes the options, and refuses them on another platform") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    CommandRegistry reg;
+    register_export_commands(reg, proj);
+    const CommandInfo* info = reg.info("project.export");
+    REQUIRE(info != nullptr);
+    for (const char* key : {"network", "storeUrl", "iosUrl", "androidUrl", "endCard", "maxSeconds", "hintHand", "hintPosition",
+                            "installButton"}) {
+        CAPTURE(key);
+        REQUIRE(info->inputSchema["properties"].contains(key));
+        CHECK_FALSE(info->inputSchema["properties"][key].value("description", "").empty());
+    }
+    CHECK(info->inputSchema["properties"]["network"].value("description", "").find("unity_ads") != std::string::npos);
+
+    auto web = reg.call("project.export", Json::object({{"platform", "web"}, {"network", "google"}, {"dryRun", true}}));
+    REQUIRE_FALSE(web.ok);
+    CHECK(web.error.dump().find("playable") != std::string::npos);
+
+    auto unknown = reg.call("project.export", Json::object({{"platform", "playable"}, {"network", "unity"}, {"dryRun", true}}));
+    REQUIRE_FALSE(unknown.ok);
+    CHECK(unknown.error.dump().find("unity_ads") != std::string::npos);
+
+    auto card = reg.call("project.export", Json::object({{"platform", "playable"}, {"endCard", Json::object({{"titel", "x"}})}, {"dryRun", true}}));
+    REQUIRE_FALSE(card.ok);
+    CHECK(card.error.dump().find("title") != std::string::npos);
+}

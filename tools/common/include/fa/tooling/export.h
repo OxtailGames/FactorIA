@@ -75,8 +75,23 @@ struct ExportOptions {
     std::string
         platform;  // linux | windows | macos | android | ios | web | playable ("" = the platform running factoria).
                    // playable = one html page for ad networks: built like web with singleFile forced
-    std::string network;   // playable: the ad network (an id of fa::ad_networks()) to check the page against; "" = all
-    std::string outDir;    // parent folder of the export ("" = <projectDir>/build/export)
+    // ---- platform playable only (every other platform refuses them: docs/exporting/EXPORTING_PLAYABLE.md) ----
+    std::string
+        network;  // the ad network (an id of fa::ad_networks()) the page is made for: its install call, its meta tags, its
+    // package (a zip for google and tiktok, one html for the rest); "" = one page that detects the network
+    std::string storeUrl, iosUrl,
+        androidUrl;  // where Install goes (http(s), market: or itms-apps(s) URLs); the page picks the
+                     // iOS or Android one by the device and falls back to storeUrl
+    std::string endCardTitle, endCardText,
+        endCardButton;        // the end card: title (default the game's name), a line under it, the
+                              // button's text (default "Install")
+    bool endCardIcon = true;  // the end card shows the game's icon (factoria.json "icon")
+    int maxSeconds =
+        0;  // the end card comes after this many seconds from the first touch (0 = only when the game ends)
+    bool hintHand = true;              // a pointing hand over the canvas until the first touch
+    double hintX = 0.5, hintY = 0.65;  // where the hand points, as fractions of the page's width and height
+    bool installButton = true;         // a small Install button, always visible after the first touch
+    std::string outDir;                // parent folder of the export ("" = <projectDir>/build/export)
     bool release = false;  // android: builds the release APK/AAB (signed with export.android.signing; without a
                            // keystore it is an error unless allowDebugKey). linux/windows/macos: the game ships as
                            // ONE archive, game.pak, with the scripts as bytecode (export.scriptBytecode). ios: only
@@ -201,7 +216,9 @@ struct ExportProtect {
 
 struct ExportReport {
     std::string platform;  // "playable" for a playable export; empty for the others
-    Json playable;  // playable export: the wrapper, end card and per-network checks (empty object until they land)
+    Json
+        playable;  // playable export: what was written, the network's rules the page follows and `checks` (empty: the size and API
+                   // checks of the network table come later)
     std::string outputDir;  // absolute folder that was written
     std::string mode;       // android/ios: "prebuilt" or "source" (see above); web: where the player came from;
                             // empty for desktop exports

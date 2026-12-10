@@ -193,3 +193,26 @@ if(FA_BUILD_TESTS)
         set_source_files_properties(tests/publish_test.cpp PROPERTIES COMPILE_DEFINITIONS FA_FAKE_STORE_TOOL="$<TARGET_FILE:fa_fake_store_tool>")
     endif()
 endif()
+
+# The playable ad wrapper's logic (platforms/web/playable.html) runs in Node against a fake `mraid`, with Node's own test runner:
+# ctest runs it when Node.js 20 or newer is found and skips it quietly when it is not (the C++ tests of export_playable_test.cpp
+# check the page the export writes either way).
+if(FA_BUILD_TESTS)
+    find_program(FA_NODE_EXECUTABLE node)
+    set(_fa_playable_node_ok FALSE)
+    if(FA_NODE_EXECUTABLE)
+        execute_process(COMMAND ${FA_NODE_EXECUTABLE} -p "process.versions.node.split('.')[0]"
+            OUTPUT_VARIABLE _fa_playable_node_major OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE _fa_playable_node_rc)
+        if(_fa_playable_node_rc EQUAL 0 AND _fa_playable_node_major GREATER_EQUAL 20)
+            set(_fa_playable_node_ok TRUE)
+        endif()
+    endif()
+    if(_fa_playable_node_ok)
+        add_test(NAME playable_wrapper
+            COMMAND ${FA_NODE_EXECUTABLE} --test ${FA_ROOT}/platforms/web/playable.test.mjs
+            WORKING_DIRECTORY ${FA_ROOT})
+        set_tests_properties(playable_wrapper PROPERTIES TIMEOUT 120 LABELS "tooling")
+    else()
+        message(STATUS "FactorIA: Node.js 20+ not found, the playable wrapper tests (platforms/web/playable.test.mjs) are skipped")
+    endif()
+endif()

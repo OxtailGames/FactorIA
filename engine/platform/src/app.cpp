@@ -768,6 +768,20 @@ void app_show_keyboard(bool show) { mobile_show_keyboard(show); }
 EdgeInsets app_safe_insets() { return g.insets; }
 void app_vibrate(float seconds) { mobile_vibrate(seconds); }
 
+#if defined(__EMSCRIPTEN__)
+// clang-format off
+EM_JS(void, fa_web_playable_event, (int install, int won), {
+    if (typeof window.faPlayable === 'function') {
+        try { window.faPlayable(install ? 'install' : 'end', install ? '' : (won ? 'won' : 'lost')); }
+        catch (e) { console.warn('faPlayable: ' + e); }
+    }
+});
+// clang-format on
+void app_playable_event(bool install, bool won) { fa_web_playable_event(install ? 1 : 0, won ? 1 : 0); }
+#else
+void app_playable_event(bool, bool) {}
+#endif
+
 bool app_is_fullscreen() { return app_is_mobile() || sapp_is_fullscreen(); }
 void app_set_fullscreen(bool on) {
     if (!app_is_mobile() && sapp_is_fullscreen() != on) sapp_toggle_fullscreen();
