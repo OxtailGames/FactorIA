@@ -41,6 +41,12 @@ Vec2 Editor::image_size_of(const std::string& path) {
     return entry.size;
 }
 
+DebugView Editor::viewport_view_shown() {
+    const DebugView mine = viewport_view_effective(viewportView_, play_ == PlayState::Edit);
+    if (mine != DebugView::None || !engine_ || !engine_->renderer()) return mine;
+    return engine_->renderer()->debug_view();  // one an AI set with render.debug_view shows in the viewport too
+}
+
 bool Editor::primary_is_ortho() {
     bool ortho = true;
     if (!engine_) return true;
@@ -536,6 +542,15 @@ void Editor::draw_viewport() {
     }
     anim_draw_record_frame(dl, imgMin, sz);
     timeline_draw_overlay(dl, imgMin, sz);
+    // The viewport's debug view (View > Viewport view): its name in the bottom left corner (the counting views paint their own legend in
+    // the top left one), with the note of the RGBA8 fallback.
+    if (const DebugView shownView = viewport_view_shown(); shownView != DebugView::None) {
+        const std::string label = viewport_view_label(shownView, r->debug_view_precision());
+        const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
+        const ImVec2 p0(imgMin.x + 6, imgMin.y + sz.y - ts.y - 12);
+        dl->AddRectFilled(p0, ImVec2(p0.x + ts.x + 10, p0.y + ts.y + 6), IM_COL32(0, 0, 0, 170), 3.0f);
+        dl->AddText(ImVec2(p0.x + 5, p0.y + 3), IM_COL32(255, 255, 255, 235), label.c_str());
+    }
     dl->PopClipRect();
 
     ImGui::End();

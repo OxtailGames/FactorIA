@@ -1910,20 +1910,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");
-            auto name_of = [](DebugView v) {
-                return v == DebugView::Depth           ? "depth"
-                       : v == DebugView::Normals       ? "normals"
-                       : v == DebugView::Ao            ? "ao"
-                       : v == DebugView::Cascades      ? "cascades"
-                       : v == DebugView::Occlusion     ? "occlusion"
-                       : v == DebugView::MotionVectors ? "motionVectors"
-                       : v == DebugView::Albedo        ? "albedo"
-                       : v == DebugView::Material      ? "material"
-                       : v == DebugView::Overdraw      ? "overdraw"
-                       : v == DebugView::Cost          ? "cost"
-                       : v == DebugView::UvDensity     ? "uvDensity"
-                                                       : "none";
-            };
+            auto name_of = [](DebugView v) { return debug_view_name(v); };
             // The schema (enum) already turned a value that is not a string, or not one of the three, into an
             // invalid_arguments error with a did-you-mean hint before this runs.
             const bool set = a.is_object() && a.contains("view");
@@ -1933,19 +1920,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                                    "No renderer: the engine runs with graphics=false, so there is nothing to show.",
                                    "Run with graphics (headless needs Mesa/EGL on Linux), not graphics=false.");
             const DebugView previous = I.renderer->debug_view();
-            if (set)
-                I.renderer->set_debug_view(wanted == "depth"           ? DebugView::Depth
-                                           : wanted == "normals"       ? DebugView::Normals
-                                           : wanted == "ao"            ? DebugView::Ao
-                                           : wanted == "cascades"      ? DebugView::Cascades
-                                           : wanted == "occlusion"     ? DebugView::Occlusion
-                                           : wanted == "motionVectors" ? DebugView::MotionVectors
-                                           : wanted == "albedo"        ? DebugView::Albedo
-                                           : wanted == "material"      ? DebugView::Material
-                                           : wanted == "overdraw"      ? DebugView::Overdraw
-                                           : wanted == "cost"          ? DebugView::Cost
-                                           : wanted == "uvDensity"     ? DebugView::UvDensity
-                                                                       : DebugView::None);
+            if (set) I.renderer->set_debug_view(debug_view_from_name(wanted).value_or(DebugView::None));
             const DebugView now = I.renderer->debug_view();
             Json out = Json::object({{"view", name_of(now)}, {"previous", name_of(previous)}});
             if (now == DebugView::Overdraw || now == DebugView::Cost || now == DebugView::UvDensity) {

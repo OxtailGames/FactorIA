@@ -70,6 +70,7 @@
 #include "foliage_ui.h"
 #include "terrain_ui.h"
 #include "timeline_ui.h"
+#include "viewport_view.h"
 #include "editor_tools.h"
 #include "export_job.h"
 #include "phone_model.h"
@@ -1411,6 +1412,11 @@ public:
     bool vpMouseCaptured_[3] = {false, false, false};
     bool showColliders_ = true;
     bool showNav_ = false;  // draw the NavMesh3D walkable cells (Window > Show navmesh)
+    // View > Viewport view (viewport_view.h): the renderer's debug view the viewport draws while the scene is edited. Saved with the layout (the
+    // [FactorIAEditor][Panels] section of the ini, ViewportView=<name>), not per project: no other View toggle is saved with a project.
+    DebugView viewportView_ = DebugView::None;
+    DebugView
+    viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
     // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id
     struct ProbeGizmoCache {
         std::uint64_t key = 0;
@@ -2212,6 +2218,7 @@ public:
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
+    void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);

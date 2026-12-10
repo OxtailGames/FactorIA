@@ -1216,6 +1216,9 @@ void Editor::on_frame(double dt) {
         } else if (slicing) {
             // a sliced game.step/project.test owns the simulation: extra frames would change its result
         } else {
+            // The viewport's debug view (View > Viewport view) holds for this frame only: a capture outside it is the lit picture.
+            const ViewportViewScope viewScope(engine_->renderer(),
+                                              viewport_view_effective(viewportView_, play_ == PlayState::Edit));
             engine_->frame(dt);
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
@@ -1916,15 +1919,18 @@ void Editor::register_layout_settings() {
         Editor* ed = static_cast<Editor*>(handler->UserData);
         int mask = 0;
         float h = 0;
+        char view[32] = {0};
         if (std::sscanf(line, "Open=%d", &mask) == 1)
             ed->set_panels_mask(mask);
+        else if (std::sscanf(line, "ViewportView=%31s", view) == 1)
+            ed->viewportView_ = debug_view_from_name(view).value_or(DebugView::None);
         else if (std::sscanf(line, "AiInputHeight=%f", &h) == 1)
             ed->aiInputH_ = std::max(0.0f, h);
     };
     h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
         const Editor* ed = static_cast<const Editor*>(handler->UserData);
-        out->appendf("[%s][Panels]\nOpen=%d\nAiInputHeight=%.0f\n\n", handler->TypeName, ed->panels_mask(),
-                     ed->aiInputH_);
+        out->appendf("[%s][Panels]\nOpen=%d\nAiInputHeight=%.0f\nViewportView=%s\n\n", handler->TypeName,
+                     ed->panels_mask(), ed->aiInputH_, debug_view_name(ed->viewportView_));
     };
     ImGui::AddSettingsHandler(&h);
 }
