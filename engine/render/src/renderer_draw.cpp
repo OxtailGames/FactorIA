@@ -47,6 +47,12 @@ inline bool lighting3d_on() { return feature_on(player_features(), Feature::Ligh
 inline bool terrain_on() { return feature_on(player_features(), Feature::Terrain); }
 // PostFx3D: SSAO, SSR, depth of field, motion blur, TAA, volumetric fog, contact shadows, subsurface scattering.
 inline bool postfx3d_on() { return feature_on(player_features(), Feature::PostFx3D); }
+// RayTracing: the ray tracing scene, the traced shadows, reflections, AO, GI and translucency and the path tracer.
+inline bool raytracing_on() { return feature_on(player_features(), Feature::RayTracing); }
+// Upscalers: the temporal upscaler, MetalFX, the vendor SDKs (and Ray Reconstruction), frame generation. The spatial upscaler stays.
+inline bool upscalers_on() { return feature_on(player_features(), Feature::Upscalers); }
+// CustomShaders: the materials of sprites, sky and post passes written by the game.
+inline bool customshaders_on() { return feature_on(player_features(), Feature::CustomShaders); }
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -706,13 +712,13 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
         graph.set_pass_hooks(std::move(hooks));
     }
     graph.clear();
-    rtScene.begin_graph();
+    if (raytracing_on()) rtScene.begin_graph();
     jobContexts.clear();
     postCams.clear();
     frameJobs.clear();
     jobImages.clear();
     release_idle_ldr_targets();
-    customPost.sweep_history(frameSerial);
+    if (customshaders_on()) customPost.sweep_history(frameSerial);
     ++frameSerial;
     framePost = countPost;
     if (countPost) ++postSerial;
@@ -817,6 +823,17 @@ bool Renderer::Impl::decide_hud_at_output(World& world) {
     if (!fc) return false;  // no camera draws a pixel: the items are drawn where they always were
     const bool glows = fc->bloom.enabled && fc->bloom.intensity > 0.0f && fc->bloom.screenSpace && !anyFinal;
     return !glows && ensure_hud_output(anyFinal, filter, false);
+}
+
+// CustomShaders (M89): a player without it draws no custom post pass; each material is named once (Assets::note_failure keeps
+// one error per path), and the picture is drawn without the pass.
+static void note_custom_post_cut(Assets& assets, const PostStack& stack) {
+    for (const CustomPostPass& p : stack.custom) {
+        if (!p.enabled || p.material.empty()) continue;
+        const Error why = feature_unavailable_error("Custom post pass material '" + p.material + "'",
+                                                    Feature::CustomShaders, "the entry from PostProcess.customPasses");
+        assets.note_failure("material-feature", p.material, why.message, why.hint);
+    }
 }
 
 // The constants of the kernels that shade what a ray hits (rt_hit.hlsli): the sun the lit pass shadows, else the brightest directional light (rank 0
@@ -983,7 +1000,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         }
         // M76-P4: the temporal upscaler resolves this camera's jittered picture into the output image (renderer_taa.h, TaaFx::upscale), so the
         // camera's own TemporalAA is not drawn (its fields still tune the upscaler). One history, one resolve: the camera is the frame's only one.
-        if (temporalFrame && !plan.view && framePost) {
+        if (upscalers_on() && temporalFrame && !plan.view && framePost) {
             const std::uint64_t scene =
                 std::hash<std::string>{}(world.scene_path()) * 1099511628211ull + world.scene_generation();
             upscaleTaa = make_upscale_taa_plan(fr.cam, fr.cam.postStack.get(), framePost, !taa.upscale_unavailable(),
@@ -1010,8 +1027,13 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         }
         // The custom post passes (renderer_custom_post.h): the materials of PostProcess.customPasses that built. One
         // that did not is left out here, named in stats.materialFallbacks and logged once.
-        if (fr.cam.postStack && fr.cam.postStack->has_custom())
-            pp.custom = make_custom_post_plan(*fr.cam.postStack, *assets, stats.materialFallbacks, warnedCustomPass);
+        if (fr.cam.postStack && fr.cam.postStack->has_custom()) {
+            if (customshaders_on())
+                pp.custom =
+                    make_custom_post_plan(*fr.cam.postStack, *assets, stats.materialFallbacks, warnedCustomPass);
+            else
+                note_custom_post_cut(*assets, *fr.cam.postStack);
+        }
         // What the passes that read their own output of the frame before need to know (renderer_custom_post.h,
         // CustomHistoryFrame). The scene's hash only matters to a pass that keeps a history: a frame without one does
         // not hash the path.
@@ -1099,7 +1121,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // A capture through a camera (Renderer::capture_camera): the custom passes of the camera's stack over the picture,
     // and nothing else of the stack. Their history is the capture's own (plan.history), their prepass the camera's
     // (plan_prepass).
-    if (plan.view && plan.customPost && fr.wantWorld && fr.cam.postStack && fr.cam.postStack->has_custom()) {
+    if (customshaders_on() && plan.view && plan.customPost && fr.wantWorld && fr.cam.postStack &&
+        fr.cam.postStack->has_custom()) {
         PostPlan& pp = ctx.postPlan;
         pp = PostPlan{};
         pp.sceneLinear = fr.linear;
@@ -1112,7 +1135,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     if (draws && upscaleTaa.on && !plan.view) ctx.postPlan.request_velocity();
     // DLSS Ray Reconstruction (M78-P4c) is told the albedo, the roughness and the normal of every pixel: this frame has them from the G-buffer when
     // the setting is on and the machine and the frame can run it (run_rr_guides decides again, with the frame's size and format).
-    if (draws && upscaleTaa.on && !plan.view && upscaler.rayReconstruction && !rrFailed &&
+    if (upscalers_on() && draws && upscaleTaa.on && !plan.view && upscaler.rayReconstruction && !rrFailed &&
         render::vendor_impl_index(upscaleImpl) == 0 && gpu.has_device() && rr_probe().available)
         ctx.postPlan.request_gbuffer();
     lastJobNeedsVelocity = ctx.postPlan.needsVelocity;
@@ -1185,16 +1208,16 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Ray traced hard shadows (M79-P2a-1) read the prepass too: the camera whose meshes are the ray tracing scene's, with a sun that casts.
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
-    const bool wantRtShadow = draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster && ctx.doShadows &&
-                              ctx.cascades > 0 && rtSettings.shadows != render::RtShadows::Off;
+    const bool wantRtShadow = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster &&
+                              ctx.doShadows && ctx.cascades > 0 && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtShadow) ctx.postPlan.needsDepth = true;
     // Ray traced shadows of point, spot and area lights (M79-P2a-3) read the prepass too. They need no sun: the lights the maps were planned for (shadow_bounds)
     // are the candidates, and a frame whose shadows are off (no map placed: nothing receives) traces none.
-    const bool wantRtLocal = draws && !fr.cam.studio && ctx.rtCollected && ctx.doShadows && !ctx.localInputs.empty() &&
-                             rtSettings.shadows != render::RtShadows::Off;
+    const bool wantRtLocal = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && ctx.doShadows &&
+                             !ctx.localInputs.empty() && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtLocal) ctx.postPlan.needsDepth = true;
     // Ray traced reflections (M79-P3a-1) read the prepass and the thin G-buffer's roughness, metalness and albedo.
-    const bool wantRtReflect = draws && !fr.cam.studio && ctx.rtCollected && rtSettings.reflections;
+    const bool wantRtReflect = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && rtSettings.reflections;
     if (wantRtReflect) {
         ctx.postPlan.needsDepth = true;
         ctx.postPlan.request_gbuffer();
@@ -1202,18 +1225,20 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Ray traced ambient occlusion (M79-P2b) reads the prepass with its normals, from the camera that has the scene's meshes. It draws in place of the
     // camera's SSAO (the radius and the intensity of the SSAO stay), so it is asked for by the setting alone; a camera that cannot make the prepass
     // keeps whatever the stack has.
-    const bool wantRtAo = draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && rtSettings.ao;
+    const bool wantRtAo =
+        raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && rtSettings.ao;
     if (wantRtAo) ctx.postPlan.needsDepth = ctx.postPlan.needsNormals = true;
     // Per-pixel ray traced GI (M79-P4b-1) reads the prepass with its normals, from the camera that has the scene's meshes.
-    const bool wantRtGiPixel = draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && rtSettings.enabled &&
-                               rtSettings.gi == render::RtGi::PerPixel;
+    const bool wantRtGiPixel = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
+                               rtSettings.enabled && rtSettings.gi == render::RtGi::PerPixel;
     if (wantRtGiPixel) ctx.postPlan.needsDepth = ctx.postPlan.needsNormals = true;
     // Ray traced translucency (M79-P3b) reads the prepass: the glass in view (a transmissive mesh) is what it traces. A job with none asks for nothing.
-    const bool wantRtTranslucency = draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
+    const bool wantRtTranslucency = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
                                     rtSettings.translucency && transmissive_mesh_count(ctx) > 0;
     if (wantRtTranslucency) ctx.postPlan.needsDepth = true;
     // The path tracer (M79-P5a) reads the prepass: the surface the raster hides is not drawn over.
-    const bool wantPathTrace = draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && ptSettings.enabled;
+    const bool wantPathTrace =
+        raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && ptSettings.enabled;
     if (wantPathTrace) ctx.postPlan.needsDepth = true;
     // Subsurface scattering (M73.5): a camera with an opaque mesh that scatters asks for the prepass (the shader keeps only the surface the camera sees)
     // and for the images and programs of the passes. A camera that cannot make them draws the meshes as they are.
@@ -1308,7 +1333,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     }
     // The signals Ray Reconstruction denoises (M79-P4b-2). Asked once, here, before the kernels and the denoisers are declared. The camera the upscaler
     // resolves is the one with a jittered temporal plan (`upscaleTaa.on`, the frame's only one); another camera keeps its denoisers.
-    {
+    // Without Upscalers there is no Ray Reconstruction (and without RayTracing no signal to take): ctx.rr stays empty.
+    if (upscalers_on() && raytracing_on()) {
         const bool upscaleCamera = draws && upscaleTaa.on && !plan.view;
         RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want);
         if (r.asked && (upscaleCamera || !rrSignalsDeclared)) {
@@ -1437,7 +1463,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     auto& blended = ctx.blended;
     fr.anyFlash = world.feel().any_flash();
     if (!fr.wantWorld) return;
-    if (!renderScene.built() || renderScene.scope() != fr.scopeRoot) {
+    if (mesh3d_on() && (!renderScene.built() || renderScene.scope() != fr.scopeRoot)) {
         if (lighting3d_on())
             probes_build_volumes(
                 world);  // the boxes the meshes pick their reflection probes from (fill_probe_fs reads the same list)
@@ -1735,7 +1761,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     };
     rjobs::stable_sort("render.sort_blended", blended, farther, kParallelMeshes * 4, kMeshGrain * 4);
     // The ray tracing scene (rt_scene.h): the main camera's items, every one of them (the ones outside the view too: a ray may hit them).
-    if (lodMainJob && rtScene.active() && !rtScene.collected()) {
+    if (raytracing_on() && lodMainJob && rtScene.active() && !rtScene.collected()) {
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
         ctx.rtCollected = true;
     }
@@ -3264,7 +3290,7 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     d.mat = mi.material && mi.material->ok && !lacks ? mi.material : nullptr;
     // A part whose standard material has alphaMode "clip" (glTF MASK) is drawn with the engine's clip programs; a material of the
     // MeshRenderer takes precedence (its own alphaMode decides). null when the GPU rejected them: the part is drawn opaque.
-    if (!d.mat && !d.error && part.alphaClip) {
+    if (mesh3d_on() && !d.mat && !d.error && part.alphaClip) {
         d.mat = clipMaterial.get(gpu.device());
         d.clip = d.mat != nullptr;
     }
@@ -3596,6 +3622,13 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
 MaterialAsset* Renderer::Impl::sky_material(const SceneSettings& ss) {
     if (ss.skyMaterial.empty()) {
         warnedSkyMaterial.clear();
+        return nullptr;
+    }
+    // CustomShaders (M89): the slim player has no material programs; the gradient is drawn, and the material is named once.
+    if (!customshaders_on()) {
+        const Error why = feature_unavailable_error("SceneSettings.skyMaterial '" + ss.skyMaterial + "'",
+                                                    Feature::CustomShaders, "skyMaterial from the scene settings");
+        assets->note_failure("material-feature", ss.skyMaterial, why.message, why.hint);
         return nullptr;
     }
     MaterialAsset* m = assets->material(ss.skyMaterial);
@@ -4615,8 +4648,8 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
 void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
     ctx.doDebugView = false;
     ctx.debugUnit = 1.0f;
-    if (!is_counting_view(debugView) || ctx.plan.view || ctx.plan.gi || !ctx.fr.wantWorld || ctx.camPx.w < 1 ||
-        ctx.camPx.h < 1 || !gpu.prepass_view_ready())
+    if (!mesh3d_on() || !is_counting_view(debugView) || ctx.plan.view || ctx.plan.gi || !ctx.fr.wantWorld ||
+        ctx.camPx.w < 1 || ctx.camPx.h < 1 || !gpu.prepass_view_ready())
         return;
     const bool floats = gpu.debug_view_float_counts();
     ctx.debugUnit = floats ? 1.0f : (debugView == DebugView::UvDensity ? 1.0f / 8.0f : 8.0f / 255.0f);
@@ -5176,7 +5209,7 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
         const bool plain = qb.plain && !fogOn;  // the lean program has no fog
         // A sprite material that built draws with its own programs (quad, quad_plain: the ones of its twin); one that
         // did not (the error material) draws with the built-in programs, its quads already tinted magenta by flatten().
-        const MaterialUse* use = qb.use && !qb.use->error ? qb.use : nullptr;
+        const MaterialUse* use = customshaders_on() && qb.use && !qb.use->error ? qb.use : nullptr;
         // A material that built has both programs (the build fails otherwise): quad_plain for a plain batch.
         const MaterialProgram* prog = use ? &use->material->programs[plain ? 1 : 0] : nullptr;
         // The instanced params of the material travel in vertex buffer 1, one value per vertex, written by flatten()
@@ -5835,7 +5868,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     };
     // The ray tracing scene's acceleration structures (rt_scene.h): built before any pass of the job, so what a later package's effect reads
     // (the TLAS, the record buffer) is there. A side effect: nothing in this graph reads what it makes yet.
-    if (ctx.rtCollected)
+    if (raytracing_on() && ctx.rtCollected)
         add(
             "rt-accel", {}, {},
             [this](const PassContext& c) {
@@ -5845,7 +5878,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // The GI probes updated by rays (renderer_gi.cpp, gi_plan, after the jobs) order their pass after this one and shade a hit with this job's sun.
     // Only the job that collected the scene (the main camera's: rtScene.collect runs once a frame) names the pass and the sun; a later job
     // with rtCollected set (there is none today) must not replace them.
-    if (ctx.rtCollected && rtSettings.gi == render::RtGi::Probes && !rtGiHitValid) {
+    if (raytracing_on() && ctx.rtCollected && rtSettings.gi == render::RtGi::Probes && !rtGiHitValid) {
         RtEffectRequest hitOnly;
         fill_rt_hit_request(ctx, hitOnly);
         rtGiHit = hitOnly.hit;
@@ -6113,7 +6146,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // denoiser the device refuses is said once and leaves the cascades in place.
     ctx.rtShadow.img = nullptr;
     ResourceId rtShadowRes;
-    if (ctx.rtShadow.want && ctx.postPlan.prepass.valid() && rtScene.active()) {
+    if (raytracing_on() && ctx.rtShadow.want && ctx.postPlan.prepass.valid() && rtScene.active()) {
         const bool soft = rtSettings.shadows == render::RtShadows::Soft;
         RtEffectRequest req;
         req.kernel = "rt_shadow";
@@ -6201,7 +6234,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // device refuses is said once and leaves the shadow maps in place (the lights keep their maps; shadow_pass leaves them undrawn only when the
     // passes are valid).
     ctx.rtLocal.traced = false;
-    if (ctx.rtLocal.want && ctx.postPlan.prepass.valid() && rtScene.active()) {
+    if (raytracing_on() && ctx.rtLocal.want && ctx.postPlan.prepass.valid() && rtScene.active()) {
         const bool anySoft = [&] {
             for (int s = 0; s < ctx.rtLocal.pick.count; ++s) {
                 const render::RtLocalLight& l = ctx.rtLocal.params.lights[s];
@@ -6317,7 +6350,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // image keeps the screen-space reflections and the probes, said once.
     ctx.postPlan.rtReflectImg = nullptr;
     ctx.postPlan.rtReflectRes = ResourceId{};
-    if (ctx.rtReflect.want && ctx.postPlan.prepass.valid() && ctx.postPlan.gbufferAlbedo.valid() &&
+    if (raytracing_on() && ctx.rtReflect.want && ctx.postPlan.prepass.valid() && ctx.postPlan.gbufferAlbedo.valid() &&
         ctx.postPlan.gbufferMaterial.valid() && rtScene.active()) {
         RtEffectRequest req;
         req.kernel = "rt_reflect";
@@ -6424,7 +6457,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     ctx.rtAo.on = false;
     ctx.ssaoApply = SsaoApply{};
     // The apply is the screen-space occlusion's: a GPU that cannot draw it (no RGBA16F targets that blend, or its shaders failed) keeps neither.
-    if (ctx.rtAo.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active() &&
+    if (raytracing_on() && ctx.rtAo.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active() &&
         !Ssao::apply_available(gpu)) {
         if (!rtWarnedAo) {
             rtWarnedAo = true;
@@ -6434,7 +6467,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 "targets that blend, and the occlusion shaders): no ambient occlusion is drawn. Hint: set "
                 "render.rayTracing.ao to false to silence this.");
         }
-    } else if (ctx.rtAo.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active()) {
+    } else if (raytracing_on() && ctx.rtAo.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active()) {
         const SsaoSettings aoS = ssao_rt_settings(ctx.postPlan.ssao);
         RtEffectRequest req;
         req.kernel = "rt_ao";
@@ -6505,12 +6538,12 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     ctx.giPixel.img = nullptr;
     ctx.giPixel.on = ctx.giPixel.denoised = false;
     ctx.giPixel.res = ResourceId{};
-    if (ctx.giPixel.want && !(ctx.doMainPass && ctx.postPlan.prepass.valid()))
+    if (raytracing_on() && ctx.giPixel.want && !(ctx.doMainPass && ctx.postPlan.prepass.valid()))
         rtGiPixelFrame.why = !ctx.doMainPass
                                  ? "this camera does not draw the main pass this frame, so there is no picture to light"
                                  : "the prepass of this camera was not made this frame (its depth and normals are what "
                                    "the rays start from)";
-    if (ctx.giPixel.want && ctx.doMainPass && ctx.postPlan.prepass.valid()) {
+    if (raytracing_on() && ctx.giPixel.want && ctx.doMainPass && ctx.postPlan.prepass.valid()) {
         RtEffectRequest req;
         req.kernel = "rt_gi_pixel";
         req.effect = "gipixel";
@@ -6612,7 +6645,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // refraction copy. A device that refuses the kernel or the image leaves the screen-space refraction, said once.
     ctx.rtTranslucency.img = nullptr;
     ctx.rtTranslucency.res = ResourceId{};
-    if (ctx.rtTranslucency.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active()) {
+    if (raytracing_on() && ctx.rtTranslucency.want && ctx.doMainPass && ctx.postPlan.prepass.valid() &&
+        rtScene.active()) {
         RtEffectRequest req;
         req.kernel = "rt_refract";
         req.effect = "translucency";
@@ -6651,12 +6685,12 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // image over the opaque picture. A device that refuses the kernel or the image keeps the raster picture, said once.
     ctx.pathTrace.img = nullptr;
     ctx.pathTrace.res = ResourceId{};
-    if (ptSettings.enabled) {
+    if (raytracing_on() && ptSettings.enabled) {
         ptState.status.active = false;
         ptState.status.failure
             .clear();  // the last camera's refusal of this frame (render.pathtrace); plan_job reads each camera's own
     }
-    if (ctx.pathTrace.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active()) {
+    if (raytracing_on() && ctx.pathTrace.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active()) {
         RtEffectRequest req;
         req.kernel = "rt_pathtrace";
         req.effect = "pathtrace";
@@ -6839,7 +6873,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // A capture through a camera: its custom passes run over the picture the main pass drew, in the order of their
     // places, as one chain (a view job has no final pass to cut). The picture is the view's resolved image, as the
     // game's is for the bloom.
-    if (plan.customPost && plan.target && ctx.postPlan.custom.any()) {
+    if (customshaders_on() && plan.customPost && plan.target && ctx.postPlan.custom.any()) {
         const BloomTarget dst{ctx.msaa ? plan.target->resolveColorAtt : plan.target->colorAtt, gpu::View{}, 1};
         customPost.add_passes(graph, transient_targets(), gpu, sceneFx, ctx.postPlan.custom,
                               (1u << kPostSlotCount) - 1u, ctx.postPlan.rect, physW, physH, game, plan.target->texView,
@@ -6878,7 +6912,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         upscaleVelocity = VelocityRef{};
         upscaleReactive = PrepassRef{};
         upscaleGbufAlbedo = upscaleGbufMaterial = PrepassRef{};
-        if ((upscaleImpl == render::UpscaleImpl::Temporal || upscaleImpl == render::UpscaleImpl::MetalFx ||
+        if (upscalers_on() &&
+            (upscaleImpl == render::UpscaleImpl::Temporal || upscaleImpl == render::UpscaleImpl::MetalFx ||
              render::vendor_impl_index(upscaleImpl) >= 0) &&
             upscaleTaa.on && !postCams.empty()) {
             const PostPlan& cam0 = postCams.front()->postPlan;
@@ -6915,11 +6950,12 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         // as the picture is: a generated frame between two graded ones is graded too) and the dispatch comes after the filter, with the
         // filtered image as the picture shown.
         const render::FrameGenPassPlan fgPlan = render::plan_framegen_passes(
-            framegen.wants_dispatch() && temporalFrame && upscaleTaa.on && !postCams.empty(), ctx.hudOut);
+            upscalers_on() && framegen.wants_dispatch() && temporalFrame && upscaleTaa.on && !postCams.empty(),
+            ctx.hudOut);
         ResourceId hudlessRes;
         if (!fgPlan.copyHudless && hudlessTarget.color.id && ++hudlessIdleFrames >= kOutputIdleFrames)
             destroy_target(gpu.device(), hudlessTarget);  // the copy has not been needed for a while
-        if (fgPlan.copyHudless) {
+        if (upscalers_on() && fgPlan.copyHudless) {
             hudlessIdleFrames = 0;
             if (ensure_output_target(hudlessTarget, "output-hudless",
                                      filterOn ? gpu.display_format() : outTarget.format.color, false)) {
@@ -6932,7 +6968,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             }
         }
         // A frame without the copy it needs is not handed over (the hudless image is not the picture with the items).
-        const bool dispatchFrame = fgPlan.dispatch && (!fgPlan.copyHudless || hudlessRes.valid());
+        const bool dispatchFrame = upscalers_on() && fgPlan.dispatch && (!fgPlan.copyHudless || hudlessRes.valid());
         auto add_framegen = [&](ResourceId shownRes) {
             if (!dispatchFrame) return;
             std::vector<ResourceId> reads{shownRes};
@@ -7092,7 +7128,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     };
     auto custom_slot = [&](PostSlot slot) {
         for (DrawContext* c : postCams) {
-            if (!c->postPlan.custom.any_in(slot)) continue;
+            if (!customshaders_on() || !c->postPlan.custom.any_in(slot)) continue;
             customPost.add_passes(graph, transient_targets(), gpu, sceneFx, c->postPlan.custom, 1u << int(slot),
                                   c->postPlan.rect, physW, physH, game, gameTarget.texView, game_dst(),
                                   gpu.scene_format(), c->postPlan.prepass, c->postPlan.sceneLinear, fr.time,
@@ -7304,7 +7340,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         // The custom passes of the display-referred places in `slots`, on the picture `at` (where the pieces before
         // them left it).
         auto custom_here = [&](const DrawContext* c, std::uint32_t slots, const Where& at) {
-            if (slots == 0) return;
+            if (!customshaders_on() || slots == 0) return;
             const bool onMid = at.mid >= 0;
             const Target& pic = onMid ? ldrMid[at.mid] : gameTarget;
             const BloomTarget to = onMid ? BloomTarget{pic.colorAtt, gpu::View{}, 1} : game_dst();

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/bounds.h"
@@ -1133,8 +1134,10 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
         // A material with "buffers" draws the sprite's quad Sprite.instances times; one that does not fit its buffers
         // draws nothing (said once, with the entity). Checked here, on the main thread: the buffers are looked up in
         // the renderer's Compute.
-        if (s.instances > 0 ||
-            (p.material.use && !p.material.use->error && !p.material.use->material->buffers.empty())) {
+        // Without CustomShaders (M89) there is no material (Assets answers none) and instances draws the one normal quad.
+        if (feature_on(player_features(), Feature::CustomShaders) &&
+            (s.instances > 0 ||
+             (p.material.use && !p.material.use->error && !p.material.use->material->buffers.empty()))) {
             const MeshBufferUse bu = resolve_sprite_buffers(assets, f.compute, e, s, p.material.use);
             if (bu.skip) {
                 sl.state = State::Skip;
