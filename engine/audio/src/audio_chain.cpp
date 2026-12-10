@@ -8,6 +8,7 @@
 #include "fa/audio/analysis.h"
 #include "fa/audio/audio_doc.h"
 #include "fa/audio/convert.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "sfx_math.h"
@@ -87,6 +88,11 @@ Buf load_source(const AudioSourceRef& src, Context& ctx, int depth, std::uint64_
     const std::string lower = to_lower(src.path);
     Buf buf;
     if (ends_with(lower, ".sfx.json")) {
+        if (!feature_on(player_features(), Feature::GenerativeAudio)) {
+            const Error e = feature_unavailable_error("the sound patch '" + src.path + "'", Feature::GenerativeAudio,
+                                                      "it from the audio document");
+            fail(e.message, e.hint);
+        }
         std::vector<SfxIssue> issues;
         auto patch = load_sfx(src.path, &issues);
         if (!patch)
