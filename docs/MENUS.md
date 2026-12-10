@@ -132,6 +132,10 @@ kit's current one or `differs`, and `differs` counts in `summary.kit`. The parts
 (a part counts when one of its own files exists, plus the parts it needs), so a copy made with `{"parts":["main-menu"]}`
 is compared with the pruned files it got. Run `project.add_menu_kit` with the same `parts` you copied: it records the
 files that are identical (a file the game has changed is kept and gets no record, so it shows as `game_changed`).
+Without a lock, `project.add_menu_kit` (without `overwrite`) does not record a file that differs from the kit's, so it
+stays unrecorded: to bring it under the lock, restore the kit's file first or re-copy with `overwrite: true`. A part
+that leaves no file of its own (`textSpeed`) or whose files you deleted is tried with and without, so it does not make
+the files it prunes look different.
 `project.add_menu_kit` refuses to run when `menu-kit.lock.json` exists but is not a lock (not JSON, or another `format`):
 fix or delete it. A part added later can change how a file is pruned, which shows as `kit_changed` too.
 Texts in `locales/*.json` are not tracked: the kit only adds keys the game lacks and never replaces one.

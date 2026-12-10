@@ -613,7 +613,33 @@ Json menu_kit_status(const std::string& projectDir) {
                 }
                 const std::string guide = "docs.read {\"name\":\"menu-kit/" + rel + "\"} shows the kit's file";
                 if (!hasManifest) {
-                    status = gameHash == kitHash ? "identical" : "differs";
+                    bool same = gameHash == kitHash;
+                    if (!same) {
+                        // Parts that leave no file of their own (textSpeed) or whose files were deleted still change this
+                        // file through pruning and kit markers: try it with and without each of them (a few combinations,
+                        // in a fixed order) and accept the first that equals the game's file.
+                        std::vector<std::string> open;
+                        const std::string raw = bundled_read(std::string(kKitRoot) + rel).value_or("");
+                        for (const Part& other : *kit) {
+                            if (wanted.count(other.name)) continue;
+                            if (p.prunes.count(other.name) || raw.find("// @kit:" + other.name) != std::string::npos)
+                                open.push_back(other.name);
+                        }
+                        if (open.size() > 10) open.resize(10);
+                        for (unsigned mask = 1; !same && mask < (1u << open.size()); ++mask) {
+                            std::set<std::string> variant = wanted;
+                            for (std::size_t i = 0; i < open.size(); ++i)
+                                if (mask & (1u << i)) variant.insert(open[i]);
+                            auto alt = kit_text(p, rel, variant);
+                            if (!alt.ok()) continue;
+                            same = text_hash(alt->text) == gameHash;
+                            if (!same && alt->scene) {
+                                auto doc = parse_json(current, rel);
+                                same = doc.ok() && *doc == alt->doc;
+                            }
+                        }
+                    }
+                    status = same ? "identical" : "differs";
                     if (status == "differs")
                         edit =
                             "It differs from the kit's file, and without a lock nobody can say which side changed it. "

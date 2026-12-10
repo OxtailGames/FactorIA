@@ -789,3 +789,38 @@ TEST_CASE("the kit's display screen modes are the engine's") {
               "text");  // the one mode a later package of the engine adds: the page offers it when its row says yes
     }
 }
+
+TEST_CASE("menu_kit_status: a lockless copy of every part, and one with parts that leave no file, is identical") {
+    // Every part (textSpeed has no file of its own: only the options prefab shows it).
+    const std::string all = new_game("allparts");
+    add(all);
+    stdfs::remove(stdfs::path(all) / "menu-kit.lock.json");
+    fa::Json st = fa::menu_kit_status(all);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "prefabs/ui/options.prefab.json") == "identical");
+
+    // main-menu with textSpeed.
+    const std::string sub = new_game("subset2");
+    add(sub, {"main-menu", "textSpeed"});
+    stdfs::remove(stdfs::path(sub) / "menu-kit.lock.json");
+    st = fa::menu_kit_status(sub);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "prefabs/ui/options.prefab.json") == "identical");
+
+    // Every part, then the shop's files and the lock are deleted: the main menu still reads as identical.
+    const std::string noShop = new_game("noshop");
+    add(noShop);
+    stdfs::remove(stdfs::path(noShop) / "menu-kit.lock.json");
+    fa::Json kit = read_json(stdfs::path(FA_REPO_ROOT) / "templates" / "menus" / "kit.json");
+    for (const fa::Json& part : kit["parts"])
+        if (part.value("name", "") == "shop")
+            for (const fa::Json& f : part["files"]) stdfs::remove(stdfs::path(noShop) / f.get<std::string>());
+    st = fa::menu_kit_status(noShop);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "scenes/menu.scene.json") == "identical");
+    CHECK(status_of(st, "scripts/main_menu.js") == "identical");
+    for (const fa::Json& f : st["files"]) CHECK(f.value("status", "") != "differs");
+}
