@@ -95,6 +95,19 @@ The table says when it was compared with the networks' own pages (`checkedOn`, a
 for a single html page also deletes the zip an earlier export of the same game left next to the folder (`<slug>-playable.zip`), so an
 old zip is not uploaded by mistake.
 
+## What the slim renderer leaves out
+
+The slim player (the `playable` feature profile: no 3D features) decides in the renderer, per feature, what it never builds. A game
+that has the content still runs: the 2D part draws, and what needs a cut feature is not drawn. In the full player nothing changes.
+
+- `Mesh3D`: no mesh gather, culling, skin palettes, decals, depth prepass, G-buffer, shadow maps or mesh pipelines (a `MeshRenderer`
+  draws nothing; a camera's sky still draws).
+- `Lighting3D`: no 3D lights, light clusters, reflection probes, realtime GI, sky environment (image-based light) or physical sky.
+- `Terrain`: no terrain, foliage, impostors, portals, occlusion areas or depth pyramid (Hi-Z).
+- `PostFx3D`: no SSAO, SSR, depth of field, motion blur, temporal antialiasing, volumetrics, contact shadows or subsurface passes.
+- Kept: 2D lights, 2D global illumination, 2D shadows, 2D water, bloom and the colour filters. The cost and overdraw debug views are
+  mesh passes, so the slim player has none of them.
+
 ## From the game's scripts
 
 ```js

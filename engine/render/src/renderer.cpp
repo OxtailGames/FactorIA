@@ -10,6 +10,7 @@
 #include "render_upscale_dlss.h"
 #include "render_upscale_xess.h"
 #include "streamline_runtime.h"
+#include "fa/core/features.h"
 #include "fa/scene/jitter.h"
 #include "gpu/sokol_context.h"
 
@@ -439,9 +440,11 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
                     impl->waterFx.warm(impl->gpu, pass_into(impl->gameTarget, "warm").format);
             });
         }
+        // The mesh programs only where the player has 3D meshes (M89: the slim "playable" player never makes them).
+        const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
-        world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
-        if (meshes) {
+        if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
+        if (mesh3d && meshes) {
             const bool shadows = gpu->shadows_supported();
             // The skinned programs (the mesh fragment shader again, ~100 KB of GLSL) only where a mesh can be drawn
             // skinned: an entity with an Animator. One added later makes them on its first draw.
@@ -672,7 +675,9 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     im.assets->set_mesh_release_hook(
         [impl](const MeshAsset* mesh) { impl->rtScene.forget(mesh); });  // its BLASes go with its buffers
     // A mesh with a clip part: the clip programs are compiled with its upload (the first clip part only; ClipMaterial::get is idempotent).
-    im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
+    // Without Mesh3D no mesh is ever drawn, so the hook is not set and the clip programs are not reachable from the player.
+    if (feature_on(player_features(), Feature::Mesh3D))
+        im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
     im.fonts = std::make_unique<Fonts>(im.gpu, *im.assets);
     im.fonts->set_fallback_fonts(fallbackFonts_);
     im.fonts->set_rich_style(richStyle_);
@@ -943,8 +948,9 @@ int Renderer::target_height() const { return impl_ ? impl_->targetH : 0; }
 void Renderer::begin_frame() {
     if (!initialized()) return;
     impl_->inFrame = true;
-    impl_
-        ->hiz_submit();  // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it
+    // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it (Terrain: the
+    // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
+    if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
     impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
     impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
@@ -2119,12 +2125,14 @@ void Renderer::Impl::render(World& world, float dt) {
     occlusionPrev = std::move(
         occlusionShown);  // the debug view of the occlusion draws the frame before's boxes (gather_meshes fills this one)
     occlusionShown = {};
-    occlusion_overlay();
-    hiz_begin_frame(world);      // the mode, and the pictures of a world that is gone
-    portalGather.valid = false;  // the rooms and doors are gathered again by the first camera of this frame
+    // Occlusion, areas and the depth pyramid are the Terrain feature: the slim player runs none of them.
+    const bool bigWorld = feature_on(player_features(), Feature::Terrain);
+    if (bigWorld) occlusion_overlay();
+    if (bigWorld) hiz_begin_frame(world);  // the mode, and the pictures of a world that is gone
+    portalGather.valid = false;            // the rooms and doors are gathered again by the first camera of this frame
     hizPrev = std::move(hizShown);
     hizShown = {};
-    hiz_overlay();
+    if (bigWorld) hiz_overlay();
     assets->set_drawing(true);
     set_target_self({});
     collect_targets(
@@ -2290,10 +2298,15 @@ void Renderer::Impl::render(World& world, float dt) {
     // into the world stay good), before any job. The MeshRenderers that show a render target (texture, normalMap or a texture
     // parameter of the material) are listed from it: who shows what is known from the meshes in view of each camera, below.
     // The scene lists the targets of a mesh only when some camera renders into one.
-    probes_build_volumes(
-        world);  // the boxes the meshes pick their reflection probes from (the probes captured in earlier frames)
+    // Reflection probes and the realtime GI are the Lighting3D feature: the slim player never builds or captures them.
+    const bool lighting3d = feature_on(player_features(), Feature::Lighting3D);
+    if (lighting3d)
+        probes_build_volumes(
+            world);  // the boxes the meshes pick their reflection probes from (the probes captured in earlier frames)
+    else
+        probeVolumes.clear();
     renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes);
-    probes_note_picks();
+    if (lighting3d) probes_note_picks();
     struct MeshRef {
         Entity e;
         const MeshAsset* mesh = nullptr;
@@ -2492,11 +2505,12 @@ void Renderer::Impl::render(World& world, float dt) {
         for (const ViewRequest& rq : frames[i].views) plan.shows.push_back(rq.key);
         plan_job(world, frames[i], plan);
     }
-    probes_plan(
-        world);  // after the cameras: a probe's faces do not take the sky's bake pass from the picture being drawn
+    if (lighting3d)
+        probes_plan(
+            world);  // after the cameras: a probe's faces do not take the sky's bake pass from the picture being drawn
     run_frame_graph();
     rt_gi_pixel_finish();
-    probes_finish();  // before release_unused_views(): the faces' images are read here
+    if (lighting3d) probes_finish();  // before release_unused_views(): the faces' images are read here
     update_editor_copy();
     graphFromCapture = false;
     passTimesPending = true;  // stats() and the frame graph report build them from the graph when asked for
