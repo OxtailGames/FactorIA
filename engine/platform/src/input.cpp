@@ -430,6 +430,14 @@ void Input::discard_idle_motion() {
     }
 }
 
+void Input::request_playable_end(bool won) {
+    if (playableEvents_.size() < 64) playableEvents_.push_back({PlayableEventKind::End, won});
+}
+
+void Input::request_playable_install() {
+    if (playableEvents_.size() < 64) playableEvents_.push_back({PlayableEventKind::Install, true});
+}
+
 void Input::vibrate(float seconds) {
     if (vibrations_.size() < 256)
         vibrations_.push_back(seconds);  // nobody plays them in a headless run: keep the log short
@@ -943,6 +951,7 @@ void Input::reset_options() {
     mouseVisible_ = true;
     mouseLocked_ = keyboardShown_ = platformKeyboard_ = false;
     vibrations_.clear();
+    playableEvents_.clear();
     rumbleLog_.clear();
     lastDevice_ = InputDevice::Keyboard;
     for (Pad& pad : pads_) {

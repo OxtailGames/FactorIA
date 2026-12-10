@@ -217,3 +217,35 @@ TEST_CASE("typescript declarations: screen, onBack, vibrate and the test helpers
         CHECK(dts.find(needle) != std::string::npos);
     }
 }
+
+TEST_CASE("playable.end and playable.install are recorded by a headless run and checked") {
+    TestHost h("playable_events");
+    h.file("tests/t.test.js", R"JS(
+import { test, expect, game } from "factoria:test";
+import { playable } from "factoria";
+
+test("the calls are recorded in order", () => {
+  expect(game.playableEvents()).toEqual([]);
+  playable.end();
+  playable.end("lost");
+  playable.install();
+  expect(game.playableEvents()).toEqual([
+    { kind: "end", result: "won" },
+    { kind: "end", result: "lost" },
+    { kind: "install" },
+  ]);
+});
+
+test("the record starts empty in the next test", () => {
+  expect(game.playableEvents()).toEqual([]);
+});
+
+test("mistakes are explained", () => {
+  expect(() => playable.end("draw")).toThrow('playable.end(result) expects "won" or "lost"');
+  expect(() => playable.end(true)).toThrow("but got");
+  expect(game.playableEvents()).toEqual([]);
+});
+)JS");
+    REQUIRE(h.start());
+    CHECK(h.scripts.run_tests({"tests/t.test.js"}).ok());
+}

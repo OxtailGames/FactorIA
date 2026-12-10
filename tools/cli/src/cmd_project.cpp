@@ -278,17 +278,20 @@ Command make_validate_command() {
 Command make_export_command() {
     Command c;
     c.name = "export";
-    c.summary = "Package the game for a platform (desktop bundle, Android APK/AAB, iOS project, web page).";
+    c.summary =
+        "Package the game for a platform (desktop bundle, Android APK/AAB, iOS project, web page, playable ad).";
     c.usage = "[project] [--platform P] [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release "
               "[--allow-debug-key]] [--allow-player-mismatch] [--allow-missing-plugins] [--single-file "
-              "[--single-file-max-mb N]]";
+              "[--single-file-max-mb N]] [--platform playable [--network ID] [--store-url URL] ...]";
     c.maxPositional = 1;
     c.flags = {
         {"project", "DIR", "Project folder (alternative to the positional argument)."},
         {"platform", "P",
-         "linux, windows, macos, android, ios or web (default: this machine). web writes <out>/<slug>-web/ "
+         "linux, windows, macos, android, ios, web or playable (default: this machine). web writes <out>/<slug>-web/ "
          "(index.html, the web player, game.pak) and <out>/<slug>-web.zip, the file to upload to itch.io as an HTML5 "
-         "game."},
+         "game. playable writes a playable ad for an ad network to <out>/<slug>-playable/: one html page with the game "
+         "and the ad wrapper (a zip for --network google or tiktok); see --network and "
+         "docs/exporting/EXPORTING_PLAYABLE.md."},
         {"out", "DIR",
          "Parent folder; the export lands in <out>/<slug>-<platform>/, replaced only when an export wrote it (default "
          "out: <project>/build/export)."},
@@ -329,6 +332,32 @@ Command make_export_command() {
          "With --single-file: the biggest page to write in megabytes, 1 to 256, a fraction such as 1.5 is fine "
          "(default 64), worked out from the file sizes before the page is built. Browsers get slow with pages over "
          "about 100 MB."},
+        {"network", "ID",
+         "playable: the ad network the page is made for: google, meta, applovin, unity_ads, ironsource, mintegral, "
+         "vungle, "
+         "tiktok or moloco. It picks the Install call, the meta tags and the package (a zip for google and tiktok, one "
+         "html "
+         "for the rest). Default: one page that finds out which network it runs in."},
+        {"store-url", "URL",
+         "playable: where Install goes (the game's store page: https://, http://, market: or itms-apps:// links). "
+         "--ios-url and --android-url win on those devices."},
+        {"ios-url", "URL", "playable: the App Store link Install opens on an iPhone or iPad."},
+        {"android-url", "URL", "playable: the Google Play link Install opens on an Android device."},
+        {"end-card-title", "TEXT", "playable: the end card's headline (default: the game's name)."},
+        {"end-card-text", "TEXT", "playable: one line under the end card's title."},
+        {"end-card-button", "TEXT", "playable: the end card's Install button text (default: Install)."},
+        {"no-end-card-icon", "", "playable: no game icon on the end card."},
+        {"max-seconds", "N",
+         "playable: show the end card N seconds after the first touch when the game has not ended (0 to 600; default 0 "
+         "= "
+         "only when the game ends)."},
+        {"no-hint-hand", "", "playable: no pointing hand over the game before the first touch."},
+        {"hint-x", "F",
+         "playable: where the hint hand points, as a fraction of the page's width (0 to 1; default 0.5)."},
+        {"hint-y", "F",
+         "playable: where the hint hand points, as a fraction of the page's height (0 to 1; default 0.65)."},
+        {"no-install-button", "",
+         "playable: no small Install button after the first touch (the end card keeps its own)."},
         {"engine-root", "DIR",
          "Android/iOS: compile the engine from this source checkout (\"source\" mode; default: $FACTORIA_ENGINE_DIR, "
          "else the prebuilt players, else the build-time source root)."},
@@ -345,7 +374,9 @@ Command make_export_command() {
                   "factoria export --platform android --format gradle",
                   "factoria export --platform linux --format appimage",
                   "factoria export --platform windows --format msix",
-                  "factoria export --platform web"};
+                  "factoria export --platform web",
+                  "factoria export --platform playable --network unity_ads --store-url "
+                  "https://play.google.com/store/apps/details?id=com.example.game"};
     c.run = [](Context& ctx) {
         std::string dir = resolve_project_dir(ctx, 0);
         std::string platform = ctx.args.str("platform");
@@ -391,6 +422,35 @@ Command make_export_command() {
                                  "256 MB it cannot be held as text), so export the normal web folder instead");
             eo.singleFileMaxBytes = static_cast<std::uint64_t>(std::llround(mb * 1048576.0));
         }
+        eo.network = ctx.args.str("network");
+        eo.storeUrl = ctx.args.str("store-url");
+        eo.iosUrl = ctx.args.str("ios-url");
+        eo.androidUrl = ctx.args.str("android-url");
+        eo.endCardTitle = ctx.args.str("end-card-title");
+        eo.endCardText = ctx.args.str("end-card-text");
+        eo.endCardButton = ctx.args.str("end-card-button");
+        eo.endCardIcon = !ctx.args.has("no-end-card-icon");
+        eo.hintHand = !ctx.args.has("no-hint-hand");
+        eo.installButton = !ctx.args.has("no-install-button");
+        auto number_flag = [&](const char* name, double lo, double hi, double& out) {
+            if (!ctx.args.has(name)) return;
+            const std::string text = ctx.args.str(name);
+            char* end = nullptr;
+            const double v = std::strtod(text.c_str(), &end);
+            if (text.empty() || end == text.c_str() || *end != 0 || !(v >= lo && v <= hi))
+                throw UsageError(std::string("--") + name + " must be a number from " +
+                                     std::to_string(static_cast<int>(lo)) + " to " +
+                                     std::to_string(static_cast<int>(hi)) + ", not '" + text + "'.",
+                                 std::string("e.g. --") + name + " " + (hi <= 1.0 ? "0.5" : "20"));
+            out = v;
+        };
+        double seconds = 0.0;
+        number_flag("max-seconds", 0.0, 600.0, seconds);
+        if (seconds != std::floor(seconds))
+            throw UsageError("--max-seconds must be a whole number of seconds.", "e.g. --max-seconds 20");
+        eo.maxSeconds = static_cast<int>(seconds);
+        number_flag("hint-x", 0.0, 1.0, eo.hintX);
+        number_flag("hint-y", 0.0, 1.0, eo.hintY);
         // A long step (the Gradle build of an Android export) shows its output as it goes; --json keeps the output clean
         // (the same lines are in <export folder>/build.log).
         if (!ctx.args.has("json")) eo.progress = [&ctx](const std::string& line) { ctx.err << line << std::endl; };

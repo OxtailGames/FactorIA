@@ -3708,6 +3708,18 @@ NATIVE(inVibrate) {  // (seconds)
     return JS_UNDEFINED;
 }
 
+NATIVE(playableEnd) {  // (won)
+    SETUP;
+    I->host->input().request_playable_end(JS_ToBool(ctx, argv[0]) != 0);
+    return JS_UNDEFINED;
+}
+
+NATIVE(playableInstall) {
+    SETUP;
+    I->host->input().request_playable_install();
+    return JS_UNDEFINED;
+}
+
 NATIVE(inRumble) {  // (pad, low, high, seconds)
     SETUP;
     auto r = make_rumble_request("input.rumble", arg_num(ctx, argc, argv, 0, -1), arg_num(ctx, argc, argv, 1, 0),
@@ -3880,6 +3892,18 @@ NATIVE(testRumbleState) {  // (pad): what the motors do now
     if (!pad_index(ctx, argc, argv, 0, i, exc)) return exc;
     const RumbleState st = I->host->input().rumble_state(i);
     return I->from_json(Json::object({{"low", st.low}, {"high", st.high}, {"seconds", st.remaining}}));
+}
+
+NATIVE(testPlayableEvents) {
+    SETUP;
+    Json list = Json::array();
+    for (const Input::PlayableEvent& e : I->host->input().playable_events()) {
+        if (e.kind == Input::PlayableEventKind::Install)
+            list.push_back(Json::object({{"kind", "install"}}));
+        else
+            list.push_back(Json::object({{"kind", "end"}, {"result", e.won ? "won" : "lost"}}));
+    }
+    return I->from_json(list);
 }
 
 NATIVE(testVibrations) {
@@ -6539,6 +6563,8 @@ const Reg kRegs[] = {
     R(windowSet, 3),
     R(testText, 1),
     R(inVibrate, 1),
+    R(playableEnd, 1),
+    R(playableInstall, 0),
     R(inRumble, 4),
     R(inStopRumble, 1),
     R(inPadCanRumble, 1),
@@ -6558,6 +6584,7 @@ const Reg kRegs[] = {
     R(clipboardReset, 0),
     R(testSystemLanguages, 1),
     R(testVibrations, 0),
+    R(testPlayableEvents, 0),
     R(testRumbles, 0),
     R(testRumbleState, 1),
     R(inKeyEvent, 2),

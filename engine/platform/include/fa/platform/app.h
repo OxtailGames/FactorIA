@@ -279,6 +279,10 @@ EdgeInsets app_safe_insets();
 // One pulse of the vibration motor of a phone, `seconds` long. iOS cannot pick a length: short is a haptic tap, long the
 // system vibration. A no-op without a motor, and on desktop.
 void app_vibrate(float seconds);
+// A playable ad: the game ended (`install` false; `won` says how) or asks for the store (`install` true). In a web page that
+// defines window.faPlayable (the page of `factoria export --platform playable`) it calls window.faPlayable(kind, result) with kind
+// "end" or "install" and result "won", "lost" or ""; everywhere else it does nothing.
+void app_playable_event(bool install, bool won);
 
 // Window-less GPU context.
 class HeadlessGpu {

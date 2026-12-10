@@ -1,6 +1,6 @@
 {
   "checkedOn": "2026-12-10",
-  "note": "Figures come from official pages fetched on 2026-12-10 unless a field has unverified:true. Several official pages (Mintegral/Playturbo, Vungle/Liftoff, Moloco, Meta Help Center) returned 403, empty or JS-only content to the fetcher.",
+  "note": "Figures come from official pages fetched on 2026-12-10 unless a field has unverified:true. Several official pages (Mintegral/Playturbo, Vungle/Liftoff, Moloco, Meta Help Center) returned 403, empty or JavaScript-only content when fetched.",
   "networks": [
     {
       "id": "google",
@@ -32,7 +32,7 @@
       "orientation": "<meta name=\"ad.orientation\" content=\"portrait|landscape|portrait,landscape\"> in <head>, or <meta name=\"ad.size\" content=\"width=320,height=480\"> (portrait) / 480x320 (landscape); design responsively, full-screen",
       "notes": "CONFLICT: a different official page (answer/7584219 'About HTML5 for App campaigns', and Web Designer validator page) was reported by the search tool as 1 MB / 40 files. The newer page 9981650 says 5 MB / 512 files. 9981650 used here; re-check which one is live. 9981650 names no validator; Google publishes the Google Web Designer 'Ad Validator' (support.google.com/webdesigner/answer/7375764) and a help article 'Fix issues with HTML5 assets for App campaigns'.",
       "unverified": true,
-      "unverifiedWhy": "Two official Google pages disagree on max size (5 MB vs 1 MB) and file count (512 vs 40); only 9981650 was fetched in full, 7584219 only seen as a search-tool summary.",
+      "unverifiedWhy": "Two official Google pages disagree on max size (5 MB vs 1 MB) and file count (512 vs 40); only 9981650 was read in full, 7584219 only as a summary.",
       "validationTool": "Google Web Designer Ad Validator (https://support.google.com/webdesigner/answer/7375764) - page not fetched in full",
       "sources": [
         "https://support.google.com/google-ads/answer/9981650?hl=en",
@@ -92,7 +92,7 @@
         "audio before the first interaction (must stay muted)"
       ],
       "orientation": "must work in both landscape and portrait",
-      "notes": "Timer must start only after the first user interaction. No playable-specific end-card rule on the page (image endcard spec only). 'Size: 5 MB or smaller' on best-practices page; ORTB creative-types page says 'smaller than 5 MB' (search-tool summary).",
+      "notes": "Timer must start only after the first user interaction. No playable-specific end-card rule on the page (image endcard spec only). 'Size: 5 MB or smaller' on best-practices page; ORTB creative-types page says 'smaller than 5 MB' (from a summary of that page).",
       "validationTool": "AppLovin Playable Preview page",
       "sources": [
         "https://support.applovin.com/en/growth/promoting-your-apps/creatives/best-practices-and-guidelines",
@@ -182,7 +182,7 @@
         "MRAID is not used (Needle)"
       ],
       "orientation": "unknown (preview tool can switch orientation)",
-      "notes": "Zip layout per Luna: name.zip > name > name.html with identical names; names letters, digits, underscore. Mintegral's own help page only links to the Playturbo review doc (https://www.playturbo.com/review/doc), which the fetcher could not read (JS-only).",
+      "notes": "Zip layout per Luna: name.zip > name > name.html with identical names; names letters, digits, underscore. Mintegral's own help page only links to the Playturbo review doc (https://www.playturbo.com/review/doc), which could not be read (it is JavaScript-only).",
       "unverified": true,
       "unverifiedWhy": "Only third-party docs (Luna, Needle) give size 5 MB and API names; window.gameReady/gameEnd/install not confirmed on an official page; the Playturbo doc returned no content.",
       "validationTool": "Playturbo/Mindworks review tool (https://www.playturbo.com/review/doc); content not read",
@@ -213,7 +213,7 @@
         "console errors; markup must validate"
       ],
       "orientation": "unknown",
-      "notes": "Main file ad.html (Luna) or index.html (Creative Verifier rejects bundles with no index.html). Total under 5 MB with compressed assets. Official Vungle support pages returned 403 to the fetcher; the facts here come from search-tool summaries of support.vungle.com and from Luna.",
+      "notes": "Main file ad.html (Luna) or index.html (Creative Verifier rejects bundles with no index.html). Total under 5 MB with compressed assets. The official Vungle support pages returned 403 when fetched; the facts here come from summaries of support.vungle.com and from Luna.",
       "unverified": true,
       "unverifiedWhy": "support.vungle.com and support.accelerate.liftoff.io returned 403; figures are from search summaries and a third-party page (Luna). postMessage payload exact format not read.",
       "validationTool": "Vungle Creative Verifier (https://support.vungle.com/hc/en-us/articles/4908908675355)",
@@ -267,9 +267,9 @@
       },
       "forbidden": [],
       "orientation": "portrait and landscape both supported (search summary of the help article)",
-      "notes": "Help article lists format HTML5 (.html/.htm), size under 5 MB, and says the uploader shows an error when a requirement is not met. The article itself returned 403 to the fetcher.",
+      "notes": "Help article lists format HTML5 (.html/.htm), size under 5 MB, and says the uploader shows an error when a requirement is not met. The article itself returned 403 when fetched.",
       "unverified": true,
-      "unverifiedWhy": "Help article not readable (403); figures from the search-tool summary of it. Third-party tables disagree (2 MB HTML / 5 MB zip).",
+      "unverifiedWhy": "Help article not readable (403); figures from a summary of it. Third-party tables disagree (2 MB HTML / 5 MB zip).",
       "validationTool": "upload tool error check (per search summary)",
       "sources": [
         "https://help.moloco.com/hc/articles/24124525963799"
@@ -277,6 +277,6 @@
     }
   ],
   "notCovered": [
-    "Other networks (e.g. Digital Turbine, Chartboost, InMobi, Snap, Smadex, Bigo) not researched: the brief asked for 'major' and the major ones above already took the time budget."
+    "Not covered: Digital Turbine, Chartboost, InMobi, Snap, Smadex, Bigo."
   ]
 }

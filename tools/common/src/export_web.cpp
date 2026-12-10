@@ -24,6 +24,7 @@ namespace fa::export_detail {
 namespace {
 
 constexpr const char* kShellPath = "platforms/web/shell.html";
+constexpr const char* kPlayablePath = "platforms/web/playable.html";
 
 // The two files of a web player in `dir`, or an Error naming what is missing.
 Result<WebPlayer> player_in(const stdfs::path& dir, const std::string& from) {
@@ -150,6 +151,14 @@ bool write_base64_of(std::ofstream& out, const stdfs::path& file) {
 std::string script_safe(const std::string& text) { return replace_all(text, "</", "<\\/"); }
 
 }  // namespace
+
+std::string web_fill_page(const std::string& shell, const std::map<std::string, std::string>& values,
+                          std::vector<std::string>& unknown) {
+    return fill_page(shell, values, unknown);
+}
+bool web_write_base64_of(std::ofstream& out, const stdfs::path& file) { return write_base64_of(out, file); }
+std::string web_script_safe(const std::string& text) { return script_safe(text); }
+std::uint64_t web_file_size_of(const stdfs::path& p) { return file_size_of(p); }
 
 std::string web_single_file_name(const Project& p) {
     const std::string slug = slugify(p.name, '-');
@@ -399,9 +408,16 @@ Result<void> write_single_file(const ExportOptions& options, const Project& p, c
 }  // namespace
 
 Result<void> export_web(const ExportOptions& options, const Project& p, const WebPlayer& playerAsFound,
-                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report) {
+                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report,
+                        bool playable) {
     std::error_code ec;
     stdfs::create_directories(os_path(outRoot), ec);
+    PlayableTarget target;
+    if (playable) {
+        auto t = plan_playable(options, true);
+        if (!t.ok()) return t.error();
+        target = t.value();
+    }
     // export.protect (a --release export): the pack is encrypted and signed, and the player's wasm carries the keys.
     auto protection = prepare_protection(options, p, report);
     if (!protection.ok()) return protection.error();
@@ -459,14 +475,16 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
                 return err("export: cannot copy the web player " + generic(*f) + " to " + generic(outRoot) + ": " +
                            ec.message());
         }
-    const auto shell = bundled_read(kShellPath);
+    const char* const shellPath = playable ? kPlayablePath : kShellPath;
+    const auto shell = bundled_read(shellPath);
     if (!shell)
-        return err(std::string("export: the page template ") + kShellPath + " is not in this factoria",
+        return err(std::string("export: the page template ") + shellPath + " is not in this factoria",
                    "this build of factoria lacks the platforms/ folder: build it from a complete checkout, or use the "
                    "FactorIA download");
     // The tab's icon: the game's icon (factoria.json "icon") as a 64x64 favicon.png. Without one, or with an icon that cannot be read
     // (the warning says why), the page keeps an empty icon, so that a host without a favicon logs no 404.
     std::string favicon = "data:,";
+    std::string endCardIcon;  // playable: the icon of the end card, a 128 px PNG as a data: URL ("" = none)
     {
         std::vector<std::string> ignored;  // load_icon_image's remarks (not square, under 512 px) are about app icons
         auto icon = load_platform_icon(p, "web", ignored);
@@ -475,6 +493,10 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
                                       (icon.error().hint.empty() ? "" : ". " + icon.error().hint) +
                                       ". The page has no icon in the browser tab");
         } else if (!icon->empty()) {
+            if (playable && options.endCardIcon) {
+                const std::vector<std::uint8_t> big = encode_png(fit_image(*icon, 128, 1.0f, Color{0, 0, 0, 0}));
+                if (!big.empty()) endCardIcon = "data:image/png;base64," + base64_encode(big.data(), big.size());
+            }
             const Image small = fit_image(*icon, 64, 1.0f, Color{0, 0, 0, 0});
             const std::vector<std::uint8_t> png = encode_png(small);
             if (png.empty()) {
@@ -501,6 +523,7 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
             "and a page opened from a file has no host: with allowedHosts set it does not start there, only from an "
             "allowed "
             "host. Export the normal web folder to get the header files");
+    if (playable) return write_playable_page(options, target, p, player, outRoot, *shell, favicon, endCardIcon, report);
     if (single) {
         return write_single_file(options, p, player, outRoot, *shell, favicon,
                                  report);  // the guard deletes the inlined copy

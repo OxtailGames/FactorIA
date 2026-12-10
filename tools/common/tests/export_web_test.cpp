@@ -959,7 +959,7 @@ TEST_CASE("export web: a wrong export.web stops the export with its JSON pointer
     CHECK(r.error().to_string().find("/export/web/allowedHosts/0") != std::string::npos);
 }
 
-// ---- platform "playable": for now the web singleFile page, in its own folder -------------------------------------------
+// ---- platform "playable": the web singleFile page with the ad wrapper, in its own folder (export_playable_test.cpp has the rest) -------------------------------------------
 
 TEST_CASE("export playable: the platform names are known and the export writes one html page") {
     CHECK(normalize_export_platform("playable") == "playable");
@@ -979,9 +979,11 @@ TEST_CASE("export playable: the platform names are known and the export writes o
     CHECK_FALSE(stdfs::exists(root.parent_path() / "web-test-web.zip"));
     CHECK_FALSE(stdfs::exists(root / "game.pak"));
     CHECK(r->to_json().value("platform", "") == "playable");
-    bool said = false;
-    for (const std::string& w : r->warnings) said = said || w.find("playable template") != std::string::npos;
-    CHECK(said);
+    CHECK(r->playable.is_object());
+    CHECK(r->playable.value("package", "") == "html");
+    CHECK(mentions(r->warnings, "playable template") ==
+          false);  // the ad wrapper is in the page: nothing says "for now"
+    CHECK(testing::read_all(root / "web-test.html").find("fa-playable-core") != std::string::npos);
 
     auto plan = plan_export(o);
     REQUIRE(plan.ok());

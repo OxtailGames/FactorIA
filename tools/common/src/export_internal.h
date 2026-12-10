@@ -13,6 +13,7 @@
 #pragma once
 
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <string>
@@ -300,8 +301,46 @@ Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sou
 // With options.singleFile it is ONE file instead, <outRoot>/<web_single_file_name(p)>, with the player's JavaScript, the wasm, the
 // favicon and the pack inlined as base64 (streamed to disk in chunks, so the memory it needs does not grow with the game); the size
 // is checked first (check_web_single_file), and nothing else but the pack, which is deleted again, is written.
+//
+// `playable` (platform "playable"): the page is platforms/web/playable.html, written by write_playable_page (export_playable.cpp)
+// from the same pieces, with the ad wrapper and the options of `options`.
 Result<void> export_web(const ExportOptions& options, const Project& p, const WebPlayer& player,
-                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report);
+                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report,
+                        bool playable = false);
+
+// ---- playable ads (export_playable.cpp) -------------------------------------------------------------------
+
+// What the playable options of `options` mean for the plan: the canonical network id ("" = none), and whether its package is a zip.
+struct PlayableTarget {
+    std::string network;  // canonical id of fa::ad_networks(), or ""
+    bool zip = false;     // google and tiktok: <slug>-playable.zip next to the folder, with index.html at its root
+};
+// Refuses a contradictory or malformed playable option, with its JSON pointer: an unknown network (did-you-mean over the table), a
+// URL that is not an http(s) or store link, numbers out of range, any playable option with a platform other than playable.
+Result<PlayableTarget> plan_playable(const ExportOptions& options, bool isPlayable);
+// Name of the page of a playable export: index.html in a zip package, else <slug>.html.
+std::string playable_page_name(const Project& p, const PlayableTarget& target);
+// Writes the playable page into outRoot (after the pack, the player and the favicon are ready): the wrapper template `shell`
+// (platforms/web/playable.html), the network's meta tags, the options as JSON, the player, wasm and pack inlined. For tiktok it
+// also writes config.json. Fills report.playable, report.format, report.artifact (the page; zip_playable replaces it with the zip).
+Result<void> write_playable_page(const ExportOptions& options, const PlayableTarget& target, const Project& p,
+                                 const WebPlayer& player, const stdfs::path& outRoot, const std::string& shell,
+                                 const std::string& faviconDataUrl, const std::string& endCardIconDataUrl,
+                                 ExportReport& report);
+// After the notices: zips the page (and config.json) of a playable export into `zipFile`, and nothing else (no notices file, no
+// disclosure: the page carries the licenses inside).
+Result<void> zip_playable(const stdfs::path& outRoot, const stdfs::path& zipFile, ExportReport& report);
+
+// The pieces of the single-file page that the playable page (export_playable.cpp) builds from too (export_web.cpp).
+// Replaces {{name}} in one pass; names without a value stay as they are and are listed in `unknown`.
+std::string web_fill_page(const std::string& shell, const std::map<std::string, std::string>& values,
+                          std::vector<std::string>& unknown);
+// Appends the file as base64 to `out`, chunk by chunk (the memory does not grow with the file).
+bool web_write_base64_of(std::ofstream& out, const stdfs::path& file);
+// Text for a <script type="text/plain"> block: "</" would end the element.
+std::string web_script_safe(const std::string& text);
+// The size of a file, 0 when it cannot be read.
+std::uint64_t web_file_size_of(const stdfs::path& p);
 
 // "<game-slug>.html": the file of a single-file web export.
 std::string web_single_file_name(const Project& p);
