@@ -142,8 +142,18 @@ that has the content still runs: the 2D part draws, and what needs a cut feature
 - `Lighting3D`: no 3D lights, light clusters, reflection probes, realtime GI, sky environment (image-based light) or physical sky.
 - `Terrain`: no terrain, foliage, impostors, portals, occlusion areas or depth pyramid (Hi-Z).
 - `PostFx3D`: no SSAO, SSR, depth of field, motion blur, temporal antialiasing, volumetrics, contact shadows or subsurface passes.
-- Kept: 2D lights, 2D global illumination, 2D shadows, 2D water, bloom and the colour filters. The cost and overdraw debug views are
-  mesh passes, so the slim player has none of them.
+- `RayTracing`: no acceleration structure, ray-traced shadows, reflections, ambient occlusion, global illumination, translucency or
+  path tracer, and no Ray Reconstruction inputs. A camera or `render.rayTracing` setting that asks for them draws the raster frame.
+- `Upscalers`: no temporal upscaler, MetalFX, DLSS, XeSS, FSR, frame generation or low-latency SDK; the TAA jitter of an upscaled frame
+  is not applied. The spatial upscaler stays (dynamic resolution uses it), so a `render.upscaler` mode that needs a cut one falls to it.
+- `ComputeShaders`: the renderer attaches no compute state: the `compute.*` calls answer "is not in this player" with the fix. A
+  `Sprite` with `instances` draws its one normal quad.
+- `CustomShaders`: no `*.material.json` program runs (sprite, mesh, post and sky materials, custom post passes). An item that names one
+  is drawn with the built-in look (a sprite with the default sprite shader, the sky as its gradient, a post pass skipped), and the
+  material is reported once in the log with the way to put it back (the full web player).
+- Kept: 2D lights, 2D global illumination, 2D shadows, 2D water, bloom and the colour filters. The counting debug views (overdraw,
+  cost, texel density) are drawn by a pass that also covers the 2D quads, and the slim renderer does not run it: `render.debugView`
+  then shows the normal picture.
 
 ## From the game's scripts
 

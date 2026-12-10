@@ -1366,6 +1366,9 @@ public:
     // the address of `overrides`, so a temporary is fine; the answer is interned like any other, so equal values share one use.
     // Same thread rule as sprite_material.
     MaterialRef sprite_material_once(const std::string& path, const Json& overrides);
+    // True when the player was built without CustomShaders: the material is reported once (kind "material-feature") and the caller draws
+    // with the built-in look.
+    bool material_cut_by_profile(const std::string& path);
     // The same for a custom post pass (PostProcess.customPasses, renderer_custom_post.h): a "post" material and the
     // entry's materialParams. `use->error` is set when the material did not build or is not of kind "post" (one
     // warning); the pass is then skipped, not drawn magenta. Call it on the render thread while the frame is planned.

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <optional>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -1099,8 +1100,18 @@ MaterialRef Assets::sprite_material(const std::string& path, const Json& overrid
     return kind_material(path, overrides, MaterialKind::Sprite);
 }
 
+// CustomShaders (M89): a player without it has no material programs. The item that names a material is drawn with the built-in
+// look (an empty MaterialRef), and each material is reported once (note_failure keeps one error per kind and path).
+bool Assets::material_cut_by_profile(const std::string& path) {
+    if (feature_on(player_features(), Feature::CustomShaders)) return false;
+    const Error why = feature_unavailable_error("The material '" + path + "'", Feature::CustomShaders,
+                                                "the Sprite.material or PostProcess custom pass that names it");
+    note_failure("material-feature", path, why.message, why.hint);
+    return true;
+}
+
 MaterialRef Assets::sprite_material_once(const std::string& path, const Json& overrides) {
-    if (path.empty()) return {};
+    if (path.empty() || material_cut_by_profile(path)) return {};
     return resolve_kind_material(path, overrides, MaterialKind::Sprite);
 }
 
@@ -1109,7 +1120,7 @@ MaterialRef Assets::post_material(const std::string& path, const Json& overrides
 }
 
 MaterialRef Assets::kind_material(const std::string& path, const Json& overrides, MaterialKind want) {
-    if (path.empty()) return {};
+    if (path.empty() || material_cut_by_profile(path)) return {};
     // The answers of this frame by path, then by values: a second ask about the same component, or about another one
     // with equal values (the usual case: a thousand sprites with one material), costs one hash-map find and a
     // comparison of the values in place (nothing is copied).

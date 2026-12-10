@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "fa/core/features.h"
 #include "fa/scene/jitter.h"
 
 #include "renderer_impl.h"
@@ -73,6 +74,16 @@ render::UpscalerCaps Renderer::Impl::upscaler_caps() {
     caps.pixelArt = scaleMode == ScaleMode::PixelPerfect;
     caps.lowRes = lowActive;
     caps.spatial = spatialSupported > 0;
+    // Upscalers (M89): the slim player has the spatial upscaler (dynamic resolution uses it) and nothing else. No temporal, MetalFX or
+    // vendor mode is available, so no frame is jittered, no TAA program compiled and no vendor SDK asked; the mode that was asked
+    // falls to the spatial one, as it does on a GPU that lacks the other.
+    if (!feature_on(player_features(), Feature::Upscalers)) {
+        caps.temporal = false;
+        caps.multiCamera = temporalBlocked;
+        caps.metalfx = false;
+        caps.metalfxTemporal = false;
+        return caps;
+    }
     if (gpu.has_device() &&
         (upscaler.mode == render::UpscalerMode::Temporal || upscaler.mode == render::UpscalerMode::Auto ||
          upscaler.mode == render::UpscalerMode::MetalFx || render::vendor_upscaler_index(upscaler.mode) >= 0))
