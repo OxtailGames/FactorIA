@@ -10,6 +10,7 @@
 #include "audio_test_helpers.h"
 #include "fa/audio/analysis.h"
 #include "fa/audio/audio_doc.h"
+#include "fa/core/features.h"
 
 using namespace fa;
 using namespace audio_test;
@@ -527,3 +528,19 @@ TEST_CASE("audio: loop points in the import settings make a looping clip wrap in
     CHECK(std::fabs(whole.l[std::size_t(1.25 * kRate)]) ==
           doctest::Approx(std::fabs(whole.l[std::size_t(0.25 * kRate)])).epsilon(0.05));
 }
+
+#ifndef FA_FEATURES_FIXED
+TEST_CASE("audio doc: a .sfx.json source in a player without GenerativeAudio answers the teaching error") {
+    DocProject p;
+    p.text("sounds/zap.sfx.json", "{}");
+    // The full profile comes back when the scope ends, also when a REQUIRE throws.
+    struct Restore {
+        ~Restore() { set_player_features(FeatureSet::full()); }
+    };
+    REQUIRE(set_player_features(FeatureSet::full().without(Feature::GenerativeAudio)));
+    const Restore restore;
+    const std::string error = render_error("sounds/zap.sfx.json", "");
+    CHECK(error.find("not in this player") != std::string::npos);
+    CHECK(error.find("sounds/zap.sfx.json") != std::string::npos);
+}
+#endif

@@ -798,3 +798,33 @@ TEST_CASE("export playable: the export for each network of the table has no erro
         }
     }
 }
+
+TEST_CASE("export playable: the list of files that were not checked, and the list of findings, are capped") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    for (int i = 0; i < 20; ++i)  // not JSON: the check says it did not look
+        add_file(proj, "scenes/broken" + std::to_string(100 + i) + ".scene.json", "{ not json");
+    ExportOptions o = playable_options(tmp, proj);
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    int listed = 0;
+    for (const std::string& w : r->warnings)
+        if (has(w, "scenes/broken") && has(w, "not checked against the playable player")) ++listed;
+    CHECK(listed == 16);
+    CHECK(mentions(r->warnings, "... and 4 more files were not checked against the playable player"));
+
+    std::string entities;
+    for (int i = 0; i < 20; ++i) entities += (i ? "," : "") + std::string(R"({"components":{"MeshRenderer":{}}})");
+    add_file(proj, "scenes/many.scene.json", R"({"format":"factoria.scene/1","entities":[)" + entities + "]}");
+    o.outDir = tmp.sub("out-many");
+    auto bad = export_project(o);
+    REQUIRE_FALSE(bad.ok());
+    const std::string& m = bad.error().message;
+    CHECK(has(m, "20 places in the game use a part the playable player does not have"));
+    CHECK(has(m, "... and 12 more"));
+    std::size_t shown = 0;
+    for (std::size_t at = m.find("MeshRenderer is not in this player"); at != std::string::npos;
+         at = m.find("MeshRenderer is not in this player", at + 1))
+        ++shown;
+    CHECK(shown == 8);
+}

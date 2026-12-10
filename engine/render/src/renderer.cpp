@@ -696,8 +696,10 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     im.textScale = textScale_;
     im.uiScale = uiScale_;
     im.create_targets(desc.designWidth, desc.designHeight);
+    // The engine's own pacing is part of every player; only the vendor SDKs behind it need Upscalers.
+    im.latency.attach(&im.gpu.device(), render::vendor_env_of(im.gpu.device()), !desc.headless,
+                      feature_on(player_features(), Feature::Upscalers));
     if (feature_on(player_features(), Feature::Upscalers)) {
-        im.latency.attach(&im.gpu.device(), render::vendor_env_of(im.gpu.device()), !desc.headless);
         render::FrameGenSwapchain fs;
         fs.backend = im.gpu.device().backend();
         fs.width = std::max(0, desc.nativeWindow.width);
@@ -749,11 +751,11 @@ void Renderer::shutdown() {
         im.sceneFx.release();
         im.taa.release();
         im.spatial.release();
+        im.latency.detach();  // the low-latency SDK's context goes before the device does
         if (feature_on(player_features(), Feature::Upscalers)) {
             im.mfxPrep.release();
             im.rrPrep.release();
             im.framegen.detach();  // the frame-generation SDK's context goes before the device and its swapchain do
-            im.latency.detach();   // the low-latency SDK's context goes before the device does
             if (im.gpu
                     .has_device())  // the vendor SDKs' contexts go before the device does (the GPU is idle first, inside)
                 for (int i = 0; i < render::kVendorUpscalerCount; ++i)
@@ -973,8 +975,7 @@ void Renderer::begin_frame() {
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
-    if (feature_on(player_features(), Feature::Upscalers))
-        impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
+    impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
 }
 
 void Renderer::note_commit() {
@@ -2159,8 +2160,15 @@ void Renderer::Impl::render(World& world, float dt) {
     // Occlusion, areas and the depth pyramid are the Terrain feature: the slim player runs none of them.
     const bool bigWorld = feature_on(player_features(), Feature::Terrain);
     if (bigWorld) occlusion_overlay();
-    if (bigWorld) hiz_begin_frame(world);  // the mode, and the pictures of a world that is gone
-    portalGather.valid = false;            // the rooms and doors are gathered again by the first camera of this frame
+    if (bigWorld) {
+        hiz_begin_frame(world);  // the mode, and the pictures of a world that is gone
+    } else {
+        // Terrain turned off while running (a test switching the profile): hiz_submit no longer runs, so the cameras' pictures and
+        // their copies in flight go as they do when the mode is switched off, and nothing reports a pyramid that is not made.
+        hizOn = false;
+        hizCams.clear();
+    }
+    portalGather.valid = false;  // the rooms and doors are gathered again by the first camera of this frame
     hizPrev = std::move(hizShown);
     hizShown = {};
     if (bigWorld) hiz_overlay();
@@ -2675,14 +2683,15 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             // The colour space the texture will be made for (asked here, on the calling thread, not in the worker).
             const bool srgbMips =
                 impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
-            w.read = [path]() -> Result<IoFile> {
+            const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
+            w.read = [path, ktx2]() -> Result<IoFile> {
                 // As Assets::load_texture: an export packed it into an atlas (read the atlas), or made a KTX2 twin.
                 const assets::PackedTexture packed = assets::packed_texture(path);
                 const std::string key = packed.atlas.empty() ? path : packed.atlas;
                 const std::string twin =
                     fs::extension(key) == kTextureTwinExtension ? key : key + kTextureTwinExtension;
                 // Without KTX2 the player has no twin decoder: the key itself is read (a PNG with a twin is no failure).
-                return background_read(feature_on(player_features(), Feature::KTX2) && fs::exists(twin) ? twin : key);
+                return background_read(ktx2 && fs::exists(twin) ? twin : key);
             };
             w.decode = [path, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
                 const assets::PackedTexture packed = assets::packed_texture(path);

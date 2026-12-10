@@ -186,4 +186,9 @@ TEST_CASE("features: the unavailable error is one text for scenes and commands")
     CHECK(e.message == "Terrain is not in this player: the 'playable' profile has no " +
                            std::string(FeatureSet::doc(Feature::Terrain)));
     CHECK(e.hint == "Export with the full web player (platform web) or remove it from a.scene.json#/x.");
+    // A development command is in no export: no way out through the full web player.
+    const Error dev = feature_unavailable_error("game.screenshot", Feature::DevCommands, "the call to game.screenshot");
+    CHECK(dev.hint.find("full web player") == std::string::npos);
+    CHECK(dev.hint.find("development command") != std::string::npos);
+    CHECK(dev.hint.find("Remove the call to game.screenshot.") != std::string::npos);
 }

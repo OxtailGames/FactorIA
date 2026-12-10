@@ -356,11 +356,13 @@ public:
     // is empty or when it is already recorded. Call it from the `else` of the block that registers the commands:
     //     if (player_features().has(Feature::DevCommands)) register_wfc_commands(...);
     //     else registry.mark_unavailable("tilemap.generate", Feature::DevCommands);
+    // It is a registration-time call, made once on the thread that registers (not while commands run); the record is not locked.
     void mark_unavailable(std::string_view name, Feature feature);
     // The reverse of mark_unavailable (tests); false when the name was not recorded.
     bool unmark_unavailable(std::string_view name);
     // The record that covers `name`: an exact record first, then the longest prefix record; nullopt when a command of that
-    // name is registered or nothing covers it. Also answers the MCP spelling of a name ('_' for '.'). The returned `name` is the
+    // name is registered or nothing covers it. Also answers the MCP spelling of a name ('_' for '.'), whichever way the record was written
+    // (a record "scene.set_component" covers "scene_set_component" and "scene.set_component"). The returned `name` is the
     // record's own (the prefix, for a group).
     std::optional<Unavailable> find_unavailable(std::string_view name) const;
     // The records, in the order they were marked.

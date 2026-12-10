@@ -112,6 +112,20 @@ TEST_CASE("playable profile: only PostFx3D off keeps the meshes and the 2D part,
     }
 }
 
+TEST_CASE("playable profile: the same TAA camera is jittered under the full profile (the control of the test above)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MixedScene s;
+    camera_post(s.world, s.cam).temporalAAEnabled = true;
+    bool jittered = false;
+    for (int i = 0; i < 4; ++i) {
+        g.render(s.world);
+        for (const Vec2& j : RendererTestAccess::last_jitter(g.renderer))
+            jittered = jittered || j.x != 0.0f || j.y != 0.0f;
+    }
+    CHECK(jittered);
+}
+
 namespace {
 bool is_ray_tracing_name(const std::string& n) {
     for (const char* word : {"ray", "accel", "tlas", "blas", "rt-"})
@@ -120,10 +134,28 @@ bool is_ray_tracing_name(const std::string& n) {
 }
 }  // namespace
 
+namespace {
+// Puts the ray tracing settings back to off, whatever the test does (the Gfx of the process is shared).
+struct RayTracingScope {
+    Renderer& r;
+    explicit RayTracingScope(Renderer& renderer) : r(renderer) {}
+    ~RayTracingScope() { r.set_ray_tracing(render::RayTracingSettings{}); }
+};
+
+bool frame_graph_has_ray_tracing(Renderer& r) {
+    const render::FrameGraph* graph = render::renderer_frame_graph(r);
+    if (!graph) return false;
+    for (const std::string& n : graph->order_names())
+        if (is_ray_tracing_name(n)) return true;
+    return false;
+}
+}  // namespace
+
 TEST_CASE("playable profile: a camera that asks for ray tracing adds nothing to the frame without the feature") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     MixedScene s;
+    RayTracingScope restore(g.renderer);
     render::RayTracingSettings rt;
     rt.enabled = true;
     rt.shadows = render::RtShadows::Hard;
@@ -141,7 +173,17 @@ TEST_CASE("playable profile: a camera that asks for ray tracing adds nothing to 
         const Json j = graph->to_json();
         for (const Json& r : j["resources"]) CHECK_FALSE(is_ray_tracing_name(r["name"].get<std::string>()));
     }
-    g.renderer.set_ray_tracing(render::RayTracingSettings{});
+    // The control: the same setup under the full profile traces when the device can (llvmpipe and most CI devices cannot: then the
+    // half above proved nothing about the frame graph here, and the test says so instead of passing quietly).
+    g.render(s.world);
+    g.render(s.world);
+    if (frame_graph_has_ray_tracing(g.renderer)) {
+        CHECK(true);
+    } else {
+        MESSAGE("this device does not trace rays ("
+                << g.renderer.ray_tracing_failure()
+                << "): the positive control of the ray tracing profile test is skipped");
+    }
 }
 
 TEST_CASE("playable profile: without Upscalers the temporal upscaler falls to the spatial one and the frame is not "
@@ -184,6 +226,19 @@ TEST_CASE("playable profile: without Upscalers the temporal upscaler falls to th
             CHECK(j.x == 0.0f);
             CHECK(j.y == 0.0f);
         }
+    }
+    // The control: the full profile again, same renderer and scene, jitters where the device runs a temporal upscaler.
+    if (r.upscaler_caps().temporal) {
+        for (int i = 0; i < 4; ++i) {
+            s.world.advance_clock(1.0 / 60.0);
+            r.begin_frame();
+            r.render_world(s.world, 1.0f / 60.0f);
+            r.end_frame();
+            g.gpu.end_frame();
+        }
+        CHECK(RendererTestAccess::upscale_phases(r) > 0);
+    } else {
+        MESSAGE("this device has no temporal upscaler: the positive control is skipped");
     }
     r.shutdown();
 }

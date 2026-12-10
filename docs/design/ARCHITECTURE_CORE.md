@@ -195,31 +195,43 @@ one definition of that, shared by the player, the CLI's export checks and the te
   `Terrain3D` struct is "Terrain"). It does not depend on what is registered, so the export check of the CLI, which registers every
   feature, reads it to say which components of a project the playable player lacks. The `else` of a guarded block calls
   `mark_feature_components_unavailable(r, F)`, which marks the names of the table, so the registration and the table cannot
-  differ. **A new component of a feature:** put its `r.add` inside the block of that feature and its name in the table (the
+  differ. The CLI's export check (`tools/common/src/export_playable_features.cpp`) reads this table, `command_features()` and
+  `script_native_features()` without registering or loading anything, so a name that is in a table but not registered (or the
+  other way round) is the one way the export check and the player disagree: the tests below keep each table equal to the
+  registration. **A new component of a feature:** put its `r.add` inside the block of that feature and its name in the table (the
   scene tests fail when a name of the table is not registered, and `fa_test_scene_playable` when a name is registered or left out
-  of the unavailable table in the playable profile). Components of no feature (2D, UI, Camera, MusicPlayer, PostProcess,
+  of the unavailable table in the playable profile; `components: under the full profile every built-in component type is
+  registered` (`engine/scene/tests/test_builtin_registered.cpp`) lists every built-in C++ type, so add the new one to it). Components of no feature (2D, UI, Camera, MusicPlayer, PostProcess,
   SceneSettings, SpringBones2D) are not in it. `fa_test_scene_playable` (ctest `scene_playable`) registers the built-ins with
   `FeatureSet::playable()` in its own process (the type slots are process-global, so one process registers once) and loads a
   scene with the teaching error and a 2D scene.
-- **`feature_on(fs, f)`** is `fs.has(f)` in a normal tree and, in a playable tree, the build's own profile with `fs` ignored: a
-  constant expression, so a guard folds even when the set is a parameter of a function the compiler does not inline into its
-  caller (`register_builtin_components(r, fs)` guards each block with `feature_on(fs, F)`). Where there is no parameter, use
+- **`feature_on(fs, f)`** is `fs.has(f)` in a normal tree and, in a playable tree, the build's own profile with `fs` ignored: its
+  answer does not depend on `fs`, so an optimising compiler folds the guard to a constant even when the set is a parameter of a
+  function it does not inline into its caller (an unoptimised build keeps the branch; `register_builtin_components(r, fs)` guards
+  each block with `feature_on(fs, F)`). Where there is no parameter, use
   `player_features().has(F)`. A flag that is only known at run time (`if (ctx.rtLocal.want)`) does not fold: the guard must be
   on the branch that contains the call (`if (player_features().has(F) && want)`).
 - **Commands a profile lacks.** `CommandRegistry::mark_unavailable(name, feature)` (or `mark_all_unavailable`) is the twin of the
   component table: a name, or a prefix that ends in `.` (`"wfc."`) for a group, recorded in the `else` of the block that
-  registers the commands; `find_unavailable(name)` reads it (an exact record first, then the longest prefix; the `_` spelling of
-  MCP too) and says nothing for a name that is registered. Calling such a name answers code `feature_unavailable` with
-  "`wfc.generate` is not in this player: the 'playable' profile has no <doc>" and the hint "Export with the full web player
-  (platform web) or remove the call to `wfc.generate` from the game", with no "did you mean" of near names. The wording is one
-  function, `feature_unavailable_error(name, feature, removeFrom)` (features.h), shared with the scene loader.
+  registers the commands; `find_unavailable(name)` reads it (an exact record first, then the longest prefix; the call and the record
+  are both compared with `_` read as `.`, the spelling MCP uses, so a record `scene.set_component` is found as `scene_set_component`
+  too) and says nothing for a name that is registered. `mark_unavailable` is a registration-time call, made once by the thread that
+  registers, before commands run. Calling such a name answers code `feature_unavailable` with
+  "`wfc.generate` is not in this player: the 'playable' profile has no <doc>" and a hint that depends on the feature: for most,
+  "Export with the full web player (platform web) or remove <removeFrom>"; for `DevCommands` (no export has them, the full web
+  player included) "This is a development command: it runs in the editor, `factoria call` and MCP, and no exported game has it.
+  Remove the call to `wfc.generate`." There is no "did you mean" of near names. The wording is one function,
+  `feature_unavailable_error(name, feature, removeFrom)` (features.h), shared with the scene loader.
 - **A World without the type.** A component type the profile did not register has no pool: `World::get<T>()` answers null,
   `has<T>()` false, `remove<T>()` does nothing, `count<T>()` is 0, `entities_with<T>()` is empty and `each<T, ...>()` visits
   nothing, in Debug and Release, so a system that a missed guard lets run does nothing instead of crashing (the guard is for the
   size of the player, not for its safety). `World::type_of_or_null<T>()` is the lookup they share (null for such a type). Only
   `add<T>()` / `set<T>()` of one stops, with a message that says to guard the call: a component cannot be made without its
   type. `World::type_of<T>()` (a reference) still stops for an unregistered type: use it only for a type every player registers
-  or after the feature check. The registered types pay the same one read of their type slot as before, plus a branch.
+  or after the feature check. The registered types pay the same one read of their type slot as before, plus a branch, which
+  takes the place of the assertion those accessors had in Debug. The price is that a built-in component that a full player forgot
+  to register is now as silent as one a profile left out, so `components: under the full profile every built-in component type is
+  registered` (`engine/scene/tests/test_builtin_registered.cpp`) checks the full profile registers every built-in type.
 - **Where a new command's feature goes.** `engine/runtime/include/fa/runtime/command_features.h` holds the one static table
   (`command_features()`: a command name, or a prefix that ends in `.`, and its `Feature`; `command_feature_of(name, out)` looks one
   up), read by `register_builtin_commands` and by the export check of a game against the playable player (the CLI has every command

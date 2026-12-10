@@ -830,6 +830,8 @@ bool Renderer::Impl::decide_hud_at_output(World& world) {
 static void note_custom_post_cut(Assets& assets, const PostStack& stack) {
     for (const CustomPostPass& p : stack.custom) {
         if (!p.enabled || p.material.empty()) continue;
+        static const std::string kKind = "material-feature";
+        if (assets.failure_logged(kKind, p.material)) continue;  // every frame: the Error is built once
         const Error why = feature_unavailable_error("Custom post pass material '" + p.material + "'",
                                                     Feature::CustomShaders, "the entry from PostProcess.customPasses");
         assets.note_failure("material-feature", p.material, why.message, why.hint);
@@ -3626,6 +3628,8 @@ MaterialAsset* Renderer::Impl::sky_material(const SceneSettings& ss) {
     }
     // CustomShaders (M89): the slim player has no material programs; the gradient is drawn, and the material is named once.
     if (!customshaders_on()) {
+        static const std::string kKind = "material-feature";
+        if (assets->failure_logged(kKind, ss.skyMaterial)) return nullptr;  // every frame: the Error is built once
         const Error why = feature_unavailable_error("SceneSettings.skyMaterial '" + ss.skyMaterial + "'",
                                                     Feature::CustomShaders, "skyMaterial from the scene settings");
         assets->note_failure("material-feature", ss.skyMaterial, why.message, why.hint);

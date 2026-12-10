@@ -112,8 +112,9 @@ inline constexpr bool kFeaturesFixed = true;
 constexpr FeatureSet player_features() noexcept {
     return FeatureSet::from_mask(static_cast<std::uint64_t>(FA_FEATURES_FIXED));
 }
-// Whether `f` is on: the profile of the build, ignoring `fs`. A constant expression, so a guard folds even when `fs` is a
-// parameter of a function the compiler does not inline into its caller (docs/design/ARCHITECTURE_CORE.md, "Feature profiles").
+// Whether `f` is on: the profile of the build, ignoring `fs`. The answer does not depend on `fs`, so an optimising compiler folds
+// the guard to a constant even when `fs` is a parameter of a function it does not inline into its caller (an unoptimised build keeps
+// the branch; docs/design/ARCHITECTURE_CORE.md, "Feature profiles").
 constexpr bool feature_on(FeatureSet /*fs*/, Feature f) noexcept { return player_features().has(f); }
 }  // namespace features_fixed
 #else
@@ -130,7 +131,7 @@ constexpr bool feature_on(FeatureSet fs, Feature f) noexcept { return fs.has(f);
 // The error for a name (a component, a command) that exists in the full engine but not in a player whose profile lacks
 // `feature`: message "<name> is not in this player: the 'playable' profile has no <doc of the feature>", hint "Export with the
 // full web player (platform web) or remove <removeFrom>." (`removeFrom` finishes that sentence: "it from scenes/a.scene.json#/x",
-// "the call to <name>"). It names no similar name: a near spelling would be something the full player has. One function, so the
+// "the call to <name>"). For DevCommands (no export has them) the hint says so and does not offer the full web player. It names no similar name: a near spelling would be something the full player has. One function, so the
 // scene loader, the command registry and the editor words it the same way.
 Error feature_unavailable_error(std::string_view name, Feature feature, std::string_view removeFrom);
 

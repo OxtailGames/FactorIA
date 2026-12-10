@@ -51,8 +51,15 @@ std::vector<std::string> all_names() {
 }  // namespace
 
 Error feature_unavailable_error(std::string_view name, Feature feature, std::string_view removeFrom) {
-    return make_error(std::string(name) + " is not in this player: the 'playable' profile has no " +
-                          std::string(FeatureSet::doc(feature)),
+    std::string message = std::string(name) + " is not in this player: the 'playable' profile has no " +
+                          std::string(FeatureSet::doc(feature));
+    // The development commands are in no export (the small player and the full one alike): the full web player is no way out.
+    if (feature == Feature::DevCommands)
+        return make_error(std::move(message),
+                          "This is a development command: it runs in the editor, `factoria call` and MCP, "
+                          "and no exported game has it. Remove " +
+                              std::string(removeFrom) + ".");
+    return make_error(std::move(message),
                       "Export with the full web player (platform web) or remove " + std::string(removeFrom) + ".");
 }
 

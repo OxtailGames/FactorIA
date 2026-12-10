@@ -67,7 +67,8 @@ bool covers(const std::string& name, std::string_view entry) {
 
 }  // namespace
 
-TEST_CASE("command features: every name of the table is a command of the full engine, and the table has no duplicates") {
+TEST_CASE(
+    "command features: every name of the table is a command of the full engine, and the table has no duplicates") {
     TempProject p;
     Engine e;
     std::string err;
@@ -79,7 +80,8 @@ TEST_CASE("command features: every name of the table is a command of the full en
         bool found = false;
         for (const CommandInfo* info : e.commands().list())
             if (covers(info->name, cf.name)) found = true;
-        CHECK_MESSAGE(found, "command_features() names '" << cf.name << "', which no command of the full engine matches");
+        CHECK_MESSAGE(found,
+                      "command_features() names '" << cf.name << "', which no command of the full engine matches");
         for (std::size_t j = i + 1; j < table.size(); ++j) CHECK(table[i].name != table[j].name);
         Feature f{};
         REQUIRE(command_feature_of(cf.name, f));
@@ -103,8 +105,10 @@ TEST_CASE("command features: a playable-like profile leaves the cut commands out
     const CommandRegistry& cmds = e.commands();
 
     for (const CommandFeature& cf : command_features()) {
-        for (const CommandInfo* info : cmds.list()) CHECK_MESSAGE(!covers(info->name, cf.name), info->name << " is registered");
-        const auto gone = cmds.find_unavailable(cf.name.back() == '.' ? std::string(cf.name) + "x" : std::string(cf.name));
+        for (const CommandInfo* info : cmds.list())
+            CHECK_MESSAGE(!covers(info->name, cf.name), info->name << " is registered");
+        const auto gone =
+            cmds.find_unavailable(cf.name.back() == '.' ? std::string(cf.name) + "x" : std::string(cf.name));
         REQUIRE(gone.has_value());
         CHECK(gone->feature == cf.feature);
     }
@@ -140,10 +144,65 @@ TEST_CASE("command features: a component the scene table marks unavailable answe
     REQUIRE_MESSAGE(e.init(headless_config(p), nullptr, &err), err);
     TypeRegistry::global().mark_unavailable("FakeCutComponent", Feature::Terrain);
     const CommandResult r = e.commands().call(
-        "scene.set_component", Json::object({{"id", "Camera"}, {"component", "FakeCutComponent"}, {"fields", Json::object()}}));
+        "scene.set_component",
+        Json::object({{"id", "Camera"}, {"component", "FakeCutComponent"}, {"fields", Json::object()}}));
     TypeRegistry::global().unmark_unavailable("FakeCutComponent");
     CHECK_FALSE(r.ok);
     CHECK(r.error.value("code", std::string()) == "feature_unavailable");
     CHECK(r.error.value("message", std::string()).find("FakeCutComponent is not in this player") != std::string::npos);
     CHECK(r.error.value("message", std::string()).find("Did you mean") == std::string::npos);
+}
+
+TEST_CASE("command features: game.step advances the frames in the playable profile (the cut plugins and platform gates "
+          "leave it alone)") {
+    if (kFeaturesFixed) return;
+    TempProject p;
+    ProfileScope scope(FeatureSet::playable());
+    REQUIRE(scope.set);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(headless_config(p), nullptr, &err), err);
+    const CommandResult first = e.commands().call("game.step", Json::object({{"frames", 3}}));
+    REQUIRE(first.ok);
+    REQUIRE(first.result.contains("frame"));
+    const std::uint64_t before = first.result["frame"].get<std::uint64_t>();
+    const CommandResult second = e.commands().call("game.step", Json::object({{"frames", 5}}));
+    REQUIRE(second.ok);
+    REQUIRE(second.result.contains("frame"));
+    CHECK(second.result["frame"].get<std::uint64_t>() == before + 5);
+    CHECK(second.result.value("scriptErrors", 1) == 0);
+    CHECK(second.result.value("newLogErrors", 1) == 0);
+    // The cut commands stay cut while the game runs.
+    CHECK(e.commands().call("game.screenshot", Json::object()).error.value("code", std::string()) ==
+          "feature_unavailable");
+}
+
+TEST_CASE("command features: a cut command is found by its MCP spelling, whichever way the record was written") {
+    CommandRegistry reg;
+    reg.mark_unavailable("scene.set_component", Feature::DevCommands);
+    reg.mark_unavailable("wfc.", Feature::DevCommands);
+    for (const char* name : {"scene.set_component", "scene_set_component", "scene.set.component"}) {
+        const auto gone = reg.find_unavailable(name);
+        INFO(name);
+        REQUIRE(gone.has_value());
+        CHECK(gone->name == "scene.set_component");
+    }
+    const auto group = reg.find_unavailable("wfc_generate");
+    REQUIRE(group.has_value());
+    CHECK(group->name == "wfc.");
+    CHECK_FALSE(reg.find_unavailable("scene_get_entity").has_value());
+}
+
+TEST_CASE("command features: the hint of a development command does not offer the full web player") {
+    if (kFeaturesFixed) return;
+    TempProject p;
+    ProfileScope scope(FeatureSet::playable());
+    REQUIRE(scope.set);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(headless_config(p), nullptr, &err), err);
+    const CommandResult cut = e.commands().call("game.screenshot", Json::object());
+    const std::string hint = cut.error.value("hint", std::string());
+    CHECK(hint.find("full web player") == std::string::npos);
+    CHECK(hint.find("Remove the call to game.screenshot") != std::string::npos);
 }

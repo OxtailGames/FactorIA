@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "test_host.h"
+#include "../src/script_api_override.h"
 #include "../src/script_storage.h"
 #include "fa/core/compress.h"
 #include "fa/core/image.h"
@@ -399,6 +400,21 @@ TEST_CASE("api manifest and typescript declarations") {
     CHECK(m["modules"].size() == 2);
     CHECK(m["components"].size() > 5);
     if (const char* out = std::getenv("FA_DTS_OUT")) std::ofstream(out) << dts;
+}
+
+TEST_CASE("api manifest: a player without api.json says so instead of listing nothing") {
+    TestHost h("api-unavailable");
+    REQUIRE(h.start());
+    {
+        const Json full = h.scripts.api_manifest();
+        CHECK_FALSE(full.contains("unavailable"));
+    }
+    const fa::ApiDataOverride none{Json::object()};
+    const Json m = h.scripts.api_manifest();
+    CHECK(m["modules"].empty());
+    REQUIRE(m.contains("unavailable"));
+    CHECK(m["unavailable"].get<std::string>().find("without the description of the script API") != std::string::npos);
+    CHECK(m["components"].size() > 5);  // the rest of the manifest is still there
 }
 
 // ======================================================================================================================

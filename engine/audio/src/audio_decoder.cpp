@@ -347,9 +347,10 @@ std::unique_ptr<Decoder> open_decoder(const std::uint8_t* data, std::size_t size
             *error = "is not a valid OGG Vorbis file";
     } else if (ext == ".mp3") {
         if (!feature_on(player_features(), Feature::Mp3)) {
-            *error = "is not in this player: the 'playable' profile has no " +
-                     std::string(FeatureSet::doc(Feature::Mp3)) +
-                     " (hint: convert it to .ogg or .wav, or export with the full web player)";
+            // The caller puts the clip's name before this text: the shared wording (features.h) without its own name.
+            const Error e =
+                feature_unavailable_error("", Feature::Mp3, "the .mp3 file (or convert it to .ogg or .wav)");
+            *error = e.message.substr(1) + " (hint: " + e.hint + ")";
             return nullptr;
         }
         d = opened<Mp3Decoder>(data, size, "is not a valid MP3 file", error);
