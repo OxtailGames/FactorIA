@@ -12,9 +12,9 @@ namespace fa {
 namespace {
 
 constexpr int kMaxTileValue = kTileFlagMask | kTileIndexMask;
-constexpr int kMaxPatternRowChars = 1024;      // a pattern row longer than this is refused before it is split
-constexpr double kMaxFrameMs = 3600000.0;      // one hour: a frame longer than this is a typo
-constexpr double kMaxShapeCoord = 1.0e6;       // tile pixels
+constexpr int kMaxPatternRowChars = 1024;  // a pattern row longer than this is refused before it is split
+constexpr double kMaxFrameMs = 3600000.0;  // one hour: a frame longer than this is a typo
+constexpr double kMaxShapeCoord = 1.0e6;   // tile pixels
 
 // A short description of a value for a message: containers are counted, never printed (a hostile array of a million
 // entries or a deeply nested one must not cost a dump).
@@ -69,7 +69,8 @@ Result<T> first_error(const std::vector<TilemapIssue>& issues, std::size_t error
     const TilemapIssue& first = it != issues.end() ? *it : issues.front();
     std::string message = first.pointer + ": " + first.message;
     if (errors > 1)
-        message += " (and " + std::to_string(errors - 1) + " more problem" + (errors > 2 ? "s" : "") + " in " + what + ")";
+        message +=
+            " (and " + std::to_string(errors - 1) + " more problem" + (errors > 2 ? "s" : "") + " in " + what + ")";
     return make_error(message, first.hint);
 }
 
@@ -87,7 +88,8 @@ bool whole_in(const Json& v, std::int64_t lo, std::int64_t hi, std::int64_t& out
         return out >= lo && out <= hi;
     }
     const double d = v.get<double>();
-    if (!std::isfinite(d) || d != std::floor(d) || std::fabs(d) >= 9.0e18 || d < double(lo) || d > double(hi)) return false;
+    if (!std::isfinite(d) || d != std::floor(d) || std::fabs(d) >= 9.0e18 || d < double(lo) || d > double(hi))
+        return false;
     out = std::int64_t(d);
     return true;
 }
@@ -103,8 +105,9 @@ bool read_pair(const Json& v, const std::string& at, const char* what, std::int6
                const std::string& example, Sink& sink) {
     std::int64_t x = 0, y = 0;
     if (!v.is_array() || v.size() != 2 || !whole_in(v[0], lo, hi, x) || !whole_in(v[1], lo, hi, y)) {
-        sink.err(at, std::string(what) + " must be [x, y]: two whole numbers from " + std::to_string(lo) + " to " +
-                         std::to_string(hi) + ", got " + brief(v),
+        sink.err(at,
+                 std::string(what) + " must be [x, y]: two whole numbers from " + std::to_string(lo) + " to " +
+                     std::to_string(hi) + ", got " + brief(v),
                  "Example: " + example);
         return false;
     }
@@ -113,8 +116,8 @@ bool read_pair(const Json& v, const std::string& at, const char* what, std::int6
     return true;
 }
 
-void unknown_keys(const Json& obj, const std::vector<std::string>& known, const std::string& at, const std::string& what,
-                  Sink& sink) {
+void unknown_keys(const Json& obj, const std::vector<std::string>& known, const std::string& at,
+                  const std::string& what, Sink& sink) {
     for (auto it = obj.begin(); it != obj.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
         sink.err(at + "/" + escape_pointer(it.key()), what + " has an unknown key '" + it.key() + "'",
@@ -197,8 +200,9 @@ std::vector<std::string> split_tokens(const std::string& row) {
 
 void parse_pattern(const Json& v, const std::string& at, const std::map<std::string, int>& values, TileRule& rule,
                    Sink& sink) {
-    static const char* kExample = "\"pattern\": [\"* wall *\", \"* . *\", \"* * *\"] (3 rows of 3 tokens; the middle one "
-                                  "is the cell being dressed).";
+    static const char* kExample =
+        "\"pattern\": [\"* wall *\", \"* . *\", \"* * *\"] (3 rows of 3 tokens; the middle one "
+        "is the cell being dressed).";
     if (!v.is_array()) {
         sink.err(at, "pattern must be an array of N strings of N space-separated tokens, got " + brief(v),
                  std::string("Example: ") + kExample);
@@ -217,24 +221,27 @@ void parse_pattern(const Json& v, const std::string& at, const std::map<std::str
     for (std::size_t r = 0; r < n; ++r) {
         const std::string rowAt = at + "/" + std::to_string(r);
         if (!v[r].is_string()) {
-            sink.err(rowAt, "pattern row " + std::to_string(r) + " must be a string of " + std::to_string(n) +
-                                " space-separated tokens, got " + brief(v[r]),
+            sink.err(rowAt,
+                     "pattern row " + std::to_string(r) + " must be a string of " + std::to_string(n) +
+                         " space-separated tokens, got " + brief(v[r]),
                      std::string("Example: ") + kExample);
             ok = false;
             continue;
         }
         const std::string& row = v[r].get_ref<const std::string&>();
         if (row.size() > std::size_t(kMaxPatternRowChars)) {
-            sink.err(rowAt, "pattern row " + std::to_string(r) + " has " + std::to_string(row.size()) +
-                                " characters: a row of " + std::to_string(n) + " tokens is much shorter",
+            sink.err(rowAt,
+                     "pattern row " + std::to_string(r) + " has " + std::to_string(row.size()) +
+                         " characters: a row of " + std::to_string(n) + " tokens is much shorter",
                      "Write the tokens of one row separated by single spaces.");
             ok = false;
             continue;
         }
         const std::vector<std::string> tokens = split_tokens(row);
         if (tokens.size() != n) {
-            sink.err(rowAt, "pattern row " + std::to_string(r) + " has " + std::to_string(tokens.size()) +
-                                " tokens but the pattern is " + std::to_string(n) + " x " + std::to_string(n),
+            sink.err(rowAt,
+                     "pattern row " + std::to_string(r) + " has " + std::to_string(tokens.size()) +
+                         " tokens but the pattern is " + std::to_string(n) + " x " + std::to_string(n),
                      "Every row has as many space-separated tokens as there are rows. Example: " +
                          std::string(kExample));
             ok = false;
@@ -257,9 +264,11 @@ void parse_pattern(const Json& v, const std::string& at, const std::map<std::str
 }
 
 void parse_stamp(const Json& v, const std::string& at, TileRule& rule, Sink& sink) {
-    static const char* kExample = "\"stamp\": {\"w\": 2, \"h\": 1, \"tiles\": [4, -1]} (-1 = leave that cell as it is).";
+    static const char* kExample =
+        "\"stamp\": {\"w\": 2, \"h\": 1, \"tiles\": [4, -1]} (-1 = leave that cell as it is).";
     if (!v.is_object()) {
-        sink.err(at, "stamp must be an object {\"w\", \"h\", \"tiles\"}, got " + brief(v), std::string("Example: ") + kExample);
+        sink.err(at, "stamp must be an object {\"w\", \"h\", \"tiles\"}, got " + brief(v),
+                 std::string("Example: ") + kExample);
         return;
     }
     unknown_keys(v, {"w", "h", "tiles"}, at, "stamp", sink);
@@ -268,22 +277,26 @@ void parse_stamp(const Json& v, const std::string& at, TileRule& rule, Sink& sin
     for (const char* key : {"w", "h"}) {
         std::int64_t& dst = key[0] == 'w' ? w : h;
         if (!v.contains(key) || !whole_in(v[key], 1, kMaxStampSize, dst)) {
-            sink.err(at + "/" + key, std::string("stamp ") + key + " must be a whole number from 1 to " +
-                                         std::to_string(kMaxStampSize) + (v.contains(key) ? ", got " + brief(v[key]) : " (it is missing)"),
+            sink.err(at + "/" + key,
+                     std::string("stamp ") + key + " must be a whole number from 1 to " +
+                         std::to_string(kMaxStampSize) +
+                         (v.contains(key) ? ", got " + brief(v[key]) : " (it is missing)"),
                      std::string("Example: ") + kExample);
             sizeOk = false;
         }
     }
     if (!v.contains("tiles") || !v["tiles"].is_array()) {
-        sink.err(at + "/tiles", "stamp tiles must be an array of w*h tile values (-1 = leave the cell), " +
-                                    (v.contains("tiles") ? "got " + brief(v["tiles"]) : std::string("it is missing")),
+        sink.err(at + "/tiles",
+                 "stamp tiles must be an array of w*h tile values (-1 = leave the cell), " +
+                     (v.contains("tiles") ? "got " + brief(v["tiles"]) : std::string("it is missing")),
                  std::string("Example: ") + kExample);
         return;
     }
     const Json& tiles = v["tiles"];
     if (sizeOk && tiles.size() != std::size_t(w * h)) {
-        sink.err(at + "/tiles", "stamp tiles has " + std::to_string(tiles.size()) + " entries but w x h is " +
-                                    std::to_string(w) + " x " + std::to_string(h) + " = " + std::to_string(w * h),
+        sink.err(at + "/tiles",
+                 "stamp tiles has " + std::to_string(tiles.size()) + " entries but w x h is " + std::to_string(w) +
+                     " x " + std::to_string(h) + " = " + std::to_string(w * h),
                  "Give exactly w*h tiles, row-major, row 0 at the top.");
         return;
     }
@@ -295,8 +308,10 @@ void parse_stamp(const Json& v, const std::string& at, TileRule& rule, Sink& sin
         std::int64_t t = 0;
         if (!whole_in(tiles[i], -1, kMaxTileValue, t)) {
             sink.err(at + "/tiles/" + std::to_string(i),
-                     "stamp tile " + std::to_string(i) + " must be a tile value (0 or more, flip bits allowed) or -1 to leave "
-                     "the cell, got " + brief(tiles[i]),
+                     "stamp tile " + std::to_string(i) +
+                         " must be a tile value (0 or more, flip bits allowed) or -1 to leave "
+                         "the cell, got " +
+                         brief(tiles[i]),
                      "Tile indices count from 0 in the tileset; -1 leaves the cell as it is.");
             ok = false;
             continue;
@@ -317,8 +332,9 @@ void parse_tiles(const Json& v, const std::string& at, TileRule& rule, Sink& sin
         return;
     }
     if (v.size() > std::size_t(kMaxRuleCells)) {
-        sink.err(at, "tiles has " + std::to_string(v.size()) + " entries, more than the " + std::to_string(kMaxRuleCells) +
-                         " a rule can hold",
+        sink.err(at,
+                 "tiles has " + std::to_string(v.size()) + " entries, more than the " + std::to_string(kMaxRuleCells) +
+                     " a rule can hold",
                  "Split the rule into several rules.");
         return;
     }
@@ -329,7 +345,8 @@ void parse_tiles(const Json& v, const std::string& at, TileRule& rule, Sink& sin
         std::int64_t t = 0;
         if (!whole_in(v[i], 0, kMaxTileValue, t)) {
             sink.err(at + "/" + std::to_string(i),
-                     "tile " + std::to_string(i) + " must be a tile value (0 or more, flip bits allowed), got " + brief(v[i]),
+                     "tile " + std::to_string(i) + " must be a tile value (0 or more, flip bits allowed), got " +
+                         brief(v[i]),
                      "Tile indices count from 0 in the tileset (left-to-right, top-to-bottom); add 268435456 (flipX), "
                      "536870912 (flipY) and/or 1073741824 (transpose) to turn a tile.");
             ok = false;
@@ -347,13 +364,15 @@ void parse_weights(const Json& v, const std::string& at, TileRule& rule, bool ti
         return;
     }
     if (tilesOk && v.size() != rule.tiles.size()) {
-        sink.err(at, "weights has " + std::to_string(v.size()) + " entries but tiles has " + std::to_string(rule.tiles.size()),
+        sink.err(at,
+                 "weights has " + std::to_string(v.size()) + " entries but tiles has " +
+                     std::to_string(rule.tiles.size()),
                  "Give one weight per tile, in the same order.");
         return;
     }
     if (v.size() > std::size_t(kMaxRuleCells)) {
-        sink.err(at, "weights has " + std::to_string(v.size()) + " entries, more than the " + std::to_string(kMaxRuleCells) +
-                         " a rule can hold");
+        sink.err(at, "weights has " + std::to_string(v.size()) + " entries, more than the " +
+                         std::to_string(kMaxRuleCells) + " a rule can hold");
         return;
     }
     std::vector<double> out;
@@ -380,11 +399,11 @@ void parse_weights(const Json& v, const std::string& at, TileRule& rule, bool ti
     rule.weights = std::move(out);
 }
 
-void parse_rule(const Json& e, std::size_t index, const std::map<std::string, int>& values, std::set<std::string>& names,
-                TileRule& rule, Sink& sink) {
-    static const std::vector<std::string> kKeys = {"name",   "target",  "pattern",  "tiles",      "weights", "stamp",
-                                                   "anchor", "chance",  "seed",     "mirrorX",    "mirrorY", "offset",
-                                                   "every",  "everyOffset", "stop"};
+void parse_rule(const Json& e, std::size_t index, const std::map<std::string, int>& values,
+                std::set<std::string>& names, TileRule& rule, Sink& sink) {
+    static const std::vector<std::string> kKeys = {"name",    "target", "pattern", "tiles",       "weights",
+                                                   "stamp",   "anchor", "chance",  "seed",        "mirrorX",
+                                                   "mirrorY", "offset", "every",   "everyOffset", "stop"};
     const std::string at = "/rules/rules/" + std::to_string(index);
     if (!e.is_object()) {
         sink.err(at, "rule " + std::to_string(index) + " must be an object, got " + brief(e),
@@ -401,15 +420,17 @@ void parse_rule(const Json& e, std::size_t index, const std::map<std::string, in
     } else {
         rule.name = e["name"].get<std::string>();
         if (!names.insert(rule.name).second)
-            sink.err(at + "/name", "two rules are named '" + rule.name + "'", "Names must be unique in a Tilemap: rename one of them.");
+            sink.err(at + "/name", "two rules are named '" + rule.name + "'",
+                     "Names must be unique in a Tilemap: rename one of them.");
     }
     const std::string who = rule.name.empty() ? label : label + " ('" + rule.name + "')";
 
     // target
     if (e.contains("target")) {
         if (!e["target"].is_string())
-            sink.err(at + "/target", "target must be a string, got " + brief(e["target"]),
-                     "\"\" writes this Tilemap's own tiles; otherwise give the NAME of a sibling or child Tilemap entity.");
+            sink.err(
+                at + "/target", "target must be a string, got " + brief(e["target"]),
+                "\"\" writes this Tilemap's own tiles; otherwise give the NAME of a sibling or child Tilemap entity.");
         else
             rule.target = e["target"].get<std::string>();
     }
@@ -450,13 +471,15 @@ void parse_rule(const Json& e, std::size_t index, const std::map<std::string, in
     // anchor
     if (e.contains("anchor")) {
         int ax = 0, ay = 0;
-        if (read_pair(e["anchor"], at + "/anchor", "anchor", -kMaxRuleOffset, kMaxRuleOffset, ax, ay, "\"anchor\": [0, 0]", sink)) {
+        if (read_pair(e["anchor"], at + "/anchor", "anchor", -kMaxRuleOffset, kMaxRuleOffset, ax, ay,
+                      "\"anchor\": [0, 0]", sink)) {
             if (rule.hasStamp) {
                 if (ax < 0 || ay < 0 || ax >= rule.stamp.w || ay >= rule.stamp.h)
-                    sink.err(at + "/anchor", "anchor [" + std::to_string(ax) + ", " + std::to_string(ay) +
-                                                 "] lies outside the " + std::to_string(rule.stamp.w) + " x " +
-                                                 std::to_string(rule.stamp.h) + " stamp",
-                             "The anchor is the cell of the stamp put on the matched cell: x from 0 to w - 1, y from 0 to h - 1.");
+                    sink.err(at + "/anchor",
+                             "anchor [" + std::to_string(ax) + ", " + std::to_string(ay) + "] lies outside the " +
+                                 std::to_string(rule.stamp.w) + " x " + std::to_string(rule.stamp.h) + " stamp",
+                             "The anchor is the cell of the stamp put on the matched cell: x from 0 to w - 1, y from 0 "
+                             "to h - 1.");
                 else {
                     rule.anchorX = ax;
                     rule.anchorY = ay;
@@ -474,7 +497,8 @@ void parse_rule(const Json& e, std::size_t index, const std::map<std::string, in
         double c = 0.0;
         if (!finite_number(e["chance"], c) || c < 0.0 || c > 1.0)
             sink.err(at + "/chance", "chance must be a number from 0 to 1, got " + brief(e["chance"]),
-                     "1 always applies (the default), 0.25 applies to about one cell in four, decided the same way every time.");
+                     "1 always applies (the default), 0.25 applies to about one cell in four, decided the same way "
+                     "every time.");
         else
             rule.chance = c;
     }
@@ -482,8 +506,9 @@ void parse_rule(const Json& e, std::size_t index, const std::map<std::string, in
     if (e.contains("seed")) {
         std::int64_t s = 0;
         if (!whole_in(e["seed"], INT64_MIN, INT64_MAX, s))
-            sink.err(at + "/seed", "seed must be a whole number, got " + brief(e["seed"]),
-                     "The seed changes which cells chance and the candidate tiles pick: the same seed gives the same map.");
+            sink.err(
+                at + "/seed", "seed must be a whole number, got " + brief(e["seed"]),
+                "The seed changes which cells chance and the candidate tiles pick: the same seed gives the same map.");
         else
             rule.seed = s;
     }
@@ -504,11 +529,14 @@ void parse_rule(const Json& e, std::size_t index, const std::map<std::string, in
     }
     // offset, every, everyOffset
     if (e.contains("offset"))
-        read_pair(e["offset"], at + "/offset", "offset", -kMaxRuleOffset, kMaxRuleOffset, rule.offsetX, rule.offsetY, "\"offset\": [0, -1] (write one cell up)", sink);
+        read_pair(e["offset"], at + "/offset", "offset", -kMaxRuleOffset, kMaxRuleOffset, rule.offsetX, rule.offsetY,
+                  "\"offset\": [0, -1] (write one cell up)", sink);
     if (e.contains("every"))
-        read_pair(e["every"], at + "/every", "every", 1, kMaxRuleEvery, rule.everyX, rule.everyY, "\"every\": [2, 2] (every second column and row)", sink);
+        read_pair(e["every"], at + "/every", "every", 1, kMaxRuleEvery, rule.everyX, rule.everyY,
+                  "\"every\": [2, 2] (every second column and row)", sink);
     if (e.contains("everyOffset"))
-        read_pair(e["everyOffset"], at + "/everyOffset", "everyOffset", -kMaxRuleEvery, kMaxRuleEvery, rule.everyOffsetX, rule.everyOffsetY, "\"everyOffset\": [1, 0]", sink);
+        read_pair(e["everyOffset"], at + "/everyOffset", "everyOffset", -kMaxRuleEvery, kMaxRuleEvery,
+                  rule.everyOffsetX, rule.everyOffsetY, "\"everyOffset\": [1, 0]", sink);
 }
 
 TileRules parse_rules_impl(const Json& rules, Sink& sink) {
@@ -516,7 +544,8 @@ TileRules parse_rules_impl(const Json& rules, Sink& sink) {
     if (rules.is_null() || (rules.is_object() && rules.empty()) || (rules.is_array() && rules.empty())) return out;
     if (!rules.is_object()) {
         sink.err("/rules", "rules must be an object {\"values\", \"seed\", \"auto\", \"rules\"}, got " + brief(rules),
-                 "Example: \"rules\": {\"values\": {\"wall\": 2}, \"rules\": [{\"name\": \"wall top\", \"pattern\": [\"* wall *\"...], "
+                 "Example: \"rules\": {\"values\": {\"wall\": 2}, \"rules\": [{\"name\": \"wall top\", \"pattern\": "
+                 "[\"* wall *\"...], "
                  "\"tiles\": [12]}]}. Use {} for no rules.");
         return out;
     }
@@ -539,12 +568,14 @@ TileRules parse_rules_impl(const Json& rules, Sink& sink) {
                 std::int64_t n = 0;
                 if (name.empty() || name == "*" || name == "." || name[0] == '!' || all_digits(name) ||
                     name.find_first_of(" \t\r\n") != std::string::npos) {
-                    sink.err(at, "'" + name + "' cannot be a logic value name",
-                             "A name has no spaces, does not start with ! and is not \"*\", \".\" or a number (those mean "
-                             "something in a pattern). Example: \"wall\".");
+                    sink.err(
+                        at, "'" + name + "' cannot be a logic value name",
+                        "A name has no spaces, does not start with ! and is not \"*\", \".\" or a number (those mean "
+                        "something in a pattern). Example: \"wall\".");
                 } else if (!whole_in(it.value(), 1, kMaxLogicValue, n)) {
-                    sink.err(at, "the value of '" + name + "' must be a whole number from 1 to " + std::to_string(kMaxLogicValue) +
-                                     ", got " + brief(it.value()),
+                    sink.err(at,
+                             "the value of '" + name + "' must be a whole number from 1 to " +
+                                 std::to_string(kMaxLogicValue) + ", got " + brief(it.value()),
                              "0 is always \"empty\" (written \".\" in a pattern) and cannot be named.");
                 } else {
                     out.values[name] = int(n);
@@ -577,9 +608,11 @@ TileRules parse_rules_impl(const Json& rules, Sink& sink) {
         return out;
     }
     if (list.size() > std::size_t(kMaxTileRules)) {  // checked before any entry is read
-        sink.err("/rules/rules", "there are " + std::to_string(list.size()) + " rules, more than the " +
-                                     std::to_string(kMaxTileRules) + " a Tilemap can hold",
-                 "Merge rules (a pattern with \"*\" covers many cases; candidate \"tiles\" with weights cover variants) or split "
+        sink.err("/rules/rules",
+                 "there are " + std::to_string(list.size()) + " rules, more than the " + std::to_string(kMaxTileRules) +
+                     " a Tilemap can hold",
+                 "Merge rules (a pattern with \"*\" covers many cases; candidate \"tiles\" with weights cover "
+                 "variants) or split "
                  "the map into several Tilemap entities.");
         return out;
     }
@@ -600,7 +633,8 @@ std::vector<TileAnimation> parse_animations_impl(const Json& v, Sink& sink) {
     if (v.is_null()) return out;
     if (!v.is_array()) {
         sink.err("/tileAnimations", "tileAnimations must be an array of animations, got " + brief(v),
-                 "Example: [{\"tile\": 5, \"frames\": [{\"tile\": 5, \"ms\": 100}, {\"tile\": 6, \"ms\": 100}]}]. Use [] for none.");
+                 "Example: [{\"tile\": 5, \"frames\": [{\"tile\": 5, \"ms\": 100}, {\"tile\": 6, \"ms\": 100}]}]. Use "
+                 "[] for none.");
         return out;
     }
     if (v.size() > std::size_t(kMaxTileAnimations)) {
@@ -615,7 +649,8 @@ std::vector<TileAnimation> parse_animations_impl(const Json& v, Sink& sink) {
         const Json& e = v[i];
         const std::string at = "/tileAnimations/" + std::to_string(i);
         if (!e.is_object()) {
-            sink.err(at, "animation " + std::to_string(i) + " must be an object {\"tile\", \"frames\"}, got " + brief(e),
+            sink.err(at,
+                     "animation " + std::to_string(i) + " must be an object {\"tile\", \"frames\"}, got " + brief(e),
                      "Example: {\"tile\": 5, \"frames\": [{\"tile\": 5, \"ms\": 100}, {\"tile\": 6, \"ms\": 100}]}.");
             continue;
         }
@@ -624,21 +659,27 @@ std::vector<TileAnimation> parse_animations_impl(const Json& v, Sink& sink) {
         bool ok = true;
         std::int64_t t = 0;
         if (!e.contains("tile") || !whole_in(e["tile"], 0, kTileIndexMask, t)) {
-            sink.err(at + "/tile", "animation " + std::to_string(i) + " needs a \"tile\": the tileset index (0 or more, no flip "
-                                   "bits) of the cells that animate" + (e.contains("tile") ? ", got " + brief(e["tile"]) : std::string()),
+            sink.err(at + "/tile",
+                     "animation " + std::to_string(i) +
+                         " needs a \"tile\": the tileset index (0 or more, no flip "
+                         "bits) of the cells that animate" +
+                         (e.contains("tile") ? ", got " + brief(e["tile"]) : std::string()),
                      "Every cell showing this tile index animates; its flip bits are kept.");
             ok = false;
         } else {
             anim.tile = int(t);
             if (!seen.insert(anim.tile).second) {
-                sink.err(at + "/tile", "tile " + std::to_string(anim.tile) + " has two animations", "Keep one entry per tile.");
+                sink.err(at + "/tile", "tile " + std::to_string(anim.tile) + " has two animations",
+                         "Keep one entry per tile.");
                 ok = false;
             }
         }
         if (!e.contains("frames") || !e["frames"].is_array() || e["frames"].empty() ||
             e["frames"].size() > std::size_t(kMaxAnimationFrames)) {
-            sink.err(at + "/frames", "frames must be an array of 1 to " + std::to_string(kMaxAnimationFrames) +
-                                         " frames {\"tile\", \"ms\"}" + (e.contains("frames") ? ", got " + brief(e["frames"]) : std::string(" (it is missing)")),
+            sink.err(at + "/frames",
+                     "frames must be an array of 1 to " + std::to_string(kMaxAnimationFrames) +
+                         " frames {\"tile\", \"ms\"}" +
+                         (e.contains("frames") ? ", got " + brief(e["frames"]) : std::string(" (it is missing)")),
                      "Example: \"frames\": [{\"tile\": 5, \"ms\": 100}, {\"tile\": 6, \"ms\": 100}].");
             continue;
         }
@@ -657,16 +698,20 @@ std::vector<TileAnimation> parse_animations_impl(const Json& v, Sink& sink) {
             std::int64_t ft = 0;
             double ms = 0.0;
             if (!fr.contains("tile") || !whole_in(fr["tile"], 0, kTileIndexMask, ft)) {
-                sink.err(fat + "/tile", "frame " + std::to_string(f) + " needs a \"tile\" (a tileset index, 0 or more, no flip bits)" +
-                                            (fr.contains("tile") ? ", got " + brief(fr["tile"]) : std::string()),
+                sink.err(fat + "/tile",
+                         "frame " + std::to_string(f) + " needs a \"tile\" (a tileset index, 0 or more, no flip bits)" +
+                             (fr.contains("tile") ? ", got " + brief(fr["tile"]) : std::string()),
                          "The cell's own flip bits are applied to the frame.");
                 ok = false;
             } else {
                 frame.tile = int(ft);
             }
             if (!fr.contains("ms") || !finite_number(fr["ms"], ms) || !(ms > 0.0) || ms > kMaxFrameMs) {
-                sink.err(fat + "/ms", "frame " + std::to_string(f) + " needs \"ms\": how long it shows, a number above 0 and at most " +
-                                          std::to_string(int(kMaxFrameMs)) + (fr.contains("ms") ? ", got " + brief(fr["ms"]) : std::string()),
+                sink.err(fat + "/ms",
+                         "frame " + std::to_string(f) +
+                             " needs \"ms\": how long it shows, a number above 0 and at most " +
+                             std::to_string(int(kMaxFrameMs)) +
+                             (fr.contains("ms") ? ", got " + brief(fr["ms"]) : std::string()),
                          "Example: \"ms\": 100 (ten frames a second).");
                 ok = false;
             } else {
@@ -719,21 +764,24 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
         bool ok = true;
         std::int64_t t = 0;
         if (!e.contains("tile") || !whole_in(e["tile"], 0, kTileIndexMask, t)) {
-            sink.err(at + "/tile", "entry " + std::to_string(i) + " needs a \"tile\": the tileset index (0 or more, no flip bits)" +
-                                       (e.contains("tile") ? ", got " + brief(e["tile"]) : std::string()),
+            sink.err(at + "/tile",
+                     "entry " + std::to_string(i) + " needs a \"tile\": the tileset index (0 or more, no flip bits)" +
+                         (e.contains("tile") ? ", got " + brief(e["tile"]) : std::string()),
                      "The shapes are applied with the flip bits of each cell showing that tile.");
             ok = false;
         } else {
             entry.tile = int(t);
             if (!seen.insert(entry.tile).second) {
-                sink.err(at + "/tile", "tile " + std::to_string(entry.tile) + " has two entries", "Keep one entry per tile.");
+                sink.err(at + "/tile", "tile " + std::to_string(entry.tile) + " has two entries",
+                         "Keep one entry per tile.");
                 ok = false;
             }
         }
         if (!e.contains("shapes") || !e["shapes"].is_array() || e["shapes"].empty() ||
             e["shapes"].size() > std::size_t(kMaxShapesPerTile)) {
-            sink.err(at + "/shapes", "shapes must be an array of 1 to " + std::to_string(kMaxShapesPerTile) + " shapes" +
-                                         (e.contains("shapes") ? ", got " + brief(e["shapes"]) : std::string(" (it is missing)")),
+            sink.err(at + "/shapes",
+                     "shapes must be an array of 1 to " + std::to_string(kMaxShapesPerTile) + " shapes" +
+                         (e.contains("shapes") ? ", got " + brief(e["shapes"]) : std::string(" (it is missing)")),
                      "Example: \"shapes\": [{\"rect\": [0, 8, 16, 8]}, {\"polygon\": [[0, 0], [16, 0], [0, 16]]}].");
             continue;
         }
@@ -742,7 +790,10 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
             const std::string sat = at + "/shapes/" + std::to_string(s);
             const Json& sh = shapes[s];
             if (!sh.is_object()) {
-                sink.err(sat, "shape " + std::to_string(s) + " must be an object {\"rect\": [x, y, w, h]} or {\"polygon\": [[x, y], ...]}, got " + brief(sh),
+                sink.err(sat,
+                         "shape " + std::to_string(s) +
+                             " must be an object {\"rect\": [x, y, w, h]} or {\"polygon\": [[x, y], ...]}, got " +
+                             brief(sh),
                          "Units are tile pixels from the top-left corner of the tile, +y down.");
                 ok = false;
                 continue;
@@ -751,7 +802,8 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
             const bool hasRect = sh.contains("rect"), hasPoly = sh.contains("polygon");
             if (hasRect == hasPoly) {
                 if (hasRect)
-                    sink.err(sat, "shape " + std::to_string(s) + " has both \"rect\" and \"polygon\"", "One shape is one of them: write two shapes.");
+                    sink.err(sat, "shape " + std::to_string(s) + " has both \"rect\" and \"polygon\"",
+                             "One shape is one of them: write two shapes.");
                 else
                     sink.err(sat, "shape " + std::to_string(s) + " needs \"rect\" or \"polygon\"",
                              "Example: {\"rect\": [0, 8, 16, 8]} or {\"polygon\": [[0, 0], [16, 0], [0, 16]]}.");
@@ -763,7 +815,8 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
             float minX = 0, minY = 0, maxX = 0, maxY = 0;
             if (hasRect) {
                 if (!read_coords(sh["rect"], 4, c) || !(c[2] > 0.0) || !(c[3] > 0.0)) {
-                    sink.err(sat + "/rect", "rect must be [x, y, w, h] with finite numbers and w, h above 0, got " + brief(sh["rect"]),
+                    sink.err(sat + "/rect",
+                             "rect must be [x, y, w, h] with finite numbers and w, h above 0, got " + brief(sh["rect"]),
                              "Example: [0, 8, 16, 8] is the bottom half of a 16 x 16 tile.");
                     ok = false;
                     continue;
@@ -779,7 +832,9 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
             } else {
                 const Json& pts = sh["polygon"];
                 if (!pts.is_array() || pts.size() < 3 || pts.size() > std::size_t(kMaxPolygonPoints)) {
-                    sink.err(sat + "/polygon", "polygon must be an array of 3 to " + std::to_string(kMaxPolygonPoints) + " points [x, y], got " + brief(pts),
+                    sink.err(sat + "/polygon",
+                             "polygon must be an array of 3 to " + std::to_string(kMaxPolygonPoints) +
+                                 " points [x, y], got " + brief(pts),
                              "Example: [[0, 0], [16, 0], [0, 16]].");
                     ok = false;
                     continue;
@@ -787,7 +842,9 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
                 bool polyOk = true;
                 for (std::size_t p = 0; p < pts.size(); ++p) {
                     if (!read_coords(pts[p], 2, c)) {
-                        sink.err(sat + "/polygon/" + std::to_string(p), "point " + std::to_string(p) + " must be [x, y] with finite numbers, got " + brief(pts[p]),
+                        sink.err(sat + "/polygon/" + std::to_string(p),
+                                 "point " + std::to_string(p) + " must be [x, y] with finite numbers, got " +
+                                     brief(pts[p]),
                                  "Example: [8, 4].");
                         polyOk = false;
                         continue;
@@ -809,10 +866,14 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
                 }
                 part.polygon = true;
             }
-            if (checkBounds && (minX < -1e-3f || minY < -1e-3f || maxX > tileSize.x + 1e-3f || maxY > tileSize.y + 1e-3f))
-                sink.warn(sat, "shape " + std::to_string(s) + " of tile " + std::to_string(entry.tile) + " reaches outside the tile (" +
-                                   std::to_string(int(tileSize.x)) + " x " + std::to_string(int(tileSize.y)) + ")",
-                          "Shapes are in tile pixels from the top-left corner: x from 0 to tileSize.x, y from 0 to tileSize.y.");
+            if (checkBounds &&
+                (minX < -1e-3f || minY < -1e-3f || maxX > tileSize.x + 1e-3f || maxY > tileSize.y + 1e-3f))
+                sink.warn(sat,
+                          "shape " + std::to_string(s) + " of tile " + std::to_string(entry.tile) +
+                              " reaches outside the tile (" + std::to_string(int(tileSize.x)) + " x " +
+                              std::to_string(int(tileSize.y)) + ")",
+                          "Shapes are in tile pixels from the top-left corner: x from 0 to tileSize.x, y from 0 to "
+                          "tileSize.y.");
             entry.shapes.push_back(std::move(part));
         }
         if (ok) out.push_back(std::move(entry));
@@ -870,7 +931,8 @@ TileRulesReach tile_rules_reach(const TileRules& rules) {
         reach.window = std::max(reach.window, r.size / 2);
         reach.offset = std::max({reach.offset, std::abs(r.offsetX), std::abs(r.offsetY)});
         if (r.hasStamp)
-            reach.stamp = std::max({reach.stamp, r.anchorX, r.stamp.w - 1 - r.anchorX, r.anchorY, r.stamp.h - 1 - r.anchorY});
+            reach.stamp =
+                std::max({reach.stamp, r.anchorX, r.stamp.w - 1 - r.anchorX, r.anchorY, r.stamp.h - 1 - r.anchorY});
     }
     return reach;
 }

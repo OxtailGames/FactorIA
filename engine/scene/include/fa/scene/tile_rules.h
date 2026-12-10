@@ -31,20 +31,20 @@
 namespace fa {
 
 // Caps that the parsers check BEFORE they read the entries (a user can reach every one; tests stay far below them).
-constexpr int kMaxTileRules = 4096;         // rules in one Tilemap
-constexpr int kMaxPatternSize = 7;          // N of an N x N pattern
-constexpr int kMaxLogicValue = 65535;       // the largest logic value
-constexpr int kMaxStampSize = 64;           // w and h of a stamp
-constexpr int kMaxRuleCells = 4096;         // tiles of a rule (candidates, or stamp w * h)
-constexpr int kMaxRuleOffset = 256;         // |offset| and |anchor| of a rule, in cells
-constexpr int kMaxRuleEvery = 65536;        // `every` and |everyOffset|
-constexpr int kMaxLogicValues = 4096;       // names in `values`
-constexpr int kMaxTileAnimations = 65536;   // entries of tileAnimations
-constexpr int kMaxAnimationFrames = 1024;   // frames of one animation
-constexpr int kMaxTileShapeEntries = 65536; // entries of tileShapes
-constexpr int kMaxShapesPerTile = 64;       // shapes of one tile
-constexpr int kMaxPolygonPoints = 64;       // points of one polygon
-constexpr int kMaxTileRulesIssues = 20;     // problems one *_issues call lists (then one line says how many more)
+constexpr int kMaxTileRules = 4096;          // rules in one Tilemap
+constexpr int kMaxPatternSize = 7;           // N of an N x N pattern
+constexpr int kMaxLogicValue = 65535;        // the largest logic value
+constexpr int kMaxStampSize = 64;            // w and h of a stamp
+constexpr int kMaxRuleCells = 4096;          // tiles of a rule (candidates, or stamp w * h)
+constexpr int kMaxRuleOffset = 256;          // |offset| and |anchor| of a rule, in cells
+constexpr int kMaxRuleEvery = 65536;         // `every` and |everyOffset|
+constexpr int kMaxLogicValues = 4096;        // names in `values`
+constexpr int kMaxTileAnimations = 65536;    // entries of tileAnimations
+constexpr int kMaxAnimationFrames = 1024;    // frames of one animation
+constexpr int kMaxTileShapeEntries = 65536;  // entries of tileShapes
+constexpr int kMaxShapesPerTile = 64;        // shapes of one tile
+constexpr int kMaxPolygonPoints = 64;        // points of one polygon
+constexpr int kMaxTileRulesIssues = 20;      // problems one *_issues call lists (then one line says how many more)
 
 // What one cell of a pattern asks of the logic value there (a cell outside the map reads as 0).
 enum class PatternTokenKind : std::uint8_t {
@@ -74,8 +74,8 @@ struct TileRule {
     std::string target;  // "" = the Tilemap that holds the rules
     int size = 1;
     std::vector<PatternToken> pattern;
-    std::vector<int> tiles;        // candidate tile values (index + flip bits), at least one unless hasStamp
-    std::vector<double> weights;   // empty = equal weights, else one per tile (>= 0, sum > 0)
+    std::vector<int> tiles;       // candidate tile values (index + flip bits), at least one unless hasStamp
+    std::vector<double> weights;  // empty = equal weights, else one per tile (>= 0, sum > 0)
     bool hasStamp = false;
     TileStamp stamp;
     int anchorX = 0;  // the cell of the stamp put on the matched cell, 0 <= anchor < w / h
@@ -123,12 +123,12 @@ std::vector<TilemapIssue> tile_animations_issues(const Json& tileAnimations);
 
 // One collision shape of a tile, in tile pixels with the origin at the tile's top-left corner and +y down.
 struct TileShapePart {
-    bool polygon = false;           // false = rect
+    bool polygon = false;              // false = rect
     float x = 0, y = 0, w = 0, h = 0;  // rect
-    std::vector<Vec2> points;       // polygon, 3..kMaxPolygonPoints, as written
+    std::vector<Vec2> points;          // polygon, 3..kMaxPolygonPoints, as written
 };
 struct TileShape {
-    int tile = 0;                      // plain tileset index
+    int tile = 0;                       // plain tileset index
     std::vector<TileShapePart> shapes;  // at least one
 };
 // `tileSize` (the Tilemap's) is only used to WARN about a shape that reaches outside the tile; {0, 0} skips that check.
