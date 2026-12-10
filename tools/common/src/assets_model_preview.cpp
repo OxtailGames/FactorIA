@@ -6,6 +6,7 @@
 #include <format>
 
 #include "assets_internal.h"
+#include "assets_model_views.h"
 #include "assets_shots.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_check.h"
@@ -310,17 +311,19 @@ Json model_preview_command(const std::string& projectDir, const Json& a) {
                    "The angle of the first view, in degrees: 0 looks at the model's +Z side, 90 at its +X side.");
     const double pitch = number_arg("model.preview", a, "pitch", 20, -80, 80, "Degrees above the horizon, -80 to 80.");
     const int cell = int(number_arg("model.preview", a, "cell", 320, 96, 640, "Pixels per side of each view."));
-    const std::vector<std::string> modes = {"shaded", "wireframe", "shaded_wireframe"};
+    const std::vector<std::string> modes = {"shaded",  "wireframe", "shaded_wireframe",
+                                            "normals", "uvDensity", "overdraw"};
     std::string mode = "shaded";
     if (a.contains("mode") && !a["mode"].is_null()) {
         if (!a["mode"].is_string() ||
             std::find(modes.begin(), modes.end(), a["mode"].get<std::string>()) == modes.end())
             fail("invalid_argument",
                  "model.preview: `mode` is " + describe_json_value(a["mode"]) +
-                     ", not one of shaded, wireframe, shaded_wireframe.",
+                     ", not one of shaded, wireframe, shaded_wireframe, normals, uvDensity, overdraw.",
                  a["mode"].is_string() ? did_you_mean(a["mode"].get<std::string>(), modes)
                                        : "shaded draws surfaces, wireframe the triangle edges (hidden edges stay "
-                                         "hidden), shaded_wireframe both.");
+                                         "hidden), shaded_wireframe both; normals, uvDensity and overdraw paint what "
+                                         "the shading hides.");
         mode = a["mode"].get<std::string>();
     }
     const bool figure = tooling_detail::arg_bool(a, "figure", true),
@@ -382,6 +385,12 @@ Json model_preview_command(const std::string& projectDir, const Json& a) {
         items.push_back(figureItem);
     }
     const ModelViewFrame frame = frame_model_items(items);
+    const ModelViewMode viewMode = mode == "normals"     ? ModelViewMode::Normals
+                                   : mode == "uvDensity" ? ModelViewMode::UvDensity
+                                   : mode == "overdraw"  ? ModelViewMode::Overdraw
+                                                         : ModelViewMode::Shaded;
+    if (viewMode != ModelViewMode::Shaded && items.size() > 1)
+        items.pop_back();  // the figure would count in the analysis: framed with it, not drawn
 
     const int columns = views <= 4 ? 2 : views <= 6 ? 3 : 4;
     const int rows = (views + columns - 1) / columns;
@@ -391,8 +400,10 @@ Json model_preview_command(const std::string& projectDir, const Json& a) {
     ModelViewOptions vo;
     vo.width = vo.height = cell;
     vo.pitchDeg = pitch;
+    vo.mode = viewMode;
     vo.shaded = mode != "wireframe";
-    vo.wireframe = mode != "shaded";
+    vo.wireframe = mode == "wireframe" || mode == "shaded_wireframe";
+    if (viewMode == ModelViewMode::UvDensity) vo.textureSizes = model_texture_sizes(projectDir, s.mesh);
     vo.ground = ground;
     vo.center = frame.center;
     vo.radius = frame.radius;
@@ -421,12 +432,13 @@ Json model_preview_command(const std::string& projectDir, const Json& a) {
     canvas.text(s.label, kPad + 2, 6, 17, {235, 238, 245});
     canvas.text(std::format("{} triangles   {:.2f} x {:.2f} x {:.2f} m (x, y, z)   {} part{}   {}",
                             with_commas(s.mesh.triangle_count()), size.x, size.y, size.z, partCount,
-                            partCount == 1 ? "" : "s",
-                            mode == "shaded"      ? "shaded"
-                            : mode == "wireframe" ? "wireframe"
-                                                  : "shaded + wireframe"),
+                            partCount == 1 ? "" : "s", mode == "shaded_wireframe" ? "shaded + wireframe" : mode),
                 kPad + 2, 28, 13, {185, 192, 204});
-    if (figure)
+    if (viewMode != ModelViewMode::Shaded) {
+        draw_model_view_legend(canvas, viewMode, width - kPad - 5 * 26 - 2, 8);
+        if (viewMode == ModelViewMode::Normals)
+            canvas.text("normal: red x, green y, blue z", width - kPad - 2, 8, 13, {150, 200, 150}, 2);
+    } else if (figure)
         canvas.text("blue figure: 1.8 m   red: the inside of a surface", width - kPad - 2, 8, 13, {120, 160, 215}, 2);
     if (!highlight.empty()) canvas.text("orange: " + highlight, width - kPad - 2, 28, 13, {255, 160, 30}, 2);
 
@@ -462,6 +474,8 @@ Json model_preview_command(const std::string& projectDir, const Json& a) {
     steps.push_back("Read the sheet: the model beside the 1.8 m figure from " + std::to_string(views) +
                     " sides, the grid on the ground y = 0 with the origin's two axes brighter (x warm, z cool). A dark "
                     "red surface is seen from inside: model.check finds what is flipped.");
+    if (viewMode != ModelViewMode::Shaded)
+        steps.push_back("mode " + mode + ": " + model_view_legend_text(viewMode) + ".");
     if (mode == "shaded")
         steps.push_back("mode \"shaded_wireframe\" shows the triangles; `part` highlights one part in orange.");
     steps.push_back("model.check {\"path\":\"" + s.label +
@@ -520,11 +534,19 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
                    {"pitch", num_prop("Degrees above the horizon.", 20, -80, 80)},
                    {"cell", num_prop("Pixels per side of each view.", 320, 96, 640)},
                    {"mode",
-                    Json::object({{"type", "string"},
-                                  {"enum", Json::array({"shaded", "wireframe", "shaded_wireframe"})},
-                                  {"default", "shaded"},
-                                  {"description",
-                                   "shaded draws surfaces, wireframe the triangle edges, shaded_wireframe both."}})},
+                    Json::object(
+                        {{"type", "string"},
+                         {"enum",
+                          Json::array({"shaded", "wireframe", "shaded_wireframe", "normals", "uvDensity", "overdraw"})},
+                         {"default", "shaded"},
+                         {"description",
+                          "shaded draws surfaces, wireframe the triangle edges, shaded_wireframe both. "
+                          "normals paints the world normal as a colour (a surface facing up is green), uvDensity "
+                          "the texels of the base colour texture per pixel against a target of 1 (blue too few, "
+                          "green 1, red 4 or more; magenta and grey checker: no texture coordinates; grey: no "
+                          "texture) and overdraw the triangles covering each pixel, hidden ones too (dark blue 1, "
+                          "green 2, yellow 4, red 8 or more). The analysis modes draw no figure, ground or "
+                          "wireframe."}})},
                    {"figure", bool_prop("Draw the 1.8 m reference figure beside the model.", true)},
                    {"ground", bool_prop("Draw the grid on y = 0.", true)},
                    {"part", str_prop("A part of the model to draw in orange.")},

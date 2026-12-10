@@ -348,3 +348,204 @@ TEST_CASE("model.check: an inline document is checked without being written") {
     for (const Json& f : r["findings"]) scale = scale || f["code"] == "scale";
     CHECK(scale);
 }
+
+// ---- the view modes (M88) -----------------------------------------------------------------------------------------------------
+
+namespace {
+
+// `layers` quads of 2 x 2 m in the plane z = 0 facing +Z (or, with `up`, in the plane y = 0 facing +Y), uvs 0..1, one material with `texture`.
+MeshData quads(int layers, bool up, const char* texture, bool uvs = true) {
+    MeshInput in;
+    for (int l = 0; l < layers; ++l) {
+        const std::uint32_t base = std::uint32_t(in.positions.size() / 3);
+        const float d = 0.001f * float(l);
+        const float p[4][3] = {{-1, -1, d}, {1, -1, d}, {1, 1, d}, {-1, 1, d}};
+        const float q[4][3] = {{-1, d, 1}, {1, d, 1}, {1, d, -1}, {-1, d, -1}};  // counter-clockwise seen from +Y
+        for (int i = 0; i < 4; ++i)
+            for (int c = 0; c < 3; ++c) in.positions.push_back(up ? q[i][c] : p[i][c]);
+        const float uv[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+        if (uvs)
+            for (int i = 0; i < 4; ++i) in.uvs.insert(in.uvs.end(), {uv[i][0], uv[i][1]});
+        for (std::uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) in.indices.push_back(base + k);
+    }
+    in.hasIndices = true;
+    MeshSubmesh sm;
+    sm.material.texture = texture;
+    sm.count = kSubmeshToEnd;
+    in.submeshes.push_back(sm);
+    auto built = build_mesh_data(in);
+    REQUIRE(built.ok());
+    return std::move(*built);
+}
+
+ModelViewOptions flat_options(ModelViewMode mode) {
+    ModelViewOptions o;
+    o.width = o.height = 96;
+    o.yawDeg = 0;
+    o.pitchDeg = 0;
+    o.orthographic = true;
+    o.supersample = 1;
+    o.mode = mode;
+    return o;
+}
+
+struct Px {
+    int r, g, b;
+};
+Px pixel(const Image& img, int x, int y) {
+    const std::uint8_t* p = &img.rgba[(std::size_t(y) * img.width + x) * 4];
+    return {p[0], p[1], p[2]};
+}
+
+}  // namespace
+
+TEST_CASE("model view modes: overdraw counts the triangles at each pixel and paints the GPU view's heat scale") {
+    const MeshData one = quads(1, false, ""), two = quads(2, false, "");
+    ModelViewItem a, b;
+    a.mesh = &one;
+    b.mesh = &two;
+    const ModelViewOptions o = flat_options(ModelViewMode::Overdraw);
+    const Image single = render_model_view({a}, o), stacked = render_model_view({b}, o);
+    const Px corner = pixel(stacked, 0, 0), blue = pixel(single, 48, 48), green = pixel(stacked, 48, 48);
+    CHECK(corner.r + corner.g + corner.b == 0);  // nothing drawn is black
+    CHECK(blue.b > 180);                         // 1: dark blue
+    CHECK(blue.g < 80);
+    CHECK(green.g > 180);  // 2: green
+    CHECK(green.b < 80);
+    CHECK(green.r < 80);
+    // Deterministic: the same input is the same bytes.
+    CHECK(render_model_view({b}, o).rgba == stacked.rgba);
+}
+
+TEST_CASE("model view modes: uvDensity is green at one texel per pixel, red when stretched, grey with no texture, a "
+          "checker with no uvs") {
+    const MeshData plane = quads(1, false, "t.png");
+    ModelViewItem item;
+    item.mesh = &plane;
+    ModelViewOptions o = flat_options(ModelViewMode::UvDensity);
+    // The plane's width in pixels from the camera itself, so the texture can be that wide.
+    const ModelViewFrame frame = frame_model_items({item});
+    o.center = frame.center;
+    o.radius = frame.radius;
+    const ModelViewCamera cam = model_view_camera(o, frame.center, frame.radius);
+    double x0 = 0, x1 = 0, y = 0, d = 0;
+    REQUIRE(cam.project({-1, 0, 0}, x0, y, d));
+    REQUIRE(cam.project({1, 0, 0}, x1, y, d));
+    const int side = int(std::lround(x1 - x0));
+    o.textureSizes["t.png"] = {side, side};
+    const Px ok = pixel(render_model_view({item}, o), 48, 48);
+    CHECK(ok.g > 180);
+    CHECK(ok.r < 80);
+    CHECK(ok.b < 80);
+    o.textureSizes["t.png"] = {side * 8, side * 8};  // 8 texels a pixel: red
+    const Px high = pixel(render_model_view({item}, o), 48, 48);
+    CHECK(high.r > 200);
+    CHECK(high.g < 60);
+    o.textureSizes["t.png"] = {std::max(1, side / 8), std::max(1, side / 8)};  // 1/8 texel a pixel: blue
+    const Px low = pixel(render_model_view({item}, o), 48, 48);
+    CHECK(low.b > 200);
+    CHECK(low.r < 60);
+    o.textureSizes.clear();  // a texture of unknown size: plain grey
+    const Px grey = pixel(render_model_view({item}, o), 48, 48);
+    CHECK(grey.r == grey.g);
+    CHECK(grey.g == grey.b);
+    const MeshData bare = quads(1, false, "t.png", false);
+    item.mesh = &bare;
+    o.textureSizes["t.png"] = {side, side};
+    const Image checker = render_model_view({item}, o);
+    CHECK(differing_pixels(checker, render_model_view({item}, flat_options(ModelViewMode::Overdraw))) > 0);
+    bool magenta = false;
+    for (int yy = 30; yy < 66 && !magenta; ++yy)
+        for (int xx = 30; xx < 66; ++xx) {
+            const Px p = pixel(checker, xx, yy);
+            if (p.r > 180 && p.b > 180 && p.g < 60) magenta = true;
+        }
+    CHECK(magenta);
+}
+
+TEST_CASE("model view modes: the normals of a +Y plane are green, and the same view is the same pixels") {
+    const MeshData floor = quads(1, true, "");
+    ModelViewItem item;
+    item.mesh = &floor;
+    ModelViewOptions o = flat_options(ModelViewMode::Normals);
+    o.pitchDeg = 45;
+    o.orthographic = false;
+    const Image img = render_model_view({item}, o);
+    const Px p = pixel(img, 48, 48);
+    CHECK(p.g > 240);
+    CHECK(p.r > 100);
+    CHECK(p.r < 150);
+    CHECK(p.b > 100);
+    CHECK(p.b < 150);
+    CHECK(render_model_view({item}, o).rgba == img.rgba);
+}
+
+TEST_CASE("model.preview: the analysis modes draw the picture, name their scale and refuse an unknown mode") {
+    AssetsProject p;
+    write_doc(p, kCratePath, kCrate);
+    for (const char* mode : {"normals", "uvDensity", "overdraw"}) {
+        const Json r = p.ok("model.preview", {{"path", kCratePath}, {"mode", mode}, {"views", 4}, {"cell", 128}});
+        CHECK(r["mode"] == mode);
+        const Image a = load_picture(r);
+        CHECK(a.width > 0);
+        const Image b =
+            load_picture(p.ok("model.preview", {{"path", kCratePath}, {"mode", mode}, {"views", 4}, {"cell", 128}}));
+        CHECK(a.rgba == b.rgba);
+    }
+    const CommandResult bad = p.call("model.preview", {{"path", kCratePath}, {"mode", "overdrawn"}});
+    CHECK_FALSE(bad.ok);
+    CHECK(bad.error.dump().find("overdraw") != std::string::npos);
+}
+
+namespace {
+
+// How many pixels of an overdraw picture hold each layer count, from the heat colours (1 dark blue, 2 green, 4 yellow).
+struct Layers {
+    int one = 0, two = 0, other = 0, empty = 0;
+};
+Layers count_layers(const Image& img) {
+    Layers l;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Px p = pixel(img, x, y);
+            if (p.r + p.g + p.b == 0)
+                ++l.empty;
+            else if (p.b > 180 && p.g < 80)
+                ++l.one;
+            else if (p.g > 180 && p.r < 80 && p.b < 80)
+                ++l.two;
+            else
+                ++l.other;
+        }
+    return l;
+}
+
+}  // namespace
+
+TEST_CASE("model view modes: overdraw has no double count on the diagonal of a quad or the edges of a cube") {
+    const MeshData quad = quads(1, false, "");
+    ModelViewItem q;
+    q.mesh = &quad;
+    for (int size : {64, 96, 100, 128}) {
+        ModelViewOptions o = flat_options(ModelViewMode::Overdraw);
+        o.width = o.height = size;
+        const Layers l = count_layers(render_model_view({q}, o));
+        CHECK(l.two == 0);
+        CHECK(l.other == 0);
+        CHECK(l.one > 0);
+    }
+    const MeshData cube = built_mesh(R"({"format":"factoria.model/1","nodes":[{"op":"box","size":[1,1,1]}]})");
+    ModelViewItem c;
+    c.mesh = &cube;
+    for (double yaw : {0.0, 30.0}) {
+        ModelViewOptions o = flat_options(ModelViewMode::Overdraw);
+        o.yawDeg = yaw;
+        o.pitchDeg = yaw > 0 ? 20 : 0;
+        o.orthographic = false;
+        o.width = o.height = 128;
+        const Layers l = count_layers(render_model_view({c}, o));
+        CHECK(l.one == 0);  // front and back faces both cover every pixel of the silhouette
+        CHECK(l.other == 0);
+        CHECK(l.two > 100);
+    }
+}
