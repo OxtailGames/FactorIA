@@ -38,8 +38,9 @@ struct Camera {
 struct Buffers {
     int w = 0, h = 0;
     std::vector<float> r, g, b;
-    std::vector<float> key;           // larger = closer
-    float bgR = 0, bgG = 0, bgB = 0;  // the background, which a hidden-line view paints surfaces with
+    std::vector<float> key;            // larger = closer
+    std::vector<std::uint16_t> count;  // Overdraw: the triangles covering each sample
+    float bgR = 0, bgG = 0, bgB = 0;   // the background, which a hidden-line view paints surfaces with
 };
 
 struct Projected {
@@ -86,13 +87,24 @@ void draw_line(Buffers& bf, Projected a, Projected b, float r, float g, float bl
     }
 }
 
+// What the analysis modes paint (ModelViewMode); `constant` is the one colour of a UvDensity triangle, `checker` the pattern of a mesh
+// with no texture coordinates (cells of 8 output pixels, `cell` samples).
+struct FillStyle {
+    ModelViewMode mode = ModelViewMode::Shaded;
+    float cr = 0.5f, cg = 0.5f, cb = 0.5f;
+    bool checker = false;
+    int cell = 8;
+};
+
 struct ShadedVertex {
     Projected p;
-    V3d n;  // view space
+    V3d n;   // view space
+    V3d wn;  // world space (the Normals mode)
     float cr = 1, cg = 1, cb = 1;
 };
 
-void fill_triangle(Buffers& bf, const ShadedVertex& v0, const ShadedVertex& v1, const ShadedVertex& v2, bool shaded) {
+void fill_triangle(Buffers& bf, const ShadedVertex& v0, const ShadedVertex& v1, const ShadedVertex& v2, bool shaded,
+                   const FillStyle& style) {
     const double area = (v1.p.sx - v0.p.sx) * (v2.p.sy - v0.p.sy) - (v2.p.sx - v0.p.sx) * (v1.p.sy - v0.p.sy);
     if (std::fabs(area) < 1e-12) return;
     const bool front = area < 0;  // counter-clockwise seen from the camera is clockwise with y down
@@ -112,8 +124,34 @@ void fill_triangle(Buffers& bf, const ShadedVertex& v0, const ShadedVertex& v1, 
             if (w0 < kEdge || w1 < kEdge || w2 < kEdge) continue;
             const double key = w0 * v0.p.key + w1 * v1.p.key + w2 * v2.p.key;
             const std::size_t at = std::size_t(y) * std::size_t(bf.w) + std::size_t(x);
+            if (style.mode == ModelViewMode::Overdraw) {  // no depth test, back faces too
+                if (bf.count[at] < 65535) ++bf.count[at];
+                continue;
+            }
             if (key <= bf.key[at]) continue;
             bf.key[at] = float(key);
+            if (style.mode == ModelViewMode::Normals) {
+                const V3d n =
+                    norm3({w0 * v0.wn.x + w1 * v1.wn.x + w2 * v2.wn.x, w0 * v0.wn.y + w1 * v1.wn.y + w2 * v2.wn.y,
+                           w0 * v0.wn.z + w1 * v1.wn.z + w2 * v2.wn.z});
+                bf.r[at] = float(n.x * 0.5 + 0.5);
+                bf.g[at] = float(n.y * 0.5 + 0.5);
+                bf.b[at] = float(n.z * 0.5 + 0.5);
+                continue;
+            }
+            if (style.mode == ModelViewMode::UvDensity) {
+                float cr = style.cr, cg = style.cg, cb = style.cb;
+                if (style.checker) {
+                    const bool odd = ((x / style.cell) + (y / style.cell)) % 2 != 0;
+                    cr = odd ? 0.85f : 0.4f;
+                    cg = odd ? 0.1f : 0.4f;
+                    cb = odd ? 0.85f : 0.4f;
+                }
+                bf.r[at] = cr;
+                bf.g[at] = cg;
+                bf.b[at] = cb;
+                continue;
+            }
             if (!shaded) {
                 bf.r[at] = bf.bgR;  // hidden-line mode: the surface is the background
                 bf.g[at] = bf.bgG;
@@ -287,6 +325,26 @@ Vec3 reference_figure_offset(Vec3 modelMin, Vec3 modelMax) {
     return {modelMax.x + 0.55f, 0.0f, (modelMin.z + modelMax.z) * 0.5f};
 }
 
+Color model_view_heat_color(double t) {
+    const double s = std::clamp(t, 0.0, 1.0) * 3.0;
+    const Color c0{0.05f, 0.12f, 0.85f, 1}, c1{0.1f, 0.8f, 0.2f, 1}, c2{1.0f, 0.85f, 0.1f, 1}, c3{1.0f, 0.1f, 0.08f, 1};
+    auto mix = [](Color a, Color b, double k) {
+        return Color{float(a.r + (b.r - a.r) * k), float(a.g + (b.g - a.g) * k), float(a.b + (b.b - a.b) * k), 1};
+    };
+    if (s < 1.0) return mix(c0, c1, s);
+    if (s < 2.0) return mix(c1, c2, s - 1.0);
+    return mix(c2, c3, s - 2.0);
+}
+
+Color model_view_density_color(double t) {
+    const double s = std::clamp(t, 0.0, 1.0) * 2.0;
+    const Color lo{0.1f, 0.25f, 1.0f, 1}, ok{0.1f, 0.85f, 0.2f, 1}, hi{1.0f, 0.1f, 0.08f, 1};
+    auto mix = [](Color a, Color b, double k) {
+        return Color{float(a.r + (b.r - a.r) * k), float(a.g + (b.g - a.g) * k), float(a.b + (b.b - a.b) * k), 1};
+    };
+    return s < 1.0 ? mix(lo, ok, s) : mix(ok, hi, s - 1.0);
+}
+
 Image render_model_view(const std::vector<ModelViewItem>& items, const ModelViewOptions& o) {
     Image out;
     out.width = std::clamp(o.width, 1, 4096);
@@ -300,6 +358,13 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
     bf.g.assign(n, o.background.g);
     bf.b.assign(n, o.background.b);
     bf.key.assign(n, -std::numeric_limits<float>::infinity());
+    const bool analysis = o.mode != ModelViewMode::Shaded;
+    if (o.mode == ModelViewMode::Overdraw) {  // nothing drawn is black
+        std::fill(bf.r.begin(), bf.r.end(), 0.0f);
+        std::fill(bf.g.begin(), bf.g.end(), 0.0f);
+        std::fill(bf.b.begin(), bf.b.end(), 0.0f);
+        bf.count.assign(n, 0);
+    }
     bf.bgR = o.background.r;
     bf.bgG = o.background.g;
     bf.bgB = o.background.b;
@@ -308,7 +373,7 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
     if (o.radius <= 0) frame = frame_model_items(items);
     const Camera cam = make_camera(o, frame.center, frame.radius, bf.w, bf.h);
 
-    const bool wire = o.wireframe;
+    const bool wire = o.wireframe && !analysis;
     std::vector<ShadedVertex> sv;
     for (const ModelViewItem& item : items) {
         if (!item.mesh) continue;
@@ -318,7 +383,8 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
         const bool hasC = m.colors.size() == vc * 4;
         // Per vertex: screen position, view-space normal. The colour is per submesh (and per vertex colour).
         std::vector<Projected> proj(vc);
-        std::vector<V3d> nrm(vc);
+        std::vector<V3d> nrm(vc), wnrm(vc);
+        const bool hasUv = m.hasUvs && m.uvs.size() == vc * 2;
         for (std::size_t i = 0; i < vc; ++i) {
             V3d p{m.positions[i * 3] + item.offset.x, m.positions[i * 3 + 1] + item.offset.y,
                   m.positions[i * 3 + 2] + item.offset.z};
@@ -326,6 +392,7 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
             if (hasN) {
                 V3d wn{m.normals[i * 3], m.normals[i * 3 + 1], m.normals[i * 3 + 2]};
                 nrm[i] = {dot3(wn, cam.right), dot3(wn, cam.up), dot3(wn, cam.forward)};
+                wnrm[i] = norm3(wn);
             }
         }
         for (const MeshSubmesh& sm : m.submeshes) {
@@ -334,10 +401,45 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
                 base = Color{base.r * 0.35f + 1.0f * 0.65f, base.g * 0.35f + 0.55f * 0.65f,
                              base.b * 0.35f + 0.1f * 0.65f, 1};
             const std::size_t end = std::min<std::size_t>(std::size_t(sm.start) + sm.count, m.indices.size());
+            int texW = 0, texH = 0;  // UvDensity: the size of this submesh's base colour texture (0 = none known)
+            if (o.mode == ModelViewMode::UvDensity && !sm.material.texture.empty()) {
+                const auto found = o.textureSizes.find(sm.material.texture);
+                if (found != o.textureSizes.end() && found->second.first > 0 && found->second.second > 0) {
+                    texW = found->second.first;
+                    texH = found->second.second;
+                }
+            }
             for (std::size_t k = sm.start; k + 3 <= end; k += 3) {
                 std::uint32_t id[3] = {m.indices[k], m.indices[k + 1], m.indices[k + 2]};
                 if (id[0] >= vc || id[1] >= vc || id[2] >= vc) continue;
                 if (!proj[id[0]].ok || !proj[id[1]].ok || !proj[id[2]].ok) continue;
+                FillStyle style;
+                style.mode = o.mode;
+                style.cell = 8 * S;
+                if (o.mode == ModelViewMode::UvDensity) {
+                    if (!hasUv) {
+                        style.checker = true;
+                    } else if (texW == 0) {
+                        style.cr = style.cg = style.cb = 0.5f;  // no texture: plain grey
+                    } else {
+                        // Texels per pixel along a side: the square root of the texel area over the pixel area of the triangle.
+                        const double ux = double(m.uvs[id[1] * 2]) - m.uvs[id[0] * 2],
+                                     uy = double(m.uvs[id[1] * 2 + 1]) - m.uvs[id[0] * 2 + 1],
+                                     vx = double(m.uvs[id[2] * 2]) - m.uvs[id[0] * 2],
+                                     vy = double(m.uvs[id[2] * 2 + 1]) - m.uvs[id[0] * 2 + 1];
+                        const double texelArea = std::fabs(ux * vy - uy * vx) * double(texW) * double(texH);
+                        const double sx0 = proj[id[1]].sx - proj[id[0]].sx, sy0 = proj[id[1]].sy - proj[id[0]].sy,
+                                     sx1 = proj[id[2]].sx - proj[id[0]].sx, sy1 = proj[id[2]].sy - proj[id[0]].sy;
+                        const double pixelArea = std::fabs(sx0 * sy1 - sy0 * sx1) / double(S * S);
+                        double t = 0;
+                        if (texelArea > 0 && pixelArea > 1e-12)
+                            t = std::log2(std::sqrt(texelArea / pixelArea)) * 0.25 + 0.5;
+                        const Color c = model_view_density_color(t);
+                        style.cr = c.r;
+                        style.cg = c.g;
+                        style.cb = c.b;
+                    }
+                }
                 ShadedVertex tri[3];
                 for (int c = 0; c < 3; ++c) {
                     tri[c].p = proj[id[c]];
@@ -349,7 +451,10 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
                         tri[c].cg *= m.colors[id[c] * 4 + 1];
                         tri[c].cb *= m.colors[id[c] * 4 + 2];
                     }
-                    if (hasN) tri[c].n = nrm[id[c]];
+                    if (hasN) {
+                        tri[c].n = nrm[id[c]];
+                        tri[c].wn = wnrm[id[c]];
+                    }
                 }
                 if (!hasN) {  // flat normal from the triangle
                     V3d a{m.positions[id[0] * 3], m.positions[id[0] * 3 + 1], m.positions[id[0] * 3 + 2]};
@@ -357,15 +462,26 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
                     V3d c{m.positions[id[2] * 3], m.positions[id[2] * 3 + 1], m.positions[id[2] * 3 + 2]};
                     V3d wn = norm3(cross3(sub(b, a), sub(c, a)));
                     V3d vn{dot3(wn, cam.right), dot3(wn, cam.up), dot3(wn, cam.forward)};
-                    for (auto& t : tri) t.n = vn;
+                    for (auto& t : tri) t.n = vn, t.wn = wn;
                 }
-                fill_triangle(bf, tri[0], tri[1], tri[2],
-                              o.shaded || !item.wire);  // an item with no wireframe is always drawn solid
+                fill_triangle(bf, tri[0], tri[1], tri[2], o.shaded || !item.wire,
+                              style);  // an item with no wireframe is always drawn solid
             }
         }
     }
 
-    if (o.ground) {  // a grid on y = 0, behind the model (depth-tested), with the origin's two axes brighter
+    if (o.mode == ModelViewMode::Overdraw) {  // counts to colours, per sample
+        for (std::size_t i = 0; i < n; ++i) {
+            if (bf.count[i] == 0) continue;
+            const Color c = model_view_heat_color(std::log2(double(bf.count[i])) / 3.0);
+            bf.r[i] = c.r;
+            bf.g[i] = c.g;
+            bf.b[i] = c.b;
+        }
+    }
+
+    if (o.ground &&
+        !analysis) {  // a grid on y = 0, behind the model (depth-tested), with the origin's two axes brighter
         const double spacing = frame.radius > 20  ? std::pow(10.0, std::ceil(std::log10(frame.radius / 4)))
                                : frame.radius > 3 ? 1.0
                                                   : 0.5;

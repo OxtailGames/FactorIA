@@ -8,6 +8,7 @@
 #include <set>
 
 #include "assets_internal.h"
+#include "assets_model_views.h"
 #include "fa/tooling/optimize_report.h"
 #include "image_edit.h"
 #include "music_internal.h"
@@ -1079,6 +1080,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_audio_doc_commands(registry, projectDir);
     register_model_commands(registry, projectDir);
     register_optimize_report_command(registry, projectDir);  // assets.optimize_report (assets_optimize_report.cpp)
+    register_compare_models_command(registry, projectDir);   // assets.compare_models (assets_compare_models.cpp)
     register_rig_commands(registry, projectDir);
     register_skin3d_commands(registry, projectDir);
     register_anim3d_commands(registry, projectDir);

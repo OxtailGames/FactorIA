@@ -72,11 +72,41 @@ factoria call model.check   '{"path":"assets/models/crate.model.json","expectedH
 (96 to 640) and all framed the same way so sizes compare across the sheet. A blue figure 1.8 m tall stands beside the model
 (`figure: false` removes it) on a grid at y = 0 whose two origin axes are brighter (`ground: false` removes it), so scale, how
 the model stands and where its origin is read at a glance. The header names the file and gives the triangle count, the size in
-metres and the number of parts. `mode` is `shaded` (default), `wireframe` (the triangle edges; hidden ones stay hidden) or
-`shaded_wireframe`. A dark red surface is one seen from inside (a flipped triangle). `part` draws one part in orange. A software
+metres and the number of parts. `mode` is `shaded` (default), `wireframe` (the triangle edges; hidden ones stay hidden),
+`shaded_wireframe` or one of the three analysis views below. A dark red surface is one seen from inside (a flipped triangle). `part` draws one part in orange. A software
 renderer draws it, so the same document gives the same picture on every machine. The result has `stats` (triangles, vertices,
 submeshes, bounds, `heightVersusFigure`, and the triangles of each part), the `views` angles and `picture`; the PNG comes back as
 `$image` in a temporary file, and `out` (a project-relative `.png`; `overwrite` to replace one) keeps it in the project.
+
+**Analysis views.** `mode` `normals`, `uvDensity` and `overdraw` paint what the shading hides, with the colour scales of the GPU
+views of `render.debug_view` (docs/rendering/RENDERING_PASSES.md, "Overdraw, cost and texel density"). They draw no figure, ground
+or wireframe, and the sheet header shows the scale.
+
+- `normals`: the world normal as a colour, red x, green y, blue z (each from -1 dark to 1 bright), so a surface facing up is green
+  and a faceted or flipped normal shows at once.
+- `uvDensity`: the texels of the base colour texture per screen pixel, per triangle, against a target of 1: blue is 1/4 or less
+  (blurry), green 1, red 4 or more (it shimmers and wastes memory). A magenta and grey checker marks a mesh with no texture
+  coordinates, plain grey a submesh with no texture (or one whose file cannot be read). It reads the size of the texture file.
+- `overdraw`: the triangles covering each pixel, hidden ones and back faces included (no depth test): dark blue 1, green 2,
+  yellow 4, red 8 or more, black where nothing is drawn.
+
+## Comparing a model before and after: `assets.compare_models`
+
+Read-only. Draws a model and its optimised copy (a LOD from `model.generate_lods`, a simplified or compressed `.glb`) side by side
+with ONE camera framed on the union of both bounds, so a model that got smaller looks smaller instead of being scaled to fit.
+
+```bash
+factoria call assets.compare_models '{"before":"assets/models/tree.glb","after":"assets/models/tree.lod1.glb","views":["front","top"],"modes":["shaded","overdraw"]}'
+```
+
+`before` and `after` are a `.glb`, a `.gltf` or a `.model.json` (a `.glb` stored with `KHR_mesh_quantization` or meshopt
+compression is decoded as the game reads it). The sheet has before on the left and after on the right for each `views` entry
+(`three_quarter` default, `front`, `right`, `back`, `left`, `top`) times each `modes` entry (`shaded` default, `normals`,
+`uvDensity`, `overdraw`; at most 12 pictures), `size` pixels per picture (96 to 512, default 256). The result lists, for `before`
+and `after`, `triangles`, `vertices`, `materials`, `fileBytes` and `bounds`, and `differences`: `bytesSaved` (negative when the file
+grew), `bytesSavedPercent`, `triangleRatio` and `vertexRatio` (after over before), `trianglesRemoved` and `boundsDelta` (after
+minus before). `fileBytes` is the named file only: a `.gltf`'s external `.bin` and textures are not counted. A picture inside a
+`.glb` has no project path, but its size is read from the file for the `uvDensity` view.
 
 **`model.check`** measures what a picture cannot. Each finding has a `code`, a `severity` (`error`: the model is wrong; `warning`:
 probably wrong; `info`), a `message` (what is wrong and where: the parts and bounds), a `hint` (how to fix it) and, for mesh
