@@ -133,7 +133,8 @@ TEST_CASE("tile rules: errors carry the JSON pointer and teach") {
         CHECK(parsed.error().message.rfind("/rules:", 0) == 0);
     }
     SUBCASE("unknown keys get did-you-mean") {
-        auto issues = tile_rules_issues(Json::parse(R"({"valeus":{}, "rules":[{"name":"a","pattern":["*"],"tiles":[1],"chanse":1,"mirrorx":true}]})"));
+        auto issues = tile_rules_issues(Json::parse(
+            R"({"valeus":{}, "rules":[{"name":"a","pattern":["*"],"tiles":[1],"chanse":1,"mirrorx":true}]})"));
         const TilemapIssue* top = find_at(issues, "/rules/valeus");
         REQUIRE(top);
         CHECK(top->hint.find("values") != std::string::npos);
@@ -158,24 +159,28 @@ TEST_CASE("tile rules: errors carry the JSON pointer and teach") {
         CHECK(i->hint.find("rules.values") != std::string::npos);
     }
     SUBCASE("a logic value above 65535") {
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["70000"],"tiles":[1]})")), "/rules/rules/0/pattern/0", "65535"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["!"],"tiles":[1]})")), "/rules/rules/0/pattern/0"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["70000"],"tiles":[1]})")),
+                      "/rules/rules/0/pattern/0", "65535"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["!"],"tiles":[1]})")),
+                      "/rules/rules/0/pattern/0"));
     }
     SUBCASE("pattern shape") {
         auto bad = [&](const char* pattern, const char* pointer) {
-            auto issues = tile_rules_issues(rules_of(std::string(R"({"name":"a","tiles":[1],"pattern":)") + pattern + "}"));
+            auto issues =
+                tile_rules_issues(rules_of(std::string(R"({"name":"a","tiles":[1],"pattern":)") + pattern + "}"));
             CHECK_MESSAGE(find_at(issues, pointer), pattern);
         };
-        bad(R"(["* *","* *"])", "/rules/rules/0/pattern");                         // 2 rows: even
+        bad(R"(["* *","* *"])", "/rules/rules/0/pattern");                          // 2 rows: even
         bad(R"([])", "/rules/rules/0/pattern");                                     // none
         bad(R"(["*","*","*","*","*","*","*","*","*"])", "/rules/rules/0/pattern");  // 9 rows
         bad(R"("* * *")", "/rules/rules/0/pattern");                                // not an array
-        bad(R"(["* * *","* *","* * *"])", "/rules/rules/0/pattern/1");             // row of 2 tokens
+        bad(R"(["* * *","* *","* * *"])", "/rules/rules/0/pattern/1");              // row of 2 tokens
         bad(R"(["* * *",5,"* * *"])", "/rules/rules/0/pattern/1");                  // not a string
     }
     SUBCASE("name") {
         CHECK(find_at(tile_rules_issues(rules_of(R"({"pattern":["*"],"tiles":[1]})")), "/rules/rules/0/name"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"","pattern":["*"],"tiles":[1]})")), "/rules/rules/0/name"));
+        CHECK(
+            find_at(tile_rules_issues(rules_of(R"({"name":"","pattern":["*"],"tiles":[1]})")), "/rules/rules/0/name"));
         const std::string two = R"({"name":"a","pattern":["*"],"tiles":[1]})";
         auto issues = tile_rules_issues(rules_of(two + "," + two));
         const TilemapIssue* dup = find_at(issues, "/rules/rules/1/name", "two rules");
@@ -183,34 +188,58 @@ TEST_CASE("tile rules: errors carry the JSON pointer and teach") {
         CHECK(dup->hint.find("unique") != std::string::npos);
     }
     SUBCASE("tiles and stamp") {
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"]})")), "/rules/rules/0", "writes nothing"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1],"stamp":{"w":1,"h":1,"tiles":[1]}})")), "/rules/rules/0/stamp", "both"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[]})")), "/rules/rules/0/tiles"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,-1]})")), "/rules/rules/0/tiles/1"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1.5]})")), "/rules/rules/0/tiles/0"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":["x"]})")), "/rules/rules/0/tiles/0"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"]})")), "/rules/rules/0",
+                      "writes nothing"));
+        CHECK(find_at(tile_rules_issues(
+                          rules_of(R"({"name":"a","pattern":["*"],"tiles":[1],"stamp":{"w":1,"h":1,"tiles":[1]}})")),
+                      "/rules/rules/0/stamp", "both"));
+        CHECK(
+            find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[]})")), "/rules/rules/0/tiles"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,-1]})")),
+                      "/rules/rules/0/tiles/1"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1.5]})")),
+                      "/rules/rules/0/tiles/0"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":["x"]})")),
+                      "/rules/rules/0/tiles/0"));
         // stamp: size, count, values, unknown key
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":2,"h":2,"tiles":[1,2,3]}})")), "/rules/rules/0/stamp/tiles", "3 entries"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":0,"h":2,"tiles":[]}})")), "/rules/rules/0/stamp/w"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":65,"h":1,"tiles":[]}})")), "/rules/rules/0/stamp/w"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":1,"h":1,"tiles":[-2]}})")), "/rules/rules/0/stamp/tiles/0"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":1,"h":1,"tiles":[1],"hight":2}})")), "/rules/rules/0/stamp/hight"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":5})")), "/rules/rules/0/stamp"));
+        CHECK(find_at(
+            tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":2,"h":2,"tiles":[1,2,3]}})")),
+            "/rules/rules/0/stamp/tiles", "3 entries"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":0,"h":2,"tiles":[]}})")),
+                      "/rules/rules/0/stamp/w"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":65,"h":1,"tiles":[]}})")),
+                      "/rules/rules/0/stamp/w"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":1,"h":1,"tiles":[-2]}})")),
+                      "/rules/rules/0/stamp/tiles/0"));
+        CHECK(find_at(
+            tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":1,"h":1,"tiles":[1],"hight":2}})")),
+            "/rules/rules/0/stamp/hight"));
+        CHECK(
+            find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":5})")), "/rules/rules/0/stamp"));
         // anchor outside the stamp
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":2,"h":1,"tiles":[1,2]},"anchor":[2,0]})")), "/rules/rules/0/anchor", "outside"));
+        CHECK(find_at(tile_rules_issues(rules_of(
+                          R"({"name":"a","pattern":["*"],"stamp":{"w":2,"h":1,"tiles":[1,2]},"anchor":[2,0]})")),
+                      "/rules/rules/0/anchor", "outside"));
         // a null stamp next to tiles is fine
         CHECK(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1],"stamp":null})")).empty());
     }
     SUBCASE("weights") {
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,2],"weights":[1]})")), "/rules/rules/0/weights", "entries"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,2],"weights":[0,0]})")), "/rules/rules/0/weights", "0"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,2],"weights":[-1,2]})")), "/rules/rules/0/weights/0"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1],"weights":"x"})")), "/rules/rules/0/weights"));
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":1,"h":1,"tiles":[1]},"weights":[1]})")), "/rules/rules/0/weights", "stamp"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,2],"weights":[1]})")),
+                      "/rules/rules/0/weights", "entries"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,2],"weights":[0,0]})")),
+                      "/rules/rules/0/weights", "0"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1,2],"weights":[-1,2]})")),
+                      "/rules/rules/0/weights/0"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","pattern":["*"],"tiles":[1],"weights":"x"})")),
+                      "/rules/rules/0/weights"));
+        CHECK(find_at(tile_rules_issues(
+                          rules_of(R"({"name":"a","pattern":["*"],"stamp":{"w":1,"h":1,"tiles":[1]},"weights":[1]})")),
+                      "/rules/rules/0/weights", "stamp"));
     }
     SUBCASE("numbers of a rule") {
         auto bad = [&](const char* extra, const char* pointer) {
-            auto issues = tile_rules_issues(rules_of(std::string(R"({"name":"a","pattern":["*"],"tiles":[1],)") + extra + "}"));
+            auto issues =
+                tile_rules_issues(rules_of(std::string(R"({"name":"a","pattern":["*"],"tiles":[1],)") + extra + "}"));
             CHECK_MESSAGE(find_at(issues, pointer), extra);
         };
         bad(R"("chance":1.5)", "/rules/rules/0/chance");
@@ -296,7 +325,8 @@ TEST_CASE("tile rules: hostile input stays bounded") {
         std::string rows = "[";
         for (int i = 0; i < 99; ++i) rows += (i ? ",\"*\"" : "\"*\"");
         rows += "]";
-        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","tiles":[1],"pattern":)" + rows + "}")), "/rules/rules/0/pattern", "99 rows"));
+        CHECK(find_at(tile_rules_issues(rules_of(R"({"name":"a","tiles":[1],"pattern":)" + rows + "}")),
+                      "/rules/rules/0/pattern", "99 rows"));
         Json j = rules_of(kGoodRule);
         j["rules"][0]["pattern"][1] = std::string(100000, 'x');
         CHECK(find_at(tile_rules_issues(j), "/rules/rules/0/pattern/1", "100000"));
@@ -348,8 +378,8 @@ TEST_CASE("tile rules: hostile input stays bounded") {
     SUBCASE("deeply nested JSON in every place") {
         Json deep = Json::array();
         for (int i = 0; i < 2000; ++i) deep = Json::array({deep});
-        const std::vector<const char*> keys = {"name", "target", "pattern", "tiles", "weights", "stamp", "anchor",
-                                               "chance", "seed", "offset", "every", "stop"};
+        const std::vector<const char*> keys = {"name",   "target", "pattern", "tiles",  "weights", "stamp",
+                                               "anchor", "chance", "seed",    "offset", "every",   "stop"};
         for (const char* key : keys) {
             Json j = rules_of(kGoodRule);
             j["rules"][0][key] = deep;
@@ -387,10 +417,12 @@ TEST_CASE("tile rules: reach of a rule set") {
     CHECK(reach.total() == 6);
     CHECK(reach.source_margin() == 5);
 
-    auto seven = parse_tile_rules(Json::parse(R"({"rules":[{"name":"a","pattern":["* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *"],"tiles":[1]}]})"));
+    auto seven = parse_tile_rules(Json::parse(
+        R"({"rules":[{"name":"a","pattern":["* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *","* * * * * * *"],"tiles":[1]}]})"));
     REQUIRE(seven.ok());
     CHECK(tile_rules_reach(seven.value()).window == 3);
-    auto corner = parse_tile_rules(Json::parse(R"({"rules":[{"name":"a","pattern":["*"],"stamp":{"w":4,"h":1,"tiles":[1,1,1,1]},"anchor":[0,0]}]})"));
+    auto corner = parse_tile_rules(Json::parse(
+        R"({"rules":[{"name":"a","pattern":["*"],"stamp":{"w":4,"h":1,"tiles":[1,1,1,1]},"anchor":[0,0]}]})"));
     REQUIRE(corner.ok());
     CHECK(tile_rules_reach(corner.value()).stamp == 3);
 }
@@ -406,7 +438,7 @@ TEST_CASE("tile rules: the region around an edit is clipped to the map") {
     CHECK(r.col1 == 3);
     CHECK(r.row0 == 6);
     CHECK(r.row1 == 9);
-    CHECK(tile_rules_region(2, 4, 0, 4, 10).empty());   // outside
+    CHECK(tile_rules_region(2, 4, 0, 4, 10).empty());  // outside
     CHECK(tile_rules_region(2, -1, 0, 4, 10).empty());
     CHECK(tile_rules_region(2, 0, 0, 0, 10).empty());
     CHECK_FALSE(tile_rules_region(-5, 1, 1, 4, 4).empty());  // a negative margin is 0: the cell itself
@@ -438,7 +470,8 @@ TEST_CASE("tile animations: parse and errors") {
     bad(R"([5])", "/tileAnimations/0");
     bad(R"([{"frames":[{"tile":1,"ms":1}]}])", "/tileAnimations/0/tile");
     bad(R"([{"tile":-1,"frames":[{"tile":1,"ms":1}]}])", "/tileAnimations/0/tile");
-    bad(R"([{"tile":268435456,"frames":[{"tile":1,"ms":1}]}])", "/tileAnimations/0/tile");  // flip bits are not an index
+    bad(R"([{"tile":268435456,"frames":[{"tile":1,"ms":1}]}])",
+        "/tileAnimations/0/tile");  // flip bits are not an index
     bad(R"([{"tile":1}])", "/tileAnimations/0/frames");
     bad(R"([{"tile":1,"frames":[]}])", "/tileAnimations/0/frames");
     bad(R"([{"tile":1,"frames":{}}])", "/tileAnimations/0/frames");
@@ -449,7 +482,8 @@ TEST_CASE("tile animations: parse and errors") {
     bad(R"([{"tile":1,"frames":[{"tile":1,"ms":-5}]}])", "/tileAnimations/0/frames/0/ms");
     bad(R"([{"tile":1,"frames":[{"tile":1,"ms":"a"}]}])", "/tileAnimations/0/frames/0/ms");
     bad(R"([{"tile":1,"frames":[{"tile":1,"ms":99999999999}]}])", "/tileAnimations/0/frames/0/ms");
-    bad(R"([{"tile":1,"frames":[{"tile":1,"ms":1}]},{"tile":1,"frames":[{"tile":2,"ms":1}]}])", "/tileAnimations/1/tile", "two animations");
+    bad(R"([{"tile":1,"frames":[{"tile":1,"ms":1}]},{"tile":1,"frames":[{"tile":2,"ms":1}]}])",
+        "/tileAnimations/1/tile", "two animations");
     bad(R"([{"tile":1,"frames":[{"tile":1,"ms":1}],"frmes":1}])", "/tileAnimations/0/frmes");
     bad(R"([{"tile":1,"frames":[{"tile":1,"mss":1,"ms":1}]}])", "/tileAnimations/0/frames/0/mss");
     const auto unknown = tile_animations_issues(Json::parse(R"([{"tile":1,"frames":[{"tile":1,"ms":1}],"frmes":1}])"));
@@ -509,7 +543,8 @@ TEST_CASE("tile shapes: parse and errors") {
     bad(R"([{"tile":1,"shapes":[]}])", "/tileShapes/0/shapes");
     bad(R"([{"tile":1,"shapes":[4]}])", "/tileShapes/0/shapes/0");
     bad(R"([{"tile":1,"shapes":[{}]}])", "/tileShapes/0/shapes/0", "needs");
-    bad(R"([{"tile":1,"shapes":[{"rect":[0,0,1,1],"polygon":[[0,0],[1,0],[0,1]]}]}])", "/tileShapes/0/shapes/0", "both");
+    bad(R"([{"tile":1,"shapes":[{"rect":[0,0,1,1],"polygon":[[0,0],[1,0],[0,1]]}]}])", "/tileShapes/0/shapes/0",
+        "both");
     bad(R"([{"tile":1,"shapes":[{"rect":[0,0,1]}]}])", "/tileShapes/0/shapes/0/rect");
     bad(R"([{"tile":1,"shapes":[{"rect":[0,0,0,1]}]}])", "/tileShapes/0/shapes/0/rect");
     bad(R"([{"tile":1,"shapes":[{"rect":[0,0,1,-1]}]}])", "/tileShapes/0/shapes/0/rect");
@@ -518,7 +553,8 @@ TEST_CASE("tile shapes: parse and errors") {
     bad(R"([{"tile":1,"shapes":[{"polygon":[[0,0],[1,0]]}]}])", "/tileShapes/0/shapes/0/polygon");
     bad(R"([{"tile":1,"shapes":[{"polygon":[[0,0],[1,0],[0]]}]}])", "/tileShapes/0/shapes/0/polygon/2");
     bad(R"([{"tile":1,"shapes":[{"polygon":[[0,0],[1,0],["a",1]]}]}])", "/tileShapes/0/shapes/0/polygon/2");
-    bad(R"([{"tile":1,"shapes":[{"rect":[0,0,1,1]}]},{"tile":1,"shapes":[{"rect":[0,0,1,1]}]}])", "/tileShapes/1/tile", "two entries");
+    bad(R"([{"tile":1,"shapes":[{"rect":[0,0,1,1]}]},{"tile":1,"shapes":[{"rect":[0,0,1,1]}]}])", "/tileShapes/1/tile",
+        "two entries");
     const auto unknown = tile_shapes_issues(Json::parse(R"([{"tile":1,"shapes":[{"rec":[0,0,1,1]}]}])"));
     const TilemapIssue* u = find_at(unknown, "/tileShapes/0/shapes/0/rec");
     REQUIRE(u);
@@ -536,14 +572,18 @@ TEST_CASE("tile shapes: parse and errors") {
     // hostile
     Json points = Json::array();
     for (int i = 0; i < 10000; ++i) points.push_back(Json::array({i, i}));
-    CHECK(find_at(tile_shapes_issues(Json::array({Json::object({{"tile", 1}, {"shapes", Json::array({Json::object({{"polygon", points}})})}})})),
+    CHECK(find_at(tile_shapes_issues(Json::array(
+                      {Json::object({{"tile", 1}, {"shapes", Json::array({Json::object({{"polygon", points}})})}})})),
                   "/tileShapes/0/shapes/0/polygon"));
     Json shapes = Json::array();
     for (int i = 0; i < 1000; ++i) shapes.push_back(Json::parse(R"({"rect":[0,0,1,1]})"));
-    CHECK(find_at(tile_shapes_issues(Json::array({Json::object({{"tile", 1}, {"shapes", shapes}})})), "/tileShapes/0/shapes"));
+    CHECK(find_at(tile_shapes_issues(Json::array({Json::object({{"tile", 1}, {"shapes", shapes}})})),
+                  "/tileShapes/0/shapes"));
     Json deep = Json::array();
     for (int i = 0; i < 2000; ++i) deep = Json::array({deep});
-    CHECK_FALSE(tile_shapes_issues(Json::array({Json::object({{"tile", 1}, {"shapes", Json::array({Json::object({{"rect", deep}})})}})})).empty());
+    CHECK_FALSE(tile_shapes_issues(Json::array({Json::object(
+                                       {{"tile", 1}, {"shapes", Json::array({Json::object({{"rect", deep}})})}})}))
+                    .empty());
     Json big = Json::array();
     for (int i = 0; i < 70000; ++i) big.push_back(i);
     CHECK(tile_shapes_issues(big).size() == 1);
