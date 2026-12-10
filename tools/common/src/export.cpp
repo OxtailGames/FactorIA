@@ -1046,11 +1046,14 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
                 if (auto r = check_player_build(options, lib, plan.platform, plan.warnings); !r.ok()) return r.error();
         }
     } else if (plan.platform == "web") {
-        auto web = find_web_player(options, options.buildSourceRoot.empty() ? std::string(FA_SOURCE_ROOT)
-                                                                            : options.buildSourceRoot);
+        auto web = find_web_player(
+            options, options.buildSourceRoot.empty() ? std::string(FA_SOURCE_ROOT) : options.buildSourceRoot,
+            plan.playable);
         if (!web.ok()) return web.error();
         plan.web = std::move(web.value());
-        if (auto r = check_player_build(options, plan.web.wasm, plan.platform, plan.warnings); !r.ok())
+        if (auto r = check_player_build(options, plan.web.wasm, plan.platform, plan.warnings,
+                                        plan.playable ? "playable" : "full");
+            !r.ok())
             return r.error();
         if (options
                 .singleFile) {  // refused before anything is built; the pack is not written yet, so only the player counts here

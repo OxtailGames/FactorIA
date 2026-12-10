@@ -14,8 +14,27 @@ factoria export --platform playable --network unity_ads \
   --store-url https://play.google.com/store/apps/details?id=com.example.game
 ```
 
+## Which player the page carries
+
+A playable ad should carry the small web player (the `web-playable` build: no 3D, no physics 3D and the other engine features a playable
+ad leaves out; docs/design/BUILDING_RELEASE.md, "Player size budgets", is in the repository only, not in the binary). Each web player says in its wasm which one it is (its
+profile, `playable` or `full`; a player built before the marker counts as full). The export looks for a small player first and
+the report's `playable.player` says which it got (`playable` or `full`):
+
+- `<factoria folder>/web-playable/` (the download carries it next to `web/`), then `build/web-playable/player/` of the engine checkout
+  factoria was built from, then `<FactorIA home>/players/<version>/web-playable/` (installed by `factoria setup players --platforms web`
+  when the release has it). Of those, the player whose build fingerprint is this factoria's wins; when none matches the export stops
+  on the mismatch, as for `web`.
+- No small player found: the export uses the full web player and warns that the page will be larger, with the two ways to get the
+  small one: `factoria setup players --platforms web`, or in a development build `factoria setup webplayer --platforms playable`
+  (builds the preset `web-playable`, needs Emscripten, several minutes).
+- `--player <folder>` always wins, whichever player is in it (a full one gets the same warning).
+
+A `web` export never takes the small player (it lacks features the game may use): it skips it in the search, and `--player` with one
+is refused unless `allowPlayerMismatch` is on.
+
 What the report holds: `artifact` and `format` (`html`, or `zip` for google and tiktok), and a `playable` block with what was
-written (`network`, `package`, `page`, `files`), the Install call (`installCall`), the rules the page follows for that network
+written (`network`, `package`, `page`, `player`, `files`), the Install call (`installCall`), the rules the page follows for that network
 (`rules`), the scripts the page loads from outside (`externalScripts`: only Google's own exit API), which store URLs were set, the
 end card, and `checks`. `checks` is empty for now: the per-network size and API checks are added to the report later, and today the
 only limit that is checked is `singleFileMaxMb`. The table of networks the rules come from is `tools/common/data/ad_networks.json`

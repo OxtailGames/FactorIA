@@ -342,6 +342,8 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
     playable["network"] = target.network;
     playable["package"] = target.zip ? "zip" : "html";
     playable["page"] = pageName;
+    playable["player"] =
+        player.profile.empty() ? "full" : player.profile;  // "playable": the small player; "full": the page is larger
     playable["files"] = written;
     playable["installCall"] = rule ? rule->installCall
                                    : "the first of ExitApi.exit(), FbPlayableAd.onCTAClick(), window.openAppStore(), "

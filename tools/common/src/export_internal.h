@@ -234,8 +234,11 @@ Result<stdfs::path> find_player(const ExportOptions& o, const std::string& platf
 // bytes (the desktop executable, the web .wasm, the Android .so, the iOS .a). A different one stops the export unless ExportOptions::allowPlayerMismatch (then `warnings` says so). Files that
 // are no executable (a test's stand-in) and a factoria or player built outside git ("unknown") are not compared; the same
 // commit with "-dirty" on one side only is a warning.
+// `wantProfile` ("full" or "playable", web only; "" = not checked) is the profile of the web player the export needs, read from
+// the player's bytes (find_build_profile): a web export with a playable player stops (unless allowPlayerMismatch, then it
+// warns), a playable export with a full player warns that the page will be larger and how to get the small one.
 Result<void> check_player_build(const ExportOptions& o, const stdfs::path& player, const std::string& platform,
-                                std::vector<std::string>& warnings);
+                                std::vector<std::string>& warnings, const std::string& wantProfile = {});
 // The Vulkan variant of a desktop player: factoria_player_vulkan in the player's folder (<dir>/<stem>_vulkan for a player
 // with another name). Only Linux ships it (decision D4 of M77: the GL player is its fallback).
 stdfs::path vulkan_player_beside(const stdfs::path& player);
@@ -287,13 +290,15 @@ struct WebPlayer {
     std::string
         from;  // "explicit" (--player), "package" (web/ next to factoria), "installed" (factoria setup players) or
                // "build" (a web build of the engine source)
+    std::string profile;  // "playable" (the small player of playable ads) or "full"; a player with no marker is full
 };
 
 // --player (a folder or factoria_player.js), else the web player whose build fingerprint is this factoria's among
-// <factoria dir>/web, the web build in the checkout `sourceRoot` (build/web-release) and the one `factoria setup players
-// --platforms web` installed, else the first of those found (check_player_build then stops on the mismatch); an error that
-// says how to get one when there is none.
-Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot);
+// <factoria dir>/web (and web-playable), the web builds in the checkout `sourceRoot` (build/web-release, build/web-playable) and
+// the ones `factoria setup players --platforms web` installed, else the first of those found (check_player_build then stops on
+// the mismatch); an error that says how to get one when there is none. `wantPlayable` (platform playable) takes the small
+// players (profile playable) first and falls back to a full one; a web export never takes a small one.
+Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot, bool wantPlayable = false);
 
 // <outRoot>/{index.html, factoria_player.js, factoria_player.wasm, game.pak}. The page is platforms/web/shell.html with its
 // placeholders filled in (docs/EXPORTING.md, "Web").

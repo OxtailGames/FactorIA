@@ -287,7 +287,19 @@ Result<void> write_host_headers(const WebExportSettings& w, const stdfs::path& o
     return {};
 }
 
-Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot) {
+namespace {
+
+// "playable" or "full" from the bytes of a player's wasm: a player with no marker (built before it existed) is a full one.
+std::string wasm_profile(const stdfs::path& wasm, std::string* fingerprint = nullptr) {
+    const auto data = read_file(wasm);
+    if (!data) return "full";
+    if (fingerprint) *fingerprint = find_build_fingerprint(*data);
+    return find_build_profile(*data) == "playable" ? "playable" : "full";
+}
+
+}  // namespace
+
+Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot, bool wantPlayable) {
     std::error_code ec;
     if (!o.playerBinary.empty()) {
         stdfs::path given(o.playerBinary);
@@ -303,39 +315,71 @@ Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sou
                        "pass --player <folder> with factoria_player.js and factoria_player.wasm (the build tree's "
                        "player/ folder, or web/ of the FactorIA download)");
         }
-        return player_in(given, "explicit");
+        auto w = player_in(given, "explicit");
+        if (w.ok()) w->profile = wasm_profile(w->wasm);
+        return w;
     }
-    // Every web player there is, in the order of preference when they all match: the download's web/ next to factoria, a web
-    // build of the engine source (Emscripten, preset web-release) in the checkout factoria was built from, then the one
-    // `factoria setup players` installed. The first whose build fingerprint is this factoria's wins, so a checkout's fresh
-    // build is used before an installed player of an older release; when none matches the first found is returned and the
-    // export then stops on the mismatch (check_player_build).
+    // Every web player there is, in the order of preference when they all match: the download's web-playable/ and web/ next to
+    // factoria, a web build of the engine source (Emscripten, preset web-playable or web-release) in the checkout factoria was
+    // built from, then the ones `factoria setup players` installed. A player is full or playable by the profile written in its
+    // wasm (find_build_profile; no marker = full), not by its folder: a playable export (`wantPlayable`) takes the small
+    // players first and falls back to a full one (check_player_build warns that the page is then larger), and a web export
+    // never takes a small one, which lacks features the game may use. Among those that fit, the first whose build fingerprint is
+    // this factoria's wins, so a checkout's fresh build is used before an installed player of an older release; when none
+    // matches the first found is returned and the export then stops on the mismatch (check_player_build).
     std::vector<std::string> searched;
     std::vector<WebPlayer> found;
+    std::vector<std::string> fingerprints;
+    auto consider = [&](const stdfs::path& dir, const char* from) {
+        if (!has_player(dir)) return;
+        auto w = player_in(dir, from);
+        if (!w.ok()) return;
+        std::string fingerprint;
+        w->profile = wasm_profile(w->wasm, &fingerprint);
+        found.push_back(*w);
+        fingerprints.push_back(std::move(fingerprint));
+    };
     const stdfs::path exeDir = executable_dir();
-    if (has_player(exeDir / "web"))
-        if (auto w = player_in(exeDir / "web", "package"); w.ok()) found.push_back(*w);
-    searched.push_back(generic(exeDir / "web"));
+    for (const char* folder : {"web-playable", "web"}) consider(exeDir / folder, "package");
+    searched.push_back(generic(exeDir / (wantPlayable ? "web-playable" : "web")));
     if (!sourceRoot.empty())
-        for (const char* build : {"web-release", "web"})
-            if (const stdfs::path dir = stdfs::path(sourceRoot) / "build" / build / "player"; has_player(dir))
-                if (auto w = player_in(dir, "build"); w.ok()) found.push_back(*w);
-    if (const std::string installed = installed_player("web"); !installed.empty())
-        if (auto w = player_in(stdfs::path(installed).parent_path(), "installed"); w.ok()) found.push_back(*w);
-    searched.push_back("<FactorIA home>/players/<version>/web (`factoria setup players --platforms web`)");
-    searched.push_back(generic(stdfs::path(sourceRoot) / "build" / "web-release" / "player") +
-                       " (a web build of the engine source)");
+        for (const char* build : {"web-playable", "web-release", "web"})
+            consider(stdfs::path(sourceRoot) / "build" / build / "player", "build");
+    for (const char* kind : {"web-playable", "web"})
+        if (const std::string installed = installed_player(kind); !installed.empty())
+            consider(stdfs::path(installed).parent_path(), "installed");
+    searched.push_back(std::string("<FactorIA home>/players/<version>/") + (wantPlayable ? "web-playable" : "web") +
+                       " (`factoria setup players --platforms web`)");
+    searched.push_back(
+        generic(stdfs::path(sourceRoot) / "build" / (wantPlayable ? "web-playable" : "web-release") / "player") +
+        " (a web build of the engine source)");
     const std::string mine = build_fingerprint();
-    if (mine != "unknown")
-        for (const WebPlayer& w : found)
-            if (const auto data = read_file(w.wasm); data && find_build_fingerprint(*data) == mine) return w;
-    if (!found.empty()) return found.front();
-    return err(
-        "export: no web player found: factoria_player.js and factoria_player.wasm are not in " + join(searched, ", "),
-        "run `factoria setup players --platforms web` (the editor: Set up in the Export window) to install the "
-        "web player of this FactorIA "
-        "version, or build it with Emscripten (docs/design/BUILDING.md, preset web-release) and pass its player/ "
-        "folder with --player <folder>");
+    // The players of the profile asked for; a playable export with no small player takes the full ones.
+    std::vector<std::size_t> pool;
+    for (std::size_t i = 0; i < found.size(); ++i)
+        if ((found[i].profile == "playable") == wantPlayable) pool.push_back(i);
+    if (pool.empty() && wantPlayable)
+        for (std::size_t i = 0; i < found.size(); ++i) pool.push_back(i);
+    if (!pool.empty()) {
+        if (mine != "unknown")
+            for (const std::size_t i : pool)
+                if (fingerprints[i] == mine) return found[i];
+        return found[pool.front()];
+    }
+    if (!found.empty())  // only small players, for a web export
+        return err("export: the web player '" + generic(found.front().js) +
+                       "' is the small player of playable ads (profile playable), which a web export does not use: it "
+                       "lacks engine features the game may use",
+                   "run `factoria setup players --platforms web` for the full web player of this FactorIA version, "
+                   "build the preset web-release (docs/design/BUILDING.md) and pass its player/ folder with --player "
+                   "<folder>, or export a playable ad with --platform playable");
+    return err("export: no web player found: factoria_player.js and factoria_player.wasm are not in " +
+                   join(searched, ", "),
+               "run `factoria setup players --platforms web` (the editor: Set up in the Export window) to install the "
+               "web player of this FactorIA "
+               "version, or build it with Emscripten (docs/design/BUILDING.md, preset " +
+                   std::string(wantPlayable ? "web-playable" : "web-release") +
+                   ") and pass its player/ folder with --player <folder>");
 }
 
 namespace {

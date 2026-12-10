@@ -289,7 +289,8 @@ The job `Web (Emscripten, headless Chrome)` installs the Emscripten SDK (cached)
 exports a game with `factoria export --platform web` and runs `scripts/web-smoke.sh`: the zip check and the export opened
 in the runner's Chrome until the player has rendered its first frames. On failure it uploads the screenshot and the
 export. It runs when the mobile jobs do. `release.yml` builds the web player once and every release package carries it in
-`FactorIA/web/` (`factoria_player.js` and `.wasm`), like the Android libraries in `FactorIA/mobile/`.
+`FactorIA/web/` (`factoria_player.js` and `.wasm`), like the Android libraries in `FactorIA/mobile/`, and the small player of
+playable ads (preset `web-playable`) in `FactorIA/web-playable/`.
 
 The mobile jobs also RUN the app: `ios` boots an iPhone simulator and builds the touch UI test while `ios-build` builds
 the app, then runs it (`scripts/ios-smoke.sh`), and `android-emulator` boots an API 34 `x86_64` emulator with KVM,

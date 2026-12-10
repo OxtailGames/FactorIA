@@ -34,18 +34,20 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-// A wasm stand-in: the magic, the build fingerprint (`fingerprint`, none when empty) and padding up to 1008 bytes.
-std::string fake_wasm(const std::string& fingerprint) {
+// A wasm stand-in: the magic, the build fingerprint (`fingerprint`, none when empty), the profile marker (`profile`, none when
+// empty: a player built before the marker) and padding up to 1008 bytes.
+std::string fake_wasm(const std::string& fingerprint, const std::string& profile = {}) {
     std::string bytes = std::string("\0asm\1\0\0\0", 8);
     if (!fingerprint.empty()) bytes += "FA-BUILD-FINGERPRINT:" + fingerprint + ";";
+    if (!profile.empty()) bytes += "FA-PLAYER-PROFILE:" + profile + ";";
     return bytes + std::string(1008 - bytes.size(), 'w');
 }
 
 std::string fake_player(const testing::TempDir& tmp, const std::string& fingerprint = build_fingerprint(),
-                        const char* folder = "web-player") {
+                        const char* folder = "web-player", const std::string& profile = {}) {
     const stdfs::path dir = tmp.sub(folder);
     testing::write_all(dir / "factoria_player.js", "// fake emscripten glue\n");
-    testing::write_all(dir / "factoria_player.wasm", fake_wasm(fingerprint));
+    testing::write_all(dir / "factoria_player.wasm", fake_wasm(fingerprint, profile));
     return dir.string();
 }
 
@@ -393,6 +395,140 @@ bool any_warning_has(const ExportReport& r, const std::string& text) {
 }
 
 }  // namespace
+
+// The player a finished export copied next to its page: its profile marker says which one the search chose.
+static std::string exported_profile(const ExportReport& r) {
+    return find_build_profile(testing::read_all(stdfs::path(r.outputDir) / "factoria_player.wasm"));
+}
+
+TEST_CASE("export web: a web export never takes the small player of playable ads, and a player with no marker is a "
+          "full one") {
+    if (std::string(build_fingerprint()) == "unknown") return;
+    testing::TempDir tmp;
+    ScopedHome home(tmp.sub("fa-home"));
+    ExportOptions o = web_options(tmp, make_project(tmp));
+    o.playerBinary.clear();
+    const stdfs::path checkout = tmp.sub("checkout");
+    o.buildSourceRoot = checkout.string();
+    const stdfs::path small = checkout / "build" / "web-playable" / "player";
+    const stdfs::path full = checkout / "build" / "web-release" / "player";
+    testing::write_all(small / "factoria_player.js", "// small glue\n");
+    testing::write_all(small / "factoria_player.wasm", fake_wasm(build_fingerprint(), "playable"));
+
+    SUBCASE("only a small player: the export stops and says what to do") {
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("small player of playable ads") != std::string::npos);
+        CHECK(r.error().hint.find("--platform playable") != std::string::npos);
+        CHECK(r.error().hint.find("factoria setup players --platforms web") != std::string::npos);
+        CHECK_FALSE(stdfs::exists(stdfs::path(tmp.sub("out")) / "web-test-web"));
+    }
+    SUBCASE("a full player next to it is the one chosen, with or without the marker") {
+        for (const char* profile : {"", "full"}) {
+            testing::write_all(full / "factoria_player.js", "// built glue\n");
+            testing::write_all(full / "factoria_player.wasm", fake_wasm(build_fingerprint(), profile));
+            auto r = export_project(o);
+            REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+            CHECK(r->mode == "build");
+            CHECK(exported_profile(*r) == std::string(profile));  // not "playable"
+        }
+    }
+    SUBCASE("an installed small player is not taken either") {
+        const stdfs::path installed = stdfs::path(tmp.sub("fa-home")) / "players" / FA_ENGINE_VERSION / "web-playable";
+        testing::write_all(installed / "factoria_player.js", "// installed small glue\n");
+        testing::write_all(installed / "factoria_player.wasm", fake_wasm(build_fingerprint(), "playable"));
+        stdfs::remove_all(small);
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("small player of playable ads") != std::string::npos);
+    }
+}
+
+TEST_CASE("export web: --player with the small player of playable ads is refused for web unless allowPlayerMismatch") {
+    testing::TempDir tmp;
+    ExportOptions o = web_options(tmp, make_project(tmp));
+    o.playerBinary = fake_player(tmp, build_fingerprint(), "small-player", "playable");
+    auto r = export_project(o);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("small player of playable ads") != std::string::npos);
+    CHECK(r.error().hint.find("allowPlayerMismatch") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(stdfs::path(tmp.sub("out")) / "web-test-web"));
+
+    o.allowPlayerMismatch = true;
+    auto ok = export_project(o);
+    REQUIRE_MESSAGE(ok.ok(), (ok.ok() ? "" : ok.error().to_string()));
+    CHECK(any_warning_has(*ok, "small player of playable ads"));
+}
+
+TEST_CASE("export playable: the small player is preferred, a full one is the fallback and says so") {
+    if (std::string(build_fingerprint()) == "unknown") return;
+    testing::TempDir tmp;
+    ScopedHome home(tmp.sub("fa-home"));
+    ExportOptions o = web_options(tmp, make_project(tmp));
+    o.platform = "playable";
+    o.playerBinary.clear();
+    o.storeUrl = "https://play.google.com/store/apps/details?id=com.example.webtest";
+    const stdfs::path checkout = tmp.sub("checkout");
+    o.buildSourceRoot = checkout.string();
+    const stdfs::path small = checkout / "build" / "web-playable" / "player";
+    const stdfs::path full = checkout / "build" / "web-release" / "player";
+    const stdfs::path installedSmall = stdfs::path(tmp.sub("fa-home")) / "players" / FA_ENGINE_VERSION / "web-playable";
+    const auto page_profile = [&](const ExportReport& r) { return r.playable.value("player", std::string()); };
+    testing::write_all(full / "factoria_player.js", "// built glue\n");
+    testing::write_all(full / "factoria_player.wasm", fake_wasm(build_fingerprint(), "full"));
+
+    SUBCASE("no small player: the full one is used with the warning that names the way to get the small one") {
+        auto plan = plan_export(o);
+        REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().to_string()));
+        CHECK(plan->player == (full / "factoria_player.js").generic_string());
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(page_profile(*r) == "full");
+        REQUIRE(any_warning_has(*r, "full web player"));
+        CHECK(any_warning_has(*r, "factoria setup players --platforms web"));
+        CHECK(any_warning_has(*r, "factoria setup webplayer --platforms playable"));
+    }
+    SUBCASE("the checkout's web-playable build wins over a matching full one, quietly") {
+        testing::write_all(small / "factoria_player.js", "// small glue\n");
+        testing::write_all(small / "factoria_player.wasm", fake_wasm(build_fingerprint(), "playable"));
+        auto plan = plan_export(o);
+        REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().to_string()));
+        CHECK(plan->player == (small / "factoria_player.js").generic_string());
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(page_profile(*r) == "playable");
+        CHECK_FALSE(any_warning_has(*r, "full web player"));
+    }
+    SUBCASE("an installed web-playable player is found, and a stale build of the checkout loses to it") {
+        testing::write_all(small / "factoria_player.js", "// stale small glue\n");
+        testing::write_all(small / "factoria_player.wasm", fake_wasm("ffffffffffff", "playable"));
+        testing::write_all(installedSmall / "factoria_player.js", "// installed small glue\n");
+        testing::write_all(installedSmall / "factoria_player.wasm", fake_wasm(build_fingerprint(), "playable"));
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK(r->mode == "installed");
+        CHECK(page_profile(*r) == "playable");
+    }
+    SUBCASE("a small player of another build stops the export; the full one does not take its place") {
+        testing::write_all(small / "factoria_player.js", "// stale small glue\n");
+        testing::write_all(small / "factoria_player.wasm", fake_wasm("ffffffffffff", "playable"));
+        auto r = export_project(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("was built from ffffffffffff") != std::string::npos);
+    }
+    SUBCASE("--player with a small player: no warning; with a full one: the warning") {
+        o.playerBinary = fake_player(tmp, build_fingerprint(), "given-small", "playable");
+        auto small_given = export_project(o);
+        REQUIRE_MESSAGE(small_given.ok(), (small_given.ok() ? "" : small_given.error().to_string()));
+        CHECK(page_profile(*small_given) == "playable");
+        CHECK_FALSE(any_warning_has(*small_given, "full web player"));
+        o.playerBinary = fake_player(tmp, build_fingerprint(), "given-full");  // no marker: a full player
+        auto full_given = export_project(o);
+        REQUIRE_MESSAGE(full_given.ok(), (full_given.ok() ? "" : full_given.error().to_string()));
+        CHECK(page_profile(*full_given) == "full");
+        CHECK(any_warning_has(*full_given, "full web player"));
+    }
+}
 
 TEST_CASE("export web: the page links a favicon.png made from the game's icon, and it is in the zip") {
     testing::TempDir tmp;

@@ -447,6 +447,15 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   150 KB) and the GLES3 shader blobs of the 3D programs (mesh, impostor, terrain, mesh_clip: about 140 KB). The `Web small player` job of `ci.yml` builds it, runs
   the export and headless Chrome smoke of `web` with it (the determinism hashes of `-Oz` must equal the committed ones) and
   measures it against `web-playable-wasm`. `-Oz` code can run slower than `-O3` code (not measured).
+  **Where it lives.** The player's wasm carries `FA-PLAYER-PROFILE:playable;` next to its build fingerprint (`build_profile()` /
+  `find_build_profile(bytes)` of `fa/core/build_info.h`; a full build writes `full`, a player from before the marker has none and
+  counts as full), so `factoria export` tells the two apart whatever the folder is called: platform `playable` takes the small player
+  from `<factoria dir>/web-playable/`, `build/web-playable/player/` of the checkout or `<home>/players/<version>/web-playable/` and
+  falls back to the full one with a warning; a `web` export never takes it (docs/exporting/EXPORTING_PLAYABLE.md, "Which player the
+  page carries"). `factoria setup webplayer --platforms playable` builds the preset into `build/web-playable/player/`. The release
+  package carries it as `FactorIA/web-playable/` (`factoria_player.js` and `.wasm`) next to `FactorIA/web/`: the `web-playable` job of
+  `release.yml` builds it and the package job downloads it. The local script `build/build-release-local.sh` (untracked) must also
+  build `--preset web-playable` and copy `build/web-playable/player/factoria_player.{js,wasm}` to `$STAGE/web-playable/`.
 - **When a budget fails.** The step prints the platform, the file, the size and the budget, the libraries that grew most
   against `baselineLibraries`, and what to do. If the player should not have grown, find what the change pulled in. If the
   growth is intended, take `player-size-<platform>.json` from the run's artifacts and run
