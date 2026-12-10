@@ -424,7 +424,7 @@
       }
     },
     "web-playable-wasm": {
-      "description": "factoria_player.js + factoria_player.wasm of the small web player for playable ads: preset web-playable (Emscripten, -Oz and wasm-opt -Oz, Closure on the glue), uncompressed. Measured by ci.yml (job web-playable). The engine is not cut down yet (M89 slim player), so this is the size of the same player built for size.",
+      "description": "factoria_player.js + factoria_player.wasm of the small web player for playable ads: preset web-playable (Emscripten, -Oz and wasm-opt -Oz, Closure on the glue), uncompressed. Measured by ci.yml (job web-playable). No engine feature is cut yet (M89 slim player); the data a web player never uses is out (ray tracing kernels, a Latin-only font, api.json).",
       "kind": "binary",
       "preset": "web-playable",
       "files": [
@@ -438,22 +438,22 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 14977996,
+      "maxBytes": 13144369,
       "note": "The per-library numbers are wasm-ld's map: what the linker placed, before wasm-opt shrinks the code (about 1.4x the code in the file), so they show shares, not bytes of the file.",
-      "baselineBytes": 13616360,
+      "baselineBytes": 11949426,
       "baselineLibraries": {
-        "fa_render": 4824813,
+        "fa_render": 3616053,
         "fa_scene": 2119147,
         "fa_runtime": 1707977,
-        "fa_script": 1581789,
-        "(linker)": 1291323,
-        "fa_audio": 871067,
+        "(linker)": 1289087,
+        "fa_script": 1121431,
+        "fa_audio": 871136,
         "fa_core": 784292,
         "fa_ext_quickjs": 541460,
         "fa_ext_basisu_transcoder": 525514,
         "fa_physics": 519890,
         "fa_services": 420294,
-        "fa_platform": 386600,
+        "fa_platform": 386842,
         "fa_ext_harfbuzz": 348754,
         "c++-legacyexcept": 309749,
         "fa_ext_manifold": 276483,

@@ -69,8 +69,9 @@ option(FA_WARNINGS_AS_ERRORS "Treat engine warnings as errors"              OFF)
 # link writes a map next to it and the list of the archives it links, so the report says what each library adds.
 option(FA_PLAYER_LINK_MAP "Write the player's link map and the list of archives it links (player size report)" OFF)
 # The web player built for size (preset web-playable): wasm-opt for size comes from the -Oz of the preset; this option adds what
-# the preset's compile flags cannot, Closure on the JS glue (player/CMakeLists.txt). Only read by the web player.
-option(FA_WEB_SIZE "Web player: minify the JS glue with Closure Compiler (preset web-playable)" OFF)
+# the preset's compile flags cannot: Closure on the JS glue (player/CMakeLists.txt) and the data a size-minded web player does without
+# (the font cut down to Latin in engine/render/CMakeLists.txt, no api.json in engine/script/CMakeLists.txt). Only read by a web build.
+option(FA_WEB_SIZE "Web player: Closure on the JS glue, a Latin-only font, no script API description (preset web-playable)" OFF)
 # ctest runs every test with the "Windows file rules" emulation of fa::fs (docs/design/BUILDING_TESTS.md, "Windows file rules in tests"):
 # macOS and Linux then find the file bugs that only Windows had (a replace of a file another thread has open, a file time
 # that moves in 15.6 ms steps). OFF registers the tests without it; one run: `FA_FS_WINDOWS_RULES=0 ctest ...`.

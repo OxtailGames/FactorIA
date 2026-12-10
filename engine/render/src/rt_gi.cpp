@@ -115,7 +115,9 @@ bool RtGiProbes::add_pass(FrameGraph& graph, Gpu& gpu, const RtGiRequest& req, s
         const RtEffectKernelSpec* spec = find_rt_effect_spec("rt_gi");
         if (!kernel || !spec) {
             state_ = -1;
-            why_ = "the ray traced kernel rt_gi is not in the kernel table";
+            why_ = rt_kernels::kAvailable
+                       ? "the ray traced kernel rt_gi is not in the kernel table"
+                       : "ray tracing is not available on this platform (the web player has no ray tracing kernels)";
         } else {
             const gpu::ShaderDesc desc = rt_effect_shader_desc(*kernel, *spec, device.backend());
             if (!desc.compute()) {
