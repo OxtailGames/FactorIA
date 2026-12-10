@@ -53,6 +53,10 @@ bool component_feature_of(std::string_view name, Feature& out) {
     return false;
 }
 
+Error component_unavailable_error(std::string_view name, Feature feature, std::string_view at) {
+    return feature_unavailable_error(name, feature, "it from " + std::string(at));
+}
+
 void mark_feature_components_unavailable(TypeRegistry& r, Feature feature) {
     for (const ComponentFeature& c : kComponentFeatures)
         if (c.feature == feature) r.mark_unavailable(c.name, feature);

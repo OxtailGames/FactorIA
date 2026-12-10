@@ -254,3 +254,42 @@ TEST_CASE("floating origin engine: the running scene saves its origin and loads 
     CHECK(w.origin() == DVec3{320, 0, 0});
     CHECK(w.absolute_position(w.find("cam")).x == doctest::Approx(300.0));
 }
+
+namespace {
+
+// Whether a startup problem of the engine names the floating origin.
+bool lists_floating_origin_problem(Session& s) {
+    const CommandResult info = s.call("engine.info", "{}");
+    REQUIRE(info.ok);
+    if (!info.result.contains("startupProblems")) return false;
+    for (const Json& line : info.result["startupProblems"])
+        if (line.get<std::string>().find("floating origin is not in this player") != std::string::npos) return true;
+    return false;
+}
+
+struct PlayableProfile {
+    PlayableProfile() { REQUIRE(set_player_features(FeatureSet::playable())); }
+    ~PlayableProfile() { set_player_features(FeatureSet::full()); }
+};
+
+}  // namespace
+
+TEST_CASE("floating origin engine: a player without Terrain says the setting does nothing") {
+    if (kFeaturesFixed) return;  // a tree built with a fixed profile cannot switch it
+    {
+        Session full;
+        CHECK_FALSE(lists_floating_origin_problem(full));  // the full player rebases: nothing to say
+    }
+    PlayableProfile profile;
+    {
+        Session on(true);
+        CHECK(lists_floating_origin_problem(on));
+        on.move_camera_to(300.0f);
+        on.frame(1);
+        CHECK(on.e.world().rebase_count() == 0);  // and it really does nothing
+    }
+    {
+        Session off(false);
+        CHECK_FALSE(lists_floating_origin_problem(off));
+    }
+}

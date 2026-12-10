@@ -549,3 +549,113 @@ TEST_CASE("export playable: the zip of an earlier export is removed when the nex
     CHECK_FALSE(stdfs::exists(stdfs::path(r->outputDir) / "ad-test.html"));
     CHECK(stdfs::exists(stdfs::path(r->outputDir) / "index.html"));
 }
+
+// ---- the game against the small player (export_playable_features.cpp) ----------------------------------------------------
+
+namespace {
+
+void add_file(const std::string& proj, const std::string& rel, const std::string& text) {
+    testing::write_all(stdfs::path(proj) / rel, text);
+}
+
+bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+}  // namespace
+
+TEST_CASE("export playable: a 3D component in a scene, a prefab or an override stops the export, with the pointer") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(proj, "scenes/extra.scene.json",
+             R"({"format":"factoria.scene/1","entities":[
+                {"id":"a","components":{"Transform":{},"Sprite":{}}},
+                {"id":"b","components":{"Transform":{},"MeshRenderer":{}},"children":[{"components":{"Light":{}}}]},
+                {"prefab":"prefabs/p.prefab.json","overrides":{"a/b":{"components":{"Video":{}}}}},
+                {"id":"d","components":{"meshrenderer":{}}}]})");
+    add_file(proj, "prefabs/p.prefab.json",
+             R"({"format":"factoria.prefab/1","entity":{"components":{"Transform":{}},
+                "children":[{"components":{"Decal":{}}}]}})");
+    ExportOptions o = playable_options(tmp, proj);
+    auto r = export_project(o);
+    REQUIRE_FALSE(r.ok());
+    const std::string& m = r.error().message;
+    CHECK(has(m, "scenes/extra.scene.json#/entities/1/components/MeshRenderer: MeshRenderer is not in this player"));
+    CHECK(has(m, "scenes/extra.scene.json#/entities/1/children/0/components/Light: Light is not in this player"));
+    CHECK(has(m, "scenes/extra.scene.json#/entities/2/overrides/a~1b/components/Video: Video is not in this player"));
+    CHECK(has(
+        m,
+        "scenes/extra.scene.json#/entities/3/components/meshrenderer: MeshRenderer is not in this player"));  // another case
+    CHECK(has(m, "prefabs/p.prefab.json#/entity/children/0/components/Decal: Decal is not in this player"));
+    CHECK(has(m, "the 'playable' profile has no 3D meshes"));
+    CHECK_FALSE(has(m, "Sprite"));
+    CHECK(has(r.error().hint, "platform web"));
+    CHECK(has(
+        m, "-> Export with the full web player (platform web) or remove it from scenes/extra.scene.json#/entities/1"));
+
+    // The full web player takes the same game.
+    ExportOptions web = playable_options(tmp, proj);
+    web.platform = "web";
+    web.storeUrl.clear();
+    web.outDir = tmp.sub("out-web");
+    auto w = export_project(web);
+    CHECK_MESSAGE(w.ok(), (w.ok() ? "" : w.error().to_string()));
+}
+
+TEST_CASE("export playable: a command of a cut feature, or a 3D native, in a shipped script stops the export") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(proj, "scripts/streamer.js",
+             "import { Behaviour } from 'factoria';\n"
+             "export default class S extends Behaviour {\n"
+             "  onStart() { fa.call('world.origin', {}); }\n"
+             "}\n");
+    add_file(proj, "scripts/rays.js",
+             "// physics.raycast3d(a) in a comment is no call\n"
+             "const s = 'nav.bake()';\n"
+             "export function f() {\n"
+             "  const hit = physics.raycast3d(0, 0, 0, 1, 0, 0, 10);\n"
+             "  physics.raycast({x: 0, y: 0}, {x: 1, y: 0}, 5);\n"
+             "  return mynav.bake() || a.nav.bake() || nav.bake();\n"
+             "}\n");
+    // Not shipped: tools/ and tests/ stay out of the pack, and so out of the check.
+    add_file(proj, "tools/rays.js", "export const t = physics.overlapSphere(0, 0, 0, 1);\nfa.call('world.rebase');\n");
+    add_file(proj, "tests/rays.js", "export const t = mesh.create({});\n");
+    ExportOptions o = playable_options(tmp, proj);
+    auto r = export_project(o);
+    REQUIRE_FALSE(r.ok());
+    const std::string& m = r.error().message;
+    CHECK(has(m, "scripts/streamer.js:3:"));
+    CHECK(has(m, "world.origin is not in this player: the 'playable' profile has no terrain"));
+    CHECK(has(m, "scripts/rays.js:4:"));
+    CHECK(has(m, "physics.raycast3d() is not in this player: the 'playable' profile has no 3D physics"));
+    CHECK(has(m, "scripts/rays.js:6:"));
+    CHECK(has(m, "nav.bake() is not in this player"));
+    CHECK_FALSE(has(m, "mesh.create"));
+    CHECK_FALSE(has(m, "overlapSphere"));
+    CHECK_FALSE(has(m, "world.rebase"));
+    CHECK_FALSE(has(m, "scripts/rays.js:2:"));
+    CHECK_FALSE(has(m, "scripts/rays.js:1:"));
+    CHECK_FALSE(has(m, "scripts/rays.js:5:"));
+    CHECK(has(m, "3 places in the game use a part the playable player does not have"));
+}
+
+TEST_CASE("export playable: a 2D game passes, and floating origin is a warning") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(proj, "scenes/extra.scene.json",
+             R"({"format":"factoria.scene/1","entities":[{"id":"a","components":{"Transform":{},"Sprite":{}}}]})");
+    ExportOptions o = playable_options(tmp, proj);
+    auto clean = export_project(o);
+    REQUIRE_MESSAGE(clean.ok(), (clean.ok() ? "" : clean.error().to_string()));
+    CHECK_FALSE(mentions(clean->warnings, "floatingOrigin"));
+
+    const stdfs::path file = stdfs::path(proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["world"]["floatingOrigin"]["enabled"] = true;
+    testing::write_all(file, j->dump(2));
+    o.outDir = tmp.sub("out2");
+    auto warned = export_project(o);
+    REQUIRE_MESSAGE(warned.ok(), (warned.ok() ? "" : warned.error().to_string()));
+    CHECK(mentions(warned->warnings,
+                   "factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player"));
+}

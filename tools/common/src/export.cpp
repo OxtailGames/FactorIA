@@ -1015,6 +1015,14 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
                                           forExport ? 0 : options.scriptCheckMaxAgeMs);
         !r.ok())
         return r.error();
+    // A playable ad runs on the small player: its scenes, prefabs and scripts are read against the feature tables
+    // (export_playable_features.cpp). The editor's repeated plan (scriptCheckMaxAgeMs) leaves it to the export itself, which
+    // always reads them.
+    if (plan.playable && (forExport || options.scriptCheckMaxAgeMs == 0))
+        if (auto r = check_playable_features(
+                p, collect_game_files(p, plan.outParent == p.dir ? plan.outRoot : plan.outParent), plan.warnings);
+            !r.ok())
+            return r.error();
     // A release export puts the storage secret into the player slot, which holds a limited length: say it before any work.
     if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true)))
         if (auto secret = project_storage_secret(fs::path_to_utf8(p.dir)); !secret.ok())

@@ -104,6 +104,32 @@ StreamingAnchor, RigidBody3D, Collider3D, Heightfield3D, Joint3D, CharacterContr
 that has one fails to load that component with "<name> is not in this player" and the hint to export with the full web player.
 2D, UI, audio, cameras, post effects and scripts are all there.
 
+## What the export checks
+
+The small player does not have the 3D parts of the engine, so a game that uses one cannot work in it. `factoria export --platform
+playable` reads the game before it builds anything, and stops with one error that lists every finding (the first eight, then a count),
+each with where it is and the way out: remove it, or export with platform `web` (the full player, the same game, a bigger page). It
+reads text only: no scene is loaded and no engine is started, so the check is quick and the same on every machine.
+
+| What | Where it looks | Finding |
+| --- | --- | --- |
+| A component the small player does not register (the list above) | the `components` of every entity of every scene (`*.scene.json`) and prefab (`*.prefab.json`) that ships, in its `children` and in the `overrides` of a prefab instance | `scenes/level.scene.json#/entities/3/components/MeshRenderer: MeshRenderer is not in this player: ...` (a JSON pointer, `/` and `~` in a name escaped as `~1` and `~0`) |
+| A command of a cut feature, called with a literal name: `fa.call("world.origin")` | every script that ships (`tools/` and `tests/` do not ship, so they are not read), up to 1 MiB each | `scripts/a.js:12:5: world.origin is not in this player: ...` (line and column of the name) |
+| A script native of a cut feature: `physics.raycast3d(`, `physics.raycast3dAll(`, `physics.overlapSphere(`, `physics.moveCharacter(`, `nav.findPath(`, `nav.findPaths(`, `nav.bake(`, `mesh.create(`, `mesh.update(`, `mesh.destroy(`, `mesh.info(`, `mesh.list(`, `mesh.save(` | the same scripts; a call inside a comment or a string is not found, and neither is one written with another name (`a.nav.bake(`, an `import { nav as n }`) | `scripts/a.js:4:15: physics.raycast3d() is not in this player: ...` |
+| `world.floatingOrigin.enabled: true` in factoria.json | the project file | a warning (`factoria.json#/world/floatingOrigin/enabled: ...`), not an error: the setting does nothing in the small player, which then lists it among the player's startup problems |
+
+The three tables the check reads are the ones the player is built from (`component_features()`, `command_features()` and
+`script_native_features()`; docs/design/ARCHITECTURE_CORE.md, "Feature profiles", repository only), so it cannot say something the
+player does not do. A scene or prefab file over 64 MB, or one that is not valid JSON, is not checked and the report warns about it;
+an unreachable scene that ships is checked like the rest. The editor's repeated plan leaves the check to the export itself.
+
+**Not checked** (the game still exports; what needs a cut feature is not drawn or does nothing, as in [What the slim renderer leaves
+out](#what-the-slim-renderer-leaves-out)): the fields of a component that is in the small player but asks for a 3D feature
+(`Camera.projection` `"perspective"`, the `PostProcess` effects `ssao`, `ssr`, `taa` and `dof`, a custom shader material (`Sprite.material`), the 3D fields
+of `SceneSettings`), a command or native a script reaches through a name made at run time (`fa.call(name)`), `physics.shapeCast` with 3D
+vectors, a model, texture or sound file the small player cannot decode (`.glb`, `.ktx2`, `.mp3`, `.song.json`: the player answers
+with the teaching error when it loads one), and any change of the profile the page is not built with.
+
 ## What the small player's asset loading leaves out
 
 The renderer of the small player drops the asset code of the cut features (the compiler removes what no guard reaches):
