@@ -4,7 +4,7 @@
 // (fa/script/native_features.h) needs. The CLI has every feature registered, so it cannot learn this from registration, and it
 // builds no second TypeRegistry or World: it reads names out of JSON and source text.
 //
-// Not checked (the docs list them): a field of a component that is in the player but needs a 3D feature (Camera.projection
+// A field is checked for the Animator only (its `model`, a glTF skeleton). Not checked (the docs list them): the other fields of a component that is in the player but needs a 3D feature (Camera.projection
 // "perspective", PostProcess ssao/ssr/taa/dof, a custom shader on Sprite.material, the 3D fields of SceneSettings), a command or native a script
 // reaches through a name made at run time, and a script that is not shipped.
 #include <algorithm>
@@ -59,6 +59,18 @@ void check_components(const Json& comps, const std::string& file, const std::str
     if (!comps.is_object()) return;
     for (auto it = comps.begin(); it != comps.end(); ++it) {
         const ComponentFeature* row = component_row(it.key());
+        if (!row && iequals(it.key(), "Animator")) {
+            // The Animator is in the playable player (its keyframed 2D clips are 2D game functionality); only a glTF `model` is not.
+            const Json& fields = *it;
+            const auto model = fields.is_object() ? fields.find("model") : fields.end();
+            if (model != fields.end() && model->is_string() && !model->get<std::string>().empty()) {
+                const std::string at = file + "#" + ptr + "/" + escape_token(it.key()) + "/model";
+                out.add(at, feature_unavailable_error(
+                                "An Animator with the glTF model '" + model->get<std::string>() + "'", Feature::Mesh3D,
+                                "the `model` of the Animator at " + at + " (animate with `clips`, the 2D clip files)"));
+            }
+            continue;
+        }
         if (!row || in_playable(row->feature)) continue;
         const std::string at = file + "#" + ptr + "/" + escape_token(it.key());
         out.add(at, component_unavailable_error(row->name, row->feature, at));

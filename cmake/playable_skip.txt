@@ -9,8 +9,8 @@
 # because the case needs a feature of the full player, add it here under its module with the reason; when the case should
 # pass in the small player, fix the engine instead.
 #
-# Known gap behind some cases of the scene and runtime sections: the Animator (the skeletal clips of a glTF model AND the
-# keyframed 2D clips of `clips`, which 2D games use) is registered with Feature::Mesh3D, so a playable player has no Animator.
+# The Animator is in every profile (its keyframed 2D clips are what 2D games use); only its glTF skeleton needs Feature::Mesh3D.
+# The cases of test_animation.cpp and the other skeleton cases below build a glTF rig, so they stay here.
 
 # ---- engine core (engine/core/tests)
 # test_video.cpp: the playable profile has no MPEG video playback
@@ -29,31 +29,6 @@ case: m75 world: screenSize entries of lods are checked against 0..1
 case: ik3d: foot placement lowers the pelvis for a lower foot and lifts a foot onto a step
 case: ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity
 case: anim3d: the Animator plays a 3D clip file on a skinned rig, with events, looping and a changed file
-# test_anim_clip.cpp: 24 of 31 cases
-case: anim clip errors: file, JSON pointer, what is wrong and how to fix it
-case: anim clip paths: names below the entity, and a path that is wrong teaches
-case: animator 2D clips: the clip drives the fields of the entity and its children
-case: animator 2D clips: a script play() and the errors it teaches
-case: animator 2D clips: clip events fire once per loop, anim.finished once for a clip that does not loop
-case: animator 2D clips: a clip's own loop:false applies unless the Animator or a state decides
-case: animator 2D clips: a cross-fade lerps the values, takes the short way round an angle and switches steps halfway
-case: animator 2D clips: a field the current clip does not drive goes back to where it was
-case: animator 2D clips: a layer with a mask blends only the parts under it
-case: animator 2D clips: an additive layer adds the change from its first pose
-case: animator 2D clips: a layer plays and fades a clip of its own, and a layer at weight 0 is not playing
-case: animator 2D clips: the state machine runs on file clips
-case: animator 2D clips: a layer can run its own states from the shared parameters
-case: animator 2D clips: sample() poses without playing
-case: animator 2D clips: the pose is a runtime state, scene.save and prefabs write where the fields rested
-case: animator 2D clips: a clip file that changes on disk is played from the next poll
-case: animator 2D clips: parts that appear later are found, and parts that go away do not crash
-case: animator 2D clips: the same steps give the same poses and events
-case: clip events with feel actions: they run once per loop on the entity that plays the clip, a nameless event sends no game event
-case: clip events with feel actions: the Animator's inline events carry them too, and a seek fires nothing
-case: clip events with feel actions: a failing action is logged once and the rest of the event still runs
-case: feel actions as data: push local follows the facing, spawn instantiates at the entity and lifetime removes it, sound queues
-case: inline Animator events with the wrong JSON types never throw in the frame loop: said once, skipped, the rest still fire
-case: spawn actions: at most kMaxQueuedSpawns wait for a frame, the rest are refused with an error
 # test_animation.cpp: 13 of 18 cases
 case: skeleton: a missing file and a missing clip teach
 case: animator: plays a clip in the fixed step and writes the palette
@@ -269,8 +244,46 @@ file: test_terrain_collider.cpp
 # ---- engine audio (engine/audio/tests)
 # test_audio_doc.cpp: 1 of 20 cases
 case: audio doc: sources can be a synth patch or another document; a document that uses itself is refused
-# test_music.cpp: the generative music player this profile leaves out hangs on its first case
-file: test_music.cpp
+# test_music.cpp: 38 of 55 cases play a song, and a song is generative audio: the load answers 'is not in this player' at once
+# and the case waits for `ready`, a wait of up to 60 s each (the 17 left need no song file: the transport on a fake source, the stream chunks)
+case: music player: the component starts the song, fills its runtime fields and sends the events
+case: music player: at full intensity the mixer output is the render of the song
+case: music player: intensity brings the layers in, a quantized section jump lands on the bar
+case: music player: a clip stinger starts on the bar line and ducks the music
+case: music player: a clip stinger has a higher priority than the default, so a full mixer replaces a sound for it
+case: music player: crossfading to another song keeps playing and reports the new one
+case: music player: a player of the next scene with the same song takes over without a restart
+case: music player: music_play with a start second begins that far into the song, even when it plays already
+case: music player: a song edited on disk is fetched again and the player crossfades to it in the section that sounds
+case: music player: a song that is not playing is read again from disk on the next play after a reload
+case: music player: an `auto` player plays the stems when the song has them; a live player stays live whatever the device
+case: music: a live render brings a `loudness: style` master to the style guide's music level
+case: music cache: past its budget it forgets the songs played longest ago that nothing plays
+case: music player: with a device thread the song loads on a job and the transport's commands mix without allocating
+case: music player: volume, loop, intensity and bus dropped while the device stalls are sent again
+case: music player: a player that lost its entity gets its last settings again after a stall
+case: music player: a queued crossfade shows as pendingSong / pendingSection / pendingAt until it starts, and the call says its frame
+case: music player: goToSection and setIntensity say the frame they land on; the applied intensity follows at that frame
+case: music player: crossfadeTo without a section starts the other song at its beginning, not at the component's startSection
+case: music player: a crossfade queued by the previous scene is dropped when the next scene's player takes the transport over
+case: music player: a crossfade that had started when the scene changed is adopted with its target song
+case: music player: crossfadeTo while the song still loads has no frame yet, and pendingSong says what waits
+case: music player: a song that fails to load is an error of the player, not a pending change
+case: music player: a player of the next scene that wants the target of a crossfade not started yet is not adopted
+case: music player: two intensity changes for the same boundary leave one, the last
+case: music player: crossfadeTo a song the transport refuses is an error that says why, and the player stops
+case: music cache: stats count the decoded stems of every cached song, exactly, and a song let go stops counting
+case: music player: streamed stems play the same as whole-decoded ones, section jumps and loops land on the same frames
+case: music player: import.music.stream decides which stems stream, `auto` from 20 seconds on, and the memory of each way
+case: music player: a player that asks for live renders the song live, with stem files there and whatever the device
+case: music player: a streamed song whose chunks are not decoded plays silence, is counted, and comes back when the service catches up
+case: music player: with a device thread a streamed song mixes without allocating, through jumps, a stinger and a crossfade
+case: music player: the callback, the game and the music service thread share a streamed song while it jumps
+case: music player: a jump with no quantize while the music service holds the stem lands on decoded chunks
+case: music player: the music keeps its window with no call of the game for longer than the look-ahead
+case: music player: a song the cache let go of while it plays keeps counting its underruns and its bytes
+case: music player: the music service thread follows the playhead while the game goes on, and shutdown joins it
+case: music player: auto plays live a song that changed after music.render, with the length unchanged
 # test_song_mixer.cpp: 2 of 24 cases
 case: soundfont: a track plays a preset from a project file at the calibrated level, in every form of the instrument
 case: soundfont: mistakes say which file, which track and how to fix them
@@ -280,7 +293,6 @@ case: audio streaming: a streamed mp3 plays to its end like the same mp3 decoded
 # ---- engine script (engine/script/tests)
 # test_animation_script.cpp: 2 of 8 cases
 case: entity.animator: play, parameters, events and a state machine from scripts
-case: entity.animator: keyframed 2D clips, sample, layers and their errors from scripts
 # test_mesh_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_mesh_script.cpp
 # test_music_script.cpp: 5 of 6 cases
@@ -341,7 +353,6 @@ case: render.pick names the widget through the mesh and says via
 case: game.click by id from a JavaScript test reaches a widget a page shows
 # command_capabilities_tests.cpp: 5 of 6 cases
 case: capabilities: every command of the runtime declares them, and readOnly agrees
-case: capabilities: the player's game scripts get {read, state}; their helpers (tilemap.generate place) still work
 case: capabilities: the editor's Play gets the same set as the player
 case: capabilities: the path of game.screenshot needs writeProject and stays inside the project
 case: capabilities: every command that writes a caller's path confines it (M92.2b2)
@@ -430,9 +441,6 @@ case: render.gi_grid: empty without a RealtimeGI, lists a grid with its probes a
 case: render.probes: empty without probes, lists a ReflectionProbe with its tile, and says no renderer
 case: render.probe_refresh: an on-demand probe captures again when asked, and the errors say what to do
 case: render.pick: lists what draws a pixel, topmost first
-# tilemap_place_tests.cpp: 2 of 7 cases
-case: player commands: scene.place_ascii and the tilemap commands are in the player, scene.import_ascii and scene.ascii_edit are not (they are authoring commands)
-case: tilemap.generate with place builds its level in an Engine that has only the player's commands
 # timeline_commands_tests.cpp: 2 of 15 cases
 case: timeline: a play from and a seek into a song music item start the song at that position
 case: timeline: a song that is missing when the music item starts is tried again by the next step, not given up
@@ -457,10 +465,6 @@ case: render.upscaler spatial changes the size drawn and the effective mode; pix
 case: render.upscaler: a vendor mode with no SDK usable reports the mode asked and draws as the next best; render.supports says why
 # video_player_tests.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: video_player_tests.cpp
-# wfc_commands_tests.cpp: the playable profile has no development commands
-file: wfc_commands_tests.cpp
-# wfc_script_tests.cpp: the playable profile has no development commands
-file: wfc_script_tests.cpp
 # world_capture_tests.cpp: 1 of 4 cases
 case: render.captureTexture({ entity | rect, scale }) from a script
 # world_m75_tests.cpp: 1 of 3 cases

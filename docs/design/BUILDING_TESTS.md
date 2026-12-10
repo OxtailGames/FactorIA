@@ -132,20 +132,24 @@ ctest --preset linux-playable            # = ctest -L playable (needs CMake 3.28
 ```
 
 - **What `playable` runs.** The suites `core`, `scene`, `scene_playable`, `physics`, `audio`, `ui`, `services`, `platform`, `script`, `runtime`
-  and `det_replay_hashes`, and of the 2D example games `block-push`, `burrow-brigade`, `ember-descent`, `lantern-keep`, `neon-swarm`
-  and `tidewater-market`: their `_validate` and `_perf` tests and the `_test` of `block-push` (`cmake/PlayableTests.cmake` lists
-  them. `render*` (about three quarters of its cases build 3D scenes or
+  and `det_replay_hashes`, and of the 2D example games `block-push`, `burrow-brigade`, `ember-descent`, `lantern-keep`, `neon-swarm`,
+  `sky-hopper` and `tidewater-market`: their `_validate` and `_perf` tests and the `_test` of `block-push`, `ember-descent` and
+  `sky-hopper` (`cmake/PlayableTests.cmake` lists them). `render*` (about three quarters of its cases build 3D scenes or
   use shaders and passes the profile leaves out; it has no list yet) and `tooling_*` and `cli*` (the authoring tools and the CLI's own
-  tests; not sorted yet) are not in it. The rest stay with the full tree, each for a gap of the small player and not
+  tests; not sorted yet) are not in it. The `_perf` tests of the games compare against the full tree's `linux-gcc-llvmpipe`
+  baselines (the runner id is the same), with exact counters: a game must draw the same number of calls and entities in the small
+  player as in the full one (docs/PERFORMANCE.md, "Runners and baselines"). The rest stay with the full tree, each for a gap of the small player and not
   of the test: `physics_determinism` and `det_probe_hashes` replay 3D bodies (no case would run); the `_graphics_same_hash` tests take
-  screenshots, a development command the profile leaves out; the `_test` of the other games call `platform.reset`
-  (platform services), `tilemap.generate` (a development command), songs (generative audio) or `RigidBody3D`; and `gem-roller`,
-  `kindlewatch`, `larkspur-lodge` and `clockwork-courier` are 3D games, `sky-hopper` animates with an `Animator`, a `Mesh3D`
-  component that also holds the 2D clips.
+  screenshots, a development command the profile leaves out; the `_test` of `burrow-brigade`, `lantern-keep`, `neon-swarm` and
+  `tidewater-market` call `platform.reset` (platform services) or play songs (generative audio); and `gem-roller`, `kindlewatch`,
+  `larkspur-lodge` and `clockwork-courier` are 3D games. The Animator (its 2D clips) and `tilemap.generate` are in the small
+  player, so the games that use them run here.
 - **What is skipped inside a suite.** A test case that builds a component the profile left out, or checks the text of an error
   that now names the profile, cannot pass in this tree. `cmake/playable_skip.txt` lists such files (`file: name.cpp`) and cases
   (`case: exact name`), and `cmake/doctest_main.cpp` excludes them when `FA_FEATURES_FIXED` is defined; a full tree skips nothing.
-  The file says why for each file. A new test that needs a 3D component fails in the `linux-playable` job with an assertion
+  The file says why for each file. A skip file that cannot be read stops the test program (exit code 2), and a line that names a
+  case or file its program does not have is printed once to stderr ("has lines that match no test of this program"), so a
+  renamed test cannot stay skipped by mistake. A new test that needs a 3D component fails in the `linux-playable` job with an assertion
   ("component type not registered") or a null type: add the case to the file under its module, with the reason. When the case
   should pass in the small player, the failure is an engine bug (an unguarded `World::type_of<T>()`): fix the engine.
 - **CI.** The `linux-playable` job of `ci.yml` (Ubuntu 24.04, GCC, Release, ccache key `ccache-Linux-linux-playable-`) builds the

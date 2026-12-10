@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <format>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
@@ -309,6 +310,16 @@ bool resolve_skeleton(World& w, Entity e, Animator& a, std::string* why = nullpt
         if (why) *why = std::move(m);
         return false;
     };
+    // The keyframed 2D clips are in every profile; the glTF skeleton is not (a constant in a playable tree, so the loader and the
+    // sampling below are dropped from the small player).
+    if (!feature_on(player_features(), Feature::Mesh3D)) {
+        if (path.empty())
+            return fail(
+                "no 2D clips to play: set `clips` (name -> *.anim.json), the 'playable' profile has no glTF skeletons");
+        return fail(feature_unavailable_error("An Animator with the glTF model '" + path + "'", Feature::Mesh3D,
+                                              "the `model` of the Animator (animate with `clips`, the 2D clip files)")
+                        .to_string());
+    }
     if (path.empty()) return fail("no model: add a MeshRenderer whose `mesh` is a .gltf/.glb file, or set `model`");
     const bool sameLimits =
         a.rt.skeletonLimitsGen == w.import_limits_generation();  // the project's importLimits did not change since
@@ -633,7 +644,12 @@ void update_animators(World& world, float dt) {
         if (!world.active_in_hierarchy(e)) return;
         if (clipanim::uses_clip_files(world, e, a))
             clipanim::update(world, e, a, dt);
-        else if (update_one(world, e, a, dt)) {
+        else if (!feature_on(player_features(),
+                             Feature::Mesh3D)) {  // no glTF skeletons here: say so once (a compile-time branch)
+            std::string why;
+            resolve_skeleton(world, e, a, &why);
+            warn_once(world, e, a, why);
+        } else if (update_one(world, e, a, dt)) {
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
@@ -685,7 +701,7 @@ Result<void> animator_stop(World& w, Entity e) {
     clear_fade(a->rt);
     a->time = a->rt.lastTime = 0.0f;
     a->playing = false;
-    if (a->rt.skeleton) build_palette(*a);
+    if (feature_on(player_features(), Feature::Mesh3D) && a->rt.skeleton) build_palette(*a);
     return {};
 }
 

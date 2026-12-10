@@ -16,9 +16,10 @@ function(fa_playable_label dir)
 endfunction()
 
 # The module suites (their cases that need a cut feature are in cmake/playable_skip.txt) and the 2D example games that need no
-# 3D mesh, 3D physics or Animator. Not here, and why (docs/design/BUILDING_TESTS.md, "The playable tree"): physics_determinism and
-# det_probe_hashes (3D replays: no case would run), the `_graphics_same_hash` tests (they take screenshots, a development command),
-# and the `_test` of every game but block-push (their scripts call platform.reset, tilemap.generate, songs or RigidBody3D).
+# 3D mesh or 3D physics (the Animator and the tilemap generator are in the playable profile since P10). Not here, and why
+# (docs/design/BUILDING_TESTS.md, "The playable tree"): physics_determinism and det_probe_hashes (3D replays: no case would run),
+# the `_graphics_same_hash` tests (they take screenshots, a development command), and the `_test` of burrow-brigade,
+# lantern-keep, neon-swarm and tidewater-market (their scripts call platform.reset or songs).
 fa_playable_label(engine/core core)
 fa_playable_label(engine/scene scene scene_playable det_replay_hashes)
 fa_playable_label(engine/physics physics)
@@ -28,10 +29,10 @@ fa_playable_label(engine/services services)
 fa_playable_label(engine/platform platform)
 fa_playable_label(engine/script script)
 fa_playable_label(engine/runtime runtime)
-foreach(ex block-push burrow-brigade ember-descent lantern-keep neon-swarm tidewater-market)
+foreach(ex block-push burrow-brigade ember-descent lantern-keep neon-swarm sky-hopper tidewater-market)
     fa_playable_label(tools/cli example_${ex}_validate)
 endforeach()
-fa_playable_label(tools/cli example_block-push_test)
+fa_playable_label(tools/cli example_block-push_test example_ember-descent_test example_sky-hopper_test)
 # Their perf budgets (ember-descent has none; tidewater-market has one per scene: tools/cli/tests/perf/tidewater-market*.perf.json).
 fa_playable_label(tools/cli example_block-push_perf example_burrow-brigade_perf example_lantern-keep_perf example_neon-swarm_perf
-    example_tidewater-market_perf example_tidewater-market-game_perf example_tidewater-market-title_perf)
+    example_sky-hopper_perf example_tidewater-market_perf example_tidewater-market-game_perf example_tidewater-market-title_perf)
