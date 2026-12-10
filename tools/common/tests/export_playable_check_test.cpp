@@ -15,13 +15,15 @@ namespace {
 std::string page(std::size_t wasmChars = 100, const std::string& extraHead = "", const std::string& extraBody = "") {
     return "<!doctype html><html><head><meta charset=\"utf-8\">" + extraHead +
            "<link rel=\"icon\" href=\"data:image/png;base64,AAAA\"></head><body>"
-           "<script type=\"application/json\" id=\"fa-playable-config\">{\"storeUrl\":\"https://play.google.com/x\"}</script>"
+           "<script type=\"application/json\" "
+           "id=\"fa-playable-config\">{\"storeUrl\":\"https://play.google.com/x\"}</script>"
            "<script type=\"application/octet-stream\" id=\"fa-wasm\">" +
            std::string(wasmChars, 'A') +
            "</script><script type=\"application/octet-stream\" id=\"fa-pak\">BBBB</script>"
            "<script type=\"application/octet-stream\" id=\"fa-js\">fetch('https://cdn.example.com/x.js')</script>"
            "<script type=\"text/plain\" id=\"fa-notices\">see https://example.org/license</script>"
-           "<script id=\"fa-playable-core\">ExitApi.exit(); FbPlayableAd.onCTAClick(); window.openAppStore(); mraid.open(u);"
+           "<script id=\"fa-playable-core\">ExitApi.exit(); FbPlayableAd.onCTAClick(); window.openAppStore(); "
+           "mraid.open(u);"
            " win.install(); parent.postMessage('download','*');" +
            extraBody + "</script></body></html>";
 }
@@ -36,9 +38,13 @@ PlayableArtifact artifact_for(const std::string& network, const std::string& htm
 
 std::string with_tags(const std::string& network) {
     if (network == "google")
-        return page(100, "<meta name=\"ad.orientation\" content=\"portrait\"><script src=\"https://tpc.googlesyndication.com/pagead/gadgets/html5/api/exitapi.js\"></script>");
+        return page(100, "<meta name=\"ad.orientation\" content=\"portrait\"><script "
+                         "src=\"https://tpc.googlesyndication.com/pagead/gadgets/html5/api/exitapi.js\"></script>");
     if (network == "tiktok")
-        return page(100, "<script src=\"https://sf16-muse-va.ibytedtos.com/obj/union-fe-nc-i18n/playable/sdk/playable-sdk.js\"></script>");
+        return page(
+            100,
+            "<script "
+            "src=\"https://sf16-muse-va.ibytedtos.com/obj/union-fe-nc-i18n/playable/sdk/playable-sdk.js\"></script>");
     return page();
 }
 
@@ -141,19 +147,22 @@ TEST_CASE("playable check: outside addresses are judged by the network's policy"
     // allowlist: Google's own exit API passes, a font host passes, others do not.
     const std::string head = "<script src=\"https://tpc.googlesyndication.com/x/exitapi.js\"></script>"
                              "<link href=\"https://fonts.googleapis.com/css\" rel=\"stylesheet\">";
-    f = check_playable(artifact_for("google", page(100, head, "a='https://evil.example.com'")), network_record("google"));
+    f = check_playable(artifact_for("google", page(100, head, "a='https://evil.example.com'")),
+                       network_record("google"));
     CHECK(count(f, "external_url") == 1);
     CHECK(mentions(f, "evil.example.com"));
     // TikTok allows its own sdk host only.
     f = check_playable(artifact_for("tiktok", with_tags("tiktok")), network_record("tiktok"));
     CHECK(count(f, "external_url") == 0);
     // https: ironSource takes https addresses and refuses http.
-    f = check_playable(artifact_for("ironsource", page(100, "", "a='https://ok.example.com'; b='http://no.example.com'")),
-                       network_record("ironsource"));
+    f = check_playable(
+        artifact_for("ironsource", page(100, "", "a='https://ok.example.com'; b='http://no.example.com'")),
+        network_record("ironsource"));
     CHECK(count(f, "external_url", "error") == 1);
     CHECK(mentions(f, "http://no.example.com"));
     // unknown rules: a warning, never an error.
-    f = check_playable(artifact_for("mintegral", page(100, "", "a='https://x.example.com'")), network_record("mintegral"));
+    f = check_playable(artifact_for("mintegral", page(100, "", "a='https://x.example.com'")),
+                       network_record("mintegral"));
     CHECK(count(f, "external_url", "warning") == 1);
     CHECK(count(f, "external_url", "error") == 0);
     // The game's scripts are scanned too, by name.
@@ -162,10 +171,12 @@ TEST_CASE("playable check: outside addresses are judged by the network's policy"
     f = check_playable(a, network_record("applovin"));
     CHECK(mentions(f, "the script scripts/net.js refers to https://api.example.com"));
     // A relative file is not inside a one-file page.
-    f = check_playable(artifact_for("applovin", page(100, "<script src=\"game.js\"></script>")), network_record("applovin"));
+    f = check_playable(artifact_for("applovin", page(100, "<script src=\"game.js\"></script>")),
+                       network_record("applovin"));
     CHECK(mentions(f, "loads the file 'game.js'"));
     // url() of a style sheet names a file; the URL( of a script does not.
-    f = check_playable(artifact_for("applovin", page(100, "<style>a{background:url(bg.png)}</style>")), network_record("applovin"));
+    f = check_playable(artifact_for("applovin", page(100, "<style>a{background:url(bg.png)}</style>")),
+                       network_record("applovin"));
     CHECK(mentions(f, "loads the file 'bg.png'"));
     f = check_playable(artifact_for("applovin", page(100, "", "const u = new URL(x); URL.createObjectURL(b);")),
                        network_record("applovin"));
@@ -286,4 +297,27 @@ TEST_CASE("playable check: hostile input never reads out of bounds") {
     PlayableArtifact a = artifact_for("applovin", page());
     a.scripts = {{"big.js", std::string(40u * 1024 * 1024, 'x') + "http://late.example.com"}};
     CHECK(count(check_playable(a, applovin), "external_url") == 0);
+}
+
+TEST_CASE("playable check: many tags with no end are read in one pass, and a long tag only up to its cap") {
+    const Json applovin = network_record("applovin");
+    // Each of these cost a read of the rest of the page per tag (quadratic: minutes on a few MB).
+    std::string manyScripts, manyLinks, manyStyles, manySheets;
+    for (int i = 0; i < 100000; ++i) {
+        manyScripts += "<script src=x ";
+        manyLinks += "<link href=y ";
+        manyStyles += "<style a ";
+        manySheets += "<style></style>";
+    }
+    for (const std::string* text : {&manyScripts, &manyLinks, &manyStyles, &manySheets}) {
+        const Json r = check_playable(artifact_for("applovin", *text), applovin);
+        CHECK(r.is_array());
+        CHECK(count(r, "external_url") <= 20);  // the files it names are capped like the addresses
+    }
+    // An attribute past the cap of a tag is not read; one inside it still is.
+    const std::string filler(5000, ' ');
+    CHECK(count(check_playable(artifact_for("applovin", "<script" + filler + "src=\"far.js\"></script>"), applovin),
+                "external_url") == 0);
+    CHECK(count(check_playable(artifact_for("applovin", "<script src=\"near.js\"></script>"), applovin),
+                "external_url") == 1);
 }

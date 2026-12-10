@@ -799,8 +799,31 @@ TEST_CASE("export web singleFile: the deflate the page carries is the one the pa
     auto saved = parse_json(testing::read_all(file), "inflate_cases.json");
     REQUIRE_MESSAGE(saved.ok(),
                     "run this test once with FA_WRITE_INFLATE_FIXTURE=1 to write " << file.generic_string());
-    CHECK_MESSAGE((*saved)["cases"].dump() == doc["cases"].dump(),
-                  "the deflate output changed: rerun with FA_WRITE_INFLATE_FIXTURE=1 and commit the fixture");
+    // The committed bytes are what inflate.test.mjs reads. They are not compared byte for byte with this run's deflate: the
+    // compressor's output is not promised to be the same on every compiler and CPU (MSVC, GCC, Clang, x86 and arm64 share the
+    // vendored source, not a guarantee); what must hold is that the fixture's inputs are ours and that its bytes inflate to them.
+    REQUIRE((*saved)["cases"].is_array());
+    REQUIRE((*saved)["cases"].size() == doc["cases"].size());
+    for (std::size_t i = 0; i < doc["cases"].size(); ++i) {
+        const Json& mine = doc["cases"][i];
+        const Json& kept = (*saved)["cases"][i];
+        INFO(mine.value("name", ""));
+        CHECK(kept.value("name", "") == mine.value("name", ""));
+        CHECK_MESSAGE(kept.value("input", "") == mine.value("input", ""),
+                      "an input changed: rerun with FA_WRITE_INFLATE_FIXTURE=1 and commit the fixture");
+        const auto decode = [](const std::string& text) {
+            const auto bytes = base64_decode(text);
+            return std::string(bytes.begin(), bytes.end());
+        };
+        const std::string input = decode(kept.value("input", ""));
+        const std::string packed = decode(kept.value("deflate", ""));
+        if (input.empty()) continue;  // miniz has no heap block for nothing
+        std::size_t n = 0;
+        void* heap = buminiz::tinfl_decompress_mem_to_heap(packed.data(), packed.size(), &n, 0);
+        REQUIRE(heap != nullptr);
+        CHECK(std::string(static_cast<const char*>(heap), n) == input);
+        std::free(heap);
+    }
 }
 
 TEST_CASE("export web singleFile: the size limit is checked from the file sizes before the page is built") {
@@ -1275,4 +1298,30 @@ TEST_CASE("export web singleFile: planning does not compress the wasm, and the k
     CHECK(again == export_detail::base64_length(
                        noise.size()));  // deflate does not shrink noise: plain base64, and that is kept too
     CHECK(export_detail::web_wasm_page_bytes(wasm, false) == again);
+}
+
+TEST_CASE("export web singleFile: the export counts the wasm exactly even when its pack could not be read; a plan "
+          "estimates") {
+    testing::TempDir tmp;
+    std::string wasm = std::string("\0asm\1\0\0\0", 8);
+    std::uint32_t state = 777;
+    for (int i = 0; i < 240000;
+         ++i) {  // incompressible: deflate does not shrink it, the page carries it as plain base64
+        state = state * 1664525u + 1013904223u;
+        wasm += static_cast<char>(state >> 24);
+    }
+    const stdfs::path dir = tmp.sub("player");
+    testing::write_all(dir / "factoria_player.js", "// glue\n");
+    testing::write_all(dir / "factoria_player.wasm", wasm);
+    export_detail::WebPlayer player;
+    player.js = dir / "factoria_player.js";
+    player.wasm = dir / "factoria_player.wasm";
+    ExportOptions o;
+    o.singleFileMaxBytes =
+        200000;  // between the estimate (a third of the wasm, as base64) and the real size (about 320 KB)
+    CHECK(export_detail::check_web_single_file(o, player, 0, false).ok());  // a plan: an estimate only
+    auto exact = export_detail::check_web_single_file(o, player, 0,
+                                                      true);  // the export, with a pack it could not read (0 bytes)
+    REQUIRE_FALSE(exact.ok());
+    CHECK(exact.error().message.find("limit") != std::string::npos);
 }

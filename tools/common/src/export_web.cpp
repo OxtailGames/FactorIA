@@ -311,7 +311,8 @@ bool wasm_uses_shared_memory(std::string_view wasm) {
     return false;
 }
 
-Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes) {
+Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes,
+                                   bool compress) {
     if (auto wasm = read_file(player.wasm); wasm && wasm_uses_shared_memory(*wasm))
         return err("export: singleFile: this web player uses threads (its wasm has a shared memory), and a browser "
                    "starts those only on a page served with the "
@@ -321,9 +322,10 @@ Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer
                    "the default web player of this FactorIA "
                    "(it uses no threads): `factoria setup players --platforms web`");
     const std::uint64_t jsBytes = file_size_of(player.js), wasmBytes = file_size_of(player.wasm);
-    // The wasm as the page carries it: deflated, base64. Without a pack (packBytes 0: the plans of the editor and the CLI, which
-    // run on the UI thread) it is not compressed, only estimated or taken from the last export; the export checks again with the pack.
-    const std::uint64_t wasmPage = web_wasm_page_bytes(player.wasm, packBytes > 0);
+    // The wasm as the page carries it: deflated, base64. A plan (`compress` false: the editor's and the CLI's, which run on the UI
+    // thread) does not compress it, only estimates it or takes it from the last export; the export (`compress` true) counts it
+    // exactly, even when its pack could not be read (packBytes 0).
+    const std::uint64_t wasmPage = web_wasm_page_bytes(player.wasm, compress);
     const std::uint64_t playerPage = base64_length(jsBytes) + wasmPage;
     const std::uint64_t page =
         playerPage > UINT64_MAX - base64_length(packBytes) ? UINT64_MAX : playerPage + base64_length(packBytes);
@@ -333,6 +335,10 @@ Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer
                        " in the page: the wasm deflated, as base64)";
     if (packBytes > 0)
         what += " and the game " + mb_text(packBytes) + " (" + mb_text(base64_length(packBytes)) + " as base64)";
+    if (!compress)
+        what += ". This is a plan: it estimates the wasm as a third of its file and leaves the game out, so the page "
+                "is usually bigger; "
+                "the export counts both exactly";
     return err("export: singleFile: the page would be about " + mb_text(page) + " but the limit is " +
                    mb_text(options.singleFileMaxBytes) + "; " + what + "; base64 makes every file a third bigger",
                "make the game smaller (docs/ASSETS.md, \"Import settings\": compress textures and audio), raise the "
@@ -424,8 +430,10 @@ Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sou
     // wasm (find_build_profile; no marker = full), not by its folder: a playable export (`wantPlayable`) takes the small
     // players first and falls back to a full one (check_player_build warns that the page is then larger), and a web export
     // never takes a small one, which lacks features the game may use. Among those that fit, the first whose build fingerprint is
-    // this factoria's wins, so a checkout's fresh build is used before an installed player of an older release; when none
-    // matches the first found is returned and the export then stops on the mismatch (check_player_build).
+    // this factoria's wins, so a checkout's fresh build is used before an installed player of an older release. A playable export
+    // whose small players are all of another build takes a full player of THIS build (same larger-page warning) rather than a
+    // stale small one; it stops on the mismatch (check_player_build) only when no player at all has this factoria's fingerprint
+    // (then the first small player found is returned).
     std::vector<std::string> searched;
     std::vector<WebPlayer> found;
     std::vector<std::string> fingerprints;
@@ -496,7 +504,7 @@ Result<void> write_single_file(const ExportOptions& options, const Project& p, c
     const stdfs::path packFile = outRoot / kPackFileName;
     const std::uint64_t packBytes = file_size_of(packFile);
     // Before anything big is read or built: the sizes are on disk.
-    if (auto r = check_web_single_file(options, player, packBytes); !r.ok()) return r;
+    if (auto r = check_web_single_file(options, player, packBytes, true); !r.ok()) return r;
 
     static const std::string kSlot = "{{inlineData}}";
     const std::size_t slot = shell.find(kSlot);

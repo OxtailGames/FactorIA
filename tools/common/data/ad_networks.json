@@ -1,6 +1,6 @@
 {
   "checkedOn": "2026-12-10",
-  "note": "Figures come from official pages fetched on 2026-12-10 unless a field has unverified:true. Several official pages (Mintegral/Playturbo, Vungle/Liftoff, Moloco, Meta Help Center) returned 403, empty or JavaScript-only content when fetched.",
+  "note": "Figures come from the networks' own pages as read on 2026-12-10, unless a network has unverified:true. Several of those pages (Mintegral/Playturbo, Vungle/Liftoff, Moloco, Meta Help Center) could not be read in full: they refused the request, were empty, or need JavaScript to show their text. Networks change their rules: check the limits on the network's own page before you rely on one.",
   "networks": [
     {
       "id": "google",
@@ -32,7 +32,7 @@
       "requiredHtml": "<!DOCTYPE html>, <html>, <body>; relative paths to files inside the ZIP; UTF-8; max 20 ZIPs per ad group",
       "orientation": "<meta name=\"ad.orientation\" content=\"portrait|landscape|portrait,landscape\"> in <head>, or <meta name=\"ad.size\" content=\"width=320,height=480\"> (portrait) / 480x320 (landscape); design responsively, full-screen",
       "notes": "App campaigns: 5 MB and 512 files per zip (support.google.com/google-ads/answer/9981650 and 7584219, both read on 2026-12-10, the page title says \"HTML5/Playable ads for App campaigns\"). An older 1 MB / 40 files figure belongs to other Google ad products (display HTML5 ads) and is not used here. The Google Web Designer Ad Validator page was not read in full.",
-      "validationTool": "Google Web Designer Ad Validator (https://support.google.com/webdesigner/answer/7375764) - page not fetched in full",
+      "validationTool": "Google Web Designer Ad Validator (https://support.google.com/webdesigner/answer/7375764) - page not read in full",
       "sources": [
         "https://support.google.com/google-ads/answer/9981650?hl=en",
         "https://support.google.com/google-ads/answer/7584219?hl=en",
@@ -61,10 +61,10 @@
         "HTML failing antivirus analysis (HTML not supported error)",
         "zip > 5 MB, single HTML or index.html > 2 MB, zip with 100 or more files"
       ],
-      "orientation": "not found on the developer page (details live in Meta Help Center article 412951382532338, which returned only a title)",
+      "orientation": "not found on the developer page (details live in Meta Help Center article 412951382532338, of which only the title could be read)",
       "notes": "Only App Installs objective supported. iPads not supported for testing. Upload via Ads Manager recommended, not API. 'Under 100 files' wording: the page says 100 or more is rejected. Meta's Ads Manager preview marks the CTA green once FbPlayableAd.onCTAClick runs (third-party report).",
       "unverified": true,
-      "unverifiedWhy": "Sizes and CTA call confirmed on the developer page (via fetch summary); orientation, external-request rules and the preview tool were not confirmed on an official page.",
+      "unverifiedWhy": "Sizes and CTA call confirmed on the developer page (read from a summary of the page); orientation, external-request rules and the preview tool were not confirmed on an official page.",
       "validationTool": "Ads Manager playable preview (third-party report only)",
       "sources": [
         "https://developers.facebook.com/docs/app-ads/formats/playable-ad",
@@ -93,7 +93,7 @@
         "audio before the first interaction (must stay muted)"
       ],
       "orientation": "must work in both landscape and portrait",
-      "notes": "Timer must start only after the first user interaction. No playable-specific end-card rule on the page (image endcard spec only). 'Size: 5 MB or smaller' on best-practices page; ORTB creative-types page says 'smaller than 5 MB' (from a summary of that page).",
+      "notes": "Timer must start only after the first user interaction. No playable-specific end-card rule on the page (image endcard spec only). 'Size: 5 MB or smaller' on best-practices page; ORTB creative-types page says 'smaller than 5 MB' (read from a summary of that page).",
       "validationTool": "AppLovin Playable Preview page",
       "sources": [
         "https://support.applovin.com/en/growth/promoting-your-apps/creatives/best-practices-and-guidelines",
@@ -158,7 +158,7 @@
         "payload over 4 MB"
       ],
       "orientation": "landscape and portrait recommended",
-      "notes": "4 MB is 'all assets + code downloaded to the device' (so zip-vs-html does not apply: tag-based). This is the ironSource Exchange (programmatic) spec; ironSource Ads UA 'interactive requirements' page fetched had no content. 'dapi' not found in any official page. A third-party roundup claims ironSource Ads direct demand was sunset in 2026 (not confirmed officially).",
+      "notes": "4 MB is 'all assets + code downloaded to the device' (so zip-vs-html does not apply: tag-based). This is the ironSource Exchange (programmatic) spec; the ironSource Ads UA 'interactive requirements' page showed no content. 'dapi' not found in any official page. A third-party roundup claims ironSource Ads direct demand was sunset in 2026 (not confirmed officially).",
       "unverified": true,
       "unverifiedWhy": "No official LevelPlay/ironSource UA playable page found with content; sunset claim and dapi not confirmed. Exchange MRAID page is verified.",
       "validationTool": "not found",
@@ -186,9 +186,9 @@
         "MRAID is not used (Needle)"
       ],
       "orientation": "unknown (preview tool can switch orientation)",
-      "notes": "Zip layout per Luna: name.zip > name > name.html with identical names; names letters, digits, underscore. Mintegral's own help page only links to the Playturbo review doc (https://www.playturbo.com/review/doc), which could not be read (it is JavaScript-only).",
+      "notes": "Zip layout per Luna: name.zip > name > name.html with identical names; names letters, digits, underscore. Mintegral's own help page only links to the Playturbo review doc (https://www.playturbo.com/review/doc), which could not be read (it needs JavaScript to show its text).",
       "unverified": true,
-      "unverifiedWhy": "Only third-party docs (Luna, Needle) give size 5 MB and API names; window.gameReady/gameEnd/install not confirmed on an official page; the Playturbo doc returned no content.",
+      "unverifiedWhy": "Only third-party docs (Luna, Needle) give size 5 MB and API names; window.gameReady/gameEnd/install not confirmed on an official page; the Playturbo doc showed no content.",
       "validationTool": "Playturbo/Mindworks review tool (https://www.playturbo.com/review/doc); content not read",
       "sources": [
         "https://helpcenter.mintegral.com/en/docs/playable-ad-guide",
@@ -218,9 +218,9 @@
         "console errors; markup must validate"
       ],
       "orientation": "unknown",
-      "notes": "Main file ad.html (Luna) or index.html (Creative Verifier rejects bundles with no index.html). Total under 5 MB with compressed assets. The official Vungle support pages returned 403 when fetched; the facts here come from summaries of support.vungle.com and from Luna.",
+      "notes": "Main file ad.html (Luna) or index.html (Creative Verifier rejects bundles with no index.html). Total under 5 MB with compressed assets. The official Vungle support pages refused the request, so the facts here come from summaries of support.vungle.com and from Luna.",
       "unverified": true,
-      "unverifiedWhy": "support.vungle.com and support.accelerate.liftoff.io returned 403; figures are from search summaries and a third-party page (Luna). postMessage payload exact format not read.",
+      "unverifiedWhy": "support.vungle.com and support.accelerate.liftoff.io refused the request; figures are from summaries of them and a third-party page (Luna). postMessage payload exact format not read.",
       "validationTool": "Vungle Creative Verifier (https://support.vungle.com/hc/en-us/articles/4908908675355)",
       "sources": [
         "https://support.vungle.com/hc/en-us/articles/4908908675355",
@@ -273,17 +273,17 @@
         "end": "unknown"
       },
       "forbidden": [],
-      "orientation": "portrait and landscape both supported (search summary of the help article)",
-      "notes": "Help article lists format HTML5 (.html/.htm), size under 5 MB, and says the uploader shows an error when a requirement is not met. The article itself returned 403 when fetched.",
+      "orientation": "portrait and landscape both supported (from a summary of the help article)",
+      "notes": "Help article lists format HTML5 (.html/.htm), size under 5 MB, and says the uploader shows an error when a requirement is not met. The article itself could not be read (the page refused the request).",
       "unverified": true,
-      "unverifiedWhy": "Help article not readable (403); figures from a summary of it. Third-party tables disagree (2 MB HTML / 5 MB zip).",
-      "validationTool": "upload tool error check (per search summary)",
+      "unverifiedWhy": "Help article not readable (the page refused the request); figures from a summary of it. Third-party tables disagree (2 MB HTML / 5 MB zip).",
+      "validationTool": "the upload tool's error check (from a summary of the help article)",
       "sources": [
         "https://help.moloco.com/hc/articles/24124525963799"
       ]
     }
   ],
   "notCovered": [
-    "Not covered: Digital Turbine, Chartboost, InMobi, Snap, Smadex, Bigo."
+    "Networks not in this table: Digital Turbine, Chartboost, InMobi, Snap, Smadex, Bigo (the export does not check a page against their rules)."
   ]
 }

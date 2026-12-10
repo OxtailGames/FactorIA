@@ -15,6 +15,7 @@
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
+#include "fa/scene/serialize.h"  // dump_scene_json: the layout the kit writes scenes and prefabs in
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
 #include "fa/tooling/scaffold.h"
@@ -823,4 +824,60 @@ TEST_CASE("menu_kit_status: a lockless copy of every part, and one with parts th
     CHECK(status_of(st, "scenes/menu.scene.json") == "identical");
     CHECK(status_of(st, "scripts/main_menu.js") == "identical");
     for (const fa::Json& f : st["files"]) CHECK(f.value("status", "") != "differs");
+}
+
+TEST_CASE(
+    "menu_kit_status: a scene saved in another layout is not a change of the game, with or without the kit's change") {
+    const std::string dir = new_game("layout");
+    add(dir, {"credits", "pause"});
+    const std::string file = "prefabs/ui/pause.prefab.json";
+    const stdfs::path prefab = stdfs::path(dir) / file;
+    const stdfs::path lockPath = stdfs::path(dir) / "menu-kit.lock.json";
+    const fa::Json kitDoc = read_json(prefab);
+    // The same data, written the way an editor or another tool lays it out.
+    write_text(prefab, kitDoc.dump(1));
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "unchanged");
+
+    // The kit "changed" since: the lock recorded an older document, which the game still has (in its own layout).
+    fa::Json older = kitDoc;
+    older["menuKitOlder"] = 1;
+    fa::Json lock = read_json(lockPath);
+    lock["files"][file] = sha_of(fa::dump_scene_json(older));
+    write_text(lockPath, lock.dump(2));
+    write_text(prefab, older.dump(1));
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "kit_changed");
+    CHECK(st["attention"] == 1);
+
+    // The game then changed the data too: both changed, whatever the layout.
+    older["menuKitMine"] = 2;
+    write_text(prefab, older.dump(1));
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "both_changed");
+}
+
+TEST_CASE("menu_kit_status: without a lock an edit of a prefab shows differs, and a part deleted by hand shows "
+          "identical") {
+    const std::string dir = new_game("nolockedit");
+    add(dir);
+    stdfs::remove(stdfs::path(dir) / "menu-kit.lock.json");
+    const std::string file = "prefabs/ui/options.prefab.json";
+    const stdfs::path prefab = stdfs::path(dir) / file;
+    fa::Json doc = read_json(prefab);
+    doc["menuKitEdit"] = 1;
+    write_text(prefab, fa::dump_scene_json(doc));
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "differs");
+    CHECK(st["attention"] == 1);
+
+    // A part whose files the game deleted by hand (the shop's scripts): the main menu is compared with and without the part's
+    // block, so it reads as identical whether the scene still holds the block or not; without a lock nobody can tell which.
+    const std::string noShop = new_game("nolockshop");
+    add(noShop);
+    stdfs::remove(stdfs::path(noShop) / "menu-kit.lock.json");
+    for (const char* f : {"scripts/ui/shop.js", "scripts/store_events.js"}) stdfs::remove(stdfs::path(noShop) / f);
+    st = fa::menu_kit_status(noShop);
+    CAPTURE(st.dump(2));
+    CHECK(status_of(st, "scenes/menu.scene.json") == "identical");
+    CHECK(status_of(st, "scripts/main_menu.js") == "identical");
 }

@@ -4,11 +4,14 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <thread>
 
+#include "export_internal.h"
 #include "export_zip.h"
 #include "fa/core/build_info.h"
 #include "fa/core/json.h"
@@ -658,4 +661,140 @@ TEST_CASE("export playable: a 2D game passes, and floating origin is a warning")
     REQUIRE_MESSAGE(warned.ok(), (warned.ok() ? "" : warned.error().to_string()));
     CHECK(mentions(warned->warnings,
                    "factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player"));
+}
+
+TEST_CASE("export playable: the script scan reads CRLF files, ${} templates and // inside strings") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(proj, "scripts/crlf.js",
+             "const url = \"http://example//x\"; // a comment with physics.raycast3d(1)\r\n"
+             "const t = `a // b ${physics.overlapSphere(0, 0, 0, 1)} c`;\r\n"
+             "const u = '//'; export const h = physics.raycast3d(0, 0, 0, 1, 0, 0, 10);\r\n");
+    ExportOptions o = playable_options(tmp, proj);
+    auto r = export_project(o);
+    REQUIRE_FALSE(r.ok());
+    const std::string& m = r.error().message;
+    CHECK_FALSE(has(m, "scripts/crlf.js:1:"));  // the comment, and the // inside the string
+    CHECK(has(m, "scripts/crlf.js:2:"));        // code inside ${}
+    CHECK(has(m, "overlapSphere"));
+    CHECK(has(m, "scripts/crlf.js:3:"));  // a call after a '//' string on a CRLF file
+    CHECK(has(m, "physics.raycast3d() is not in this player"));
+}
+
+TEST_CASE("export playable: a file the check cannot read, or does not read, is said in a warning") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(proj, "scenes/broken.scene.json", "{ \"entities\": [ ");
+    // Over 1 MiB: generated code is not scanned, and the export says so instead of passing it silently.
+    std::string big = "export const x = 1;\n";
+    big += std::string((1u << 20) + 16, ' ');
+    big += "\nexport const h = physics.raycast3d(0, 0, 0, 1, 0, 0, 10);\n";
+    add_file(proj, "scripts/big.js", big);
+    ExportOptions o = playable_options(tmp, proj);
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(mentions(r->warnings, "scenes/broken.scene.json: not checked against the playable player"));
+    CHECK(
+        mentions(r->warnings, "scripts/big.js: not checked against the playable player (the script is over 1024 KB)"));
+}
+
+TEST_CASE("export playable: the error hint names export.exclude, and the editor's repeated plans show the check") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(
+        proj, "scenes/test3d.scene.json",
+        R"({"format":"factoria.scene/1","entities":[{"id":"a","components":{"Transform":{},"MeshRenderer":{}}}]})");
+    forget_script_check();
+    ExportOptions o = playable_options(tmp, proj);
+    o.scriptCheckMaxAgeMs =
+        600000;  // the editor asks for a reuse; only a change of the files or forget_script_check drops it
+    const auto base = export_detail::playable_check_runs();
+    auto first = plan_export(o);
+    REQUIRE_FALSE(first.ok());  // the Export window shows this before Export
+    CHECK(has(first.error().message, "scenes/test3d.scene.json#/entities/0/components/MeshRenderer"));
+    CHECK(has(first.error().hint, "export.exclude"));
+    CHECK(export_detail::playable_check_runs() == base + 1);
+    for (int i = 0; i < 3; ++i) {
+        auto again = plan_export(o);
+        REQUIRE_FALSE(again.ok());
+        CHECK(again.error().message == first.error().message);
+    }
+    CHECK(export_detail::playable_check_runs() == base + 1);
+    // A result that is too old is checked against the files' sizes and times: nothing changed, nothing is read.
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    ExportOptions young = o;
+    young.scriptCheckMaxAgeMs = 1;
+    REQUIRE_FALSE(plan_export(young).ok());
+    CHECK(export_detail::playable_check_runs() == base + 1);
+    // An export, and a plan that does not ask for the reuse, always read the files.
+    ExportOptions fresh = o;
+    fresh.scriptCheckMaxAgeMs = 0;
+    REQUIRE_FALSE(plan_export(fresh).ok());
+    CHECK(export_detail::playable_check_runs() == base + 2);
+    REQUIRE_FALSE(export_project(o).ok());
+    CHECK(export_detail::playable_check_runs() == base + 3);
+    // The scene is fixed (another size): the next old-enough plan reads it again and passes.
+    add_file(proj, "scenes/test3d.scene.json",
+             R"({"format":"factoria.scene/1","entities":[{"id":"a","components":{"Transform":{},"Sprite":{}}}]})");
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    auto fixed = plan_export(young);
+    REQUIRE_MESSAGE(fixed.ok(), (fixed.ok() ? "" : fixed.error().to_string()));
+    CHECK(export_detail::playable_check_runs() == base + 4);
+}
+
+TEST_CASE("export playable: the network check reads the scripts that ship, sorted, and says which it skipped") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp, "portrait");
+    // Not shipped, so not read: the bot, export.exclude, a dot name and tools/. localStorage is an error on Google.
+    add_file(proj, "scripts/autoplay.js", "localStorage.setItem('a', '1');\n");
+    add_file(proj, "scripts/dev/scratch.js", "localStorage.setItem('b', '1');\n");
+    add_file(proj, "scripts/.hidden.js", "localStorage.setItem('c', '1');\n");
+    add_file(proj, "tools/t.js", "localStorage.setItem('d', '1');\n");
+    const stdfs::path file = stdfs::path(proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["exclude"] = Json::array({"scripts/dev"});
+    testing::write_all(file, j->dump(2));
+    ExportOptions o = playable_options(tmp, proj);
+    o.network = "google";
+    o.strict = true;
+    auto r = export_project(o);  // a false error would fail --strict
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    for (const Json& f : r->playable["checks"]) CHECK(f.value("kind", "") != "forbidden_api");
+    CHECK_FALSE(mentions(r->warnings, "were not checked against the ad network"));
+
+    // A script that ships and does use it is found; over 200 scripts, and one over 1 MB, are said, not dropped silently.
+    add_file(proj, "scripts/a_save.js", "localStorage.setItem('e', '1');\n");
+    for (int i = 0; i < 210; ++i)
+        add_file(proj, "scripts/many/s" + std::to_string(1000 + i) + ".js", "export const n = 1;\n");
+    add_file(proj, "scripts/a_big.js", std::string((1u << 20) + 16, ' ') + "localStorage.x = 1;\n");
+    o.strict = false;
+    o.outDir = tmp.sub("out2");
+    r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    bool found = false;
+    for (const Json& f : r->playable["checks"])
+        found = found || (f.value("kind", "") == "forbidden_api" &&
+                          f.value("message", "").find("a_save.js") != std::string::npos);
+    CHECK(found);
+    CHECK(mentions(r->warnings, "script(s) were not checked against the ad network"));
+    CHECK(mentions(r->warnings, "scripts/a_big.js"));
+}
+
+TEST_CASE("export playable: the export for each network of the table has no error finding for that network") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp, "portrait");
+    for (const Json& net : ad_networks()["networks"]) {
+        const std::string id = net.value("id", "");
+        INFO(id);
+        ExportOptions o = playable_options(tmp, proj);
+        o.network = id;
+        o.outDir = tmp.sub("out-" + id);
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        for (const Json& f : r->playable["checks"]) {
+            INFO(f.dump(2));
+            CHECK((f.value("network", "") != id || f.value("severity", "") != "error"));
+        }
+    }
 }

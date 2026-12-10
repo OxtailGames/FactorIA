@@ -249,7 +249,7 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
     const stdfs::path packFile = outRoot / kPackFileName;
     const std::uint64_t packBytes = web_file_size_of(packFile);
     // The same size rules as a single-file web page, before anything big is read.
-    if (auto r = check_web_single_file(options, player, packBytes); !r.ok()) return r;
+    if (auto r = check_web_single_file(options, player, packBytes, true); !r.ok()) return r;
 
     const std::string shell = strip_template_comment(shellText);
     static const std::string kSlot = "{{inlineData}}";
@@ -450,20 +450,36 @@ Result<void> finish_playable(const ExportOptions& options, const PlayableTarget&
             for (const Json& n : report.playable["files"])
                 if (n.is_string()) artifact.zipEntries.push_back(n.get<std::string>());
     }
-    // The game's own scripts (not the engine's): sorted, so the findings come in the same order on every machine.
+    // The game's own scripts (not the engine's) that ship: the list an export packs (export.exclude, autoplay.js, tools/, tests/ and
+    // dot names are not in the page, so they are not scanned), sorted, so the findings come in the same order on every machine.
     std::error_code ec;
-    const stdfs::path scripts = p.dir / "scripts";
-    std::vector<stdfs::path> files;
-    if (stdfs::is_directory(os_path(scripts), ec))
-        for (stdfs::recursive_directory_iterator it(os_path(scripts), ec), end; !ec && it != end; it.increment(ec)) {
-            if (files.size() >= kMaxScripts) break;
-            if (it->is_regular_file(ec) && it->path().extension() == ".js") files.push_back(it->path());
+    std::vector<std::string> skipped;  // not read: said in a warning
+    std::size_t scripts = 0;
+    for (const std::string& rel : shipped_files(p, outRoot)) {  // sorted
+        if (rel.rfind("scripts/", 0) != 0 || to_lower(fs::extension(rel)) != ".js") continue;
+        if (++scripts > kMaxScripts) {
+            skipped.push_back(rel);
+            continue;
         }
-    std::sort(files.begin(), files.end());
-    for (const stdfs::path& f : files) {
-        if (stdfs::file_size(f, ec) > kMaxScriptBytes || ec) continue;
-        if (auto text = read_file(f))
-            artifact.scripts.emplace_back(generic(stdfs::relative(f, p.dir, ec)), std::move(*text));
+        const stdfs::path file = p.dir / fs::path_from_utf8(rel);
+        const std::uintmax_t size = stdfs::file_size(os_path(file), ec);
+        if (ec || size > kMaxScriptBytes) {
+            skipped.push_back(rel);
+            continue;
+        }
+        if (auto text = read_file(file))
+            artifact.scripts.emplace_back(rel, std::move(*text));
+        else
+            skipped.push_back(rel);
+    }
+    if (!skipped.empty()) {
+        std::string list;
+        for (std::size_t i = 0; i < skipped.size() && i < 5; ++i) list += (i ? ", " : "") + skipped[i];
+        if (skipped.size() > 5) list += ", and " + std::to_string(skipped.size() - 5) + " more";
+        report.warnings.push_back(
+            "playable: " + std::to_string(skipped.size()) + " script(s) were not checked against the ad network (" +
+            list + "): the check reads the first " + std::to_string(kMaxScripts) + " scripts of the game, each up to " +
+            std::to_string(kMaxScriptBytes >> 20) + " MB, so an outside address in them is not reported");
     }
 
     const Json result = check_playable_networks(artifact);

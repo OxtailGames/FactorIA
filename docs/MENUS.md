@@ -118,6 +118,7 @@ The kit gets better with each engine version, and a game's copy does not change 
 (section `menuKit`, counted in `summary.kit`) says where each file of your copy stands; it never writes. It compares
 three things after the same transform the copy went through (kit markers, pruned entities, scene layout): the game's
 file, the hash in `menu-kit.lock.json` and the kit's current file.
+A scene or prefab that was saved in another layout (an editor, `scene.format`) with the same data counts as unchanged: only its data is compared.
 
 | Status | Meaning | What to do |
 |---|---|---|
@@ -128,7 +129,7 @@ file, the hash in `menu-kit.lock.json` and the kit's current file.
 | `not_added` | the lock has it and the game does not | `project.add_menu_kit {"parts":["<part>"]}` copies it again |
 
 A copy made before the lock existed has no record, so nobody can tell who changed a file: each file is `identical` to the
-kit's current one or `differs`, and `differs` counts in `summary.kit`. The parts are guessed from the files the game has
+kit's current one or `differs`, and `differs` counts in `summary.kit`. Deleting a part's files by hand (the shop's scripts, say) also reads as `identical` for the main menu, whether or not the scene still holds the part's block: the scene is compared with and without it, and without a lock nobody can tell which of the two the game did. The parts are guessed from the files the game has
 (a part counts when one of its own files exists, plus the parts it needs), so a copy made with `{"parts":["main-menu"]}`
 is compared with the pruned files it got. Run `project.add_menu_kit` with the same `parts` you copied: it records the
 files that are identical (a file the game has changed is kept and gets no record, so it shows as `game_changed`).

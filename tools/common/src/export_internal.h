@@ -100,9 +100,14 @@ std::string sh_quote(const std::string& s);
 // (export.cpp) The project-relative files (forward slashes, sorted) an export ships from the project at `dir`: everything but
 // the hidden files and folders, build/, tests/, tools/, types/... project.validate weighs them.
 std::vector<std::string> list_game_files(const stdfs::path& dir, const std::string& feedbackFile);
+// What an export of `p` ships (collect_game_files: export.exclude, dot names, autoplay.js and the dev-only folders are left out),
+// project-relative, forward slashes, sorted; `outDirAbs` and earlier exports inside the project are left out too.
+std::vector<std::string> shipped_files(const Project& p, const stdfs::path& outDirAbs);
 // How many times the export's check of the scripts' fa.call names has read the scripts in this process (tests: a plan that
 // reuses the result of an earlier one does not count).
 std::uint64_t script_check_scans();
+// How many times check_playable_features really read the game for a plan or export (the editor's repeated plans reuse the last result).
+std::uint64_t playable_check_runs();
 
 // (export_textures.cpp) The warning for textures that cannot be GPU-compressed (sides not multiples of 4), shared by the
 // export and `factoria validate`. texture_block_compressed: false when a texture of this size, with the import settings of
@@ -348,6 +353,8 @@ std::optional<Error> playable_strict_error(const ExportOptions& options, const E
 // that need a feature the 'playable' profile lacks (the tables of component_features(), command_features(),
 // script_native_features()), and factoria.json for settings that do nothing there. An error lists each finding with file and JSON
 // pointer or line; a setting that only does nothing is a warning appended to `warnings`.
+// A text that changes when a file that check_playable_features reads (scene, prefab, script, factoria.json) changes size or time.
+std::string playable_check_key(const Project& p, const std::vector<std::string>& files);
 Result<void> check_playable_features(const Project& p, const std::vector<std::string>& files,
                                      std::vector<std::string>& warnings);
 
@@ -383,9 +390,11 @@ std::uint64_t base64_length(std::uint64_t bytes);
 bool wasm_uses_shared_memory(std::string_view wasm);
 
 // The single-file checks that need no pack: the player must not need a server, and its own base64 (JS plus wasm) must fit in
-// options.singleFileMaxBytes. `packBytes` (0 when the pack is not written yet) is added to the sum. With packBytes 0 the wasm is
-// not compressed (only estimated, or taken from the last export): that is a plan, which can run on the UI thread. Errors teach what to do.
-Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes);
+// options.singleFileMaxBytes. `packBytes` (0 when the pack is not written yet or could not be read) is added to the sum. With
+// `compress` false the wasm is not compressed (only estimated, or taken from the last export): that is a plan, which can run on
+// the UI thread, and its size is an estimate. The export passes true and counts it exactly. Errors teach what to do.
+Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes,
+                                   bool compress);
 
 // After the notices are in outRoot: <zipFile> holds the export folder (index.html at its root) for itch.io and other hosts. Sets
 // report.format and report.artifact; limits of itch.io are warnings.

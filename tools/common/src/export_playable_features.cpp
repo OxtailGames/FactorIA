@@ -27,9 +27,10 @@ namespace {
 
 using namespace tooling_detail;
 
-constexpr std::uintmax_t kMaxSceneBytes = 64u << 20;  // a scene or prefab file over this is not read (reported as not checked)
-constexpr int kMaxDepth = 64;                         // levels of "children" followed
-constexpr std::size_t kShown = 8;                     // findings written out in the error; the rest is counted
+constexpr std::uintmax_t kMaxSceneBytes =
+    64u << 20;                     // a scene or prefab file over this is not read (reported as not checked)
+constexpr int kMaxDepth = 64;      // levels of "children" followed
+constexpr std::size_t kShown = 8;  // findings written out in the error; the rest is counted
 
 struct Findings {
     std::vector<std::string> lines;  // "<where>: <message>\n    -> <hint>", in the order found
@@ -73,7 +74,8 @@ void check_entity(const Json& node, const std::string& file, const std::string& 
         }
     if (auto it = node.find("children"); it != node.end() && it->is_array()) {
         std::size_t i = 0;
-        for (const Json& child : *it) check_entity(child, file, ptr + "/children/" + std::to_string(i++), depth + 1, out);
+        for (const Json& child : *it)
+            check_entity(child, file, ptr + "/children/" + std::to_string(i++), depth + 1, out);
     }
 }
 
@@ -133,10 +135,15 @@ std::size_t find_native_call(const std::string& bare, const std::string& name) {
     return std::string::npos;
 }
 
-void check_script_file(const Project& p, const std::string& file, Findings& out) {
+void check_script_file(const Project& p, const std::string& file, Findings& out, std::vector<std::string>& warnings) {
     std::error_code ec;
     const auto size = stdfs::file_size(os_path(p.dir / fs::path_from_utf8(file)), ec);
-    if (ec || size > kMaxScanScriptBytes) return;
+    if (ec) return;
+    if (size > kMaxScanScriptBytes) {  // said, not skipped silently: a 3D call in it would reach the player
+        warnings.push_back(file + ": not checked against the playable player (the script is over " +
+                           std::to_string(kMaxScanScriptBytes >> 10) + " KB)");
+        return;
+    }
     const auto text = read_file(p.dir / fs::path_from_utf8(file));
     if (!text) return;
     for (const LiteralCall& call : literal_calls(*text)) {
@@ -173,14 +180,37 @@ void check_project_settings(const Project& p, std::vector<std::string>& warnings
     const auto enabled = fo->find("enabled");
     if (enabled == fo->end() || !enabled->is_boolean() || !enabled->get<bool>()) return;
     if (in_playable(Feature::Terrain)) return;
-    warnings.push_back(
-        "factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player (the 'playable' profile has no " +
-        std::string(FeatureSet::doc(Feature::Terrain)) +
-        "), so the setting does nothing there and the player lists it as a startup problem. Set it to false, or export with the "
-        "full web player (platform web)");
+    warnings.push_back("factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player "
+                       "(the 'playable' profile has no " +
+                       std::string(FeatureSet::doc(Feature::Terrain)) +
+                       "), so the setting does nothing there and the player lists it as a startup problem. Set it to "
+                       "false, or export with the "
+                       "full web player (platform web)");
 }
 
 }  // namespace
+
+std::string playable_check_key(const Project& p, const std::vector<std::string>& files) {
+    std::uint64_t hash =
+        1469598103934665603ull;  // FNV-1a over "<file>|<size>|<time>" of what check_playable_features reads
+    auto add = [&](const std::string& text) {
+        for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
+        hash = (hash ^ 0xffu) * 1099511628211ull;
+    };
+    auto stat_of = [&](const std::string& rel) {
+        std::error_code ec;
+        const stdfs::path full = os_path(p.dir / fs::path_from_utf8(rel));
+        const auto size = stdfs::file_size(full, ec);
+        const auto time = ec ? stdfs::file_time_type{} : stdfs::last_write_time(full, ec);
+        add(rel + "|" + std::to_string(ec ? 0 : static_cast<std::uint64_t>(size)) + "|" +
+            std::to_string(ec ? 0 : static_cast<long long>(time.time_since_epoch().count())));
+    };
+    stat_of("factoria.json");  // the floating origin warning
+    for (const std::string& f : files)
+        if (ends_with(f, ".scene.json") || ends_with(f, ".prefab.json") || to_lower(fs::extension(f)) == ".js")
+            stat_of(f);
+    return std::to_string(hash) + "/" + std::to_string(files.size());
+}
 
 Result<void> check_playable_features(const Project& p, const std::vector<std::string>& files,
                                      std::vector<std::string>& warnings) {
@@ -190,7 +220,7 @@ Result<void> check_playable_features(const Project& p, const std::vector<std::st
         if (ends_with(f, ".scene.json") || ends_with(f, ".prefab.json"))
             check_scene_file(p, f, found, warnings);
         else if (to_lower(fs::extension(f)) == ".js")
-            check_script_file(p, f, found);
+            check_script_file(p, f, found, warnings);
     }
     if (found.lines.empty()) return {};
     std::string message = "export: " + std::to_string(found.lines.size()) +
@@ -200,8 +230,11 @@ Result<void> check_playable_features(const Project& p, const std::vector<std::st
     if (found.lines.size() > kShown) message += "\n  ... and " + std::to_string(found.lines.size() - kShown) + " more";
     return err(message,
                "The playable player is the small 2D web player (no 3D meshes, lights, terrain, 3D physics or video; "
-               "docs/exporting/EXPORTING_PLAYABLE.md, \"What the export checks\"). Remove each one above, or export with platform "
-               "web to use the full player. A component's 3D fields, and a name a script builds at run time, are not checked.");
+               "docs/exporting/EXPORTING_PLAYABLE.md, \"What the export checks\"). Remove each one above, or export "
+               "with platform "
+               "web to use the full player, or add the file to export.exclude in factoria.json when it is not part of "
+               "the game (an unused 3D "
+               "test scene). A component's 3D fields, and a name a script builds at run time, are not checked.");
 }
 
 }  // namespace fa::export_detail
