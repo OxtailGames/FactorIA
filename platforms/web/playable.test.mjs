@@ -57,11 +57,12 @@ function fakeMraid(state = 'loading', viewable = false) {
   return m;
 }
 
-const make = (win, config = {}, ui = fakeUi()) => ({
-  ui,
-  win,
-  p: FaPlayable(win, win).create({ win, config: { storeUrl: 'store://x', ...config }, ui, now: () => win.now || 0 }),
-});
+const make = (win, config = {}, ui = fakeUi()) => {
+  const p = FaPlayable(win, win).create({ win, config: { storeUrl: 'store://x', ...config }, ui, now: () => win.now || 0 });
+  // The player pressing Install: two touches (the first never opens the store), then the click.
+  p.press = () => { p.touch(); p.touch(); return p.install('button'); };
+  return { ui, win, p };
+};
 
 test('mraid: waits for ready and for isViewable() before starting, never expands, resizes or closes', () => {
   const mraid = fakeMraid('loading', false);
@@ -98,42 +99,42 @@ test('the install call of each network', () => {
   for (const [network, how, extra, ok] of cases) {
     const win = fakeWindow(extra);
     const { p } = make(win, { network });
-    assert.equal(p.install('button'), how, network);
+    assert.equal(p.press(), how, network);
     assert.ok(ok(win), network + ' called its API');
     assert.deepEqual(win.calls, [], 'the page does not open a window');
   }
   for (const network of ['applovin', 'unity_ads', 'ironsource']) {
     const mraid = fakeMraid('default', true);
     const { p } = make(fakeWindow({ mraid }), { network });
-    assert.equal(p.install('button'), 'mraid');
+    assert.equal(p.press(), 'mraid');
     assert.deepEqual(mraid.calls, [['open', 'store://x']]);
   }
   const posted = [];
   const win = fakeWindow();
   win.parent = { postMessage: (...a) => posted.push(a) };
-  assert.equal(make(win, { network: 'vungle' }).p.install('button'), 'vungle');
+  assert.equal(make(win, { network: 'vungle' }).p.press(), 'vungle');
   assert.deepEqual(posted, [['download', '*']]);
 });
 
 test('no network: the first API that is there, in the order Google, Meta, TikTok, MRAID, else window.open', () => {
   const both = fakeWindow({ ExitApi: { exit() { this.n = 1; } }, FbPlayableAd: { onCTAClick() { this.n = 1; } } });
-  assert.equal(make(both).p.install('button'), 'exitapi');
+  assert.equal(make(both).p.press(), 'exitapi');
   assert.equal(both.FbPlayableAd.n, undefined);
-  assert.equal(make(fakeWindow({ FbPlayableAd: { onCTAClick() {} }, openAppStore() {} })).p.install('button'), 'fb');
-  assert.equal(make(fakeWindow({ openAppStore() {} })).p.install('button'), 'tiktok');
+  assert.equal(make(fakeWindow({ FbPlayableAd: { onCTAClick() {} }, openAppStore() {} })).p.press(), 'fb');
+  assert.equal(make(fakeWindow({ openAppStore() {} })).p.press(), 'tiktok');
   const mraid = fakeMraid('default', true);
-  assert.equal(make(fakeWindow({ mraid })).p.install('button'), 'mraid');
+  assert.equal(make(fakeWindow({ mraid })).p.press(), 'mraid');
   const plain = fakeWindow();
-  assert.equal(make(plain).p.install('button'), 'window.open');
+  assert.equal(make(plain).p.press(), 'window.open');
   assert.deepEqual(plain.calls, [['window.open', 'store://x', '_blank']]);
 });
 
 test('a network whose API is missing falls back to the store URL, and no URL warns', () => {
   const win = fakeWindow();
-  assert.equal(make(win, { network: 'google' }).p.install('button'), 'window.open');
+  assert.equal(make(win, { network: 'google' }).p.press(), 'window.open');
   const bare = fakeWindow();
   const { p } = make(bare, { storeUrl: '' });
-  assert.equal(p.install('button'), '');
+  assert.equal(p.press(), '');
   assert.ok(bare.calls.some((c) => c[0] === 'warn' && /no store URL/.test(c[1])));
 });
 
@@ -147,19 +148,43 @@ test('the store URL follows the device', () => {
   assert.equal(pick('Mozilla/5.0 (X11; Linux x86_64)'), 'web://');
 });
 
-test('playable.install() from a script only counts just after a touch that is not the first', () => {
+test('playable.install() from a script only counts just after a touch that is not the first, and runs at the end of that touch', () => {
   const win = fakeWindow();
   const { p } = make(win);
   assert.equal(p.install('script'), '', 'before any touch');
   p.touch();
   assert.equal(p.install('script'), '', 'the first touch never opens the store');
+  assert.equal(p.gesture(), '');
   win.now = 5000;
   p.touch();
   win.now = 5500;
-  assert.equal(p.install('script'), 'window.open');
+  assert.equal(p.install('script'), 'queued', 'from the frame loop: not a gesture, so nothing opens yet');
+  assert.ok(!win.calls.some((c) => c[0] === 'window.open'));
+  win.now = 5600;
+  assert.equal(p.gesture(), 'window.open', 'the end of the touch (pointerup, click, keyup) opens it');
+  assert.equal(p.gesture(), '', 'once');
+  assert.equal(win.calls.filter((c) => c[0] === 'window.open').length, 1);
   win.now = 7000;
   assert.equal(p.install('script'), '', 'a call long after the touch is not the player\'s');
-  assert.equal(p.install('button'), 'window.open', 'the Install button always works');
+  win.now = 7100;
+  p.touch();
+  win.now = 7200;
+  assert.equal(p.install('script'), 'queued');
+  win.now = 9000;
+  assert.equal(p.gesture(), '', 'a touch that ends more than a second after the call drops it');
+  assert.equal(win.calls.filter((c) => c[0] === 'window.open').length, 1);
+});
+
+test('the Install button of an end card shown before any touch does not open the store on the first touch', () => {
+  const win = fakeWindow();
+  const { p } = make(win);
+  p.end('won');  // playable.end() before any touch
+  assert.equal(p.install('button'), '', 'a click with no touch before it');
+  p.touch();  // pointerdown on the button: touch 1
+  assert.equal(p.install('button'), '', 'the click that follows the first touch');
+  assert.ok(!win.calls.some((c) => c[0] === 'window.open'));
+  p.touch();  // the next pointerdown
+  assert.equal(p.install('button'), 'window.open');
 });
 
 test('the first touch hides the hint and shows the install button; the end card comes once', () => {
@@ -253,4 +278,97 @@ test('the page never fetches and loads nothing from the network', () => {
   assert.ok(!/\bfetch\s*\(/.test(page));
   assert.ok(!/XMLHttpRequest/.test(page));
   assert.ok(!/https?:\/\//.test(page.replace(/<!--[\s\S]*?-->/, '')));
+});
+
+// ---- the page script, against a minimal DOM that records attribute changes -------------------------------------------------------
+// The hint is an <svg>: its elements have no `hidden` property, so only setAttribute/removeAttribute work (a plain `el.hidden =`
+// there sets a JavaScript property and the [hidden] rule keeps hiding it).
+function runPage(config = {}) {
+  const pageScript = /<script>\s*\(function \(\) \{\s*'use strict';\s*var cfg = JSON\.parse[\s\S]*?<\/script>/.exec(html);
+  assert.ok(pageScript, 'the template has the page script');
+  const listeners = {};
+  const elements = {};
+  const svgIds = new Set(['fa-hint']);
+  const element = (id) => {
+    const attrs = new Map();
+    const el = {
+      id, attrs, style: {}, textContent: '', listeners: {},
+      setAttribute: (n, v) => attrs.set(n, String(v)),
+      removeAttribute: (n) => attrs.delete(n),
+      hasAttribute: (n) => attrs.has(n),
+      addEventListener: (ev, fn) => { (el.listeners[ev] ||= []).push(fn); },
+      focus() {}, appendChild() {},
+      getContext: () => ({}),
+    };
+    if (!svgIds.has(id)) {
+      Object.defineProperty(el, 'hidden', { get: () => attrs.has('hidden'), set: (v) => (v ? attrs.set('hidden', '') : attrs.delete('hidden')) });
+    }
+    return el;
+  };
+  const hiddenAtStart = new Set(['fa-hint', 'fa-install', 'fa-end', 'error']);
+  const document = {
+    title: 'Game',
+    getElementById: (id) => {
+      if (!elements[id]) {
+        elements[id] = element(id);
+        if (hiddenAtStart.has(id)) elements[id].attrs.set('hidden', '');
+        if (id === 'fa-playable-config') elements[id].textContent = JSON.stringify(config);
+      }
+      return elements[id];
+    },
+    createElement: () => element('created'),
+    addEventListener() {}, dispatchEvent() {},
+    head: { appendChild: (s) => setImmediate(() => s.onload && s.onload()) },
+    body: { style: {} },
+  };
+  let players = 0, readyOptions = null;
+  const win = {
+    document, console: { warn() {}, log() {}, error() {} },
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)', maxTouchPoints: 5 },
+    PointerEvent: class {}, Event: class { constructor(t) { this.type = t; } },
+    requestAnimationFrame: (cb) => setImmediate(cb),
+    addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+    open: () => {},
+    createFactoriaPlayer: (opts) => { players++; readyOptions = opts; return Promise.resolve(); },
+    URL: { createObjectURL: () => 'blob:x' }, Blob: class {}, WebAssembly: {},
+    atob: (t) => Buffer.from(t, 'base64').toString('binary'),
+    setTimeout, document_: null,
+  };
+  win.window = win;
+  win.globalThis = win;
+  win.parseInt = parseInt;
+  const code = match[1] + '\n' + pageScript[0].replace(/^<script>/, '').replace(/<\/script>$/, '').replace("'{{wasmBytes}}'", "'0'").replace("'{{pakBytes}}'", "'0'");
+  new Function(...Object.keys(win), code)(...Object.values(win));
+  return { elements, listeners, ready: () => readyOptions, players: () => players, win };
+}
+
+test('the page: the hint hand (an svg) is shown by the game start and hidden by the first touch, by attribute', async () => {
+  const page = runPage({ network: '', hint: { enabled: true, x: 0.5, y: 0.65 }, installButton: true });
+  const hint = page.elements['fa-hint'];
+  assert.ok(hint.hasAttribute('hidden'), 'hidden at the start');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(page.players(), 1, 'the player was asked to start');
+  page.ready().faReady();
+  assert.ok(!hint.hasAttribute('hidden'), 'the hint is shown: the attribute is gone (a property on an svg would not remove it)');
+  assert.equal(hint.style.left, '50%');
+  page.listeners.pointerdown.forEach((fn) => fn({}));
+  assert.ok(hint.hasAttribute('hidden'), 'the first touch hides it again');
+  assert.ok(!page.elements['fa-install'].hasAttribute('hidden'), 'and shows the small install button');
+  page.win.faPlayable('end', 'won');
+  assert.ok(!page.elements['fa-end'].hasAttribute('hidden'), 'the end card is shown');
+  assert.ok(page.elements['fa-install'].hasAttribute('hidden'), 'the small button goes');
+});
+
+test('the page: a store asked for by playable.install() opens at the end of the touch, not from the frame loop', async () => {
+  const opened = [];
+  const page = runPage({ network: '', storeUrl: 'https://store.example/app', hint: { enabled: true } });
+  page.win.open = (u) => opened.push(u);
+  await new Promise((r) => setTimeout(r, 200));
+  page.ready().faReady();
+  page.listeners.pointerdown.forEach((fn) => fn({}));
+  page.listeners.pointerdown.forEach((fn) => fn({}));
+  page.win.faPlayable('install', '');
+  assert.deepEqual(opened, [], 'not inside the frame loop');
+  page.listeners.pointerup.forEach((fn) => fn({}));
+  assert.deepEqual(opened, ['https://store.example/app']);
 });

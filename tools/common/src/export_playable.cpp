@@ -31,39 +31,63 @@ constexpr int kMaxSeconds = 600;
 // where each rule comes from.
 struct NetworkRule {
     const char* id;
-    bool zip;                 // the network takes a zip (index.html at its root), else one html file
-    const char* installCall;  // what Install calls
+    bool zip;                        // the network takes a zip (index.html at its root), else one html file
+    const char* installCall;         // what Install calls
     std::vector<const char*> rules;  // what else the page follows for this network
 };
 
 const std::vector<NetworkRule>& network_rules() {
     static const std::vector<NetworkRule> rules = {
-        {"google", true, "ExitApi.exit()",
+        {"google",
+         true,
+         "ExitApi.exit()",
          {"index.html in a zip, with the exitapi.js script tag in <head> and the ad.orientation meta tag",
+          "loads one script from outside, Google's exitapi.js, which its network requires; the page has no other "
+          "address",
           "no use of local or session storage (the page gives the game an in-memory stand-in)"}},
         {"meta", false, "FbPlayableAd.onCTAClick()", {"Install calls FbPlayableAd.onCTAClick() from a click handler"}},
-        {"applovin", false, "mraid.open(url)",
+        {"applovin",
+         false,
+         "mraid.open(url)",
          {"waits for the MRAID ready event and isViewable() before starting the game",
           "pauses on viewableChange(false); its size comes from mraid.getMaxSize()",
           "never calls mraid.expand, mraid.resize or mraid.close",
           "the maxSeconds timer starts at the first touch, never before"}},
-        {"unity_ads", false, "mraid.open(url)",
+        {"unity_ads",
+         false,
+         "mraid.open(url)",
          {"waits for the MRAID ready event and isViewable() before starting the game",
           "pauses on viewableChange(false); its size comes from mraid.getMaxSize()",
           "never calls mraid.expand, mraid.resize or mraid.close",
           "the end card has an Install button, and the first touch never opens the store"}},
-        {"ironsource", false, "mraid.open(url)",
+        {"ironsource",
+         false,
+         "mraid.open(url)",
          {"waits for the MRAID ready event and isViewable() before starting the game",
           "pauses on viewableChange(false); its size comes from mraid.getMaxSize()",
           "never calls mraid.expand, mraid.resize or mraid.close", "no timer ends the ad: maxSeconds is not used"}},
-        {"mintegral", false, "install()",
-         {"calls gameReady() when the game has started and gameEnd() when it ends (names not confirmed by the network's own page)"}},
-        {"vungle", false, "parent.postMessage('download', '*')",
+        {"mintegral",
+         false,
+         "install()",
+         {"calls gameReady() when the game has started and gameEnd() when it ends (names not confirmed by the "
+          "network's own page)",
+          "the network's table asks for a zip with the layout name.zip > name > name.html (same names, letters, digits "
+          "and "
+          "underscore); this export writes one html page, so zip it by hand"}},
+        {"vungle",
+         false,
+         "parent.postMessage('download', '*')",
          {"posts 'complete' to the parent when the game ends, never together with 'download'"}},
-        {"tiktok", true, "window.openAppStore()",
+        {"tiktok",
+         true,
+         "window.openAppStore()",
          {"index.html and config.json (playable_orientation) in a zip",
-          "the network's SDK script tag is not added: its address is not in the network table"}},
-        {"moloco", false, "none known: window.open(storeUrl) unless the network's API is present",
+          "the network asks for its js-sdk script at the end of <body>, before the game's own script; this page does "
+          "not "
+          "include it (the table does not hold its address): add the tag from the network's page before uploading"}},
+        {"moloco",
+         false,
+         "none known: window.open(storeUrl) unless the network's API is present",
          {"the network's own rules are not in the table"}},
     };
     return rules;
@@ -97,7 +121,8 @@ std::string url_problem(const std::string& url) {
     const std::string lower = to_lower(url);
     for (const char* scheme : {"https://", "http://", "market://", "market:", "itms-apps://", "itms-appss://"})
         if (lower.rfind(scheme, 0) == 0) return "";
-    return "must start with https://, http://, market:, itms-apps:// or itms-appss:// (a page that opens javascript: or data: "
+    return "must start with https://, http://, market:, itms-apps:// or itms-appss:// (a page that opens javascript: "
+           "or data: "
            "links is what ad networks refuse)";
 }
 
@@ -121,7 +146,9 @@ std::string orientation_of(const Project& p) {
 // The <meta> tags (and Google's script tag) a network wants in <head>.
 std::string network_meta(const std::string& network, const std::string& orientation) {
     if (network != "google") return "";
-    return "<meta name=\"ad.orientation\" content=\"" + orientation + "\">\n<script src=\"" + kExitApiUrl + "\"></script>";
+    // Google accepts portrait, landscape or portrait,landscape (no "auto"): a game that turns either way says both.
+    const std::string content = orientation == "auto" ? "portrait,landscape" : orientation;
+    return "<meta name=\"ad.orientation\" content=\"" + content + "\">\n<script src=\"" + kExitApiUrl + "\"></script>";
 }
 
 std::string json_for_script(const Json& j) {
@@ -155,7 +182,8 @@ Result<PlayableTarget> plan_playable(const ExportOptions& o, bool isPlayable) {
         add(!o.storeUrl.empty(), "/storeUrl");
         add(!o.iosUrl.empty(), "/iosUrl");
         add(!o.androidUrl.empty(), "/androidUrl");
-        add(!o.endCardTitle.empty() || !o.endCardText.empty() || !o.endCardButton.empty() || !o.endCardIcon, "/endCard");
+        add(!o.endCardTitle.empty() || !o.endCardText.empty() || !o.endCardButton.empty() || !o.endCardIcon,
+            "/endCard");
         add(o.maxSeconds != defaults.maxSeconds, "/maxSeconds");
         add(o.hintHand != defaults.hintHand, "/hintHand");
         add(o.hintX != defaults.hintX || o.hintY != defaults.hintY, "/hintPosition");
@@ -182,16 +210,21 @@ Result<PlayableTarget> plan_playable(const ExportOptions& o, bool isPlayable) {
         {&o.storeUrl, "/storeUrl"}, {&o.iosUrl, "/iosUrl"}, {&o.androidUrl, "/androidUrl"}};
     for (const auto& [url, pointer] : urls)
         if (const std::string why = url_problem(*url); !why.empty())
-            return option_error(pointer, why, "pass the store page of the game, e.g. https://play.google.com/store/apps/details?id=...");
+            return option_error(
+                pointer, why,
+                "pass the store page of the game, e.g. https://play.google.com/store/apps/details?id=...");
     const std::pair<const std::string*, std::pair<const char*, std::size_t>> texts[] = {
-        {&o.endCardTitle, {"/endCard/title", 80}}, {&o.endCardText, {"/endCard/text", 300}},
+        {&o.endCardTitle, {"/endCard/title", 80}},
+        {&o.endCardText, {"/endCard/text", 300}},
         {&o.endCardButton, {"/endCard/buttonText", 40}}};
     for (const auto& [text, rule] : texts)
         if (const std::string why = text_problem(*text, rule.second); !why.empty())
             return option_error(rule.first, why, "shorten it: an end card is read in a glance");
     if (o.maxSeconds < 0 || o.maxSeconds > kMaxSeconds)
-        return option_error("/maxSeconds", "must be from 0 to " + std::to_string(kMaxSeconds) + " (it is " + std::to_string(o.maxSeconds) + ")",
-                            "0 shows the end card only when the game ends; ad networks end a playable after 30 s or less");
+        return option_error(
+            "/maxSeconds",
+            "must be from 0 to " + std::to_string(kMaxSeconds) + " (it is " + std::to_string(o.maxSeconds) + ")",
+            "0 shows the end card only when the game ends; ad networks end a playable after 30 s or less");
     if (!(o.hintX >= 0.0 && o.hintX <= 1.0) || !(o.hintY >= 0.0 && o.hintY <= 1.0))
         return option_error("/hintPosition", "x and y are fractions of the page, from 0 to 1",
                             "{\"x\":0.5,\"y\":0.65} points at the middle, a little below the center");
@@ -280,10 +313,10 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
 
     std::vector<std::string> written = {pageName};
     if (target.network == "tiktok") {
-        // playable_orientation: 0 portrait, 1 landscape, 2 both (the values are TikTok's; the table does not list them).
-        const int code = orientation == "portrait" ? 0 : orientation == "landscape" ? 1 : 2;
-        if (auto r = write_text(outRoot / kConfigFile,
-                                "{\n  \"playable_orientation\": " + std::to_string(code) + "\n}\n");
+        // playable_orientation as the network table says: 0 either, 1 portrait only, 2 landscape only.
+        const int code = orientation == "portrait" ? 1 : orientation == "landscape" ? 2 : 0;
+        if (auto r =
+                write_text(outRoot / kConfigFile, "{\n  \"playable_orientation\": " + std::to_string(code) + "\n}\n");
             !r.ok())
             return r;
         written.push_back(kConfigFile);
@@ -291,10 +324,9 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
 
     const NetworkRule* rule = target.network.empty() ? nullptr : rule_of(target.network);
     Json rules = Json::array();
-    for (const char* shared :
-         {"nothing is loaded from the network: no fetch, no external URL (the notices block holds license texts only)",
-          "audio starts after the first touch", "the first touch never opens the store",
-          "the page fits any size and both orientations"})
+    for (const char* shared : {"no fetch and no request of the page's own (the notices block holds license texts only)",
+                               "audio starts after the first touch", "the first touch never opens the store",
+                               "the page fits any size and both orientations"})
         rules.push_back(shared);
     if (rule) {
         for (const char* r : rule->rules) rules.push_back(r);
@@ -302,24 +334,28 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
         rules.push_back(
             "with no network named, Install calls the first API the page finds, in this order: ExitApi.exit(), "
             "FbPlayableAd.onCTAClick(), window.openAppStore(), mraid.open(url); else window.open(url)");
-        rules.push_back("if mraid is present: waits for ready and isViewable(), pauses on viewableChange(false), never expands, "
-                        "resizes or closes");
+        rules.push_back(
+            "if mraid is present: waits for ready and isViewable(), pauses on viewableChange(false), never expands, "
+            "resizes or closes");
     }
     Json playable = Json::object();
     playable["network"] = target.network;
     playable["package"] = target.zip ? "zip" : "html";
     playable["page"] = pageName;
     playable["files"] = written;
-    playable["installCall"] = rule ? rule->installCall : "the first of ExitApi.exit(), FbPlayableAd.onCTAClick(), window.openAppStore(), mraid.open(url), window.open(url)";
+    playable["installCall"] = rule ? rule->installCall
+                                   : "the first of ExitApi.exit(), FbPlayableAd.onCTAClick(), window.openAppStore(), "
+                                     "mraid.open(url), window.open(url)";
     playable["orientation"] = orientation;
     playable["externalScripts"] = target.network == "google" ? Json::array({kExitApiUrl}) : Json::array();
     playable["storeUrls"] = Json::object({{"storeUrl", !options.storeUrl.empty()},
                                           {"iosUrl", !options.iosUrl.empty()},
                                           {"androidUrl", !options.androidUrl.empty()}});
-    playable["endCard"] = Json::object({{"title", options.endCardTitle.empty() ? p.name : options.endCardTitle},
-                                        {"text", options.endCardText},
-                                        {"buttonText", options.endCardButton.empty() ? std::string("Install") : options.endCardButton},
-                                        {"icon", !endCardIconDataUrl.empty()}});
+    playable["endCard"] =
+        Json::object({{"title", options.endCardTitle.empty() ? p.name : options.endCardTitle},
+                      {"text", options.endCardText},
+                      {"buttonText", options.endCardButton.empty() ? std::string("Install") : options.endCardButton},
+                      {"icon", !endCardIconDataUrl.empty()}});
     playable["maxSeconds"] = options.maxSeconds;
     playable["hintHand"] = options.hintHand;
     playable["installButton"] = options.installButton;
@@ -327,6 +363,15 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
     playable["checks"] = Json::array();  // the size and API checks of the network table come with their own package
     report.playable = playable;
 
+    if (target.network == "tiktok")
+        report.warnings.push_back("playable: TikTok asks for its js-sdk script at the end of <body>, before the game's "
+                                  "script. This page does not include "
+                                  "it, because its address is not in factoria's network table. Add the script tag from "
+                                  "TikTok's page before uploading.");
+    if (target.network == "mintegral")
+        report.warnings.push_back("playable: Mintegral asks for a zip laid out as name.zip > name > name.html (the "
+                                  "same name, letters, digits and "
+                                  "underscore). This export writes one html page: zip it by hand.");
     const bool needsUrl = target.network.empty() || target.network == "applovin" || target.network == "unity_ads" ||
                           target.network == "ironsource" || target.network == "moloco";
     if (needsUrl && options.storeUrl.empty() && options.iosUrl.empty() && options.androidUrl.empty())
@@ -338,10 +383,11 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
     report.format = "html";
     report.artifact = generic(page);
     report.mode = player.from;
-    report.nextSteps.push_back("Open " + generic(page) +
-                               " in a browser to try the ad: the first touch starts the sound and shows the Install button, "
-                               "and Install opens the store URL in a new tab when no ad network is there. " +
-                               std::to_string(stdfs::file_size(os_path(page), ec) / 1024) + " KB.");
+    report.nextSteps.push_back(
+        "Open " + generic(page) +
+        " in a browser to try the ad: the first touch starts the sound and shows the Install button, "
+        "and Install opens the store URL in a new tab when no ad network is there. " +
+        std::to_string(stdfs::file_size(os_path(page), ec) / 1024) + " KB.");
     return {};
 }
 
@@ -369,7 +415,8 @@ Result<void> zip_playable(const stdfs::path& outRoot, const stdfs::path& zipFile
     report.artifact = generic(zipFile);
     report.playable["zipBytes"] = ec ? 0 : bytes;
     report.nextSteps.push_back("Upload " + generic(zipFile) + " to the ad network: " + join(names, " and ") +
-                               " at the zip's root. The folder " + generic(outRoot) + " holds the same files unzipped.");
+                               " at the zip's root. The folder " + generic(outRoot) +
+                               " holds the same files unzipped.");
     return {};
 }
 

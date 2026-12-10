@@ -107,7 +107,7 @@
     var now = env.now || function () { return Date.now(); };
     var later = env.setTimeout || function (fn, ms) { return win.setTimeout(fn, ms); };
     var net = Object.prototype.hasOwnProperty.call(NETWORKS, cfg.network || '') ? NETWORKS[cfg.network || ''] : NETWORKS[''];
-    var st = { started: false, ended: false, paused: false, interactions: 0, lastTouch: -1e9, installs: 0, timerSet: false };
+    var st = { started: false, ended: false, paused: false, interactions: 0, lastTouch: -1e9, installs: 0, timerSet: false, pendingInstall: null };
     var audio = { open: false, ctxs: [] };
 
     function warn(text) { if (win.console && win.console.warn) win.console.warn('[playable] ' + text); }
@@ -239,15 +239,37 @@
       warn('no store URL: pass storeUrl (or iosUrl and androidUrl) to the export');
       return '';
     }
-    // `source` is "button" (the player pressed Install) or "script" (playable.install(): only just after a touch that is not the
-    // first one, because a store that opens by itself is what the networks reject).
-    function install(source) {
-      if (source === 'script' && (st.interactions < 2 || now() - st.lastTouch > CALL_GRACE_MS)) {
-        warn('playable.install() ignored: call it from the handler of a touch, after the first one');
-        return '';
-      }
+    // `source` is "button" (the player pressed Install) or "script" (playable.install()). The first touch never opens the store: a
+    // button pressed by it (the end card shown before any touch, whose pointerdown is touch 1 and whose click follows) is ignored. A
+    // script's call comes from the frame loop, which is not a user gesture (a browser may block window.open there): it counts only
+    // just after a touch that is not the first one, and it is queued; gesture() runs it at the end of that touch (pointerup, click
+    // or keyup), inside the gesture.
+    function run() {
       st.installs++;
       return openStore();
+    }
+    function install(source) {
+      if (source === 'script') {
+        if (st.interactions < 2 || now() - st.lastTouch > CALL_GRACE_MS) {
+          warn('playable.install() ignored: call it from the handler of a touch, after the first one');
+          return '';
+        }
+        st.pendingInstall = now();
+        return 'queued';
+      }
+      if (st.interactions < 2) return '';  // the first touch never opens the store
+      return run();
+    }
+    // The end of a touch (pointerup, click, keyup): runs the install a script asked for within the last second.
+    function gesture() {
+      if (st.pendingInstall === null) return '';
+      var asked = st.pendingInstall;
+      st.pendingInstall = null;
+      if (now() - asked > CALL_GRACE_MS) {
+        warn('playable.install() dropped: the touch ended more than a second after the call');
+        return '';
+      }
+      return run();
     }
 
     // ---- the ad's own moments
@@ -283,7 +305,7 @@
     if (net.noStorage) blockStorage();
     gateAudio();
     return {
-      state: st, whenReady: whenReady, touch: touch, end: end, install: install, gameStarted: gameStarted, pause: pause,
+      state: st, whenReady: whenReady, touch: touch, gesture: gesture, end: end, install: install, gameStarted: gameStarted, pause: pause,
       storeUrl: pickUrl
     };
   }
@@ -330,6 +352,13 @@
     } catch (e) { /* the frame loop is held anyway */ }
   }
 
+  // The hidden attribute, set as an attribute: the hint is an <svg>, whose elements have no .hidden property, so `el.hidden = false`
+  // would leave the attribute (and the [hidden] rule that hides it) in place.
+  function setShown(el, on) {
+    if (on) el.removeAttribute('hidden');
+    else el.setAttribute('hidden', '');
+  }
+
   var ui = {
     setPaused: function (p) {
       paused = p;
@@ -345,12 +374,12 @@
       var hint = cfg.hint || {};
       hintEl.style.left = Math.round((typeof hint.x === 'number' ? hint.x : 0.5) * 100) + '%';
       hintEl.style.top = Math.round((typeof hint.y === 'number' ? hint.y : 0.65) * 100) + '%';
-      hintEl.hidden = false;
+      setShown(hintEl, true);
     },
-    hideHint: function () { hintEl.hidden = true; },
-    showInstallButton: function () { installEl.hidden = false; },
-    hideInstallButton: function () { installEl.hidden = true; },
-    showEndCard: function () { endEl.hidden = false; }
+    hideHint: function () { setShown(hintEl, false); },
+    showInstallButton: function () { setShown(installEl, true); },
+    hideInstallButton: function () { setShown(installEl, false); },
+    showEndCard: function () { setShown(endEl, true); }
   };
   installEl.textContent = buttonText;
   document.getElementById('fa-end-install').textContent = buttonText;
@@ -370,13 +399,19 @@
     if (kind === 'end') core.end(result);
     else if (kind === 'install') core.install('script');
   };
-  function buy() { core.install('button'); }
+  function buy() {
+    if (core.state.interactions === 0) core.touch();  // a click that no pointerdown came before is the first touch too
+    core.install('button');
+  }
   installEl.addEventListener('click', buy);
   document.getElementById('fa-end-install').addEventListener('click', buy);
 
   // A touch is the first thing the page counts; the capture phase on the window sees it before the player and its audio unlock.
   var touchEvents = window.PointerEvent ? ['pointerdown', 'keydown'] : ['touchstart', 'mousedown', 'keydown'];
   touchEvents.forEach(function (name) { window.addEventListener(name, function () { core.touch(); }, true); });
+  // The end of a touch is where a store that playable.install() asked for opens (still inside the player's gesture).
+  var endEvents = window.PointerEvent ? ['pointerup', 'click', 'keyup'] : ['touchend', 'mouseup', 'click', 'keyup'];
+  endEvents.forEach(function (name) { window.addEventListener(name, function () { core.gesture(); }); });
   document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
   canvas.addEventListener('mousedown', function () { canvas.focus(); });
 

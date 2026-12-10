@@ -37,12 +37,17 @@ only limit that is checked is `singleFileMaxMb`. The table of networks the rules
 
 For every network:
 
-- Nothing is loaded from the network: no `fetch`, no external URL in the page (Google's `exitapi.js` tag, which Google requires, is
-  the one exception and only for `network: "google"`). The licenses of the engine code travel inside the page as a text block.
+- No `fetch` and no request of the page's own: the player, the game and the licenses of the engine code travel inside the page.
+  The only address a page holds is Google's `exitapi.js` script tag, which Google requires: it is there for `network: "google"` and
+  for no other network (the report's `externalScripts` lists it). TikTok asks for its own js-sdk script at the end of `<body>`;
+  factoria's network table does not hold its address, so the page does not include it and the export warns: add the tag from
+  TikTok's page before you upload.
 - The sound starts after the first touch (the page keeps every `AudioContext` suspended until then, and while the ad is not viewable).
 - The first touch never opens the store. The Install buttons show after it (the small one) or at the end (the end card).
-- It fits any size and both orientations (the canvas fills the frame; `orientation` of factoria.json goes into the Google meta tag
-  and TikTok's `config.json`).
+- It fits any size and both orientations (the canvas fills the frame). `display.orientation` of factoria.json (`landscape`, the
+  default when it is not set, `portrait` or `any`) goes into Google's `ad.orientation` meta tag (`landscape`, `portrait`, and
+  `portrait,landscape` for `any`) and into TikTok's `config.json` as `playable_orientation` (0 either, 1 portrait only, 2 landscape
+  only: `any` is 0).
 - With `mraid` (AppLovin, Unity Ads, ironSource and any other MRAID network): the game starts only after the `ready` event and
   when `isViewable()` is true, pauses on `viewableChange(false)` and goes on when it is viewable again, takes its size from
   `getMaxSize()` and `sizeChange`, never calls `expand`, `resize` or `close`, and installs with `mraid.open(url)`.
@@ -52,9 +57,9 @@ For every network:
 | `google` | `ExitApi.exit()`; no use of local or session storage (the game gets an in-memory stand-in); `ad.orientation` meta tag and the `exitapi.js` script tag in `<head>` | zip with `index.html` |
 | `meta` | `FbPlayableAd.onCTAClick()` | one html |
 | `applovin`, `unity_ads`, `ironsource` | `mraid.open(url)` | one html |
-| `mintegral` | `install()`, with `gameReady()` when the game starts and `gameEnd()` when it ends | one html |
+| `mintegral` | `install()`, with `gameReady()` when the game starts and `gameEnd()` when it ends | one html. The network's table asks for a zip laid out as `name.zip > name > name.html` (same names; letters, digits and underscore): zip it by hand, the export warns |
 | `vungle` | `parent.postMessage('download', '*')`; `'complete'` when the game ends | one html |
-| `tiktok` | `window.openAppStore()` | zip with `index.html` and `config.json` (`playable_orientation`) |
+| `tiktok` | `window.openAppStore()` | zip with `index.html` and `config.json` (`playable_orientation`); its js-sdk script tag is yours to add (see above) |
 | `moloco`, none | the first of `ExitApi.exit()`, `FbPlayableAd.onCTAClick()`, `window.openAppStore()`, `mraid.open(url)` that exists, else `window.open(url)` in a new tab (what you get opening the file in a browser) | one html |
 
 Some of these rules come from third-party descriptions and not from the networks' own pages (`unverified` in the table:
@@ -69,8 +74,12 @@ playable.end("won");   // the game is over: "won" (default) or "lost"; the page 
 playable.install();    // the player pressed a button in your game that means "install"
 ```
 
-`playable.install()` opens the store only when it runs from the handler of a touch that is not the first one (within a second of
-it): a store that opens by itself is what the networks reject. Otherwise the page logs a warning and does nothing. The calls are
+`playable.install()` counts only when the game calls it within a second of a touch that is not the first one: a store that opens
+by itself is what the networks reject, and otherwise the page logs a warning and does nothing. The call runs in the game's frame,
+which a browser does not treat as the player's own action (it may block a new tab opened there), so the page queues it and opens
+the store when that touch ends (pointer up, click or key up). A touch that ends more than a second after the call drops it.
+The Install buttons of the page work the same way: a button pressed by the first touch of the ad, for instance the end card of a
+game that ended before anybody touched it, does not open the store. The calls are
 harmless no-ops in a native build, in the editor and in `factoria run`; a headless run or test records them
 (`game.playableEvents()`).
 

@@ -771,8 +771,9 @@ void app_vibrate(float seconds) { mobile_vibrate(seconds); }
 #if defined(__EMSCRIPTEN__)
 // clang-format off
 EM_JS(void, fa_web_playable_event, (int install, int won), {
-    if (typeof window.faPlayable === 'function') {
-        try { window.faPlayable(install ? 'install' : 'end', install ? '' : (won ? 'won' : 'lost')); }
+    // Quoted: the page (platforms/web/playable.html) defines window.faPlayable, and Closure renames what it does not see defined.
+    if (typeof window['faPlayable'] === 'function') {
+        try { window['faPlayable'](install ? 'install' : 'end', install ? '' : (won ? 'won' : 'lost')); }
         catch (e) { console.warn('faPlayable: ' + e); }
     }
 });

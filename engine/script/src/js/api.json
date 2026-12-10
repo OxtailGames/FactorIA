@@ -3033,7 +3033,7 @@
       },
       {
        "sig": "install(): void",
-       "doc": "Asks the ad page to open the store, as its Install button does. Ad networks forbid a store opening nobody asked for, so the page honours it only within one second of a touch that is not the first one of the ad (call it from the handler of a button the player pressed); otherwise it ignores it and logs a console warning. Does nothing outside the page of `factoria export --platform playable`; a test reads the request with game.playableEvents()."
+       "doc": "Asks the ad page to open the store, as its Install button does. Ad networks forbid a store opening nobody asked for, so the page honours it only when it is called within one second of a touch that is not the first one of the ad (call it from the handler of a button the player pressed); otherwise it ignores it and logs a console warning. A game script runs in the page's frame loop, which is not the player's own action (a browser may block a new tab opened there), so the page queues the request and opens the store when that touch ends (pointer up, click or key up); a touch that ends more than a second after the call drops it. Does nothing outside the page of `factoria export --platform playable`; a test reads the request with game.playableEvents()."
       }
      ]
     },
