@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common.h"  // tools/cli/src: Session, run_project_tests
+#include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/tooling/graphics_settings.h"
@@ -522,6 +523,92 @@ TEST_CASE("project.add_menu_kit: a file the game edited stays unless overwrite i
     CHECK(read_text(script) == kit);
     CHECK(read_json(stdfs::path(dir) / "locales" / "en.json")["credits"]["madeWith"] ==
           "Built with love");  // still the game's
+}
+
+namespace {
+std::string status_of(const fa::Json& st, const std::string& file) {
+    for (const fa::Json& f : st["files"])
+        if (f.value("file", "") == file) return f.value("status", "");
+    return "(absent)";
+}
+std::string edit_of(const fa::Json& st, const std::string& file) {
+    for (const fa::Json& f : st["files"])
+        if (f.value("file", "") == file) return f.value("edit", "");
+    return "";
+}
+std::string sha_of(const std::string& text) {
+    return fa::crypto::hex_encode(fa::crypto::sha256(fa::crypto::as_bytes(text)));
+}
+}  // namespace
+
+TEST_CASE("project.add_menu_kit: the lock records what it wrote and menu_kit_status says who changed each file") {
+    const std::string dir = new_game("status");
+    const fa::Json r = add(dir, {"credits"});
+    CHECK(r.value("manifest", "") == "menu-kit.lock.json");
+    const stdfs::path lockPath = stdfs::path(dir) / "menu-kit.lock.json";
+    fa::Json lock = read_json(lockPath);
+    CHECK(lock["format"] == "factoria.menu-kit/1");
+    CHECK(lock["files"].contains("scripts/ui/credits.js"));
+    CHECK(lock["files"]["scripts/ui/credits.js"] ==
+          sha_of(read_text(stdfs::path(dir) / "scripts" / "ui" / "credits.js")));
+    CHECK(lock["parts"].is_array());
+
+    const std::string file = "scripts/ui/credits.js";
+    const stdfs::path script = stdfs::path(dir) / "scripts" / "ui" / "credits.js";
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(st["manifest"] == true);
+    CHECK(status_of(st, file) == "unchanged");
+    CHECK(st["attention"] == 0);
+
+    // A second run changes nothing, not even the lock.
+    const std::string lockText = read_text(lockPath);
+    add(dir, {"credits"});
+    CHECK(read_text(lockPath) == lockText);
+
+    // The game edits the file (also with CRLF endings: the compare ignores them).
+    const std::string kit = read_text(script);
+    write_text(script, kit + "// mine\n");
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "game_changed");
+    CHECK(fa::menu_kit_status(dir)["attention"] == 0);
+
+    // The kit "changed": the lock remembers an older text and the game still has it.
+    lock["files"][file] = sha_of("an older kit text\n");
+    write_text(script, "an older kit text\r\n");
+    write_text(lockPath, lock.dump(2));
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "kit_changed");
+    CHECK(st["attention"] == 1);
+    CHECK_FALSE(edit_of(st, file).empty());
+
+    // Both changed.
+    write_text(script, "the game's own text\n");
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "both_changed");
+    CHECK(edit_of(st, file).find("merge by hand") != std::string::npos);
+
+    // The game already took the kit's text: unchanged. Deleted: not_added.
+    write_text(script, kit);
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "unchanged");
+    stdfs::remove(script);
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "not_added");
+}
+
+TEST_CASE("menu_kit_status: a copy without a lock says identical or differs, and why it cannot tell more") {
+    const std::string dir = new_game("nolock");
+    add(dir, {"credits"});
+    stdfs::remove(stdfs::path(dir) / "menu-kit.lock.json");
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(st["manifest"] == false);
+    CHECK(status_of(st, "scripts/ui/credits.js") == "identical");
+    CHECK(st["note"].get<std::string>().find("cannot tell") != std::string::npos);
+    CHECK(st["attention"] == 0);
+    const stdfs::path script = stdfs::path(dir) / "scripts" / "ui" / "credits.js";
+    write_text(script, read_text(script) + "// mine\n");
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, "scripts/ui/credits.js") == "differs");
+    CHECK(st["attention"] == 1);
+    // A game that never copied the kit has nothing to report.
+    CHECK(fa::menu_kit_status(new_game("nokit"))["files"].empty());
 }
 
 TEST_CASE("project.add_menu_kit: an unknown part says which parts exist; the command is registered with documented "

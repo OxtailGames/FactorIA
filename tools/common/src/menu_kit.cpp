@@ -9,6 +9,8 @@
 #include <map>
 #include <set>
 
+#include "fa/core/build_info.h"
+#include "fa/core/crypto.h"
 #include "fa/core/strings.h"
 #include "fa/scene/serialize.h"
 #include "fa/tooling/bundle.h"
@@ -147,6 +149,56 @@ std::string apply_kit_markers(const std::string& text, const std::set<std::strin
     return out;
 }
 
+// One kit file as a game gets it: scripts with the kit markers of the wanted parts applied, scenes and prefabs pruned of
+// the entities of parts that are not wanted and written in the canonical layout. add_menu_kit writes this text and
+// menu_kit_status compares against it, so both always speak of the same bytes.
+struct KitText {
+    std::string text;
+    Json doc;  // the pruned scene or prefab; null for other files
+    bool scene = false;
+};
+
+Result<KitText> kit_text(const Part& part, const std::string& rel, const std::set<std::string>& wanted) {
+    auto source = bundled_read(std::string(kKitRoot) + rel);
+    if (!source)
+        return err("the kit file " + rel + " is missing from this build of factoria", "This is a packaging bug.");
+    KitText out;
+    out.text = *source;
+    out.scene = is_scene_or_prefab_file(rel);
+    if (!out.scene && rel.size() > 3 && rel.compare(rel.size() - 3, 3, ".js") == 0)
+        out.text = apply_kit_markers(out.text, wanted);
+    if (out.scene) {
+        auto doc = parse_json(*source, rel);
+        if (!doc.ok()) return err(doc.error().message, "This is a bug in the kit.");
+        out.doc = *doc;
+        std::set<std::string> drop;
+        for (const auto& [optional, ids] : part.prunes)
+            if (!wanted.count(optional)) drop.insert(ids.begin(), ids.end());
+        if (!drop.empty()) prune_entities(out.doc, drop);
+        out.text = dump_scene_json(out.doc);
+    }
+    return out;
+}
+
+// kit.json's optional "version": a number or text the kit's maintainers raise when they change a file; "" when absent.
+std::string kit_version() {
+    auto text = bundled_read(std::string(kKitRoot) + "kit.json");
+    if (!text) return {};
+    const Json doc = Json::parse(*text, nullptr, false);
+    if (!doc.is_object() || !doc.contains("version")) return {};
+    const Json& v = doc["version"];
+    return v.is_string() ? v.get<std::string>() : v.is_number() ? v.dump() : std::string();
+}
+
+constexpr const char* kManifestFile = "menu-kit.lock.json";
+constexpr const char* kManifestFormat = "factoria.menu-kit/1";
+
+// sha-256 of the text without carriage returns (a game checked out with CRLF is the same file).
+std::string text_hash(const std::string& text) {
+    const std::string plain = without_cr(text);
+    return crypto::hex_encode(crypto::sha256(crypto::as_bytes(plain)));
+}
+
 std::string base_language(const std::string& tag) { return tag.substr(0, tag.find('-')); }
 
 }  // namespace
@@ -221,27 +273,14 @@ Result<Json> add_menu_kit(const MenuKitOptions& o) {
     for (const Part* p : selected) partNames.push_back(p->name);
 
     // ---- files
+    std::map<std::string, std::string> recorded;  // file -> hash of the kit text the game has now (menu-kit.lock.json)
     for (const Part* p : selected) {
         for (const std::string& rel : p->files) {
-            auto source = bundled_read(std::string(kKitRoot) + rel);
-            if (!source)
-                return err(who + "the kit file " + rel + " is missing from this build of factoria",
-                           "This is a packaging bug.");
-            std::string text = *source;
-            const bool scene = is_scene_or_prefab_file(rel);
-            if (!scene && rel.size() > 3 && rel.compare(rel.size() - 3, 3, ".js") == 0)
-                text = apply_kit_markers(text, wanted);
-            Json sourceDoc;
-            if (scene) {
-                auto doc = parse_json(*source, rel);
-                if (!doc.ok()) return err(who + doc.error().message, "This is a bug in the kit.");
-                sourceDoc = *doc;
-                std::set<std::string> drop;
-                for (const auto& [optional, ids] : p->prunes)
-                    if (!wanted.count(optional)) drop.insert(ids.begin(), ids.end());
-                if (!drop.empty()) prune_entities(sourceDoc, drop);
-                text = dump_scene_json(sourceDoc);
-            }
+            auto kitFile = kit_text(*p, rel, wanted);
+            if (!kitFile.ok()) return err(who + kitFile.error().message, kitFile.error().hint);
+            const std::string& text = kitFile->text;
+            const bool scene = kitFile->scene;
+            const Json& sourceDoc = kitFile->doc;
             const stdfs::path target = dir / rel;
             const bool exists = stdfs::exists(target, ec);
             if (exists) {
@@ -253,6 +292,7 @@ Result<Json> add_menu_kit(const MenuKitOptions& o) {
                 }
                 if (same) {
                     unchanged.push_back(rel);
+                    recorded[rel] = text_hash(text);  // the game's file is the kit's: that is the baseline
                     continue;
                 }
                 if (!o.overwrite) {
@@ -265,6 +305,7 @@ Result<Json> add_menu_kit(const MenuKitOptions& o) {
             std::string e;
             if (!tooling_detail::write_file(target, text, &e)) return err(who + e);
             (exists ? overwritten : added).push_back(rel);
+            recorded[rel] = text_hash(text);
         }
     }
 
@@ -402,6 +443,35 @@ Result<Json> add_menu_kit(const MenuKitOptions& o) {
                            Json::parse(a.bindings).dump() + "); " + a.who + " reads it.");
     }
 
+    // ---- the manifest: what this run wrote, so a later run can tell who changed a file (menu_kit_status)
+    {
+        Json previous = Json::object();
+        if (auto text = tooling_detail::read_file(dir / kManifestFile)) {
+            Json parsed = Json::parse(*text, nullptr, false);
+            if (parsed.is_object() && parsed.value("format", "") == kManifestFormat) previous = std::move(parsed);
+        }
+        std::set<std::string> allParts(wanted);
+        Json files = Json::object();
+        if (previous.contains("parts") && previous["parts"].is_array())
+            for (const Json& n : previous["parts"])
+                if (n.is_string()) allParts.insert(n.get<std::string>());
+        if (previous.contains("files") && previous["files"].is_object()) files = previous["files"];
+        for (const auto& [file, hash] : recorded) files[file] = hash;
+        Json manifest = Json::object({{"format", kManifestFormat},
+                                      {"engine", engine_version()},
+                                      {"parts", Json(std::vector<std::string>(allParts.begin(), allParts.end()))},
+                                      {"files", files}});
+        if (const std::string version = kit_version(); !version.empty()) manifest["kitVersion"] = version;
+        // A run that records nothing new leaves the lock as it was (the engine version in it stays that of the last write).
+        const bool same = previous.contains("files") && previous["files"] == files &&
+                          previous.value("parts", Json()) == manifest["parts"];
+        std::string e;
+        if (!same && !tooling_detail::write_file(dir / kManifestFile, dump_json(manifest) + "\n", &e))
+            return err(who + e,
+                       "The kit files above were written; fix the folder's permissions and run the command again.");
+        result["manifest"] = kManifestFile;
+    }
+
     Json next = Json::array();
     if (wanted.count("main-menu"))
         next.push_back(
@@ -445,6 +515,124 @@ Result<Json> add_menu_kit(const MenuKitOptions& o) {
     result["settings"] = settings;
     result["nextSteps"] = next;
     return result;
+}
+
+Json menu_kit_status(const std::string& projectDir) {
+    Json out = Json::object({{"manifest", false}, {"files", Json::array()}, {"attention", 0}});
+    if (projectDir.empty()) return out;
+    const stdfs::path dir = stdfs::path(projectDir);
+    auto kit = load_parts();
+    if (!kit.ok()) {
+        out["note"] = "The menu kit cannot be read: " + kit.error().message;
+        return out;
+    }
+    // The manifest, when the game has a readable one: the parts and the baseline hash of every file.
+    std::set<std::string> wanted;
+    std::map<std::string, std::string> baseline;
+    if (auto text = tooling_detail::read_file(dir / kManifestFile)) {
+        const Json m = Json::parse(*text, nullptr, false);
+        if (m.is_object() && m.value("format", "") == kManifestFormat) {
+            out["manifest"] = true;
+            if (m.contains("engine") && m["engine"].is_string()) out["engine"] = m["engine"];
+            if (m.contains("kitVersion")) out["kitVersion"] = m["kitVersion"];
+            if (m.contains("parts") && m["parts"].is_array())
+                for (const Json& n : m["parts"])
+                    if (n.is_string()) wanted.insert(n.get<std::string>());
+            if (m.contains("files") && m["files"].is_object())
+                for (auto it = m["files"].begin(); it != m["files"].end(); ++it)
+                    if (it->is_string()) baseline[it.key()] = it->get<std::string>();
+        }
+    }
+    const bool hasManifest = out["manifest"].get<bool>();
+    if (!hasManifest) {
+        for (const Part& p : *kit) wanted.insert(p.name);
+        out["note"] =
+            std::string("This game has no ") + kManifestFile +
+            " (a copy made before the kit wrote one), so it cannot tell whether the kit or the game changed a file: "
+            "each existing kit file is `identical` to the current kit or `differs` from it. Run project.add_menu_kit "
+            "once (it adds the lock for files that are identical) to start keeping the record.";
+    }
+    out["parts"] = Json(std::vector<std::string>(wanted.begin(), wanted.end()));
+    Json files = Json::array();
+    int attention = 0;
+    std::set<std::string> seen;
+    for (const Part& p : *kit) {
+        if (!wanted.count(p.name)) continue;
+        for (const std::string& rel : p.files) {
+            if (!seen.insert(rel).second) continue;
+            auto kitFile = kit_text(p, rel, wanted);
+            if (!kitFile.ok()) continue;  // a packaging bug; add_menu_kit reports it
+            const stdfs::path target = dir / rel;
+            std::error_code ec;
+            const bool exists = stdfs::is_regular_file(target, ec);
+            const auto recordedIt = baseline.find(rel);
+            if (!hasManifest && !exists) continue;                                 // nothing copied, nothing to report
+            if (hasManifest && recordedIt == baseline.end() && !exists) continue;  // never added (a part not asked for)
+            std::string status, edit;
+            if (!exists) {
+                status = "not_added";
+                edit = "The game does not have it (deleted, or never copied). project.add_menu_kit {\"parts\":[\"" +
+                       p.name + "\"]} copies it again.";
+            } else {
+                const std::string current = tooling_detail::read_file(target).value_or("");
+                const std::string kitHash = text_hash(kitFile->text);
+                std::string gameHash = text_hash(current);
+                if (kitFile->scene && gameHash != kitHash) {
+                    auto doc = parse_json(current, rel);
+                    if (doc.ok() && *doc == kitFile->doc) gameHash = kitHash;  // same data in another layout
+                }
+                const std::string guide = "docs.read {\"name\":\"menu-kit/" + rel + "\"} shows the kit's file";
+                if (!hasManifest) {
+                    status = gameHash == kitHash ? "identical" : "differs";
+                    if (status == "differs")
+                        edit =
+                            "It differs from the kit's file, and without a lock nobody can say which side changed it. "
+                            "Compare them (" +
+                            guide +
+                            ") and keep what you want; project.add_menu_kit "
+                            "{\"overwrite\":true} would replace your copy.";
+                } else if (recordedIt == baseline.end()) {
+                    // The game has the file but the lock never recorded it (skipped while the game had its own).
+                    status = gameHash == kitHash ? "unchanged" : "game_changed";
+                    if (status == "game_changed")
+                        edit = "The lock has no record of it; it differs from the kit's file, so it counts as the "
+                               "game's. " +
+                               guide + ".";
+                } else {
+                    const bool gameChanged = gameHash != recordedIt->second;
+                    const bool kitChanged = kitHash != recordedIt->second;
+                    if (gameHash == kitHash)
+                        status = "unchanged";  // the game already has the kit's current text
+                    else if (gameChanged && kitChanged)
+                        status = "both_changed";
+                    else if (kitChanged)
+                        status = "kit_changed";
+                    else
+                        status = "game_changed";
+                    if (status == "kit_changed")
+                        edit = "The kit changed this file and the game did not: project.add_menu_kit "
+                               "{\"parts\":[\"" +
+                               p.name +
+                               "\"],\"overwrite\":true} replaces it (it replaces every file "
+                               "of that part the game changed too).";
+                    else if (status == "both_changed")
+                        edit = "Both changed: merge by hand. Read the kit's file (" + guide +
+                               ") and copy what you want into the game's file; the lock keeps the old baseline, so the "
+                               "file "
+                               "stays both_changed until it equals the kit's (overwrite replaces it with the kit's).";
+                    else if (status == "game_changed")
+                        edit = "Only the game changed it; nothing to do.";
+                }
+            }
+            if (status == "kit_changed" || status == "both_changed" || status == "differs") ++attention;
+            Json entry = Json::object({{"file", rel}, {"status", status}, {"part", p.name}});
+            if (!edit.empty()) entry["edit"] = edit;
+            files.push_back(std::move(entry));
+        }
+    }
+    out["files"] = std::move(files);
+    out["attention"] = attention;
+    return out;
 }
 
 void register_menu_kit_commands(CommandRegistry& registry, const std::string& projectDir) {

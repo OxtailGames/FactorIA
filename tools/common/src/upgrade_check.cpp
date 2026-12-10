@@ -13,6 +13,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/tooling/api_export.h"
+#include "fa/tooling/menu_kit.h"
 #include "js_scan.h"
 #include "project_refs.h"
 #include "util.h"
@@ -477,13 +478,16 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
             if (!u.removedIn.empty()) it["removedIn"] = u.removedIn;
         }
     const int breaking = c.breaking, deprecatedCount = c.deprecatedCount;
+    Json menuKit = menu_kit_status(options.projectDir);
+    const int kitAttention = menuKit.value("attention", 0);
+    menuKit.erase("attention");
 
     Json report = Json::object();
     report["from"] = from;
     report["to"] = to;
     report["installed"] = installed;
     report["summary"] =
-        Json::object({{"breaking", breaking}, {"new", added}, {"deprecated", deprecatedCount}, {"kit", 0}});
+        Json::object({{"breaking", breaking}, {"new", added}, {"deprecated", deprecatedCount}, {"kit", kitAttention}});
     report["components"] = Json::array();
     report["commands"] = Json::array();
     report["script"] = Json::array();
@@ -491,7 +495,7 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
         Json& target = report[key.first];
         target.push_back(std::move(it));
     }
-    report["menuKit"] = Json::object({{"files", Json::array()}});
+    report["menuKit"] = std::move(menuKit);
     // The edits in file order (scenes, prefabs, scripts, hooks as the walk met them are sorted per kind of file).
     std::stable_sort(c.edits.begin(), c.edits.end(), [](const Json& a, const Json& b) {
         const std::string fa = a.value("file", ""), fb = b.value("file", "");
@@ -515,6 +519,19 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
     if (c.editsDropped > 0)
         next.push_back("The list stops at " + std::to_string(kMaxEdits) + " edits (" + std::to_string(c.editsDropped) +
                        " more, still counted in `summary`): fix these and run project.upgrade_check again");
+    for (const Json& f : report["menuKit"]["files"]) {
+        const std::string status = f.value("status", "");
+        if (status == "kit_changed")
+            next.push_back("Menu kit: " + f.value("file", "") +
+                           " changed in the kit and not in the game: " + f.value("edit", ""));
+        else if (status == "both_changed")
+            next.push_back("Menu kit: " + f.value("file", "") +
+                           " changed in the kit and in the game: merge by hand with "
+                           "docs.read {\"name\":\"menu-kit/" +
+                           f.value("file", "") + "\"}");
+    }
+    if (report["menuKit"].contains("note") && kitAttention > 0)
+        next.push_back("Menu kit: " + report["menuKit"].value("note", ""));
     if (!c.skipped.empty())
         next.push_back("Some files could not be read (`skipped`: " + std::to_string(c.skipped.size()) +
                        "): fix them (`factoria validate` shows where) and run project.upgrade_check again");
@@ -540,7 +557,11 @@ void register_upgrade_commands(CommandRegistry& registry, const std::string& pro
         "(default: "
         "the installed engine) and reports what the game meets. Never edits the project. Returns {from, to, installed, "
         "summary{breaking, new, deprecated, kit}, components[], commands[], script[], menuKit{files[{file, status, "
-        "edit}]}, edits[], nextSteps[], truncated?}. components[], commands[] and script[] list items {name, kind, "
+        "edit}]}, edits[], nextSteps[], truncated?}. menuKit is the copy status of the menu kit (project.add_menu_kit "
+        "records what it wrote in menu-kit.lock.json): per file unchanged, kit_changed, game_changed, both_changed or "
+        "not_added, or identical / differs for a copy made before the lock; summary.kit counts the files to look at "
+        "(docs/MENUS.md, \"Update a copy when the kit changes\")." FA_COMMAND_DETAILS
+        "components[], commands[] and script[] list items {name, kind, "
         "since, "
         "use?, removedIn?, edits[]}: kind `added` or `field_added` (new after `from` up to `to`: nothing to do), "
         "`deprecated` (still works), `removed` (gone or about to be: the game must change) or `unknown_field` (a scene "
