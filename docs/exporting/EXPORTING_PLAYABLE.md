@@ -159,6 +159,19 @@ that has the content still runs: the 2D part draws, and what needs a cut feature
 - Kept: 2D lights, 2D global illumination, 2D shadows, 2D water, bloom and the colour filters. The cost and overdraw debug views are
   mesh passes, so the slim player has none of them.
 
+## What the slim physics and script API leave out
+
+The slim player has no 3D physics or 3D meshes: the same profile decides in physics and in the script natives.
+
+- `Physics3D`: `Physics` builds no 3D back-end (no 3D bodies, colliders, joints, character controllers, height fields or 3D
+  navigation meshes), so a `RigidBody3D` never moves, a 3D query answers nothing and `nav.bake` gives the "not in this player" error.
+  2D physics, 2D casts and the tile navigation (`nav.findTilePath`, grids, flow fields) stay.
+- Script natives of a cut feature stay installed under their names but throw the teaching error ("physics.raycast3d() is not in this
+  player: the 'playable' profile has no 3D physics ...", never a `TypeError`): `physics.raycast3d`, `raycast3dAll`, `overlapSphere`,
+  `moveCharacter`, `shapeCast` with 3D vectors, `nav.findPath`, `nav.findPaths` and `nav.bake` (`Physics3D`); `mesh.create`,
+  `update`, `destroy`, `list` and `save`, and the `mesh.exists()` and `Mesh.alive` that read the mesh store through the same native (`Mesh3D`). `physics.raycast` with 3D vectors needs `raycast3d` too. The list is
+  `script_native_features()` (`fa/script/native_features.h`).
+
 ## From the game's scripts
 
 ```js
