@@ -358,6 +358,8 @@ without cross-origin isolation headers), with the ad wrapper around the game: MR
 end card, an Install button and a hint hand. Its options and what the page does for each network are in
 [Playable ads](EXPORTING_PLAYABLE.md). It carries the small web player (`web-playable`, with no 3D or physics 3D) when one is
 installed or built, and the full one, with a warning, otherwise ([which player](EXPORTING_PLAYABLE.md#which-player-the-page-carries));
-a `web` export never takes the small one. The full web player is far bigger than most ad networks allow. The per-network size and API
-checks come in the report later (`playable.checks` is empty for now), and today the only limit that is checked is
-`singleFileMaxMb`, so the page can be over a network's limit and the export does not say so.
+a `web` export never takes the small one. The full web player is far bigger than most ad networks allow. The report's `playable.checks` holds the per-network size and API
+findings ([Checks per network](EXPORTING_PLAYABLE.md#checks-per-network)). Before anything is built, the export also reads the game
+against the small player: a 3D component in a scene or prefab, a script that calls a command or a script native of a cut feature
+stops it with the file and the JSON pointer or line ([What the export checks](EXPORTING_PLAYABLE.md#what-the-export-checks)); a `web`
+export of the same game is not checked.

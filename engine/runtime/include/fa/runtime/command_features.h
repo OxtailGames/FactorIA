@@ -2,7 +2,8 @@
 //
 // One static table, the single source for the guards of register_builtin_commands (a profile without the feature leaves the
 // command out and marks its name unavailable, so a call answers the teaching "not in this player" error) and for the export
-// check of a game against the playable player (tools/common), which runs in a CLI that has every command registered and so
+// check of a game against the playable player (tools/common/src/export_playable_features.cpp reads it for the `fa.call("name")`
+// literals of the shipped scripts), which runs in a CLI that has every command registered and so
 // cannot learn this from registration.
 #pragma once
 
@@ -15,12 +16,13 @@ namespace fa {
 
 // A command the profile leaves out when `feature` is not in it.
 struct CommandFeature {
-    std::string_view name;  // a command name ("game.screenshot"), or a prefix that ends in '.' ("compute.") for the whole group
+    std::string_view
+        name;  // a command name ("game.screenshot"), or a prefix that ends in '.' ("compute.") for the whole group
     Feature feature;
 };
 
-// Every command (or command group) of the runtime that needs a feature, sorted by feature then name. A command that is not in
-// the table works in every profile. Add a command that belongs to a feature here, then guard its registration with
+// Every command (or command group) of the runtime that needs a feature, in blocks of one feature (each block sorted by name). A
+// command that is not in the table works in every profile. Add a command that belongs to a feature here, then guard its registration with
 // feature_on(player_features(), <feature>) in register_builtin_commands.
 std::span<const CommandFeature> command_features();
 

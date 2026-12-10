@@ -343,6 +343,13 @@ Result<void> finish_playable(const ExportOptions& options, const PlayableTarget&
 // With options.strict and a named network: the error to return when a finding of that network has severity error (the table and the
 // findings are in its message; the files stay on disk). Empty otherwise.
 std::optional<Error> playable_strict_error(const ExportOptions& options, const ExportReport& report);
+// (export_playable_features.cpp) A playable ad runs on the small web player: reads the scenes and prefabs of `files` (what
+// collect_game_files found, project-relative and sorted) for components, the shipped scripts for fa.call names and script natives
+// that need a feature the 'playable' profile lacks (the tables of component_features(), command_features(),
+// script_native_features()), and factoria.json for settings that do nothing there. An error lists each finding with file and JSON
+// pointer or line; a setting that only does nothing is a warning appended to `warnings`.
+Result<void> check_playable_features(const Project& p, const std::vector<std::string>& files,
+                                     std::vector<std::string>& warnings);
 
 // The pieces of the single-file page that the playable page (export_playable.cpp) builds from too (export_web.cpp).
 // Replaces {{name}} in one pass; names without a value stay as they are and are listed in `unknown`.

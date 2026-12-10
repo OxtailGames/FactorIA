@@ -1203,6 +1203,17 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         if (player_features().has(Feature::Terrain))
             I.streamer =
                 std::make_unique<WorldStreamer>(I.world, *I.loader);  // the cells of a StreamedWorld (world_streamer.h)
+        else if (I.project.floatingOrigin.enabled) {
+            // The rebase belongs to the Terrain feature (run_frame skips it): say so, instead of a setting that does nothing.
+            const std::string problem =
+                "world.floatingOrigin: floating origin is not in this player (the 'playable' profile has no " +
+                std::string(FeatureSet::doc(Feature::Terrain)) +
+                "), so factoria.json \"enabled\": true does nothing here. Export with the full web player (platform "
+                "web) "
+                "or set it to false.";
+            FA_WARN("engine", "{}", problem);
+            I.startupProblems.push_back(problem);
+        }
     }
     // Screenshots the engine named itself (game.screenshot without a path) pile up over a long session: drop the old ones.
     if (!dir.empty()) prune_screenshots(fs::path_from_utf8(dir));

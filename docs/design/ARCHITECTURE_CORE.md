@@ -233,6 +233,20 @@ one definition of that, shared by the player, the CLI's export checks and the te
   `update_spring_bones`, `update_videos`, the world streamer, `auto_rebase_origin`, native plugins, the validator gates) are guarded
   in `Engine::run_frame` and `Engine::init` with `player_features().has(F)`. `scene.set_component` and the other commands that take a
   component name answer `feature_unavailable` for a component the scene table marks unavailable.
+- **The three static tables and who reads them.** A cut feature is named in three places that do not depend on what is registered,
+  so a process that registers everything (the CLI) can still say what the small player lacks: `component_features()`
+  (`fa/scene/component_features.h`, name -> Feature of a component, plus `component_unavailable_error`, the one wording of the
+  error the scene loader and the export share), `command_features()` / `command_feature_of()`
+  (`fa/runtime/command_features.h`, a command or a `.` prefix -> Feature) and `script_native_features()`
+  (`fa/script/native_features.h`, a script native -> Feature and the call as a game writes it). The player reads them to guard
+  registration and to stub the natives; `factoria export --platform playable` reads them in
+  `tools/common/src/export_playable_features.cpp` (called from `make_plan` after the project loads): the `components` keys of the
+  scenes and prefabs that ship (entities, children, prefab overrides: `<file>#/entities/N/components/NAME`), the literal
+  `fa.call("name")` and the native calls of the shipped scripts (`<file>:line:col`), and `world.floatingOrigin.enabled` (a
+  warning; the player lists it as a startup problem, `Engine::init`). It builds no second `TypeRegistry` and loads no `World`.
+  What it cannot see from a name (a field of a component that is in the player but needs a 3D feature) is listed in
+  docs/exporting/EXPORTING_PLAYABLE.md, "What the export checks". The table of a new component, command or native is therefore
+  also the export check of it: a test per table keeps each one equal to the registration.
 - **Adding a Feature.** Append it to the enum (the order is the bit), raise `kFeatureCount`, add its line to `kFeatureTable` in
   `features.cpp` (name = the enumerator, doc = a noun phrase) and decide whether `playable()` carries it (if so, change
   `FA_FEATURES_PLAYABLE_MASK` in `cmake/FactoriaFeatures.cmake` with it: the test "the profile of this build" fails in a playable
