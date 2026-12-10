@@ -415,6 +415,9 @@ void register_terrain_commands(
     Engine& engine,
     Engine::Impl&
         impl);  // terrain_commands.cpp: tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
+void register_tilemap_edit_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // tilemap_edit_commands.cpp: tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy
 void register_world_commands(
     Engine& engine,
     Engine::Impl&
