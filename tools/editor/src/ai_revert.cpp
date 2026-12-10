@@ -139,6 +139,12 @@ void Editor::ai_note_files(const std::string& chatId, const std::vector<std::str
     if (run->folderLocks.load()) aiLocks_.take_free(chatId, files);
 }
 
+// The tilemap commands that change the live world (tilemap.copy only reads).
+static bool is_tilemap_edit(const std::string& name) {
+    return name == "tilemap.set_tile" || name == "tilemap.set_tiles" || name == "tilemap.fill" || name == "tilemap.stamp" ||
+           name == "tilemap.paint_terrain" || name == "tilemap.retile";
+}
+
 void Editor::ai_note_files(const std::string& chatId, const std::string& name, const Json& args,
                            const std::vector<std::string>& files) {
     ai_note_files(chatId, ai_lock_entries(name, args, files));
@@ -147,7 +153,7 @@ void Editor::ai_note_files(const std::string& chatId, const std::string& name, c
 std::vector<std::string> Editor::ai_command_files(const std::string& name, const Json& args, const Json& result) {
     if (name == "scene.load" || name == "scene.reload")
         return {};  // swaps the whole scene: its "path" is read, not written
-    const bool editsWorld = (name.rfind("scene.", 0) == 0 || name == "tilemap.set_tile") && name != "scene.save" &&
+    const bool editsWorld = (name.rfind("scene.", 0) == 0 || is_tilemap_edit(name)) && name != "scene.save" &&
                             command_edits_scene(name, args);
     const CommandInfo* info = engine_ ? engine_->commands().info(name) : nullptr;
     return command_touched_files(name, args, result, false, editsWorld, scenePath_, projectDir_,
@@ -265,7 +271,7 @@ void Editor::ai_note_command(const std::string& chatId, const std::string& name,
     // A command that changes the world (not one that only writes files, nor one that swaps the whole scene).
     if (name == "scene.load" || name == "scene.reload")
         return;  // swaps the whole scene: its "path" is read, not written
-    const bool editsWorld = (name.rfind("scene.", 0) == 0 || name == "tilemap.set_tile") && name != "scene.save" &&
+    const bool editsWorld = (name.rfind("scene.", 0) == 0 || is_tilemap_edit(name)) && name != "scene.save" &&
                             name != "scene.load" && name != "scene.reload" && command_edits_scene(name, args);
     if (editsWorld) ai_run_of(chatId)->sceneEdited = true;
     ai_note_files(chatId, name, args,
