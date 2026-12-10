@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 
 #include "fa/core/compress.h"
 #include "fa/core/strings.h"
@@ -178,6 +179,8 @@ Json data_of(const XmlNode& holder) {
             const std::string* g = t->attr("gid");
             double d = 0;
             if (g) parse_double(*g, d);
+            if (!(d >= 0)) d = 0;
+            if (d > 4294967295.0) d = 4294967295.0;
             gids.push_back(static_cast<std::int64_t>(d));
         }
     if (hasTiles) return gids;
@@ -420,6 +423,7 @@ private:
         Json doc;
         if (ext == ".tsx" || ext == ".tx" || ext == ".tmx") {
             XmlLimits xl;
+            xl.maxNodes = 1u << 20;
             xl.maxBytes =
                 static_cast<std::size_t>(std::min<std::uint64_t>(ctx_.options().limits.maxFileBytes, ~std::size_t(0)));
             auto xml = parse_xml(*text, path, xl);
@@ -482,8 +486,8 @@ private:
         ts.className = jstr(t, "class");
         ts.tileWidth = jint(t, "tilewidth");
         ts.tileHeight = jint(t, "tileheight");
-        ts.margin = std::max(0, jint(t, "margin"));
-        ts.spacing = std::max(0, jint(t, "spacing"));
+        ts.margin = std::clamp(jint(t, "margin"), 0, 65536);
+        ts.spacing = std::clamp(jint(t, "spacing"), 0, 65536);
         ts.columns = jint(t, "columns");
         ts.tileCount = jint(t, "tilecount");
         ts.imageWidth = jint(t, "imagewidth");
@@ -680,20 +684,26 @@ private:
                             merged[it.key()] = it.value();
                     // properties: the instance overrides the template's by name
                     Json props = Json::array();
+                    std::unordered_map<std::string, std::size_t> byName;
+                    std::optional<Error> counted;
                     auto addProps = [&](const Json* list) {
-                        if (!list || !list->is_array()) return;
+                        if (!list || !list->is_array() || counted) return;
+                        if (auto c = ctx_.count_properties(list->size(), at); !c.ok()) {  // before any work on them
+                            counted = c.error();
+                            return;
+                        }
                         for (const Json& p : *list) {
-                            bool replaced = false;
-                            for (Json& q : props)
-                                if (q.value("name", std::string()) == p.value("name", std::string())) {
-                                    q = p;
-                                    replaced = true;
-                                }
-                            if (!replaced) props.push_back(p);
+                            const std::string name = p.is_object() ? p.value("name", std::string()) : std::string();
+                            auto [it, fresh] = byName.emplace(name, props.size());
+                            if (fresh)
+                                props.push_back(p);
+                            else
+                                props[it->second] = p;
                         }
                     };
                     addProps(jfind(*base, "properties"));
                     addProps(jfind(raw, "properties"));
+                    if (counted) return *counted;
                     if (!props.empty()) merged["properties"] = std::move(props);
                     o = &merged;
                     out.templatePath = path;
@@ -746,7 +756,19 @@ private:
         }
         if (rawGid) {
             std::int32_t tile = tiled_gid_to_tile(rawGid);
-            if (shifted && tile > 0) tile = ((tile & kTileIndexMask) + gidShift) | tile_flags(tile);
+            if (shifted && tile > 0) {
+                const std::int64_t moved = std::int64_t(tile & kTileIndexMask) + gidShift;
+                if (moved < 1 || moved >= kTileIndexMask) {
+                    ctx_.warn(at,
+                              std::format("the tile of an object template moves to the id {}, outside the valid range: "
+                                          "the object has no tile",
+                                          moved),
+                              "Check the template's tileset firstgid.");
+                    tile = 0;
+                } else {
+                    tile = static_cast<std::int32_t>(moved) | tile_flags(tile);
+                }
+            }
             out.tile = tile;
         }
         if (auto r = parse_tiled_properties(ctx_, *o, "properties", at, out.properties); !r.ok()) return r.error();

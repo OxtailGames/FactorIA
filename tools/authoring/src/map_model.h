@@ -207,7 +207,7 @@ struct MapLayer {
     // bits (see the top of this file), row 0 on top; empty when the layer has no tiles.
     std::vector<std::int32_t> tiles;
     int tilesetUid = -1;  // LDtk: the tileset `tiles` come from
-    // IntGrid: width*height values, 0 = empty.
+    // IntGrid: width*height values, 0 = empty. Empty when the file stored none (every cell is 0).
     std::vector<std::int32_t> intGrid;
     std::vector<MapIntGridValue> intGridValues;
     // LDtk auto layers: the IntGrid layer the rules read (a layer's own name for an IntGrid layer with rules), and the rule
@@ -275,7 +275,9 @@ struct MapReadLimits {
     std::uint64_t maxProperties = 100000;  // per map
     std::uint64_t maxObjects = 200000;     // per map
     std::uint64_t maxPoints = 100000;      // vertices of one shape
-    std::uint64_t maxFiles = 4096;         // tilesets, templates and levels one map opens
+    std::uint64_t maxTilesetCopies =
+        1ull << 21;                 // LDtk: tilesets and tile entries copied into the levels, all levels together
+    std::uint64_t maxFiles = 4096;  // tilesets, templates and levels one map opens
 };
 
 struct MapReadOptions {

@@ -172,7 +172,7 @@ void read_rule_groups(Ctx& ctx, const Json& def, const std::string& file, const 
 }
 
 Result<void> read_defs(Ctx& ctx, const Json& root, const std::string& file, Defs& defs) {
-    defs.defaultGridSize = std::max(1, jint(root, "defaultGridSize", 16));
+    defs.defaultGridSize = std::clamp(jint(root, "defaultGridSize", 16), 1, 65536);
     const Json* d = jfind(root, "defs");
     if (!d || !d->is_object()) return {};
     // tilesets
@@ -190,8 +190,8 @@ Result<void> read_defs(Ctx& ctx, const Json& root, const std::string& file, Defs
             ts.uid = jint(t, "uid", -1);
             ts.name = jstr(t, "identifier");
             ts.tileWidth = ts.tileHeight = jint(t, "tileGridSize", 16);
-            ts.spacing = std::max(0, jint(t, "spacing"));
-            ts.margin = std::max(0, jint(t, "padding"));
+            ts.spacing = std::clamp(jint(t, "spacing"), 0, 65536);
+            ts.margin = std::clamp(jint(t, "padding"), 0, 65536);
             ts.imageWidth = jint(t, "pxWid");
             ts.imageHeight = jint(t, "pxHei");
             if (ts.tileWidth < 1 || ts.tileWidth > 65536 || ts.imageWidth < 0 || ts.imageHeight < 0 ||
@@ -203,10 +203,14 @@ Result<void> read_defs(Ctx& ctx, const Json& root, const std::string& file, Defs
             ts.columns = jint(t, "__cWid", 0);
             const int rows = jint(t, "__cHei", 0);
             if (ts.columns <= 0)
-                ts.columns = std::max(0, (ts.imageWidth - 2 * ts.margin + ts.spacing) / (ts.tileWidth + ts.spacing));
+                ts.columns = static_cast<int>(
+                    std::max<std::int64_t>(0, (std::int64_t(ts.imageWidth) - 2 * std::int64_t(ts.margin) + ts.spacing) /
+                                                  (std::int64_t(ts.tileWidth) + ts.spacing)));
             const int rowCount =
                 rows > 0 ? rows
-                         : std::max(0, (ts.imageHeight - 2 * ts.margin + ts.spacing) / (ts.tileHeight + ts.spacing));
+                         : static_cast<int>(std::max<std::int64_t>(
+                               0, (std::int64_t(ts.imageHeight) - 2 * std::int64_t(ts.margin) + ts.spacing) /
+                                      (std::int64_t(ts.tileHeight) + ts.spacing)));
             const std::int64_t count = std::int64_t(ts.columns) * rowCount;
             if (count > ctx.lim().maxTileCount)
                 return ctx.error(at,
@@ -261,7 +265,7 @@ Result<void> read_defs(Ctx& ctx, const Json& root, const std::string& file, Defs
             def.uid = jint(l, "uid", -1);
             def.name = jstr(l, "identifier");
             def.type = jstr(l, "type");
-            def.gridSize = std::max(1, jint(l, "gridSize", defs.defaultGridSize));
+            def.gridSize = std::clamp(jint(l, "gridSize", defs.defaultGridSize), 1, 65536);
             def.tilesetUid = jint(l, "tilesetDefUid", -1);
             def.autoSourceUid = jint(l, "autoSourceLayerDefUid", -1);
             def.parallaxX = static_cast<float>(jnum(l, "parallaxFactorX", 0));
@@ -393,7 +397,7 @@ Result<void> read_level(Ctx& ctx, MapModel& m, const Defs& defs, const Json& lev
         layer.offsetX = static_cast<float>(jnum(li, "__pxTotalOffsetX", jnum(li, "pxOffsetX")));
         layer.offsetY = static_cast<float>(jnum(li, "__pxTotalOffsetY", jnum(li, "pxOffsetY")));
         layer.seed = jint(li, "seed");
-        const int grid = std::max(1, jint(li, "__gridSize", defs.defaultGridSize));
+        const int grid = std::clamp(jint(li, "__gridSize", defs.defaultGridSize), 1, 65536);
         layer.cellWidth = layer.cellHeight = grid;
         const LayerDef* def = nullptr;
         if (auto it = defs.layers.find(jint(li, "layerDefUid", -1)); it != defs.layers.end()) def = &it->second;
@@ -472,9 +476,7 @@ Result<void> read_level(Ctx& ctx, MapModel& m, const Defs& defs, const Json& lev
                     layer.intGrid.reserve(csv->size());
                     for (const Json& v : *csv)
                         layer.intGrid.push_back(v.is_number() ? to_int_clamped(v.get<double>()) : 0);
-                } else {
-                    layer.intGrid.assign(std::size_t(cols) * std::size_t(rows), 0);
-                }
+                }  // no values stored: the grid stays empty, which means every cell is 0
                 if (def) layer.intGridValues = def->values;
                 if (def && !def->groups.empty()) {
                     layer.ruleGroups = def->groups;
@@ -521,7 +523,9 @@ Result<std::vector<MapModel>> read_ldtk_project(std::string_view pathIn, const M
     MapModel proj;
     proj.file = path;
     proj.format = "ldtk";
+    Budget budget;
     Ctx pctx(options, proj, path);
+    pctx.share_budget(&budget);
     auto text = pctx.read(path, wh(path, ""));
     if (!text.ok()) return text.error();
     auto parsed = parse_json(*text, path);
@@ -576,10 +580,16 @@ Result<std::vector<MapModel>> read_ldtk_project(std::string_view pathIn, const M
         MapModel m;
         m.file = path;
         m.format = "ldtk";
-        m.tilesets = defs.tilesets;
         m.enums = defs.enums;
         m.warnings = proj.warnings;
         Ctx ctx(options, m, path);
+        ctx.share_budget(&budget);
+        {
+            std::uint64_t entries = defs.tilesets.size() + defs.enums.size();
+            for (const MapTileset& t : defs.tilesets) entries += t.tiles.size();
+            if (auto c = ctx.count_copies(entries, wh(path, r.pointer)); !c.ok()) return c.error();
+        }
+        m.tilesets = defs.tilesets;
         const Json* level = r.json;
         std::string levelFile = path, pointer = r.pointer;
         Json external;

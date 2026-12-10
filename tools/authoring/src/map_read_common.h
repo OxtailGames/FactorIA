@@ -30,6 +30,11 @@ struct Where {
     std::string pointer;
 };
 
+// What one read has used against the limits. The LDtk reader shares one across all the levels of a project.
+struct Budget {
+    std::uint64_t files = 0, props = 0, objects = 0, cells = 0, copies = 0;
+};
+
 class Ctx {
 public:
     Ctx(const MapReadOptions& options, MapModel& model, std::string mapFile);
@@ -38,6 +43,7 @@ public:
     const MapReadLimits& lim() const { return opt_.mapLimits; }
     MapModel& model() { return model_; }
     const std::string& map_file() const { return mapFile_; }
+    void share_budget(Budget* b) { b_ = b; }
 
     void warn(const Where& at, std::string message, std::string hint = {});
     Error error(const Where& at, const std::string& message, const std::string& hint) const;
@@ -52,13 +58,16 @@ public:
     Result<void> count_properties(std::uint64_t n, const Where& at);
     Result<void> count_objects(std::uint64_t n, const Where& at);
     Result<void> count_cells(std::uint64_t n, const Where& at);
+    // Tileset entries copied into one more model (LDtk gives every level its own copy of the project's tilesets).
+    Result<void> count_copies(std::uint64_t n, const Where& at);
 
 private:
     const MapReadOptions& opt_;
     MapModel& model_;
     std::string mapFile_;
     std::string root_;
-    std::uint64_t files_ = 0, props_ = 0, objects_ = 0, cells_ = 0;
+    Budget own_;
+    Budget* b_ = &own_;
 };
 
 // ---- JSON accessors: missing or mistyped = the default, nothing throws ----------------------------------------------

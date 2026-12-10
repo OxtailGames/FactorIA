@@ -339,8 +339,8 @@ TEST_CASE("map read: hostile tile data") {
     CHECK_FALSE(read_tiled_map("c.tmj", fs.options()).ok());
     fs.f["r.tmj"] = tmj("[1,2,3]");
     CHECK_FALSE(read_tiled_map("r.tmj", fs.options()).ok());
-    // a zlib bomb: 64 MB of zeros for a 3 x 2 layer
-    const std::string bomb = zlib_compress(std::string(64 << 20, '\0'));
+    // a zlib bomb: 8 MB of zeros for a 3 x 2 layer
+    const std::string bomb = zlib_compress(std::string(8 << 20, '\0'));
     fs.f["b.tmj"] = tmj("\"" + b64(bomb) + "\"", R"("encoding":"base64","compression":"zlib",)");
     auto b = read_tiled_map("b.tmj", fs.options());
     REQUIRE_FALSE(b.ok());
@@ -543,4 +543,117 @@ TEST_CASE("map read: ldtk hostile input") {
         R"({"jsonVersion":"1","levels":[{"identifier":"L","pxWid":16,"pxHei":16,"layerInstances":null,"externalRelPath":"../../etc/L.ldtkl"}]})";
     CHECK_FALSE(read_ldtk_project("d.ldtk", fs.options()).ok());
     CHECK_FALSE(read_ldtk_project("missing.ldtk", fs.options()).ok());
+}
+
+TEST_CASE("map read: references with backslashes, UNC, drive-relative and parent paths") {
+    Files fs;
+    fs.f["m/a.tmj"] = R"({"orientation":"orthogonal","width":1,"height":1,"tilewidth":8,"tileheight":8,
+ "tilesets":[{"firstgid":1,"source":"sub\\ok.tsj"},{"firstgid":10,"source":"..\\..\\x.tsj"},{"firstgid":20,"source":"C:foo.tsj"},
+             {"firstgid":30,"source":"\\\\host\\share\\x.tsj"},
+             {"firstgid":40,"name":"i","tilewidth":8,"tileheight":8,"tilecount":1,"columns":1,"image":"..\\..\\pic.png","imagewidth":8,"imageheight":8}],
+ "layers":[{"type":"objectgroup","name":"o","objects":[{"id":1,"x":0,"y":0,"template":"..\\..\\o.tx"}]}]})";
+    fs.f["m/sub/ok.tsj"] =
+        R"({"name":"ok","tilewidth":8,"tileheight":8,"tilecount":1,"columns":1,"image":"p.png","imagewidth":8,"imageheight":8})";
+    auto m = read_tiled_map("m/a.tmj", fs.options());
+    REQUIRE(m.ok());
+    REQUIRE(m->tilesets.size() == 2);
+    CHECK(m->tilesets[0].name == "ok");
+    CHECK(m->tilesets[0].imagePath == "m/sub/p.png");
+    CHECK(m->tilesets[1].name == "i");
+    CHECK(m->tilesets[1].imagePath.empty());
+    CHECK(has_warning(*m, "'..\\..\\x.tsj'"));
+    CHECK(has_warning(*m, "'C:foo.tsj'"));
+    CHECK(has_warning(*m, "'\\\\host\\share\\x.tsj'"));
+    CHECK(has_warning(*m, "'..\\..\\pic.png'"));
+    CHECK(has_warning(*m, "'..\\..\\o.tx'"));
+    REQUIRE(m->layers.size() == 1);
+    CHECK(m->layers[0].objects.size() == 1);
+    // the map's own UNC path keeps its two slashes
+    fs.f["//host/share/a.tmj"] = tmj("[1,2,3,0,0,0]");
+    auto unc = read_tiled_map("\\\\host\\share\\a.tmj", fs.options());
+    REQUIRE(unc.ok());
+    CHECK(unc->layers[0].tiles[1] == 2);
+}
+
+TEST_CASE("map read: a zstd bomb is refused") {
+    Files fs;
+    const std::string zeros(8 << 20, '\0');
+    auto z = compress(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(zeros.data()), zeros.size()),
+                      CompressOptions{Codec::Zstd, 3});
+    REQUIRE(z.ok());
+    fs.f["z.tmj"] =
+        tmj("\"" + base64_encode(z->data(), z->size()) + "\"", R"("encoding":"base64","compression":"zstd",)");
+    auto m = read_tiled_map("z.tmj", fs.options());
+    REQUIRE_FALSE(m.ok());
+    CHECK(m.error().message.find("/layers/0/data") != std::string::npos);
+}
+
+TEST_CASE("map read: xml element limit and entities of a DOCTYPE") {
+    XmlLimits lim;
+    lim.maxNodes = 100;
+    std::string doc = "<a>";
+    for (int i = 0; i < 200; ++i) doc += "<b/>";
+    auto r = parse_xml(doc + "</a>", "f.tmx", lim);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("more than 100 elements") != std::string::npos);
+    CHECK(r.error().hint.find("CSV") != std::string::npos);
+    // an entity declared in the DOCTYPE is never expanded (no billion laughs)
+    auto e = parse_xml("<!DOCTYPE m [<!ENTITY x \"BOOM\">]><m v=\"&x;\"/>", "f.tmx");
+    CHECK_FALSE(e.ok());
+    auto t = parse_xml("<!DOCTYPE m [<!ENTITY x \"BOOM\">]><m>&x;</m>", "f.tmx");
+    CHECK_FALSE(t.ok());
+}
+
+TEST_CASE("map read: ldtk limits count all levels together; an IntGrid without values is not allocated") {
+    Files fs;
+    std::string levels;
+    for (int i = 0; i < 50; ++i) {
+        if (i) levels += ",";
+        levels +=
+            R"({"identifier":"L)" + std::to_string(i) +
+            R"(","pxWid":128,"pxHei":128,"layerInstances":[{"__identifier":"G","__type":"IntGrid","__cWid":16,"__cHei":16,"__gridSize":8,"intGridCsv":[]}]})";
+    }
+    fs.f["a.ldtk"] = R"({"jsonVersion":"1","levels":[)" + levels + "]}";
+    MapReadOptions opt = fs.options();
+    opt.mapLimits.maxTotalCells = 1000;  // one level has 256 cells: four levels fit, fifty do not
+    auto r = read_ldtk_project("a.ldtk", opt);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("cells together") != std::string::npos);
+    opt.mapLimits.maxTotalCells = 1u << 20;
+    auto ok = read_ldtk_project("a.ldtk", opt);
+    REQUIRE(ok.ok());
+    CHECK(ok->size() == 50);
+    // a big grid with no intGridCsv stays empty
+    fs.f["b.ldtk"] = R"({"jsonVersion":"1","levels":[{"identifier":"L","pxWid":32000,"pxHei":32000,"layerInstances":[
+      {"__identifier":"G","__type":"IntGrid","__cWid":4000,"__cHei":4000,"__gridSize":8}]}]})";
+    auto big = read_ldtk_project("b.ldtk", fs.options());
+    REQUIRE(big.ok());
+    CHECK((*big)[0].layers[0].intGrid.empty());
+    CHECK((*big)[0].layers[0].width == 4000);
+    // absurd numbers in grid size, spacing and padding do not overflow
+    fs.f["c.ldtk"] =
+        R"({"jsonVersion":"1","defaultGridSize":2147483647,"defs":{"tilesets":[{"uid":1,"identifier":"T","relPath":"t.png",
+      "pxWid":1000,"pxHei":1000,"tileGridSize":16,"spacing":2147483647,"padding":2147483647}]},
+      "levels":[{"identifier":"L","pxWid":16,"pxHei":16,"layerInstances":[
+      {"__identifier":"G","__type":"IntGrid","__cWid":2,"__cHei":2,"__gridSize":2147483647,"intGridCsv":[1,2,3,4]}]}]})";
+    CHECK(read_ldtk_project("c.ldtk", fs.options()).ok());
+}
+
+TEST_CASE("map read: huge gid in tmx and template property merge") {
+    Files fs;
+    fs.f["a.tmx"] = R"(<map orientation="orthogonal" width="2" height="1" tilewidth="8" tileheight="8">
+<layer id="1" name="g" width="2" height="1"><data><tile gid="1e300"/><tile gid="-5"/></data></layer></map>)";
+    auto m = read_tiled_map("a.tmx", fs.options());
+    CHECK((m.ok() || !m.error().message.empty()));
+    fs.f["o.tx"] =
+        R"(<template><object name="t" width="1" height="1"><properties><property name="k" value="a"/><property name="k" value="b"/></properties></object></template>)";
+    fs.f["b.tmx"] = R"(<map orientation="orthogonal" width="1" height="1" tilewidth="8" tileheight="8">
+<objectgroup id="1" name="o"><object id="1" template="o.tx" x="0" y="0"/></objectgroup></map>)";
+    MapReadOptions opt = fs.options();
+    opt.mapLimits.maxProperties =
+        3;  // the template's two properties and the instance's none still fit once, not twice over
+    auto b = read_tiled_map("b.tmx", opt);
+    CHECK(b.ok());
+    opt.mapLimits.maxProperties = 1;
+    CHECK_FALSE(read_tiled_map("b.tmx", opt).ok());
 }

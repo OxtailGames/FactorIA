@@ -103,6 +103,12 @@ std::string normalize_path(std::string_view path) {
         prefix = s.substr(0, 2);
         at = 2;
     }
+    // A UNC path (\\host\\share\\a.tmx) keeps its two leading slashes: it is the map's own path, never a reference.
+    const bool unc = at == 0 && s.size() > 2 && s[0] == '/' && s[1] == '/' && s[2] != '/';
+    if (unc) {
+        prefix = "/";
+        at = 1;
+    }
     const bool absolute = at < s.size() && s[at] == '/';
     if (absolute) prefix += "/";
     std::vector<std::string> parts;
@@ -133,6 +139,7 @@ std::string dir_of(std::string_view path) {
     const std::size_t slash = s.rfind('/');
     if (slash == std::string::npos) return {};
     if (slash == 0) return "/";
+    if (slash == 1 && s[0] == '/') return s;  // the root of a UNC path: "//host"
     return s.substr(0, slash);
 }
 
@@ -230,7 +237,7 @@ std::string Ctx::resolve(std::string_view fromFile, std::string_view ref, const 
 }
 
 Result<std::string> Ctx::read(const std::string& path, const Where& at) {
-    if (++files_ > opt_.mapLimits.maxFiles)
+    if (++b_->files > opt_.mapLimits.maxFiles)
         return error(at, std::format("the map names more than {} files", opt_.mapLimits.maxFiles),
                      "A map references a handful of tilesets: the file is damaged or hostile.");
     Result<std::string> text = Error{};
@@ -256,24 +263,34 @@ Result<std::string> Ctx::read(const std::string& path, const Where& at) {
 }
 
 Result<void> Ctx::count_properties(std::uint64_t n, const Where& at) {
-    props_ += n;
-    if (props_ > opt_.mapLimits.maxProperties)
+    b_->props += n;
+    if (b_->props > opt_.mapLimits.maxProperties)
         return error(at, std::format("more than {} custom properties", opt_.mapLimits.maxProperties),
                      "The file is damaged or hostile: a map has a few hundred properties at most.");
     return {};
 }
 Result<void> Ctx::count_objects(std::uint64_t n, const Where& at) {
-    objects_ += n;
-    if (objects_ > opt_.mapLimits.maxObjects)
+    b_->objects += n;
+    if (b_->objects > opt_.mapLimits.maxObjects)
         return error(at, std::format("more than {} objects", opt_.mapLimits.maxObjects),
                      "Split the map: an object layer this large is not a level.");
     return {};
 }
 Result<void> Ctx::count_cells(std::uint64_t n, const Where& at) {
-    cells_ += n;
-    if (cells_ > opt_.mapLimits.maxTotalCells)
+    b_->cells += n;
+    if (b_->cells > opt_.mapLimits.maxTotalCells)
         return error(at, std::format("the layers hold more than {} cells together", opt_.mapLimits.maxTotalCells),
                      "Split the map into smaller maps, or remove layers.");
+    return {};
+}
+
+Result<void> Ctx::count_copies(std::uint64_t n, const Where& at) {
+    b_->copies += n;
+    if (b_->copies > opt_.mapLimits.maxTilesetCopies)
+        return error(
+            at, std::format("the levels together copy more than {} tileset entries", opt_.mapLimits.maxTilesetCopies),
+            "Read fewer levels at once (the 'levels' option), or remove tilesets and tile data the project does not "
+            "use.");
     return {};
 }
 

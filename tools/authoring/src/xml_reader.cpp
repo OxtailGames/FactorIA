@@ -104,7 +104,9 @@ public:
                 const std::size_t start = p_;
                 if (++nodes_ > lim_.maxNodes)
                     return fail(std::format("more than {} elements", lim_.maxNodes),
-                                "A map this large cannot be read: split it into smaller maps.", start);
+                                "A map this large cannot be read as XML: save its tile layers as CSV or Base64 data in "
+                                "Tiled (Map > Map Properties > Tile Layer Format), or split it into smaller maps.",
+                                start);
                 if (open.empty() && root) return fail("a second root element", "Keep one root element.", start);
                 if (static_cast<int>(open.size()) >= lim_.maxDepth)
                     return fail(std::format("elements are nested more than {} levels deep", lim_.maxDepth),
