@@ -97,8 +97,8 @@ void Editor::draw_export_window() {
         return;
     }
     // A few file checks per platform, repeated while the window is open (a player built meanwhile shows up). The scripts are
-    // not read each time, and the project's tree is not walked: the check of their fa.call names is reused for ten seconds,
-    // and dropped at once by a save or a change the editor made to the project files (project_files_changed), by opening
+    // not read each time: the playable row walks the shipped files and stats them (it reads them only when the key changes),
+    // and the check of their fa.call names is reused for ten seconds at most, and dropped at once by a save or a change the editor made to the project files (project_files_changed), by opening
     // this window, a project reload and an export (forget_script_check); factoria.json changing drops it too.
     if (time_ - exportChecked_ > 2.0) refresh_export_status();
     const bool busy = exportJob_.running();

@@ -107,7 +107,7 @@ that has one fails to load that component with "<name> is not in this player" an
 2D, UI, audio, cameras, post effects and scripts are all there.
 
 The `Animator` is there too, for what a 2D game uses it for: the keyframed clips of `clips` (`*.anim.json`), their `layers` and
-state machine, the events and `entity.animator`. Only its glTF skeleton is left out: an Animator with a `model` plays nothing and logs once "An Animator with the glTF model '...' is not in this
+state machine, the events and `entity.animator`. Only its glTF skeleton is left out: an Animator with a `model` plays nothing and logs once per Animator "An Animator with the glTF model '...' is not in this
 player", and `entity.animator.play` of such a clip throws the same error; the export stops at `.../components/Animator/model`. A script
 that asks for a component the player leaves out (`entity.get("Light")`, `entity.add(...)`) gets that error too, not "unknown component"
 (`entity.has(...)` answers false).
@@ -129,8 +129,9 @@ reads text only: no scene is loaded and no engine is started, so the check is qu
 The three tables the check reads are the ones the player is built from (`component_features()`, `command_features()` and
 `script_native_features()`; docs/design/ARCHITECTURE_CORE.md, "Feature profiles", repository only), so it cannot say something the
 player does not do. A scene or prefab file over 64 MB, or one that is not valid JSON, is not checked and the report warns about it;
-an unreachable scene that ships is checked like the rest. The editor's repeated plan runs the check at most once for the same files (it is kept while no scene, prefab, script or
-`factoria.json` changes, by name, size and time), so its Export window shows the same findings; the export itself always runs it.
+an unreachable scene that ships is checked like the rest. The editor's repeated plan walks the shipped files and stats them (it reads scenes and scripts only when a name, size or time
+changed, or the output folder or `factoria.json` did) and keeps the result while that key matches and for at most ten seconds
+(`scriptCheckMaxAgeMs`), so its Export window shows the same findings; the export itself always checks again.
 A file `export.exclude` of `factoria.json` lists does not ship and is not read: an unused 3D test scene is left out that way, and the
 error says so.
 

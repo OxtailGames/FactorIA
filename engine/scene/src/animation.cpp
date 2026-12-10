@@ -646,9 +646,11 @@ void update_animators(World& world, float dt) {
             clipanim::update(world, e, a, dt);
         else if (!feature_on(player_features(),
                              Feature::Mesh3D)) {  // no glTF skeletons here: say so once (a compile-time branch)
-            std::string why;
-            resolve_skeleton(world, e, a, &why);
-            warn_once(world, e, a, why);
+            if (!a.rt.warned) {
+                std::string why;
+                resolve_skeleton(world, e, a, &why);
+                warn_once(world, e, a, why);
+            }
         } else if (update_one(world, e, a, dt)) {
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr;
             posed.push_back(e);

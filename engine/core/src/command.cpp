@@ -388,8 +388,8 @@ std::optional<CommandRegistry::Unavailable> CommandRegistry::find_unavailable(st
     const Unavailable* best = nullptr;
     std::size_t bestSize = 0;
     for (const Unavailable& u : unavailable_) {
+        const bool prefix = u.name.back() == '.';  // decided on the entry as written: an exact "x_" stays exact
         const std::string rec = normalized(u.name);
-        const bool prefix = rec.back() == '.';
         if (prefix ? (alt.size() >= rec.size() && alt.compare(0, rec.size(), rec) == 0) : rec == alt) {
             // An exact record wins, then the longest prefix.
             if (!prefix) return u;

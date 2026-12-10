@@ -180,7 +180,7 @@ TEST_CASE("playable profile: a camera that asks for ray tracing adds nothing to 
     if (frame_graph_has_ray_tracing(g.renderer)) {
         CHECK(true);
     } else {
-        MESSAGE("this device does not trace rays ("
+        MESSAGE("SKIPPED, this device does not trace rays ("
                 << g.renderer.ray_tracing_failure()
                 << "): the positive control of the ray tracing profile test is skipped");
     }
