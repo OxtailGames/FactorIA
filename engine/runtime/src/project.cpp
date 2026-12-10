@@ -2526,6 +2526,24 @@ constexpr const char* kSchemaText =
             }
           }
         },
+        "meshes": {
+          "type": "object",
+          "description": "What every export does to the glTF models (.glb, .gltf) it ships, never to the project's own files: two steps, each \"auto\", \"on\" or \"off\". A model's import settings in assets.json ({\"import\": {\"quantize\": \"off\"}}) override both for that file. The same settings apply to every platform: auto is what differs. See docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\".",
+          "properties": {
+            "quantize": {
+              "type": "string",
+              "enum": ["auto", "on", "off"],
+              "default": "auto",
+              "description": "KHR_mesh_quantization: static positions as int16 (the node carries the scale and offset), normals as 8 bit octahedral, UVs as unorm16, colours and skin weights as unorm8. Loses a little precision (positions: half of extent/65535 per axis). Skinned, morphed and instanced meshes keep float positions. auto: on for android, ios and web; off for windows, macos and linux."
+            },
+            "compress": {
+              "type": "string",
+              "enum": ["auto", "on", "off"],
+              "default": "auto",
+              "description": "EXT_meshopt_compression: vertex and index streams through the meshoptimizer codecs (lossless on its own). auto: on for every platform."
+            }
+          }
+        },
 )JSON"
     R"JSON(        "pack": {
           "type": "object",

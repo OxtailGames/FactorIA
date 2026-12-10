@@ -1,0 +1,332 @@
+// Export: quantising and compressing the glTF models (tools/common/src/export_meshes.cpp, export.meshes of factoria.json, the
+// import settings quantize and compress of assets.json).
+#include <doctest.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+
+#include "fa/core/json.h"
+#include "fa/scene/gltf_mesh.h"
+#include "fa/tooling/export.h"
+#include "fa/tooling/scaffold.h"
+#include "test_helpers.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+void put32(std::string& out, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(char(v >> (8 * i)));
+}
+
+template <class T>
+void append(std::string& bin, const std::vector<T>& v) {
+    bin.append(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(T));
+}
+
+constexpr int kGrid = 40;
+
+// A static 40 x 40 grid: positions, normals, UVs, uint16 indices, one node. `bin` is its buffer, `doc` its JSON.
+void make_grid(Json& doc, std::string& bin, const char* uri = nullptr) {
+    std::vector<float> pos, nrm, uv;
+    for (int y = 0; y < kGrid; ++y)
+        for (int x = 0; x < kGrid; ++x) {
+            pos.insert(pos.end(), {float(x) * 0.1f, std::sin(float(x + y) * 0.3f) * 0.2f, float(y) * 0.1f});
+            nrm.insert(nrm.end(), {0.0f, 1.0f, 0.0f});
+            uv.insert(uv.end(), {float(x) / float(kGrid - 1), float(y) / float(kGrid - 1)});
+        }
+    std::vector<std::uint16_t> idx;
+    for (int y = 0; y + 1 < kGrid; ++y)
+        for (int x = 0; x + 1 < kGrid; ++x) {
+            const int a = y * kGrid + x;
+            for (int k : {a, a + kGrid, a + 1, a + 1, a + kGrid, a + kGrid + 1}) idx.push_back(std::uint16_t(k));
+        }
+    bin.clear();
+    append(bin, pos);
+    append(bin, nrm);
+    append(bin, uv);
+    append(bin, idx);
+    while (bin.size() % 4) bin.push_back('\0');
+    const std::size_t vb = std::size_t(kGrid) * kGrid;
+    doc = Json::object();
+    doc["asset"] = {{"version", "2.0"}};
+    doc["buffers"] = Json::array({Json{{"byteLength", bin.size()}}});
+    if (uri) doc["buffers"][0]["uri"] = uri;
+    doc["bufferViews"] = Json::array({Json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", vb * 12}},
+                                      Json{{"buffer", 0}, {"byteOffset", vb * 12}, {"byteLength", vb * 12}},
+                                      Json{{"buffer", 0}, {"byteOffset", vb * 24}, {"byteLength", vb * 8}},
+                                      Json{{"buffer", 0}, {"byteOffset", vb * 32}, {"byteLength", idx.size() * 2}}});
+    doc["accessors"] = Json::array(
+        {Json{{"bufferView", 0}, {"componentType", 5126}, {"count", vb}, {"type", "VEC3"}},
+         Json{{"bufferView", 1}, {"componentType", 5126}, {"count", vb}, {"type", "VEC3"}},
+         Json{{"bufferView", 2}, {"componentType", 5126}, {"count", vb}, {"type", "VEC2"}},
+         Json{{"bufferView", 3}, {"componentType", 5123}, {"count", idx.size()}, {"type", "SCALAR"}}});
+    doc["meshes"] = Json::array({Json{{"primitives", Json::array({Json{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}}, {"indices", 3}}})}}});
+    doc["nodes"] = Json::array({Json{{"mesh", 0}}});
+    doc["scenes"] = Json::array({Json{{"nodes", Json::array({0})}}});
+}
+
+std::string make_glb() {
+    Json doc;
+    std::string bin;
+    make_grid(doc, bin);
+    std::string json = doc.dump();
+    while (json.size() % 4) json.push_back(' ');
+    std::string out = "glTF";
+    put32(out, 2);
+    put32(out, std::uint32_t(12 + 8 + json.size() + 8 + bin.size()));
+    put32(out, std::uint32_t(json.size()));
+    put32(out, 0x4E4F534Au);
+    out += json;
+    put32(out, std::uint32_t(bin.size()));
+    put32(out, 0x004E4942u);
+    out += bin;
+    return out;
+}
+
+Json glb_json(const std::string& glb) {
+    std::uint32_t len = 0;
+    std::memcpy(&len, glb.data() + 12, 4);
+    return Json::parse(glb.substr(20, len));
+}
+
+bool lists(const Json& doc, const char* key, const char* name) {
+    if (!doc.contains(key)) return false;
+    for (const Json& e : doc[key])
+        if (e == name) return true;
+    return false;
+}
+
+struct MeshFixture {
+    testing::TempDir tmp;
+    std::string proj = tmp.sub("proj");
+    std::string player = tmp.sub("fake_player/factoria_player");
+    std::string mobile = tmp.sub("download/mobile");
+    std::string source = make_glb();
+    MeshFixture() {
+        auto r = create_project(proj, "2d-platformer");
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        testing::write_all(player, testing::fake_player_script());
+        for (const char* abi : {"arm64-v8a", "x86_64"})
+            testing::write_all(stdfs::path(mobile) / "android" / "jniLibs" / abi / "libfactoria_player.so", abi);
+        testing::write_all(stdfs::path(proj) / "assets/models/grid.glb", source);
+    }
+    void manifest(const std::string& json) { testing::write_all(stdfs::path(proj) / "assets.json", json); }
+    Result<ExportReport> export_to(const std::string& platform) {
+        ExportOptions o;
+        o.projectDir = proj;
+        o.platform = platform;
+        o.outDir = tmp.sub("out");
+        o.playerBinary = player;
+        o.mobileDir = mobile;
+        o.format = "gradle";
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        return r;
+    }
+    stdfs::path game(const std::string& platform) const {
+        return stdfs::path(tmp.sub("out")) / ("proj-" + platform) / (platform == "android" ? "app/src/main/assets" : "game");
+    }
+    std::vector<stdfs::path> cache_files(const std::string& platform, const std::string& prefix) const {
+        std::vector<stdfs::path> out;
+        std::error_code ec;
+        for (const auto& e : stdfs::directory_iterator(stdfs::path(proj) / ".factoria" / "export-cache" / platform, ec))
+            if (e.path().filename().string().rfind(prefix, 0) == 0) out.push_back(e.path());
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("export meshes: a desktop export compresses a model and keeps its positions as floats") {
+    MeshFixture f;
+    auto r = f.export_to("linux");
+    const std::string shipped = testing::read_all(f.game("linux") / "assets/models/grid.glb");
+    CHECK(shipped.size() * 2 < f.source.size());
+    const Json doc = glb_json(shipped);
+    CHECK(lists(doc, "extensionsRequired", "EXT_meshopt_compression"));
+    CHECK_FALSE(lists(doc, "extensionsUsed", "KHR_mesh_quantization"));
+    CHECK(doc["accessors"][0]["componentType"] == 5126);  // auto on a desktop: lossless only
+
+    // The report: the file, its two sizes, and the text says what auto did here.
+    REQUIRE(r->geometry.size() == 1);
+    const ExportGeometry& g = r->geometry[0];
+    CHECK(g.file == "assets/models/grid.glb");
+    CHECK(g.bytesBefore == f.source.size());
+    CHECK(g.bytesAfter == shipped.size());
+    CHECK(g.compressed);
+    CHECK_FALSE(g.quantized);
+    CHECK(r->meshSteps.find("compress") != std::string::npos);
+    CHECK(r->meshSteps.find("quantize") == std::string::npos);
+    const Json j = r->to_json();
+    REQUIRE(j.contains("geometry"));
+    CHECK(j["geometry"]["files"][0]["bytesAfter"] == shipped.size());
+    bool line = false;
+    for (const std::string& l : r->size_lines()) line = line || l.find("Models: 1 glTF file(s)") != std::string::npos;
+    CHECK(line);
+
+    // The engine reads the shipped file: same vertices, same triangles.
+    auto mesh = read_gltf_mesh_bytes(std::vector<std::uint8_t>(shipped.begin(), shipped.end()), "grid.glb");
+    REQUIRE(mesh.ok());
+    CHECK(mesh->data.positions.size() == std::size_t(kGrid) * kGrid * 3);
+    CHECK(mesh->data.indices.size() == std::size_t(kGrid - 1) * (kGrid - 1) * 6);
+    // The project's own file is untouched.
+    CHECK(testing::read_all(stdfs::path(f.proj) / "assets/models/grid.glb") == f.source);
+}
+
+TEST_CASE("export meshes: a mobile export also quantises, each platform has its own cache") {
+    MeshFixture f;
+    auto r = f.export_to("android");
+    const std::string shipped = testing::read_all(f.game("android") / "assets/models/grid.glb");
+    const Json doc = glb_json(shipped);
+    CHECK(lists(doc, "extensionsRequired", "KHR_mesh_quantization"));
+    CHECK(lists(doc, "extensionsRequired", "EXT_meshopt_compression"));
+    CHECK(doc["accessors"][0]["componentType"] == 5122);
+    REQUIRE(r->geometry.size() == 1);
+    CHECK(r->geometry[0].quantized);
+    CHECK(r->meshSteps.find("quantize + compress") == 0);
+    CHECK(f.cache_files("android", "mesh-").size() == 2);  // the meta file and the model
+    CHECK(f.cache_files("linux", "mesh-").empty());
+
+    // Positions are within the quantisation error: the grid is 3.9 units wide.
+    auto mesh = read_gltf_mesh_bytes(std::vector<std::uint8_t>(shipped.begin(), shipped.end()), "grid.glb");
+    REQUIRE(mesh.ok());
+    for (int y = 0; y < kGrid; y += 7)
+        for (int x = 0; x < kGrid; x += 5) {
+            const std::size_t v = std::size_t(y * kGrid + x) * 3;
+            CHECK(std::fabs(mesh->data.positions[v] - float(x) * 0.1f) < 1e-4f);
+            CHECK(std::fabs(mesh->data.positions[v + 2] - float(y) * 0.1f) < 1e-4f);
+        }
+}
+
+TEST_CASE("export meshes: the settings and the import settings of a model turn the steps on and off") {
+    MeshFixture f;
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/models/grid.glb": {"import": {"compress": "off"}}}})");
+    {
+        // compress off on a desktop: nothing to do, the file ships as it is and has no row.
+        auto r = f.export_to("linux");
+        CHECK(testing::read_all(f.game("linux") / "assets/models/grid.glb") == f.source);
+        CHECK(r->geometry.empty());
+    }
+    // The import setting beats the project's: quantize on, compress off.
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/models/grid.glb": {"import": {"quantize": "on", "compress": "off"}}}})");
+    {
+        auto r = f.export_to("linux");
+        const std::string shipped = testing::read_all(f.game("linux") / "assets/models/grid.glb");
+        const Json doc = glb_json(shipped);
+        CHECK(lists(doc, "extensionsRequired", "KHR_mesh_quantization"));
+        CHECK_FALSE(lists(doc, "extensionsUsed", "EXT_meshopt_compression"));
+        REQUIRE(r->geometry.size() == 1);
+        CHECK(r->geometry[0].quantized);
+        CHECK_FALSE(r->geometry[0].compressed);
+        CHECK(shipped.size() < f.source.size());
+    }
+    // defaults.model is the setting of every model that has none of its own.
+    f.manifest(R"({"format": "factoria.assets/1", "defaults": {"model": {"compress": "off"}}})");
+    {
+        auto r = f.export_to("linux");
+        CHECK(testing::read_all(f.game("linux") / "assets/models/grid.glb") == f.source);
+        CHECK(r->geometry.empty());
+    }
+    // export.meshes of factoria.json: off for both, on a mobile export too.
+    f.manifest("{\"format\": \"factoria.assets/1\"}");
+    {
+        auto text = testing::read_all(stdfs::path(f.proj) / "factoria.json");
+        auto j = parse_json(text);
+        REQUIRE(j.ok());
+        (*j)["export"]["meshes"] = Json{{"quantize", "off"}, {"compress", "off"}};
+        testing::write_all(stdfs::path(f.proj) / "factoria.json", j->dump(2));
+        auto r = f.export_to("android");
+        CHECK(testing::read_all(f.game("android") / "assets/models/grid.glb") == f.source);
+        CHECK(r->geometry.empty());
+    }
+    // An unknown value in assets.json falls back to the project's setting with a warning.
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/models/grid.glb": {"import": {"quantize": "maybe"}}}})");
+    {
+        auto r = f.export_to("linux");
+        bool warned = false;
+        for (const std::string& w : r->warnings) warned = warned || w.find("\"maybe\"") != std::string::npos;
+        CHECK(warned);
+    }
+}
+
+TEST_CASE("export meshes: the rewritten model is cached by content and reused, stale entries are pruned") {
+    MeshFixture f;
+    (void)f.export_to("linux");
+    const auto first = f.cache_files("linux", "mesh-");
+    REQUIRE(first.size() == 2);
+    const std::string shipped = testing::read_all(f.game("linux") / "assets/models/grid.glb");
+
+    // Make the cached files look old: an export that encodes again would write them anew.
+    const auto longAgo = stdfs::file_time_type::clock::now() - std::chrono::hours(5);
+    for (const auto& p : first) stdfs::last_write_time(p, longAgo);
+    auto r = f.export_to("linux");
+    REQUIRE(f.cache_files("linux", "mesh-").size() == 2);
+    for (const auto& p : first) CHECK(stdfs::last_write_time(p) < longAgo + std::chrono::hours(1));
+    CHECK(testing::read_all(f.game("linux") / "assets/models/grid.glb") == shipped);
+    REQUIRE(r->geometry.size() == 1);  // the report is the same on a hit
+    CHECK(r->geometry[0].bytesAfter == shipped.size());
+
+    // Another model under the same name is another entry, and the old one goes.
+    Json doc;
+    std::string bin;
+    make_grid(doc, bin);
+    doc["asset"]["generator"] = "a different file";
+    std::string other = f.source;
+    other[other.size() - 1] = char(other[other.size() - 1] ^ 1);  // one byte of the buffer
+    testing::write_all(stdfs::path(f.proj) / "assets/models/grid.glb", other);
+    (void)f.export_to("linux");
+    const auto second = f.cache_files("linux", "mesh-");
+    REQUIRE(second.size() == 2);
+    for (const auto& a : second)
+        for (const auto& b : first) CHECK(a != b);
+}
+
+TEST_CASE("export meshes: a .gltf and its .bin ship under the same names, a .bin shared by two files stays as it is") {
+    MeshFixture f;
+    Json doc;
+    std::string bin;
+    make_grid(doc, bin, "grid.bin");
+    testing::write_all(stdfs::path(f.proj) / "assets/models/grid.gltf", doc.dump());
+    testing::write_all(stdfs::path(f.proj) / "assets/models/grid.bin", bin);
+    auto r = f.export_to("linux");
+    const std::string json = testing::read_all(f.game("linux") / "assets/models/grid.gltf");
+    const std::string newBin = testing::read_all(f.game("linux") / "assets/models/grid.bin");
+    CHECK(newBin.size() < bin.size());
+    auto shipped = parse_json(json);
+    REQUIRE(shipped.ok());
+    CHECK((*shipped)["buffers"][0]["uri"] == "grid.bin");
+    CHECK(lists(*shipped, "extensionsRequired", "EXT_meshopt_compression"));
+    // The pair is readable from a folder.
+    const stdfs::path dir = stdfs::path(f.tmp.sub("check"));
+    testing::write_all(dir / "grid.gltf", json);
+    testing::write_all(dir / "grid.bin", newBin);
+    auto mesh = read_gltf_mesh((dir / "grid.gltf").string());
+    REQUIRE(mesh.ok());
+    CHECK(mesh->data.positions.size() == std::size_t(kGrid) * kGrid * 3);
+
+    // A second .gltf over the same .bin: neither is rewritten.
+    testing::write_all(stdfs::path(f.proj) / "assets/models/twin.gltf", doc.dump());
+    auto shared = f.export_to("linux");
+    CHECK(testing::read_all(f.game("linux") / "assets/models/grid.bin") == bin);
+    bool warned = false;
+    for (const std::string& w : shared->warnings) warned = warned || w.find("also used by another .gltf") != std::string::npos;
+    CHECK(warned);
+}
+
+TEST_CASE("export meshes: a damaged model ships as it is with a warning, a small one is left alone") {
+    MeshFixture f;
+    std::string damaged = f.source;
+    damaged.resize(damaged.size() / 2);
+    testing::write_all(stdfs::path(f.proj) / "assets/models/broken.glb", damaged);
+    auto r = f.export_to("linux");
+    CHECK(testing::read_all(f.game("linux") / "assets/models/broken.glb") == damaged);
+    bool warned = false;
+    for (const std::string& w : r->warnings)
+        warned = warned || (w.find("assets/models/broken.glb") != std::string::npos && w.find("ships as it is") != std::string::npos);
+    CHECK(warned);
+    CHECK(r->geometry.size() == 1);  // the good one still shipped compressed
+}

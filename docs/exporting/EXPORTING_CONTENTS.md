@@ -91,6 +91,33 @@ Textures are the one thing an export changes instead of copying (import settings
 - Encoding is cached in `.factoria/export-cache/<platform>/` (never shipped), so only the first export is slow. A texture
   that cannot be converted ships as a PNG with a warning; the export never fails because of it.
 
+### Meshes
+
+A `.glb` or `.gltf` model is rewritten in the export, never in the project, with two standard glTF extensions that any glTF
+reader of this engine (and gltfpack's tools) understands. Both steps are `auto`, `on` or `off`:
+
+```json
+{ "export": { "meshes": { "quantize": "auto", "compress": "auto" } } }
+```
+
+| Step | What it does | `auto` |
+|---|---|---|
+| `compress` | `EXT_meshopt_compression`: vertex and index streams through the meshoptimizer codecs. Lossless: the vertices and triangles are the ones of the source. | every platform |
+| `quantize` | `KHR_mesh_quantization`: static positions as int16 across the mesh's bounding box (the node puts the scale and offset back), normals as 8 bit octahedral vectors, UVs as unorm16, colours and skin weights as unorm8. Loses a little: a position is off by at most half of `extent / 65535` per axis, a normal by about half a degree. | android, ios and web (not windows, macos, linux) |
+
+- A model's own `import` settings in `assets.json` beat the project's: `{"assets": {"assets/models/tree.glb": {"import":
+  {"quantize": "off"}}}}`, or `defaults.model` for every model. A value that is not `auto`, `on` or `off` is a warning and the
+  project's setting is used. `export.meshes` is one setting for every platform; `auto` is what changes with the platform.
+- Skinned, morphed and instanced meshes keep float positions (a node transform does not apply to a skin), and an attribute whose
+  values do not fit (UVs outside 0..1, a normal that is not unit length) stays as it is; the report lists each case in `notes`.
+  Physics colliders and occlusion read the shipped positions, so they are the quantised ones.
+- A `.gltf` keeps its name and its `.bin` keeps its name. A `.bin` that two `.gltf` files use, a `.gltf` with more than one buffer,
+  a file that already has either extension, and a file under 4096 bytes ship as they are (a warning says why when it is a
+  problem). A file that cannot be read ships as it is with a warning; the export never fails because of a model.
+- The result lists every rewritten file with `bytesBefore` and `bytesAfter` (`geometry.files` in the JSON, a `Models:` line in the
+  text). The shipped file is cached by the source's content in `.factoria/export-cache/<platform>/` (the platform is part of the
+  path), so only the first export of a model is slow; the output is the same bytes on every machine.
+
 ### Size of the player
 
 Every game of a platform ships the same prebuilt player (that is what lets a game export without a compiler), so it

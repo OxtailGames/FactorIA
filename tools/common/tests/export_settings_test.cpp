@@ -1266,6 +1266,53 @@ TEST_CASE("export settings: export.steam defaults, require_steam_for and the err
     CHECK(w->hint.find("appId") != std::string::npos);
 }
 
+TEST_CASE(
+    "export settings: export.meshes quantize and compress take auto, on or off, and what auto means per platform") {
+    auto def = parse_export_settings(parse(R"({"export": {}})"));
+    CHECK(def.settings.meshes.quantize == "auto");
+    CHECK(def.settings.meshes.compress == "auto");
+    // auto: compression everywhere, quantisation (which loses a little) on the platforms short of memory.
+    for (const char* p : {"windows", "macos", "linux", "android", "ios", "web"}) {
+        INFO(p);
+        CHECK(mesh_step_enabled("auto", false, p));
+        CHECK(mesh_step_enabled("auto", true, p) ==
+              (std::string(p) == "android" || std::string(p) == "ios" || std::string(p) == "web"));
+        CHECK(mesh_step_enabled("on", true, p));
+        CHECK_FALSE(mesh_step_enabled("off", false, p));
+    }
+    auto good = parse_export_settings(parse(R"({"export": {"meshes": {"quantize": "on", "compress": "off"}}})"));
+    CHECK(good.errors.empty());
+    CHECK(good.settings.meshes.quantize == "on");
+    CHECK(good.settings.meshes.compress == "off");
+
+    auto bad =
+        parse_export_settings(parse(R"({"export": {"meshes": {"quantize": "yes", "compress": 3, "level": 1}}})"));
+    const ExportSettingsIssue* q = find_issue(bad.errors, "/export/meshes/quantize");
+    REQUIRE(q != nullptr);
+    CHECK(q->hint.find("auto") != std::string::npos);
+    CHECK(find_issue(bad.errors, "/export/meshes/compress") != nullptr);
+    CHECK(find_issue(bad.warnings, "/export/meshes/level") != nullptr);
+    CHECK(bad.settings.meshes.quantize == "auto");  // an invalid value keeps the default
+
+    // Saving writes the changed step and leaves the default out.
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp), kTemplateStyle);
+    auto s = load_export_settings(tmp.str());
+    REQUIRE(s.ok());
+    s->meshes.quantize = "off";
+    REQUIRE(save_export_settings(tmp.str(), *s).ok());
+    const std::string text = testing::read_all(project_file(tmp));
+    CHECK(text.find("\"meshes\"") != std::string::npos);
+    CHECK(text.find("\"quantize\": \"off\"") != std::string::npos);
+    CHECK(text.find("\"compress\"") == std::string::npos);
+    auto back = load_export_settings(tmp.str());
+    REQUIRE(back.ok());
+    CHECK(back->meshes.quantize == "off");
+    s->meshes.quantize = "auto";
+    REQUIRE(save_export_settings(tmp.str(), *s).ok());
+    CHECK(testing::read_all(project_file(tmp)).find("\"meshes\"") == std::string::npos);
+}
+
 TEST_CASE("export settings: export.web hosts, fallbackUrl and frameAncestors") {
     auto good = parse_export_settings(parse(R"({"export": {"web": {
         "allowedHosts": ["Example.com", "games.example.com:8080", "*.itch.zone", "[::1]", "example.com"],

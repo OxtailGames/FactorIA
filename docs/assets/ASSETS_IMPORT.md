@@ -103,6 +103,12 @@ factoria call assets.pack_atlas '{"folder":"assets/src/frames","out":"assets/atl
 - Pack again whenever the folder changes, and commit the PNG and the table. Sprites that name the atlas ship it as it
   is; do not also put those pictures in an `atlas` group.
 
+### Models
+
+`quantize` and `compress` (`auto`, `on` or `off`; `defaults.model` or the `import` of one `.glb` or `.gltf`) are read by
+`factoria export` only: they choose what is done to the exported copy of the model, never to the file in the project
+(docs/exporting/EXPORTING_CONTENTS.md, "Meshes"). They override `export.meshes` of `factoria.json`.
+
 ### Audio
 
 Sounds are `.wav`, `.ogg`, `.mp3` and `.qoa` files. These settings go under `defaults.audio` (every sound) or under an
