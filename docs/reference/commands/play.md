@@ -111,3 +111,27 @@ The test is a record of what the game did when it was written, not of what it sh
 | `keys` | array | no | game.state keys to watch and to check after every step, such as "score" (a dotted name reaches inside one). Default: none; the test checks the scene, the widgets and the error count. |
 | `overwrite` | boolean | no | Replace the file when it exists. Without it an existing file is an error, so a test you edited is never lost. Default false. |
 
+## `play.tune` (modifies state)
+
+Since 0.55.0.
+
+Let bots tune a level: try values of numbers in your scenes and prefabs, play each combination with several seeds (play.auto) and report the win rate and time to win, and the values that fit your target.
+
+Capabilities: read, state
+
+Use it to find the enemy health, speed or timer that makes a level winnable about as often as you want. Each knob is {path: "<file>#/json/pointer", values: [..] or {min, max, steps}}: a field that already exists in a project file (a scene, prefab or settings JSON). Every combination of the values (at most 64, at most 300 runs: combinations x seeds) is played by play.auto with seeds 1..`seeds` for up to `seconds` GAME seconds, each in a child process. The knobs are changed in a temporary copy of the project in .factoria/tune/run-<n>/ (without exports, builds, .git and old sessions), which is removed at the end: the project is never modified.
+
+Returns {combinations: [{index, values, runs, won, lost, timeouts, other, winRate, timeToWin (mean game seconds of the won runs, null without a win), score, fits, seeds}], fits, best: {index, fitsTarget, edits: [{file, pointer, value}]}, budgetReached, skippedCombinations, next, notes?, leftover?}. `target` is {winRate: [low, high], timeToWin?: [low, high]}: `best` is the fitting combination with the win rate nearest the middle of the range (the first one on a tie), or the closest one when none fits (fitsTarget false). Apply `edits` yourself. The game needs an end play.auto can see (the bot hook returns { end }, or game.phase(name, { ends }), docs/SCRIPTING.md "The bot"): when no run ends won or lost the command fails and says so. The result depends on the game and the seeds, never on the speed of the machine; `budgetSeconds` (default 1800, real time) is a safety net (it counts the copy of the project) that stops after the current seed, drops the combination it was in (counted in skippedCombinations) and reports the finished ones; `leftover` names a copy that could not be removed. Example: {"knobs":[{"path":"prefabs/boss.prefab.json#/components/Health/max","values":{"min":50,"max":200,"steps":4}}],"seeds":5,"seconds":120,"target":{"winRate":[0.6,0.8]}}. Details: docs/DEBUGGING.md, "Tune a level with bots".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `knobs` | array | yes | The numbers to tune. |
+| `target` | object | yes | What a good level looks like. |
+| `seeds` | integer | no | Each combination is played with seeds 1..seeds. Default 3. |
+| `seconds` | number | no | Game seconds one run plays at most (play.auto's seconds). Default 60. |
+| `scene` | string | no | Project-relative scene to start in (play.auto's scene; default the mainScene). |
+| `speed` | integer | no | play.auto's speed: fixed steps per frame. |
+| `bot` | string ["auto","hook","explorer"] | no | play.auto's bot. |
+| `stuckSeconds` | number | no | play.auto's stuckSeconds. |
+| `budgetSeconds` | number | no | Real seconds the whole tuning may take; a safety net that counts the copy; it stops after the current seed and reports the finished combinations. Default 1800. |
+
