@@ -7,7 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <set>
+
+// miniz, as vendored by the Basis Universal encoder this library already links (the zip export uses it too).
+#define MINIZ_HEADER_FILE_ONLY
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include <encoder/basisu_miniz.h>
 
 #include "export_internal.h"
 #include "export_zip.h"
@@ -147,6 +154,50 @@ bool write_base64_of(std::ofstream& out, const stdfs::path& file) {
     return static_cast<bool>(out) && (in.eof() || !in.bad());
 }
 
+}  // namespace
+
+std::string web_deflate_raw(std::string_view data) {
+    if (data.empty()) return std::string("\x03\x00", 2);  // one empty final fixed block
+    std::size_t n = 0;
+    void* heap = buminiz::tdefl_compress_mem_to_heap(data.data(), data.size(), &n, buminiz::TDEFL_MAX_PROBES_MASK);
+    if (!heap) return {};
+    std::string out(static_cast<const char*>(heap), n);
+    std::free(heap);
+    return out;
+}
+
+namespace {
+
+// The wasm of a single-file page, as raw deflate (what DecompressionStream('deflate-raw') and the page's own inflate read), or
+// null when the file cannot be read or deflate does not make it smaller (the page then carries it as plain base64). Strongest
+// miniz setting; deterministic. The last result is kept: the size check and the writer both ask for it, and compressing a
+// 10 MB wasm takes seconds.
+std::shared_ptr<const std::string> packed_wasm_of(const stdfs::path& file) {
+    static std::mutex lock;
+    static stdfs::path lastFile;
+    static std::uint64_t lastSize = 0;
+    static stdfs::file_time_type lastTime;
+    static std::shared_ptr<const std::string> last;
+    std::error_code ec;
+    const std::uint64_t size = file_size_of(file);
+    const auto time = stdfs::last_write_time(os_path(file), ec);
+    std::lock_guard<std::mutex> guard(lock);
+    if (!ec && last && lastFile == file && lastSize == size && lastTime == time) return last;
+    std::shared_ptr<const std::string> result;
+    if (auto data = read_file(file); data && !data->empty()) {
+        std::string packed = web_deflate_raw(*data);
+        if (!packed.empty() && packed.size() < data->size())
+            result = std::make_shared<const std::string>(std::move(packed));
+    }
+    if (!ec) {
+        lastFile = file;
+        lastSize = size;
+        lastTime = time;
+        last = result;
+    }
+    return result;
+}
+
 // Text that goes inside <script type="text/plain">: "</" would end the element.
 std::string script_safe(const std::string& text) { return replace_all(text, "</", "<\\/"); }
 
@@ -157,6 +208,26 @@ std::string web_fill_page(const std::string& shell, const std::map<std::string, 
     return fill_page(shell, values, unknown);
 }
 bool web_write_base64_of(std::ofstream& out, const stdfs::path& file) { return write_base64_of(out, file); }
+bool web_write_wasm_block(std::ofstream& out, const stdfs::path& wasm) {
+    const auto packed = packed_wasm_of(wasm);
+    if (!packed) {
+        out << "<script type=\"application/octet-stream\" id=\"fa-wasm\">";  // plain base64: the page decodes it
+        return write_base64_of(out, wasm);
+    }
+    // data-size: the bytes after inflating, so the page's own inflate allocates once and a damaged block is refused.
+    out << "<script type=\"application/octet-stream\" data-encoding=\"deflate-raw\" data-size=\"" << file_size_of(wasm)
+        << "\" id=\"fa-wasm\">";
+    for (std::size_t at = 0; at < packed->size(); at += static_cast<std::size_t>(kBase64Chunk)) {
+        const std::string enc =
+            base64_encode(packed->data() + at, std::min(packed->size() - at, static_cast<std::size_t>(kBase64Chunk)));
+        out.write(enc.data(), static_cast<std::streamsize>(enc.size()));
+    }
+    return static_cast<bool>(out);
+}
+std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm) {
+    const auto packed = packed_wasm_of(wasm);
+    return base64_length(packed ? packed->size() : file_size_of(wasm));
+}
 std::string web_script_safe(const std::string& text) { return script_safe(text); }
 std::uint64_t web_file_size_of(const stdfs::path& p) { return file_size_of(p); }
 
@@ -226,12 +297,15 @@ Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer
                    "the default web player of this FactorIA "
                    "(it uses no threads): `factoria setup players --platforms web`");
     const std::uint64_t jsBytes = file_size_of(player.js), wasmBytes = file_size_of(player.wasm);
-    const std::uint64_t playerPage = base64_length(jsBytes) + base64_length(wasmBytes);
+    const std::uint64_t wasmPage =
+        web_wasm_page_bytes(player.wasm);  // the wasm as the page carries it: deflated, base64
+    const std::uint64_t playerPage = base64_length(jsBytes) + wasmPage;
     const std::uint64_t page =
         playerPage > UINT64_MAX - base64_length(packBytes) ? UINT64_MAX : playerPage + base64_length(packBytes);
     constexpr std::uint64_t kPageOverhead = 64 * 1024;  // the page's own text, the favicon and the notices
     if (page != UINT64_MAX && page + kPageOverhead <= options.singleFileMaxBytes) return {};
-    std::string what = "the player is " + mb_text(jsBytes + wasmBytes) + " (" + mb_text(playerPage) + " as base64)";
+    std::string what = "the player is " + mb_text(jsBytes + wasmBytes) + " (" + mb_text(playerPage) +
+                       " in the page: the wasm deflated, as base64)";
     if (packBytes > 0)
         what += " and the game " + mb_text(packBytes) + " (" + mb_text(base64_length(packBytes)) + " as base64)";
     return err("export: singleFile: the page would be about " + mb_text(page) + " but the limit is " +
@@ -371,8 +445,9 @@ Result<void> write_single_file(const ExportOptions& options, const Project& p, c
     std::ofstream out(os_path(page), std::ios::binary | std::ios::trunc);
     if (!out) return err("export: cannot write " + generic(page));
     out.write(head.data(), static_cast<std::streamsize>(head.size()));
-    const std::pair<const char*, const stdfs::path*> parts[] = {
-        {"fa-wasm", &player.wasm}, {"fa-pak", &packFile}, {"fa-js", &player.js}};
+    if (!web_write_wasm_block(out, player.wasm) || !(out << "</script>\n"))
+        return err("export: cannot read " + generic(player.wasm) + " to inline it, or cannot write " + generic(page));
+    const std::pair<const char*, const stdfs::path*> parts[] = {{"fa-pak", &packFile}, {"fa-js", &player.js}};
     for (const auto& [id, file] : parts) {
         out << "<script type=\"application/octet-stream\" id=\"" << id << "\">";  // never run: the page decodes it
         if (!write_base64_of(out, *file))

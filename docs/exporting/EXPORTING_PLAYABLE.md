@@ -6,7 +6,7 @@
 game into a playable ad for an ad network: ONE html page with the game inside and a wrapper around it that follows the rules of ad
 networks (start when the ad is viewable, pause when it is not, the network's own Install call, an end card). It is built like
 `--platform web --single-file`: everything is inlined, nothing is fetched, a threaded web player is refused (an ad runs in a frame
-without cross-origin isolation headers), and the page is refused over `singleFileMaxMb` (default 64; ad networks take 2 to 5 MB, so
+without cross-origin isolation headers), and the page is refused over `singleFileMaxMb` (default 64, counted on the page as written: the wasm inside it is deflated, then base64; ad networks take 2 to 5 MB, so
 set the real limit when you know it). The export goes to `<out>/<slug>-playable/` and the report says `platform: "playable"`.
 
 ```bash

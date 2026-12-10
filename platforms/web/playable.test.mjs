@@ -296,6 +296,7 @@ function runPage(config = {}) {
       setAttribute: (n, v) => attrs.set(n, String(v)),
       removeAttribute: (n) => attrs.delete(n),
       hasAttribute: (n) => attrs.has(n),
+      getAttribute: (n) => (attrs.has(n) ? attrs.get(n) : null),  // takeBlock reads data-encoding
       addEventListener: (ev, fn) => { (el.listeners[ev] ||= []).push(fn); },
       focus() {}, appendChild() {},
       getContext: () => ({}),
