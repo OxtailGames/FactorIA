@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
+#include <fstream>
+#include <functional>
 
 #include "fa/core/fs.h"
 
@@ -192,7 +195,7 @@ bool AiMemoryModel::fail(const CommandResult& r, const std::string& what) {
     return false;
 }
 
-MemoryStamp AiMemoryModel::stamp_of_file() const {
+MemoryStamp AiMemoryModel::stamp_of_file(bool withHash) const {
     MemoryStamp st;
     std::error_code ec;
     const std::filesystem::path p = fs::path_from_utf8(projectDir_) / ai::kMemoryFile;
@@ -200,11 +203,25 @@ MemoryStamp AiMemoryModel::stamp_of_file() const {
     if (st.exists) {
         st.size = std::filesystem::file_size(p, ec);
         st.time = std::filesystem::last_write_time(p, ec);
+        if (withHash) {
+            std::ifstream in(p, std::ios::binary);
+            st.hash = std::hash<std::string>{}(std::string(std::istreambuf_iterator<char>(in), {}));
+        }
     }
     return st;
 }
 
-bool AiMemoryModel::changed_on_disk() const { return !(stamp_of_file() == stamp_); }
+// Size and time first (cheap, every frame of the window). A file written in the last two seconds may have been rewritten
+// again at the same size within one step of the file clock (~15 ms on Windows, a run count going 1 -> 2), so its bytes are
+// compared too while it is that recent.
+bool AiMemoryModel::changed_on_disk() const {
+    const MemoryStamp now = stamp_of_file(false);
+    if (!(now == stamp_)) return true;
+    if (!now.exists) return false;
+    const auto age = std::filesystem::file_time_type::clock::now() - now.time;
+    if (age > std::chrono::seconds(2)) return false;
+    return stamp_of_file(true).hash != stamp_.hash;
+}
 
 void AiMemoryModel::drop_preview() {
     if (report_ && report_->dryRun) report_.reset();
@@ -219,7 +236,7 @@ void AiMemoryModel::record_after(MemoryUndoStep& step) const {
 }
 
 void AiMemoryModel::refresh() {
-    stamp_ = stamp_of_file();
+    stamp_ = stamp_of_file(true);
     entries_.clear();
     removed_.clear();
     readError_.clear();
