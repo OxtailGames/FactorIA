@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 
 #include "export_internal.h"
@@ -13,6 +14,7 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/ad_networks.h"
 #include "fa/tooling/ai_disclosure.h"
+#include "fa/tooling/export_playable_check.h"
 #include "fa/tooling/notices.h"
 
 namespace fa::export_detail {
@@ -20,8 +22,13 @@ namespace fa::export_detail {
 namespace {
 
 // The one script a playable page loads from outside: Google's own exit API, which its network requires in the page (docs of Google
-// Ads, "HTML5 for App campaigns"). Every other network gets nothing from a URL.
+// Ads, "HTML5 for App campaigns"). TikTok's js-sdk below is the only other address a page holds.
 constexpr const char* kExitApiUrl = "https://tpc.googlesyndication.com/pagead/gadgets/html5/api/exitapi.js";
+
+// TikTok's js-sdk, from its network page ("How to create TikTok playable ads"): it says the sdk must be reachable, because the
+// network handles the store jump itself through window.openAppStore().
+constexpr const char* kTiktokSdkUrl =
+    "https://sf16-muse-va.ibytedtos.com/obj/union-fe-nc-i18n/playable/sdk/playable-sdk.js";
 
 constexpr const char* kConfigFile = "config.json";
 constexpr std::size_t kMaxUrlChars = 2048;
@@ -82,9 +89,8 @@ const std::vector<NetworkRule>& network_rules() {
          true,
          "window.openAppStore()",
          {"index.html and config.json (playable_orientation) in a zip",
-          "the network asks for its js-sdk script at the end of <body>, before the game's own script; this page does "
-          "not "
-          "include it (the table does not hold its address): add the tag from the network's page before uploading"}},
+          "loads one script from outside, the network's js-sdk (playable-sdk.js), before the game's own script, as the "
+          "network's page asks; the page has no other address"}},
         {"moloco",
          false,
          "none known: window.open(storeUrl) unless the network's API is present",
@@ -188,6 +194,7 @@ Result<PlayableTarget> plan_playable(const ExportOptions& o, bool isPlayable) {
         add(o.hintHand != defaults.hintHand, "/hintHand");
         add(o.hintX != defaults.hintX || o.hintY != defaults.hintY, "/hintPosition");
         add(o.installButton != defaults.installButton, "/installButton");
+        add(o.strict, "/strict");
         if (!given.empty())
             return Error{"export: " + join(given, ", ") + (given.size() == 1 ? " applies" : " apply") +
                              " only to platform \"playable\" (this export is for " +
@@ -275,7 +282,8 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
                                                        {"playableConfig", json_for_script(config)},
                                                        {"wasmBytes", std::to_string(web_file_size_of(player.wasm))},
                                                        {"pakBytes", std::to_string(packBytes)}};
-    const std::string head = web_fill_page(shell.substr(0, slot), values, unknown);
+    std::string head = web_fill_page(shell.substr(0, slot), values, unknown);
+    if (target.network == "tiktok") head += std::string("<script src=\"") + kTiktokSdkUrl + "\"></script>\n";
     const std::string tail = web_fill_page(shell.substr(slot + kSlot.size()), values, unknown);
     if (!unknown.empty())
         report.warnings.push_back("The page template has placeholders this factoria does not fill in ({{" +
@@ -347,7 +355,9 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
                                    : "the first of ExitApi.exit(), FbPlayableAd.onCTAClick(), window.openAppStore(), "
                                      "mraid.open(url), window.open(url)";
     playable["orientation"] = orientation;
-    playable["externalScripts"] = target.network == "google" ? Json::array({kExitApiUrl}) : Json::array();
+    playable["externalScripts"] = target.network == "google"   ? Json::array({kExitApiUrl})
+                                  : target.network == "tiktok" ? Json::array({kTiktokSdkUrl})
+                                                               : Json::array();
     playable["storeUrls"] = Json::object({{"storeUrl", !options.storeUrl.empty()},
                                           {"iosUrl", !options.iosUrl.empty()},
                                           {"androidUrl", !options.androidUrl.empty()}});
@@ -360,14 +370,9 @@ Result<void> write_playable_page(const ExportOptions& options, const PlayableTar
     playable["hintHand"] = options.hintHand;
     playable["installButton"] = options.installButton;
     playable["rules"] = rules;
-    playable["checks"] = Json::array();  // the size and API checks of the network table come with their own package
+    playable["checks"] = Json::array();  // filled by finish_playable, once the zip is made
     report.playable = playable;
 
-    if (target.network == "tiktok")
-        report.warnings.push_back("playable: TikTok asks for its js-sdk script at the end of <body>, before the game's "
-                                  "script. This page does not include "
-                                  "it, because its address is not in factoria's network table. Add the script tag from "
-                                  "TikTok's page before uploading.");
     if (target.network == "mintegral")
         report.warnings.push_back("playable: Mintegral asks for a zip laid out as name.zip > name > name.html (the "
                                   "same name, letters, digits and "
@@ -418,6 +423,84 @@ Result<void> zip_playable(const stdfs::path& outRoot, const stdfs::path& zipFile
                                " at the zip's root. The folder " + generic(outRoot) +
                                " holds the same files unzipped.");
     return {};
+}
+
+Result<void> finish_playable(const ExportOptions& options, const PlayableTarget& target, const Project& p,
+                             const stdfs::path& outRoot, ExportReport& report) {
+    if (!report.playable.is_object()) return {};
+    constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;  // a script bigger than this is not read
+    constexpr std::size_t kMaxScripts = 200;
+
+    PlayableArtifact artifact;
+    artifact.network = target.network;
+    artifact.orientation = orientation_of(p);
+    artifact.hasStoreUrl = !options.storeUrl.empty() || !options.iosUrl.empty() || !options.androidUrl.empty();
+    const std::string pageName = playable_page_name(p, target);
+    auto html = read_file(outRoot / pageName);
+    if (!html)
+        return err("export: cannot read " + generic(outRoot / pageName) + " to check it against the ad networks");
+    artifact.html = std::move(*html);
+    if (target.zip) {
+        artifact.hasZip = true;
+        artifact.zipBytes = report.playable.value("zipBytes", std::uint64_t(0));
+        if (report.playable.contains("files") && report.playable["files"].is_array())
+            for (const Json& n : report.playable["files"])
+                if (n.is_string()) artifact.zipEntries.push_back(n.get<std::string>());
+    }
+    // The game's own scripts (not the engine's): sorted, so the findings come in the same order on every machine.
+    std::error_code ec;
+    const stdfs::path scripts = p.dir / "scripts";
+    std::vector<stdfs::path> files;
+    if (stdfs::is_directory(os_path(scripts), ec))
+        for (stdfs::recursive_directory_iterator it(os_path(scripts), ec), end; !ec && it != end; it.increment(ec)) {
+            if (files.size() >= kMaxScripts) break;
+            if (it->is_regular_file(ec) && it->path().extension() == ".js") files.push_back(it->path());
+        }
+    std::sort(files.begin(), files.end());
+    for (const stdfs::path& f : files) {
+        if (stdfs::file_size(f, ec) > kMaxScriptBytes || ec) continue;
+        if (auto text = read_file(f))
+            artifact.scripts.emplace_back(generic(stdfs::relative(f, p.dir, ec)), std::move(*text));
+    }
+
+    const Json result = check_playable_networks(artifact);
+    report.playable["checks"] = result["findings"];
+    report.playable["networkTable"] = result["table"];
+    report.playable["checkedOn"] = result.value("checkedOn", "");
+    if (!target.zip) {
+        // An earlier export of this game for google or tiktok left its zip next to the folder: this export is one html page.
+        stdfs::path oldZip = outRoot;
+        oldZip += ".zip";
+        std::error_code rc;
+        if (stdfs::is_regular_file(os_path(oldZip), rc)) {
+            stdfs::remove(os_path(oldZip), rc);
+            if (rc)
+                report.warnings.push_back("Could not delete " + generic(oldZip) + " from an earlier export (" +
+                                          rc.message() + "): it is not part of this one, do not upload it");
+        }
+    }
+    return {};
+}
+
+std::optional<Error> playable_strict_error(const ExportOptions& options, const ExportReport& report) {
+    if (!options.strict || options.network.empty() || !report.playable.is_object() ||
+        !report.playable.contains("checks"))
+        return std::nullopt;
+    std::vector<std::string> errors;
+    for (const Json& f : report.playable["checks"])
+        if (f.value("severity", "") == "error")
+            errors.push_back("  [" + f.value("kind", "") + "] " + f.value("message", "") + " (" + f.value("hint", "") +
+                             ")");
+    if (errors.empty()) return std::nullopt;
+    const Json shown = Json::object(
+        {{"checkedOn", report.playable.value("checkedOn", "")}, {"table", report.playable["networkTable"]}});
+    std::string message = "export: the playable ad written to " + report.outputDir +
+                          " does not pass the checks of network '" + options.network + "' (strict is on):\n" +
+                          join(errors, "\n");
+    for (const std::string& line : playable_table_lines(shown)) message += "\n" + line;
+    return Error{message,
+                 "the files were written and can be opened; fix what the findings say and export again, or leave "
+                 "strict off to get them as warnings"};
 }
 
 }  // namespace fa::export_detail

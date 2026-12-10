@@ -17,9 +17,9 @@ factoria export --platform playable --network unity_ads \
 What the report holds: `artifact` and `format` (`html`, or `zip` for google and tiktok), and a `playable` block with what was
 written (`network`, `package`, `page`, `files`), the Install call (`installCall`), the rules the page follows for that network
 (`rules`), the scripts the page loads from outside (`externalScripts`: only Google's own exit API), which store URLs were set, the
-end card, and `checks`. `checks` is empty for now: the per-network size and API checks are added to the report later, and today the
-only limit that is checked is `singleFileMaxMb`. The table of networks the rules come from is `tools/common/data/ad_networks.json`
-(embedded in factoria; it says where each figure comes from and when it was compared with the networks' own pages).
+end card, `checks` (the findings of the checks below) and `networkTable` (one row per network checked). The table of networks the
+rules come from is `tools/common/data/ad_networks.json` (embedded in factoria; it says where each figure comes from and when it was
+compared with the networks' own pages).
 
 ## Options
 
@@ -32,16 +32,16 @@ only limit that is checked is `singleFileMaxMb`. The table of networks the rules
 | `hintHand` | `--no-hint-hand` | An animated pointing hand over the game until the first touch (default on). |
 | `hintPosition` {`x`,`y`} | `--hint-x`, `--hint-y` | Where it points, as fractions of the page (default 0.5, 0.65). |
 | `installButton` | `--no-install-button` | A small Install button, visible after the first touch (default on). |
+| `strict` | `--strict` | With `network`: an `error` finding of that network makes the export fail after it wrote the files (see "Checks per network"). Default off. |
 
 ## What the page does
 
 For every network:
 
 - No `fetch` and no request of the page's own: the player, the game and the licenses of the engine code travel inside the page.
-  The only address a page holds is Google's `exitapi.js` script tag, which Google requires: it is there for `network: "google"` and
-  for no other network (the report's `externalScripts` lists it). TikTok asks for its own js-sdk script at the end of `<body>`;
-  factoria's network table does not hold its address, so the page does not include it and the export warns: add the tag from
-  TikTok's page before you upload.
+  The only addresses a page holds are the script tags its network requires: Google's `exitapi.js` for `network: "google"` and TikTok's
+  js-sdk (`playable-sdk.js`, which its page says must be reachable) for `network: "tiktok"`, and for no other network (the report's
+  `externalScripts` lists them).
 - The sound starts after the first touch (the page keeps every `AudioContext` suspended until then, and while the ad is not viewable).
 - The first touch never opens the store. The Install buttons show after it (the small one) or at the end (the end card).
 - It fits any size and both orientations (the canvas fills the frame). `display.orientation` of factoria.json (`landscape`, the
@@ -59,13 +59,41 @@ For every network:
 | `applovin`, `unity_ads`, `ironsource` | `mraid.open(url)` | one html |
 | `mintegral` | `install()`, with `gameReady()` when the game starts and `gameEnd()` when it ends | one html. The network's table asks for a zip laid out as `name.zip > name > name.html` (same names; letters, digits and underscore): zip it by hand, the export warns |
 | `vungle` | `parent.postMessage('download', '*')`; `'complete'` when the game ends | one html |
-| `tiktok` | `window.openAppStore()` | zip with `index.html` and `config.json` (`playable_orientation`); its js-sdk script tag is yours to add (see above) |
+| `tiktok` | `window.openAppStore()` | zip with `index.html` and `config.json` (`playable_orientation`); the page includes the js-sdk script tag |
 | `moloco`, none | the first of `ExitApi.exit()`, `FbPlayableAd.onCTAClick()`, `window.openAppStore()`, `mraid.open(url)` that exists, else `window.open(url)` in a new tab (what you get opening the file in a browser) | one html |
 
 Some of these rules come from third-party descriptions and not from the networks' own pages (`unverified` in the table:
-Mintegral, Vungle, Moloco, parts of Google, Meta and TikTok). Google and TikTok get a zip because their pages demand one; every
+Mintegral, Vungle, Moloco, ironSource and Meta; Google and TikTok were read on the networks' own pages). Google and TikTok get a zip because their pages demand one; every
 other network gets one html page, even where the table says its size is measured on a zip (`measuredOn`). Try the upload in the
 network's own tester before you run a campaign.
+
+## Checks per network
+
+Every playable export checks what it wrote against the rules of the network (`network` given) or of every network of the table (no
+`network`), with no player or network needed: a function over the page's text, the zip's entries and the table
+(`fa/tooling/export_playable_check.h`). The findings go to `playable.checks` as `{network, kind, severity, message, hint}`, in a
+fixed order, and the size report prints one line per network (what it measures, the size against the limit, errors and warnings).
+By default every finding is a warning in the report, whatever its `severity`: the export succeeds.
+
+| `kind` | What it checks |
+|---|---|
+| `size` | What the network measures (the html, or the zip for a network that takes one) against its limit. Over the limit, the message says by how much and names the biggest parts of the page (the wasm, the game data, the player script) and the hint points at the slim web player (preset `web-playable`) and `assets.optimize_report`. A network that measures a zip but got a one-html export (everything but google and tiktok) is measured on the html, which is larger than its zip: over is then a warning, zip the page to measure it. Meta also limits the html file inside the zip. |
+| `external_url` | An address, `fetch(`, `XMLHttpRequest`, `sendBeacon(`, `WebSocket(`, a `<script src>`, `<link href>` or `url()` that the network's rule does not allow (`none`, a list of hosts, only https, or unknown: a warning). The page outside its data blocks is read, and the game's own scripts (`scripts/**/*.js` of the project) by name; the engine's player and the licenses are not. |
+| `forbidden_api` | An API the network forbids (local and session storage for Google) in the page or in the game's scripts. |
+| `missing_cta` | The install call of the network is not in the page, its required script tag (`exitapi.js`, `playable-sdk.js`) is missing, or there is no store URL on a network that opens it from the page. A page for no network has no such tags: google and tiktok report them. |
+| `orientation` | The network needs a declared orientation (Google's `ad.orientation` meta tag, TikTok's `config.json`) and the export has none; or `factoria.json` says `any`, so the page declares both (a warning). |
+
+With `strict: true` and a `network`, an `error` finding of that network makes `project.export` return an error AFTER the files are
+written: they stay on disk, and the message holds the findings and the table. Without `network` nothing is blamed (every network is
+checked, and the table shows which ones pass), so `strict` has no effect.
+
+The table says when it was compared with the networks' own pages (`checkedOn`, and a `sources` list per network), and a network with
+`unverified: true` has figures taken from a page that could not be read in full or from third parties: the line says
+"[limits unverified]" and its size findings are warnings. Networks change their rules: before a campaign check the figures at the
+`sources` of `tools/common/data/ad_networks.json` and the network's own tester. Google's size is 5 MB and 512 files for App campaigns
+(the page "About HTML5/Playable ads for App campaigns"); the 1 MB figure of other Google pages belongs to other products. An export
+for a single html page also deletes the zip an earlier export of the same game left next to the folder (`<slug>-playable.zip`), so an
+old zip is not uploaded by mistake.
 
 ## From the game's scripts
 
