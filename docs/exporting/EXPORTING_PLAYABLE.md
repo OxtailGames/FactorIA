@@ -163,6 +163,23 @@ harmless no-ops in a native build, in the editor and in `factoria run`; a headle
 
 On the web the player calls `window.faPlayable(kind, result)` of the page (`kind` is `"end"` or `"install"`).
 
+## Commands the playable player leaves out
+
+The small player the page carries (`web-playable`) registers only the commands a 2D game and its scripts need. These groups are
+left out, and calling one answers the error `feature_unavailable` ("`<name>` is not in this player: the 'playable' profile has no
+...", with the hint to export with the full web player or remove the call):
+
+- development commands (`DevCommands`): `game.screenshot`, `render.inspect`, `render.pick`, `input.record`, `project.test`,
+  `tilemap.generate*`, `play.sessions`, `play.report`, `ui.check_layout`, and native plugins;
+- compute shaders: `compute.*`; generative audio: `audio.music`, `audio.music_state`;
+- big-world streaming: `world.*` (floating origin, streamed cells); 3D navigation: `nav.bake`, `nav.find_path`, `nav.find_paths`,
+  `nav.info` (`nav.find_tile_path(s)` and `nav.flow_field` stay);
+- platform services: `platform.*`, and the validator, wallet, score and purchase gates behind them.
+
+The list is `command_features()` (`engine/runtime/include/fa/runtime/command_features.h`). The per-frame systems of 3D IK, spring
+bones, video and the world streamer do not run either. The page's own `faPlayable` calls and the 2D, UI, script and physics 2D
+commands are unchanged.
+
 ## Trying it
 
 Open the page in a browser: without a network it behaves like an ad outside any network (the touch hides the hint, shows the

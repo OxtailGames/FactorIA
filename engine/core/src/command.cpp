@@ -294,7 +294,8 @@ void declare_command_capabilities(CommandRegistry& registry, std::initializer_li
     for (const CommandCapabilityRow& r : rows) {
         if (registry.declare_capabilities(r.name, r.capabilities)) continue;
         // An empty set was already reported by declare_capabilities; only a missing command is left to say.
-        if (!registry.has(r.name))
+        if (!registry.has(r.name) &&
+            !registry.find_unavailable(r.name))  // one a feature profile left out is no mistake
             FA_ERROR("command",
                      "capabilities declared for '{}', which is not a registered command (renamed? conditional?)",
                      r.name);
