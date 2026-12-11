@@ -9,13 +9,14 @@ This page is the format and the reference. The data model is `engine/scene/inclu
 (items, enemies, prices) is [DATA_TABLES.md](DATA_TABLES.md); both share the expression language of section 4.
 
 Parts of this page are marked **Not available yet**: they describe what a later part of the dialogue feature fills in
-(the runner, the commands, the editor panel). The format itself, sections 1 to 8, is fixed.
+(the runner, the commands, the editor panel). The format itself (sections 1 to 7 and 9) is fixed, and so is what section 8
+promises about the runner.
 
 ## 1. A first dialogue
 
 `assets/dialogue/elder.dialogue` (dialogues live anywhere under `assets/`; `assets/dialogue/` by convention):
 
-```
+```dialogue
 // The village elder. Written by hand; the #id tags are written by the tools.
 @start greeting
 @speakers elder, player
@@ -25,7 +26,6 @@ Parts of this page are marked **Not available yet**: they describe what a later 
 == greeting #mood:calm
 elder: Welcome, traveler. You carry {gold} coins. #id:a1f3c9
 : A cold wind blows through the square. #id:5be210
-set $met_elder = true
 * [if not $met_elder] Who are you? #id:c0de42
     -> who
 * [enable $gold >= 5 else "You need 5 coins."] Buy a map (5 coins) #id:77aa10
@@ -36,9 +36,11 @@ set $met_elder = true
     -> well
 * Goodbye #id:0d0d0d
     -> end
+-> greeting
 
 == who
 elder: I am the elder. #id:b1b1b1
+set $met_elder = true
 if visits("who") > 1
     elder: You asked me that already. #id:b2b2b2
 -> greeting
@@ -48,7 +50,8 @@ elder: Nobody drinks from it anymore. #id:f00f00
 end
 ```
 
-Every line of the file is one of the statements of section 2. Nothing else is allowed, so a typo is an error with the
+The example is a whole file, and the tests parse and check it (a code block marked `dialogue` on this page must have no
+error and no warning). Every line of the file is one of the statements of section 2. Nothing else is allowed, so a typo is an error with the
 line and column, never a line that is silently read as text.
 
 ## 2. The syntax
@@ -69,10 +72,11 @@ line and column, never a line that is silently read as text.
 |---|---|
 | `@start node` | The node a conversation begins at. Without it: a node called `start`, else the first node. |
 | `@speakers a, b, c` | The names a line may use. With it, another name is an error ("did you mean"); without it any name is accepted. |
-| `@var name = value` | A variable of this conversation with its first value: a number (`10`, `2.5`), a text (`"calm"`) or `true` / `false`. |
+| `@var name = value` | A variable of this conversation with its first value: a number (`10`, `-2.5`), a text (`"calm"`) or `true` / `false`. |
 
 Variables hold a number, a text or a bool and keep that kind: `set $gold = "many"` for a number is an error. A name is
-letters, digits and `_`, starting with a letter or `_`.
+letters, digits, `_` and dots (`quest.stage`), starting with a letter or `_`; `and`, `or`, `not`, `true` and `false` are not
+names.
 
 ### Nodes
 
@@ -82,7 +86,8 @@ letters, digits and `_`, starting with a letter or `_`.
 
 A node is a stretch of the conversation with a name (letters, digits and `_`; unique in the file; not `end`). It runs
 from its header to the next header. When the flow reaches the end of a node without `->` or `end`, the conversation
-ends (the checker warns: write `end` to say it is on purpose). A node does not fall into the next one.
+ends (the checker warns: write `end` to say it is on purpose). A node does not fall into the next one. The conversation starts by entering its start node, which counts as a visit
+(section 3).
 
 ### Lines
 
@@ -91,14 +96,16 @@ elder: Welcome, traveler. #id:a1f3c9 #voice:elder_welcome
 : A cold wind blows.
 ```
 
-`name: text` is a line spoken by `name` (letters, digits and `_`, directly followed by the colon). `: text`, with no name,
-is narration. The text is the rest of the line. The runner stops on every line until the game advances it.
+`name: text` is a line spoken by `name` (letters, digits and `_`, directly followed by the colon; any such word is a name,
+also `end` or `if`: a word directly followed by a colon is always a spoken line). `: text`, with no name, is narration. The text is the rest of the line. The runner stops on every line until the game advances it.
 
-- **Tags.** `#name` or `#name:value` after the text, each preceded by a space. A value with spaces is quoted:
-  `#mood:"very happy"`. Tags are free for the game to use (the runner passes them in its events: an emotion, a camera,
+- **Tags.** `#name` or `#name:value` after the text, each preceded by a space. A name is letters, digits, `_`, `-` and `.`.
+  An unquoted value is everything up to the next space; a value with spaces is quoted: `#mood:"very happy"` (inside the
+  quotes `\"` is a quote and `\\` a backslash). A `#` with no space before it, or a tag that is followed by text, is an error. Tags are free for the game to use (the runner passes them in its events: an emotion, a camera,
   a portrait); only `id` (section 5) and `voice` (section 7) mean something to the engine. A `#` that is part of the
   text is written `\#`.
-- **Escapes.** `\n` is a line break, `\\` a backslash, `\#` a hash. Braces follow the localization rules:
+- **Escapes.** `\n` is a line break, `\\` a backslash, `\#` a hash, `\[` a bracket (needed only at the start of a choice text, section "Choices"). Any other
+  backslash sequence is an error. Braces follow the localization rules:
   `{name}` is a placeholder, `{{` and `}}` are literal braces.
 - **Placeholders.** `{gold}` is replaced by the value of the variable `gold` when the line is shown (numbers without a
   trailing `.0`); `{gold:number:1}` and the other formats of [LOCALIZATION.md](LOCALIZATION.md), section 5b, work too,
@@ -120,11 +127,15 @@ Consecutive `*` lines at the same indentation are one list (up to 16 options). T
 the game to choose. After the body of the chosen option, the conversation goes on with the first statement after the
 list (the next line at the indentation of the `*`), unless the body jumped away or ended.
 
-Between the `*` and the text come the **conditions** in square brackets, in any order, each at most once:
+Between the `*` and the text come the **conditions** in square brackets, in any order, each at most once. Every `[` right
+after the `*` (and after other conditions) opens a condition, so a choice text that itself starts with a bracket writes
+`\[` (`* \[b]Bold[/b] words`). The closing `]` is the first one outside a quoted text, so `[if $a == "]"]` works:
 
 - `[if CONDITION]`: the option is listed only when the condition is true; false hides it.
 - `[enable CONDITION else "reason"]`: the option is always listed, but only chosen when the condition is true; false
   lists it greyed out, with the reason as its text to show (`else "..."` is optional; the reason is translated too).
+  Inside the quotes the escapes are `\"`, `\'`, `\\` and `\n`; any other backslash is a `bad-escape` error. The word `else` that
+  starts the reason is the keyword only outside quotes and when it is not written `$else` (that is a variable called `else`).
 - `[once]`: after the option was chosen once, it is not listed again (the runner records it; section 8).
 
 A list in which no option can be listed is a runtime warning and the flow goes on after the list; the checker warns when
@@ -148,10 +159,12 @@ the `if` at the same indentation.
 
 ```
 set $gold = 10
-set $gold += 5          // also -=, *=, /=
+set $gold += 5
 set $mood = "angry"
 set $met = true
 ```
+
+The other compound forms are `-=`, `*=` and `/=`.
 
 Changes a variable declared with `@var`. The right side is an expression; the kinds must match (`+=` also joins texts).
 A variable that is not declared is an error with "did you mean". The game can also set variables from outside
@@ -160,10 +173,12 @@ A variable that is not declared is an error with "did you mean". The game can al
 ### Jumps and the end
 
 ```
--> who          // continue at the node "who"
--> end          // end the conversation
-end             // the same
+-> who
+-> end
+end
 ```
+
+`-> who` continues at the node `who`. `-> end` and `end` both end the conversation (the parser reads them the same).
 
 A jump goes to a node of the same file (a conversation does not jump between files; a game starts the next one with
 `dialogue.start`). The target must exist (error with "did you mean"). A jump to a node enters it and counts a visit.
@@ -182,7 +197,8 @@ to change the conversation sets a variable (`dialogue.set`). A dialogue works th
 ## 3. Visit counts
 
 `visits("node")` is an expression function: how many times the runner entered that node in this conversation (0 before
-the first). It is the only thing besides variables a condition can read, so a file can be checked and its flow followed
+the first). The runner counts an entry before the first statement of the node runs, and starting the conversation enters its
+start node, so `visits("greeting")` is 1 inside `greeting` the first time through. It is the only thing besides variables a condition can read, so a file can be checked and its flow followed
 without a game. The node name must exist (checked). Counts are saved with the runner.
 
 ## 4. Expressions
@@ -204,6 +220,8 @@ not declare, and no clock or random numbers. Header of the implementation: `engi
 - **Functions:** `abs(n)`, `ceil(n)`, `clamp(n, lo, hi)`, `contains(text, part)`, `floor(n)`, `len(text)` (characters),
   `lower(text)`, `max(a, b, ...)`, `min(a, b, ...)`, `round(n)` (halves away from zero), `sign(n)`, `sqrt(n)`,
   `str(x)`, `upper(text)` (`lower` and `upper` change ASCII letters only). Dialogue adds `visits("node")`.
+- **Notes.** `%` follows the sign of the dividend (`-7 % 3` is `-1`, like `fmod`). Parentheses nest at most 64 levels.
+  `and`, `or`, `not`, `true` and `false` are words of the language and cannot be variable names.
 - **Failures** are errors, never silent: a division by zero, the square root of a negative number, a result that is not
   a finite number. Every error has the column and length of what is wrong, how to fix it, and a "did you mean" for
   function and variable names (`flor(2)`: unknown function flor(). Did you mean 'floor'?). The checker prints them with
@@ -228,19 +246,27 @@ Ways to make an id, and why the file uses the first:
 
 So: **nobody writes ids by hand.** A writer (or an AI) writes the line without an id; the tools write the id the first time
 (`dialogue.fix_ids`, and saving from the editor panel), and from then on it never changes, even when the text does.
-The id is the first six lower-case hex digits of the 64-bit FNV-1a hash of `stem NUL node NUL speaker NUL text`, and
-when the file already has that id, of the same input plus `NUL 2`, `NUL 3`, and so on. The same file always gets the
+The id is the first six (most significant) lower-case hex digits of the 64-bit FNV-1a hash (offset basis
+14695981039346656037, prime 1099511628211, over the bytes) of `stem NUL node NUL speaker NUL text`. The text is the resolved
+one (escapes applied, tags and `#id` left out, `{placeholders}` as written) and the speaker is empty for narration and
+for choices. When the file already has that id, the hash is taken again over the same input plus `NUL 2`, then `NUL 3`
+(the number as decimal text), and so on. The same file always gets the
 same ids, on every machine.
 
 Until then a line without an id works in a game: the parser gives it the provisional id `<node>_<n>` (the position
-among the texts of the node, from 1). Those ids shift when lines are inserted, so a translation or recording must never
+among the spoken lines and choice texts of the node, from 1, in file order, counting those inside choice bodies and `if`
+blocks; the reason of a disabled choice does not count). Those ids shift when lines are inserted, so a translation or recording must never
 depend on one: the checker warns (`missing-id`) for every text that has none, and the localization checks of the project
 ignore provisional ids. The id of the reason of a disabled choice is the id of the choice plus `_why`; it is never
 written in the file.
 
-A text has one id; two texts with the same id in one file are an error. The file's name (its **stem**, without
+A text has one id; two texts with the same written id in one file are an error (`duplicate-id`). A provisional id is
+never compared with a written one, so a written `greeting_1` next to a text that has no id is no error: the tool that
+writes the ids never gives a hash that is taken. The file's name (its **stem**, without
 folders and without `.dialogue`) names the file in keys and voice paths, so two dialogues with the same stem in different
-folders would share them: the project check reports it, and a stem is letters, digits, `_` and `-`.
+folders would share them: the project check reports it (the comparison ignores case, because Windows and macOS do), and a
+stem is letters, digits, `_` and `-`. A file called `a.b.dialogue` has the stem `a.b`: the check reports `bad-stem` and says to
+rename it.
 
 ## 6. Localization
 
@@ -278,6 +304,9 @@ Moving a line between nodes or files keeps its recording as long as its id and i
 
 **Not available yet** (the runner, its events, commands and script API arrive after the format). What is fixed:
 
+- `dialogue.start` begins from scratch: the variables go back to their `@var` first values (those given to the command
+  replace them), the visit counts and the record of chosen `[once]` options are emptied, then the start node is entered.
+  `dialogue.resume` restores a saved state instead.
 - The component is `DialogueRunner` (every field is documented by `docs.components`): `file`, `startNode`, `autostart`, and the saved
   state `state`, `node`, `lineId`, `cursor`, `variables`, `visits`, `chosen`. The scene file that holds it holds the
   conversation's place, so a saved game resumes on the same line.
@@ -297,6 +326,8 @@ unknown statement, a `->` to a node that does not exist, a variable used but not
 variable, a speaker not in `@speakers`, `visits("x")` of a missing node, a duplicate node name or id, a `set` of the wrong
 kind, an expression that does not parse. Warnings: a node nothing reaches from the start (`unreachable-node`), a node
 that ends without `end` or `->` (`dead-end`), a text with no id (`missing-id`), a choice list nothing can show.
+Issues are listed in file order (line, then column). After 200 problems in one file the list stops with one last
+`too-many-errors` error: fix the ones above and check again.
 **Not available yet:** the commands `dialogue.check` and `project.validate` that run these.
 
 ## 10. Commands and the editor panel

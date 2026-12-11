@@ -1,0 +1,31 @@
+// The village elder. Written by hand; the #id tags are written by the tools.
+@start greeting
+@speakers elder, player
+@var gold = 10
+@var met_elder = false
+
+== greeting #mood:calm
+elder: Welcome, traveler. You carry {gold} coins. #id:a1f3c9
+: A cold wind blows through the square. #id:5be210
+* [if not $met_elder] Who are you? #id:c0de42
+    -> who
+* [enable $gold >= 5 else "You need 5 coins."] Buy a map (5 coins) #id:77aa10
+    set $gold -= 5
+    call give_item("map", 1)
+    elder: A fine choice. #id:19cd03
+* [once] Ask about the well #id:e8e8e8
+    -> well
+* Goodbye #id:0d0d0d
+    -> end
+-> greeting
+
+== who
+elder: I am the elder. #id:b1b1b1
+set $met_elder = true
+if visits("who") > 1
+    elder: You asked me that already. #id:b2b2b2
+-> greeting
+
+== well
+elder: Nobody drinks from it anymore. #id:f00f00
+end
