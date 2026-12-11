@@ -448,7 +448,7 @@ deletes the file when `text` is null (the undo of `dialogue.create`); the result
 **The editor.** View > Dialogue opens a dialogue as text ([Dialogue panel](editor/EDITOR_PANELS.md#dialogue-panel)): syntax
 colours, a zigzag under every error and warning of `dialogue.check` with its fix on hover, the nodes and the issues in a side
 column, and Save, which writes the file with `dialogue.restore` and the ids of the texts with `dialogue.fix_ids` (keeping a
-byte-order mark and CRLF line ends). It is only the text: **Not available yet:** the flow graph and a play button. Any other
+byte-order mark and CRLF line ends). It shows the text, a flow graph of the nodes and a preview that plays the buffer from any node (docs/editor/EDITOR_PANELS.md, "Dialogue panel"); the places of the boxes you drag are kept next to the project in `.factoria/`, never in the `.dialogue`. Any other
 editor works too: the file is plain text, and the panel reloads it when it changes on disk.
 
 ## 11. Limits

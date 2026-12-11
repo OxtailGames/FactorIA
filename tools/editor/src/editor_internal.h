@@ -607,6 +607,14 @@ public:
     bool dialogue_new(const std::string& name, const std::string& speakers);
     void dialogue_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a dialogue file
     void dialogue_jump(int line, int column);  // the cursor goes to a 1-based line and character column
+    // The flow graph and "Play from this node" (dialogue_graph_panel.cpp): a second view of the same buffer and a preview pane under it.
+    void draw_dialogue_graph(ImVec2 size);
+    void draw_dialogue_preview(ImVec2 size);
+    void dialogue_graph_sync();  // links, boxes and places again when the buffer was parsed again (not every frame)
+    void dialogue_graph_save_pins();  // writes the places the user dragged to the sidecar (.factoria/dialogue-layout/)
+    void dialogue_select_node(int node);  // a click on a box: the cursor goes to the node's header, its box is lit
+    void
+    dialogue_play(const std::string& node);  // "" = the start node; plays the buffer as it is now in the preview pane
     DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
     // Animation panel, 3D mode (anim3d_panel.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project

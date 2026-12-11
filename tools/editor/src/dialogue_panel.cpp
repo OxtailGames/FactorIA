@@ -161,6 +161,11 @@ bool Editor::dialogue_load(const std::string& rel) {
         return false;
     }
     u.model.open(path, raw);
+    u.graph = DialogueGraphUi{};  // another file: its own places, view and preview
+    u.preview.reset();
+    u.previewOpen = false;
+    u.varEdit.clear();
+    u.selFirstLine = u.selLastLine = 1;
     u.error.clear();
     u.note.clear();
     u.resetWidget = true;
@@ -446,16 +451,33 @@ void Editor::draw_dialogue_panel() {
                            "double click a *.dialogue "
                            "in the Project panel. The format is in the dialogue guide (factoria docs DIALOGUE).");
     } else {
+        dialogue_graph_sync();
         const float statusH = ImGui::GetFrameHeightWithSpacing();
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        const float sideW = avail.x > 560.0f ? std::clamp(avail.x * 0.28f, 190.0f, 300.0f) : 0.0f;
-        const float bodyH = std::max(80.0f, avail.y - statusH);
-        draw_dialogue_text(ImVec2(avail.x - sideW - (sideW > 0 ? spacing : 0.0f), bodyH));
+        // The side column (nodes, issues) goes with the text or the graph alone; side by side they need the room.
+        const float sideW =
+            (u.view != DialogueView::Split && avail.x > 560.0f) ? std::clamp(avail.x * 0.28f, 190.0f, 300.0f) : 0.0f;
+        const float previewH = u.previewOpen && u.preview ? std::clamp(avail.y * 0.42f, 170.0f, 320.0f) : 0.0f;
+        const float bodyH =
+            std::max(80.0f, avail.y - statusH - (previewH > 0 ? previewH + ImGui::GetStyle().ItemSpacing.y : 0.0f));
+        const float mainW = avail.x - sideW - (sideW > 0 ? spacing : 0.0f);
+        if (u.view == DialogueView::Split) {
+            const float textW = std::floor(mainW * 0.42f);
+            draw_dialogue_text(ImVec2(textW, bodyH));
+            ImGui::SameLine();
+            draw_dialogue_graph(ImVec2(mainW - textW - spacing, bodyH));
+        } else if (u.view == DialogueView::Graph) {
+            u.active = false;  // the text field is not drawn: it has no keyboard
+            draw_dialogue_graph(ImVec2(mainW, bodyH));
+        } else {
+            draw_dialogue_text(ImVec2(mainW, bodyH));
+        }
         if (sideW > 0) {
             ImGui::SameLine();
             draw_dialogue_side(ImVec2(sideW, bodyH));
         }
+        if (previewH > 0) draw_dialogue_preview(ImVec2(avail.x, previewH));
         draw_dialogue_status();
     }
 
@@ -611,6 +633,41 @@ void Editor::draw_dialogue_toolbar() {
     ImGui::Checkbox("Write ids on save", &u.writeIds);
     at_track("dlg:writeids");
     ImGui::SetItemTooltip("Save also writes the ids of the texts that have none (only when the file has no errors)");
+    // ---- the views and "Play from this node"
+    struct ViewButton {
+        const char* label;
+        DialogueView view;
+        const char* track;
+        const char* tip;
+    };
+    const ViewButton views[] = {
+        {"Text", DialogueView::Text, "dlg:view:text", "Only the text of the file, with the nodes and issues beside it"},
+        {"Graph", DialogueView::Graph, "dlg:view:graph",
+         "The flow of the conversation: a box per node and a link for every jump, choice and branch. Click a box to "
+         "put "
+         "the text cursor on its node; right click it to play from there; drag it to move it (the places are saved in "
+         ".factoria/dialogue-layout/, never in the text)."},
+        {"Split", DialogueView::Split, "dlg:view:split", "The text and the graph side by side"},
+    };
+    for (const ViewButton& v : views) {
+        flow(button_width(v.label));
+        const bool on = u.view == v.view;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button(v.label)) u.view = v.view;
+        if (on) ImGui::PopStyleColor();
+        at_track(v.track);
+        ImGui::SetItemTooltip("%s", v.tip);
+    }
+    flow(button_width("Play"));
+    if (ImGui::Button("Play")) {
+        const DialogueNode* here = m.node_at_line(u.cursorLine);
+        dialogue_play(here ? here->name : std::string());
+    }
+    at_track("dlg:play");
+    ImGui::SetItemTooltip(
+        "Play the conversation from the node under the cursor (the start node when the cursor is not in "
+        "one) in a preview under the text. It runs the text as it is now, edits included, with no game "
+        "running: the scene and the play session are not touched.");
     ImGui::EndDisabled();
 }
 
@@ -680,6 +737,13 @@ void Editor::draw_dialogue_text(ImVec2 size) {
     u.active = g.ActiveId == u.textId;
     if (u.active && st) {
         m.position_of(st->GetCursorPos(), &u.cursorLine, &u.cursorColumn);
+        {  // the lines the selection covers: the graph lights their boxes
+            const int a = std::min({st->GetSelectionStart(), st->GetSelectionEnd(), st->GetCursorPos()});
+            const int b = std::max({st->GetSelectionStart(), st->GetSelectionEnd(), st->GetCursorPos()});
+            int col = 1;
+            m.position_of(a, &u.selFirstLine, &col);
+            m.position_of(b, &u.selLastLine, &col);
+        }
         const ImGuiIO& io = ImGui::GetIO();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
             dialogue_save(u.writeIds);  // the global Ctrl+S ignores a text field

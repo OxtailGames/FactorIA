@@ -4,16 +4,60 @@
 // inside the Editor.
 #pragma once
 
+#include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
+#include <vector>
 
+#include "dialogue_graph.h"
 #include "dialogue_model.h"
+#include "dialogue_preview.h"
 #include "fa/core/json.h"
 
 namespace fa::editor {
 
+// Which view of the document the panel shows: the text, the flow graph (dialogue_graph_panel.cpp), or both side by side.
+enum class DialogueView { Text, Graph, Split };
+
+// The flow graph's state: what was computed when the buffer was parsed (links, boxes, places: never per frame), the view (pan and zoom)
+// and what the last frame drew (read by the autotest).
+struct DialogueGraphUi {
+    DialogueLayout layout;
+    std::vector<DialogueLink> links;
+    std::vector<int>
+        linkOrdinal;  // of each link among the links that leave its node (the starting points are spread along the box)
+    std::vector<int> outCount;  // links that leave each node
+    std::vector<DialogueNodeSummary> summaries;
+    std::vector<int> errors, warnings;  // of each node (node_counts)
+    int startNode = -1;
+    std::string syncedPath;
+    std::uint64_t syncedRevision = 0;
+    bool synced = false;
+    float panX = 40, panY = 40, zoom = 1;  // screen = canvas origin + pan + world * zoom
+    bool viewSet = false;                  // the first view of a document fits it
+    bool fitRequested = false;
+    int pressNode = -1;  // the box the left button went down on
+    bool dragging = false, panning = false;
+    float pressX = 0, pressY = 0, pressNodeX = 0, pressNodeY = 0;
+    int menuNode = -1;  // the box of the open context menu
+    bool askUnpinAll = false;
+    // ---- the last frame
+    int drawnBoxes = 0;  // boxes inside the canvas (the others are culled)
+    float canvasMinX = 0, canvasMinY = 0, canvasMaxX = 0, canvasMaxY = 0;
+};
+
 struct DialogueUi {
     DialogueModel model;
-    std::string error;          // the last problem, shown under the toolbar
+    DialogueView view = DialogueView::Text;
+    DialogueGraphUi graph;
+    std::unique_ptr<DialoguePreview> preview;  // "Play from this node": made by the first Play, dropped with the file
+    bool previewOpen = false;
+    std::uint64_t previewSeen = ~std::uint64_t(0);  // DialoguePreview::pushed() when the pane last scrolled to the end
+    std::uint64_t previewTextRevision = 0;          // DialogueModel::revision() of the text the preview started with
+    std::map<std::string, std::string> varEdit;     // text being typed into a variable of the preview
+    int selFirstLine = 1, selLastLine = 1;  // the lines the text selection (or the cursor) covers: their boxes are lit
+    std::string error;                      // the last problem, shown under the toolbar
     std::string note;           // the last thing that happened (saved, ids written, reloaded), shown in the status line
     double checkedAt = -100.0;  // Editor time of the last look at the file on disk
     long long stampTime =

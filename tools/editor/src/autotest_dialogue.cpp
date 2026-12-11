@@ -67,6 +67,8 @@ void Editor::at_section_D3(AtScript& at) {
 
     step(2, [this, d, project_file, rel, sample] {
         stop();
+        std::error_code ec;  // a sidecar a run before this one left would put the boxes elsewhere
+        std::filesystem::remove_all(std::filesystem::path(project_file(".factoria/dialogue-layout")), ec);
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         write_file(project_file(rel), sample);
@@ -190,6 +192,146 @@ void Editor::at_section_D3(AtScript& at) {
     wait_until([this] { return dialogue_.model.missing_ids() == 0; });
     step(3, [this, d, project_file, rel] {
         at_check(read_file(project_file(rel)) == d->saved, "redo writes the id again, byte for byte");
+    });
+    // ---- the Graph view: a box per node, a click puts the text cursor on the node, a drag moves a box and the place goes to the sidecar
+    struct Gs {
+        Vec2 grab{};
+        DialoguePoint before{};
+        std::size_t undo = 0;
+        std::string sidecar = ".factoria/dialogue-layout/assets__dialogue__elder.dialogue.json";
+    };
+    auto gs = std::make_shared<Gs>();
+    auto var_of = [this](const std::string& name) -> const DialoguePreview::Var* {
+        if (!dialogue_.preview) return nullptr;
+        for (const DialoguePreview::Var& v : dialogue_.preview->variables())
+            if (v.name == name) return &v;
+        return nullptr;
+    };
+    step(2, [this, gs] { gs->undo = undo_depth(); });
+    click_widget("dlg:view:graph");
+    wait_until([this] {
+        return dialogue_.view == DialogueView::Graph && at_visible("dlg:box:greeting") && at_visible("dlg:box:shop");
+    });
+    step(3, [this] {
+        const DialogueGraphUi& g = dialogue_.graph;
+        at_check(g.layout.node_count() == 2 && g.drawnBoxes == 2, "the Graph view draws one box per node");
+        at_check(g.links.size() == 2 && !g.links[0].dangling && !g.links[1].dangling,
+                 "...and a link for the choice that goes to shop and the jump back to greeting");
+        at_check(g.startNode == 0, "...with the start node marked");
+        at_check(g.layout.position(0).x == 0.0f && g.layout.position(1).x == DialogueLayout::kColW,
+                 "...laid out in layers from the start node");
+        at_check(!dialogue_.active, "...and the text field, not drawn, has no keyboard");
+    });
+    click_widget("dlg:box:shop");
+    step(3, [this] {
+        const DialogueNode* shop = dialogue_.model.doc().find_node("shop");
+        at_check(shop && dialogue_.cursorLine == shop->line && dialogue_.selFirstLine == shop->line,
+                 "a click on a box puts the text cursor on its node (line " + std::to_string(dialogue_.cursorLine) +
+                     ")");
+        at_check(!dialogue_.graph.layout.pinned(1), "...and does not move it");
+    });
+    // a drag pins the box where it is dropped and writes the sidecar (not the text)
+    step(2, [this, gs] {
+        gs->grab = at_widget("dlg:box:shop");
+        gs->before = dialogue_.graph.layout.position(1);
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, gs->grab);
+    });
+    step(2, [this, gs] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, gs->grab); });
+    step(2, [this, gs] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{gs->grab.x + 10.0f, gs->grab.y + 40.0f}); });
+    step(2, [this, gs] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{gs->grab.x + 20.0f, gs->grab.y + 100.0f}); });
+    step(3, [this, gs] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{gs->grab.x + 20.0f, gs->grab.y + 100.0f}); });
+    wait_until([this, project_file, gs] {
+        return dialogue_.graph.layout.pinned(1) &&
+               std::filesystem::exists(std::filesystem::path(project_file(gs->sidecar)));
+    });
+    step(3, [this, gs, project_file, rel, d] {
+        const DialoguePoint now = dialogue_.graph.layout.position(1);
+        at_check(now.y > gs->before.y + 40.0f && now.x > gs->before.x, "dragging a box moves it");
+        const std::string side = read_file(project_file(gs->sidecar));
+        at_check(side.find("\"shop\"") != std::string::npos &&
+                     side.find("factoria.dialogue.layout/1") != std::string::npos,
+                 "...and the place is saved in " + gs->sidecar);
+        at_check(read_file(project_file(rel)) == d->saved && !dialogue_.model.dirty(),
+                 "...while the dialogue text is untouched");
+    });
+    // Split shows both: a click on a box puts the cursor in the text field
+    click_widget("dlg:view:split");
+    wait_until([this] {
+        return dialogue_.view == DialogueView::Split && at_visible("dlg:text") && at_visible("dlg:box:greeting");
+    });
+    click_widget("dlg:graph:fit");
+    step(2, [] {});
+    click_widget("dlg:box:greeting");
+    wait_until([this] { return dialogue_.active && dialogue_.cursorLine == 6 && !dialogue_.jumpLine; });
+    step(3, [this] {
+        at_check(dialogue_.cursorLine == dialogue_.model.doc().find_node("greeting")->line &&
+                     dialogue_.cursorColumn == 1,
+                 "in Split a click on a box puts the cursor in the text field");
+    });
+    // ---- Play from this node: the node under the cursor, the buffer as it is
+    click_widget("dlg:play");
+    wait_until([this] { return at_visible("dlg:pv:continue"); });
+    step(3, [this, gs] {
+        const DialoguePreview* pv = dialogue_.preview.get();
+        at_check(pv && pv->state() == DialoguePreview::State::Line && pv->node() == "greeting",
+                 "Play starts the preview at the node under the cursor");
+        at_check(pv && pv->current_line() && pv->current_line()->speaker == "elder" &&
+                     pv->current_line()->text == "Hello 10 coins.",
+                 "...and shows the first line with its speaker and the variables filled in");
+        at_check(pv && pv->visited("greeting") && !pv->visited("shop"),
+                 "...with the visited nodes recorded for the graph");
+        at_check(undo_depth() == gs->undo && !dirty_, "...and the scene and its undo stack are untouched");
+    });
+    click_widget("dlg:pv:continue");
+    wait_until([this] { return at_visible("dlg:pv:choice:0") && at_visible("dlg:pv:choice:1"); });
+    step(3, [this] {
+        const DialoguePreview* pv = dialogue_.preview.get();
+        at_check(pv && pv->choices().size() == 2 && pv->choices()[0].enabled && pv->choices()[0].text == "Buy a map",
+                 "Continue shows the choices");
+    });
+    click_widget("dlg:pv:choice:0");
+    wait_until(
+        [this] { return dialogue_.preview && dialogue_.preview->node() == "shop" && at_visible("dlg:pv:continue"); });
+    step(3, [this] {
+        const DialoguePreview* pv = dialogue_.preview.get();
+        at_check(pv && pv->current_line() && pv->current_line()->text == "Nice.",
+                 "choosing an option shows the next line");
+        at_check(pv && pv->visited("shop") && pv->traversed("greeting", "shop"), "...and the path is recorded");
+    });
+    // a variable typed while it runs changes now; one typed while it does not run is the first value of the next start
+    click_widget("dlg:pv:var:gold");
+    step(2, [this] { inject_char('2'); });
+    step(2, [this] { inject_char('5'); });
+    key(SAPP_KEYCODE_ENTER);
+    wait_until([var_of] {
+        const DialoguePreview::Var* v = var_of("gold");
+        return v && v->value == 25;
+    });
+    step(3, [this, var_of] {
+        const DialoguePreview::Var* v = var_of("gold");
+        at_check(v && v->changed, "a variable edited in the table changes in the running conversation and is marked");
+    });
+    click_widget("dlg:pv:stop");
+    wait_until([this] { return dialogue_.preview && dialogue_.preview->state() == DialoguePreview::State::Ended; });
+    click_widget("dlg:pv:var:gold");
+    step(2, [this] { inject_char('7'); });
+    key(SAPP_KEYCODE_ENTER);
+    wait_until([var_of] {
+        const DialoguePreview::Var* v = var_of("gold");
+        return v && v->value == 7;
+    });
+    click_widget("dlg:pv:restart");
+    wait_until([this] { return dialogue_.preview && dialogue_.preview->state() == DialoguePreview::State::Line; });
+    step(3, [this] {
+        const DialoguePreview* pv = dialogue_.preview.get();
+        at_check(pv && pv->node() == "greeting" && pv->current_line() && pv->current_line()->text == "Hello 7 coins.",
+                 "Restart begins again from the same node with the first value that was typed");
+        at_check(pv && pv->path().size() == 1, "...with a fresh path");
+    });
+    click_widget("dlg:pv:close");
+    click_widget("dlg:view:text");
+    wait_until([this] {
+        return dialogue_.view == DialogueView::Text && !dialogue_.previewOpen && at_visible("dlg:node:shop");
     });
     // ---- the file changes on disk: a buffer without edits takes it
     step(2, [d, project_file, rel] {
@@ -351,6 +493,25 @@ void Editor::at_section_D3(AtScript& at) {
         at_check(dialogue_.model.errors() == 0 && dialogue_.model.doc().nodes.size() == 1,
                  "...with one node and no errors");
     });
+    // ---- a runner error shows in the preview with its line and a jump to the text
+    step(2, [this] {
+        dialogue_.model.set_text("@start a\n@var n = 0\n\n== a\nif 1 / $n > 1\n    npc: never.\nnpc: after.\n-> end\n");
+        dialogue_play("");
+    });
+    wait_until([this] { return at_visible("dlg:pv:goto"); });
+    step(3, [this] {
+        const DialoguePreview* pv = dialogue_.preview.get();
+        at_check(pv && pv->state() == DialoguePreview::State::Ended && pv->error_line() == 5 &&
+                     pv->error().find("division by zero") != std::string::npos,
+                 "a condition that fails ends the preview with the runner's message and its line");
+    });
+    click_widget("dlg:pv:goto");
+    wait_until([this] { return dialogue_.active && dialogue_.cursorLine == 5 && !dialogue_.jumpLine; });
+    step(3, [this] {
+        at_check(dialogue_.cursorLine == 5 && dialogue_.cursorColumn == 4,
+                 "...and the jump puts the cursor on the condition (" + std::to_string(dialogue_.cursorLine) + ":" +
+                     std::to_string(dialogue_.cursorColumn) + ")");
+    });
     // ---- clean up: the panel closes, its file and the two files are gone
     step(2, [this, project_file, rel] {
         showDialogue_ = false;
@@ -358,6 +519,7 @@ void Editor::at_section_D3(AtScript& at) {
         std::error_code ec;
         std::filesystem::remove(std::filesystem::path(project_file(rel)), ec);
         std::filesystem::remove(std::filesystem::path(project_file("assets/dialogue/guard.dialogue")), ec);
+        std::filesystem::remove_all(std::filesystem::path(project_file(".factoria/dialogue-layout")), ec);
         project_files_changed();
         dirty_ = false;
     });
