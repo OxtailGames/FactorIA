@@ -712,3 +712,224 @@ TEST_CASE("the schema commands declare their capabilities") {
         CHECK_MESSAGE(!info->readOnly, name);
     }
 }
+
+// ------------------------------------------------------------------------------------ language files in any key form --
+
+namespace {
+
+Json locale_json(const Fixture& f, const char* tag) {
+    auto j = parse_json(f.p.get(std::string("locales/") + tag + ".json"));
+    REQUIRE(j.ok());
+    return *j;
+}
+
+}  // namespace
+
+TEST_CASE("a flat language file moves its keys flat; a mixed one keeps each key's own form; undo is byte-exact") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    const std::string es =
+        R"({"$name":"Español","data.items.sword.name":"Espada","data":{"items.potion.name":"Pocion"}})";
+    f.p.put("locales/es.json", es);
+    auto r = f.call("data.rename_row", Json{{"table", "items"}, {"row", "sword"}, {"to", "blade"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["localizationKeys"] == 1);
+    Json now = locale_json(f, "es");
+    CHECK(now["data.items.blade.name"] == "Espada");  // flat stays flat
+    CHECK_FALSE(now.contains("data.items.sword.name"));
+    CHECK_FALSE(now.contains("data.items.blade"));
+    auto col = f.call("data.rename_column", Json{{"table", "items"}, {"column", "name"}, {"to", "title"}});
+    REQUIRE_MESSAGE(col.ok, col.error.dump());
+    CHECK(col.result["localizationKeys"] == 2);
+    now = locale_json(f, "es");
+    CHECK(now["data.items.blade.title"] == "Espada");
+    CHECK(now["data"]["items.potion.title"] == "Pocion");  // the half-nested key stays where it was written
+    CHECK(now["data"].size() == 1);
+    REQUIRE(f.call("data.restore", col.result["undo"]["args"]).ok);
+    REQUIRE(f.call("data.restore", r.result["undo"]["args"]).ok);
+    CHECK(f.p.get("locales/es.json") == es);
+}
+
+TEST_CASE("a row id in the middle of a half-nested key moves the key to the new place") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    f.p.put("locales/es.json", R"({"data":{"items":{"sword":{"name":"Espada"}},"items.potion.name":"Pocion"}})");
+    auto r = f.call("data.rename_row", Json{{"table", "items"}, {"row", "sword"}, {"to", "blade"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    Json now = locale_json(f, "es");
+    CHECK(now["data"]["items"]["blade"]["name"] == "Espada");
+    CHECK_FALSE(now["data"]["items"].contains("sword"));
+    CHECK(now["data"]["items.potion.name"] == "Pocion");
+}
+
+TEST_CASE(
+    "flat and mixed language files: a taken destination refuses, orphanKeys and missing-localization see the keys") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    f.p.put("locales/en.json", "{}");
+    f.p.put("locales/es.json", R"({"data.items.sword.name":"Espada","data":{"items.blade":{"name":"Vieja"}}})");
+    const std::string tableBefore = f.p.get("assets/data/items.table.json");
+    auto clash = f.call("data.rename_row", Json{{"table", "items"}, {"row", "sword"}, {"to", "blade"}});
+    CHECK_FALSE(clash.ok);
+    CHECK(f.p.get("assets/data/items.table.json") == tableBefore);
+    // the flat key is a translation: only potion misses one
+    auto c = f.call("data.check", Json::object());
+    REQUIRE(c.ok);
+    CHECK(c.result["missingLocalization"] == 1);
+    auto rm = f.call("data.remove", Json{{"table", "items"}, {"row", "sword"}});
+    REQUIRE_MESSAGE(rm.ok, rm.error.dump());
+    REQUIRE(rm.result.contains("orphanKeys"));
+    CHECK(rm.result["orphanKeys"][0]["key"] == "data.items.sword.name");
+    CHECK(rm.result["orphanKeys"][0]["languages"][0] == "es");
+}
+
+TEST_CASE("a language file keeps its byte-order mark and its CRLF line ends through a rename, and undo is byte-exact") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    const std::string es = "\xEF\xBB\xBF{\r\n  \"data\": {\r\n    \"items\": {\r\n      \"sword\": {\"name\": "
+                           "\"Espada\"}\r\n    }\r\n  }\r\n}\r\n";
+    f.p.put("locales/es.json", es);
+    auto r = f.call("data.rename_row", Json{{"table", "items"}, {"row", "sword"}, {"to", "blade"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["localizationKeys"] == 1);
+    const std::string now = f.p.get("locales/es.json");
+    CHECK(now.rfind("\xEF\xBB\xBF{", 0) == 0);
+    CHECK(now.find("\r\n") != std::string::npos);
+    std::size_t lone = 0;
+    for (std::size_t i = 0; i < now.size(); ++i)
+        if (now[i] == '\n' && (i == 0 || now[i - 1] != '\r')) ++lone;
+    CHECK(lone == 0);
+    CHECK(now.find("blade") != std::string::npos);
+    REQUIRE(f.call("data.restore", r.result["undo"]["args"]).ok);
+    CHECK(f.p.get("locales/es.json") == es);
+}
+
+TEST_CASE("data.set_column that stops a column being localized lists its translations as orphanKeys") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    f.p.put("locales/es.json", R"({"data":{"items":{"sword":{"name":"Espada"}}}})");
+    auto r =
+        f.call("data.set_column", Json{{"table", "items"}, {"column", "name"}, {"spec", Json{{"localized", nullptr}}}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(r.result.contains("orphanKeys"));
+    CHECK(r.result["orphanKeys"][0]["key"] == "data.items.sword.name");
+    CHECK(r.result["orphanKeyCount"] == 1);
+    auto t = f.call("data.set_column", Json{{"table", "items"}, {"column", "name"}, {"spec", Json{{"type", "int"}}}});
+    CHECK_FALSE(t.result.contains("orphanKeys"));  // no longer localized: nothing more to list
+}
+
+TEST_CASE("a language file that cannot be used is a warning in data.check and never fails a remove that was written") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    f.p.put("locales/es.json", "{ not json");
+    auto c = f.call("data.check", Json::object());
+    REQUIRE_MESSAGE(c.ok, c.error.dump());
+    bool warned = false;
+    for (const Json& w : c.result["warnings"]) warned = warned || w["code"] == "locale-unreadable";
+    CHECK(warned);
+    auto rm = f.call("data.remove", Json{{"table", "items"}, {"row", "sword"}});
+    REQUIRE_MESSAGE(rm.ok, rm.error.dump());
+    CHECK(rm.result.contains("undo"));
+    CHECK(rm.result.contains("warnings"));
+    // a rename needs the file: it refuses and writes nothing
+    const std::string table = f.p.get("assets/data/items.table.json");
+    auto rn = f.call("data.rename_row", Json{{"table", "items"}, {"row", "potion"}, {"to", "elixir"}});
+    CHECK_FALSE(rn.ok);
+    CHECK(f.p.get("assets/data/items.table.json") == table);
+}
+
+TEST_CASE("a change whose undo data.restore could not take is refused before anything is written") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    const std::string big =
+        R"({"data":{"items":{"sword":{"name":"Espada"}}},"pad":")" + std::string(9u * 1024 * 1024, 'x') + "\"}";
+    f.p.put("locales/es.json", big);
+    const std::string table = f.p.get("assets/data/items.table.json");
+    auto r = f.call("data.rename_row", Json{{"table", "items"}, {"row", "sword"}, {"to", "blade"}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("8 MiB") != std::string::npos);
+    CHECK(f.p.get("assets/data/items.table.json") == table);
+    CHECK(f.p.get("locales/es.json") == big);
+}
+
+TEST_CASE("data.restore refuses a language file by a path that leaves locales/ and by a tag in another case") {
+    Fixture f(kLocProject);
+    f.p.put("locales/es.json", "{}");
+    for (const char* path : {"locales/../x.json", "locales/es.JSON.bak", "locales/../locales/fr.json"}) {
+        Json files = Json::array({Json{{"path", path}, {"text", "{}"}}});
+        auto r = f.call("data.restore", Json{{"files", files}});
+        CHECK_MESSAGE(!r.ok, std::string(path));
+    }
+    CHECK_FALSE(f.p.has("x.json"));
+    // another case of the tag: refused where paths are case-sensitive; where the file system folds case it is the same file, and
+    // never a second one
+    f.call("data.restore", Json{{"files", Json::array({Json{{"path", "locales/ES.json"}, {"text", "{}"}}})}});
+    int files = 0;
+    for (const auto& e : stdfs::directory_iterator(f.p.dir / "locales")) files += e.is_regular_file() ? 1 : 0;
+    CHECK(files == 1);
+}
+
+#ifndef _WIN32
+TEST_CASE("a language file that cannot be written puts the table back (nothing is half applied)") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json", kLocItems);
+    const std::string es = R"({"data":{"items":{"sword":{"name":"Espada"}}}})";
+    f.p.put("locales/es.json", es);
+    const std::string table = f.p.get("assets/data/items.table.json");
+    stdfs::permissions(f.p.dir / "locales", stdfs::perms::owner_read | stdfs::perms::owner_exec);
+    // running as root ignores the mode: then there is nothing to test here
+    bool writable = false;
+    {
+        std::ofstream probe(f.p.dir / "locales" / "probe", std::ios::binary);
+        writable = probe.good();
+    }
+    if (!writable) {
+        auto r = f.call("data.rename_row", Json{{"table", "items"}, {"row", "sword"}, {"to", "blade"}});
+        CHECK_FALSE(r.ok);
+        CHECK(f.p.get("assets/data/items.table.json") == table);
+        CHECK(f.p.get("locales/es.json") == es);
+    }
+    stdfs::permissions(f.p.dir / "locales", stdfs::perms::owner_all);
+}
+#endif
+
+TEST_CASE("a few thousand localized rows in three languages rename and check without a linear search per key") {
+    const char* project = R"({
+      "format": "factoria.project/1", "name": "Perf", "id": "com.example.perf",
+      "mainScene": "scenes/main.scene.json",
+      "display": { "width": 320, "height": 180, "scaleMode": "pixelPerfect" },
+      "physics": { "fixedHz": 60, "pixelsPerMeter": 100 },
+      "localization": { "defaultLanguage": "en", "languages": ["en", "es", "fr"] }
+    })";
+    Fixture f(project);
+    const int n = 3000;
+    Json rows = Json::array();
+    Json items = Json::object();
+    Json flat = Json::object();
+    for (int i = 0; i < n; ++i) {
+        const std::string id = "r" + std::to_string(i);
+        rows.push_back(Json{{"id", id}, {"name", "n" + id}});
+        items[id] = Json{{"name", "t" + id}};
+        flat["data.things." + id + ".name"] = "t" + id;
+    }
+    f.p.put("assets/data/things.table.json",
+            Json{{"format", 1},
+                 {"columns", Json::array({Json{{"name", "id"}, {"type", "id"}},
+                                          Json{{"name", "name"}, {"type", "text"}, {"localized", true}}})},
+                 {"rows", rows}}
+                .dump());
+    f.p.put("locales/en.json", "{}");
+    f.p.put("locales/es.json", Json{{"data", Json{{"things", items}}}}.dump());
+    f.p.put("locales/fr.json", flat.dump());
+    auto c = f.call("data.check", Json{{"table", "things"}});
+    REQUIRE_MESSAGE(c.ok, c.error.dump());
+    CHECK_FALSE(c.result.contains("missingLocalization"));
+    auto r = f.call("data.rename_column", Json{{"table", "things"}, {"column", "name"}, {"to", "title"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["localizationKeys"] == 2 * n);
+    CHECK(locale_json(f, "es")["data"]["things"]["r2999"]["title"] == "tr2999");
+    CHECK(locale_json(f, "fr")["data.things.r5.title"] == "tr5");
+    c = f.call("data.check", Json{{"table", "things"}});
+    REQUIRE(c.ok);
+    CHECK_FALSE(c.result.contains("missingLocalization"));
+}

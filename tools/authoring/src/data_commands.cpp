@@ -10,9 +10,12 @@
 // file that did not exist); running it returns its own `undo`, the redo.
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "authoring_internal.h"
 #include "fa/authoring/table_check.h"
@@ -378,6 +381,21 @@ Json csv_row_json(const TableDoc& schema, const TableRow& row) {
 // Writes the files, then tells the runtime to look at every table again at once (data.get and data.query of this engine see the
 // new values with no step), also when the write failed half way and put the files back.
 void commit(Engine& engine, const std::vector<Change>& changes) {
+    // An applied change must have an undo that data.restore takes (and, from that, a redo): refuse before writing.
+    if (changes.size() > std::size_t(kMaxRestoreFiles))
+        throw CommandError("invalid_argument",
+                           "This change writes " + std::to_string(changes.size()) +
+                               " files, more than data.restore puts back in one call (" +
+                               std::to_string(kMaxRestoreFiles) + "), so it could not be undone. Nothing was written.",
+                           "Split the change into smaller ones.");
+    for (const Change& c : changes)
+        if ((c.before && c.before->size() > std::size_t(kTableMaxFileBytes)) ||
+            c.text.size() > std::size_t(kTableMaxFileBytes))
+            throw CommandError("invalid_argument",
+                               "'" + c.path +
+                                   "' is over the 8 MiB data.restore takes for a file, so this change could not "
+                                   "be undone. Nothing was written.",
+                               "Split the file (a table into several tables, a language file into smaller ones).");
     try {
         write_changes(changes);
     } catch (...) {
@@ -408,23 +426,35 @@ std::vector<std::string> split_on(const std::string& s, char sep) {
     return out;
 }
 
-Json* walk_key(Json& root, const std::vector<std::string>& parts, std::size_t n) {
-    Json* node = &root;
-    for (std::size_t i = 0; i < n; ++i) {
-        if (!node->is_object() || !node->contains(parts[i])) return nullptr;
-        node = &(*node)[parts[i]];
+bool is_meta(const std::string& k) { return !k.empty() && k[0] == '$'; }
+
+// The names of a string table's entries as parse_string_table (engine/core/src/i18n.cpp) flattens them: a nested object adds a
+// dotted segment, and a key may hold dots itself, so "data.items.sword.name" written flat at the root, nested, or half and half
+// is the same name. `names` gets every entry and every dotted prefix of one (a list's "data.t.r.col" is there when the file only
+// has "data.t.r.col.1").
+void index_names(const Json& node, const std::string& prefix, std::unordered_set<std::string>& names) {
+    for (auto it = node.begin(); it != node.end(); ++it) {
+        if (is_meta(it.key())) continue;
+        const std::string name = prefix.empty() ? it.key() : prefix + "." + it.key();
+        for (std::size_t at = name.find('.'); at != std::string::npos; at = name.find('.', at + 1))
+            names.insert(name.substr(0, at));
+        names.insert(name);
+        if (it->is_object()) index_names(*it, name, names);
     }
-    return node;
 }
 
-// The string tables of the project (locales/<tag>.json of every language factoria.json lists), read once.
+// The string tables of the project (locales/<tag>.json of every language factoria.json lists), read once. A file that cannot be
+// read or is not a JSON object has a `problem` and is left alone (the constructor never throws).
 struct Locales {
     struct File {
         std::string tag, path;
         bool exists = false;
+        std::string bom;    // "" or the UTF-8 byte-order mark the file starts with (kept by a rewrite)
+        bool crlf = false;  // its first line end is CRLF (kept by a rewrite)
         std::optional<std::string> text;
         Json doc;
-        std::string problem;  // the file exists but is not a JSON object
+        std::string problem;  // the file exists but cannot be read, or is not a JSON object
+        std::unordered_set<std::string> names;
     };
     std::vector<File> files;
     explicit Locales(const Engine::Impl& I) {
@@ -434,78 +464,202 @@ struct Locales {
             f.path = "locales/" + tag + ".json";
             f.exists = fs::exists(f.path);
             if (f.exists) {
-                f.text = read_before(f.path);
-                auto j = parse_json(*f.text, f.path);
+                try {
+                    f.text = read_before(f.path);
+                } catch (const CommandError& e) {
+                    f.problem = e.what();
+                }
+            }
+            if (f.text) {
+                std::string body = *f.text;
+                if (starts_with(body, "\xEF\xBB\xBF")) {
+                    f.bom = "\xEF\xBB\xBF";
+                    body.erase(0, 3);
+                }
+                const std::size_t nl = body.find('\n');
+                f.crlf = nl != std::string::npos && nl > 0 && body[nl - 1] == '\r';
+                auto j = parse_json(body, f.path);
                 if (!j.ok())
                     f.problem = j.error().message;
                 else if (!j->is_object())
                     f.problem = "the file is not a JSON object";
-                else
+                else {
                     f.doc = std::move(*j);
+                    index_names(f.doc, "", f.names);
+                }
             }
             files.push_back(std::move(f));
         }
     }
-    static bool has(const File& f, const std::string& key) {
-        const Json* node = &f.doc;
-        for (const std::string& p : split_on(key, '.')) {
-            if (!node->is_object() || !node->contains(p)) return false;
-            node = &(*node)[p];
-        }
-        return true;
-    }
+    static bool has(const File& f, const std::string& key) { return f.names.count(key) > 0; }
 };
 
+// The warnings for the language files that could not be used (a result lists them: their keys were not looked at).
+Json locale_warnings(const Locales& loc) {
+    Json out = Json::array();
+    for (const Locales::File& f : loc.files)
+        if (f.exists && !f.problem.empty())
+            out.push_back("'" + f.path + "' could not be used (" + f.problem +
+                          "), so its translations were not looked at; fix it (factoria validate lists the problem).");
+    return out;
+}
+
+// A moved key: its base name before and after (`data.<table>.<id>.<column>`; the `.1`, `.2` of a list and any plural forms
+// under it move along).
 struct KeyMove {
-    std::vector<std::string> from, to;
+    std::string from, to;
 };
 
-// The keys `moves` names, moved in every language file that has them (a destination that is taken, or a file that is not JSON,
-// refuses before anything is written). Returns the changed files.
+// A key of a language file that falls under a moved base: where it is written, so that the new key is written the same way.
+struct Top {
+    Json* parent;                  // the object that holds it
+    std::vector<std::string> loc;  // the JSON keys from the root to it
+    std::string name;              // its flattened name
+    std::string from;              // the moved base it falls under
+};
+
+void find_tops(Json& node, const std::string& prefix, std::vector<std::string>& loc,
+               const std::unordered_map<std::string, std::string>& moves, std::vector<Top>& out) {
+    if (!node.is_object()) return;
+    for (auto it = node.begin(); it != node.end(); ++it) {
+        if (is_meta(it.key())) continue;
+        const std::string name = prefix.empty() ? it.key() : prefix + "." + it.key();
+        loc.push_back(it.key());
+        const std::string* hit = nullptr;
+        for (std::size_t at = name.find('.');; at = name.find('.', at + 1)) {
+            const auto m = moves.find(at == std::string::npos ? name : name.substr(0, at));
+            if (m != moves.end()) {
+                hit = &m->first;
+                break;
+            }
+            if (at == std::string::npos) break;
+        }
+        if (hit)
+            out.push_back({&node, loc, name, *hit});
+        else
+            find_tops(it.value(), name, loc, moves, out);
+        loc.pop_back();
+    }
+}
+
+Json* descend(Json& root, const std::vector<std::string>& keys, std::size_t n) {
+    Json* node = &root;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!node->is_object()) return nullptr;
+        auto it = node->find(keys[i]);
+        if (it == node->end()) return nullptr;
+        node = &*it;
+    }
+    return node;
+}
+
+std::size_t dotted_segments(const std::string& s) { return std::size_t(std::count(s.begin(), s.end(), '.')) + 1; }
+
+// The text of a rewritten language file: the canonical JSON in the file's own line ends, after its byte-order mark.
+std::string restyle(const std::string& dumped, const Locales::File& f) {
+    std::string out = f.bom;
+    for (char c : dumped) {
+        if (c == '\n' && f.crlf) out += '\r';
+        out += c;
+    }
+    return out;
+}
+
+// The keys `moves` names, moved in every language file that has them, each written in the form the file has it (flat, nested or
+// mixed). A destination that is taken, or a file that is not usable, refuses before anything is written. Returns the changed files.
 std::vector<Change> move_locale_keys(const Locales& loc, const std::vector<KeyMove>& moves, int* movedKeys) {
     std::vector<Change> out;
     if (moves.empty()) return out;
+    std::unordered_map<std::string, std::string> byFrom;
+    for (const KeyMove& m : moves) byFrom[m.from] = m.to;
     for (const Locales::File& f : loc.files) {
         if (!f.exists) continue;
         if (!f.problem.empty())
-            throw CommandError("invalid_argument", "'" + f.path + "' is not valid: " + f.problem + ".",
+            throw CommandError("invalid_argument", "'" + f.path + "' cannot be used: " + f.problem + ".",
                                "Fix the language file first (factoria validate lists the problem); its keys move with "
                                "the rows and columns.");
         Json d = f.doc;
-        bool changed = false;
-        for (const KeyMove& m : moves) {
-            Json* src = walk_key(d, m.from, m.from.size());
-            if (!src) continue;
-            if (walk_key(d, m.to, m.to.size()))
+        std::vector<Top> tops;
+        std::vector<std::string> path;
+        find_tops(d, "", path, byFrom, tops);
+        if (tops.empty()) continue;
+        struct Plan {
+            std::size_t top;
+            std::vector<std::string> chunks;  // the JSON keys of the new name, grouped like the old ones
+            bool sameParent;
+        };
+        std::vector<Plan> plans;
+        for (std::size_t i = 0; i < tops.size(); ++i) {
+            const Top& t = tops[i];
+            const std::string newName = byFrom[t.from] + t.name.substr(t.from.size());
+            if (f.names.count(newName))
                 throw CommandError("invalid_argument",
-                                   "'" + f.path + "' already has the key '" + join(m.to, ".") + "', so '" +
-                                       join(m.from, ".") + "' cannot move there.",
+                                   "'" + f.path + "' already has the key '" + newName + "', so '" + t.name +
+                                       "' cannot move there.",
                                    "Delete the stale key from " + f.path + " (or pick another name) and call again.");
-            Json value = *src;
-            walk_key(d, m.from, m.from.size() - 1)->erase(m.from.back());
-            for (std::size_t depth = m.from.size() - 1; depth >= 1; --depth) {  // empty groups left behind go
-                Json* n = walk_key(d, m.from, depth);
+            const std::vector<std::string> segs = split_on(newName, '.');
+            std::vector<std::string> chunks;
+            std::size_t used = 0;
+            for (const std::string& k : t.loc) {
+                const std::size_t n = dotted_segments(k);
+                if (used + n > segs.size()) break;
+                chunks.push_back(join(std::vector<std::string>(segs.begin() + std::ptrdiff_t(used),
+                                                               segs.begin() + std::ptrdiff_t(used + n)),
+                                      "."));
+                used += n;
+            }
+            if (chunks.size() != t.loc.size() || used != segs.size()) chunks = {newName};
+            const bool same =
+                chunks.size() == t.loc.size() && std::equal(chunks.begin(), chunks.end() - 1, t.loc.begin());
+            plans.push_back({i, std::move(chunks), same});
+        }
+        // Keys that stay in their object are renamed in place (the object is rebuilt once, deepest first: rebuilding an
+        // object moves its children, so the ones below it are done before).
+        std::map<std::pair<std::size_t, Json*>, std::unordered_map<std::string, std::string>, std::greater<>> renames;
+        for (const Plan& p : plans)
+            if (p.sameParent) {
+                const Top& t = tops[p.top];
+                renames[{t.loc.size(), t.parent}][t.loc.back()] = p.chunks.back();
+            }
+        for (auto& [at, names] : renames) {
+            Json* parent = at.second;
+            auto& obj = *parent->get_ptr<Json::object_t*>();
+            Json::object_t rebuilt;
+            rebuilt.reserve(obj.size());
+            for (auto& kv : obj) {
+                const auto r = names.find(kv.first);
+                rebuilt.emplace_back(r == names.end() ? kv.first : r->second, std::move(kv.second));
+            }
+            *parent = Json(std::move(rebuilt));
+        }
+        // The rest change their place (a row id in the middle of a nested key): by their path, which a few keys can afford.
+        for (const Plan& p : plans) {
+            if (p.sameParent) continue;
+            const Top& t = tops[p.top];
+            Json* holder = descend(d, t.loc, t.loc.size() - 1);
+            Json value = std::move((*holder)[t.loc.back()]);
+            holder->erase(t.loc.back());
+            for (std::size_t depth = t.loc.size() - 1; depth >= 1; --depth) {  // empty groups left behind go
+                Json* n = descend(d, t.loc, depth);
                 if (!n || !n->is_object() || !n->empty()) break;
-                walk_key(d, m.from, depth - 1)->erase(m.from[depth - 1]);
+                descend(d, t.loc, depth - 1)->erase(t.loc[depth - 1]);
             }
             Json* at = &d;
-            for (std::size_t i = 0; i + 1 < m.to.size(); ++i) {
-                if (!at->contains(m.to[i])) (*at)[m.to[i]] = Json::object();
-                at = &(*at)[m.to[i]];
+            for (std::size_t i = 0; i + 1 < p.chunks.size(); ++i) {
+                if (!at->contains(p.chunks[i])) (*at)[p.chunks[i]] = Json::object();
+                at = &(*at)[p.chunks[i]];
                 if (!at->is_object())
                     throw CommandError("invalid_argument",
-                                       "'" + f.path + "' has a value, not a group, at '" + join(m.to, ".") + "'.",
+                                       "'" + f.path + "' has a value, not a group, at '" + join(p.chunks, ".") + "'.",
                                        "Fix the language file (a key and a group cannot share a name).");
             }
-            (*at)[m.to.back()] = std::move(value);
-            changed = true;
-            if (movedKeys) ++*movedKeys;
+            (*at)[p.chunks.back()] = std::move(value);
         }
-        if (!changed) continue;
+        if (movedKeys) *movedKeys += int(tops.size());
         Change c;
         c.path = f.path;
         c.before = f.text;
-        c.text = dump_json(d);
+        c.text = restyle(dump_json(d), f);
         out.push_back(std::move(c));
     }
     return out;
@@ -641,6 +795,17 @@ int missing_localization(const Engine::Impl& I, const std::vector<std::string>& 
     const Locales loc(I);
     const std::string& def = I.i18n.default_language();
     int total = 0;
+    for (const Locales::File& lf : loc.files)  // a file that cannot be used is a warning, never a failure of the check
+        if (lf.exists && !lf.problem.empty())
+            warnings.push_back(
+                Json::object({{"file", lf.path},
+                              {"pointer", ""},
+                              {"row", ""},
+                              {"column", ""},
+                              {"code", "locale-unreadable"},
+                              {"message", "'" + lf.path + "' could not be used (" + lf.problem +
+                                              "), so the translations of language '" + lf.tag + "' were not checked."},
+                              {"hint", "Fix the language file (factoria validate lists the problem)."}}));
     for (const std::string& file : files) {
         const TableFile tf = read_table_file(file);
         if (!tf.doc) continue;
@@ -1016,20 +1181,24 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
             }
             json["rows"] = kept;
             Change change = prepare(path, json, &edit, project, nullptr, nullptr, force ? &gone : nullptr);
+            const Locales loc(
+                I);  // read before the write: a language file that cannot be read must not fail a change made
             commit(engine, {change});
             Json out = Json::object({{"path", path}, {"removed", removed}, {"undo", undo_of({change})}});
             std::vector<std::string> keys;
             for (const Json& id : removed) row_key_bases(doc, id.get<std::string>(), keys);
+            Json warnings = unchecked.empty() ? Json::array() : unchecked_warnings(unchecked);
             if (!keys.empty()) {
                 int total = 0;
-                Json orphans = orphan_keys(Locales(I), keys, &total);
+                Json orphans = orphan_keys(loc, keys, &total);
                 if (total > 0) {
                     out["orphanKeys"] = orphans;
                     out["orphanKeyCount"] = total;
                 }
+                for (const Json& w : locale_warnings(loc)) warnings.push_back(w);
             }
             if (!refs.empty()) out["dangling"] = references_json(refs);
-            if (!unchecked.empty()) out["warnings"] = unchecked_warnings(unchecked);
+            if (!warnings.empty()) out["warnings"] = warnings;
             return out;
         });
 
@@ -1095,8 +1264,7 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
             std::vector<KeyMove> moves;
             for (const TableColumn& c : doc.columns)
                 if (is_localized(c))
-                    moves.push_back({split_on(table_text_key(doc.name, from, c.name), '.'),
-                                     split_on(table_text_key(doc.name, to, c.name), '.')});
+                    moves.push_back({table_text_key(doc.name, from, c.name), table_text_key(doc.name, to, c.name)});
             int movedKeys = 0;
             Json localeFiles = Json::array();
             for (Change& c : move_locale_keys(Locales(I), moves, &movedKeys)) {
@@ -1174,7 +1342,9 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
          "per cell (up to 100) and `count`. With `convert` true the cells that convert without loss are converted "
          "first (a number to text, an int to a number, a number to an int when it is whole, text to an enum when the "
          "value is listed) and the rest still refuse. The id column keeps its type. Computed columns of other tables "
-         "that read this one are not re-evaluated here: data.check does. Result: {path, column, converted, undo}. "
+         "that read this one are not re-evaluated here: data.check does. A localized column that stops being "
+         "localized (or text) leaves its translations in the language files: `orphanKeys` lists them. Result: {path, "
+         "column, converted, orphanKeys, undo}. "
          "Example: data.set_column {\"table\":\"items\",\"column\":\"price\",\"spec\":{\"type\":\"number\","
          "\"max\":9999},\"convert\":true}",
          parse_schema(
@@ -1232,10 +1402,27 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
             }
             json["columns"][ci] = newCol;
             refuse_unfit_cells(json, path, name);
-            Change change = prepare(path, json, &edit, project);
+            std::shared_ptr<const TableDoc> after;
+            Change change = prepare(path, json, &edit, project, &after);
+            const Locales loc(
+                I);  // read before the write: a language file that cannot be read must not fail a change made
             commit(engine, {change});
-            return Json::object(
-                {{"path", path}, {"column", name}, {"converted", converted}, {"undo", undo_of({change})}});
+            Json out =
+                Json::object({{"path", path}, {"column", name}, {"converted", converted}, {"undo", undo_of({change})}});
+            const TableColumn* now = after ? after->find_column(name) : nullptr;
+            if (is_localized(col) && !(now && is_localized(*now))) {  // its translations no longer belong to a cell
+                std::vector<std::string> keys;
+                for (const TableRow& r : doc.rows) keys.push_back(table_text_key(doc.name, r.id, name));
+                int total = 0;
+                Json orphans = orphan_keys(loc, keys, &total);
+                if (total > 0) {
+                    out["orphanKeys"] = orphans;
+                    out["orphanKeyCount"] = total;
+                }
+                const Json warnings = locale_warnings(loc);
+                if (!warnings.empty()) out["warnings"] = warnings;
+            }
+            return out;
         });
 
     // ---------------------------------------------------------------------------------------------------- rename_column --
@@ -1288,8 +1475,7 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
             std::vector<KeyMove> moves;
             if (is_localized(col))
                 for (const TableRow& r : doc.rows)
-                    moves.push_back({split_on(table_text_key(doc.name, r.id, from), '.'),
-                                     split_on(table_text_key(doc.name, r.id, to), '.')});
+                    moves.push_back({table_text_key(doc.name, r.id, from), table_text_key(doc.name, r.id, to)});
             int movedKeys = 0;
             Json localeFiles = Json::array();
             for (Change& c : move_locale_keys(Locales(I), moves, &movedKeys)) {
@@ -1358,20 +1544,24 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
             for (Json& row : json["rows"])
                 if (row.is_object()) row.erase(name);
             Change change = prepare(path, json, &edit, project);
+            const Locales loc(
+                I);  // read before the write: a language file that cannot be read must not fail a change made
             commit(engine, {change});
             Json out = Json::object({{"path", path}, {"column", name}, {"undo", undo_of({change})}});
             if (!uses.empty()) out["broken"] = uses_json(uses);
+            Json warnings = unchecked.empty() ? Json::array() : unchecked_expr_warnings(unchecked);
             if (is_localized(col)) {
                 std::vector<std::string> keys;
                 for (const TableRow& r : doc.rows) keys.push_back(table_text_key(doc.name, r.id, name));
                 int total = 0;
-                Json orphans = orphan_keys(Locales(I), keys, &total);
+                Json orphans = orphan_keys(loc, keys, &total);
                 if (total > 0) {
                     out["orphanKeys"] = orphans;
                     out["orphanKeyCount"] = total;
                 }
+                for (const Json& w : locale_warnings(loc)) warnings.push_back(w);
             }
-            if (!unchecked.empty()) out["warnings"] = unchecked_expr_warnings(unchecked);
+            if (!warnings.empty()) out["warnings"] = warnings;
             return out;
         });
 
@@ -1670,7 +1860,8 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
                     bad_arg(at + "`text` must be a string or null.", "Pass the whole file text.");
                 } else {
                     c.text = f["text"].get<std::string>();
-                    if (locale && !parse_json(c.text, path).ok())
+                    if (locale &&
+                        !parse_json(starts_with(c.text, "\xEF\xBB\xBF") ? c.text.substr(3) : c.text, path).ok())
                         bad_arg(at + "`text` of '" + path + "' is not JSON.", "A language file is a JSON object.");
                     if (c.text.size() > std::size_t(kTableMaxFileBytes))
                         bad_arg(at + "`text` is over the 8 MiB limit of a table file.",

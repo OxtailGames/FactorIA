@@ -196,6 +196,11 @@ take `raw: true` to read the text of the file instead; `where` and `sort` always
 `data.<table>.<id>.<column>.<n>` with `n` from 1. `data.check` lists a localized cell with no key in a language of the project
 (section 8), and `data.rename_row` and `data.rename_column` move the keys of the cells they rename (section 9).
 
+A language file may write a key flat (`"data.items.sword.name": "..."`), nested, or half and half: the commands read the names
+the way the engine flattens them, and a moved key is written again in the form it had, in the same place of the file. A rewritten
+language file keeps its byte-order mark and its line ends (CRLF stays CRLF). A command that writes refuses, before it writes
+anything, when a file of its `undo` would be over the 8 MiB or the 100 files `data.restore` takes.
+
 ## 7. CSV import and export
 
 Designers keep tables in a spreadsheet. A table converts to and from CSV (`engine/core/include/fa/core/csv.h`: quotes,
@@ -240,7 +245,7 @@ checked:
 In a project with `localization.languages` (LOCALIZATION.md), `data.check` adds the warning `missing-localization` for a cell of a
 `localized` column that has text and no key `data.<table>.<id>.<column>` in `locales/<tag>.json`, once per cell and language other
 than the default one (the file's text is the default language's). It lists the first 100 and a last warning counts the rest; the
-result's `missingLocalization` is the total. A language file that is not valid JSON is reported by `factoria validate`, not here.
+result's `missingLocalization` is the total. A language file that cannot be read or is not valid JSON is a warning `locale-unreadable` (its translations were not checked).
 
 ## 9. Commands and the editor panel
 
