@@ -1,0 +1,313 @@
+# Dialogue: conversations written like a script
+
+A dialogue is a plain text file, `*.dialogue`, that reads like the script of a scene: who says what, what the player
+can answer, what changes because of it. It is made for writers and for AIs: no JSON, no node graph to draw, and a
+change of one line is one line in the diff. A `DialogueRunner` component plays it in the game; the same file can be
+checked, translated and voiced without running anything.
+
+This page is the format and the reference. The data model is `engine/scene/include/fa/scene/dialogue.h`. Data in tables
+(items, enemies, prices) is [DATA_TABLES.md](DATA_TABLES.md); both share the expression language of section 4.
+
+Parts of this page are marked **Not available yet**: they describe what a later part of the dialogue feature fills in
+(the runner, the commands, the editor panel). The format itself, sections 1 to 8, is fixed.
+
+## 1. A first dialogue
+
+`assets/dialogue/elder.dialogue` (dialogues live anywhere under `assets/`; `assets/dialogue/` by convention):
+
+```
+// The village elder. Written by hand; the #id tags are written by the tools.
+@start greeting
+@speakers elder, player
+@var gold = 10
+@var met_elder = false
+
+== greeting #mood:calm
+elder: Welcome, traveler. You carry {gold} coins. #id:a1f3c9
+: A cold wind blows through the square. #id:5be210
+set $met_elder = true
+* [if not $met_elder] Who are you? #id:c0de42
+    -> who
+* [enable $gold >= 5 else "You need 5 coins."] Buy a map (5 coins) #id:77aa10
+    set $gold -= 5
+    call give_item("map", 1)
+    elder: A fine choice. #id:19cd03
+* [once] Ask about the well #id:e8e8e8
+    -> well
+* Goodbye #id:0d0d0d
+    -> end
+
+== who
+elder: I am the elder. #id:b1b1b1
+if visits("who") > 1
+    elder: You asked me that already. #id:b2b2b2
+-> greeting
+
+== well
+elder: Nobody drinks from it anymore. #id:f00f00
+end
+```
+
+Every line of the file is one of the statements of section 2. Nothing else is allowed, so a typo is an error with the
+line and column, never a line that is silently read as text.
+
+## 2. The syntax
+
+### The file
+
+- UTF-8, LF or CRLF line ends, a leading byte-order mark is ignored. Up to 2 MiB.
+- **Indent with spaces.** A tab is an error. A block (the body of a choice or of an `if`) is indented by more spaces
+  than its header; the lines of one block are indented by the same amount. The printer writes 4.
+- A blank line means nothing. A line that starts with `//` (after the indentation) is a comment. There are no comments
+  at the end of a line, so `//` inside a text (a web address) stays text. The comment lines right above a `== node`
+  header belong to that node and survive the tools that rewrite the file.
+- `@` directives and `==` node headers start at column 1. Directives come before the first node.
+
+### Directives
+
+| Directive | Meaning |
+|---|---|
+| `@start node` | The node a conversation begins at. Without it: a node called `start`, else the first node. |
+| `@speakers a, b, c` | The names a line may use. With it, another name is an error ("did you mean"); without it any name is accepted. |
+| `@var name = value` | A variable of this conversation with its first value: a number (`10`, `2.5`), a text (`"calm"`) or `true` / `false`. |
+
+Variables hold a number, a text or a bool and keep that kind: `set $gold = "many"` for a number is an error. A name is
+letters, digits and `_`, starting with a letter or `_`.
+
+### Nodes
+
+```
+== node_name #tag #tag:value
+```
+
+A node is a stretch of the conversation with a name (letters, digits and `_`; unique in the file; not `end`). It runs
+from its header to the next header. When the flow reaches the end of a node without `->` or `end`, the conversation
+ends (the checker warns: write `end` to say it is on purpose). A node does not fall into the next one.
+
+### Lines
+
+```
+elder: Welcome, traveler. #id:a1f3c9 #voice:elder_welcome
+: A cold wind blows.
+```
+
+`name: text` is a line spoken by `name` (letters, digits and `_`, directly followed by the colon). `: text`, with no name,
+is narration. The text is the rest of the line. The runner stops on every line until the game advances it.
+
+- **Tags.** `#name` or `#name:value` after the text, each preceded by a space. A value with spaces is quoted:
+  `#mood:"very happy"`. Tags are free for the game to use (the runner passes them in its events: an emotion, a camera,
+  a portrait); only `id` (section 5) and `voice` (section 7) mean something to the engine. A `#` that is part of the
+  text is written `\#`.
+- **Escapes.** `\n` is a line break, `\\` a backslash, `\#` a hash. Braces follow the localization rules:
+  `{name}` is a placeholder, `{{` and `}}` are literal braces.
+- **Placeholders.** `{gold}` is replaced by the value of the variable `gold` when the line is shown (numbers without a
+  trailing `.0`); `{gold:number:1}` and the other formats of [LOCALIZATION.md](LOCALIZATION.md), section 5b, work too,
+  because a line is translated and filled in by the same code as any other text. A placeholder that names no variable
+  is an error.
+- A text is at most 4000 bytes.
+
+### Choices
+
+```
+* [if $met_elder] [enable $gold >= 5 else "You need 5 coins."] [once] Buy a map #id:77aa10
+    set $gold -= 5
+    elder: A fine choice.
+* Goodbye
+    -> end
+```
+
+Consecutive `*` lines at the same indentation are one list (up to 16 options). The runner shows the list and waits for
+the game to choose. After the body of the chosen option, the conversation goes on with the first statement after the
+list (the next line at the indentation of the `*`), unless the body jumped away or ended.
+
+Between the `*` and the text come the **conditions** in square brackets, in any order, each at most once:
+
+- `[if CONDITION]`: the option is listed only when the condition is true; false hides it.
+- `[enable CONDITION else "reason"]`: the option is always listed, but only chosen when the condition is true; false
+  lists it greyed out, with the reason as its text to show (`else "..."` is optional; the reason is translated too).
+- `[once]`: after the option was chosen once, it is not listed again (the runner records it; section 8).
+
+A list in which no option can be listed is a runtime warning and the flow goes on after the list; the checker warns when
+it can see that every option has the same impossible condition.
+
+### if, elif, else
+
+```
+if $gold >= 10
+    elder: You look well off.
+elif $gold > 0
+    elder: Not much, but something.
+else
+    elder: Empty pockets, I see.
+```
+
+The condition is an expression of section 4 that gives a bool. The body is the indented block. `elif` and `else` follow
+the `if` at the same indentation.
+
+### set
+
+```
+set $gold = 10
+set $gold += 5          // also -=, *=, /=
+set $mood = "angry"
+set $met = true
+```
+
+Changes a variable declared with `@var`. The right side is an expression; the kinds must match (`+=` also joins texts).
+A variable that is not declared is an error with "did you mean". The game can also set variables from outside
+(`dialogue.set`).
+
+### Jumps and the end
+
+```
+-> who          // continue at the node "who"
+-> end          // end the conversation
+end             // the same
+```
+
+A jump goes to a node of the same file (a conversation does not jump between files; a game starts the next one with
+`dialogue.start`). The target must exist (error with "did you mean"). A jump to a node enters it and counts a visit.
+
+### call
+
+```
+call give_item("map", 1)
+```
+
+Tells the game something happened: the runner raises the game event `dialogue.call` with the name and the evaluated
+arguments (numbers, texts, bools; at most 8) and goes on at once, without waiting for an answer. The game's script
+reacts to it (`fa.dialogue.onCall("give_item", ...)`). A call cannot return a value into the dialogue: a script that has
+to change the conversation sets a variable (`dialogue.set`). A dialogue works the same with no script listening.
+
+## 3. Visit counts
+
+`visits("node")` is an expression function: how many times the runner entered that node in this conversation (0 before
+the first). It is the only thing besides variables a condition can read, so a file can be checked and its flow followed
+without a game. The node name must exist (checked). Counts are saved with the runner.
+
+## 4. Expressions
+
+Conditions and `set` values (and, in [DATA_TABLES.md](DATA_TABLES.md), computed columns and filters) are written in one
+small expression language. It is not a script language: no statements, no loops, nothing it can call that the host did
+not declare, and no clock or random numbers. Header of the implementation: `engine/scene/include/fa/scene/expr.h`.
+
+- **Values:** numbers (`12`, `3.5`, `1e3`; write `0.5`, not `.5`; up to 15 digits), text in `"double"` or `'single'`
+  quotes (escapes `\"` `\'` `\\` `\n` `\t`), `true`, `false`.
+- **Variables:** in dialogue `$gold` (the dollar tells a variable from a node name; dotted names such as `$quest.stage`
+  are allowed). In tables the bare column name.
+- **Operators**, loosest first: `or` (`||`), `and` (`&&`), `not` (`!`), comparison `== != < <= > >=`, `+ -`,
+  `* / %`, unary `-`. Parentheses group. Comparisons do not chain: write `a < b and b < c`.
+- **Types are strict.** `1 + "a"`, `"a" == 1` and `not 3` are errors; `+` joins two texts; `and`, `or`, `not` and every
+  condition need a bool, so write `$gold > 0`, not `$gold`. `str(x)` turns a number or bool into text. `and` and `or`
+  do not evaluate their right side when the left decides, so `$n != 0 and 10 / $n > 2` is safe.
+- **Text** compares by bytes (UTF-8), so it orders the same on every machine.
+- **Functions:** `abs(n)`, `ceil(n)`, `clamp(n, lo, hi)`, `contains(text, part)`, `floor(n)`, `len(text)` (characters),
+  `lower(text)`, `max(a, b, ...)`, `min(a, b, ...)`, `round(n)` (halves away from zero), `sign(n)`, `sqrt(n)`,
+  `str(x)`, `upper(text)` (`lower` and `upper` change ASCII letters only). Dialogue adds `visits("node")`.
+- **Failures** are errors, never silent: a division by zero, the square root of a negative number, a result that is not
+  a finite number. Every error has the column and length of what is wrong, how to fix it, and a "did you mean" for
+  function and variable names (`flor(2)`: unknown function flor(). Did you mean 'floor'?). The checker prints them with
+  the file, the line of the statement and the column inside the line.
+- **Limits:** 4000 bytes of source, 1000 nodes and 64 levels of nesting per expression.
+
+## 5. Line ids
+
+Every spoken line, every choice (and the reason of a disabled choice) has an **id**, written in the file as the tag
+`#id:...` (letters, digits, `_` and `-`). The id is what ties a line to its translations, its voice recording and the
+statistics of what players saw, so it must not change when the text is edited or when lines move.
+
+Ways to make an id, and why the file uses the first:
+
+- **Written in the file (chosen).** Stable under reordering and typo fixes, and a person can see it. The cost is a
+  `#id:` on every line, and a copied line carries its id along (the checker reports `duplicate-id`; the tool that fixes
+  ids gives the copy a new one).
+- A number by position (`greeting_3`) breaks the moment a line is inserted before it: every later translation and
+  recording would point at the wrong line.
+- A hash of the text is stable under reordering but a typo fix changes the id and orphans the translation and the
+  recording, which is exactly when you want to keep them.
+
+So: **nobody writes ids by hand.** A writer (or an AI) writes the line without an id; the tools write the id the first time
+(`dialogue.fix_ids`, and saving from the editor panel), and from then on it never changes, even when the text does.
+The id is the first six lower-case hex digits of the 64-bit FNV-1a hash of `stem NUL node NUL speaker NUL text`, and
+when the file already has that id, of the same input plus `NUL 2`, `NUL 3`, and so on. The same file always gets the
+same ids, on every machine.
+
+Until then a line without an id works in a game: the parser gives it the provisional id `<node>_<n>` (the position
+among the texts of the node, from 1). Those ids shift when lines are inserted, so a translation or recording must never
+depend on one: the checker warns (`missing-id`) for every text that has none, and the localization checks of the project
+ignore provisional ids. The id of the reason of a disabled choice is the id of the choice plus `_why`; it is never
+written in the file.
+
+A text has one id; two texts with the same id in one file are an error. The file's name (its **stem**, without
+folders and without `.dialogue`) names the file in keys and voice paths, so two dialogues with the same stem in different
+folders would share them: the project check reports it, and a stem is letters, digits, `_` and `-`.
+
+## 6. Localization
+
+The text written in the file is the text of the project's default language. A translation lives in the string tables of
+[LOCALIZATION.md](LOCALIZATION.md), under the key
+
+```
+dialogue.<stem>.<id>          e.g. dialogue.elder.a1f3c9
+```
+
+so `locales/es.json` holds `{"dialogue": {"elder": {"a1f3c9": "Bienvenido, viajero. Llevas {gold} monedas."}}}`. A
+translation keeps the placeholders of the original (`{gold}`); a plural or gender entry works like any other. The name
+of a speaker is looked up as `speaker.<name>` (`speaker.elder`) and shown as the name itself when no table has it. A
+missing translation falls back along the language chain of LOCALIZATION.md, section 2, ending at the file's own text.
+The reason of a disabled choice uses `dialogue.<stem>.<id>_why`.
+
+The project check lists, per language, the ids a table lacks and the keys that no longer have a line. **Not available
+yet:** the commands that write the missing keys into the tables and the localization report for dialogues.
+
+## 7. Voice
+
+A voice recording of a line is found by its id, not by a name someone typed:
+
+```
+assets/voice/<language>/<stem>/<id>.ogg           e.g. assets/voice/es/elder/a1f3c9.ogg
+```
+
+`<language>` is a tag of the project's `localization.languages` (the default language too). The runner looks for the file of
+the current language, then of the default language, and puts the path in the `voice` field of the `dialogue.line` event
+(empty when there is no file), or the game plays it itself. `.ogg`, `.wav`, `.mp3` and `.qoa` are accepted in that
+order. A line can name another file with the tag `#voice:assets/other/clip.ogg` (the same path for every language).
+Moving a line between nodes or files keeps its recording as long as its id and its file's stem are the same.
+
+## 8. Playing a conversation
+
+**Not available yet** (the runner, its events, commands and script API arrive after the format). What is fixed:
+
+- The component is `DialogueRunner` (every field is documented by `docs.components`): `file`, `startNode`, `autostart`, and the saved
+  state `state`, `node`, `lineId`, `cursor`, `variables`, `visits`, `chosen`. The scene file that holds it holds the
+  conversation's place, so a saved game resumes on the same line.
+- Game events, all with the `entity` of the runner: `dialogue.started`, `dialogue.node`, `dialogue.line` (`id`, `key`,
+  `speaker`, `text` already translated and filled in, `tags`, `node`, `voice`), `dialogue.choices` (the listed options,
+  each with `index`, `id`, `key`, `text`, `enabled`, `reason`, `tags`), `dialogue.chosen`, `dialogue.tag`,
+  `dialogue.call`, `dialogue.ended`.
+- Commands `dialogue.start`, `dialogue.advance`, `dialogue.choose`, `dialogue.stop`, `dialogue.state`, `dialogue.set`,
+  `dialogue.snapshot`, `dialogue.resume`; in scripts `fa.dialogue.*`.
+- Deterministic: a conversation reads no clock and no random numbers; the same choices give the same lines.
+
+## 9. Checks
+
+`parse` reads the syntax and lists every problem at once (it never stops at the first). `check` looks at the whole file.
+Each issue has the file, line, column, a `code`, what is wrong and how to fix it. Errors: a bad indent or a tab, an
+unknown statement, a `->` to a node that does not exist, a variable used but not declared, a `{placeholder}` that is no
+variable, a speaker not in `@speakers`, `visits("x")` of a missing node, a duplicate node name or id, a `set` of the wrong
+kind, an expression that does not parse. Warnings: a node nothing reaches from the start (`unreachable-node`), a node
+that ends without `end` or `->` (`dead-end`), a text with no id (`missing-id`), a choice list nothing can show.
+**Not available yet:** the commands `dialogue.check` and `project.validate` that run these.
+
+## 10. Commands and the editor panel
+
+**Not available yet.** The authoring commands (`dialogue.create`, `dialogue.add_node`, `dialogue.set_node`,
+`dialogue.remove_node`, `dialogue.rename_node`, `dialogue.fix_ids`, `dialogue.check`) and the editor panel (the text with
+errors under the line, the flow graph, a play button) are added after the runner. Until they exist a dialogue is a text
+file you edit with any editor.
+
+## 11. Limits
+
+2 MiB per file, 2000 nodes, 20000 statements, 16 levels of nesting, 16 options per list, 4000 bytes per text, 500
+variables, 8 arguments per `call`. A file over a limit is an error that names the limit; the limits count things, never
+time.

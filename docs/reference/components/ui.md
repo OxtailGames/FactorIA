@@ -149,6 +149,25 @@ A bar or line chart (docs/MENUS.md, "Charts"): draws `values` as bars or lines i
 | `hoverIndex` | int | `-1` | Runtime: the sample under the pointer (0 = the first value of the series), -1 when none. Written by the UI every frame. Read-only. Runtime-only (not saved). |
 | `hoverSeries` | int | `-1` | Runtime: the series of the sample under the pointer, -1 when none. Read-only. Runtime-only (not saved). |
 
+## DialogueRunner
+
+Not released yet (on main after 0.54.0).
+
+A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands and the runner system arrive with the dialogue runtime; until then the component only stores these fields.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `file` | asset (dialogue) | `""` | Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. |
+| `startNode` | string | `""` | Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes. |
+| `autostart` | bool | `false` | True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`. |
+| `state` | enum: idle \| line \| choices \| ended | `"idle"` | Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands. |
+| `node` | string | `""` | Runtime: the node the conversation is in now; empty while idle. |
+| `lineId` | string | `""` | Runtime: the id of the line or choice list shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); empty when none. |
+| `cursor` | json | `[]` | Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. |
+| `variables` | json | `{}` | Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number \| text \| bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. |
+| `visits` | json | `{}` | Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. |
+| `chosen` | json | `[]` | Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. |
+
 ## Interactable
 
 Since 0.4.0.

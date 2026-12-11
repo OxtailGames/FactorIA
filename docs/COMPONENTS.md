@@ -1406,6 +1406,25 @@ A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the
 
 ## UI
 
+### DialogueRunner
+
+Not released yet (on main after 0.54.0).
+
+A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands and the runner system arrive with the dialogue runtime; until then the component only stores these fields.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `file` | asset (dialogue) | `""` | Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. |
+| `startNode` | string | `""` | Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes. |
+| `autostart` | bool | `false` | True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`. |
+| `state` | enum: idle \| line \| choices \| ended | `"idle"` | Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands. |
+| `node` | string | `""` | Runtime: the node the conversation is in now; empty while idle. |
+| `lineId` | string | `""` | Runtime: the id of the line or choice list shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); empty when none. |
+| `cursor` | json | `[]` | Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. |
+| `variables` | json | `{}` | Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number \| text \| bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. |
+| `visits` | json | `{}` | Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. |
+| `chosen` | json | `[]` | Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. |
+
 ### CameraView
 
 Since 0.3.0.
@@ -24744,6 +24763,64 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
+   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands and the runner system arrive with the dialogue runtime; until then the component only stores these fields.
+   * 
+   * Category: UI
+   * @since unreleased
+   */
+  export interface DialogueRunnerComponent {
+    /**
+     * Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. (asset path: dialogue)
+     * @since unreleased
+     */
+    file: string;
+    /**
+     * Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes.
+     * @since unreleased
+     */
+    startNode: string;
+    /**
+     * True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`.
+     * @since unreleased
+     */
+    autostart: boolean;
+    /**
+     * Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands.
+     * @since unreleased
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * Runtime: the node the conversation is in now; empty while idle.
+     * @since unreleased
+     */
+    node: string;
+    /**
+     * Runtime: the id of the line or choice list shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); empty when none.
+     * @since unreleased
+     */
+    lineId: string;
+    /**
+     * Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    cursor: any;
+    /**
+     * Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number | text | bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    variables: any;
+    /**
+     * Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    visits: any;
+    /**
+     * Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    chosen: any;
+  }
+  /**
    * A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. The camera is rendered into an image of the size of the rectangle (its aspect follows it; Camera.viewport is ignored) before the frame's UI is drawn, then that image is drawn in the rectangle. Give the camera primary = false, or it also draws in the main view; the camera and the widget must both be active. The background is drawn at `layer`, the picture at `layer` + 1: a widget meant to sit over the picture needs a layer of at least `layer` + 2. Camera.lighting = "studio" lights it with its own key, fill and rim lights, wherever it stands. bloom and colorFilter of the camera's PostProcess are ignored (the frame has one set of post effects). A pointer press, drag, release and the wheel over it are the game event `ui.viewPointer` ({id, phase, x, y, u, v, dx, dy, wheel}; `ui.on("viewPointer", fn)` in scripts) so a script can turn what it shows. It is a widget for hit-testing (it blocks clicks to the world below it) but is not focusable. Costs one more render pass per view per frame, and the image per view: keep it as small as the picture needs (see `resolution`). Defaults: 320 x 240, no background colour.
    * 
    * Category: UI
@@ -26459,6 +26536,7 @@ declare module "factoria" {
     Video: VideoComponent;
     Vfx: VfxComponent;
     Timeline: TimelineComponent;
+    DialogueRunner: DialogueRunnerComponent;
     CameraView: CameraViewComponent;
     Chart: ChartComponent;
     Script: ScriptComponent;
@@ -26533,6 +26611,7 @@ declare module "factoria" {
     Video: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; path?: string; autoplay?: boolean; loop?: boolean; volume?: number; bus?: string; fit?: "contain" | "cover" | "stretch"; tint?: ColorLike; playing?: boolean; time?: number };
     Vfx: { effect?: string; autoplay?: boolean; playing?: boolean; loop?: boolean; autoDestroy?: boolean; speed?: number; time?: number };
     Timeline: { path?: string; autoplay?: boolean; loop?: boolean; speed?: number; playing?: boolean; time?: number };
+    DialogueRunner: { file?: string; startNode?: string; autostart?: boolean; state?: "idle" | "line" | "choices" | "ended"; node?: string; lineId?: string; cursor?: any; variables?: any; visits?: any; chosen?: any };
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };

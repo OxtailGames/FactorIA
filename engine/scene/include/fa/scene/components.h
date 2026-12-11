@@ -1166,6 +1166,29 @@ struct Timeline {
     TimelineRuntime rt;
 };
 
+// ------------------------------------------------------------ dialogue ---
+// One conversation playing in the scene, from a `*.dialogue` document (fa/scene/dialogue.h, docs/DIALOGUE.md). The document says what
+// is said; this component holds where the conversation is, so a saved game resumes it on the same line with the same variables.
+// Every field is plain data and is saved with the scene (`scene.save`): there is no pointer to a parsed document here, the runner
+// (104.2a) loads the document by `file` whenever it needs it.
+// DialogueRunner.state: where the conversation is.
+enum class DialogueRunState : std::int32_t { Idle, Line, Choices, Ended };
+struct DialogueRunner {
+    std::string file;       // project path of the *.dialogue; changing it ends the conversation that was running
+    std::string startNode;  // node to begin at; "" = the document's `@start`, else the node "start", else the first one
+    bool autostart = false;  // begin by itself when the system first sees this entity active
+    DialogueRunState state = DialogueRunState::
+        Idle;            // runtime: idle (not started), line (waiting for advance), choices (waiting for choose), ended
+    std::string node;    // runtime: the node the conversation is in ("" when idle)
+    std::string lineId;  // runtime: the id of the line or choice list shown now ("" when none)
+    Json cursor = Json::
+        array();  // runtime: the position in the document, as a path of indexes (opaque; dialogue.snapshot has it too)
+    Json variables =
+        Json::object();            // runtime: the values of the `@var` variables, by name; a game may set any of them
+    Json visits = Json::object();  // runtime: how many times each node was entered, by node name (`visits("node")`)
+    Json chosen = Json::array();  // runtime: the ids of the `[once]` choices already taken (they are not offered again)
+};
+
 // ------------------------------------------------------------------- 3D ---
 // The retro 3D look (M80.4, docs/rendering/RENDERING_RETRO3D.md): the whole-game defaults are SceneSettings.retro3d*, a MeshRenderer overrides
 // them field by field. MeshRenderer.affine and colorDither: inherit = the scene's value, off, on.
