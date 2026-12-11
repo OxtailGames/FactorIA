@@ -1155,6 +1155,49 @@ Applies the chain of the document (`path`, or an inline `document`) and returns 
 | `pictureOut` | string | no | Also keep the picture's PNG at this project path (ends in .png; needs the writeProject capability). Without it the picture is a temporary screenshot. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `width` | integer | no | Width of the picture in pixels (default 1000). |
 
+## `dialogue.check`
+
+Not released yet (on main after 0.54.0).
+
+Read dialogue files and list every problem, with file, line, column, code, message and fix.
+
+Capabilities: read
+
+Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under assets/. Per file: everything parse_dialogue and check_dialogue find (bad indents, a `->` to a node that is not there, an undeclared variable, an unknown speaker, a duplicate id, an unreachable node, a dead end, a text without an id...: docs/DIALOGUE.md, "Checks"). For the project: two files with the same name (ignoring case) are an error (`stem-collision`); and, as warnings, a line id that a language of `localization.languages` lacks in its table (`missing-translation`), a key `dialogue.<stem>.<id>` of a table whose line does not exist (`unused-translation`) and a recording `assets/voice/<language>/<stem>/<id>.ogg` of a line that does not exist (`orphan-voice`); only ids written in the file count, never the provisional ones. With a `path` the translation and voice checks cover that file only. Per kind and table at most 100 are listed, then one issue says how many were left out. Result: {ok, files: [paths read], errors: [{file, line, column, code, message, hint}], warnings: [...]}; `ok` is true when there are no errors. Read-only. Example: dialogue.check {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | Project path of one dialogue, e.g. "assets/dialogue/elder.dialogue". Without it every .dialogue under assets/ is checked. Path the command reads. |
+
+## `dialogue.fix_ids` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Write the line ids that a dialogue file does not have yet (`#id:...`).
+
+Capabilities: read, writeProject
+
+Gives every spoken line and choice text without a written id its stable id (docs/DIALOGUE.md, "Line ids": a hash of the file name, node, speaker and text) by appending ` #id:<id>` to its line. Nothing else in the file changes: comments, blank lines, order and line ends stay as they are, and ids already written never change, even when their text was edited. Run it again and nothing happens. A file with errors is refused (dialogue.check lists them) and nothing is written. Result: {path, assigned, ids: [{line, id, text}], undo}; `undo` is {command, args} for dialogue.restore that puts the file back (null when nothing was assigned). Example: dialogue.fix_ids {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+## `dialogue.restore` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits.
+
+Capabilities: read, writeProject
+
+Every command that writes a dialogue returns `undo` = {command: "dialogue.restore", args: {path, text}}; calling it writes `text` (the whole previous file, at most 2 MiB; it is not checked, the file may have had errors) or, when `text` is null, deletes the file (the undo of creating one). Its own result carries the `undo` that goes forward again (redo). Example: dialogue.restore {"path":"assets/dialogue/elder.dialogue","text":null}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `text` | any | yes | The whole text to write, or null to delete the file. |
+
 ## `image.bake` (modifies state)
 
 Since 0.16.0.

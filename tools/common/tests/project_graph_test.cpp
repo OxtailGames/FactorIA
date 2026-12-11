@@ -370,3 +370,29 @@ TEST_CASE("project.graph: UTF-8 file names and folders in rename and delete") {
     CHECK(r.result["breaks"]["total"] == 1);
     CHECK(r.result["breaks"]["items"][0]["pointer"] == "/entities/0/components/Sprite/texture");
 }
+
+TEST_CASE("project.graph: a dialogue uses the voice files of its lines and the scripts its calls name") {
+    testing::TempDir tmp;
+    put(tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    put(tmp, "assets/dialogue/elder.dialogue",
+        "@start a\n== a\nelder: Hello. #id:a1f3c9\nelder: Bye. #id:b2b2b2 #voice:assets/clips/bye.ogg\n"
+        "call give_item(\"map\", 1)\ncall nothing_here()\nend\n");
+    put(tmp, "assets/voice/es/elder/a1f3c9.ogg", "x");
+    put(tmp, "assets/voice/es/elder/ffffff.ogg", "x");  // no such line: not an edge
+    put(tmp, "assets/clips/bye.ogg", "x");
+    put(tmp, "scripts/give_item.js", "export function give_item() {}\n");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+    auto r = call(registry, R"({"path":"assets/dialogue/elder.dialogue"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["uses"], "assets/voice/es/elder/a1f3c9.ogg", "voice"));
+    CHECK(has_path(r.result["uses"], "assets/clips/bye.ogg", "voice"));
+    CHECK(has_path(r.result["uses"], "scripts/give_item.js", "call"));
+    CHECK_FALSE(has_path(r.result["uses"], "assets/voice/es/elder/ffffff.ogg"));
+    r = call(registry, R"({"path":"assets/voice/es/elder/a1f3c9.ogg"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["usedBy"], "assets/dialogue/elder.dialogue", "voice"));
+    r = call(registry, R"({"unused":true})");
+    REQUIRE(r.ok);
+    CHECK(has(r.result["unused"], "assets/dialogue/elder.dialogue"));  // nothing names the dialogue yet
+}

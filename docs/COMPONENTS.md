@@ -4588,6 +4588,51 @@ The rules are fa::crypto::ed25519_check's: S must be below the group order, R an
 | `sig` | string | no | The signature file (default <file>.sig). Path the command reads. |
 | `publicKey` | string | yes | The signer's public key as 64 hex characters. |
 
+## assets
+
+### `dialogue.check`
+
+Not released yet (on main after 0.54.0).
+
+Read dialogue files and list every problem, with file, line, column, code, message and fix.
+
+Capabilities: read
+
+Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under assets/. Per file: everything parse_dialogue and check_dialogue find (bad indents, a `->` to a node that is not there, an undeclared variable, an unknown speaker, a duplicate id, an unreachable node, a dead end, a text without an id...: docs/DIALOGUE.md, "Checks"). For the project: two files with the same name (ignoring case) are an error (`stem-collision`); and, as warnings, a line id that a language of `localization.languages` lacks in its table (`missing-translation`), a key `dialogue.<stem>.<id>` of a table whose line does not exist (`unused-translation`) and a recording `assets/voice/<language>/<stem>/<id>.ogg` of a line that does not exist (`orphan-voice`); only ids written in the file count, never the provisional ones. With a `path` the translation and voice checks cover that file only. Per kind and table at most 100 are listed, then one issue says how many were left out. Result: {ok, files: [paths read], errors: [{file, line, column, code, message, hint}], warnings: [...]}; `ok` is true when there are no errors. Read-only. Example: dialogue.check {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | Project path of one dialogue, e.g. "assets/dialogue/elder.dialogue". Without it every .dialogue under assets/ is checked. Path the command reads. |
+
+### `dialogue.fix_ids` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Write the line ids that a dialogue file does not have yet (`#id:...`).
+
+Capabilities: read, writeProject
+
+Gives every spoken line and choice text without a written id its stable id (docs/DIALOGUE.md, "Line ids": a hash of the file name, node, speaker and text) by appending ` #id:<id>` to its line. Nothing else in the file changes: comments, blank lines, order and line ends stay as they are, and ids already written never change, even when their text was edited. Run it again and nothing happens. A file with errors is refused (dialogue.check lists them) and nothing is written. Result: {path, assigned, ids: [{line, id, text}], undo}; `undo` is {command, args} for dialogue.restore that puts the file back (null when nothing was assigned). Example: dialogue.fix_ids {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `dialogue.restore` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits.
+
+Capabilities: read, writeProject
+
+Every command that writes a dialogue returns `undo` = {command: "dialogue.restore", args: {path, text}}; calling it writes `text` (the whole previous file, at most 2 MiB; it is not checked, the file may have had errors) or, when `text` is null, deletes the file (the undo of creating one). Its own result carries the `undo` that goes forward again (redo). Example: dialogue.restore {"path":"assets/dialogue/elder.dialogue","text":null}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `text` | any | yes | The whole text to write, or null to delete the file. |
+
 ## docs
 
 ### `docs.commands`
@@ -8952,10 +8997,10 @@ Who uses what: the files a file uses, the files that use it, unused assets, what
 
 Capabilities: read
 
-Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
+Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
-Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "song", "material", "string"...); the files a .gltf names in its buffers and images ("buffer", "image"), the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
-`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "song", "material", "string"...); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
