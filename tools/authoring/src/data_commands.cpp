@@ -797,11 +797,12 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
                "includeComputed":{"type":"boolean","default":false,"description":"Also write the computed columns."}}})"),
          false, "data"},
         [](const Json& a) {
-            const std::string path = table_path(a, "data.export_csv", false);
+            // The file is judged before the table, so a path outside the project is refused whatever the table.
             const std::string file =
                 resolve_caller_project_path(need_string(a, "file", "Pass the CSV file to write."), "data.export_csv");
             if (!ends_with(to_lower(file), ".csv"))
                 bad_arg("'" + file + "' does not end in .csv.", "Name the file like design/items.csv.");
+            const std::string path = table_path(a, "data.export_csv", false);
             TableFile edit = load_for_edit(path);
             const bool computed = a.value("includeComputed", false);
             Change change;

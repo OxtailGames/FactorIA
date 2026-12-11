@@ -4656,6 +4656,28 @@ Writes `file` (a .csv path inside the project): the first row holds the column n
 | `file` | string | yes | The CSV file to write; its name ends in .csv. An existing file is replaced (undo puts it back). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `includeComputed` | boolean | no | Also write the computed columns. Default false. |
 
+## game
+
+### `data.get`
+
+Not released yet (on main after 0.54.0).
+
+Read one row of a data table, or one cell of it.
+
+Capabilities: read
+
+Returns {table, row: {column: value, ...}} with the computed columns evaluated, or with `column` {table, row, column, value}. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of the other table's row, a color as "#rrggbb". Text of `localized` columns comes in the language in use unless `raw` is true. A row or column that does not exist is an error with "did you mean" (with `orNull`, a missing row answers row null). Example: data.get {"table":"items","row":"sword","column":"price"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `row` | string | yes | The row's id (the first column). |
+| `column` | string | no | One column: the answer is that cell's value instead of the whole row. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+| `orNull` | boolean | no | True: a row that does not exist answers row null instead of an error. Default false. |
+
+## data
+
 ### `data.import_csv` (modifies state)
 
 Not released yet (on main after 0.54.0).
@@ -4671,6 +4693,42 @@ Reads `file` (CSV: the first row holds column names; quotes, line breaks in cell
 | `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
 | `file` | string | yes | The CSV file to read. Path the command reads. |
 | `mode` | string ["replace","merge"] | yes | replace: the CSV's rows become the table's rows. merge: update by id, add new rows, keep the others. |
+
+## game
+
+### `data.list`
+
+Not released yet (on main after 0.54.0).
+
+List the data tables of the project, or the row ids of one.
+
+Capabilities: read
+
+Without `table`: every *.table.json under assets/ with its name, file, row count and columns (a table that cannot be read says why). With `table`: its row ids in file order. Tables are named by their file (`items` for assets/data/items.table.json) or by the `name` inside it. Example: data.list {"table": "items"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | no | A table's name. Without it: every table of the project. |
+
+### `data.query`
+
+Not released yet (on main after 0.54.0).
+
+Find rows of a data table: filter by a condition, sort, limit.
+
+Capabilities: read
+
+Returns {table, rows: [row objects], count, matched}: the rows for which `where` is true (all without it), sorted by `sort`, the first `limit` of them; `matched` counts before the limit. `where` is an expression over the columns (computed ones too, `weapon.damage` through a row column): price > 50 and rarity != "common". `sort` is a column or a list, "-price" for descending; the order of the file breaks ties. `where` and `sort` see the text of the file, not translations. Example: data.query {"table":"items","where":"price > 50","sort":"-price","limit":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `where` | string | no | A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4. Default: every row. |
+| `sort` | any | no | A column name, or a list of them; a leading - sorts descending. An enum column sorts in the order its values are declared. |
+| `limit` | integer | no | At most this many rows. Default: all. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+
+## data
 
 ### `data.remove` (modifies state)
 
@@ -17460,6 +17518,115 @@ declare module "factoria" {
   }
 
   /**
+   * What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, "Playing a conversation").
+   * @since unreleased
+   */
+  export interface DialogueState {
+    /**
+     * The entity's id.
+     * @since unreleased
+     */
+    id: string;
+    /**
+     * The document the runner plays.
+     * @since unreleased
+     */
+    file: string;
+    /**
+     * What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended).
+     * @since unreleased
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * The node it is in.
+     * @since unreleased
+     */
+    node: string;
+    /**
+     * The id of the line it shows.
+     * @since unreleased
+     */
+    lineId: string;
+    /**
+     * The line shown while state is "line": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist.
+     * @since unreleased
+     */
+    line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string };
+    /**
+     * The options shown while state is "choices", the disabled ones too (`reason` says why). Evaluated again against the variables on every call.
+     * @since unreleased
+     */
+    choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[];
+    /**
+     * The conversation's variables.
+     * @since unreleased
+     */
+    variables: Record<string, number | string | boolean>;
+    /**
+     * How many times each node was entered.
+     * @since unreleased
+     */
+    visits: Record<string, number>;
+    /**
+     * The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand.
+     * @since unreleased
+     */
+    chosen: unknown;
+  }
+
+  /**
+   * Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events ("started", "node", "line", "tag", "choices", "chosen", "call", "ended") are the game events "dialogue.<name>" of world.on; they reach scripts in the step after the call.
+   * @since unreleased
+   */
+  export interface DialogueAPI {
+    /**
+     * Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file }).
+     * @since unreleased
+     */
+    start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState;
+    /**
+     * Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs.
+     * @since unreleased
+     */
+    advance(entity?: Entity | string): DialogueState;
+    /**
+     * Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason.
+     * @since unreleased
+     */
+    choose(choice: number | string, entity?: Entity | string): DialogueState;
+    /**
+     * Ends the conversation where it is, with the event "ended" {reason: "stopped"}. Its variables stay.
+     * @since unreleased
+     */
+    stop(entity?: Entity | string): DialogueState;
+    /**
+     * What the conversation shows now. A game loaded mid-conversation draws its box from this.
+     * @since unreleased
+     */
+    state(entity?: Entity | string): DialogueState;
+    /**
+     * Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`.
+     * @since unreleased
+     */
+    set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState;
+    /**
+     * The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene).
+     * @since unreleased
+     */
+    snapshot(entity?: Entity | string): object;
+    /**
+     * Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`).
+     * @since unreleased
+     */
+    resume(state: object, entity?: Entity | string): DialogueState;
+    /**
+     * Listens to the game event "dialogue.<name>" (the data is in docs/DIALOGUE.md, "Playing a conversation": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion.
+     * @since unreleased
+     */
+    on(name: "started" | "node" | "line" | "tag" | "choices" | "chosen" | "call" | "ended", fn: (data: any, source?: Entity | null) => void): () => void;
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -19337,6 +19504,12 @@ declare module "factoria" {
    * @since unreleased
    */
   export const data: DataAPI;
+
+  /**
+   * Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner.
+   * @since unreleased
+   */
+  export const dialogue: DialogueAPI;
 
   /**
    * Game UI events and focus, text measurement.

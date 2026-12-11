@@ -510,6 +510,9 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`compute.read_image`](commands/game.md#computeread_image): Reads pixels of a compute storage image back to the game (waits for the GPU). _Since 0.32.0._
 - [`compute.resize_image`](commands/game.md#computeresize_image-modifies-state): Gives a compute storage image another size (its pixels are lost, its texture id stays). _Since 0.32.0._
 - [`compute.write_buffer`](commands/game.md#computewrite_buffer-modifies-state): Overwrites elements of a compute storage buffer with values from the game. _Since 0.32.0._
+- [`data.get`](commands/game.md#dataget): Read one row of a data table, or one cell of it. _Not released yet._
+- [`data.list`](commands/game.md#datalist): List the data tables of the project, or the row ids of one. _Not released yet._
+- [`data.query`](commands/game.md#dataquery): Find rows of a data table: filter by a condition, sort, limit. _Not released yet._
 - [`dialogue.advance`](commands/game.md#dialogueadvance-modifies-state): Move a conversation on from the line it shows. _Not released yet._
 - [`dialogue.choose`](commands/game.md#dialoguechoose-modifies-state): Take an option of the choice list a conversation shows. _Not released yet._
 - [`dialogue.resume`](commands/game.md#dialogueresume-modifies-state): Put a saved conversation back where it was. _Not released yet._
