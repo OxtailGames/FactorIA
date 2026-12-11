@@ -312,7 +312,13 @@ every machine. The player (not only the editor) has the commands below.
   values (those in `variables` replace them), the visit counts and the record of chosen `[once]` options are emptied,
   then the start node is entered (`node`, else `DialogueRunner.startNode`, else `@start`, else the node `start`, else the
   first) and the conversation runs to its first line or choice list. The file is read when it starts: an error is the
-  first problem of the file as `file:line:column: what, and how to fix it`, and a start that fails changes nothing.
+  first problem of the file as `file:line:column: what, and how to fix it`. A start the call refuses (a file, node or
+  variable that does not check out) changes nothing: the runner keeps its file, state and variables, and a runner made
+  for the call is removed. Started over a conversation that is running, it first ends that one with `dialogue.ended`
+  `{reason: "stopped"}`, so a script that chains conversations on `dialogue.ended` filters by `reason`. An error that
+  comes up once the new one has started (a jump loop, a `set` that fails) is not a refusal: the conversation ends with
+  `{reason: "error"}`, the runner keeps the file and the (ended) state of that run, and the command returns the state with
+  the same message in `error`.
   Without `entity`, the only `DialogueRunner` of the scene (or the one with `path`) is used.
 - `dialogue.advance` moves on from the line shown. `dialogue.choose {index}` or `{id}` takes an option: `index` counts
   the options of the list as shown (the hidden ones are not in it, the disabled ones are), `id` is the line id of the
@@ -320,13 +326,16 @@ every machine. The player (not only the editor) has the commands below.
   disabled option gives its `else "reason"`). `dialogue.stop` ends it ("stopped").
 - `dialogue.state` returns `{id, file, state, node, lineId, variables, visits, chosen}` plus `line` while a line is shown
   and `choices` while a list is; every command above returns this too. The list is evaluated again against the current
-  variables, so `dialogue.set {name, value}` (a declared variable, of its kind) changes what is listed.
+  variables, so `dialogue.set {name, value}` (a declared variable, of its kind) changes what is listed. It is read-only:
+  it changes nothing in the runner (no visit count, no entry in the record of what was shown, no field).
 - `dialogue.snapshot` returns `{id, state}`; `dialogue.resume {state}` puts it back after checking it against the file (a
-  node, position or variable the file no longer has is an error and nothing changes).
+  node, position or variable the file no longer has is an error and nothing changes). A variable the file declares now
+  and the state does not have (the file gained an `@var` since) starts at its `@var` value.
 - The state lives in the reflected fields of the component (`state`, `node`, `lineId`, `cursor`, `variables`, `visits`,
   `chosen`), so `scene.save` keeps a conversation on its line. A scene loaded in the middle of a conversation shows the
   same line or list again with `resumed: true` in the event. The `cursor` is opaque and only fits the version of the
-  file it was written with; a position the file no longer has ends the conversation with an error. `autostart` begins
+  file it was written with; a position the file no longer has (a node that was removed, a cursor past the end of its node)
+  ends the conversation with `dialogue.ended` `{reason: "error"}` the next time it is advanced or updated. `autostart` begins
   the conversation the first time the scene runs. Changing `file` while it runs ends it ("stopped").
 - A statement runs at once (`set`, `if`, `call`, `->`); a line or a list that lists at least one option stops the
   runner. A list with nothing to show is logged and skipped. The end of a node without `->`, `end` and `-> end` finish
@@ -346,8 +355,10 @@ every machine. The player (not only the editor) has the commands below.
     for an answer.
   - `dialogue.ended`: `reason` (`end`, `stopped` or `error`), `message` (for `error`).
 
-  When a conversation fails while it runs, only the event `dialogue.ended` with the reason `error` is sent and the
-  command returns the error.
+  When a conversation fails while it runs, only the event `dialogue.ended` with the reason `error` is sent.
+  `dialogue.advance` and `dialogue.choose` then return the error; `dialogue.start` returns the state with the error as
+  its `error` field. A `dialogue.ended` with `reason` `stopped` also arrives when a conversation is started over a
+  running one.
 - A variable placed in a line (`{gold}`, `{quest.stage}`) is filled from the conversation's variables after the
   translation is chosen.
 - Every line id and choice id shown (and the id of a disabled option's reason) is recorded in the play session as
@@ -389,10 +400,13 @@ The `dialogueBox` part of the menu kit (`factoria call project.add_menu_kit '{"p
 is a box for these events: `scripts/ui/dialogue_box.js` on one entity of the scene shows the speaker and the line, typed out
 at the player's text speed (all at once when the speed is 0 or the system asks to reduce motion). The Continue button
 (Enter, Space, the pad's A, a click or a tap) first completes the line and, pressed again, calls `dialogue.advance`. A
-choice list is a button per option, in order, with a disabled option greyed out and its reason under it; the arrows, the pad
-and touch pick one and the box calls `dialogue.choose`. The clip in the `voice` of a line plays with it and stops when the
-player moves on; with the read-aloud option on, the line is said with the system's speech. The box closes on
-`dialogue.ended`. The part's `say()` captions (`dialogue` part) are separate and stay.
+choice list is a button per option, in order, with a disabled option greyed out and its reason under it (a list in which
+every option is disabled adds the note `dialogueBox.noChoices`, and a list taller than the screen scrolls); the arrows, the
+pad and touch pick one and the box calls `dialogue.choose`. A second click before the runner has answered does nothing. The clip in the `voice` of a line plays with it and stops when the
+player moves on; with the read-aloud option on, the line is said with the system's speech. The typewriter runs on the real
+frame time (it keeps going while the game is paused or slowed) and, with `markup` on, counts the characters that are drawn,
+not the tags. The box closes on `dialogue.ended` of the runner it shows (another runner's end changes nothing); when the
+reason is `error` it shows the event's `message` instead, and Continue closes it. The part's `say()` captions (`dialogue` part) are separate and stay.
 
 ## 9. Checks
 
@@ -403,7 +417,8 @@ variable, a speaker not in `@speakers`, `visits("x")` of a missing node, a dupli
 kind, an expression that does not parse. Warnings: a node nothing reaches from the start (`unreachable-node`), a node
 that ends without `end` or `->` (`dead-end`), a text with no id (`missing-id`), a choice list nothing can show.
 
-Issues are listed in file order (line, then column). After 200 problems in one file the list stops with one last
+The column of an issue is the token it is about: the `{placeholder}` that is no variable (with the braces, escapes before it
+counted), the `$name` of a `set` of a variable that is not declared. Issues are listed in file order (line, then column). After 200 problems in one file the list stops with one last
 `too-many-errors` error: fix the ones above and check again.
 
 Two things run these checks and give the same findings. `dialogue.check {path?}` checks one file, or every `.dialogue`
@@ -416,10 +431,11 @@ Besides the file's own issues the project check reports:
 | `stem-collision` | error | Two files with the same name (ignoring case), in any folders: they would share keys and voice paths. |
 | `missing-translation` | warning | A written id has no key `dialogue.<stem>.<id>` in the table of a language that is not the default. |
 | `unused-translation` | warning | A key `dialogue.<stem>.<id>` of a table whose file has no such id, or whose dialogue does not exist. |
-| `orphan-voice` | warning | A recording `assets/voice/<language>/<stem>/<id>.<ext>` of a line or dialogue that does not exist. |
+| `orphan-voice` | warning | A recording `assets/voice/<language>/<stem>/<id>.<ext>` of a line or dialogue that does not exist. The folder and the file name are compared with the stem and the id the way the file system compares names: ignoring case on Windows and macOS, exactly on Linux. The rule is by platform, not by the volume a project sits on (a case-sensitive volume on macOS is still compared without case). |
 
-At most 100 of each kind are listed per table, then one more says how many were left out. `project.graph` shows a dialogue
-as using the voice files of its ids (and of its `#voice:` paths) and the scripts `scripts/<name>.js` that its `call`s name
+At most 100 of each kind are listed per table, then one more says how many were left out. A project with no `.dialogue` file
+reads no translation table for these checks. `project.graph` shows a dialogue
+as using the voice files of its ids (and of its `#voice:` paths, on lines and on choices) and the scripts `scripts/<name>.js` that its `call`s name
 when such a file exists.
 
 ## 10. Commands and the editor panel
@@ -430,20 +446,20 @@ Available now: `dialogue.check` (section 9), `dialogue.fix_ids`, `dialogue.resto
 Every command that writes edits the TEXT of the file: it replaces, inserts or removes whole lines (a rename changes only
 the characters of the name) and leaves the rest byte for byte: comments, blank lines, line ends (LF or CRLF) and a
 leading byte-order mark. The edited text is parsed and checked again before it is written; when it has an error the file
-did not have, nothing is written and `errors` (in the error's data) lists the issues with line and column. Every
+did not have (issues are compared by code and message with the line numbers left out, so a file that already has errors can be edited), nothing is written and `errors` (in the error's data) lists the issues with line and column. Every
 write is atomic and returns `undo`: a call of `dialogue.restore {path, text}` that puts the whole previous text back, or
-deletes the file when `text` is null (the undo of `dialogue.create`); the result of that call carries the redo.
+deletes the file when `text` is null (the undo of `dialogue.create`); it refuses a path outside the project or one that is not a `.dialogue` file, and an existing file it cannot read (nothing is written then); the result of that call carries the redo.
 
 | Command | What |
 |---|---|
-| `dialogue.fix_ids {path}` | Appends ` #id:<id>` to every spoken line and choice text without a written id (section 5). Of each patched line it removes the spaces at its end before appending; nothing else of the line changes. Refuses a file with errors; does nothing the second time. Result: `assigned`, `ids` (`line`, `id`, `text`), `undo`. |
-| `dialogue.create {path, speakers?, start?}` | A new file with `@speakers`, `@start` (when `start` is given) and one node (`start` by default) that ends the conversation. Refuses to overwrite a file. |
+| `dialogue.fix_ids {path}` | Appends ` #id:<id>` to every spoken line and choice text without a written id (section 5). The spaces at the end of a patched line stay and the tag follows them (a line with none gets one space); nothing else of the line changes. Refuses a file with errors; does nothing the second time. Result: `assigned`, `ids` (`line`, `id`, `text`), `undo`. |
+| `dialogue.create {path, speakers?, start?}` | A new file with `@speakers`, `@start` (when `start` is given) and one node (`start` by default) that ends the conversation. Refuses to overwrite a file, and a speaker that is not a name (ASCII letters, digits and `_`, not starting with a digit), naming it as `/speakers/<n>`. |
 | `dialogue.list {path}` | `start`, `speakers`, `variables`, and per node: `name`, `line`..`endLine`, `tags`, `targets` (where its `->` go) and its `texts` (`id`, `key`, `kind`, `line`, `speaker`, `text`, `explicitId`). |
 | `dialogue.set_node {path, node, text}` | Replaces the lines `line`..`endLine` of one node. `text` is the whole node (starting with `== node`) or its body, which keeps the header line with its tags (the statements of a node start at column 1). Comments above the header and the rest of the file stay. Refused when the text is not exactly one node or adds an error. |
 | `dialogue.add_node {path, node, text?, after?}` | Inserts a new node after the node `after` (default: at the end of the file), with a blank line around it. Default body: `end`. |
 | `dialogue.remove_node {path, node, force?}` | Removes the node and the comments right above its header. Refuses while a `->`, a `visits("node")` or `@start` of another node names it, and lists them in `references`; `force` removes it anyway (the `->` then show as errors). |
 | `dialogue.rename_node {path, from, to}` | Renames the header and every `-> from`, `visits("from")` and `@start from` of the file. Texts without a written id have provisional ids made of the node name: run `dialogue.fix_ids` first. |
-| `dialogue.cover {session?, path?}` | Read-only. Reads `dialogueSeen` of a play session (`{"<dialogue path>": ["<line id>", ...]}`, written by the runner during `play.auto` or Play; default: the newest session that has it) and gives, per dialogue file, the number of texts, how many were `seen`, the `percent`, the `unseen` texts (`id`, `key`, `kind`, `line`, `node`, `text`), the `unseenNodes` (nodes with texts of which none was shown; a node with no text cannot be told apart) and the `staleSeen` ids the file no longer has. A project whose sessions have no `dialogueSeen` gets an error that says to run the game first. |
+| `dialogue.cover {session?, path?}` | Read-only. Reads `dialogueSeen` of a play session (`{"<dialogue path>": ["<line id>", ...]}`, written by the runner during `play.auto` or Play; default: the newest session that has it) and gives, per dialogue file, the number of texts, how many were `seen`, the `percent`, the `unseen` texts (`id`, `key`, `kind`, `line`, `node`, `text`), the `unseenNodes` (nodes with texts of which none was shown; a node with no text cannot be told apart) and the `staleSeen` ids the file no longer has. The paths of the session are matched after normalizing them (slashes, `./`; ignoring case on Windows and macOS) and `missingFiles` lists those that name no file of the project (deleted or renamed since). A project whose sessions have no `dialogueSeen` gets an error that says to run the game first. |
 
 **The editor.** View > Dialogue opens a dialogue as text ([Dialogue panel](editor/EDITOR_PANELS.md#dialogue-panel)): syntax
 colours, a zigzag under every error and warning of `dialogue.check` with its fix on hover, the nodes and the issues in a side

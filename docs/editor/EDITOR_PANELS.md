@@ -432,7 +432,7 @@ first time.
 
 Unsaved text is not lost silently: closing the editor asks (the "Unsaved changes" window names the dialogue and its Save and quit saves it, Discard
 and quit drops it), and so does a switch to another project or the welcome screen (Save and continue, Discard and continue, Cancel). Opening the
-file that is already open with edits keeps the edits. Ctrl+S (File > Save Scene, which on a Mac is Cmd+S) saves the dialogue while the panel has the
+file that is already open with edits keeps the edits. Ctrl+S (File > Save, which on a Mac is Cmd+S) saves the dialogue while the panel has the
 keyboard and the scene otherwise.
 
 **Autotest.** Section D3 of `fa_editor_autotest` writes a `.dialogue` with a byte-order mark and CRLF line ends and one text without an id, opens it in the

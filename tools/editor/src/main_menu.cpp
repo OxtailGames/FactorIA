@@ -46,7 +46,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         },
         !recentProjects_.empty()));
     file.push_back(menu::separator());
-    Item save = menu::action("Save Scene", [this] { save_focused_document(); }, editing);
+    Item save = menu::action("Save", [this] { save_focused_document(); }, editing);
     save.shortcut = "Ctrl+S";
     save.yieldsToText = true;
     file.push_back(std::move(save));

@@ -103,7 +103,7 @@ TEST_CASE("menu: the editor's tree has the menus, the autotest names and the pla
     REQUIRE(play);
     CHECK(child(*play, "Let the AI Play"));
     CHECK(child(*play, "Play Sessions..."));
-    const menu::Item* save = child(*file, "Save Scene");
+    const menu::Item* save = child(*file, "Save");
     REQUIRE(save);
     CHECK(save->shortcut == "Ctrl+S");
     CHECK_FALSE(save->enabled);  // no project open

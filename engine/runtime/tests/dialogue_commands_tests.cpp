@@ -51,7 +51,8 @@ elder: I am the elder. #id:a00003
 -> end
 )";
 
-const char* kEs = R"({ "$name": "Espanol", "dialogue": { "elder": { "a00001": "Bienvenido, {name}. Tienes {gold} monedas." } } })";
+const char* kEs =
+    R"({ "$name": "Espanol", "dialogue": { "elder": { "a00001": "Bienvenido, {name}. Tienes {gold} monedas." } } })";
 
 struct Game {
     stdfs::path dir;
@@ -190,8 +191,85 @@ TEST_CASE("dialogue commands: a file with an error is reported with file, line a
     const std::string m = g.message(r);
     CHECK(m.find("assets/dialogue/bad.dialogue:") != std::string::npos);
     // The runner of the scene keeps its file; the one made for the bad call is gone.
-    CHECK(g.engine.world().get<DialogueRunner>(g.engine.world().find_by_id("elder"))->file == "assets/dialogue/elder.dialogue");
+    CHECK(g.engine.world().get<DialogueRunner>(g.engine.world().find_by_id("elder"))->file ==
+          "assets/dialogue/elder.dialogue");
     CHECK(g.call("dialogue.state")["file"] == "assets/dialogue/elder.dialogue");
+}
+
+TEST_CASE(
+    "dialogue commands: a refused start leaves the running conversation alone; a start over it ends it as stopped") {
+    Game g("restart");
+    g.write("assets/dialogue/bad.dialogue", "== a\nx: hi #id:l00001\n  ???\n");
+    REQUIRE(g.call("dialogue.start")["state"] == "line");
+    const Json before = g.call("dialogue.state");
+    auto ended_count = [&g] {
+        long n = 0;
+        for (const std::string& e : g.events())
+            if (e == "dialogue.ended") ++n;
+        return n;
+    };
+    const long endedBefore = ended_count();
+    CHECK(g.call("dialogue.start", Json{{"entity", "elder"}, {"path", "assets/dialogue/bad.dialogue"}})
+              .contains("error"));
+    CHECK(g.call("dialogue.start", Json{{"entity", "elder"}, {"variables", Json{{"nope", 1}}}}).contains("error"));
+    CHECK(g.call("dialogue.state") == before);
+    CHECK(ended_count() == endedBefore);
+
+    REQUIRE(g.call("dialogue.start", Json{{"entity", "elder"}})["state"] == "line");
+    REQUIRE(g.last("dialogue.ended") != nullptr);
+    CHECK(g.last("dialogue.ended")->data["reason"] == "stopped");
+}
+
+// The DialogueRunner entities that are not about to be destroyed.
+static long count_runners(Game& g) {
+    long n = 0;
+    for (Entity e : g.engine.world().entities_with(&World::type_of<DialogueRunner>()))
+        if (g.engine.world().alive(e) && !g.engine.world().pending_destroy(e)) ++n;
+    return n;
+}
+
+TEST_CASE(
+    "dialogue commands: a start that fails while it runs keeps the runner ended and says why; a refused one leaves "
+    "nothing behind") {
+    Game g("startfail");
+    g.write("assets/dialogue/loop.dialogue", "== a\n-> b\n\n== b\n-> a\n");
+    g.write("assets/dialogue/bad.dialogue", "== a\nx: hi #id:l00001\n  ???\n");
+    const long runners = count_runners(g);
+
+    // Refused before any change: a runner made for the call is gone again.
+    CHECK(g.call("dialogue.start", Json{{"path", "assets/dialogue/bad.dialogue"}}).contains("error"));
+    CHECK(count_runners(g) == runners);
+
+    // Started and failed while it ran, over a running conversation and on a runner the call made.
+    REQUIRE(g.call("dialogue.start", Json{{"entity", "elder"}})["state"] == "line");
+    g.engine.world().events().game.clear();
+    Json r = g.call("dialogue.start", Json{{"path", "assets/dialogue/loop.dialogue"}});
+    REQUIRE(r.contains("error"));
+    CHECK(r["state"] == "ended");
+    CHECK(r["file"] == "assets/dialogue/loop.dialogue");
+    CHECK(r["error"].get<std::string>().find("loop.dialogue") != std::string::npos);
+    CHECK(count_runners(g) == runners + 1);
+    REQUIRE(g.last("dialogue.ended") != nullptr);
+    CHECK(g.last("dialogue.ended")->data["reason"] == "error");
+    CHECK(g.call("dialogue.state", Json{{"entity", "elder"}})["state"] ==
+          "line");  // the elder's own conversation is untouched
+
+    // Over a running conversation on the same runner: stopped first, then the error; file and node are of the new run.
+    REQUIRE(g.call("dialogue.start", Json{{"entity", "elder"}})["state"] == "line");
+    g.engine.world().events().game.clear();
+    Json r2 = g.call("dialogue.start", Json{{"entity", "elder"}, {"path", "assets/dialogue/loop.dialogue"}});
+    REQUIRE(r2.contains("error"));
+    CHECK(r2["state"] == "ended");
+    CHECK(r2["file"] == "assets/dialogue/loop.dialogue");
+    Json st = g.call("dialogue.state", Json{{"entity", "elder"}});
+    CHECK(st["state"] == "ended");
+    CHECK(st["file"] == "assets/dialogue/loop.dialogue");
+    std::vector<std::string> reasons;
+    for (const GameEvent& e : g.engine.world().events().game)
+        if (e.name == "dialogue.ended") reasons.push_back(e.data["reason"].get<std::string>());
+    REQUIRE(reasons.size() == 2);
+    CHECK(reasons[0] == "stopped");
+    CHECK(reasons[1] == "error");
 }
 
 TEST_CASE("dialogue commands: snapshot and resume keep a conversation, the scene file keeps it too") {
@@ -222,7 +300,8 @@ TEST_CASE("dialogue commands: snapshot and resume keep a conversation, the scene
     Json loaded = g.call("scene.load", Json{{"path", "scenes/saved.scene.json"}});
     REQUIRE_MESSAGE(!loaded.contains("error"), g.message(loaded));
     g.engine.step(1);
-    CHECK(g.call("dialogue.state")["state"] == "choices");  // the loaded scene is where it was saved (the re-shown event is in the scene tests)
+    CHECK(g.call("dialogue.state")["state"] ==
+          "choices");  // the loaded scene is where it was saved (the re-shown event is in the scene tests)
     CHECK(g.call("dialogue.state")["choices"].size() == 3);
 }
 
@@ -248,7 +327,7 @@ TEST_CASE("dialogue commands: the text and the voice follow the language; dialog
     CHECK(r["line"]["voice"] == "assets/voice/es/elder/a00001.ogg");
     r = g.call("dialogue.advance");
     CHECK(r["line"]["voice"] == "assets/voice/en/elder/a00002.wav");  // falls back to the default language
-    g.call("dialogue.advance");  // the choices
+    g.call("dialogue.advance");                                       // the choices
     const Json seen = g.engine.dialogue_seen(true);
     REQUIRE(seen.size() == 1);
     CHECK(seen["assets/dialogue/elder.dialogue"] ==

@@ -56,6 +56,14 @@ std::string dialogue_voice_base(std::string_view language, std::string_view stem
     return "assets/voice/" + std::string(language) + "/" + std::string(stem) + "/" + std::string(id);
 }
 
+std::string dialogue_file_key(std::string_view name) {
+#if defined(_WIN32) || defined(__APPLE__)
+    return to_lower(std::string(name));
+#else
+    return std::string(name);
+#endif
+}
+
 namespace {
 
 // ------------------------------------------------------------------------------------------------------------ helpers --
@@ -115,7 +123,9 @@ std::vector<std::string> var_names(const DialogueDoc& doc) {
 }
 
 // A "{name}" placeholder of a text (docs/LOCALIZATION.md): `{{` and `}}` are literal braces. `error` is set when the braces do not pair.
-std::vector<std::string> scan_placeholders(std::string_view text, std::string* error = nullptr) {
+// `positions` (optional) gets the offset of the `{` of each name returned.
+std::vector<std::string> scan_placeholders(std::string_view text, std::string* error = nullptr,
+                                           std::vector<std::size_t>* positions = nullptr) {
     std::vector<std::string> names;
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
@@ -137,6 +147,7 @@ std::vector<std::string> scan_placeholders(std::string_view text, std::string* e
                 return names;
             }
             names.emplace_back(name);
+            if (positions) positions->push_back(i);
             i = close;
         } else if (c == '}') {
             if (i + 1 < text.size() && text[i + 1] == '}') {
@@ -552,6 +563,7 @@ private:
         while (off < t.size() && is_space(t[off])) ++off;
         out.line = l.no;
         out.column = col(l, off);
+        out.bodyColumn = out.column;
         std::string built;
         std::size_t tagsAt = std::string_view::npos;
         bool ok = true;
@@ -559,11 +571,10 @@ private:
             const char c = t[i];
             if (c == '\\') {
                 const char n = i + 1 < t.size() ? t[i + 1] : '\0';
-                if (n == 'n')
-                    built += '\n';
-                else if (n == '\\' || n == '#' || n == '[')
-                    built += n;
-                else {
+                if (n == 'n' || n == '\\' || n == '#' || n == '[') {
+                    if (built.size() <= std::size_t(kDialogueMaxTextBytes)) out.escapeAt.push_back(int(built.size()));
+                    built += n == 'n' ? '\n' : n;
+                } else {
                     err(l, i, n ? 2 : 1, "bad-escape",
                         n ? std::string("unknown escape `\\") + n + "`" : "a `\\` ends the line",
                         "The escapes are `\\n` (line break), `\\\\` (backslash), `\\#` (hash) and `\\[` (bracket).");
@@ -801,6 +812,7 @@ private:
         std::size_t q = p + 1;
         while (q < t.size() && is_word_char(t[q])) ++q;
         s.variable = std::string(t.substr(p + 1, q - p - 1));
+        s.variableColumn = col(l, p);
         if (!valid_var_name(s.variable)) {
             err(l, p, 1, "bad-set", "`$` must be followed by a variable name", "Example: `set $gold = 10`.");
             return false;
@@ -1053,6 +1065,8 @@ private:
             if (t[i] == '\\') {
                 const char n = i + 1 < end ? t[i + 1] : '\0';
                 if (n == 'n' || n == '\\' || n == '"' || n == '\'') {
+                    if (reason.size() <= std::size_t(kDialogueMaxTextBytes))
+                        c.disabledReason.escapeAt.push_back(int(reason.size()));
                     reason += n == 'n' ? '\n' : n;
                 } else {
                     err(l, i, n ? 2 : 1, "bad-escape",
@@ -1096,6 +1110,7 @@ private:
         c.disabledReason.text = std::move(reason);
         c.disabledReason.line = l.no;
         c.disabledReason.column = col(l, p);
+        c.disabledReason.bodyColumn = col(l, p + 1);
     }
 };
 
@@ -1363,13 +1378,26 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                   std::string(what) + " needs a true / false condition, this gives a " + expr_kind_name(*k),
                   "Compare it: `$gold > 0`, `$name == \"x\"`.");
     };
-    auto check_text = [&](const DialogueText& t, int line, int column) {
-        for (const std::string& name : scan_placeholders(t.text))
-            if (!varKinds.count(name))
-                error(line, column, 1, "unknown-placeholder", "the placeholder {" + name + "} is not a variable",
-                      did_you_mean(name, vars) +
-                          (vars.empty() ? "Declare it with `@var " + name + " = 0`, or write `{{` for a literal brace."
-                                        : std::string()));
+    auto check_text = [&](const DialogueText& t, int line) {
+        std::vector<std::size_t> at;
+        const std::vector<std::string> names = scan_placeholders(t.text, nullptr, &at);
+        for (std::size_t k = 0; k < names.size(); ++k) {
+            const std::string& name = names[k];
+            if (varKinds.count(name)) continue;
+            // The column of the `{`: the text's first character, the characters before it, and one more for each escape
+            // before it (`\n` is two characters of the file and one of the text).
+            int column = t.column;
+            if (t.bodyColumn > 0) {
+                column = t.bodyColumn + chars_in(std::string_view(t.text).substr(0, at[k]));
+                for (int e : t.escapeAt)
+                    if (std::size_t(e) < at[k]) ++column;
+            }
+            error(line, column, chars_in(name) + 2, "unknown-placeholder",
+                  "the placeholder {" + name + "} is not a variable",
+                  did_you_mean(name, vars) +
+                      (vars.empty() ? "Declare it with `@var " + name + " = 0`, or write `{{` for a literal brace."
+                                    : std::string()));
+        }
     };
 
     std::vector<std::pair<std::string, std::vector<std::string>>> edges;
@@ -1384,7 +1412,7 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                         std::find(speakers.begin(), speakers.end(), s.speaker) == speakers.end())
                         error(s.line, s.column, int(s.speaker.size()), "unknown-speaker",
                               "`" + s.speaker + "` is not in `@speakers`", did_you_mean(s.speaker, speakers));
-                    check_text(s.text, s.text.line > 0 ? s.text.line : s.line, s.text.column);
+                    check_text(s.text, s.text.line > 0 ? s.text.line : s.line);
                     break;
                 case DialogueStmtKind::Choices: {
                     bool allHidden = !s.choices.empty();
@@ -1392,10 +1420,9 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                         const int line = c.line > 0 ? c.line : s.line;
                         check_condition(c.showIf, line, "`[if ...]`");
                         check_condition(c.enableIf, line, "`[enable ...]`");
-                        check_text(c.text, line, c.text.column);
+                        check_text(c.text, line);
                         if (!c.disabledReason.text.empty())
-                            check_text(c.disabledReason, c.disabledReason.line > 0 ? c.disabledReason.line : line,
-                                       c.disabledReason.column);
+                            check_text(c.disabledReason, c.disabledReason.line > 0 ? c.disabledReason.line : line);
                         allHidden = allHidden && constant_false(c.showIf);
                     }
                     if (int(s.choices.size()) > kDialogueMaxChoices)
@@ -1415,8 +1442,8 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                     check_expr(s.value, s.line);
                     const auto it = varKinds.find(s.variable);
                     if (it == varKinds.end()) {
-                        error(s.line, s.column, 1, "unknown-variable",
-                              "the variable $" + s.variable + " is not declared",
+                        error(s.line, s.variableColumn > 0 ? s.variableColumn : s.column, chars_in(s.variable) + 1,
+                              "unknown-variable", "the variable $" + s.variable + " is not declared",
                               did_you_mean(s.variable, vars) +
                                   (vars.empty() ? "Declare it at the top of the file: `@var " + s.variable + " = 0`."
                                                 : std::string()));
