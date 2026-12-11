@@ -1308,9 +1308,17 @@ Json read_lock(const std::string& path) {
     return lock;
 }
 
+// Does one `force` entry name this entity? A layer name names the layer's Tilemap and the group of an object layer, not every
+// object in it (an object is forced by its id, its key or its name, or with "*"): forcing a tile layer must never overwrite the
+// objects of an object layer that happens to share its name.
+bool force_names(const std::string& f, const PlanEntity& p) {
+    if (f == "*" || f == p.id || f == p.name || f == p.key) return true;
+    return !p.layerName.empty() && f == p.layerName && !starts_with(p.key, "object:");
+}
+
 bool forced(const Args& a, const PlanEntity& p) {
     for (const std::string& f : a.force)
-        if (f == "*" || f == p.id || f == p.name || f == p.layerName || f == p.key) return true;
+        if (force_names(f, p)) return true;
     return false;
 }
 
@@ -1408,6 +1416,13 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
     const Json* lockMap = nullptr;
     if (const Json* maps = find_key(lock, "maps"))
         if (const Json* mm = find_key(*maps, rootCandidate.c_str())) lockMap = mm;
+    if (lockMap && newScene) {
+        // A record without its scene (the scene file was deleted or never saved): every entity in it would count as deleted in
+        // the engine and the new scene would come out empty. The record is of no use, so it is ignored and replaced.
+        rep.warn("'" + args.lockPath + "' remembers an earlier import of this map, but '" + args.scene +
+                 "' does not exist, so that record was ignored and is replaced by this import.");
+        lockMap = nullptr;
+    }
     std::map<std::string, std::string> lockIds;
     const Json* lockEntities = lockMap ? find_key(*lockMap, "entities") : nullptr;
     if (lockMap) {
@@ -1451,7 +1466,7 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
         if (f == "*") continue;
         bool matched = false;
         for (const PlanEntity& p : plan)
-            if (f == p.id || f == p.name || f == p.layerName || f == p.key) matched = true;
+            if (force_names(f, p)) matched = true;
         if (matched) continue;
         std::vector<std::string> names;
         for (const PlanEntity& p : plan) {
@@ -1520,6 +1535,28 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
                       "Delete the entity and import again, or pass \"force\": [\"" + p.id + "\"] to replace it."}}));
                 listEntity("kept");
                 continue;
+            }
+            {
+                // Replacing the entity deletes what hangs under it: the children the import made are made again below, the ones
+                // added in the engine are lost, so say which.
+                std::set<std::string> importedIds;
+                for (const auto& kv : lockIds) importedIds.insert(kv.second);
+                std::vector<std::string> lost;
+                std::vector<Entity> stack = scene.children(e);
+                while (!stack.empty() && lost.size() < 10) {
+                    const Entity c = stack.back();
+                    stack.pop_back();
+                    if (!importedIds.count(scene.id_of(c))) lost.push_back(scene.id_of(c));
+                    for (Entity g : scene.children(c)) stack.push_back(g);
+                }
+                if (!lost.empty()) {
+                    std::string names;
+                    for (std::size_t k = 0; k < lost.size(); ++k) names += (k ? ", '" : "'") + lost[k] + "'";
+                    rep.note("'" + p.id +
+                             "' was replaced because its prefab changed ('force'), and the children added in the "
+                             "engine were deleted with it: " +
+                             names + (lost.size() >= 10 ? ", ..." : "") + ". Add them again under the new entity.");
+                }
             }
             scene.destroy_immediate(e);
             e = kNullEntity;
@@ -1593,8 +1630,11 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
                     const bool grid = field == "grid";
                     std::string reason =
                         oldH ? "changed in the engine since the import"
-                             : (L ? "the component was added in the engine after the import (the import never wrote it)"
-                                  : "the entity already existed and has no import record");
+                        : (L && oc == oldHashes.end())
+                            ? "the component was added in the engine after the import (the import never wrote it)"
+                        : L ? "the import record has no hash for this field (the import did not write it before), and "
+                              "the value in the scene differs from the map's"
+                            : "the entity already existed and has no import record";
                     Json item = Json::object(
                         {{"entity", p.id}, {"key", p.key}, {"field", describe_field(comp, field)}, {"reason", reason}});
                     if (grid)
@@ -1633,13 +1673,55 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
                      r.error().hint + " Nothing was written.");
             if (grid) apply_grid(scene, e, p);
         }
+        // A component the import wrote earlier and the map no longer brings (a layer's parallax went back to 1, the mapping lost
+        // its collider): removed when it is still as the import wrote it (or forced), else it is yours and stays.
+        bool componentRemoved = false;
+        for (const auto& [comp, oldFields] : oldHashes) {
+            if (comp == kEntityPseudo || comp == "Transform" || comp == "EntityInfo" || newHashes[i].h.count(comp))
+                continue;
+            const TypeInfo* ct = TypeRegistry::global().find(comp);
+            if (!ct || !scene.get(e, *ct)) continue;
+            FieldMap shape;
+            for (const auto& kv : oldFields) shape[comp][kv.first] = std::string();
+            const FieldMap now = current_hashes(scene, e, shape);
+            std::string changedField;
+            for (const auto& [f, h] : oldFields)
+                if (now.at(comp).at(f) != h) {
+                    changedField = f;
+                    break;
+                }
+            if (force || changedField.empty()) {
+                scene.remove(e, *ct);
+                componentRemoved = true;
+                rep.removed.add(Json::object(
+                    {{"id", p.id},
+                     {"key", p.key},
+                     {"component", comp},
+                     {"reason", "the map no longer brings this component" +
+                                    std::string(force && !changedField.empty()
+                                                    ? " (it was changed in the engine, and `force` removes it)"
+                                                    : " and it was not changed since the import")}}));
+            } else {
+                anyKept = true;
+                for (const auto& [f, h] : oldFields)
+                    record[comp][f] = h;  // the record keeps it, so `force` can remove it later
+                rep.kept.add(
+                    Json::object({{"entity", p.id},
+                                  {"key", p.key},
+                                  {"field", describe_field(comp, changedField)},
+                                  {"reason", "the map no longer brings the component " + comp + ", but " +
+                                                 changedField + " was changed in the engine since the import"},
+                                  {"hint", "It is yours now: the import no longer touches it. Pass \"force\": [\"" +
+                                               p.id + "\"] to remove it."}}));
+            }
+        }
         Json fields = Json::object();
         for (const auto& [comp, fs_] : record)
             for (const auto& [f, h] : fs_) fields[comp][f] = h;
         entry["fields"] = fields;
         newEntities[p.key] = entry;
         if (anyKept) ++keptEntities;
-        if (!toApply.empty()) {
+        if (!toApply.empty() || componentRemoved) {
             ++updated;
             listEntity("updated");
         } else {

@@ -2636,6 +2636,13 @@ int cell_arg(double d) {
     return static_cast<int>(std::floor(std::clamp(d, -2.0e9, 2.0e9)));
 }
 
+// A tile VALUE from a script number: truncated toward zero (-0.5 is 0, not -1, which would erase the cell; only a cell
+// coordinate floors) and clamped like cell_arg. NaN reads as 0.
+int tile_value_arg(double d) {
+    if (!(d == d)) return 0;
+    return static_cast<int>(std::trunc(std::clamp(d, -2.0e9, 2.0e9)));
+}
+
 Tilemap* script_tilemap(Impl* I, JSContext* ctx, Entity e, JSValue* exc) {
     Tilemap* tm = I->host->world().get<Tilemap>(e);
     if (!tm)
@@ -2713,7 +2720,7 @@ NATIVE(tileSet) {  // (entity, col, row, tile) -> void; throws when outside the 
     if (!tm) return exc;
     const double c = arg_num(ctx, argc, argv, 1, 0), r = arg_num(ctx, argc, argv, 2, 0),
                  v = arg_num(ctx, argc, argv, 3, -1);
-    if (!set_tilemap_tile(*tm, cell_arg(c), cell_arg(r), cell_arg(v))) {
+    if (!set_tilemap_tile(*tm, cell_arg(c), cell_arg(r), tile_value_arg(v))) {
         const TilemapSize size = tilemap_size(*tm);
         return throw_err(
             ctx, std::format("tilemap.setTile({}, {}, {}) failed: the cell must be inside the {} x {} map (0-based, "
@@ -2776,8 +2783,8 @@ NATIVE(tilePaintTerrain) {  // (entity, terrain, [[col,row],...], erase) -> {pai
     std::vector<std::pair<int, int>> cells;
     if (cellsJson.is_array())
         for (const Json& c : cellsJson)
-            if (c.is_array() && c.size() == 2)
-                cells.push_back({int(std::floor(c[0].get<double>())), int(std::floor(c[1].get<double>()))});
+            if (c.is_array() && c.size() == 2 && c[0].is_number() && c[1].is_number())
+                cells.push_back({cell_arg(c[0].get<double>()), cell_arg(c[1].get<double>())});
     auto r = paint_terrain(*tm, arg_str(ctx, argc, argv, 1), cells, arg_num(ctx, argc, argv, 3, 0) != 0);
     if (!r.ok()) return throw_err(ctx, "tilemap.paintTerrain: " + r.error().to_string());
     return I->from_json(terrain_result_json(*r));

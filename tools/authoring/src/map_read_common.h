@@ -56,6 +56,9 @@ public:
 
     // Counters against limits; each returns an error when the limit is over.
     Result<void> count_properties(std::uint64_t n, const Where& at);
+    // Gives back `n` properties that were counted ahead of reading them (a template merge counts the lists to refuse a hostile one
+    // before any work, and the merged list is counted again when it is read).
+    void uncount_properties(std::uint64_t n);
     Result<void> count_objects(std::uint64_t n, const Where& at);
     Result<void> count_cells(std::uint64_t n, const Where& at);
     // Tileset entries copied into one more model (LDtk gives every level its own copy of the project's tilesets).

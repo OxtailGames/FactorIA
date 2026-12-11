@@ -686,12 +686,14 @@ private:
                     Json props = Json::array();
                     std::unordered_map<std::string, std::size_t> byName;
                     std::optional<Error> counted;
+                    std::uint64_t precounted = 0;
                     auto addProps = [&](const Json* list) {
                         if (!list || !list->is_array() || counted) return;
                         if (auto c = ctx_.count_properties(list->size(), at); !c.ok()) {  // before any work on them
                             counted = c.error();
                             return;
                         }
+                        precounted += list->size();
                         for (const Json& p : *list) {
                             const std::string name = p.is_object() ? p.value("name", std::string()) : std::string();
                             auto [it, fresh] = byName.emplace(name, props.size());
@@ -704,6 +706,7 @@ private:
                     addProps(jfind(*base, "properties"));
                     addProps(jfind(raw, "properties"));
                     if (counted) return *counted;
+                    ctx_.uncount_properties(precounted);  // the merged list is counted when it is read
                     if (!props.empty()) merged["properties"] = std::move(props);
                     o = &merged;
                     out.templatePath = path;

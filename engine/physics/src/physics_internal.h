@@ -181,6 +181,7 @@ private:
             shapedCells;              // by cell (row * cols + col); ordered, so a build is the same every time
         std::size_t shapedCount = 0;  // live pieces in shapedCells
         bool capNoted = false;        // kMaxTileColliderShapes was reached and said so
+        bool sliverNoted = false;     // a piece the transform flattened was dropped and said so
         struct Box {
             int c0 = 0, c1 = 0, r0 = 0, r1 = 0;  // cells, both ends included
             b2ShapeId shape = b2_nullShapeId;
@@ -240,8 +241,17 @@ private:
     std::unordered_set<std::uint64_t> jointWarned_;       // entities whose broken Joint2D was already reported
     std::unordered_map<std::uint64_t, Body> bodies_;
     std::unordered_map<std::uint64_t, TileBody> tiles_;
-    // Tilemap entity -> hash of the tileShapes whose problems were last logged, so a bad polygon is said once, not every frame.
-    std::unordered_map<std::uint64_t, std::uint64_t> tileShapeNoted_;
+    // Per Tilemap entity: a hash and the step it was last used. `seen` lets the sweep drop the entries of a Tilemap that is gone
+    // although it never had a body (an entry of a Tilemap with a body goes with its TileBody).
+    struct TileNote {
+        std::uint64_t hash = 0;
+        std::uint64_t seen = 0;
+    };
+    // The hash of the tileShapes whose problems were last logged, so a bad polygon is said once, not every frame.
+    std::unordered_map<std::uint64_t, TileNote> tileShapeNoted_;
+    // The layout hash (hash_tilemap_layout) of a Tilemap that was found to have no collision: while it is the same, the
+    // solidTiles and tileShapes are not read and parsed again every step.
+    std::unordered_map<std::uint64_t, TileNote> tileNoBody_;
     // Chunk borders (update_tile_seams): a Tilemap cut into chunks, one Tilemap entity each, has a seam at every border: the corner
     // of a box that ends there is a ghost vertex that catches a body sliding along the flat floor. A box side that lies against
     // solid tiles of another tilemap is marked in ShapeInfo::seams and pre_solve drops the contacts that push along it.

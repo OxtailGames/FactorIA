@@ -95,15 +95,21 @@ field by field:
 | was changed in the engine | kept, listed in `kept` (also when the map changed it too) |
 | is in a component the map brings now (a parallax, a collider) and the entity does not have it | the component is added |
 | is in a component you added in the engine, which the import never wrote | kept, listed in `kept` |
+| is in a component the import wrote and the map no longer brings (a parallax that went back to 1, a collider the mapping dropped) | the component is removed when it is as the import wrote it (`removed`); changed in the engine, it is kept (`kept`) and `force` removes it |
+| is one the import wrote and you removed in the engine | stays removed, listed in `kept` (never added again) |
 | of an entity you deleted in the engine | the entity stays deleted, listed in `deletedInEngine` |
 | of an entity you added in the engine | untouched |
 | of an entity that left the map, unchanged | the entity is removed (`removed`) |
 | of an entity that left the map, changed or with children added in the engine | kept and listed; the import no longer touches it |
 
 A tile grid (`tiles`, `logic`, width and height) is ONE field: a layer you painted by hand is kept whole, and the `kept` entry
-says to pass `force: ["<layer name>"]` to replace it with the map's version. `force` is a list of layer names, entity ids or
-`"*"`: what it matches is overwritten with the map's value, and an entity deleted in the engine is created again. Without a
-record (a deleted `.import.json`) every field that differs counts as changed in the engine, so nothing is lost. `dryRun`
+says to pass `force: ["<layer name>"]` to replace it with the map's version. `force` is a list of layer names, entity ids, keys, names or
+`"*"`: what it matches is overwritten with the map's value, and an entity deleted in the engine is created again. A layer name
+matches that layer's Tilemap (and the group of an object layer), not the objects inside an object layer: force an object by its id.
+Forcing an entity whose prefab changed replaces it, which deletes the children added to it in the engine; the `notes` list them
+(a `dryRun` shows the same notes first). Without a
+record (a deleted `.import.json`) every field that differs counts as changed in the engine, so nothing is lost. A record whose
+scene file no longer exists is ignored (with a warning) and replaced: the scene is made again from the map. `dryRun`
 returns exactly what a real call would report and writes nothing; it does not need `writeProject`.
 
 The lock file is read and written without a file lock, like the rest of `scene.import_ascii`'s file mode: two imports into

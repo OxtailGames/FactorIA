@@ -2,9 +2,14 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "../src/tile_shapes2d.h"
+#include "fa/core/log.h"
 #include "fa/physics/physics.h"
 #include "fa/scene/tilemap.h"
 
@@ -395,4 +400,67 @@ TEST_CASE("tile shapes: a rebuild with the same tileShapes keeps the collision o
         REQUIRE(hit.has_value());
         CHECK(hit->point.y == doctest::Approx(-72.0).epsilon(kTol / 72));
     }
+}
+
+namespace {
+// The warnings of the "physics" log category while alive.
+struct PhysicsWarnings {
+    struct Lines {
+        std::mutex mu;
+        std::vector<std::string> lines;
+    };
+    std::shared_ptr<Lines> shared = std::make_shared<Lines>();
+    int id;
+    PhysicsWarnings() {
+        id = add_log_sink([l = shared](const LogEntry& e) {
+            if (e.category != "physics" || e.level < LogLevel::Warn) return;
+            std::lock_guard<std::mutex> lk(l->mu);
+            l->lines.push_back(e.message);
+        });
+    }
+    ~PhysicsWarnings() { remove_log_sink(id); }
+    PhysicsWarnings(const PhysicsWarnings&) = delete;
+    PhysicsWarnings& operator=(const PhysicsWarnings&) = delete;
+    std::vector<std::string> lines() const {
+        std::lock_guard<std::mutex> lk(shared->mu);
+        return shared->lines;
+    }
+};
+}  // namespace
+
+TEST_CASE("tile shapes: a piece the physics engine cannot take is said once, not dropped silently") {
+    PhysicsWarnings log;
+    Sim s;
+    // 0.001 px high: a valid rect for the parser, a sliver for Box2D once it is welded
+    Entity map = add_map(s, row_of(2, 3), Json::parse(R"([{"tile": 2, "shapes": [{"rect": [0, 8, 16, 0.001]}]}])"));
+    s.world.get<Tilemap>(map)->solidTiles = Json::array();
+    s.run(5);
+    int said = 0;
+    for (const std::string& line : log.lines())
+        if (line.find("too thin") != std::string::npos) ++said;
+    CHECK(said == 1);
+}
+
+TEST_CASE("tile shapes: a map found to have no collision is not parsed again, and starts to collide when it changes") {
+    PhysicsWarnings log;
+    Sim s;
+    // an invalid shape (negative size) and no solidTiles: no collision, said once over many steps
+    Entity map = add_map(s, row_of(2, 3), Json::parse(R"([{"tile": 2, "shapes": [{"rect": [0, 0, -16, 4]}]}])"));
+    s.world.get<Tilemap>(map)->solidTiles = Json::array();
+    s.run(30);
+    CHECK(shape_count(s) == -1);
+    CHECK(log.lines().size() == 1);
+    // a change of tileShapes is seen at once by the layout hash, which is still read every step
+    s.world.get<Tilemap>(map)->tileShapes = Json::parse(R"([{"tile": 2, "shapes": [{"rect": [0, 8, 16, 8]}]}])");
+    s.run(2);
+    CHECK(shape_count(s) == 1);
+    // and so is a change of solidTiles
+    Sim t;
+    Entity none = add_map(t, row_of(1, 3), Json::array());
+    t.world.get<Tilemap>(none)->solidTiles = Json::array();
+    t.run(10);
+    CHECK(shape_count(t) == -1);
+    t.world.get<Tilemap>(none)->solidTiles = Json::array({1});
+    t.run(2);
+    CHECK(shape_count(t) >= 1);
 }

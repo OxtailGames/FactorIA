@@ -7742,11 +7742,11 @@ declare module "factoria" {
      */
     spacing: number;
     /**
-     * Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size from the rows.
+     * Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size from the rows. Each side is at most 65536, and width*height at most 16,777,216 cells (the longest array a component can hold): a bigger map is refused by the editing commands and reported by the scene load.
      */
     width: number;
     /**
-     * Map height in tiles: the number of rows of the flat tiles array. Not needed when a scene or prefab file writes tiles as an array of rows.
+     * Map height in tiles: the number of rows of the flat tiles array. Not needed when a scene or prefab file writes tiles as an array of rows. Each side is at most 65536, and width*height at most 16,777,216 cells.
      */
     height: number;
     /**
@@ -7775,12 +7775,12 @@ declare module "factoria" {
      */
     rules: any;
     /**
-     * Animated tiles: [{"tile": 5, "frames": [{"tile": 5, "ms": 100}, {"tile": 6, "ms": 100}]}]. A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); the picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = no tile animates. Problems are reported when the scene loads; an entry with a problem is skipped. Returns a plain-object COPY; assign a new value to write.
+     * Animated tiles: [{"tile": 5, "frames": [{"tile": 5, "ms": 100}, {"tile": 6, "ms": 100}]}]. A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); the picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = no tile animates. The renderer compares this list with the one its table was built from every frame, so list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is skipped. Returns a plain-object COPY; assign a new value to write.
      * @since unreleased
      */
     tileAnimations: any;
     /**
-     * Collision shapes of single tiles: [{"tile": 7, "shapes": [{"rect": [x, y, w, h]}, {"polygon": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one entry per tile. Empty array (the default) = no custom shapes. Problems are reported when the scene loads. Returns a plain-object COPY; assign a new value to write.
+     * Collision shapes of single tiles: [{"tile": 7, "shapes": [{"rect": [x, y, w, h]}, {"polygon": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one entry per tile. Empty array (the default) = no custom shapes. Physics compares a hash of this list with the last one every fixed step to notice a change, so a very long list costs a little per step. Problems are reported when the scene loads. Returns a plain-object COPY; assign a new value to write.
      * @since unreleased
      */
     tileShapes: any;

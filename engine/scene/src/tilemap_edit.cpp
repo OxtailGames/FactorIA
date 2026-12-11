@@ -67,14 +67,25 @@ Error no_cells_error() {
         "Give it a grid first: set Tilemap.width, height and tiles (scene.set_component, or scene.place_ascii)."};
 }
 
+// A map whose width x height is more than a Tilemap array can hold (a hostile or half-loaded map) is refused by every edit,
+// with this error, before anything is written or sized from the claim.
+Error too_many_cells_error(const TilemapSize& size) {
+    return Error{"the map is " + std::to_string(size.width) + " x " + std::to_string(size.height) +
+                     " cells, more than the " + std::to_string(kMaxTypedArrayElements) + " a Tilemap can hold",
+                 "Set Tilemap.width and height to the size of `tiles` (width * height entries), then try again."};
+}
+
 // Collects the writes of one command and keeps the first old value of every cell.
 struct Writer {
     Tilemap& tm;
     TileLayer layer;
     TilemapSize size;
     std::vector<TileCell> previous;
-    std::vector<std::uint64_t>
-        seen;  // a bitmap of the cells in `previous`, made on the first write (at most kMaxTypedArrayElements bits)
+    // The cells in `previous`: a sorted list while the edit is small (one brush dab must not allocate a bitmap of a whole big
+    // map), then a bitmap with one bit per cell (at most kMaxTypedArrayElements bits, made once).
+    static constexpr std::size_t kSmallEdit = 2048;
+    std::vector<std::size_t> small;
+    std::vector<std::uint64_t> seen;
     int outside = 0;
 
     Writer(Tilemap& t, TileLayer l) : tm(t), layer(l), size(tilemap_size(t)) {}
@@ -89,7 +100,18 @@ struct Writer {
         if (!write_cell(tm, layer, col, row, value)) return;  // values are checked before; a stale size would land here
         const std::size_t idx =
             size_index(size, col, row);  // a write that worked means the map has at most kMaxTypedArrayElements cells
-        if (seen.empty()) seen.assign((tilemap_cell_count(size) + 63) / 64, 0);
+        if (seen.empty()) {
+            const auto it = std::lower_bound(small.begin(), small.end(), idx);
+            if (it != small.end() && *it == idx) return;
+            if (small.size() < kSmallEdit) {
+                small.insert(it, idx);
+                previous.push_back({col, row, old});
+                return;
+            }
+            seen.assign((tilemap_cell_count(size) + 63) / 64, 0);
+            for (std::size_t s : small) seen[s / 64] |= std::uint64_t(1) << (s % 64);
+            small = {};
+        }
         std::uint64_t& word = seen[idx / 64];
         const std::uint64_t bit = std::uint64_t(1) << (idx % 64);
         if (!(word & bit)) {
@@ -185,6 +207,7 @@ Result<TileEditOutcome> tilemap_set_cells(Tilemap& tm, TileLayer layer, std::spa
                      "Split the stroke into several calls."};
     Writer w(tm, layer);
     if (w.size.empty()) return no_cells_error();
+    if (!tilemap_cells_ok(w.size)) return too_many_cells_error(w.size);
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const std::string bad = value_error(layer, cells[i].value, tileCount, "cells[" + std::to_string(i) + "]");
         if (!bad.empty()) return value_hint_error(bad, layer, tileCount);
@@ -197,6 +220,7 @@ Result<TileEditOutcome> tilemap_fill_rect(Tilemap& tm, TileLayer layer, int col,
                                           int tileCount) {
     Writer wr(tm, layer);
     if (wr.size.empty()) return no_cells_error();
+    if (!tilemap_cells_ok(wr.size)) return too_many_cells_error(wr.size);
     if (w < 0 || h < 0)
         return Error{"rect w and h cannot be negative",
                      "Example: \"rect\": {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}."};
@@ -228,10 +252,7 @@ Result<TileEditOutcome> tilemap_fill_flood(Tilemap& tm, TileLayer layer, int col
                          std::to_string(size.width) + " x " + std::to_string(size.height) + " map",
                      "col is 0.." + std::to_string(size.width - 1) + ", row is 0.." + std::to_string(size.height - 1) +
                          " (row 0 = top)."};
-    if (!tilemap_cells_ok(size))
-        return Error{"the map is " + std::to_string(size.width) + " x " + std::to_string(size.height) +
-                         " cells, more than the " + std::to_string(kMaxTypedArrayElements) + " a Tilemap can hold",
-                     "Set Tilemap.width and height to the size of `tiles` (width * height entries), then try again."};
+    if (!tilemap_cells_ok(size)) return too_many_cells_error(size);
     const int target = read_cell(tm, layer, size, col, row);
     if (target == value) return wr.finish();                     // nothing to change
     std::vector<bool> visited(tilemap_cell_count(size), false);  // one bit per cell: at most 2 MB
@@ -274,6 +295,7 @@ Result<TileEditOutcome> tilemap_stamp_block(Tilemap& tm, TileLayer layer, int co
             "A block is {\"w\": 2, \"h\": 3, \"tiles\": [...]} with w * h entries, row 0 first; -1 leaves the cell."};
     Writer wr(tm, layer);
     if (wr.size.empty()) return no_cells_error();
+    if (!tilemap_cells_ok(wr.size)) return too_many_cells_error(wr.size);
     for (std::size_t i = 0; i < block.tiles.size(); ++i) {
         if (block.tiles[i] == -1) continue;
         const std::string bad = value_error(layer, block.tiles[i], tileCount, "block.tiles[" + std::to_string(i) + "]");

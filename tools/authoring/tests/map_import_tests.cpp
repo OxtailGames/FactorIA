@@ -140,6 +140,11 @@ Json* find_entity(Json& list, const std::string& id) {
 }
 Json* scene_entity(Json& scene, const std::string& id) { return find_entity(scene["entities"], id); }
 
+bool scene_has(const TempProject& p, const std::string& id) {
+    Json scene = p.json("scenes/level1.scene.json");
+    return scene_entity(scene, id) != nullptr;
+}
+
 bool has_entity(const Json& result, const std::string& id, const std::string& action) {
     for (const Json& e : result["entities"])
         if (e["id"] == id && e["action"] == action) return true;
@@ -591,4 +596,160 @@ TEST_CASE("import_map: a force entry that matches nothing warns with a suggestio
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(any_contains(r.result["warnings"], "level1_gorund"));
     CHECK(any_contains(r.result["warnings"], "level1_ground"));
+}
+
+TEST_CASE("import_map: a component the map stops bringing is removed when unchanged, kept when changed") {
+    // unchanged: removed and listed
+    Session s("compgone");
+    write_tiled(s.project, parallax_map());
+    REQUIRE(s.import(Json::object()).ok);
+    {
+        Json scene = s.project.json("scenes/level1.scene.json");
+        REQUIRE((*scene_entity(scene, "level1_ground"))["components"].contains("Parallax"));
+    }
+    write_tiled(s.project);
+    auto gone = s.import(Json::object());
+    REQUIRE_MESSAGE(gone.ok, error_text(gone));
+    CHECK(any_contains(gone.result["removed"], "Parallax"));
+    CHECK(gone.result["kept"].empty());
+    {
+        Json scene = s.project.json("scenes/level1.scene.json");
+        CHECK_FALSE((*scene_entity(scene, "level1_ground"))["components"].contains("Parallax"));
+    }
+    // and the next import has nothing to do
+    auto again = s.import(Json::object());
+    REQUIRE(again.ok);
+    CHECK(again.result["removed"].empty());
+
+    // changed in the engine: kept, with the way to remove it; `force` removes it
+    Session t("compchanged");
+    write_tiled(t.project, parallax_map());
+    REQUIRE(t.import(Json::object()).ok);
+    Json scene = t.project.json("scenes/level1.scene.json");
+    (*scene_entity(scene, "level1_ground"))["components"]["Parallax"]["factor"] = Json::array({0.9, 0.9});
+    t.project.write("scenes/level1.scene.json", scene.dump(2));
+    write_tiled(t.project);
+    auto kept = t.import(Json::object());
+    REQUIRE_MESSAGE(kept.ok, error_text(kept));
+    CHECK(any_contains(kept.result["kept"], "Parallax"));
+    CHECK(any_contains(kept.result["kept"], "force"));
+    {
+        Json after = t.project.json("scenes/level1.scene.json");
+        CHECK((*scene_entity(after, "level1_ground"))["components"].contains("Parallax"));
+    }
+    auto forced = t.import(Json{{"force", Json::array({"level1_ground"})}});
+    REQUIRE_MESSAGE(forced.ok, error_text(forced));
+    CHECK(any_contains(forced.result["removed"], "Parallax"));
+    Json after = t.project.json("scenes/level1.scene.json");
+    CHECK_FALSE((*scene_entity(after, "level1_ground"))["components"].contains("Parallax"));
+}
+
+TEST_CASE("import_map: a component the user removed stays removed; an import record without its scene is ignored") {
+    Session s("userremoved");
+    write_tiled(s.project, parallax_map());
+    REQUIRE(s.import(Json::object()).ok);
+    Json scene = s.project.json("scenes/level1.scene.json");
+    (*scene_entity(scene, "level1_ground"))["components"].erase("Parallax");
+    s.project.write("scenes/level1.scene.json", scene.dump(2));
+    auto r = s.import(Json::object());
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(any_contains(r.result["kept"], "Parallax"));  // listed, not added again
+    Json after = s.project.json("scenes/level1.scene.json");
+    CHECK_FALSE((*scene_entity(after, "level1_ground"))["components"].contains("Parallax"));
+
+    // the scene is gone, the record is not: a new scene is made, nothing counts as deleted in the engine
+    stdfs::remove(s.project.dir / "scenes" / "level1.scene.json");
+    REQUIRE(s.project.exists("scenes/level1.import.json"));
+    auto fresh = s.import(Json::object());
+    REQUIRE_MESSAGE(fresh.ok, error_text(fresh));
+    CHECK(fresh.result["deletedInEngine"].empty());
+    CHECK(fresh.result["counts"]["created"].get<int>() >= 3);
+    CHECK(any_contains(fresh.result["warnings"], "was ignored"));
+    Json scene2 = s.project.json("scenes/level1.scene.json");
+    CHECK(scene_entity(scene2, "level1_ground") != nullptr);
+}
+
+TEST_CASE("import_map: force by layer name does not overwrite the objects of an object layer") {
+    Session s("forcelayer");
+    write_tiled(s.project);
+    REQUIRE(s.import(Json::object()).ok);
+    Json scene = s.project.json("scenes/level1.scene.json");
+    (*scene_entity(scene, "level1_things_spawn_4"))["components"]["Transform"]["position"] = Json::array({5, 5, 0});
+    s.project.write("scenes/level1.scene.json", scene.dump(2));
+    // "Things" is the object layer: it names the group, not each object
+    auto layer = s.import(Json{{"force", Json::array({"Things"})}});
+    REQUIRE_MESSAGE(layer.ok, error_text(layer));
+    CHECK(any_contains(layer.result["kept"], "level1_things_spawn_4"));
+    {
+        Json now = s.project.json("scenes/level1.scene.json");
+        CHECK((*scene_entity(now, "level1_things_spawn_4"))["components"]["Transform"]["position"][0] == 5);
+    }
+    CHECK(layer.result["warnings"].empty());  // the entry matched something
+    // the object's own id overwrites it
+    auto own = s.import(Json{{"force", Json::array({"level1_things_spawn_4"})}});
+    REQUIRE_MESSAGE(own.ok, error_text(own));
+    Json after = s.project.json("scenes/level1.scene.json");
+    CHECK((*scene_entity(after, "level1_things_spawn_4"))["components"]["Transform"]["position"][0] == 48);
+}
+
+TEST_CASE("import_map: a prefab that changes is kept, or replaced with force and the lost children are listed") {
+    Session s("prefabchange");
+    write_tiled(s.project);
+    REQUIRE(s.import(Json{{"mapping", Json::parse(R"({"Debug":{"skip":true}})")}}).ok);  // Coin is a plain entity
+    Json scene = s.project.json("scenes/level1.scene.json");
+    (*scene_entity(scene, "level1_things_c1_1"))["children"] =
+        Json::array({Json{{"id", "coin_hat"}, {"name", "Hat"}, {"components", Json::object()}}});
+    s.project.write("scenes/level1.scene.json", scene.dump(2));
+
+    auto kept = s.import(Json{{"mapping", kCoinMapping}});
+    REQUIRE_MESSAGE(kept.ok, error_text(kept));
+    CHECK(any_contains(kept.result["kept"], "prefabs/coin.prefab.json"));
+    CHECK(scene_has(s.project, "coin_hat"));
+
+    auto dry =
+        s.import(Json{{"mapping", kCoinMapping}, {"force", Json::array({"level1_things_c1_1"})}, {"dryRun", true}});
+    REQUIRE_MESSAGE(dry.ok, error_text(dry));
+    CHECK(any_contains(dry.result["notes"], "coin_hat"));
+    CHECK(scene_has(s.project, "coin_hat"));
+
+    auto forced = s.import(Json{{"mapping", kCoinMapping}, {"force", Json::array({"level1_things_c1_1"})}});
+    REQUIRE_MESSAGE(forced.ok, error_text(forced));
+    CHECK(forced.result["counts"]["recreated"] == 1);
+    CHECK(any_contains(forced.result["notes"], "coin_hat"));
+    CHECK(!scene_has(s.project, "coin_hat"));
+}
+
+TEST_CASE(
+    "import_map: a corrupt record or a scene with load errors is refused; a dry run of a re-import writes nothing") {
+    Session s("refusals2");
+    write_tiled(s.project);
+    REQUIRE(s.import(Json::object()).ok);
+    const std::string sceneText = s.project.read("scenes/level1.scene.json");
+
+    s.project.write("scenes/level1.import.json", "{ not json");
+    auto corrupt = s.import(Json::object());
+    CHECK_FALSE(corrupt.ok);
+    CHECK(contains(error_text(corrupt), "import record"));
+    CHECK(s.project.read("scenes/level1.scene.json") == sceneText);
+
+    // a valid record again (the first import's), then a scene that does not load cleanly
+    stdfs::remove(s.project.dir / "scenes" / "level1.import.json");
+    s.project.write("scenes/level1.scene.json",
+                    R"({"format":"factoria.scene/1","entities":[{"id":"a","components":{"NoSuchComponent":{}}}]})");
+    auto broken = s.import(Json::object());
+    CHECK_FALSE(broken.ok);
+    CHECK(contains(error_text(broken), "load error"));
+
+    // a dry run of a re-import with a changed map writes neither the scene nor the record
+    Session t("dryreimport");
+    write_tiled(t.project);
+    REQUIRE(t.import(Json::object()).ok);
+    const std::string before = t.project.read("scenes/level1.scene.json");
+    const std::string lockBefore = t.project.read("scenes/level1.import.json");
+    write_tiled(t.project, tiled_map("[1,1,1,1, 0,0,3,4, 2,2,2,2]"));
+    auto dry = t.import(Json{{"dryRun", true}});
+    REQUIRE_MESSAGE(dry.ok, error_text(dry));
+    CHECK(dry.result["counts"]["updated"].get<int>() >= 1);
+    CHECK(t.project.read("scenes/level1.scene.json") == before);
+    CHECK(t.project.read("scenes/level1.import.json") == lockBefore);
 }

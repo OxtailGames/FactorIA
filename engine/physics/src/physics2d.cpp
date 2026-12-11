@@ -610,7 +610,16 @@ void Physics2D::add_shaped_cell(TileBody& tb, const Tilemap& tm, const WorldPose
         }
         // b2ComputeHull refuses a sliver or a set of points in a line (count 0): such a piece is dropped, never handed on.
         const b2Hull hull = b2ComputeHull(pts, n);
-        if (hull.count < 3) continue;
+        if (hull.count < 3) {
+            if (!tb.sliverNoted)
+                fa::log(LogLevel::Warn, "physics",
+                        "Tilemap " + tb.id + ": a collision shape of tile " + std::to_string(tile_index(raw)) +
+                            " at cell (" + std::to_string(col) + ", " + std::to_string(row) +
+                            ") is too thin or flat for the physics engine after scaling, so that piece has no collider "
+                            "(this is said once per map)");
+            tb.sliverNoted = true;
+            continue;
+        }
         const b2Polygon poly = b2MakePolygon(&hull, 0.0f);
         TileBody::ShapedPiece sp;
         sp.shape = b2CreatePolygonShape(tb.body, &sd, &poly);
@@ -857,6 +866,13 @@ void Physics2D::sync_tilemaps(World& world) {
                 tb.stamp = stamp;
             }
         } else {
+            // A map found to have no collision stays that way while its layout hash (size, tileSize, scale, solidTiles and
+            // tileShapes) is the same: nothing is read or parsed again.
+            auto noBody = tileNoBody_.find(key);
+            if (noBody != tileNoBody_.end() && noBody->second.hash == layoutHash) {
+                noBody->second.seen = stepCounter_;
+                continue;
+            }
             std::vector<int> solid = read_solid(*tm);
             std::vector<ShapedTile> shaped;
             const std::uint64_t shapesHash = hash_tile_shapes(*tm);
@@ -865,7 +881,7 @@ void Physics2D::sync_tilemaps(World& world) {
                 // rebuild (a scale or tileSize change, the tiles emptied and restored) must find them again. `known` only
                 // keeps the log quiet: the problems of these shapes were said already.
                 auto noted = tileShapeNoted_.find(key);
-                const bool known = noted != tileShapeNoted_.end() && noted->second == shapesHash;
+                const bool known = noted != tileShapeNoted_.end() && noted->second.hash == shapesHash;
                 std::vector<std::string> notes;
                 if (tilemap_isometric(*tm)) {
                     notes.push_back(
@@ -879,15 +895,19 @@ void Physics2D::sync_tilemaps(World& world) {
                 if (!known) {
                     for (const std::string& n : notes)
                         fa::log(LogLevel::Warn, "physics", "Tilemap " + world.id_of(e) + ": " + n);
-                    tileShapeNoted_[key] = shapesHash;
+                    tileShapeNoted_[key].hash = shapesHash;
                 }
+                tileShapeNoted_[key].seen = stepCounter_;
                 // A tile with shapes collides with them instead of its whole cell: it leaves the whole-cell list.
                 solid.erase(std::remove_if(solid.begin(), solid.end(),
                                            [&](int t) { return find_shaped_tile(shaped, t) != nullptr; }),
                             solid.end());
             }
-            if ((solid.empty() && shaped.empty()) || size.empty())
-                continue;  // no collision: remember nothing, read no tile
+            if ((solid.empty() && shaped.empty()) || size.empty()) {
+                tileNoBody_[key] = {layoutHash, stepCounter_};  // no collision: read no tile, and do not parse again
+                continue;
+            }
+            tileNoBody_.erase(key);
             TileBody tb;
             tb.e = e;
             tb.id = world.id_of(e);
@@ -1225,6 +1245,11 @@ void Physics2D::sync(World& world) {
             ++it;
         }
     }
+    // The notes of a Tilemap that never had a body: dropped once the map is not visited any more (destroyed).
+    std::erase_if(tileNoBody_, [&](const auto& kv) { return kv.second.seen != stepCounter_; });
+    std::erase_if(tileShapeNoted_, [&](const auto& kv) {
+        return kv.second.seen != stepCounter_ && tiles_.find(kv.first) == tiles_.end();
+    });
     update_tile_seams();
     sync_joints(world);  // after the bodies: a joint needs both of its bodies to exist
     apply_carry(world);

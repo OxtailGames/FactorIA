@@ -27,7 +27,8 @@ bool has_rules(const Json& rules) { return (rules.is_object() || rules.is_array(
 std::string map_problem(const Tilemap& tm, const std::string& who) {
     const TilemapSize size = tilemap_size(tm);
     if (size.empty())
-        return who + " has no tiles: the rules write into a width x height grid of `tiles` (all -1 is fine), so give it one.";
+        return who +
+               " has no tiles: the rules write into a width x height grid of `tiles` (all -1 is fine), so give it one.";
     const std::uint64_t cells = std::uint64_t(size.width) * std::uint64_t(size.height);
     if (std::uint64_t(tm.tiles.size()) != cells)
         return who + " has " + std::to_string(tm.tiles.size()) + " tiles but its width x height is " +
@@ -50,11 +51,10 @@ std::string rules_problem(const TileRules& rules) {
             r.pattern.size() != std::size_t(r.size) * std::size_t(r.size))
             return where + " has a pattern that is not N x N with N odd 1..7.";
         if (!r.weights.empty() && r.weights.size() != r.tiles.size())
-            return where + " has " + std::to_string(r.weights.size()) + " weights for " + std::to_string(r.tiles.size()) +
-                   " tiles: give one weight per tile.";
+            return where + " has " + std::to_string(r.weights.size()) + " weights for " +
+                   std::to_string(r.tiles.size()) + " tiles: give one weight per tile.";
         if (r.hasStamp &&
-            (r.stamp.w < 1 || r.stamp.h < 1 ||
-             r.stamp.tiles.size() != std::size_t(r.stamp.w) * std::size_t(r.stamp.h)))
+            (r.stamp.w < 1 || r.stamp.h < 1 || r.stamp.tiles.size() != std::size_t(r.stamp.w) * std::size_t(r.stamp.h)))
             return where + " has a stamp whose tiles are not w x h.";
         if (!r.hasStamp && r.tiles.empty()) return where + " writes no tiles.";
     }
@@ -99,6 +99,7 @@ std::vector<std::string> target_candidates(World& world, Entity self) {
 struct Resolved {
     std::vector<TileRuleTarget> targets;  // in the order the rules first name them; "" is the entity's own Tilemap
     std::vector<Entity> entities;         // the entity of each target
+    std::vector<std::string> skipped;     // not strict: the targets that were left out (missing, or not width x height)
 };
 
 // Resolves every target the rules name. A target that is not found is an error (strict) or left out (the rule is then skipped by
@@ -117,23 +118,45 @@ Result<Resolved> resolve_targets(World& world, Entity self, Tilemap& tm, const T
         }
         const Entity found = find_target(world, self, name);
         if (!found) {
-            if (!strict) continue;
+            if (!strict) {
+                out.skipped.push_back(name);
+                continue;
+            }
             const std::vector<std::string> names = target_candidates(world, self);
-            return Error{"/rules/rules/" + std::to_string(i) + "/target: rule '" + rules.rules[i].name +
-                             "' writes to the Tilemap '" + name + "', but '" + world.info(self).name +
-                             "' has no child or sibling Tilemap entity with that name. " + did_you_mean(name, names),
-                         "A `target` is the NAME of a Tilemap entity that is a child of the entity holding the rules or has "
-                         "the same parent; \"\" writes the rules' own Tilemap."};
+            return Error{
+                "/rules/rules/" + std::to_string(i) + "/target: rule '" + rules.rules[i].name +
+                    "' writes to the Tilemap '" + name + "', but '" + world.info(self).name +
+                    "' has no child or sibling Tilemap entity with that name. " + did_you_mean(name, names),
+                "A `target` is the NAME of a Tilemap entity that is a child of the entity holding the rules or has "
+                "the same parent; \"\" writes the rules' own Tilemap."};
         }
         Tilemap* t = world.get<Tilemap>(found);
         const std::string problem = map_problem(*t, "The target Tilemap '" + name + "'");
         if (!problem.empty()) {
-            if (!strict) continue;
+            if (!strict) {
+                out.skipped.push_back(name);
+                continue;
+            }
             return Error{"/rules/rules/" + std::to_string(i) + "/target: " + problem,
                          "Give the target the size of the map that holds the rules."};
         }
         out.targets.push_back({name, t, 0});
         out.entities.push_back(found);
+    }
+    return out;
+}
+
+// Which entity each non-empty target of `rules` resolves to now (0 = none, or one the evaluator would refuse). The hook compares it
+// with the one of the last evaluation: a target that appears, is renamed or is destroyed makes the map be evaluated again.
+std::vector<std::uint64_t> target_signature(World& world, Entity self, const TileRules& rules) {
+    std::vector<std::string> done;
+    std::vector<std::uint64_t> out;
+    for (const TileRule& r : rules.rules) {
+        if (r.target.empty() || std::find(done.begin(), done.end(), r.target) != done.end()) continue;
+        done.push_back(r.target);
+        const Entity found = find_target(world, self, r.target);
+        const Tilemap* t = found ? world.get<Tilemap>(found) : nullptr;
+        out.push_back(t && map_problem(*t, "target").empty() ? found.bits() : 0);
     }
     return out;
 }
@@ -144,20 +167,23 @@ Result<TileRules> parse_entity_tile_rules(const Tilemap& tm) {
     auto parsed = parse_tile_rules(tm.rules);
     if (!parsed.ok()) return parsed;
     const std::string problem = rules_problem(*parsed);
-    if (!problem.empty()) return Error{problem, "Fix the rule, or write it as JSON so Tilemap.rules is checked on load."};
+    if (!problem.empty())
+        return Error{problem, "Fix the rule, or write it as JSON so Tilemap.rules is checked on load."};
     return parsed;
 }
 
 Result<TileRulesRun> apply_entity_tile_rules(World& world, Entity e, const TileRules& rules, const TileRegion* region,
                                              bool strict) {
     Tilemap* tm = world.get<Tilemap>(e);
-    if (!tm) return Error{"Entity '" + world.id_of(e) + "' has no Tilemap component", "Pass the id of a Tilemap entity."};
+    if (!tm)
+        return Error{"Entity '" + world.id_of(e) + "' has no Tilemap component", "Pass the id of a Tilemap entity."};
     TileRulesRun run;
     if (const std::string problem = rules_problem(rules); !problem.empty()) return Error{problem, ""};
     if (const std::string problem = map_problem(*tm, "The Tilemap '" + world.info(e).name + "'"); !problem.empty())
         return Error{problem, "Tilemap.tiles and Tilemap.logic hold width x height cells, row 0 = top."};
     auto resolved = resolve_targets(world, e, *tm, rules, strict);
     if (!resolved.ok()) return resolved.error();
+    run.skippedTargets = std::move(resolved->skipped);
     run.region = region ? *region : tile_rules_whole_region(*tm);
     if (run.region.empty()) return run;
     std::vector<TileRuleOutput> outputs = apply_tile_rules(*tm, rules, resolved->targets, run.region);
@@ -180,7 +206,8 @@ Result<TileRulesRun> apply_entity_tile_rules(World& world, Entity e, const TileR
 
 Result<std::vector<TilemapIssue>> check_entity_tile_rules(World& world, Entity e, const TileRules& rules) {
     Tilemap* tm = world.get<Tilemap>(e);
-    if (!tm) return Error{"Entity '" + world.id_of(e) + "' has no Tilemap component", "Pass the id of a Tilemap entity."};
+    if (!tm)
+        return Error{"Entity '" + world.id_of(e) + "' has no Tilemap component", "Pass the id of a Tilemap entity."};
     if (const std::string problem = rules_problem(rules); !problem.empty()) return Error{problem, ""};
     if (const std::string problem = map_problem(*tm, "The Tilemap '" + world.info(e).name + "'"); !problem.empty())
         return Error{problem, "Tilemap.tiles and Tilemap.logic hold width x height cells, row 0 = top."};
@@ -220,7 +247,8 @@ int TileRulesRuntime::update(World& world) {
                 st.rules = st.valid ? std::move(*parsed) : TileRules{};
                 st.reach = tile_rules_reach(st.rules);
                 if (!st.valid)
-                    FA_WARN("tilemap", "Tilemap rules of '{}' are not used: {}", world.info(e).name, parsed.error().to_string());
+                    FA_WARN("tilemap", "Tilemap rules of '{}' are not used: {}", world.info(e).name,
+                            parsed.error().to_string());
                 whole = true;
             }
             st.seen = true;
@@ -231,20 +259,54 @@ int TileRulesRuntime::update(World& world) {
             st.stamp = now;
             return;
         }
+        // A target that appeared, was renamed or was destroyed since the last evaluation: the rules that write to it run again.
+        std::vector<std::uint64_t> signature = target_signature(world, e, st.rules);
+        if (signature != st.targets) whole = true;
+        if (st.retry) whole = true;
         if (!whole && now == before) return;
         st.stamp = now;
         if (tm.logic.empty()) return;
         TileRegion region;
         std::span<const TileEdit> edits;
         const TilemapSize size = tilemap_size(tm);
-        if (whole || !tilemap_logic_edits_since(tm, before, edits))
+        const bool wholePass = whole || !tilemap_logic_edits_since(tm, before, edits);
+        if (wholePass)
             region = tile_rules_whole_region(tm);
         else
             region = tile_rules_region_for_edits(edits, st.reach, size.width, size.height);
-        if (region.empty()) return;
+        // An empty region of a whole-map pass means a map with no size: apply says why (and the pass is tried again later).
+        if (region.empty() && !wholePass) return;
+        auto run = apply_entity_tile_rules(world, e, st.rules, &region, false);
+        if (!run.ok()) {
+            // A map under construction (logic set, tiles not yet width x height) is not evaluated, and not forgotten: the same
+            // region is tried again once the map changes, and the reason is logged once, not every step.
+            st.stamp = before;
+            st.retry = true;
+            const std::string message = run.error().to_string();
+            if (message != st.lastError) {
+                st.lastError = message;
+                FA_WARN("tilemap", "Tilemap rules of '{}' did not run: {}", world.info(e).name, message);
+            }
+            return;
+        }
+        st.retry = false;
+        st.lastError.clear();
+        st.targets = std::move(signature);
         ++evaluations_;
         ++runs;
-        (void)apply_entity_tile_rules(world, e, st.rules, &region, false);  // a map under construction is skipped, not an error
+        if (!run->skippedTargets.empty()) {
+            std::string names;
+            for (const std::string& n : run->skippedTargets) names += (names.empty() ? "'" : ", '") + n + "'";
+            if (names != st.lastSkipped) {
+                FA_WARN("tilemap",
+                        "Tilemap rules of '{}': the rules that write to {} are skipped (no child or sibling Tilemap of "
+                        "that name with width x height tiles). They run once it exists.",
+                        world.info(e).name, names);
+            }
+            st.lastSkipped = names;
+        } else {
+            st.lastSkipped.clear();
+        }
     });
     for (auto it = states_.begin(); it != states_.end();) {
         if (it->second.pass != pass_)
