@@ -69,13 +69,31 @@ bool morph_jumped(const std::vector<std::pair<int, float>>& built, const MorphAc
 
 }  // namespace
 
-void RtScene::destroy_source(SkinSource& s) {
-    if (s.vbView.id) device_->destroy_view(s.vbView);
-    if (s.skinView.id) device_->destroy_view(s.skinView);
+void RtScene::release_deltas(SkinSource& s) {
     if (s.deltaView.id) device_->destroy_view(s.deltaView);
     if (s.deltas.id) device_->destroy_buffer(s.deltas);
     morphBytes_ -= std::min(morphBytes_, s.deltaBytes);
+    s.deltaView = {};
+    s.deltas = {};
+    s.deltaBytes = 0;
+    s.morph = nullptr;
+    s.morphTargets = 0;
+}
+
+void RtScene::destroy_source(SkinSource& s) {
+    if (s.vbView.id) device_->destroy_view(s.vbView);
+    if (s.skinView.id) device_->destroy_view(s.skinView);
+    release_deltas(s);
     s = {};
+}
+
+// A part whose weights went back to 0 (or whose entity left) is no longer asked for its delta buffer: after morphIdleFrames_ frames it goes,
+// so the memory (and the budget) is free for the parts that blend. It is made again from the mesh's positions when a weight comes back.
+void RtScene::release_idle_morph() {
+    if (morphBytes_ == 0) return;
+    for (auto& [mesh, e] : meshes_)
+        for (SkinSource& s : e.sources)
+            if (s.deltaView.id && frameCounter_ > s.lastMorphFrame + morphIdleFrames_) release_deltas(s);
 }
 
 void RtScene::warn_skin_budget(const std::string& key, std::uint32_t vertices) {
@@ -292,7 +310,6 @@ void RtScene::prepare_skinned(const Vec3&) {
         noJoints;  // a part with no joints reads the identity palette (the kernel's flag skips it anyway)
     paletteRows_.clear();
     paletteCount_ = 0;
-    stats_.morphedInstances = 0;
     for (Item& it : items_) {
         if (!it.skinned) continue;
         MeshEntry& e = meshes_.at(it.mesh);
@@ -318,7 +335,6 @@ void RtScene::prepare_skinned(const Vec3&) {
             it.boneMax = hi;
         }
         it.palette = nullptr;  // the World's: not kept past this call
-        if (it.morph >= 0) ++stats_.morphedInstances;
     }
     free_unseen_skinned();
 }
@@ -358,19 +374,28 @@ bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
     SkinSource& s = entry.sources[part];
     const SubMesh& sm = mesh.parts[part];
     if (!sm.morph || sm.morphTargets <= 0 || sm.morph->vertices <= 0) return false;
-    if (s.deltaView.id && s.morph == sm.morph.get() && s.morphTargets == sm.morphTargets) return true;
-    if (s.deltaView.id) {  // another morph data: the old buffer goes
-        device_->destroy_view(s.deltaView);
-        device_->destroy_buffer(s.deltas);
-        morphBytes_ -= std::min(morphBytes_, s.deltaBytes);
-        s.deltaView = {};
-        s.deltas = {};
-        s.deltaBytes = 0;
+    if (s.deltaView.id && s.morph == sm.morph.get() && s.morphTargets == sm.morphTargets) {
+        s.lastMorphFrame = frameCounter_;
+        return true;
     }
+    if (s.deltaView.id) release_deltas(s);  // another morph data: the old buffer goes
     const MorphData& md = *sm.morph;
     const std::uint64_t floats = std::uint64_t(sm.morphTargets) * std::uint64_t(md.vertices) * 3u;
     const std::uint64_t bytes = floats * sizeof(float);
     if (floats == 0 || md.positions.size() < floats) return false;
+    // A storage view sees at most the device's maxStorageBufferRange bytes (Vulkan: 128 MiB on some GPUs): a bigger buffer would be read as
+    // zeros past it, so the part is traced unmorphed instead.
+    const std::uint64_t range = storageRangeTest_ ? storageRangeTest_ : device_->limits().maxStorageBufferRange;
+    if (range && bytes > range) {
+        warn_once(
+            warnedMorphRange_, "the morph targets of a mesh are bigger than a storage buffer of this GPU",
+            std::format("'{}' part {}: its {} morph targets of {} vertices need {} MiB, and the GPU's storage "
+                        "buffers hold {} MiB at most. It is traced with its morph targets at 0, so its ray-traced "
+                        "shadow and reflection show the base shape. Hint: fewer morph targets or vertices in that "
+                        "mesh.",
+                        mesh.key, part, sm.morphTargets, md.vertices, bytes >> 20, range >> 20));
+        return false;
+    }
     if (bytes > morphBudget_ || morphBytes_ + bytes > morphBudget_) {
         warn_once(
             warnedMorph_, "the morph targets of a mesh are over the ray tracing scene's budget",
@@ -404,6 +429,7 @@ bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
             s.morph = sm.morph.get();
             s.morphTargets = sm.morphTargets;
             s.deltaBytes = bytes;
+            s.lastMorphFrame = frameCounter_;
             morphBytes_ += bytes;
             return true;
         }
@@ -500,7 +526,10 @@ void RtScene::plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, 
         e.w.paletteIndex = it->paletteIndex;
         e.w.joints = it->joints;
         e.w.morphMaxDelta = it->morphMaxDelta;
-        if (it->morph >= 0 && morph_source(me->second, *b.mesh, b.part)) e.w.morph = it->morph;
+        if (it->morph >= 0 && morph_source(me->second, *b.mesh, b.part)) {
+            e.w.morph = it->morph;
+            ++stats_.morphedInstances;
+        }
         if (b.state == State::Pending) {
             e.firstBuild = true;
         } else {

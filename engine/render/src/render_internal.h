@@ -331,7 +331,8 @@ const char* texture_format_name(
         format);  // "RGBA8", "BC7", "ASTC_4x4", "ETC2_RGBA8", the sRGB twins ("SRGB8A8", "BC7_SRGB", ...), "RGBA16F", "R11G11B10"
 
 // CPU side of the morph targets of one glTF primitive (M108.1): deltas against the base shape, target-major. Shared by the
-// PreparedPart and the SubMesh it becomes. Nothing fills or reads it before P2 (import) and P4 (GPU blend).
+// PreparedPart and the SubMesh it becomes. The SubMesh's copy keeps the deltas empty once the part is on the GPU (Assets::trim_morph),
+// except `positions` while the ray tracing scene needs them (a mesh loaded with Assets::set_accel_input(true)).
 struct MorphData {
     std::vector<std::string> names;  // one per target, in the mesh's order
     int targets = 0;
@@ -1500,6 +1501,9 @@ public:
     // morphFlags / morphMaxDelta. A GPU that cannot sample RGBA32F, or an image it cannot make, leaves them empty: the part is drawn in its
     // base shape (one warning naming `what`). Returns the bytes of the image.
     std::uint64_t upload_morph(SubMesh& sm, const char* what);
+    // After upload_morph: replaces sm.morph with a copy that keeps no delta the GPU image holds, except the position deltas of the targets
+    // the image holds while the ray tracing scene can run (accelInput_ with compute). Returns the bytes that stay (counted by the mesh).
+    std::uint64_t trim_morph(SubMesh& sm);
 
     // Makes a texture from CPU pixels (RGBA8) with an optional mip chain.
     TextureAsset* make_texture(const std::string& name, const Image& img, bool mips);
@@ -1958,8 +1962,9 @@ public:
     const MaterialProgram& sss_program(bool skinned, bool morph = false) const {
         return sssProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
     }
-    // Whether the sss program with morph targets of a draw works (after sss_ready(); sss_pipeline falls back to the plain one otherwise).
-    bool sss_morph_ready(bool skinned) const { return (skinned ? sssSkinMorphShader_ : sssMorphShader_).id != 0; }
+    // Whether the sss program with morph targets of a draw works: made on first ask, like the other morph twins (false when sss_ready() is
+    // false or the driver rejected it; sss_pipeline falls back to the plain one then, and sss_program(.., true) is only valid after a true).
+    bool sss_morph_ready(bool skinned);
     // The main pass's vertex layout and culling, no blending, depth written: the draw of the prepass's depth plus the two colours.
     gpu::Pipeline sss_pipeline(bool doubleSided, bool skinned, bool morph = false);
     // The debug view of the prepass (prepass_view.glsl): a full-screen triangle that draws it as a picture into `format` (the game target's).

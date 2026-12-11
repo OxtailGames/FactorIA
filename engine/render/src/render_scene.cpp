@@ -44,7 +44,9 @@ void mesh_cull_bounds(const MeshAsset& mesh, const Animator* animator, Vec3& bmi
     if (morphed) {
         for (const SubMesh& p : mesh.parts) {
             float sum = 0.0f;
-            if (p.morphView.id && p.morph && morph_weight_sum(morphW, p.morph->defaultWeights, sum)) morph = true;
+            if (p.morphView.id && p.morph && p.morphTargets > 0 &&
+                morph_weight_sum(morphW, mesh.morphNames, *p.morph, p.morphTargets, sum))
+                morph = true;
         }
         *morphed = morph;
     }
@@ -53,7 +55,8 @@ void mesh_cull_bounds(const MeshAsset& mesh, const Animator* animator, Vec3& bmi
     for (const SubMesh& p : mesh.parts) {
         Vec3 lo = p.bmin, hi = p.bmax;
         float sum = 0.0f;
-        if (morph && p.morphView.id && p.morph && morph_weight_sum(morphW, p.morph->defaultWeights, sum)) {
+        if (morph && p.morphView.id && p.morph && p.morphTargets > 0 &&
+            morph_weight_sum(morphW, mesh.morphNames, *p.morph, p.morphTargets, sum)) {
             // Each vertex moves by at most sum(|w|) * the longest delta; capped so a huge weight keeps a finite box.
             const float grow = std::min(sum * p.morphMaxDelta, 1.0e6f);
             lo = lo - Vec3{grow, grow, grow};

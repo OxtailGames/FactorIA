@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -213,12 +214,30 @@ TEST_CASE("morph helpers: the delta image layout, the pick of the largest weight
     render::morph_resolve_weights(nullptr, nullptr, {0.25f}, 2, out);
     CHECK(out == std::vector<float>{0.25f, 0.0f});
     float sum = 0.0f;
-    CHECK(render::morph_weight_sum(&mw, {}, sum));
+    CHECK(render::morph_weight_sum(&mw, Json::array(), d, 2, sum));
     CHECK(sum == 0.5f);
     mw.weights[1] = std::numeric_limits<float>::quiet_NaN();
-    CHECK_FALSE(render::morph_weight_sum(&mw, {1.0f}, sum));
-    CHECK(render::morph_weight_sum(nullptr, {0.0f, -2.0f}, sum));
+    CHECK_FALSE(render::morph_weight_sum(&mw, Json::array(), d, 2, sum));
+    render::MorphData withDefaults = d;
+    withDefaults.defaultWeights = {0.0f, -2.0f};
+    CHECK(render::morph_weight_sum(nullptr, Json::array(), withDefaults, 2, sum));
     CHECK(sum == 2.0f);
+    // The sum follows the resolved weights: an entry no target names is not counted, and two targets with one name count it twice (as they
+    // blend, which is what the culling box must hold).
+    mw.weights = {0.5f, 0.25f};
+    mw.names = Json::array({"a"});
+    CHECK(render::morph_weight_sum(&mw, Json::array(), d, 2, sum));
+    CHECK(sum == 0.5f);
+    render::MorphData twice = d;
+    twice.names = {"a", "a"};
+    CHECK(render::morph_weight_sum(&mw, Json::array(), twice, 2, sum));
+    CHECK(sum == 1.0f);
+    // Only the targets the image holds count; the mesh's names serve while the component has none.
+    CHECK(render::morph_weight_sum(&mw, Json::array(), twice, 1, sum));
+    CHECK(sum == 0.5f);
+    mw.names = Json::array();
+    CHECK(render::morph_weight_sum(&mw, Json::array({"b"}), d, 2, sum));
+    CHECK(sum == 0.5f);
 }
 
 TEST_CASE("3D morph targets: weights 0, 1 and 0.5 blend the shape; an all-zero entity draws the plain program") {
@@ -377,6 +396,8 @@ TEST_CASE("3D morph targets: a GPU that cannot sample the palette draws the base
     World w;
     morph_scene(w);
     Entity q = add_quad(w, "assets/morph_quad.gltf", {0, 0, 0});
+    RendererTestAccess::reset_morph_warnings(
+        g.renderer);  // the renderer is shared: an earlier test may have used its one warning
     const Image base = g.render(w);
     set_weights(w, q, Json::array({"up"}), {1.0f});
     RendererTestAccess::force_no_palette_sampling(g.renderer, true);
@@ -795,6 +816,8 @@ TEST_CASE("3D morph targets: a mode full material has no morph variant: the base
     morph_scene(w);
     const Entity q = add_test_quad(w, "assets/morph_quad.gltf");
     w.get<MeshRenderer>(q)->material = "materials/full_flat.material.json";
+    RendererTestAccess::reset_morph_warnings(
+        g.renderer);  // the renderer is shared: an earlier test may have used its one warning
     clear_recent_logs();
     const int base = area_over(g.render(w), bg);
     REQUIRE(base > 200);
@@ -808,5 +831,132 @@ TEST_CASE("3D morph targets: a mode full material has no morph variant: the base
             CHECK(e.message.find("materials/full_flat.material.json") != std::string::npos);
         }
     CHECK(warnings == 1);
+    CHECK(error_count() == 0);
+}
+
+namespace {
+int warning_count(const char* needle) {
+    int n = 0;
+    for (const LogEntry& e : recent_logs(500, LogLevel::Warn))
+        if (e.message.find(needle) != std::string::npos) ++n;
+    return n;
+}
+}  // namespace
+
+TEST_CASE("3D morph targets: the program variants of the subsurface, lod and prepass passes are made when asked for") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    render::Gpu* gpu = RendererTestAccess::gpu(g.renderer);
+    REQUIRE(gpu);
+    for (const bool skinned : {false, true}) {
+        CAPTURE(skinned);
+        // The subsurface variants are made on first use (sss_ready makes only the plain ones), then the pipelines take them.
+        CHECK(gpu->sss_morph_ready(skinned));
+        CHECK(gpu->device().state(gpu->sss_pipeline(false, skinned, true)) == gpu::ResourceState::Valid);
+        CHECK(gpu->device().state(gpu->sss_pipeline(true, skinned, true)) == gpu::ResourceState::Valid);
+        // The lod (dither) variants of the main and the prepass programs.
+        CHECK(gpu->morph_ready(skinned, true));
+        CHECK(gpu->device().state(gpu->mesh_pipeline(false, false, skinned, {}, {}, false, true, false, true)) ==
+              gpu::ResourceState::Valid);
+        CHECK(gpu->prepass_morph_ready(skinned, true));
+        CHECK(gpu->device().state(gpu->prepass_pipeline(gpu->prepass_target_format(), false, skinned, {}, {}, false,
+                                                        true, false, true)) == gpu::ResourceState::Valid);
+    }
+    CHECK(error_count() == 0);
+}
+
+TEST_CASE(
+    "3D morph targets: the name map follows a change of MeshRenderer.mesh, and the cache drops what is not used in the "
+    "last frames") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ensure_quads(g);
+    // A model whose targets have other names than the first one's.
+    const char* other = "assets/morph_quad_other_names.gltf";
+    if (!RendererTestAccess::find_mesh(g.renderer, other)) {
+        render::PreparedMesh m = morph_quad({}, false, false);
+        m.parts[0].morph = std::make_shared<render::MorphData>(*m.parts[0].morph);
+        const_cast<render::MorphData&>(*m.parts[0].morph).names = {"x", "y", "z"};
+        REQUIRE(RendererTestAccess::adopt_mesh(g.renderer, other, m));
+    }
+    World w;
+    morph_scene(w);
+    Entity q = add_quad(w, "assets/morph_quad.gltf", {0, 0, 0});
+    const RedArea base = red_area(g.render(w));
+    REQUIRE(base.count > 200);
+    set_weights(w, q, Json::array({"up"}), {1.0f});
+    CHECK(double(red_area(g.render(w)).count) / base.count == doctest::Approx(2.0).epsilon(0.08));
+    // The same component on the other model: "up" names nothing there, so the quad is drawn plain.
+    w.get<MeshRenderer>(q)->mesh = other;
+    CHECK(double(red_area(g.render(w)).count) / base.count == doctest::Approx(1.0).epsilon(0.08));
+    w.get<MeshRenderer>(q)->mesh = "assets/morph_quad.gltf";
+    CHECK(double(red_area(g.render(w)).count) / base.count == doctest::Approx(2.0).epsilon(0.08));
+
+    // The eviction: past the cap the maps not used this frame or the one before go, the others stay (a map that goes is made again on its use).
+    std::map<int, render::MorphNameMap> cache;
+    for (int i = 0; i < 10; ++i) cache[i].stamp = std::uint64_t(i);  // used in frame i
+    render::morph_evict_names(cache, 9, 10);                         // at the cap: nothing goes
+    CHECK(cache.size() == 10);
+    render::morph_evict_names(cache, 9, 5);  // frame 9 (this one) and 8 (the one before) stay
+    CHECK(cache.size() == 2);
+    CHECK(cache.count(9) == 1);
+    CHECK(cache.count(8) == 1);
+    CHECK(cache.count(7) == 0);
+    render::morph_evict_names(cache, 20, 5);  // under the cap: nothing goes, however old
+    CHECK(cache.size() == 2);
+}
+
+TEST_CASE(
+    "3D morph targets: when the palette image holds this frame's header but not the frame before's, the part blends "
+    "and one warning names the limit") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own o(g, true);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World w;
+    add_camera(w, {0, 0, 6}, {0, 0, 0});
+    // A header of three targets takes 3 texels, this frame's and the frame before's 6: one row of 1024 texels holds 170 of them whole,
+    // and the 171st has room for its own 3 texels (1020 + 3) but not for the 3 of the frame before.
+    RendererTestAccess::set_palette_row_cap(o.r, 1);
+    std::vector<Entity> quads;
+    for (int i = 0; i < 171; ++i) quads.push_back(add_test_quad(w, "assets/morph_quad.gltf"));
+    for (Entity q : quads) set_weights(w, q, Json::array({"up", "right", "far"}), {0.1f, 0.2f, 0.05f});
+    clear_recent_logs();
+    o.frame(w);
+    for (Entity q : quads) set_weights(w, q, Json::array({"up", "right", "far"}), {0.4f, 0.2f, 0.05f});
+    o.frame(w);
+    o.frame(w);
+    CHECK(error_count() == 0);
+    CHECK(warning_count("morph motion is missing") == 1);
+    CHECK(warning_count("Too many skinned and morphed meshes") ==
+          0);  // every entity's own header fits: the shape blends
+    CHECK(warning_count("1024 texels") == 1);
+}
+
+TEST_CASE("3D morph targets: past the palette image the part is drawn in its base shape, and the warning names the "
+          "limit and how "
+          "to raise it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own o(g, false);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World w;
+    add_camera(w, {0, 0, 6}, {0, 0, 0});
+    RendererTestAccess::set_palette_row_cap(o.r, 1);
+    for (int i = 0; i < 400; ++i) {  // 2 texels each (one target): 512 fit one row of 1024
+        const Entity q = add_test_quad(w, "assets/morph_quad.gltf");
+        set_weights(w, q, Json::array({"up"}), {0.5f});
+    }
+    clear_recent_logs();
+    o.frame(w);
+    CHECK(warning_count("Too many skinned and morphed meshes") == 0);  // 400 x 2 texels fit
+    for (int i = 0; i < 200; ++i) {
+        const Entity q = add_test_quad(w, "assets/morph_quad.gltf");
+        set_weights(w, q, Json::array({"up"}), {0.5f});
+    }
+    o.frame(w);
+    o.frame(w);
+    CHECK(warning_count("Too many skinned and morphed meshes") == 1);
+    CHECK(warning_count("1024 texels") == 1);
     CHECK(error_count() == 0);
 }

@@ -445,7 +445,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     if (!device_) return;
     paletteCount_ = 0;
     morphLists_.clear();
-    if (morphNames_.size() > kMorphNameCacheMax) morphNames_.clear();
+    morph_evict_names(morphNames_, frameCounter_, kMorphNameCacheMax);
     items_.reserve(opaque.size() + blended.size());
     for (int list = 0; list < 2; ++list) {
         const bool isBlended = list == 1;
@@ -496,9 +496,11 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 const bool joints = mi.anim && part.skinVb.id;
                 std::int32_t morphList = -1;
                 float morphGrow = 0.0f;
-                if (mi.morph && !mi.lm.mesh && part.morph && part.morphView.id && part.morphTargets > 0 &&
-                    part.morph->vertices == part.vertexCount) {
+                // The main pass keeps the base shape of a part drawn with a material of mode "full" (it has no morph twin): so does the BLAS.
+                if (mi.morph && !mi.lm.mesh && !(matOk && mat->full) && part.morph && part.morphView.id &&
+                    part.morphTargets > 0 && part.morph->vertices == part.vertexCount) {
                     MorphNameMap* map = mi.morphW ? &morphNames_[{mi.entity.bits(), part.morph.get()}] : nullptr;
+                    if (map) map->stamp = frameCounter_;
                     MorphActive picked;
                     morph_pick_part(mi.morphW, mesh.morphNames, *part.morph, part.morphTargets, maxMorphTargets_, map,
                                     morphScratch_, picked);
@@ -528,13 +530,13 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 Item it;
                 it.mesh = mi.mesh;
                 it.part = std::uint32_t(p);
+                it.entity = mi.entity.bits();
                 if (skinnedPart) {
                     it.skinned = true;
                     it.joints = joints;
                     it.morph = morphList;
                     it.morphGrow = morphGrow;
                     it.morphMaxDelta = part.morphMaxDelta;
-                    it.entity = mi.entity.bits();
                     it.palette = joints ? &palette_of(*mi.anim, part.skin) : nullptr;
                     it.vertexCount = std::uint32_t(part.vertexCount);
                 }
@@ -662,6 +664,18 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 e.untraceable.assign(mesh.parts.size(), 0);
             }
         }
+        const SubMesh& part = mesh.parts[it.part];
+        if (it.skinned && !it.joints && it.morph >= 0) {
+            // A morph-only part whose delta buffer cannot be had (the budget, the GPU's storage range, a failed buffer) would be skinned every
+            // frame into a copy of the base shape: it takes the static BLAS instead.
+            // (A part whose source views cannot be made is left to plan_skin, which says so.)
+            if (skin_sources(e, mesh, it.part) && !morph_source(e, mesh, it.part)) {
+                it.skinned = false;
+                it.morph = -1;
+                it.morphGrow = 0.0f;
+                it.record.flags &= ~kRtFlagSkinned;
+            }
+        }
         if (it.skinned) {  // its BLAS is the instance's own (prepare_skinned); a static one only if an item draws the part unskinned
             if (out != i) items_[out] = std::move(items_[i]);
             ++out;
@@ -672,6 +686,24 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
             bool bad = false;
             id = blas_for(mesh, it.part, mesh.key, bad);
             e.untraceable[it.part] = bad ? 1 : 0;
+        }
+        // The weights went back to 0 and the static BLAS is not built yet: the part keeps its own BLAS (skinned to the base shape) for the
+        // frames until it is, instead of leaving the TLAS.
+        if (id && part.morph && !skinned_.empty() && std::uint32_t(part.vertexCount) <= kRtSkinMaxPartVertices) {
+            const auto own = skinned_.find(SkinKey{it.entity, &mesh, it.part});
+            const auto st = blas_.find(id);
+            if (own != skinned_.end() && st != blas_.end() && st->second.state == State::Pending) {
+                it.skinned = true;
+                it.joints = false;
+                it.morph = -1;
+                it.morphGrow = 0.0f;
+                it.morphMaxDelta = part.morphMaxDelta;
+                it.vertexCount = std::uint32_t(part.vertexCount);
+                it.record.flags |= kRtFlagSkinned;
+                if (out != i) items_[out] = std::move(items_[i]);
+                ++out;
+                continue;
+            }
         }
         if (!id) {
             ++stats_.skippedUntraceable;
@@ -685,6 +717,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     }
     items_.resize(out);
     prepare_skinned(camera);
+    release_idle_morph();
     lastTraceable_ = std::uint32_t(items_.size());  // items_ is final for the frame (the skin trim ran)
     untracedCollected_ = stats_.untracedCasters;    // record_frame adds the instances whose BLAS is not ready
     stats_.blasLive = std::uint32_t(blas_.size());

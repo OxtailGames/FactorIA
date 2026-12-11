@@ -185,6 +185,9 @@ struct RendererTestAccess {
     // their bind pose (the current palettes) and write the sentinel vector (the previous ones), with one warning each.
     static void force_no_palette_sampling(Renderer& r, bool on);
     static void set_palette_row_cap(Renderer& r, int rows);
+    // M108.1: the renderer says each morph warning once (a flag per renderer, not per process); a test that counts one on the renderer
+    // the whole suite shares makes it say it again.
+    static void reset_morph_warnings(Renderer& r);
     // M108.1: puts a hand-built mesh into the asset cache under `key` (a MeshRenderer.mesh), uploaded like a loaded glTF: what the morph
     // target tests draw before the glTF importer fills MorphData. False when the key is taken already.
     static bool adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh);

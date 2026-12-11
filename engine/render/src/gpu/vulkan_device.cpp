@@ -1552,6 +1552,7 @@ void VulkanDevice::init_caps() {
     l.maxStorageBufferBindingsPerStage = std::min(clamp_int(d.maxPerStageDescriptorStorageBuffers), kMaxViews);
     l.maxStorageImageBindingsPerStage = std::min(clamp_int(d.maxPerStageDescriptorStorageImages), kMaxViews);
     l.vkMinUniformBufferOffsetAlignment = clamp_int(d.minUniformBufferOffsetAlignment);
+    l.maxStorageBufferRange = d.maxStorageBufferRange;
 
     // DepthStencil: D24S8 where the device renders to it (most desktop GPUs), D32S8 elsewhere (Apple GPUs).
     VkFormatProperties ds{};

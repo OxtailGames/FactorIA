@@ -2442,6 +2442,9 @@ void Renderer::Impl::fill_prev_models(DrawContext& ctx) {
             // An entity whose parts blended morph targets in the frame before but none now (every weight back to 0) is still drawn with
             // the morph programs this frame, so the prepass reads the shape it had (upload_skin_palettes gives it an empty header and the
             // one of the frame before). Before build_batches: a morphed item is a batch of its own.
+            // Not for a lightmapped item: it has no history to read (upload_skin_palettes skips it) and its programs have no morph twins; the
+            // one frame of motion a weight going back to 0 leaves is dropped for it (a lightmapped entity that blends loses its lightmap in
+            // render_scene, so it is the frame it gets its bake back).
             if (useHistory && !mi.morph && !mi.lm.mesh && mi.mesh && !prevMorphs.empty()) {
                 const std::uint64_t bits = mi.entity.bits();
                 for (auto it = prevMorphs.lower_bound({bits, std::uintptr_t(0)});
@@ -2665,7 +2668,7 @@ bool same_morph(const render::MorphActive& a, const render::MorphActive& b) {
 // at most QualityLimits::maxActiveMorphTargets); ctx.morphBase has where. For a camera with motion vectors (ctx.collectPrev, a frame of the
 // game) the weights of every visible opaque entity's parts go into prevMorphs too (the rules of prevModels), and where the history counts and
 // they differ from the frame before's, that frame's header follows (ctx.morphPrevBase; a part that blends nothing now gets an empty header
-// for it). Reads MeshItem::morphW and the parts' MorphData; writes morphNames, prevMorphs, warnedMorph.
+// for it). Reads MeshItem::morphW and the parts' MorphData; writes morphNames, prevMorphs, warnedMorph, warnedMorphPrev.
 void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     ctx.skinPalView = {};
     ctx.skinPalBase.clear();
@@ -2702,8 +2705,8 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
         }
     }
     // The morph headers, by (entity, part): the weights by the component's names (or the mesh's defaults), the largest ones kept.
-    bool morphClipped = false;
-    if (morphNames.size() > kMorphNameCacheMax) morphNames.clear();
+    bool morphClipped = false, morphPrevClipped = false;
+    render::morph_evict_names(morphNames, frameSerial, kMorphNameCacheMax);
     const int maxActive = std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxTargetsHard);
     const bool keepMorphs = ctx.collectPrev && framePost;
     // prevModels' rules: new, or not drawn in the frame before: the same weights before (no motion of their own); the first time this
@@ -2743,18 +2746,12 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
                     continue;
                 }
                 const MorphData& md = *part.morph;
-                // The component's names, or the model's own order while they are empty (the weights follow MeshAsset::morphNames).
-                const render::MorphNameMap* map = nullptr;
-                if (mi.morphW) {
-                    const Json& names = mi.morphW->names.is_array() && !mi.morphW->names.empty() ? mi.morphW->names
-                                                                                                 : mi.mesh->morphNames;
-                    render::MorphNameMap& m = morphNames[{mi.entity.bits(), &md}];
-                    if (m.index.size() != md.names.size() || m.key != render::morph_names_key(names, md.names))
-                        render::morph_map_names(names, md.names, m);
-                    map = &m;
-                }
-                render::morph_resolve_weights(mi.morphW, map, md.defaultWeights, part.morphTargets, morphWeights);
-                render::morph_pick(morphWeights, maxActive, morphActive);
+                // The component's names, or the model's own order while they are empty (the weights follow MeshAsset::morphNames); the
+                // choice is morph_pick_part's, the one the ray tracing scene makes too.
+                render::MorphNameMap* map = mi.morphW ? &morphNames[{mi.entity.bits(), &md}] : nullptr;
+                if (map) map->stamp = frameSerial;
+                render::morph_pick_part(mi.morphW, mi.mesh->morphNames, md, part.morphTargets, maxActive, map,
+                                        morphWeights, morphActive);
                 // The weights of the frame before, where they differ (a weight that went back to 0 too: fill_prev_models drew the item
                 // with the morph programs for it).
                 const render::MorphActive* before = nullptr;
@@ -2765,12 +2762,17 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
                 if (morphActive.count == 0 && !before) continue;
                 any = true;
                 const std::size_t first = texels.size() / 4;
-                const std::size_t count = std::size_t(morph_header_texels(morphActive.count)) +
-                                          (before ? std::size_t(morph_header_texels(before->count)) : 0u);
-                if (!canSample || first + count > maxTexels) {
+                const std::size_t own = std::size_t(morph_header_texels(morphActive.count));
+                if (!canSample || first + own > maxTexels) {
                     morphClipped = true;
                     continue;
                 }
+                if (before && first + own + std::size_t(morph_header_texels(before->count)) > maxTexels) {
+                    // The shape fits but the header of the frame before does not: drawn with its own weights and no morph motion.
+                    before = nullptr;
+                    morphPrevClipped = true;
+                }
+                const std::size_t count = own + (before ? std::size_t(morph_header_texels(before->count)) : 0u);
                 texels.resize(texels.size() + count * 4);
                 render::morph_pack_header(morphActive, part.vertexCount, part.morphTexWidth, part.morphFlags,
                                           texels.data() + first * 4);
@@ -2790,14 +2792,28 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
             FA_WARN(
                 "render",
                 "Too many skinned and morphed meshes in one camera's frame: the morph targets of the ones past what "
-                "the palette image holds are not blended (drawn in their base shape). Hint: draw fewer of them per "
-                "camera, or lower QualityLimits.maxActiveMorphTargets.");
+                "the palette image holds ({} texels, shared with the joint palettes; a morph header takes 1 + count / "
+                "2 "
+                "of them) are not blended (drawn in their base shape). Hint: draw fewer of them per camera, or lower "
+                "QualityLimits.maxActiveMorphTargets.",
+                maxTexels);
         else
             FA_WARN(
                 "render",
                 "This GPU cannot sample 32-bit float textures in the vertex stage, which morph targets need: meshes "
                 "with morph targets are drawn in their base shape. Hint: nothing to fix in the project; update the "
                 "graphics driver.");
+    }
+    if (morphPrevClipped && !warnedMorphPrev && canSample) {
+        warnedMorphPrev = true;
+        FA_WARN(
+            "render",
+            "The palette image of a camera ({} texels, shared by the skinned and the morphed meshes) holds the morph "
+            "headers of this frame but not those of the frame before for every morphed mesh: the ones past it are "
+            "blended, but their morph motion is missing from the motion vectors (temporal AA, motion blur). Hint: "
+            "draw fewer skinned and morphed meshes per camera, or lower QualityLimits.maxActiveMorphTargets (a "
+            "header takes 1 + count / 2 texels).",
+            maxTexels);
     }
     if (clipped && !warnedSkinPalette) {
         warnedSkinPalette = true;

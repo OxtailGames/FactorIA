@@ -1253,25 +1253,18 @@ bool Gpu::sss_ready() {
     sssProgram_[0] = program_slots(sssShader_, gpu::generated_shader_desc(*device_, mesh_mesh_sss_shader_desc));
     sssProgram_[1] =
         program_slots(sssSkinShader_, gpu::generated_shader_desc(*device_, mesh_mesh_skin_sss_shader_desc));
-    // The morph target variants (M108.1): optional; one the driver rejects leaves its parts in their base shape here.
-    sssMorphShader_ = make_builtin(mesh_mesh_morph_sss_shader_desc, "mesh_mesh_morph_sss");
-    sssSkinMorphShader_ = make_builtin(mesh_mesh_skin_morph_sss_shader_desc, "mesh_mesh_skin_morph_sss");
-    for (gpu::Shader* s : {&sssMorphShader_, &sssSkinMorphShader_})
-        if (!shader_valid(*s)) {
-            if (s->id) device_->destroy_shader(*s);
-            *s = {};
-            FA_WARN("render", "The subsurface program with morph targets failed to compile for this graphics backend "
-                              "(see the sokol log lines above): subsurface meshes are drawn in their base shape in "
-                              "the scattering pass. Hint: update the graphics driver.");
-        }
-    if (sssMorphShader_.id)
-        sssProgram_[2] =
-            program_slots(sssMorphShader_, gpu::generated_shader_desc(*device_, mesh_mesh_morph_sss_shader_desc));
-    if (sssSkinMorphShader_.id)
-        sssProgram_[3] = program_slots(sssSkinMorphShader_,
-                                       gpu::generated_shader_desc(*device_, mesh_mesh_skin_morph_sss_shader_desc));
     sssState_ = 1;
     return true;
+}
+
+// The morph target variants of the sss program (M108.1), made on first use like the other morph twins (morph_variant): one the driver rejects
+// leaves its parts in their base shape in the scattering pass.
+bool Gpu::sss_morph_ready(bool skinned) {
+    if (!sss_ready()) return false;
+    return skinned ? morph_variant(sssSkinMorphShader_, &sssProgram_[3], mesh_mesh_skin_morph_sss_shader_desc,
+                                   "mesh_mesh_skin_morph_sss")
+                   : morph_variant(sssMorphShader_, &sssProgram_[2], mesh_mesh_morph_sss_shader_desc,
+                                   "mesh_mesh_morph_sss");
 }
 
 // The thin G-buffer's programs (M79-P0c): the meshes' and the skinned meshes' (mesh.glsl, "gbuffer" / "gbuffer_skin"), made on first use.

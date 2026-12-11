@@ -425,6 +425,9 @@ struct Limits {
     int glMaxCombinedTextureImageUnits = 0;     // GL only
     int d3d11MaxUnorderedAccessViews = 0;       // D3D11 only
     int vkMinUniformBufferOffsetAlignment = 0;  // Vulkan only
+    // The most bytes a shader sees of one storage buffer (Vulkan's maxStorageBufferRange, 128 MiB on some GPUs: a view past it is cut and the
+    // shader reads zeros beyond). 0 = no limit the engine knows of (the other backends).
+    std::uint64_t maxStorageBufferRange = 0;
     // M79 ray tracing: per acceleration structure; 0 = no ray tracing (Features::accelerationStructure is false)
     std::uint32_t maxAccelInstances = 0;   // instances of one TLAS
     std::uint32_t maxAccelGeometries = 0;  // triangle geometries of one BLAS
