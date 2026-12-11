@@ -111,10 +111,11 @@ struct DialogueStmt;
 // One option of a choice list: `* [if COND] [enable COND else "reason"] [once] text`.
 struct DialogueChoice {
     DialogueText text;
-    Expr showIf;       // empty() = always listed; false hides the choice
-    Expr enableIf;     // empty() = always selectable; false lists it greyed out and it cannot be chosen
-    DialogueText disabledReason;  // text of `else "..."` (empty text = none); its id is "<choice id>_why", never written
-    bool once = false;  // `[once]`: hidden after it was chosen once (the runner records it)
+    Expr showIf;    // empty() = always listed; false hides the choice
+    Expr enableIf;  // empty() = always selectable; false lists it greyed out and it cannot be chosen
+    DialogueText
+        disabledReason;  // text of `else "..."` (empty text = none); its id is "<choice id>_why", never written
+    bool once = false;   // `[once]`: hidden after it was chosen once (the runner records it)
     std::vector<DialogueStmt> body;
     int line = 0;
 };
@@ -144,13 +145,14 @@ struct DialogueStmt {
     ExprOp compound = ExprOp::None;
     // Jump: `-> node`. Call: `call name(args)`.
     std::string target;
+    int targetColumn = 0;  // Jump: the column of the node name on `line` (1-based; 0 = not known)
     std::string callName;
     std::vector<Expr> callArgs;
 };
 
 struct DialogueNode {
     std::string name;  // letters, digits and `_`, starting with a letter or `_`; unique in the file; not "end"
-    std::vector<DialogueTag> tags;  // the `#tags` of the `== name #tags` header
+    std::vector<DialogueTag> tags;      // the `#tags` of the `== name #tags` header
     std::vector<std::string> comments;  // the `//` lines right above the header, without the `//` and one space
     std::vector<DialogueStmt> body;
     int line = 0;     // the `==` line
@@ -164,10 +166,12 @@ struct DialogueVar {
 };
 
 struct DialogueDoc {
-    std::string file;   // the path the text was read from, for messages ("" for text with no file)
-    std::string stem;   // the file name without folders and without ".dialogue": the namespace of its localization keys
+    std::string file;  // the path the text was read from, for messages ("" for text with no file)
+    std::string stem;  // the file name without folders and without ".dialogue": the namespace of its localization keys
     std::vector<std::string> comments;  // the `//` lines before the first directive or node
-    std::string start;  // `@start node`; "" = none written
+    std::string start;                  // `@start node`; "" = none written
+    int startLine = 0;  // the line of `@start` (0 = none); the node name starts at startColumn (1-based)
+    int startColumn = 1;
     std::vector<std::string> speakers;  // `@speakers a, b`; empty = any speaker is accepted
     std::vector<DialogueVar> vars;
     std::vector<DialogueNode> nodes;
@@ -222,8 +226,8 @@ std::string print_dialogue(const DialogueDoc& doc);
 // One text of a document with where it is and what its localization key is.
 struct DialogueTextRef {
     std::string id;
-    std::string key;      // dialogue_text_key(doc.stem, id)
-    std::string kind;     // "line", "choice" or "reason"
+    std::string key;   // dialogue_text_key(doc.stem, id)
+    std::string kind;  // "line", "choice" or "reason"
     std::string node;
     std::string speaker;  // "" for narration and for choices
     std::string text;
@@ -251,7 +255,8 @@ int assign_dialogue_ids(DialogueDoc& doc);
 // ------------------------------------------------------------------------------------------------------------------ files --
 // Reads, parses and caches `path` (a project path), by path, modification time and size, like load_timeline. An error is the first
 // error of the file (all of them in `issues` when given, warnings included).
-Result<std::shared_ptr<const DialogueDoc>> load_dialogue(std::string_view path, std::vector<DialogueIssue>* issues = nullptr);
+Result<std::shared_ptr<const DialogueDoc>> load_dialogue(std::string_view path,
+                                                         std::vector<DialogueIssue>* issues = nullptr);
 void clear_dialogue_cache();
 
 }  // namespace fa

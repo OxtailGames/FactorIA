@@ -172,7 +172,10 @@ public:
     }
 
     DialogueParse run() {
-        if (tooBig_) return std::move(out_);
+        if (tooBig_) {
+            sort_issues();
+            return std::move(out_);
+        }
         while (idx_ < lines_.size() && !abort_) {
             const LLine& l = lines_[idx_];
             if (l.indent > 0) {
@@ -192,15 +195,25 @@ public:
                 ++idx_;
             }
         }
+        sort_issues();
         return std::move(out_);
     }
 
 private:
+    void sort_issues() {  // file order; the too-many-errors note stays last
+        std::stable_sort(out_.issues.begin(), out_.issues.end(), [](const DialogueIssue& a, const DialogueIssue& b) {
+            const bool ac = a.code == "too-many-errors", bc = b.code == "too-many-errors";
+            if (ac != bc) return bc;
+            return a.line != b.line ? a.line < b.line : a.column < b.column;
+        });
+    }
     DialogueParse out_;
     std::vector<LLine> lines_;
     std::map<int, std::vector<std::string>> nodeComments_;  // header line -> the comments right above it
     std::size_t idx_ = 0;
     bool abort_ = false;
+    bool capped_ = false;
+    static constexpr int kMaxIssues = 200;
     bool tooBig_ = false;
     int stmts_ = 0;
     int nodeTexts_ = 0;
@@ -212,6 +225,21 @@ private:
     // `off` is a byte offset into l.text, `len` the characters it covers.
     void issue_at(int line, int col, int len, DialogueSeverity sev, std::string code, std::string msg,
                   std::string hint) {
+        if (capped_) return;
+        if (int(out_.issues.size()) >= kMaxIssues) {
+            capped_ = true;
+            DialogueIssue f;
+            f.file = out_.doc.file;
+            f.line = line;
+            f.column = col;
+            f.length = 1;
+            f.severity = DialogueSeverity::Error;
+            f.code = "too-many-errors";
+            f.message = "more than " + std::to_string(kMaxIssues) + " problems in this file; the rest are not listed";
+            f.hint = "Fix the problems above and check again: the next ones show up then.";
+            out_.issues.push_back(std::move(f));
+            return;
+        }
         DialogueIssue i;
         i.file = out_.doc.file;
         i.line = line;
@@ -227,6 +255,7 @@ private:
         return 1 + l.indent + chars_in(l.text.substr(0, std::min(off, l.text.size())));
     }
     void err(const LLine& l, std::size_t off, int len, std::string code, std::string msg, std::string hint = {}) {
+        if (capped_) return;  // col() scans the line: once the list is full, a hostile line costs nothing more
         issue_at(l.no, col(l, off), len, DialogueSeverity::Error, std::move(code), std::move(msg), std::move(hint));
     }
 
@@ -288,7 +317,7 @@ private:
             l.no = no;
             l.indent = int(ind);
             l.text = body;
-            for (std::size_t k = 0; k < ind; ++k)
+            for (std::size_t k = 0; k < ind && !capped_; ++k)
                 if (raw[k] == '\t')
                     issue_at(no, int(k) + 1, 1, DialogueSeverity::Error, "bad-indent", "a tab in the indentation",
                              "Indent with spaces (4 per level); a tab is an error so every editor shows the same "
@@ -328,6 +357,9 @@ private:
                      "bad-expression", ei.message, ei.hint);
             return false;
         }
+        // The columns of the nodes become columns of the line (the checker points its issues at them).
+        const int shift = col(l, off + skipped) - 1;
+        for (ExprNode& n : e->nodes) n.column += shift;
         out = std::move(*e);
         return true;
     }
@@ -353,6 +385,8 @@ private:
             if (sawStart_) err(l, 0, 6, "duplicate-directive", "`@start` is written twice", "Keep one `@start`.");
             sawStart_ = true;
             out_.doc.start = target;
+            out_.doc.startLine = l.no;
+            out_.doc.startColumn = col(l, p);
         } else if (name == "speakers") {
             if (sawSpeakers_)
                 err(l, 0, 9, "duplicate-directive", "`@speakers` is written twice", "Keep one `@speakers` line.");
@@ -708,6 +742,7 @@ private:
             } else {
                 s.kind = DialogueStmtKind::Jump;
                 s.target = target;
+                s.targetColumn = col(l, p);
             }
             body.push_back(std::move(s));
             return;
@@ -994,7 +1029,8 @@ private:
                     quote = 0;
             } else if (ch == '"' || ch == '\'') {
                 quote = ch;
-            } else if (ch == 'e' && t.substr(i, 4) == "else" && (i == from || !is_ident_char(t[i - 1])) &&
+            } else if (ch == 'e' && t.substr(i, 4) == "else" &&
+                       (i == from || (!is_ident_char(t[i - 1]) && t[i - 1] != '$')) &&
                        (i + 4 >= end || !is_ident_char(t[i + 4]))) {
                 elseAt = i;
                 break;
@@ -1014,9 +1050,18 @@ private:
         std::size_t i = p + 1;
         bool closed = false;
         for (; i < end; ++i) {
-            if (t[i] == '\\' && i + 1 < end && (t[i + 1] == q || t[i + 1] == '\\' || t[i + 1] == 'n')) {
-                reason += t[i + 1] == 'n' ? '\n' : t[i + 1];
-                ++i;
+            if (t[i] == '\\') {
+                const char n = i + 1 < end ? t[i + 1] : '\0';
+                if (n == 'n' || n == '\\' || n == '"' || n == '\'') {
+                    reason += n == 'n' ? '\n' : n;
+                } else {
+                    err(l, i, n ? 2 : 1, "bad-escape",
+                        n ? std::string("unknown escape `\\") + n + "` in the reason" : "a `\\` ends the reason",
+                        "The escapes of a reason are `\\n` (line break), `\\\\` (backslash), `\\\"` and `\\'` (a "
+                        "quote).");
+                    if (!n) break;
+                }
+                if (n) ++i;
             } else if (t[i] == q) {
                 closed = true;
                 break;
@@ -1070,12 +1115,16 @@ void walk_stmts(const std::vector<DialogueStmt>& stmts, F&& f) {
     }
 }
 
-template <typename F>
-void walk_stmts_mut(std::vector<DialogueStmt>& stmts, F&& f) {
-    for (DialogueStmt& s : stmts) {
-        f(s);
-        for (DialogueChoice& c : s.choices) walk_stmts_mut(c.body, f);
-        for (DialogueBranch& b : s.branches) walk_stmts_mut(b.body, f);
+// Statements in the order they are written: a choice (`fc`), then its body, then the next choice. `fs` sees each statement first.
+template <typename Stmts, typename FS, typename FC>
+void walk_in_file_order(Stmts& stmts, FS&& fs, FC&& fc) {
+    for (auto& s : stmts) {
+        fs(s);
+        for (auto& c : s.choices) {
+            fc(c);
+            walk_in_file_order(c.body, fs, fc);
+        }
+        for (auto& b : s.branches) walk_in_file_order(b.body, fs, fc);
     }
 }
 
@@ -1084,23 +1133,25 @@ void walk_stmts_mut(std::vector<DialogueStmt>& stmts, F&& f) {
 std::vector<DialogueTextRef> dialogue_texts(const DialogueDoc& doc) {
     std::vector<DialogueTextRef> out;
     for (const DialogueNode& n : doc.nodes) {
-        walk_stmts(n.body, [&](const DialogueStmt& s) {
-            auto add = [&](const DialogueText& t, const char* kind, const std::string& speaker, bool explicitId,
-                           int line) {
-                DialogueTextRef r;
-                r.id = t.id;
-                r.key = dialogue_text_key(doc.stem, t.id);
-                r.kind = kind;
-                r.node = n.name;
-                r.speaker = speaker;
-                r.text = t.text;
-                r.explicitId = explicitId;
-                r.line = line > 0 ? line : t.line;
-                r.column = t.column;
-                out.push_back(std::move(r));
-            };
-            if (s.kind == DialogueStmtKind::Line) add(s.text, "line", s.speaker, s.text.explicitId, s.text.line);
-            for (const DialogueChoice& c : s.choices) {
+        auto add = [&](const DialogueText& t, const char* kind, const std::string& speaker, bool explicitId, int line) {
+            DialogueTextRef r;
+            r.id = t.id;
+            r.key = dialogue_text_key(doc.stem, t.id);
+            r.kind = kind;
+            r.node = n.name;
+            r.speaker = speaker;
+            r.text = t.text;
+            r.explicitId = explicitId;
+            r.line = line > 0 ? line : t.line;
+            r.column = t.column;
+            out.push_back(std::move(r));
+        };
+        walk_in_file_order(
+            n.body,
+            [&](const DialogueStmt& s) {
+                if (s.kind == DialogueStmtKind::Line) add(s.text, "line", s.speaker, s.text.explicitId, s.text.line);
+            },
+            [&](const DialogueChoice& c) {
                 add(c.text, "choice", std::string(), c.text.explicitId, c.text.line);
                 if (!c.disabledReason.text.empty()) {
                     DialogueText why = c.disabledReason;
@@ -1108,8 +1159,7 @@ std::vector<DialogueTextRef> dialogue_texts(const DialogueDoc& doc) {
                     add(why, "reason", std::string(), c.text.explicitId,
                         c.disabledReason.line > 0 ? c.disabledReason.line : c.line);
                 }
-            }
-        });
+            });
     }
     return out;
 }
@@ -1142,16 +1192,18 @@ int assign_dialogue_ids(DialogueDoc& doc) {
         }
     };
     for (DialogueNode& n : doc.nodes)
-        walk_stmts_mut(n.body, [&](DialogueStmt& s) {
-            if (s.kind == DialogueStmtKind::Line) assign(s.text, n.name, s.speaker);
-            for (DialogueChoice& c : s.choices) {
+        walk_in_file_order(
+            n.body,
+            [&](DialogueStmt& s) {
+                if (s.kind == DialogueStmtKind::Line) assign(s.text, n.name, s.speaker);
+            },
+            [&](DialogueChoice& c) {
                 assign(c.text, n.name, std::string());
                 if (!c.disabledReason.text.empty()) {
                     c.disabledReason.id = dialogue_reason_id(c.text.id);
                     c.disabledReason.explicitId = c.text.explicitId;
                 }
-            }
-        });
+            });
     return set;
 }
 
@@ -1267,41 +1319,47 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
             if (std::find(speakers.begin(), speakers.end(), s) == speakers.end()) speakers.push_back(s);
 
     if (!doc.stem.empty() && !std::all_of(doc.stem.begin(), doc.stem.end(), [](char c) { return is_id_char(c); }))
-        error(1, 1, 1, "bad-stem", "the file name `" + doc.stem + "` is not a valid dialogue name",
+        error(doc.startLine > 0 ? doc.startLine : 1, doc.startLine > 0 ? doc.startColumn : 1, 1, "bad-stem",
+              "the file name `" + doc.stem + "` is not a valid dialogue name",
               "Rename the file: its name (without `.dialogue`) is letters, digits, `_` and `-`; it names the "
               "localization keys and voice folder.");
     // @start
     if (!doc.start.empty() && !doc.find_node(doc.start))
-        error(1, 1, 1, "missing-target", "`@start " + doc.start + "` names a node that does not exist",
-              did_you_mean(doc.start, nodes));
+        error(doc.startLine > 0 ? doc.startLine : 1, doc.startLine > 0 ? doc.startColumn : 1,
+              std::max(1, int(doc.start.size())), "missing-target",
+              "`@start " + doc.start + "` names a node that does not exist", did_you_mean(doc.start, nodes));
 
     // An expression: its variables and its visits() calls. `line`/`column` are those of the statement that holds it.
-    auto check_expr = [&](const Expr& e, int line, int column) {
+    auto check_expr = [&](const Expr& e, int line) {
         if (e.empty()) return;
-        for (const std::string& v : expr_variables(e))
-            if (!varKinds.count(v))
-                error(line, column, 1, "unknown-variable", "the variable $" + v + " is not declared",
-                      did_you_mean(v, vars) +
-                          (vars.empty() ? "Declare it at the top of the file: `@var " + v + " = 0`." : std::string()));
+        // The node columns are columns of the line (parse_dialogue shifted them), so issues point at the exact token.
+        std::set<std::string> seen;
+        for (const ExprNode& n : e.nodes) {
+            if (n.kind != ExprNodeKind::Variable || varKinds.count(n.name) || !seen.insert(n.name).second) continue;
+            error(line, n.column, n.length, "unknown-variable", "the variable $" + n.name + " is not declared",
+                  did_you_mean(n.name, vars) +
+                      (vars.empty() ? "Declare it at the top of the file: `@var " + n.name + " = 0`." : std::string()));
+        }
         for (const ExprCall& call : expr_host_calls(e)) {
             if (call.name != kDialogueVisitsFunction || call.literalArgs.empty()) continue;
             const auto& a = call.literalArgs[0];
             if (!a) continue;
             if (a->kind != Kind::Text) {
-                error(line, column, 1, "bad-visits", "visits() takes the name of a node as text",
+                error(line, call.column, call.length, "bad-visits", "visits() takes the name of a node as text",
                       "Example: `visits(\"greeting\")`.");
             } else if (!doc.find_node(a->text)) {
-                error(line, column, 1, "missing-target", "visits(\"" + a->text + "\") names a node that does not exist",
-                      did_you_mean(a->text, nodes));
+                error(line, call.column, call.length, "missing-target",
+                      "visits(\"" + a->text + "\") names a node that does not exist", did_you_mean(a->text, nodes));
             }
         }
     };
-    auto check_condition = [&](const Expr& e, int line, int column, const char* what) {
+    auto check_condition = [&](const Expr& e, int line, const char* what) {
         if (e.empty()) return;
-        check_expr(e, line, column);
+        check_expr(e, line);
         const auto k = infer_kind(e, e.root, varKinds);
+        const ExprNode& top = e.nodes[std::size_t(e.root)];
         if (k && *k != Kind::Bool)
-            error(line, column, 1, "bad-condition",
+            error(line, top.column, top.length, "bad-condition",
                   std::string(what) + " needs a true / false condition, this gives a " + expr_kind_name(*k),
                   "Compare it: `$gold > 0`, `$name == \"x\"`.");
     };
@@ -1332,8 +1390,8 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                     bool allHidden = !s.choices.empty();
                     for (const DialogueChoice& c : s.choices) {
                         const int line = c.line > 0 ? c.line : s.line;
-                        check_condition(c.showIf, line, s.column, "`[if ...]`");
-                        check_condition(c.enableIf, line, s.column, "`[enable ...]`");
+                        check_condition(c.showIf, line, "`[if ...]`");
+                        check_condition(c.enableIf, line, "`[enable ...]`");
                         check_text(c.text, line, c.text.column);
                         if (!c.disabledReason.text.empty())
                             check_text(c.disabledReason, c.disabledReason.line > 0 ? c.disabledReason.line : line,
@@ -1351,10 +1409,10 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                 }
                 case DialogueStmtKind::If:
                     for (const DialogueBranch& b : s.branches)
-                        check_condition(b.cond, b.line > 0 ? b.line : s.line, s.column, "`if`");
+                        check_condition(b.cond, b.line > 0 ? b.line : s.line, "`if`");
                     break;
                 case DialogueStmtKind::Set: {
-                    check_expr(s.value, s.line, s.column);
+                    check_expr(s.value, s.line);
                     const auto it = varKinds.find(s.variable);
                     if (it == varKinds.end()) {
                         error(s.line, s.column, 1, "unknown-variable",
@@ -1365,31 +1423,32 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                         break;
                     }
                     if (s.value.empty()) break;
+                    const ExprNode& top = s.value.nodes[std::size_t(s.value.root)];
                     const auto k = infer_kind(s.value, s.value.root, varKinds);
                     if (s.compound == ExprOp::None) {
                         if (k && *k != it->second)
-                            error(s.line, s.column, 1, "type-mismatch",
+                            error(s.line, top.column, top.length, "type-mismatch",
                                   "$" + s.variable + " is a " + expr_kind_name(it->second) +
                                       " (from its `@var`) and this value is a " + expr_kind_name(*k),
                                   "A variable keeps its kind. Use `str(x)` to make text, or declare another variable.");
                     } else if (s.compound == ExprOp::Add) {
                         if (it->second == Kind::Bool)
-                            error(s.line, s.column, 1, "type-mismatch",
+                            error(s.line, top.column, top.length, "type-mismatch",
                                   "`+=` does not work on $" + s.variable + ", which is a bool",
                                   "Use `set $" + s.variable + " = ...`.");
                         else if (k && *k != it->second)
-                            error(s.line, s.column, 1, "type-mismatch",
+                            error(s.line, top.column, top.length, "type-mismatch",
                                   "$" + s.variable + " is a " + expr_kind_name(it->second) + " and `+=` adds a " +
                                       expr_kind_name(*k),
                                   "Both sides must be the same kind.");
                     } else {
                         if (it->second != Kind::Number)
-                            error(s.line, s.column, 1, "type-mismatch",
+                            error(s.line, top.column, top.length, "type-mismatch",
                                   "`-=`, `*=` and `/=` need a number, and $" + s.variable + " is a " +
                                       expr_kind_name(it->second),
                                   "Use `set $" + s.variable + " = ...`.");
                         else if (k && *k != Kind::Number)
-                            error(s.line, s.column, 1, "type-mismatch",
+                            error(s.line, top.column, top.length, "type-mismatch",
                                   "this value is a " + std::string(expr_kind_name(*k)) +
                                       ", the operator needs a number",
                                   "Use a number.");
@@ -1398,7 +1457,8 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                 }
                 case DialogueStmtKind::Jump:
                     if (s.target != kDialogueEndTarget && !doc.find_node(s.target))
-                        error(s.line, s.column, 2, "missing-target",
+                        error(s.line, s.targetColumn > 0 ? s.targetColumn : s.column,
+                              s.targetColumn > 0 ? std::max(1, int(s.target.size())) : 2, "missing-target",
                               "`-> " + s.target + "` jumps to a node that does not exist",
                               did_you_mean(s.target, nodes));
                     break;
@@ -1412,7 +1472,7 @@ std::vector<DialogueIssue> check_dialogue(const DialogueDoc& doc, const Dialogue
                         error(s.line, s.column, 4, "too-many-arguments",
                               "a `call` takes at most " + std::to_string(kDialogueMaxCallArgs) + " arguments",
                               "Pass fewer values.");
-                    for (const Expr& a : s.callArgs) check_expr(a, s.line, s.column);
+                    for (const Expr& a : s.callArgs) check_expr(a, s.line);
                     break;
                 case DialogueStmtKind::End: break;
             }

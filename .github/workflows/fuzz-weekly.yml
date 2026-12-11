@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [json, json_schema, pak, gdeflate, zlib, scene, prefab, mcp_jsonrpc, mcp_http, serve_web_http, translations, image, ktx2, hdr, gif, gltf, font, audio, midi, soundfont, video, avi, signature, psd, aseprite, obj, svg, zip, ies_lut, terrain, probes, websocket, sealed_blob, der_x509, jws, cbor, blob_cache, gamepad_mapping, hid_reports, audio_docs, script_storage, text_formats, palette]
+        target: [json, json_schema, pak, gdeflate, zlib, scene, prefab, mcp_jsonrpc, mcp_http, serve_web_http, translations, image, ktx2, hdr, gif, gltf, font, audio, midi, soundfont, video, avi, signature, psd, aseprite, obj, svg, zip, ies_lut, terrain, probes, websocket, sealed_blob, der_x509, jws, cbor, blob_cache, gamepad_mapping, hid_reports, audio_docs, script_storage, text_formats, palette, dialogue]
     env:
       FA_FUZZ_MINUTES: ${{ github.event.inputs.minutes || '25' }}
     steps:

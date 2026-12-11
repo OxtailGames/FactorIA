@@ -2,6 +2,7 @@
 // printer's round trip, line ids and the checks.
 #include <doctest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -345,6 +346,85 @@ TEST_CASE("dialogue: assign_dialogue_ids is deterministic, keeps written ids and
     CHECK(assign_dialogue_ids(d) == 0);
 }
 
+TEST_CASE("dialogue: the ids are pinned (FNV-1a 64 of stem NUL node NUL speaker NUL text, top 6 hex digits)") {
+    DialogueDoc d = parse_ok("== a\nnpc: hello\nnpc: hello\n* pick\n    end\n", "assets/dialogue/e.dialogue");
+    CHECK(assign_dialogue_ids(d) == 3);
+    CHECK(d.nodes[0].body[0].text.id == "321083");             // "e\0a\0npc\0hello"
+    CHECK(d.nodes[0].body[1].text.id == "970e12");             // the same plus "\0" "2"
+    CHECK(d.nodes[0].body[2].choices[0].text.id == "079169");  // "e\0a\0\0pick": a choice has no speaker
+}
+
+TEST_CASE("dialogue: texts and ids follow the file order, options before their bodies") {
+    DialogueDoc d = parse_ok("== a\n* one\n    x: in one\n* two\n    x: in two\nx: last\n");
+    const auto refs = dialogue_texts(d);
+    REQUIRE(refs.size() == 5);
+    for (std::size_t i = 1; i < refs.size(); ++i) CHECK(refs[i - 1].line <= refs[i].line);
+    CHECK(refs[0].text == "one");
+    CHECK(refs[1].text == "in one");
+    CHECK(refs[2].text == "two");
+    // The later of two equal explicit ids is the one that is named as the copy.
+    DialogueDoc e = parse_ok("== a\n* one #id:dup\n    x: in #id:dup\n* two #id:dup\n");
+    const auto issues = check_dialogue(e);
+    const DialogueIssue* dup = find_issue(issues, "duplicate-id");
+    REQUIRE(dup);
+    CHECK(dup->message.find("line 2") != std::string::npos);
+}
+
+TEST_CASE("dialogue: a hostile line stops at 200 problems and stays fast") {
+    std::string hostile = "== a\nx: ";
+    for (int i = 0; i < 300000; ++i) hostile += "\\q";
+    hostile += "\nend\n";
+    const auto t0 = std::chrono::steady_clock::now();
+    const DialogueParse p = parse_dialogue(hostile, "t.dialogue");
+    std::string tabs(300000, '\t');
+    const DialogueParse q = parse_dialogue(tabs + "x: hi\n", "t.dialogue");
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 5000);
+    CHECK(!p.ok());
+    CHECK(p.issues.size() <= 201);
+    REQUIRE(!p.issues.empty());
+    CHECK(p.issues.back().code == "too-many-errors");
+    CHECK(!p.issues.back().hint.empty());
+    CHECK(q.issues.size() <= 201);
+    CHECK(q.issues.back().code == "too-many-errors");
+}
+
+TEST_CASE("dialogue: issues come in file order, and check issues point at the token") {
+    const DialogueParse p = parse_dialogue("== a\nx: ok\n\tx: tab\nx: b\\q\n", "t.dialogue");
+    for (std::size_t i = 1; i < p.issues.size(); ++i) CHECK(p.issues[i - 1].line <= p.issues[i].line);
+    DialogueParse q =
+        parse_dialogue("@start nowhere\n@var n = 1\n== a\nset $n = $zzz + 1\nif $n\n    -> gone\nend\n", "t.dialogue");
+    REQUIRE(q.ok());
+    const auto issues = check_dialogue(q.doc);
+    const DialogueIssue* start = find_issue(issues, "missing-target");
+    REQUIRE(start);
+    CHECK(start->line == 1);
+    CHECK(start->column == 8);
+    CHECK(start->length == 7);
+    const DialogueIssue* var = find_issue(issues, "unknown-variable");
+    REQUIRE(var);
+    CHECK(var->line == 4);
+    CHECK(var->column == 10);
+    CHECK(var->length == 4);
+    bool jump = false;
+    for (const DialogueIssue& i : issues)
+        if (i.code == "missing-target" && i.line == 6) {
+            jump = true;
+            CHECK(i.column == 8);
+            CHECK(i.length == 4);
+        }
+    CHECK(jump);
+}
+
+TEST_CASE("dialogue: the reason of [enable] follows the escape rule, and $else is a variable") {
+    const DialogueParse p =
+        parse_dialogue("@var g = true\n== a\n* [enable $g else \"a\\q\"] pick\n    end\n", "t.dialogue");
+    CHECK(find_issue(p.issues, "bad-escape"));
+    DialogueDoc d = parse_ok("@var else = true\n== a\n* [enable $else else \"a\\\"b\\\\\"] pick\n    end\n");
+    CHECK(d.nodes[0].body[0].choices[0].disabledReason.text == "a\"b\\");
+    CHECK(!d.nodes[0].body[0].choices[0].enableIf.empty());
+}
+
 TEST_CASE("dialogue: keys, reasons and voice paths") {
     CHECK(dialogue_text_key("elder", "a1f3c9") == "dialogue.elder.a1f3c9");
     CHECK(dialogue_reason_id("a4") == "a4_why");
@@ -484,6 +564,7 @@ TEST_CASE("dialogue: load_dialogue reads, caches and reports") {
     CHECK((*a)->mtime > 0);
     auto b = load_dialogue(path);
     REQUIRE(b);
+    CHECK(a->get() == b->get());  // two unchanged loads share one document
     std::vector<DialogueIssue> issues;
     auto c = load_dialogue(path, &issues);
     REQUIRE(c);
