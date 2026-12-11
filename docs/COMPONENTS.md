@@ -673,6 +673,17 @@ Since 0.16.0.
 | `maxPelvisRise` | float | `0.15` | Foot placement: the most the pelvis goes up, in model units. Range 0.0..10.0. |
 | `status` | json | `[]` | Runtime state: one object per solver, {name, type, active, ...}: twoBone adds reached and error (distance of the end to the target, model units), lookAt clamped, yaw and pitch (degrees turned), foot contact (0 in the air, 1 planted), lift (ground offset, model units), reached and error. A solver with problem:true did not parse. Read-only. Runtime-only (not saved). |
 
+### MorphWeights
+
+Not released yet (on main after 0.55.0).
+
+The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script can set it too (entity.morphWeights.weights[0] = 0.5). The engine fills `names` when the model loads.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `names` | json | `[]` | The morph target names of the entity's model, in model order: the union of the targets of all its meshes by name, first seen first (an unnamed glTF target is "target<i>"). The engine fills it when the model loads and it is empty; a game may set it to choose its own order. |
+| `weights` | arrayF32 | `[]` | One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. The Animator overwrites it every step while its clip has weight tracks. |
+
 ## Physics
 
 ### RigidBody2D
@@ -22073,6 +22084,25 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
+   * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script can set it too (entity.morphWeights.weights[0] = 0.5). The engine fills `names` when the model loads.
+   * 
+   * Category: 3D
+   * @since unreleased
+   */
+  export interface MorphWeightsComponent {
+    /**
+     * The morph target names of the entity's model, in model order: the union of the targets of all its meshes by name, first seen first (an unnamed glTF target is "target<i>"). The engine fills it when the model loads and it is empty; a game may set it to choose its own order. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    names: any;
+    /**
+     * One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. The Animator overwrites it every step while its clip has weight tracks. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since unreleased
+     */
+    get weights(): Float32Array;
+    set weights(value: Float32Array | readonly number[]);
+  }
+  /**
    * Puts the entity under 2D physics (Box2D). Pair it with a Collider2D. Positions are simulated in world units; gravity comes from the scene settings (gravity2D).
    * 
    * Category: Physics
@@ -26509,6 +26539,7 @@ declare module "factoria" {
     RealtimeGI: RealtimeGIComponent;
     Animator: AnimatorComponent;
     IK3D: IK3DComponent;
+    MorphWeights: MorphWeightsComponent;
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
@@ -26583,6 +26614,7 @@ declare module "factoria" {
     RealtimeGI: { size?: Vec3Like; offset?: Vec3Like; spacing?: number; probesPerFrame?: number; resolution?: number; intensity?: number; bounce?: number; hysteresis?: number; nearExclusion?: number; maxDistance?: number; backfaceTolerance?: number; raysPerProbe?: number; rtProbesPerFrame?: number; showTags?: any; hideTags?: any };
     Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; fade?: number; params?: any; states?: any; transitions?: any; layers?: any; events?: any; state?: string; time?: number; values?: any };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
+    MorphWeights: { names?: any; weights?: Float32Array };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };

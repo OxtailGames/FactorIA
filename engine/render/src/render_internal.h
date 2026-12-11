@@ -330,6 +330,18 @@ const char* texture_format_name(
     gpu::PixelFormat
         format);  // "RGBA8", "BC7", "ASTC_4x4", "ETC2_RGBA8", the sRGB twins ("SRGB8A8", "BC7_SRGB", ...), "RGBA16F", "R11G11B10"
 
+// CPU side of the morph targets of one glTF primitive (M108.1): deltas against the base shape, target-major. Shared by the
+// PreparedPart and the SubMesh it becomes. Nothing fills or reads it before P2 (import) and P4 (GPU blend).
+struct MorphData {
+    std::vector<std::string> names;  // one per target, in the mesh's order
+    int targets = 0;
+    int vertices = 0;
+    bool hasNormals = false, hasTangents = false;
+    std::vector<float> positions, normals,
+        tangents;                       // deltas, [target][vertex][xyz]; normals/tangents empty when absent
+    std::vector<float> defaultWeights;  // the mesh's own `weights` (glTF), one per target
+};
+
 struct SubMesh {
     gpu::Buffer vb{};
     gpu::Buffer skinVb{};  // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
@@ -338,6 +350,9 @@ struct SubMesh {
     gpu::Buffer
         color1Vb{};  // COLOR_1 (four normalized bytes per vertex, like MeshVertex::color) when it has it, else id 0
     int skin = -1;   // index of the glTF skin that deforms it (-1 = not skinned)
+    std::shared_ptr<const MorphData> morph;  // the morph targets of the primitive (null = none)
+    gpu::Image morphTex{};  // the GPU copy of `morph` (P4 defines the layout, morph.h); id 0 until then
+    int morphTexWidth = 0;
     gpu::Buffer ib{};
     int ibOffset = 0;  // byte offset of this part's first index in `ib` (a procedural mesh's submeshes share one pair)
     int vertexCount = 0;
@@ -474,6 +489,7 @@ struct PreparedPart {
     std::vector<float> uv1;             // TEXCOORD_1, two floats per vertex; empty: the primitive has none
     std::vector<std::uint32_t> color1;  // COLOR_1 packed as MeshVertex::color; empty: the primitive has none
     int skinIndex = -1;
+    std::shared_ptr<const MorphData> morph;  // null: the primitive has no morph targets
 };
 struct PreparedMesh {
     std::vector<PreparedPart> parts;

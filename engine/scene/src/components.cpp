@@ -2894,6 +2894,46 @@ static void register_animator(TypeRegistry& r) {
 }
 
 // Feature::Mesh3D
+static void register_morph_weights(TypeRegistry& r) {
+    r.add<MorphWeights>(
+         "MorphWeights",
+         "The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle "
+         "bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base "
+         "shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script can set "
+         "it too (entity.morphWeights.weights[0] = 0.5). The engine fills `names` when the model loads.",
+         "3D")
+        .field("names", &MorphWeights::names,
+               "The morph target names of the entity's model, in model order: the union of the targets of all its "
+               "meshes by name, first seen first (an unnamed glTF target is \"target<i>\"). The engine fills it when "
+               "the model loads and it is empty; a game may set it to choose its own order.")
+        .field("weights", &MorphWeights::weights,
+               "One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 "
+               "are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. "
+               "The Animator overwrites it every step while its clip has weight tracks.");
+}
+
+float morph_weight(const MorphWeights& m, std::string_view name) {
+    const int i = morph_index(m, name);
+    return i >= 0 && std::size_t(i) < m.weights.size() ? m.weights[std::size_t(i)] : 0.0f;
+}
+void morph_set_weight(MorphWeights& m, std::string_view name, float w) {
+    int i = morph_index(m, name);
+    if (i < 0) {
+        if (!m.names.is_array()) m.names = Json::array();
+        m.names.push_back(std::string(name));
+        i = int(m.names.size()) - 1;
+    }
+    if (m.weights.size() <= std::size_t(i)) m.weights.resize(std::size_t(i) + 1, 0.0f);
+    m.weights.set(std::size_t(i), w);
+}
+int morph_index(const MorphWeights& m, std::string_view name) {
+    if (!m.names.is_array()) return -1;
+    for (std::size_t i = 0; i < m.names.size(); ++i)
+        if (m.names[i].is_string() && m.names[i].get<std::string>() == name) return int(i);
+    return -1;
+}
+
+// Feature::Mesh3D
 static void register_ik3d(TypeRegistry& r) {
     r.add<IK3D>(
          "IK3D",
@@ -4390,7 +4430,10 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     else
         mark_feature_components_unavailable(r, Feature::Lighting3D);
     register_animator(r);
-    if (feature_on(fs, Feature::Mesh3D)) register_ik3d(r);
+    if (feature_on(fs, Feature::Mesh3D)) {
+        register_ik3d(r);
+        register_morph_weights(r);
+    }
     register_physics2d(r);
     if (feature_on(fs, Feature::Physics3D))
         register_physics3d(r);

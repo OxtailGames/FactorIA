@@ -46,17 +46,21 @@ struct SkelSkin {
     std::string rigTemplate;  // the template of a rig.bake skin (extras.factoriaRig.template), "" for any other skin
 };
 
-enum class AnimPath : std::uint8_t { Translation, Rotation, Scale };
+// `Weights` animates the morph target weights of a mesh (M108): the channel's `node` is the node that has the mesh.
+enum class AnimPath : std::uint8_t { Translation, Rotation, Scale, Weights };
 enum class AnimInterp : std::uint8_t { Linear, Step, CubicSpline };
 
 // One animated property of one node. `values` holds 3 floats (translation, scale) or 4 (rotation x y z w) per key;
-// CubicSpline stores (in tangent, value, out tangent) per key, i.e. three times as many.
+// CubicSpline stores (in tangent, value, out tangent) per key, i.e. three times as many. A Weights channel holds `width` floats per
+// key (3 * width for CubicSpline), one per morph target of the mesh, named by `targetNames`.
 struct AnimChannel {
     int node = -1;
     AnimPath path = AnimPath::Translation;
     AnimInterp interp = AnimInterp::Linear;
     std::vector<float> times;
     std::vector<float> values;
+    int width = 1;                         // Weights: the number of morph targets (floats per key); other paths: 1
+    std::vector<std::string> targetNames;  // Weights: the mesh's target names, so a clip can write weights by name
 };
 
 // A game event a clip sends when its time passes `time` (the clip files of anim3d.h carry them; glTF animations have none).

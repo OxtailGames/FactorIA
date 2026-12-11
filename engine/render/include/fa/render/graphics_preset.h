@@ -74,6 +74,8 @@ struct QualityLimits {
     float gi2dResolutionScale = 1.0f;  // caps GlobalIllumination2D.resolutionScale (0.1..1)
     float lightScale = 1.0f;  // caps SceneSettings.lightScale, the size of the Light2D buffer as a share of the picture
     // Realtime global illumination (M73).
+    int maxActiveMorphTargets =
+        32;  // morph targets blended per mesh per frame (1..64): the ones with the largest weights win
     int realtimeGiProbesPerFrame = 32;  // caps RealtimeGI.probesPerFrame (1..32): how fast the probe grid updates
     // Ray tracing (M79, docs/RAY_TRACING.md): what render.rayTracing may ask for. A preset only CAPS the project's setting, never turns it on:
     // a game whose `render.rayTracing.enabled` is false traces nothing under any preset, and an effect the game left off stays off. The

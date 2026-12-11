@@ -39,8 +39,8 @@ TEST_CASE("component features: each feature lists the components of its block") 
             if (c.feature == f) out.insert(std::string(c.name));
         return out;
     };
-    CHECK(names_of(Feature::Mesh3D) == std::set<std::string>{"MeshRenderer", "Light", "Decal", "IK3D", "LodGroup",
-                                                             "Occluder", "OcclusionArea", "OcclusionPortal",
+    CHECK(names_of(Feature::Mesh3D) == std::set<std::string>{"MeshRenderer", "Light", "Decal", "IK3D", "MorphWeights",
+                                                             "LodGroup", "Occluder", "OcclusionArea", "OcclusionPortal",
                                                              "SpringBones"});
     CHECK(names_of(Feature::Lighting3D) == std::set<std::string>{"ReflectionProbe", "LightProbeGroup", "RealtimeGI"});
     CHECK(names_of(Feature::Terrain) ==
@@ -59,4 +59,34 @@ TEST_CASE("component features: the full profile leaves nothing unavailable") {
     ensure_builtin_components();                          // registers with the default profile: full in a normal tree
     if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree: the other executable checks it
     CHECK(TypeRegistry::global().unavailable().empty());
+}
+
+TEST_CASE("MorphWeights: helpers read, set and find weights by name") {
+    MorphWeights m;
+    CHECK(morph_index(m, "smile") == -1);
+    CHECK(morph_weight(m, "smile") == 0.0f);
+    morph_set_weight(m, "smile", 0.5f);
+    morph_set_weight(m, "blink", 1.5f);  // outside 0..1 is allowed
+    CHECK(m.names == Json::array({"smile", "blink"}));
+    CHECK(morph_index(m, "blink") == 1);
+    CHECK(morph_weight(m, "smile") == 0.5f);
+    CHECK(morph_weight(m, "blink") == 1.5f);
+    morph_set_weight(m, "smile", 0.25f);
+    CHECK(m.names.size() == 2);
+    CHECK(morph_weight(m, "smile") == 0.25f);
+    m.names.push_back(std::string("frown"));  // a name with no weight entry counts as 0
+    CHECK(morph_weight(m, "frown") == 0.0f);
+    morph_set_weight(m, "frown", 1.0f);
+    CHECK(m.weights.size() == 3);
+}
+
+TEST_CASE("MorphWeights: registered with names and weights, saved with the entity") {
+    if (kFeaturesFixed) return;
+    ensure_builtin_components();
+    const TypeInfo* t = TypeRegistry::global().find("MorphWeights");
+    REQUIRE(t != nullptr);
+    CHECK(t->category == "3D");
+    std::set<std::string> fields;
+    for (const FieldInfo& f : t->fields) fields.insert(f.name);
+    CHECK(fields == std::set<std::string>{"names", "weights"});
 }

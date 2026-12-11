@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.54](chang
 
 ## Unreleased
 
+- **Morph targets (M108).** The `MorphWeights` component (`names`, `weights`) holds the blend shape weights of a 3D model. The per-platform budgets (`morphTargets`, `morphVertices`) and the preset knob `maxActiveMorphTargets` exist; the glTF import, the animation of the weights, the drawing and the checks follow.
+
 ## 0.55.0
 
 Playable ads and a small web player (M89): `factoria export --platform playable` makes an ad page for each network with its wrapper and checks, built on a feature profile (`FA_PLAYER_PROFILE=playable`) that cuts the 3D renderer, 3D physics, video and other parts out of a small 2D web player (8.3 MB of wasm against 11.9 MB) and checks the game against it before the export; it also brings the My games wall in the editor, `play.tune` to tune a level with bots, `project.upgrade_check`, smaller single-file web pages and a native `linux-playable` test tree with its CI job.

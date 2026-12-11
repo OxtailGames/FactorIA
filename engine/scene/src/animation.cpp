@@ -116,6 +116,7 @@ void sample_clip(const SkeletonAsset& sk, const AnimClip& clip, float time, Pose
     time = std::clamp(time, 0.0f, clip.duration);
     for (const AnimChannel& c : clip.channels) {
         if (c.node < 0 || std::size_t(c.node) >= sk.nodes.size() || c.times.empty()) continue;
+        if (c.path == AnimPath::Weights) continue;  // morph weights: sampled by the Animator, not a bone pose
         float v[4];
         sample_channel(c, time, v);
         const std::size_t n = std::size_t(c.node);

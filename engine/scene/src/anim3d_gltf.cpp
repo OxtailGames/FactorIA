@@ -37,6 +37,7 @@ Result<GltfClipResult> anim3d_from_gltf(const SkeletonAsset& sk, const Rig3D& ri
     clip.templateName = rig.templateName;
     bool cubic = false, closed = true;
     for (const AnimChannel& ch : src.channels) {
+        if (ch.path == AnimPath::Weights) continue;  // morph weights are not bones (the Animator samples them)
         const std::string& name = sk.nodes[std::size_t(ch.node)].name;
         const int bone = rig.find(name);
         if (bone < 0) {

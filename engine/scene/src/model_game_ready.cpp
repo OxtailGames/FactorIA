@@ -517,9 +517,9 @@ Json game_ready_schema() {
 
 const std::vector<ModelPlatformBudget>& model_platform_budgets() {
     static const std::vector<ModelPlatformBudget> v = {
-        {"desktop", 100000, 16, "A hero object on a desktop GPU."},
-        {"mobile", 20000, 8, "A phone or tablet: tile GPUs pay for every triangle and draw call."},
-        {"web", 40000, 10, "A browser tab: WebGL2 and a shared GPU."}};
+        {"desktop", 100000, 16, 64, 4000000, "A hero object on a desktop GPU."},
+        {"mobile", 20000, 8, 16, 500000, "A phone or tablet: tile GPUs pay for every triangle and draw call."},
+        {"web", 40000, 10, 32, 1000000, "A browser tab: WebGL2 and a shared GPU."}};
     return v;
 }
 

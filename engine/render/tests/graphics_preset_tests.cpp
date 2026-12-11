@@ -107,6 +107,7 @@ TEST_CASE("graphics presets: the JSON of the limits names every knob once and ro
     for (const std::string& k : quality_knob_names()) CHECK_MESSAGE(j.contains(k), k);
     CHECK(j["shadowCascades"] == 2);
     CHECK(j["ssaoQuality"] == "medium");
+    CHECK(j["maxActiveMorphTargets"] == 8);
     CHECK(j["lodDistanceScale"] == 1.5);
     CHECK(j["temporalAA"] == true);
     CHECK(j["ssr"] == false);

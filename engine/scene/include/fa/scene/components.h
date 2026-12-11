@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/core/features.h"
@@ -1453,6 +1454,19 @@ struct Animator {
     std::vector<std::vector<Mat4>> skinPalettes;
     AnimatorRuntime rt;
 };
+
+// The weights of the morph targets (blend shapes) of the model on this entity (M108). `names` (a JSON array of strings) are the targets of the model, in model
+// order; `weights[i]` belongs to `names[i]`. The Animator writes it when a clip has weight tracks; a script or a game may set it.
+struct MorphWeights {
+    Json names = Json::array();  // array of strings
+    ArrayF32 weights;
+};
+// The weight of the target `name` (0 when the component has no such name or no entry for it).
+float morph_weight(const MorphWeights& m, std::string_view name);
+// Sets the weight of `name`, appending the name when it is absent (and padding `weights` with zeros up to it).
+void morph_set_weight(MorphWeights& m, std::string_view name, float w);
+// The index of `name` in `names`, or -1.
+int morph_index(const MorphWeights& m, std::string_view name);
 
 // What update_ik3d (ik3d.h) keeps per IK3D between steps. Never serialized; copying an IK3D copies it.
 struct IK3DRuntime {
