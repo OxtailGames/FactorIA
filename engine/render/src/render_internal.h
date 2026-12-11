@@ -495,12 +495,16 @@ struct PreparedMesh {
     std::vector<PreparedPart> parts;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     std::vector<std::string> warnings;  // logged when it is uploaded, on the main thread
+    // The names of every morph target of the model: the union over its meshes by name, first seen first.
+    std::vector<std::string> morphNames;
 };
 // glTF bytes -> a prepared mesh (any thread; reads the model's buffers through fa::fs). False + `error` when unusable.
 // `limits`: the project's importLimits for the pictures inside the model (fa/core/import_limits.h). `limitRefusal`, when
 // given, is set true when the model was refused by one of them (is_import_limit_error), false otherwise.
 bool decode_gltf(const std::string& path, const std::uint8_t* data, std::size_t size, PreparedMesh& out,
-                 std::string& error, const ImportLimits& limits = {}, bool* limitRefusal = nullptr);
+                 std::string& error, const ImportLimits& limits = {}, bool* limitRefusal = nullptr,
+                 bool readMorphs = true);
+// `readMorphs` false: the morph targets are not read (no allocation, no limit count; a caller that wants vertices and indices only).
 // A texture file's bytes -> a prepared texture (any thread). `ktx2Format`: ktx2_target_format() of the main thread. `srgbMips`: the
 // texture will be made as an sRGB image (a linear scene, Gpu::texture_format of the main thread): its mips average in linear light.
 Result<PreparedTexture> decode_texture_file(const std::string& key, const std::string& file, const std::uint8_t* data,

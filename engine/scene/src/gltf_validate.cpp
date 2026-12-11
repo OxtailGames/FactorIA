@@ -137,7 +137,8 @@ constexpr KindInfo kKinds[] = {
      "Nothing to fix in the file. Raise \"importLimits.maxVertices\" in factoria.json to read more, or split the "
      "model."},
     {"sparse_skipped", "info", "Sparse accessors were not looked into.",
-     "The file has sparse accessors (morph targets and the like): their element data was not checked.",
+     "The file has sparse accessors (sparse morph targets are read by the importer): their element data was not "
+     "checked here.",
      "Nothing to fix."},
 };
 

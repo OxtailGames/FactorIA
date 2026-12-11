@@ -299,7 +299,7 @@ model space (`jointGlobal * inverseBindMatrix`); `Animator::palette` is the firs
 part keep empty palettes. `skeleton.h` reads the rig (`load_skeleton`: nodes, skins, clips, and the
 `JOINTS_0`/`WEIGHTS_0` of every skinned primitive) and `animation.h` samples clips (`sample_clip`, `blend_poses`,
 `skin_palette`), both testable without a GPU. LINEAR, STEP and CUBICSPLINE samplers are supported; morph-target weights
-are not read yet.
+are not read yet (the targets themselves are imported with the model: `MorphWeights`).
 
 ## Rigid parts
 
