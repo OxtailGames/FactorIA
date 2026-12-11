@@ -596,3 +596,39 @@ TEST_CASE("tile shapes: parse and errors") {
     for (int i = 0; i < 70000; ++i) big.push_back(i);
     CHECK(tile_shapes_issues(big).size() == 1);
 }
+
+TEST_CASE("tile rules: polish (an error is never hidden by warnings, a rect that is 0 as a float, a frame budget)") {
+    SUBCASE("25 warnings before the first error do not hide it") {
+        Json list = Json::array();
+        for (int i = 0; i < 25; ++i)
+            list.push_back(
+                Json::parse(R"({"tile": )" + std::to_string(i) + R"(, "shapes": [{"rect": [100, 0, 4, 4]}]})"));
+        list.push_back(Json::parse(R"({"shapes": [{"rect": [0, 0, 4, 4]}]})"));  // no "tile"
+        const std::vector<TilemapIssue> issues = tile_shapes_issues(list, Vec2{16, 16});
+        CHECK(error_count(issues) >= 1);
+        CHECK(find_at(issues, "/tileShapes/25/tile", "needs a"));
+        auto parsed = parse_tile_shapes(list, Vec2{16, 16});
+        REQUIRE_FALSE(parsed.ok());
+        CHECK(parsed.error().message.find("/tileShapes/25/tile") != std::string::npos);
+    }
+    SUBCASE("a rect of 1e-50 is above 0 as a double but 0 as a float: refused") {
+        const Json j = Json::parse(R"([{"tile": 1, "shapes": [{"rect": [0, 0, 1e-50, 4]}]}])");
+        auto parsed = parse_tile_shapes(j, Vec2{16, 16});
+        REQUIRE_FALSE(parsed.ok());
+        CHECK(parsed.error().message.find("/tileShapes/0/shapes/0/rect") != std::string::npos);
+    }
+    SUBCASE("the frames of all the animations together are capped, with a pointer") {
+        const int perEntry = kMaxAnimationFrames;
+        const int entries = kMaxTileAnimationFramesTotal / perEntry + 3;  // over the budget
+        Json frames = Json::array();
+        for (int f = 0; f < perEntry; ++f) frames.push_back(Json::parse(R"({"tile": 1, "ms": 100})"));
+        Json list = Json::array();
+        for (int i = 0; i < entries; ++i) list.push_back(Json::object({{"tile", i}, {"frames", frames}}));
+        const auto issues = tile_animations_issues(list);
+        const std::string at = "/tileAnimations/" + std::to_string(kMaxTileAnimationFramesTotal / perEntry) + "/frames";
+        CHECK(find_at(issues, at, "frames in all"));
+        CHECK_FALSE(parse_tile_animations(list).ok());
+        // the lenient parser keeps the animations inside the budget and skips the rest
+        CHECK(parse_tile_animations_lenient(list).size() == std::size_t(kMaxTileAnimationFramesTotal / perEntry));
+    }
+}

@@ -24,7 +24,7 @@ namespace fa {
 enum class TileLayer { Tiles, Logic };
 
 // Most cells one edit, one block or one list may hold.
-constexpr std::size_t kMaxTileEditCells = 4'000'000;
+constexpr std::size_t kMaxTileEditCells = 1'048'576;
 
 struct TileCell {
     int col = 0;

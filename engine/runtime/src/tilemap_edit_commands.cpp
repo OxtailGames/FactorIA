@@ -47,7 +47,13 @@ int whole(const Json& v, const std::string& pointer, std::int64_t lo = -21474836
 
 int member(const Json& o, const char* key, const std::string& where, bool required, int fallback = 0) {
     if (!o.is_object() || !o.contains(key)) {
-        if (required) bad_arg(where + " needs \"" + key + "\"", "Example: " + where + " is {\"col\": 2, \"row\": 3, ...}.");
+        if (required)
+            bad_arg(where + "/" + key + " is missing: " + (where.empty() ? "the call" : where) + " needs \"" + key +
+                        "\"",
+                    "Example: " +
+                        (where.empty() ? std::string("{\"id\": \"map\", \"col\": 2, \"row\": 3, ...}")
+                                       : where + " is {\"col\": 2, \"row\": 3, ...}") +
+                        ".");
         return fallback;
     }
     return whole(o[key], where + "/" + key);
@@ -73,7 +79,8 @@ int tile_count_of(const Tilemap& tm) {
 
 bool flag(const Json& a, const char* key) {
     if (!a.contains(key) || a[key].is_null()) return false;
-    if (!a[key].is_boolean()) bad_arg(std::string("/") + key + " is " + describe_json_value(a[key]) + ", not true or false");
+    if (!a[key].is_boolean())
+        bad_arg(std::string("/") + key + " is " + describe_json_value(a[key]) + ", not true or false");
     return a[key].get<bool>();
 }
 
@@ -95,7 +102,9 @@ struct EditRect {
     int col = 0, row = 0, w = 0, h = 0;
 };
 EditRect read_rect(const Json& r, const std::string& where) {
-    if (!r.is_object()) bad_arg(where + " is " + describe_json_value(r) + ", not {col, row, w, h}", "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
+    if (!r.is_object())
+        bad_arg(where + " is " + describe_json_value(r) + ", not {col, row, w, h}",
+                "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
     EditRect out;
     out.col = member(r, "col", where, true);
     out.row = member(r, "row", where, true);
@@ -103,14 +112,16 @@ EditRect read_rect(const Json& r, const std::string& where) {
     const char* hk = r.contains("h") ? "h" : "height";
     out.w = member(r, wk, where, true);
     out.h = member(r, hk, where, true);
-    if (out.w < 0 || out.h < 0) bad_arg(where + " w and h cannot be negative", "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
+    if (out.w < 0 || out.h < 0)
+        bad_arg(where + " w and h cannot be negative", "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
     return out;
 }
 
 TileBlock read_block(const Json& b, const std::string& where) {
     if (!b.is_object() || !b.contains("tiles") || !b["tiles"].is_array())
         bad_arg(where + " is " + describe_json_value(b) + ", not a block {w, h, tiles}",
-                "Example: {\"w\": 2, \"h\": 2, \"tiles\": [1, 2, 3, -1]} (row 0 first; -1 leaves the cell). tilemap.copy returns this shape.");
+                "Example: {\"w\": 2, \"h\": 2, \"tiles\": [1, 2, 3, -1]} (row 0 first; -1 leaves the cell). "
+                "tilemap.copy returns this shape.");
     TileBlock out;
     out.w = member(b, "w", where, true);
     out.h = member(b, "h", where, true);
@@ -120,8 +131,8 @@ TileBlock read_block(const Json& b, const std::string& where) {
                 "Use a smaller block.");
     const Json& t = b["tiles"];
     if (t.size() != std::size_t(out.w) * std::size_t(out.h))
-        bad_arg(where + "/tiles has " + std::to_string(t.size()) + " entries but w x h is " + std::to_string(out.w) + " x " +
-                    std::to_string(out.h) + " = " + std::to_string(std::size_t(out.w) * std::size_t(out.h)),
+        bad_arg(where + "/tiles has " + std::to_string(t.size()) + " entries but w x h is " + std::to_string(out.w) +
+                    " x " + std::to_string(out.h) + " = " + std::to_string(std::size_t(out.w) * std::size_t(out.h)),
                 "List w * h values, row 0 first.");
     out.tiles.reserve(t.size());
     for (std::size_t i = 0; i < t.size(); ++i) out.tiles.push_back(whole(t[i], where + "/tiles/" + std::to_string(i)));
@@ -132,14 +143,19 @@ TileBlock read_block(const Json& b, const std::string& where) {
 
 void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
-        {"tilemap.set_tiles",
-         "Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values.",
-         "Writes every {col, row, tile} of `cells` into the Tilemap on entity `id` (0-based, row 0 = TOP row) in the order given, "
-         "in place, through the same write as tilemap.set_tile, so 2D physics, navigation and the tile rules see it. `layer` is "
-         "\"tiles\" (default; `tile` is a tileset index plus optional flip bits, or -1 for empty) or \"logic\" (`tile` is the logic "
-         "value 0..65535). Cells outside the map are skipped and counted in `outside`; a value that is not valid writes nothing. "
-         "Returns {id, layer, changed, outside, previous}: `previous` lists {col, row, tile} with the OLD value of every cell that "
-         "changed, so tilemap.set_tiles with `cells` = `previous` (same layer) restores them exactly. It changes the RUNNING "
+        {"tilemap.set_tiles", "Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values.",
+         "Writes every {col, row, tile} of `cells` into the Tilemap on entity `id` (0-based, row 0 = TOP row) in the "
+         "order given, "
+         "in place, through the same write as tilemap.set_tile, so 2D physics, navigation and the tile rules see it. "
+         "`layer` is "
+         "\"tiles\" (default; `tile` is a tileset index plus optional flip bits, or -1 for empty) or \"logic\" (`tile` "
+         "is the logic "
+         "value 0..65535). Cells outside the map are skipped and counted in `outside`; a value that is not valid "
+         "writes nothing. "
+         "Returns {id, layer, changed, outside, previous}: `previous` lists {col, row, tile} with the OLD value of "
+         "every cell that "
+         "changed, so tilemap.set_tiles with `cells` = `previous` (same layer) restores them exactly. It changes the "
+         "RUNNING "
          "world only (scene.save keeps it). Script form: `entity.tilemap.setTiles(cells)`. Example: tilemap.set_tiles "
          "{\"id\":\"map\",\"cells\":[{\"col\":1,\"row\":2,\"tile\":5},{\"col\":2,\"row\":2,\"tile\":5}]}",
          parse_schema(R"json({"type":"object","required":["id","cells"],"properties":{
@@ -177,18 +193,23 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
             return outcome_json(I.world.id_of(e), layer, *r);
         });
 
-    I.commands.add(
-        {"tilemap.fill",
-         "Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value.",
-         "Sets cells of the Tilemap on entity `id` to `value`: either every cell of `rect` ({col, row, w, h}, clipped to the map; "
-         "the cells outside are counted in `outside`) or, with `flood` ({col, row, diagonal?}), the region of cells that hold "
-         "the same value as that start cell, connected by edges (or also by corners with `diagonal`). Give `rect` or `flood`, "
-         "not both. `layer` is \"tiles\" (default; value = tileset index plus optional flip bits, -1 = empty) or \"logic\" "
-         "(0..65535). A flood over 4,000,000 cells is refused and writes nothing. Returns {id, layer, changed, outside, "
-         "previous}; `previous` is the list tilemap.set_tiles takes as `cells` to undo it. RUNNING world only. Script form: "
-         "`entity.tilemap.fill(value, {rect})` / `fill(value, {flood})`. Example: tilemap.fill "
-         "{\"id\":\"map\",\"value\":3,\"flood\":{\"col\":4,\"row\":4}}",
-         parse_schema(R"json({"type":"object","required":["id","value"],"properties":{
+    I.commands.add({"tilemap.fill",
+                    "Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value.",
+                    "Sets cells of the Tilemap on entity `id` to `value`: either every cell of `rect` ({col, row, w, "
+                    "h}, clipped to the map; "
+                    "the cells outside are counted in `outside`) or, with `flood` ({col, row, diagonal?}), the region "
+                    "of cells that hold "
+                    "the same value as that start cell, connected by edges (or also by corners with `diagonal`). Give "
+                    "`rect` or `flood`, "
+                    "not both. `layer` is \"tiles\" (default; value = tileset index plus optional flip bits, -1 = "
+                    "empty) or \"logic\" "
+                    "(0..65535). A flood over 1,048,576 cells is refused and writes nothing. Returns {id, layer, "
+                    "changed, outside, "
+                    "previous}; `previous` is the list tilemap.set_tiles takes as `cells` to undo it. RUNNING world "
+                    "only. Script form: "
+                    "`entity.tilemap.fill(value, {rect})` / `fill(value, {flood})`. Example: tilemap.fill "
+                    "{\"id\":\"map\",\"value\":3,\"flood\":{\"col\":4,\"row\":4}}",
+                    parse_schema(R"json({"type":"object","required":["id","value"],"properties":{
                "id":{"type":"string","description":"Id (or name) of the entity that has the Tilemap."},
                "layer":{"type":"string","enum":["tiles","logic"],"description":"\"tiles\" (default) or \"logic\"."},
                "value":{"type":"integer","description":"Tile index plus optional flip bits (-1 = empty), or the logic value 0..65535."},
@@ -198,43 +219,54 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
                "flood":{"type":"object","description":"Flood fill from this cell.","required":["col","row"],"properties":{
                    "col":{"type":"integer","description":"Column of the start cell."},"row":{"type":"integer","description":"Row of the start cell."},
                    "diagonal":{"type":"boolean","description":"true = 8-connected region (corners count), default false."}}}}})json"),
-         false, "scene"},
-        [&I](const Json& a) {
-            Entity e;
-            Tilemap& tm = need_tilemap(I, a, e);
-            const TileLayer layer = read_layer(a);
-            const bool hasRect = a.contains("rect") && !a["rect"].is_null(), hasFlood = a.contains("flood") && !a["flood"].is_null();
-            if (hasRect && hasFlood)
-                bad_arg("/rect and /flood are both given", "Give one: a rectangle to fill, or a start cell to flood from.");
-            if (!hasRect && !hasFlood)
-                bad_arg("Neither /rect nor /flood is given",
-                        "Example: \"rect\": {\"col\": 0, \"row\": 0, \"w\": 4, \"h\": 3} or \"flood\": {\"col\": 2, \"row\": 2}.");
-            const int value = whole(a.contains("value") ? a["value"] : Json(), "/value");
-            const int count = layer == TileLayer::Tiles ? tile_count_of(tm) : 0;
-            if (hasRect) {
-                const EditRect r = read_rect(a["rect"], "/rect");
-                auto res = tilemap_fill_rect(tm, layer, r.col, r.row, r.w, r.h, value, count);
-                if (!res.ok()) throw_error(res.error());
-                return outcome_json(I.world.id_of(e), layer, *res);
-            }
-            const Json& f = a["flood"];
-            if (!f.is_object()) bad_arg("/flood is " + describe_json_value(f) + ", not {col, row}", "Example: {\"col\": 2, \"row\": 2}.");
-            const int col = member(f, "col", "/flood", true), row = member(f, "row", "/flood", true);
-            auto res = tilemap_fill_flood(tm, layer, col, row, value, flag(f, "diagonal"), count);
-            if (!res.ok()) throw_error(res.error());
-            return outcome_json(I.world.id_of(e), layer, *res);
-        });
+                    false, "scene"},
+                   [&I](const Json& a) {
+                       Entity e;
+                       Tilemap& tm = need_tilemap(I, a, e);
+                       const TileLayer layer = read_layer(a);
+                       const bool hasRect = a.contains("rect") && !a["rect"].is_null(),
+                                  hasFlood = a.contains("flood") && !a["flood"].is_null();
+                       if (hasRect && hasFlood)
+                           bad_arg("/rect and /flood are both given",
+                                   "Give one: a rectangle to fill, or a start cell to flood from.");
+                       if (!hasRect && !hasFlood)
+                           bad_arg("Neither /rect nor /flood is given",
+                                   "Example: \"rect\": {\"col\": 0, \"row\": 0, \"w\": 4, \"h\": 3} or \"flood\": "
+                                   "{\"col\": 2, \"row\": 2}.");
+                       const int value = whole(a.contains("value") ? a["value"] : Json(), "/value");
+                       const int count = layer == TileLayer::Tiles ? tile_count_of(tm) : 0;
+                       if (hasRect) {
+                           const EditRect r = read_rect(a["rect"], "/rect");
+                           auto res = tilemap_fill_rect(tm, layer, r.col, r.row, r.w, r.h, value, count);
+                           if (!res.ok()) throw_error(res.error());
+                           return outcome_json(I.world.id_of(e), layer, *res);
+                       }
+                       const Json& f = a["flood"];
+                       if (!f.is_object())
+                           bad_arg("/flood is " + describe_json_value(f) + ", not {col, row}",
+                                   "Example: {\"col\": 2, \"row\": 2}.");
+                       const int col = member(f, "col", "/flood", true), row = member(f, "row", "/flood", true);
+                       auto res = tilemap_fill_flood(tm, layer, col, row, value, flag(f, "diagonal"), count);
+                       if (!res.ok()) throw_error(res.error());
+                       return outcome_json(I.world.id_of(e), layer, *res);
+                   });
 
     I.commands.add(
-        {"tilemap.stamp",
-         "Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated.",
-         "Writes `block` ({w, h, tiles: [w*h values, row 0 first]}) with its top-left corner at (`col`, `row`) of the Tilemap on "
-         "entity `id`. A -1 in the block leaves that cell as it is (as in a rule stamp). The block is first turned `rotate` degrees "
-         "clockwise (0, 90, 180, 270) and then mirrored by `flipX` / `flipY`; on the tiles layer each tile's own flip bits are "
-         "turned with it (a 90 degree turn is transpose + flip), so a rotated stamp looks like the same picture turned. The "
-         "stamped block is h x w for 90 and 270. Cells outside the map are clipped and counted in `outside`. `layer` is "
-         "\"tiles\" (default) or \"logic\" (the block then holds logic values 0..65535; only its layout is turned). Returns {id, "
-         "layer, changed, outside, previous} like tilemap.set_tiles. tilemap.copy returns the `block` shape. RUNNING world only. "
+        {"tilemap.stamp", "Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated.",
+         "Writes `block` ({w, h, tiles: [w*h values, row 0 first]}) with its top-left corner at (`col`, `row`) of the "
+         "Tilemap on "
+         "entity `id`. A -1 in the block leaves that cell as it is (as in a rule stamp). The block is first turned "
+         "`rotate` degrees "
+         "clockwise (0, 90, 180, 270) and then mirrored by `flipX` / `flipY`; on the tiles layer each tile's own flip "
+         "bits are "
+         "turned with it (a 90 degree turn is transpose + flip), so a rotated stamp looks like the same picture "
+         "turned. The "
+         "stamped block is h x w for 90 and 270. Cells outside the map are clipped and counted in `outside`. `layer` "
+         "is "
+         "\"tiles\" (default) or \"logic\" (the block then holds logic values 0..65535; only its layout is turned). "
+         "Returns {id, "
+         "layer, changed, outside, previous} like tilemap.set_tiles. tilemap.copy returns the `block` shape. RUNNING "
+         "world only. "
          "Script form: `entity.tilemap.stamp(col, row, block, options)`. Example: tilemap.stamp "
          "{\"id\":\"map\",\"col\":3,\"row\":2,\"block\":{\"w\":2,\"h\":1,\"tiles\":[7,8]},\"rotate\":90}",
          parse_schema(R"json({"type":"object","required":["id","col","row","block"],"properties":{
@@ -254,13 +286,15 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
             Tilemap& tm = need_tilemap(I, a, e);
             const TileLayer layer = read_layer(a);
             const int col = member(a, "col", "", true), row = member(a, "row", "", true);
-            if (!a.contains("block")) bad_arg("/block is missing", "Pass {\"w\": 2, \"h\": 2, \"tiles\": [...]} (tilemap.copy returns one).");
+            if (!a.contains("block"))
+                bad_arg("/block is missing", "Pass {\"w\": 2, \"h\": 2, \"tiles\": [...]} (tilemap.copy returns one).");
             const TileBlock block = read_block(a["block"], "/block");
             int rotate = 0;
             if (a.contains("rotate") && !a["rotate"].is_null()) {
                 rotate = whole(a["rotate"], "/rotate");
                 if (rotate != 0 && rotate != 90 && rotate != 180 && rotate != 270)
-                    bad_arg("/rotate is " + std::to_string(rotate) + ", not 0, 90, 180 or 270", "Turns are clockwise: 0, 90, 180, 270.");
+                    bad_arg("/rotate is " + std::to_string(rotate) + ", not 0, 90, 180 or 270",
+                            "Turns are clockwise: 0, 90, 180, 270.");
             }
             auto r = tilemap_stamp_block(tm, layer, col, row, block, flag(a, "flipX"), flag(a, "flipY"), rotate,
                                          layer == TileLayer::Tiles ? tile_count_of(tm) : 0);
@@ -270,9 +304,12 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
 
     I.commands.add(
         {"tilemap.copy", "Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere.",
-         "Returns {id, layer, block: {w, h, tiles}} for the cells of `rect` ({col, row, w, h}) of the Tilemap on entity `id`: "
-         "`tiles` has w*h values, row 0 first, with the tile flip bits kept. Cells outside the map read as -1 (tiles) or 0 (logic). "
-         "`layer` is \"tiles\" (default) or \"logic\". Read only. Note that a -1 in a block is left alone when stamped, so a "
+         "Returns {id, layer, block: {w, h, tiles}} for the cells of `rect` ({col, row, w, h}) of the Tilemap on "
+         "entity `id`: "
+         "`tiles` has w*h values, row 0 first, with the tile flip bits kept. Cells outside the map read as -1 (tiles) "
+         "or 0 (logic). "
+         "`layer` is \"tiles\" (default) or \"logic\". Read only. Note that a -1 in a block is left alone when "
+         "stamped, so a "
          "copied empty cell does not clear its target. Script form: `entity.tilemap.copy(rect)`. Example: tilemap.copy "
          "{\"id\":\"map\",\"rect\":{\"col\":0,\"row\":0,\"w\":3,\"h\":3}}",
          parse_schema(R"json({"type":"object","required":["id","rect"],"properties":{
@@ -286,7 +323,8 @@ void register_tilemap_edit_commands(Engine&, Engine::Impl& I) {
             Entity e;
             Tilemap& tm = need_tilemap(I, a, e);
             const TileLayer layer = read_layer(a);
-            if (!a.contains("rect")) bad_arg("/rect is missing", "Example: \"rect\": {\"col\": 0, \"row\": 0, \"w\": 3, \"h\": 3}.");
+            if (!a.contains("rect"))
+                bad_arg("/rect is missing", "Example: \"rect\": {\"col\": 0, \"row\": 0, \"w\": 3, \"h\": 3}.");
             const EditRect r = read_rect(a["rect"], "/rect");
             auto res = tilemap_copy_block(tm, layer, r.col, r.row, r.w, r.h);
             if (!res.ok()) throw_error(res.error());

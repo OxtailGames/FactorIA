@@ -32,20 +32,21 @@
 namespace fa {
 
 // Caps that the parsers check BEFORE they read the entries (a user can reach every one; tests stay far below them).
-constexpr int kMaxTileRules = 4096;          // rules in one Tilemap
-constexpr int kMaxPatternSize = 7;           // N of an N x N pattern
-constexpr int kMaxLogicValue = 65535;        // the largest logic value
-constexpr int kMaxStampSize = 64;            // w and h of a stamp
-constexpr int kMaxRuleCells = 4096;          // tiles of a rule (candidates, or stamp w * h)
-constexpr int kMaxRuleOffset = 256;          // |offset| and |anchor| of a rule, in cells
-constexpr int kMaxRuleEvery = 65536;         // `every` and |everyOffset|
-constexpr int kMaxLogicValues = 4096;        // names in `values`
-constexpr int kMaxTileAnimations = 65536;    // entries of tileAnimations
-constexpr int kMaxAnimationFrames = 1024;    // frames of one animation
-constexpr int kMaxTileShapeEntries = 65536;  // entries of tileShapes
-constexpr int kMaxShapesPerTile = 64;        // shapes of one tile
-constexpr int kMaxPolygonPoints = 64;        // points of one polygon
-constexpr int kMaxTileRulesIssues = 20;      // problems one *_issues call lists (then one line says how many more)
+constexpr int kMaxTileRules = 4096;                  // rules in one Tilemap
+constexpr int kMaxPatternSize = 7;                   // N of an N x N pattern
+constexpr int kMaxLogicValue = 65535;                // the largest logic value
+constexpr int kMaxStampSize = 64;                    // w and h of a stamp
+constexpr int kMaxRuleCells = 4096;                  // tiles of a rule (candidates, or stamp w * h)
+constexpr int kMaxRuleOffset = 256;                  // |offset| and |anchor| of a rule, in cells
+constexpr int kMaxRuleEvery = 65536;                 // `every` and |everyOffset|
+constexpr int kMaxLogicValues = 4096;                // names in `values`
+constexpr int kMaxTileAnimations = 65536;            // entries of tileAnimations
+constexpr int kMaxAnimationFrames = 1024;            // frames of one animation
+constexpr int kMaxTileAnimationFramesTotal = 65536;  // frames of all the animations of one Tilemap together
+constexpr int kMaxTileShapeEntries = 65536;          // entries of tileShapes
+constexpr int kMaxShapesPerTile = 64;                // shapes of one tile
+constexpr int kMaxPolygonPoints = 64;                // points of one polygon
+constexpr int kMaxTileRulesIssues = 20;  // problems one *_issues call lists (then one line says how many more)
 
 // What one cell of a pattern asks of the logic value there (a cell outside the map reads as 0).
 enum class PatternTokenKind : std::uint8_t {
@@ -203,7 +204,9 @@ TileRegion tile_rules_region_for_edits(std::span<const TileEdit> edits, const Ti
 // Evaluates the rules over `region` (output cells, inclusive; clipped to the map): every cell of the region of every OUTPUT
 // layer (a target some rule names) is rewritten, and a cell no rule writes becomes -1 (empty). Only cells whose tile changes are
 // written, through set_tilemap_tile (so physics and navigation see them), and returned: one entry per output layer, in the order
-// of `targets`, each row-major. A rule whose target is not in `targets` is skipped (check_tile_rules says so).
+// of `targets`, each row-major. A rule whose target is not in `targets` is skipped (check_tile_rules says so). A source whose
+// width * height is over kMaxTypedArrayElements (tilemap_cells_ok(); a hostile or half-loaded map) is not evaluated: nothing is
+// written and check_tile_rules reports it as an error.
 //
 // The result of a region is the result of the whole map restricted to that region: for the output cell c the evaluator looks at
 // every cell that could write c (tile_rules_reach(rules).source_margin() around the region) in row-major order, rules in file
@@ -221,8 +224,12 @@ std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRu
 // stamp anchor outside the stamp (error); a pattern that asks for a value no cell of the logic holds (warning: it matches nothing
 // on the current map); a rule an earlier `stop` rule hides (warning: same target, chance 1, every cell, and its pattern covers
 // every cell the later one matches); a rule that matched no cell of the current map (warning, a hint: edit the logic and it
-// may). At most kMaxTileRulesCheckIssues are listed, then one line says how many more. Deterministic: rule order.
+// may); a rule with target "" when `targets` has no "" entry (error); a map whose width * height is over kMaxTypedArrayElements
+// (one error, nothing else is checked); more than kMaxNeverFiresWork rule x cell tests for the "matched no cell" hint (that hint
+// is skipped, with one warning). At most kMaxTileRulesCheckIssues are listed, then one line says how many more. Deterministic: rule order.
 constexpr int kMaxTileRulesCheckIssues = 100;
+constexpr std::uint64_t kMaxNeverFiresWork = std::uint64_t(1)
+                                             << 28;  // rules x cells the "matches no cell" hint may test
 std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRules& rules,
                                            std::span<const TileRuleTarget> targets);
 

@@ -583,3 +583,59 @@ TEST_CASE("tile rules eval: a 256x256 map with 50 rules of 5x5 stays inside the 
     CHECK(edits < 0.5 * test_speed_budget_scale());
     MESSAGE("whole map ", whole * 1000, " ms, 200 edits ", edits * 1000, " ms");
 }
+
+TEST_CASE("tile rules: a map whose width x height does not match its tiles is refused quickly") {
+    Tilemap hostile;
+    hostile.tileSize = {16, 16};
+    hostile.width = 100000;
+    hostile.height = 100000;
+    set_tilemap_tiles(hostile, Json::parse("[0, 1]"));  // two tiles, 10^10 cells claimed
+    const TileRules rules = parse_rules(R"({"name":"a","pattern":["*"],"tiles":[1]})");
+    CHECK_FALSE(set_tilemap_tile(hostile, 99999, 99999, 3));
+    CHECK_FALSE(set_tilemap_logic(hostile, 99999, 99999, 3));
+    CHECK(hostile.tiles.size() == 2);
+    CHECK(hostile.logic.empty());
+    const double t0 = thread_cpu_seconds();
+    const auto out = eval(hostile, rules);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].changes.empty());
+    const std::vector<TileRuleTarget> targets = {{"", &hostile, 0}};
+    const auto issues = check_tile_rules(hostile, rules, targets);
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].error);
+    CHECK(issues[0].message.find("more than the") != std::string::npos);
+    CHECK(thread_cpu_seconds() - t0 < 2.0 * test_speed_budget_scale());
+}
+
+TEST_CASE("tile rules: weights beyond the tiles never pick an index past them") {
+    Tilemap m = make_map(8, 8);
+    TileRules rules = parse_rules(R"({"name":"a","pattern":["*"],"tiles":[5,6]})");
+    rules.rules[0].weights = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};  // hand-built: more weights than tiles
+    eval(m, rules);
+    for (int t : tiles_of(m)) CHECK((t == 5 || t == 6));
+}
+
+TEST_CASE("tile rules: the check skips the 'matches no cell' hint on too much work and names a rule with no target") {
+    Tilemap big;
+    big.tileSize = {16, 16};
+    big.width = 4096;
+    big.height = 4096;  // 16.7 M cells, the most a Tilemap holds
+    set_tilemap_tiles(big, Json::parse("[0]"));
+    std::string list;
+    for (int i = 0; i < 20; ++i)
+        list +=
+            std::string(i ? "," : "") + R"({"name":"r)" + std::to_string(i) + R"(","pattern":["ground"],"tiles":[1]})";
+    const TileRules many = parse_rules(list);
+    const std::vector<TileRuleTarget> targets = {{"", &big, 0}};
+    const auto issues = check_tile_rules(big, many, targets);
+    const TilemapIssue* skipped = find_issue(issues, "/rules/rules", "skipped");
+    REQUIRE(skipped);
+    CHECK_FALSE(skipped->error);
+
+    Tilemap small = make_map(4, 4);
+    const TileRules one = parse_rules(R"({"name":"a","pattern":["*"],"tiles":[1]})");
+    const auto noTarget = check_tile_rules(small, one, {});
+    const TilemapIssue* issue = find_issue(noTarget, "/rules/rules/0/target");
+    REQUIRE(issue);
+    CHECK(issue->error);
+}
