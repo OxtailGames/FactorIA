@@ -2269,6 +2269,7 @@ public:
     void at_section_L4(AtScript& at);  // autotest_lightmap.cpp
     void at_section_T3(AtScript& at);  // autotest_terrain.cpp
     void at_section_F3(AtScript& at);  // autotest_foliage.cpp
+    void at_section_TM(AtScript& at);  // autotest_tilemap.cpp
     void at_section_W2(AtScript& at);  // autotest_cells.cpp
     void at_section_R3(AtScript& at);
     void at_section_A3(AtScript& at);

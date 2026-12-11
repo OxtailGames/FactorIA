@@ -98,7 +98,7 @@ struct TilemapUi {
     int paletteHover = -1;     // the tile under the mouse in the palette this frame (-1 = none)
     int paletteDragFrom = -1;  // the tile the mouse went down on while a drag is on (-1 = none)
     int paletteDragTo = -1;
-    int palettePicks = 0;      // tiles and blocks picked in the palette (the autotest reads it)
+    int palettePicks = 0;  // tiles and blocks picked in the palette (the autotest reads it)
     TilemapPaletteMarks paletteMarks;
     // ---- the cell under the mouse this frame
     bool hasCell = false;
@@ -181,7 +181,8 @@ struct TilesetCut {
 TilesetCut tilemap_tileset_cut(const Tilemap& tm, int imageW, int imageH);
 // The top-left pixel of tile `index` (0-based, row by row). False when the index is outside the cut or the tile does not lie fully
 // inside the image (a Tilemap.columns wider than the picture).
-bool tilemap_tileset_tile_origin(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, int index, float& x, float& y);
+bool tilemap_tileset_tile_origin(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, int index, float& x,
+                                 float& y);
 // The tile under the pixel (x, y) of the picture: the margin and the gap of the spacing belong to the tile before them. -1 outside
 // the cut (and for a tile that does not lie inside the picture).
 int tilemap_tileset_index_at(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, float x, float y);

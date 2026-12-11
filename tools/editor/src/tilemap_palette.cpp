@@ -30,7 +30,8 @@ TilesetCut tilemap_tileset_cut(const Tilemap& tm, int imageW, int imageH) {
     return cut;
 }
 
-bool tilemap_tileset_tile_origin(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, int index, float& x, float& y) {
+bool tilemap_tileset_tile_origin(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, int index, float& x,
+                                 float& y) {
     if (cut.columns <= 0 || index < 0 || index >= cut.count) return false;
     const float margin = float(std::max(0, tm.margin)), spacing = float(std::max(0, tm.spacing));
     x = margin + float(index % cut.columns) * (tm.tileSize.x + spacing);
@@ -39,7 +40,9 @@ bool tilemap_tileset_tile_origin(const Tilemap& tm, const TilesetCut& cut, int i
 }
 
 int tilemap_tileset_index_at(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, float x, float y) {
-    if (cut.columns <= 0 || !(tm.tileSize.x > 0.0f) || !(tm.tileSize.y > 0.0f) || !std::isfinite(x) || !std::isfinite(y)) return -1;
+    if (cut.columns <= 0 || !(tm.tileSize.x > 0.0f) || !(tm.tileSize.y > 0.0f) || !std::isfinite(x) ||
+        !std::isfinite(y))
+        return -1;
     const float margin = float(std::max(0, tm.margin)), spacing = float(std::max(0, tm.spacing));
     const float fx = (x - margin) / (tm.tileSize.x + spacing), fy = (y - margin) / (tm.tileSize.y + spacing);
     if (fx < 0.0f || fy < 0.0f || fx >= float(cut.columns) || fy >= float(cut.rows)) return -1;
@@ -114,7 +117,9 @@ std::uint32_t tilemap_logic_colour(int value, int alpha) {
 // ---------------------------------------------------------------------------------------------------------------- panel --
 namespace {
 
-ImTextureRef texture_ref(const TextureEntry& t) { return ImTextureRef(ImTextureID(ui::texture_from_view(t.view, true))); }
+ImTextureRef texture_ref(const TextureEntry& t) {
+    return ImTextureRef(ImTextureID(ui::texture_from_view(t.view, true)));
+}
 
 // The rectangle of tile `index` of the picture as texture coordinates.
 bool tile_uv(const Tilemap& tm, const TilesetCut& cut, const TextureEntry& tex, int index, Vec2& uv0, Vec2& uv1) {
@@ -128,8 +133,8 @@ bool tile_uv(const Tilemap& tm, const TilesetCut& cut, const TextureEntry& tex, 
 }  // namespace
 
 // One tile as the picture of the tileset shows it (turned and mirrored by the flip bits of `value`) in the rectangle p0..p1.
-static void add_tile_image(ImDrawList* dl, const TextureEntry& tex, const Tilemap& tm, const TilesetCut& cut, int value, ImVec2 p0,
-                           ImVec2 p1, ImU32 tint = IM_COL32_WHITE) {
+static void add_tile_image(ImDrawList* dl, const TextureEntry& tex, const Tilemap& tm, const TilesetCut& cut, int value,
+                           ImVec2 p0, ImVec2 p1, ImU32 tint = IM_COL32_WHITE) {
     Vec2 a, b;
     if (!tile_uv(tm, cut, tex, tile_index(value), a, b)) return;
     Vec2 uv[4];
@@ -165,7 +170,8 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
         ImGui::SliderFloat("zoom", &t.paletteZoom, 0.25f, 8.0f, "%.2fx");
         t.paletteZoom = std::clamp(t.paletteZoom, 0.25f, 8.0f);
         at_track("tilemap:palette:zoom");
-        ImGui::SetItemTooltip("Size of the tileset picture in the palette (pixels on screen per pixel of the picture).");
+        ImGui::SetItemTooltip(
+            "Size of the tileset picture in the palette (pixels on screen per pixel of the picture).");
         ImGui::SameLine();
         ImGui::Checkbox("grid", &t.paletteGrid);
         at_track("tilemap:palette:grid");
@@ -173,7 +179,8 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
 
         const float z = t.paletteZoom;
         const ImVec2 imgSize(float(tex->w) * z, float(tex->h) * z);
-        ImGui::BeginChild("##tilemap_palette", ImVec2(0, 250), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::BeginChild("##tilemap_palette", ImVec2(0, 250), ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_HorizontalScrollbar);
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(p0, ImVec2(p0.x + imgSize.x, p0.y + imgSize.y), IM_COL32(36, 36, 42, 255));
@@ -185,7 +192,8 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
         const bool released = ImGui::IsItemDeactivated();
         at_track("tilemap:palette");
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        const int under = hovered || active ? tilemap_tileset_index_at(tm, cut, tex->w, tex->h, (mouse.x - p0.x) / z, (mouse.y - p0.y) / z)
+        const int under = hovered || active ? tilemap_tileset_index_at(tm, cut, tex->w, tex->h, (mouse.x - p0.x) / z,
+                                                                       (mouse.y - p0.y) / z)
                                             : -1;
         if (hovered) t.paletteHover = under;
         if (pressed) t.paletteDragFrom = t.paletteDragTo = under;
@@ -194,7 +202,8 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
         // The part of the picture in view: only its tiles get outlines and markers.
         const ImVec2 clipMin = dl->GetClipRectMin(), clipMax = dl->GetClipRectMax();
         const float tw = tm.tileSize.x * z, th = tm.tileSize.y * z;
-        const float stepX = (tm.tileSize.x + float(std::max(0, tm.spacing))) * z, stepY = (tm.tileSize.y + float(std::max(0, tm.spacing))) * z;
+        const float stepX = (tm.tileSize.x + float(std::max(0, tm.spacing))) * z,
+                    stepY = (tm.tileSize.y + float(std::max(0, tm.spacing))) * z;
         const float m0 = float(std::max(0, tm.margin)) * z;
         const int c0 = std::clamp(int(std::floor((clipMin.x - p0.x - m0) / stepX)), 0, cut.columns - 1);
         const int c1 = std::clamp(int(std::floor((clipMax.x - p0.x - m0) / stepX)), 0, cut.columns - 1);
@@ -216,13 +225,17 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                     tile_rect(c, r, a, b);
                     if (t.paletteGrid && tw >= 6.0f) dl->AddRect(a, b, IM_COL32(255, 255, 255, 38));
                     const float k = std::clamp(std::min(tw, th) * 0.28f, 3.0f, 8.0f);
-                    if (std::any_of(marks.animations.begin(), marks.animations.end(), [&](const TileAnimation& an) { return an.tile == idx; })) {
-                        dl->AddTriangleFilled(ImVec2(b.x - k - 1, a.y + 1), ImVec2(b.x - 1, a.y + 1), ImVec2(b.x - 1, a.y + 1 + k),
-                                              IM_COL32(120, 230, 120, 255));
+                    if (std::any_of(marks.animations.begin(), marks.animations.end(),
+                                    [&](const TileAnimation& an) { return an.tile == idx; })) {
+                        dl->AddTriangleFilled(ImVec2(b.x - k - 1, a.y + 1), ImVec2(b.x - 1, a.y + 1),
+                                              ImVec2(b.x - 1, a.y + 1 + k), IM_COL32(120, 230, 120, 255));
                     }
-                    if (marks.shapes.count(idx)) dl->AddRectFilled(ImVec2(a.x + 1, b.y - k - 1), ImVec2(a.x + 1 + k, b.y - 1), IM_COL32(90, 200, 255, 255));
+                    if (marks.shapes.count(idx))
+                        dl->AddRectFilled(ImVec2(a.x + 1, b.y - k - 1), ImVec2(a.x + 1 + k, b.y - 1),
+                                          IM_COL32(90, 200, 255, 255));
                     if (marks.solid.count(idx))
-                        dl->AddRectFilled(ImVec2(b.x - k - 1, b.y - k - 1), ImVec2(b.x - 1, b.y - 1), IM_COL32(255, 110, 100, 255));
+                        dl->AddRectFilled(ImVec2(b.x - k - 1, b.y - k - 1), ImVec2(b.x - 1, b.y - 1),
+                                          IM_COL32(255, 110, 100, 255));
                     if (autotest_) {
                         ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
                         at_track_at("tilemap:palette:" + std::to_string(idx), Vec2{mid.x, mid.y});
@@ -280,8 +293,9 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                     terrain_.mode = TerrainMode::Off;
                     foliage_.mode = FoliageMode::Off;
                     ++t.palettePicks;
-                    t.notice = std::format("Picked a block of {} x {} tiles: click in the viewport to stamp it (R turns, X and Y mirror).",
-                                           t.stamp.w, t.stamp.h);
+                    t.notice = std::format(
+                        "Picked a block of {} x {} tiles: click in the viewport to stamp it (R turns, X and Y mirror).",
+                        t.stamp.w, t.stamp.h);
                 }
             } else if (from >= 0) {
                 t.tile = from | tile_flags(t.tile);
@@ -300,7 +314,8 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
             const auto an = std::find_if(marks.animations.begin(), marks.animations.end(),
                                          [&](const TileAnimation& a) { return a.tile == under; });
             if (an != marks.animations.end()) {
-                ImGui::Text("animated: %d frame%s, %g ms", int(an->frames.size()), an->frames.size() == 1 ? "" : "s", an->totalMs);
+                ImGui::Text("animated: %d frame%s, %g ms", int(an->frames.size()), an->frames.size() == 1 ? "" : "s",
+                            an->totalMs);
                 int shown = 0;
                 for (const TileAnimationFrame& f : an->frames) {
                     if (++shown > 16) break;
@@ -311,13 +326,16 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                     ImGui::GetWindowDrawList()->AddRect(q, ImVec2(q.x + 32, q.y + 32), IM_COL32(120, 230, 120, 200));
                 }
             }
-            if (marks.shapes.count(under)) ImGui::TextColored(ImVec4(0.35f, 0.78f, 1.0f, 1), "has collision shapes (Tilemap.tileShapes)");
-            if (marks.solid.count(under)) ImGui::TextColored(ImVec4(1.0f, 0.43f, 0.4f, 1), "solid: the whole cell collides (Tilemap.solidTiles)");
+            if (marks.shapes.count(under))
+                ImGui::TextColored(ImVec4(0.35f, 0.78f, 1.0f, 1), "has collision shapes (Tilemap.tileShapes)");
+            if (marks.solid.count(under))
+                ImGui::TextColored(ImVec4(1.0f, 0.43f, 0.4f, 1), "solid: the whole cell collides (Tilemap.solidTiles)");
             ImGui::EndTooltip();
         }
         ImGui::EndChild();
-        ImGui::TextDisabled("%d tiles, %d x %d. Click picks, drag picks a block. Green corner: animated, blue: shapes, red: solid.", cut.count,
-                            cut.columns, cut.rows);
+        ImGui::TextDisabled(
+            "%d tiles, %d x %d. Click picks, drag picks a block. Green corner: animated, blue: shapes, red: solid.",
+            cut.count, cut.columns, cut.rows);
         if (t.paletteHover >= 0) {
             ImGui::Text("under the mouse: tile %d", t.paletteHover);
             at_track("tilemap:palette:hover");
@@ -336,8 +354,9 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
             index = number;
         }
         at_track("tilemap:tile");
-        ImGui::SetItemTooltip("Index of the tile in the tileset (0 = the first, row by row). With a readable tileset image the palette "
-                              "above picks it.");
+        ImGui::SetItemTooltip(
+            "Index of the tile in the tileset (0 = the first, row by row). With a readable tileset image the palette "
+            "above picks it.");
     }
 
     // ---- the flips and the turn of the current pick, and the pick as it will be drawn
@@ -386,10 +405,12 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                 t.mode = TilemapMode::Terrain;
             }
             at_track("tilemap:terrain:" + std::to_string(i));
-            ImGui::SetItemTooltip("Paint with this terrain: the tiles around the brush are re-tiled so edges and corners line up.");
+            ImGui::SetItemTooltip(
+                "Paint with this terrain: the tiles around the brush are re-tiled so edges and corners line up.");
             ImDrawList* dl = ImGui::GetWindowDrawList();
             if (tex && cut.count > 0 && !tr2.slots.empty() && !tr2.slots[0].empty())
-                add_tile_image(dl, *tex, tm, cut, tr2.slots[0][0], ImVec2(q.x + 2, q.y + 2), ImVec2(q.x + 22, q.y + 22));
+                add_tile_image(dl, *tex, tm, cut, tr2.slots[0][0], ImVec2(q.x + 2, q.y + 2),
+                               ImVec2(q.x + 22, q.y + 22));
             dl->AddText(ImVec2(q.x + 28, q.y + 4), ImGui::GetColorU32(ImGuiCol_Text), tr2.name.c_str());
             ImGui::PopID();
         }
@@ -421,7 +442,9 @@ void Editor::draw_tilemap_logic_palette(const Tilemap& tm) {
     ImGuiListClipper clip;
     clip.Begin(int(names.size()), 20.0f + ImGui::GetStyle().ItemSpacing.y);
     while (clip.Step())
-        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) row(names[std::size_t(i)].first, std::format("{} {}", names[std::size_t(i)].first, names[std::size_t(i)].second));
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i)
+            row(names[std::size_t(i)].first,
+                std::format("{} {}", names[std::size_t(i)].first, names[std::size_t(i)].second));
     if (names.empty()) ImGui::TextDisabled("No names: add them to Tilemap.rules.values, or type a number below.");
     ImGui::EndChild();
     ImGui::TextDisabled("The names come from Tilemap.rules.values. 0 is empty.");

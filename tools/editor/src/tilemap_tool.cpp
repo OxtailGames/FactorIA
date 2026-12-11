@@ -501,11 +501,12 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     // Keys while the viewport has the keyboard: R turns, X and Y mirror (the stamp in stamp mode, the current tile otherwise), [ and ]
     // the brush size, Esc drops a stroke.
     const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+        t.stroke.active) {  // Esc drops a stroke whatever modifier is held
+        tilemap_stroke_cancel();
+        return true;
+    }
     if (keys && !io.KeyCtrl && !io.KeyAlt) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && t.stroke.active) {
-            tilemap_stroke_cancel();
-            return true;
-        }
         if (!t.stroke.active) {
             const bool turn = ImGui::IsKeyPressed(ImGuiKey_R, false);
             const bool fx = ImGui::IsKeyPressed(ImGuiKey_X, false), fy = ImGui::IsKeyPressed(ImGuiKey_Y, false);
@@ -572,7 +573,8 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
             }
             return true;
         }
-        if (t.locked.count(w.id_of(e))) {
+        if (t.mode != TilemapMode::Select &&
+            t.locked.count(w.id_of(e))) {  // copying only reads: a locked layer can be copied
             t.error = "Layer '" + w.info(e).name + "' is locked: unlock it in the Tilemap tool panel to paint on it.";
             return true;
         }
@@ -639,7 +641,8 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         cell_screen(map, *tm, m, c.col, c.row, q);
         if (!outlineOnly) {
             if (logic) {
-                dl->AddConvexPolyFilled(q, 4, v == 0 ? IM_COL32(255, 100, 100, 90) : ImU32(tilemap_logic_colour(v, 130)));
+                dl->AddConvexPolyFilled(q, 4,
+                                        v == 0 ? IM_COL32(255, 100, 100, 90) : ImU32(tilemap_logic_colour(v, 130)));
             } else if (v < 0) {
                 dl->AddConvexPolyFilled(q, 4, IM_COL32(255, 100, 100, 90));  // an eraser: the cells that will empty
             } else if (tex) {
@@ -734,7 +737,7 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
 void Editor::draw_tilemap_tool_panel() {
     if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
         ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 620), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(340, 460), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Tilemap tool", &showTilemapTool_)) {
         ImGui::End();
         return;
