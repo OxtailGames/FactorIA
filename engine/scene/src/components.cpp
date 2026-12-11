@@ -1761,13 +1761,18 @@ static void register_core_and_2d(TypeRegistry& r) {
                "every cell of it, and the cells no rule writes become empty (-1), so a hand edit of an output layer "
                "lasts until the next evaluation around it. At most 4096 rules. Problems are reported when the scene "
                "loads, with the JSON pointer of the entry.")
-        .field("tileAnimations", &Tilemap::tileAnimations,
-               "Animated tiles: [{\"tile\": 5, \"frames\": [{\"tile\": 5, \"ms\": 100}, {\"tile\": 6, \"ms\": 100}]}]. "
-               "A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping "
-               "the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are "
-               "plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat "
-               "in a loop. At most one entry per tile. Empty array (the default) = no tile animates. Problems are "
-               "reported when the scene loads.")
+        .field(
+            "tileAnimations", &Tilemap::tileAnimations,
+            "Animated tiles: [{\"tile\": 5, \"frames\": [{\"tile\": 5, \"ms\": 100}, {\"tile\": 6, \"ms\": 100}]}]. "
+            "A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping "
+            "the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are "
+            "plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat "
+            "in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light "
+            "stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); "
+            "the "
+            "picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = "
+            "no "
+            "tile animates. Problems are reported when the scene loads; an entry with a problem is skipped.")
         .field("tileShapes", &Tilemap::tileShapes,
                "Collision shapes of single tiles: [{\"tile\": 7, \"shapes\": [{\"rect\": [x, y, w, h]}, "
                "{\"polygon\": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT "

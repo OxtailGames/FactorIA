@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
-#include <unordered_set>
+#include <vector>
 
 namespace fa {
 
@@ -48,7 +48,9 @@ Mat transform_mat(bool flipX, bool flipY, int rotate) {
     return g;
 }
 
-int size_index(const TilemapSize& s, int col, int row) { return row * s.width + col; }
+std::size_t size_index(const TilemapSize& s, int col, int row) {
+    return std::size_t(row) * std::size_t(s.width) + std::size_t(col);
+}
 
 int read_cell(const Tilemap& tm, TileLayer layer, const TilemapSize& size, int col, int row) {
     return layer == TileLayer::Tiles ? tilemap_tile_at(tm, size, col, row) : tilemap_logic_at(tm, size, col, row);
@@ -60,8 +62,9 @@ bool write_cell(Tilemap& tm, TileLayer layer, int col, int row, int value) {
 const char* layer_name(TileLayer l) { return l == TileLayer::Tiles ? "tiles" : "logic"; }
 
 Error no_cells_error() {
-    return Error{"The Tilemap has no cells (its width x height is empty)",
-                 "Give it a grid first: set Tilemap.width, height and tiles (scene.set_component, or scene.place_ascii)."};
+    return Error{
+        "The Tilemap has no cells (its width x height is empty)",
+        "Give it a grid first: set Tilemap.width, height and tiles (scene.set_component, or scene.place_ascii)."};
 }
 
 // Collects the writes of one command and keeps the first old value of every cell.
@@ -70,7 +73,8 @@ struct Writer {
     TileLayer layer;
     TilemapSize size;
     std::vector<TileCell> previous;
-    std::unordered_set<std::uint64_t> seen;
+    std::vector<std::uint64_t>
+        seen;  // a bitmap of the cells in `previous`, made on the first write (at most kMaxTypedArrayElements bits)
     int outside = 0;
 
     Writer(Tilemap& t, TileLayer l) : tm(t), layer(l), size(tilemap_size(t)) {}
@@ -83,7 +87,15 @@ struct Writer {
         const int old = read_cell(tm, layer, size, col, row);
         if (old == value) return;
         if (!write_cell(tm, layer, col, row, value)) return;  // values are checked before; a stale size would land here
-        if (seen.insert(std::uint64_t(size_index(size, col, row))).second) previous.push_back({col, row, old});
+        const std::size_t idx =
+            size_index(size, col, row);  // a write that worked means the map has at most kMaxTypedArrayElements cells
+        if (seen.empty()) seen.assign((tilemap_cell_count(size) + 63) / 64, 0);
+        std::uint64_t& word = seen[idx / 64];
+        const std::uint64_t bit = std::uint64_t(1) << (idx % 64);
+        if (!(word & bit)) {
+            word |= bit;
+            previous.push_back({col, row, old});
+        }
     }
     TileEditOutcome finish() {
         TileEditOutcome out;
@@ -102,9 +114,10 @@ std::string value_error(TileLayer layer, int value, int tileCount, const std::st
 
 Error value_hint_error(const std::string& message, TileLayer layer, int tileCount) {
     if (layer == TileLayer::Logic) return Error{message, "Logic values are whole numbers 0..65535 (0 = empty)."};
-    return Error{message, tileCount > 0 ? "Use -1 (empty) or a tileset index 0.." + std::to_string(tileCount - 1) +
-                                              " (plus optional flip bits, see make_tile)."
-                                        : "Use -1 (empty) or a tileset index (plus optional flip bits, see make_tile)."};
+    return Error{message, tileCount > 0
+                              ? "Use -1 (empty) or a tileset index 0.." + std::to_string(tileCount - 1) +
+                                    " (plus optional flip bits, see make_tile)."
+                              : "Use -1 (empty) or a tileset index (plus optional flip bits, see make_tile)."};
 }
 
 }  // namespace
@@ -164,7 +177,8 @@ TileBlock transform_tile_block(const TileBlock& block, TileLayer layer, bool fli
     return out;
 }
 
-Result<TileEditOutcome> tilemap_set_cells(Tilemap& tm, TileLayer layer, std::span<const TileCell> cells, int tileCount) {
+Result<TileEditOutcome> tilemap_set_cells(Tilemap& tm, TileLayer layer, std::span<const TileCell> cells,
+                                          int tileCount) {
     if (cells.size() > kMaxTileEditCells)
         return Error{"cells lists " + std::to_string(cells.size()) + " cells, more than " +
                          std::to_string(kMaxTileEditCells),
@@ -183,7 +197,9 @@ Result<TileEditOutcome> tilemap_fill_rect(Tilemap& tm, TileLayer layer, int col,
                                           int tileCount) {
     Writer wr(tm, layer);
     if (wr.size.empty()) return no_cells_error();
-    if (w < 0 || h < 0) return Error{"rect w and h cannot be negative", "Example: \"rect\": {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}."};
+    if (w < 0 || h < 0)
+        return Error{"rect w and h cannot be negative",
+                     "Example: \"rect\": {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}."};
     const std::string bad = value_error(layer, value, tileCount, "value");
     if (!bad.empty()) return value_hint_error(bad, layer, tileCount);
     const std::int64_t c0 = std::max<std::int64_t>(col, 0), r0 = std::max<std::int64_t>(row, 0);
@@ -212,22 +228,27 @@ Result<TileEditOutcome> tilemap_fill_flood(Tilemap& tm, TileLayer layer, int col
                          std::to_string(size.width) + " x " + std::to_string(size.height) + " map",
                      "col is 0.." + std::to_string(size.width - 1) + ", row is 0.." + std::to_string(size.height - 1) +
                          " (row 0 = top)."};
+    if (!tilemap_cells_ok(size))
+        return Error{"the map is " + std::to_string(size.width) + " x " + std::to_string(size.height) +
+                         " cells, more than the " + std::to_string(kMaxTypedArrayElements) + " a Tilemap can hold",
+                     "Set Tilemap.width and height to the size of `tiles` (width * height entries), then try again."};
     const int target = read_cell(tm, layer, size, col, row);
-    if (target == value) return wr.finish();  // nothing to change
-    std::vector<std::uint8_t> visited(std::size_t(size.width) * std::size_t(size.height), 0);
-    std::vector<int> region;  // cell indices in the order they were reached (breadth first, N E S W then diagonals)
+    if (target == value) return wr.finish();                     // nothing to change
+    std::vector<bool> visited(tilemap_cell_count(size), false);  // one bit per cell: at most 2 MB
+    std::vector<std::size_t>
+        region;  // cell indices in the order they were reached (breadth first, N E S W then diagonals)
     region.push_back(size_index(size, col, row));
-    visited[std::size_t(region[0])] = 1;
+    visited[region[0]] = true;
     static const int dx[8] = {0, 1, 0, -1, 1, 1, -1, -1};
     static const int dy[8] = {-1, 0, 1, 0, -1, 1, 1, -1};
     for (std::size_t head = 0; head < region.size(); ++head) {
-        const int c = region[head] % size.width, r = region[head] / size.width;
+        const int c = int(region[head] % std::size_t(size.width)), r = int(region[head] / std::size_t(size.width));
         for (int k = 0; k < (diagonal ? 8 : 4); ++k) {
             const int nc = c + dx[k], nr = r + dy[k];
             if (nc < 0 || nr < 0 || nc >= size.width || nr >= size.height) continue;
-            const int idx = size_index(size, nc, nr);
-            if (visited[std::size_t(idx)] || read_cell(tm, layer, size, nc, nr) != target) continue;
-            visited[std::size_t(idx)] = 1;
+            const std::size_t idx = size_index(size, nc, nr);
+            if (visited[idx] || read_cell(tm, layer, size, nc, nr) != target) continue;
+            visited[idx] = true;
             if (region.size() >= kMaxTileEditCells)
                 return Error{"the flood fill region is over " + std::to_string(kMaxTileEditCells) +
                                  " cells, so nothing was changed",
@@ -235,20 +256,22 @@ Result<TileEditOutcome> tilemap_fill_flood(Tilemap& tm, TileLayer layer, int col
             region.push_back(idx);
         }
     }
-    for (int idx : region) wr.put(idx % size.width, idx / size.width, value);
+    for (std::size_t idx : region)
+        wr.put(int(idx % std::size_t(size.width)), int(idx / std::size_t(size.width)), value);
     return wr.finish();
 }
 
 Result<TileEditOutcome> tilemap_stamp_block(Tilemap& tm, TileLayer layer, int col, int row, const TileBlock& block,
                                             bool flipX, bool flipY, int rotate, int tileCount) {
     if (rotate != 0 && rotate != 90 && rotate != 180 && rotate != 270)
-        return Error{"rotate is " + std::to_string(rotate) + ", not 0, 90, 180 or 270", "Turns are clockwise quarter turns: 0, 90, 180, 270."};
+        return Error{"rotate is " + std::to_string(rotate) + ", not 0, 90, 180 or 270",
+                     "Turns are clockwise quarter turns: 0, 90, 180, 270."};
     if (block.w < 0 || block.h < 0 || std::uint64_t(block.w) * std::uint64_t(block.h) > kMaxTileEditCells ||
         block.tiles.size() != std::size_t(block.w) * std::size_t(block.h))
-        return Error{"block.tiles has " + std::to_string(block.tiles.size()) + " entries for a " +
-                         std::to_string(block.w) + " x " + std::to_string(block.h) + " block (at most " +
-                         std::to_string(kMaxTileEditCells) + " cells)",
-                     "A block is {\"w\": 2, \"h\": 3, \"tiles\": [...]} with w * h entries, row 0 first; -1 leaves the cell."};
+        return Error{
+            "block.tiles has " + std::to_string(block.tiles.size()) + " entries for a " + std::to_string(block.w) +
+                " x " + std::to_string(block.h) + " block (at most " + std::to_string(kMaxTileEditCells) + " cells)",
+            "A block is {\"w\": 2, \"h\": 3, \"tiles\": [...]} with w * h entries, row 0 first; -1 leaves the cell."};
     Writer wr(tm, layer);
     if (wr.size.empty()) return no_cells_error();
     for (std::size_t i = 0; i < block.tiles.size(); ++i) {

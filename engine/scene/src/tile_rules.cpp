@@ -37,16 +37,21 @@ std::string escape_pointer(const std::string& key) {
     return out;
 }
 
-// Collects the problems of one parse: the first kMaxTileRulesIssues are kept, the rest only counted.
+// Collects the problems of one parse: the first kMaxTileRulesIssues errors and the first kMaxTileRulesIssues warnings are
+// kept (each kind has its own quota, so 20 warnings never hide the first error), in the order they were found; the rest are
+// only counted.
 struct Sink {
     std::vector<TilemapIssue> issues;
     std::size_t total = 0;   // problems found, kept or not
     std::size_t errors = 0;  // of which errors
+    std::size_t keptErrors = 0;
     void add(bool error, std::string pointer, std::string message, std::string hint) {
         ++total;
         if (error) ++errors;
-        if (issues.size() < std::size_t(kMaxTileRulesIssues))
-            issues.push_back({error, std::move(pointer), std::move(message), std::move(hint)});
+        const std::size_t kept = error ? keptErrors : issues.size() - keptErrors;
+        if (kept >= std::size_t(kMaxTileRulesIssues)) return;
+        issues.push_back({error, std::move(pointer), std::move(message), std::move(hint)});
+        if (error) ++keptErrors;
     }
     void err(std::string pointer, std::string message, std::string hint = {}) {
         add(true, std::move(pointer), std::move(message), std::move(hint));
@@ -57,7 +62,8 @@ struct Sink {
     // The list the caller returns: the kept problems and one line for the ones that were not kept.
     std::vector<TilemapIssue> finish() {
         if (total > issues.size())
-            issues.push_back({false, "", "... and " + std::to_string(total - issues.size()) + " more problems", ""});
+            issues.push_back(
+                {errors > keptErrors, "", "... and " + std::to_string(total - issues.size()) + " more problems", ""});
         return std::move(issues);
     }
 };
@@ -645,6 +651,7 @@ std::vector<TileAnimation> parse_animations_impl(const Json& v, Sink& sink) {
     static const std::vector<std::string> kKeys = {"tile", "frames"};
     static const std::vector<std::string> kFrameKeys = {"tile", "ms"};
     std::set<int> seen;
+    std::size_t totalFrames = 0;  // frames of the animations read so far, against kMaxTileAnimationFramesTotal
     for (std::size_t i = 0; i < v.size(); ++i) {
         const Json& e = v[i];
         const std::string at = "/tileAnimations/" + std::to_string(i);
@@ -684,6 +691,15 @@ std::vector<TileAnimation> parse_animations_impl(const Json& v, Sink& sink) {
             continue;
         }
         const Json& frames = e["frames"];
+        totalFrames += frames.size();
+        if (totalFrames > std::size_t(kMaxTileAnimationFramesTotal)) {
+            sink.err(at + "/frames",
+                     "the animations up to entry " + std::to_string(i) + " have " + std::to_string(totalFrames) +
+                         " frames in all, more than the " + std::to_string(kMaxTileAnimationFramesTotal) +
+                         " a Tilemap can hold (this entry and the ones after it are skipped)",
+                     "Use fewer or shorter animations: a loop of a few frames is enough for a tile.");
+            break;
+        }
         for (std::size_t f = 0; f < frames.size(); ++f) {
             const std::string fat = at + "/frames/" + std::to_string(f);
             const Json& fr = frames[f];
@@ -814,7 +830,8 @@ std::vector<TileShape> parse_shapes_impl(const Json& v, Vec2 tileSize, Sink& sin
             double c[4] = {0, 0, 0, 0};
             float minX = 0, minY = 0, maxX = 0, maxY = 0;
             if (hasRect) {
-                if (!read_coords(sh["rect"], 4, c) || !(c[2] > 0.0) || !(c[3] > 0.0)) {
+                // w and h are compared after the cast to float: 1e-50 is above 0 as a double and 0 as a float.
+                if (!read_coords(sh["rect"], 4, c) || !(float(c[2]) > 0.0f) || !(float(c[3]) > 0.0f)) {
                     sink.err(sat + "/rect",
                              "rect must be [x, y, w, h] with finite numbers and w, h above 0, got " + brief(sh["rect"]),
                              "Example: [0, 8, 16, 8] is the bottom half of a 16 x 16 tile.");

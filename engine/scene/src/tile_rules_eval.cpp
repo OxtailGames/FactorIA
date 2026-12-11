@@ -168,7 +168,9 @@ void compile_rule(const TileRules& rules, const TileRule& rule, Compiled& c) {
     c.total = 0;
     c.cumulative.clear();
     c.lastPositive = 0;
-    for (std::size_t i = 0; i < rule.weights.size(); ++i) {
+    // A hand-built rule can list more weights than tiles: pick_tile never returns an index past the tiles.
+    const std::size_t weighted = std::min(rule.weights.size(), rule.tiles.size());
+    for (std::size_t i = 0; i < weighted; ++i) {
         const double w = std::max(0.0, rule.weights[i]);
         c.total += w;
         c.cumulative.push_back(c.total);
@@ -261,6 +263,7 @@ std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRu
     };
 
     const TilemapSize size = tilemap_size(source);
+    if (!tilemap_cells_ok(size)) return result_of();
     TileRegion area = region;
     area.col0 = std::max(area.col0, 0);
     area.row0 = std::max(area.row0, 0);
@@ -445,6 +448,15 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
     };
 
     const TilemapSize size = tilemap_size(source);
+    if (!size.empty() && !tilemap_cells_ok(size)) {
+        issues.push_back(
+            {true, "",
+             "the map is " + std::to_string(size.width) + " x " + std::to_string(size.height) +
+                 " cells, more than the " + std::to_string(kMaxTypedArrayElements) + " a Tilemap can hold",
+             "Set Tilemap.width and height to the size of `tiles` (width * height entries), or split the map "
+             "into several Tilemap entities. The rules are not evaluated on this map."});
+        return issues;
+    }
     // The values the logic holds (0 always: a cell outside the map reads it).
     std::set<int> used = {0};
     if (!source.logic.empty()) {
@@ -464,6 +476,14 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
         const TileRuleTarget* target = nullptr;
         if (rule.target.empty()) {
             target = find_target("");
+            if (!target) {
+                add(true, ruleAt + "/target",
+                    label +
+                        "it writes to the Tilemap that holds the rules (target \"\"), but that Tilemap is not in the "
+                        "list of targets, so the rule is skipped",
+                    "List the Tilemap itself as the target named \"\" when you evaluate or check the rules.");
+                flagged[i] = 1;
+            }
         } else {
             target = find_target(rule.target);
             if (!target) {
@@ -537,7 +557,13 @@ std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRule
             "Split the rules between Tilemaps.");
 
     // Rules that match no cell of the current logic: band by band, a rule drops out of the list when it matches.
-    if (!size.empty() && count > 0) {
+    const bool neverFiresTooBig = std::uint64_t(count) * tilemap_cell_count(size) > kMaxNeverFiresWork;
+    if (neverFiresTooBig)
+        add(false, "/rules/rules",
+            "the map has " + std::to_string(tilemap_cell_count(size)) + " cells and " + std::to_string(count) +
+                " rules: the check for rules that match no cell was skipped",
+            "Check a smaller map, or split the rules between Tilemaps.");
+    if (!size.empty() && count > 0 && !neverFiresTooBig) {
         std::vector<Compiled> compiled(count);
         std::vector<char> fired(count, 0);
         int pad = 0;

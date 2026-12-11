@@ -652,3 +652,17 @@ TEST_CASE("tilemap logic: wrong logic in a file is reported with its pointer") {
     CHECK(tm->tiles.size() == 4);
     CHECK(tm->logic.empty());
 }
+
+TEST_CASE("a Tilemap whose size is far beyond its tiles is not written or flattened without a check") {
+    Tilemap tm = map_with(100000, 100000, "[0, 1]");
+    CHECK_FALSE(tilemap_cells_ok(tm));
+    CHECK(tilemap_cell_count(tilemap_size(tm)) == 10000000000ull);
+    CHECK_FALSE(set_tilemap_tile(tm, 50000, 50000, 2));  // would resize `tiles` to 5 * 10^9
+    CHECK_FALSE(set_tilemap_logic(tm, 5, 5, 2));
+    CHECK(tm.tiles.size() == 2);
+    CHECK(tilemap_cells_ok(map_with(4, 4, "[0]")));
+    // rows with a width so large that rows * width would overflow a signed 64-bit product are refused, not undefined
+    Json fields = Json::parse(R"({"width": 9223372036854775807, "tiles": [[0, 1]], "logic": [[0, 1]]})");
+    CHECK_FALSE(flatten_tilemap_logic_rows(fields).empty());
+    CHECK_FALSE(flatten_tilemap_rows(fields).empty());
+}

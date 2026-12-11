@@ -77,6 +77,14 @@ struct TilemapSize {
 };
 // Just the size of the effective grid (cheap: no tile list is built). 0 x 0 when `tiles` is empty.
 TilemapSize tilemap_size(const Tilemap& tm);
+// width * height of `size` as a 64-bit count (0 when it is empty): never overflows.
+std::uint64_t tilemap_cell_count(const TilemapSize& size);
+// True when the grid is not empty and its width * height is at most kMaxTypedArrayElements, the most cells a Tilemap array
+// can hold. A map whose width and height are far beyond its tiles (a hostile file, a half-loaded component) fails this; every
+// loop, allocation or write that sizes itself from width * height checks it first (set_tilemap_tile / set_tilemap_logic,
+// the tile rules, the block edits).
+bool tilemap_cells_ok(const TilemapSize& size);
+inline bool tilemap_cells_ok(const Tilemap& tm) { return tilemap_cells_ok(tilemap_size(tm)); }
 
 // The tile value at (col, row) read in place from `tiles` (no list is built, unlike tilemap_grid()); -1 when empty or
 // outside `size` (from tilemap_size()). The renderer draws through this every frame; it never touches tiles.version().
@@ -87,7 +95,8 @@ int tilemap_tile_at(const Tilemap& tm, const TilemapSize& size, int col, int row
 // by the array (tiles.version() goes up by one, the dirty range covers the cell) and recorded as a TileEdit (Tilemap::edits,
 // read through tilemap_edits_since) for the consumers that patch instead of rebuilding;
 // a cell that already holds `value` changes and records nothing, so version bumps and edits match one to one. Returns false
-// (nothing written) when (col, row) is outside the map's size (tilemap_size) or `value` is below -1.
+// (nothing written) when (col, row) is outside the map's size (tilemap_size), `value` is below -1, or the map's width * height
+// is over kMaxTypedArrayElements (tilemap_cells_ok).
 bool set_tilemap_tile(Tilemap& tm, int col, int row, int value);
 
 // The change counter of the map: tiles.version() plus the number of times width / height changed between two calls of
@@ -177,7 +186,7 @@ std::vector<TilemapIssue> check_tilemap(const Tilemap& tm);
 int tilemap_logic_at(const Tilemap& tm, const TilemapSize& size, int col, int row);
 
 // Writes one logic value. `value` is 0..65535, else false (nothing written); false too when (col, row) is outside the map's
-// size. A write that changes the cell is counted ONCE (logic.version() + 1) and recorded in Tilemap::logicEdits (TileEdit
+// size or the map's width * height is over kMaxTypedArrayElements. A write that changes the cell is counted ONCE (logic.version() + 1) and recorded in Tilemap::logicEdits (TileEdit
 // with the old and new logic VALUES, not tile indices); a cell that already holds `value` records nothing. Writing a
 // non-zero value to a map with no logic layer creates it (width*height zeros first, a whole-array change); writing 0 to a map
 // with none does nothing and returns true.

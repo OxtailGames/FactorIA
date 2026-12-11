@@ -6,6 +6,7 @@
 #include <fstream>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/tilemap_edit.h"
@@ -92,8 +93,9 @@ std::string restore_args(const char* id, const char* layer, const Json& previous
 TEST_CASE("tilemap.set_tiles writes a stroke, counts the cells outside, and `previous` restores exactly") {
     Session s;
     const std::vector<int> before = s.tiles();
-    auto r = s.call("tilemap.set_tiles",
-                    R"({"id":"map","cells":[{"col":0,"row":0,"tile":7},{"col":1,"row":1,"tile":1},{"col":0,"row":0,"tile":8},
+    auto r =
+        s.call("tilemap.set_tiles",
+               R"({"id":"map","cells":[{"col":0,"row":0,"tile":7},{"col":1,"row":1,"tile":1},{"col":0,"row":0,"tile":8},
                         {"col":9,"row":9,"tile":3},{"col":5,"row":3,"tile":-1}]})");
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(s.tile(0, 0) == 8);  // written twice: the last one stays
@@ -110,14 +112,16 @@ TEST_CASE("tilemap.set_tiles writes a stroke, counts the cells outside, and `pre
 TEST_CASE("tilemap.set_tiles refuses a bad value without writing anything, and names what is wrong") {
     Session s;
     const std::vector<int> before = s.tiles();
-    auto r = s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":0,"row":0,"tile":4},{"col":1,"row":0,"tile":-7}]})");
+    auto r =
+        s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":0,"row":0,"tile":4},{"col":1,"row":0,"tile":-7}]})");
     REQUIRE_FALSE(r.ok);
     CHECK(contains(error_text(r), "cells[1]"));
     CHECK(s.tiles() == before);
     auto frac = s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":0.5,"row":0,"tile":4}]})");
     REQUIRE_FALSE(frac.ok);
     CHECK(contains(error_text(frac), "/cells/0/col"));
-    auto logic = s.call("tilemap.set_tiles", R"({"id":"map","layer":"logic","cells":[{"col":0,"row":0,"tile":70000}]})");
+    auto logic =
+        s.call("tilemap.set_tiles", R"({"id":"map","layer":"logic","cells":[{"col":0,"row":0,"tile":70000}]})");
     REQUIRE_FALSE(logic.ok);
     CHECK(contains(error_text(logic), "0..65535"));
     auto missing = s.call("tilemap.set_tiles", R"({"id":"map"})");
@@ -138,7 +142,8 @@ TEST_CASE("the tileset size limits the tile index (tile_edit_value_problem)") {
 TEST_CASE("the logic layer: set_tiles creates it, fill and copy read it, previous restores it") {
     Session s;
     CHECK(s.tm().logic.size() == 0);
-    auto w = s.call("tilemap.set_tiles", R"({"id":"map","layer":"logic","cells":[{"col":1,"row":1,"tile":2},{"col":2,"row":1,"tile":3}]})");
+    auto w = s.call("tilemap.set_tiles",
+                    R"({"id":"map","layer":"logic","cells":[{"col":1,"row":1,"tile":2},{"col":2,"row":1,"tile":3}]})");
     REQUIRE_MESSAGE(w.ok, error_text(w));
     CHECK(s.tm().logic.size() == 24);
     CHECK(s.logic(1, 1) == 2);
@@ -158,12 +163,14 @@ TEST_CASE("the logic layer: set_tiles creates it, fill and copy read it, previou
     CHECK(s.logic(0, 0) == 0);
     CHECK(s.logic(1, 1) == 2);
     // a block stamped on the logic layer is only moved, never turned into flip bits
-    auto st = s.call("tilemap.stamp", R"({"id":"map","layer":"logic","col":3,"row":0,"rotate":90,"block":{"w":2,"h":1,"tiles":[5,6]}})");
+    auto st = s.call("tilemap.stamp",
+                     R"({"id":"map","layer":"logic","col":3,"row":0,"rotate":90,"block":{"w":2,"h":1,"tiles":[5,6]}})");
     REQUIRE_MESSAGE(st.ok, error_text(st));
     CHECK(s.logic(3, 0) == 5);
     CHECK(s.logic(3, 1) == 6);
     // writing 0 to a map with no logic layer changes nothing and creates nothing
-    auto none = s.call("tilemap.fill", R"({"id":"iso","layer":"logic","value":0,"rect":{"col":0,"row":0,"w":2,"h":2}})");
+    auto none =
+        s.call("tilemap.fill", R"({"id":"iso","layer":"logic","value":0,"rect":{"col":0,"row":0,"w":2,"h":2}})");
     REQUIRE(none.ok);
     CHECK(none.result["changed"] == 0);
     CHECK(s.tm("iso").logic.size() == 0);
@@ -177,16 +184,20 @@ TEST_CASE("tilemap.fill: a rect is clipped to the map and counted; hostile sizes
     CHECK(r.result["outside"] == 21);
     CHECK(s.tile(5, 3) == 4);
     CHECK(s.tile(3, 3) == 0);
-    auto huge = s.call("tilemap.fill", R"({"id":"map","value":4,"rect":{"col":-2000000000,"row":-2000000000,"w":2000000000,"h":2000000000}})");
+    auto huge =
+        s.call("tilemap.fill",
+               R"({"id":"map","value":4,"rect":{"col":-2000000000,"row":-2000000000,"w":2000000000,"h":2000000000}})");
     REQUIRE_MESSAGE(huge.ok, error_text(huge));
     CHECK(huge.result["changed"] == 0);
-    auto big = s.call("tilemap.fill", R"({"id":"map","value":4,"rect":{"col":0,"row":0,"w":2100000000,"h":2100000000}})");
+    auto big =
+        s.call("tilemap.fill", R"({"id":"map","value":4,"rect":{"col":0,"row":0,"w":2100000000,"h":2100000000}})");
     REQUIRE_MESSAGE(big.ok, error_text(big));
     CHECK(big.result["outside"].get<int>() > 0);
     auto neg = s.call("tilemap.fill", R"({"id":"map","value":4,"rect":{"col":0,"row":0,"w":-1,"h":2}})");
     REQUIRE_FALSE(neg.ok);
     CHECK_MESSAGE(contains(error_text(neg), "/rect/w"), error_text(neg));
-    auto both = s.call("tilemap.fill", R"({"id":"map","value":4,"rect":{"col":0,"row":0,"w":1,"h":1},"flood":{"col":0,"row":0}})");
+    auto both = s.call("tilemap.fill",
+                       R"({"id":"map","value":4,"rect":{"col":0,"row":0,"w":1,"h":1},"flood":{"col":0,"row":0}})");
     REQUIRE_FALSE(both.ok);
     CHECK(contains(error_text(both), "/rect and /flood"));
     auto none = s.call("tilemap.fill", R"({"id":"map","value":4})");
@@ -198,7 +209,9 @@ TEST_CASE("tilemap.fill flood: 4-connected stops at a diagonal gap, 8-connected 
     Session s;
     // 0 1 0 / 1 0 0 : the empty (value 5) cells touch only diagonally
     REQUIRE(s.call("tilemap.fill", R"({"id":"map","value":5,"rect":{"col":0,"row":0,"w":6,"h":4}})").ok);
-    REQUIRE(s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":1,"row":0,"tile":9},{"col":0,"row":1,"tile":9}]})").ok);
+    REQUIRE(
+        s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":1,"row":0,"tile":9},{"col":0,"row":1,"tile":9}]})")
+            .ok);
     // (0,0) is isolated for 4-connectivity: its neighbours (1,0) and (0,1) are 9
     auto four = s.call("tilemap.fill", R"({"id":"map","value":7,"flood":{"col":0,"row":0}})");
     REQUIRE_MESSAGE(four.ok, error_text(four));
@@ -211,7 +224,11 @@ TEST_CASE("tilemap.fill flood: 4-connected stops at a diagonal gap, 8-connected 
     CHECK(big.result["changed"] == 21);
     // diagonal: (0,0) holds 7, alone among 6s and 9s; flooding from (1,1)... reaches only 6 cells, so use a fresh pattern
     REQUIRE(s.call("tilemap.fill", R"({"id":"map","value":0,"rect":{"col":0,"row":0,"w":6,"h":4}})").ok);
-    REQUIRE(s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":0,"row":0,"tile":1},{"col":1,"row":1,"tile":1},{"col":2,"row":2,"tile":1}]})").ok);
+    REQUIRE(
+        s.call(
+             "tilemap.set_tiles",
+             R"({"id":"map","cells":[{"col":0,"row":0,"tile":1},{"col":1,"row":1,"tile":1},{"col":2,"row":2,"tile":1}]})")
+            .ok);
     auto d4 = s.call("tilemap.fill", R"({"id":"map","value":8,"flood":{"col":0,"row":0}})");
     REQUIRE(d4.ok);
     CHECK(d4.result["changed"] == 1);
@@ -241,7 +258,8 @@ TEST_CASE("tilemap.fill and set_tiles work the same on an isometric map, and pre
     REQUIRE(back.ok);
     CHECK(s.tile(0, 0, "iso") == -1);
     CHECK(s.tile(1, 1, "iso") == 3);
-    auto st = s.call("tilemap.stamp", R"({"id":"iso","col":0,"row":0,"block":{"w":2,"h":2,"tiles":[1,2,3,4]},"rotate":180})");
+    auto st =
+        s.call("tilemap.stamp", R"({"id":"iso","col":0,"row":0,"block":{"w":2,"h":2,"tiles":[1,2,3,4]},"rotate":180})");
     REQUIRE(st.ok);
     CHECK(s.tile(0, 0, "iso") == make_tile(4, 2));
     CHECK(s.tile(1, 0, "iso") == make_tile(3, 2));
@@ -304,7 +322,8 @@ TEST_CASE("transform_tile_block moves a non-square block and turns every tile in
 
 TEST_CASE("tilemap.stamp: -1 leaves cells, clipping is counted, rotations land where the block says") {
     Session s;
-    auto r = s.call("tilemap.stamp", R"({"id":"map","col":4,"row":2,"block":{"w":3,"h":2,"tiles":[10,-1,12,13,14,15]}})");
+    auto r =
+        s.call("tilemap.stamp", R"({"id":"map","col":4,"row":2,"block":{"w":3,"h":2,"tiles":[10,-1,12,13,14,15]}})");
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(s.tile(4, 2) == 10);
     CHECK(s.tile(5, 2) == 0);  // -1 in the block: the cell is as it was
@@ -318,19 +337,23 @@ TEST_CASE("tilemap.stamp: -1 leaves cells, clipping is counted, rotations land w
     CHECK(neg.result["outside"] == 3);
     CHECK(s.tile(0, 0) == 23);
     // rotate 90 of a 3 x 2 block is 2 x 3 with each tile turned
-    auto rot = s.call("tilemap.stamp", R"({"id":"map","col":0,"row":1,"rotate":90,"block":{"w":3,"h":2,"tiles":[1,2,3,4,5,6]}})");
+    auto rot = s.call("tilemap.stamp",
+                      R"({"id":"map","col":0,"row":1,"rotate":90,"block":{"w":3,"h":2,"tiles":[1,2,3,4,5,6]}})");
     REQUIRE_MESSAGE(rot.ok, error_text(rot));
     CHECK(s.tile(0, 1) == make_tile(4, 1));
     CHECK(s.tile(1, 1) == make_tile(1, 1));
     CHECK(s.tile(0, 3) == make_tile(6, 1));
     CHECK(s.tile(1, 3) == make_tile(3, 1));
-    auto fl = s.call("tilemap.stamp", R"({"id":"map","col":0,"row":0,"flipX":true,"flipY":true,"block":{"w":2,"h":1,"tiles":[1,2]}})");
+    auto fl = s.call("tilemap.stamp",
+                     R"({"id":"map","col":0,"row":0,"flipX":true,"flipY":true,"block":{"w":2,"h":1,"tiles":[1,2]}})");
     REQUIRE(fl.ok);
     CHECK(s.tile(0, 0) == make_tile(2, 2));
     CHECK(s.tile(1, 0) == make_tile(1, 2));
     // previous restores the map exactly
     const std::vector<int> mid = s.tiles();
-    auto again = s.call("tilemap.stamp", R"({"id":"map","col":1,"row":0,"rotate":270,"flipX":true,"block":{"w":2,"h":3,"tiles":[1,2,3,4,5,6]}})");
+    auto again =
+        s.call("tilemap.stamp",
+               R"({"id":"map","col":1,"row":0,"rotate":270,"flipX":true,"block":{"w":2,"h":3,"tiles":[1,2,3,4,5,6]}})");
     REQUIRE(again.ok);
     CHECK(s.tiles() != mid);
     REQUIRE(s.call("tilemap.set_tiles", restore_args("map", "tiles", again.result["previous"])).ok);
@@ -363,11 +386,12 @@ TEST_CASE("the edit commands refuse bad arguments with a pointer and a suggestio
     Session s;
     auto noEntity = s.call("tilemap.fill", R"({"id":"Mapp","value":1,"rect":{"col":0,"row":0,"w":1,"h":1}})");
     REQUIRE_FALSE(noEntity.ok);
-    CHECK(contains(error_text(noEntity), "Map"));
+    CHECK_MESSAGE(contains(error_text(noEntity), "Did you mean 'map'"), error_text(noEntity));
     auto noMap = s.call("tilemap.copy", R"({"id":"plain","rect":{"col":0,"row":0,"w":1,"h":1}})");
     REQUIRE_FALSE(noMap.ok);
     CHECK(contains(error_text(noMap), "no Tilemap"));
-    auto layer = s.call("tilemap.fill", R"({"id":"map","layer":"logc","value":1,"rect":{"col":0,"row":0,"w":1,"h":1}})");
+    auto layer =
+        s.call("tilemap.fill", R"({"id":"map","layer":"logc","value":1,"rect":{"col":0,"row":0,"w":1,"h":1}})");
     REQUIRE_FALSE(layer.ok);
     CHECK(contains(error_text(layer), "logic"));
     auto rot = s.call("tilemap.stamp", R"({"id":"map","col":0,"row":0,"rotate":45,"block":{"w":1,"h":1,"tiles":[1]}})");
@@ -418,13 +442,70 @@ TEST_CASE("entity.tilemap.setTiles / fill / stamp / copy / logicAt / setLogic: b
       before === 0 && t.logicAt(1, 1) === 5 && t.logicAt(2, 1) === 6 && t.copy({ col: 1, row: 1, w: 2, h: 1 }, { layer: 'logic' }).tiles.join() === '5,6')")
               .get<bool>());
     CHECK(s.logic(1, 1) == 5);
-    auto bad = s.engine.commands().call(
-        "script.eval", Json::object({{"code", "world.find('map').tilemap.setLogic(1, 1, 70000)"}}));
+    auto bad = s.engine.commands().call("script.eval",
+                                        Json::object({{"code", "world.find('map').tilemap.setLogic(1, 1, 70000)"}}));
     REQUIRE_FALSE(bad.ok);
     CHECK(contains(error_text(bad), "setLogic"));
     auto badLayer = s.engine.commands().call(
         "script.eval",
-        Json::object({{"code", "world.find('map').tilemap.fill(1, { rect: { col: 0, row: 0, w: 1, h: 1 } }, { layer: 'logc' })"}}));
+        Json::object(
+            {{"code",
+              "world.find('map').tilemap.fill(1, { rect: { col: 0, row: 0, w: 1, h: 1 } }, { layer: 'logc' })"}}));
     REQUIRE_FALSE(badLayer.ok);
     CHECK(contains(error_text(badLayer), "logic"));
+    // a number far outside int is clamped before the cast (it was undefined behaviour): the cell is simply outside the map
+    CHECK(eval(R"(const t = world.find('map').tilemap;
+      t.getTile(1e30, 1e30) === -1 && t.getTile(-1e30, NaN) === -1 && t.logicAt(1e30, -1e30) === 0)")
+              .get<bool>());
+    for (const char* code :
+         {"world.find('map').tilemap.setLogic(1e30, 0, 1)", "world.find('map').tilemap.setTile(-1e300, 1e30, 2)"}) {
+        auto far = s.engine.commands().call("script.eval", Json::object({{"code", code}}));
+        REQUIRE_FALSE(far.ok);
+        CHECK(contains(error_text(far), "inside"));
+    }
+}
+
+TEST_CASE("polish: the did-you-mean is checked and a real tileset rejects an index") {
+    Session s;
+    auto noEntity = s.call("tilemap.fill", R"({"id":"Mapp","value":1,"rect":{"col":0,"row":0,"w":1,"h":1}})");
+    REQUIRE_FALSE(noEntity.ok);
+    CHECK_MESSAGE(contains(error_text(noEntity), "Did you mean"), error_text(noEntity));
+
+    // a 128 x 32 tileset of 32 x 32 tiles holds 4 tiles: index 4 is refused and nothing is written
+    Image img;
+    img.width = 128;
+    img.height = 32;
+    img.rgba.assign(std::size_t(128) * 32 * 4, 255);
+    const std::vector<std::uint8_t> png = encode_png(img);
+    s.write("assets/tiles.png", std::string(png.begin(), png.end()));
+    s.tm().tileset = "assets/tiles.png";
+    s.tm().tileSize = {32, 32};
+    const std::vector<int> before = s.tiles();
+    auto bad =
+        s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":0,"row":0,"tile":3},{"col":1,"row":0,"tile":4}]})");
+    REQUIRE_FALSE(bad.ok);
+    CHECK_MESSAGE(contains(error_text(bad), "4 tiles"), error_text(bad));
+    CHECK(s.tiles() == before);
+    CHECK(s.call("tilemap.set_tiles", R"({"id":"map","cells":[{"col":0,"row":0,"tile":3}]})").ok);
+}
+
+TEST_CASE("polish: a flood over the cell limit is refused, and a hostile size is refused before it allocates") {
+    Session s;
+    // 1100 x 1000 = 1,100,000 empty cells, over kMaxTileEditCells (1,048,576)
+    set_tilemap_grid(s.tm("iso"), 1100, 1000, std::vector<int>(1100000, -1));
+    auto flood = s.call("tilemap.fill", R"({"id":"iso","value":2,"flood":{"col":0,"row":0}})");
+    REQUIRE_FALSE(flood.ok);
+    CHECK_MESSAGE(contains(error_text(flood), "over"), error_text(flood));
+    CHECK(s.tile(5, 5, "iso") == -1);
+    // 100000 x 100000 claimed with two tiles
+    Tilemap& hostile = s.tm("iso");
+    hostile.width = 100000;
+    hostile.height = 100000;
+    hostile.tiles.assign(std::vector<std::int32_t>{-1, -1}.data(), 2);
+    auto huge = s.call("tilemap.fill", R"({"id":"iso","value":2,"flood":{"col":0,"row":0}})");
+    REQUIRE_FALSE(huge.ok);
+    auto rect = s.call("tilemap.fill", R"({"id":"iso","value":2,"rect":{"col":0,"row":0,"w":10,"h":10}})");
+    CHECK(rect.ok);
+    CHECK(rect.result["changed"] == 0);  // nothing could be written, nothing was allocated
+    CHECK(hostile.tiles.size() == 2);
 }
