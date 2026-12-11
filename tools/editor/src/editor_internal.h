@@ -171,6 +171,9 @@ struct TextureEntry {
     std::uint32_t image = 0, view = 0;
     int w = 0, h = 0;
     bool failed = false;
+    std::int64_t mtime = 0;  // the file's time when it was read (Editor::texture_for reads it again when it changes)
+    double checkedAt =
+        0;  // ImGui::GetTime() of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
 // A picture of the Review window (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
@@ -1730,6 +1733,13 @@ public:
 
     // textures for ImGui (texture_for, viewport.cpp), and image sizes for the selection bounds
     std::unordered_map<std::string, TextureEntry> textures_;
+    // Pictures texture_for replaced because their file changed: freed two frames later (this frame's draw list may still name them).
+    struct RetiredTexture {
+        std::uint64_t frame = 0;
+        std::uint32_t image = 0, view = 0;
+    };
+    std::vector<RetiredTexture> retiredTextures_;
+    void free_retired_textures(bool all = false);
     struct ImageSizeEntry {
         Vec2 size{32, 32};
         std::int64_t mtime = 0;

@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
+#include <limits>
 
 namespace fa {
 
@@ -408,11 +410,18 @@ void set_tilemap_tiles(Tilemap& tm, const Json& tiles) {
     tm.tiles.assign(flat.data(), flat.size());
 }
 
+namespace {
+constexpr float kMaxTilesetAxis =
+    16777216.0f;  // 1 << 24: more tiles across or down than any picture holds, and exact in a float
+}  // namespace
+
 int tileset_columns(const Tilemap& tm, int imageWidth) {
     if (tm.columns > 0) return tm.columns;
     if (imageWidth <= 0 || tm.tileSize.x <= 0) return 0;
     const float usable = float(imageWidth - 2 * std::max(0, tm.margin) + std::max(0, tm.spacing));
-    return std::max(1, static_cast<int>(usable / (tm.tileSize.x + float(std::max(0, tm.spacing)))));
+    // Clamped as a float first: a tileSize of 1e-9 makes billions of columns, and a float above INT_MAX cannot be cast to int.
+    const float across = usable / (tm.tileSize.x + float(std::max(0, tm.spacing)));
+    return std::max(1, static_cast<int>(std::min(across, kMaxTilesetAxis)));
 }
 
 std::vector<TilemapIssue> check_tilemap(const Tilemap& tm) {
@@ -618,10 +627,12 @@ Rect tilemap_local_bounds(const Tilemap& tm, const TilemapSize& size) {
 int tileset_tile_count(const Tilemap& tm, int imageWidth, int imageHeight) {
     if (imageWidth <= 0 || imageHeight <= 0 || tm.tileSize.x <= 0 || tm.tileSize.y <= 0) return 0;
     const float usableY = float(imageHeight - 2 * std::max(0, tm.margin) + std::max(0, tm.spacing));
-    const int tilesY = int(usableY / (tm.tileSize.y + float(std::max(0, tm.spacing))));
+    const float down = usableY / (tm.tileSize.y + float(std::max(0, tm.spacing)));
+    const int tilesY = down >= 1.0f ? static_cast<int>(std::min(down, kMaxTilesetAxis)) : 0;  // (NaN: 0)
     const int cols = tileset_columns(tm, imageWidth);
     if (cols <= 0 || tilesY <= 0) return 0;
-    return cols * tilesY;
+    const std::int64_t total = std::int64_t(cols) * std::int64_t(tilesY);  // up to 2^48: saturated, never wrapped
+    return int(std::min<std::int64_t>(total, std::numeric_limits<int>::max()));
 }
 
 }  // namespace fa

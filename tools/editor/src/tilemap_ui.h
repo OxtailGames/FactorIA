@@ -10,12 +10,15 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
+#include "fa/render/renderer.h"
+#include "fa/scene/autotile.h"
 #include "fa/scene/components.h"
 #include "fa/scene/tile_rules.h"
 #include "fa/scene/tilemap_edit.h"
@@ -34,9 +37,10 @@ struct CellPos {
 
 // Largest brush side the panel offers (a brush is size x size cells).
 inline constexpr int kTilemapMaxBrush = 16;
-// The most cells one stroke collects (a drag over a 1000 x 1000 map is 1,000,000): the stroke ends there like a release.
-inline constexpr std::size_t kTilemapMaxStrokeCells = 4'000'000;
-// The most cells of a flood fill the viewport previews as ghost tiles (the command itself fills up to 4,000,000).
+// The most cells one stroke collects (a drag over a 1000 x 1000 map is 1,000,000): the stroke ends there like a release and the
+// panel says so. The same number the commands take at most (kMaxTileEditCells): a longer stroke could not be written as one step.
+inline constexpr std::size_t kTilemapMaxStrokeCells = kMaxTileEditCells;
+// The most cells of a flood fill the viewport previews as ghost tiles (the command itself fills up to kMaxTileEditCells).
 inline constexpr std::size_t kTilemapMaxPreviewCells = 200'000;
 // The most ghost tiles drawn in a frame (the rest of a big stroke is only the outline).
 inline constexpr std::size_t kTilemapMaxGhostCells = 6000;
@@ -74,6 +78,11 @@ struct TilemapPaletteMarks {
     std::vector<TileAnimation> animations;
     std::unordered_set<int> shapes;  // plain tile indices that have collision shapes (Tilemap.tileShapes)
     std::unordered_set<int> solid;   // plain tile indices of Tilemap.solidTiles
+    std::unordered_map<int, std::size_t>
+        animationOf;  // plain tile index -> its entry in `animations` (the first one: it wins)
+    Json terrainsSource;
+    std::vector<Terrain>
+        terrains;  // Tilemap.terrains parsed (empty when it does not parse): read every frame, parsed once per change
 };
 
 struct TilemapUi {
@@ -92,6 +101,7 @@ struct TilemapUi {
     bool stampFlipX = false, stampFlipY = false;
     int terrain = 0;                         // an index into the parsed Tilemap.terrains
     std::unordered_set<std::string> locked;  // ids of the layers the tool refuses to paint (editor-only, not saved)
+    std::unordered_set<std::string> hidden;  // ids of the layers the viewport does not draw (editor-only, not saved)
     // ---- the tileset palette (tilemap_palette.cpp)
     float paletteZoom = 2.0f;  // pixels on screen per pixel of the tileset picture
     bool paletteGrid = true;
@@ -110,6 +120,11 @@ struct TilemapUi {
     int ghostCells = 0;  // ghost tiles drawn in the last frame (the autotest reads it)
     std::string error;   // the last problem, shown in the panel
     std::string notice;  // the last thing the tool did (a pick, a copy), shown in the panel
+    // ---- the rules check of the selected map (tilemap.check_rules), run again only when that entity changes
+    std::string rulesCheckId;
+    std::uint64_t rulesCheckRevision = 0;
+    bool rulesChecked = false;
+    std::string rulesWarning;  // empty: the rules are fine (or there are none); otherwise the line the panel shows
 };
 
 // ---------------------------------------------------------------------------------------------------------- pure parts --
@@ -163,6 +178,25 @@ void tilemap_tile_quad_uv(int value, Vec2 uvMin, Vec2 uvMax, Vec2 out[4]);
 // parent. Only entities with a Tilemap. Empty when `selected` has none.
 std::vector<Entity> tilemap_layer_entities(const World& w, Entity selected);
 
+// The entity bits of the layers `hidden` names (for Renderer::set_editor_hidden), and nothing at all when `editing` is false (Play,
+// Pause). An id whose entity is gone, or has no Tilemap any more, is dropped from `hidden` (a layer deleted and an undo that brings
+// it back with the same id shows it again, hidden: nothing about it is lost).
+std::unordered_set<std::uint64_t> tilemap_hidden_bits(const World& w, std::unordered_set<std::string>& hidden,
+                                                      bool editing);
+
+// Sets the hidden layers on the renderer for the scope and empties them again at the end, so a capture drawn outside the scope
+// (Screenshot, game.screenshot, render.inspect, a build) never sees a hidden layer. No renderer or an empty set touches nothing.
+class TilemapHideScope {
+public:
+    TilemapHideScope(Renderer* renderer, std::unordered_set<std::uint64_t> bits);
+    ~TilemapHideScope();
+    TilemapHideScope(const TilemapHideScope&) = delete;
+    TilemapHideScope& operator=(const TilemapHideScope&) = delete;
+
+private:
+    Renderer* renderer_ = nullptr;  // null: nothing was set
+};
+
 // The names of the logic values of `rules` ("values": {"ground": 1}) as (value, name) pairs ordered by value then name: only
 // whole numbers 1..65535. A value with no name is not listed.
 std::vector<std::pair<int, std::string>> tilemap_logic_names(const Json& rules);
@@ -191,7 +225,9 @@ int tilemap_tileset_index_at(const Tilemap& tm, const TilesetCut& cut, int image
 TileBlock tilemap_palette_block(const TilesetCut& cut, int a, int b, int flags);
 // The tile an animation of plain index `tile` shows at `ms` (looping); `tile` when it has no animation.
 int tilemap_animated_tile(const std::vector<TileAnimation>& animations, int tile, double ms);
-// Reads the animations, shapes and solid tiles of `tm` into `marks` when their Json changed since the last call.
+// The tile animation `a` shows at `ms` (looping): its own tile when it has no frames or no length.
+int tilemap_animation_frame(const TileAnimation& a, double ms);
+// Reads the animations, shapes, solid tiles and terrains of `tm` into `marks` when their Json changed since the last call.
 void tilemap_palette_marks_update(TilemapPaletteMarks& marks, const Tilemap& tm);
 
 // The colour (IM_COL32 packed ABGR) a logic value is drawn with, in the viewport and in the palette.
@@ -214,6 +250,10 @@ std::size_t tilemap_stroke_extend(TilemapStroke& s, CellPos from, CellPos to);
 
 // True when running `command` (called through the editor in edit mode) may change what the rules of a map read: the editor then
 // runs the rule layers once (Engine::update_tile_rules) so the output layers are dressed in the same frame.
-bool tilemap_command_runs_rules(const std::string& command);
+bool tilemap_command_runs_rules(const std::string& command, const Json& args = Json());
+// The line the panel shows for a tilemap.check_rules result: empty when it has no errors and no warnings, otherwise the counts
+// and the first issue's message ("Rules: 1 error, 2 warnings. /rules/rules/0/target: no such layer"). An error result (no
+// "errors" number) gives a line that says the check failed.
+std::string tilemap_rules_warning(const Json& checkResult);
 
 }  // namespace fa::editor

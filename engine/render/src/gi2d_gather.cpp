@@ -384,7 +384,8 @@ void gi2d_gather(World& world, Frame& fr, const Gi2dGeometry& g, Gi2dGather& out
                 if (j.is_number()) solid.push_back(tile_index(int(std::clamp(j.get<double>(), -1.0, 1.0e9))));
         std::sort(solid.begin(), solid.end());
         if (!emits && solid.empty()) return;
-        if (tm.tileSize.x <= 0 || tm.tileSize.y <= 0 || !entity_active(world, fr, e) || !fr.mask.draws(world, e))
+        if (tm.tileSize.x <= 0 || tm.tileSize.y <= 0 || !entity_active(world, fr, e) || !fr.mask.draws(world, e) ||
+            fr.editor_hidden(e))
             return;
         const TilemapSize grid = tilemap_size(tm);
         if (grid.empty()) return;

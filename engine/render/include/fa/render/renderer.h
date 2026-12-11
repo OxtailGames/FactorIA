@@ -32,6 +32,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "fa/core/background_io.h"
@@ -810,6 +811,12 @@ public:
     // Asks for the encoded copy above (the editor calls it once). Costs one full-screen copy per frame of a linear scene, so a game
     // never asks. false frees the copy.
     void set_editor_view(bool on);
+    // Entities (Entity::bits()) the editor hides from the pictures it draws: a Tilemap in the set is not drawn, casts no 2D shadow and
+    // adds nothing to the 2D lighting, in every camera. For the editor's viewport only (the Tilemap tool's eye toggle): nothing is saved or
+    // serialized, the editor sets it around its own frame and clears it (an empty set) for Play and for every capture, so a screenshot and a
+    // build never see it. Picking and outlines are not the renderer's: they still see the entity. Main thread.
+    void set_editor_hidden(std::unordered_set<std::uint64_t> entityBits);
+    const std::unordered_set<std::uint64_t>& editor_hidden() const;
     // True when the game target holds colours above white (a 16-bit float format): MeshRenderer.emissiveStrength above 1 then
     // reaches the bloom with its full strength. False on a GPU that cannot render to RGBA16F with blending, filtering and the
     // requested multisampling (or with FA_SCENE_FORMAT=rgba8), or that lists it but cannot make the game target's images in it

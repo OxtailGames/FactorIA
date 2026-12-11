@@ -169,7 +169,8 @@ void assign_shadow_rows(World& world, Frame& f) {
     std::vector<Occluder> occluders;
     world.each<Tilemap>([&](Entity e, Tilemap& tm) {
         if (!tm.occludesLight || !entity_active(world, e) || !(tm.tileSize.x > 0.0f) || !(tm.tileSize.y > 0.0f)) return;
-        if (!f.mask.draws(world, e)) return;  // a map this camera does not draw casts no shadow in its view
+        if (!f.mask.draws(world, e) || f.editor_hidden(e))
+            return;  // a map this camera does not draw (or the editor hides) casts no shadow
         Occluder o;
         o.size = tilemap_size(tm);
         if (o.size.empty() || !tm.solidTiles.is_array()) return;

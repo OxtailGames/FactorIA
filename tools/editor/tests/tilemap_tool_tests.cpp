@@ -273,6 +273,22 @@ TEST_CASE("tilemap tool: a brush stroke collects each cell once, along the line 
     CHECK(s.cells.size() > before);
 }
 
+TEST_CASE("tilemap tool: a mouse that jumps far outside the map collects only the part of the line that reaches it") {
+    TilemapStroke s = stroke_of(TilemapMode::Brush);  // an 8 x 6 map
+    s.size = 1;
+    // a line from far left of the map to a cell inside it: the walk is about a million steps, the stroke holds the cells of the map
+    CHECK(tilemap_stroke_extend(s, {-1'000'000, 2}, {3, 2}) == 4);  // columns 0..3 of row 2
+    CHECK(s.cells.size() == 4);
+    // a line that never comes near the map adds nothing
+    CHECK(tilemap_stroke_extend(s, {-900'000, 900'000}, {900'000, 900'000}) == 0);
+    // the brush footprint of a step just outside the map still reaches in
+    s.size = 5;
+    const std::size_t before = s.cells.size();
+    tilemap_stroke_extend(s, {-2, 2}, {-2, 2});
+    CHECK(s.cells.size() > before);
+    CHECK(kTilemapMaxStrokeCells == kMaxTileEditCells);
+}
+
 TEST_CASE("tilemap tool: every kind of stroke becomes exactly one command with the right arguments") {
     {  // brush: set_tiles in the order drawn
         TilemapStroke s = stroke_of(TilemapMode::Brush);
@@ -370,13 +386,35 @@ TEST_CASE("tilemap tool: every kind of stroke becomes exactly one command with t
     CHECK_FALSE(tilemap_stroke_call(stroke_of(TilemapMode::Select)).has_value());  // copying writes nothing
 }
 
+TEST_CASE("tilemap tool: the rules warning line says the counts and the first problem") {
+    CHECK(tilemap_rules_warning(Json::parse(R"({"ok":true,"errors":0,"warnings":0,"issues":[]})")).empty());
+    CHECK(
+        tilemap_rules_warning(Json::parse(
+            R"({"errors":1,"warnings":2,"issues":[{"severity":"error","pointer":"/rules/rules/0/target","message":"no such layer"}]})")) ==
+        "Rules: 1 error, 2 warnings. /rules/rules/0/target: no such layer");
+    CHECK(tilemap_rules_warning(Json::parse(R"({"errors":0,"warnings":1,"issues":[{"message":"never matches"}]})")) ==
+          "Rules: 1 warning. never matches");
+    CHECK(tilemap_rules_warning(Json::parse(R"({"errors":2,"warnings":0,"issues":[]})")) == "Rules: 2 errors.");
+    CHECK(tilemap_rules_warning(Json()) == "Rules: the check could not run.");
+    CHECK(tilemap_rules_warning(Json::object()) == "Rules: the check could not run.");
+}
+
 TEST_CASE("tilemap tool: only the commands that edit a tilemap run the rules") {
     CHECK(tilemap_command_runs_rules("tilemap.set_tiles"));
     CHECK(tilemap_command_runs_rules("tilemap.fill"));
     CHECK(tilemap_command_runs_rules("tilemap.stamp"));
     CHECK(tilemap_command_runs_rules("tilemap.paint_terrain"));
-    CHECK_FALSE(tilemap_command_runs_rules("scene.set_component"));
+    CHECK_FALSE(tilemap_command_runs_rules("scene.set_component"));  // no arguments: no way to know it is a Tilemap
     CHECK_FALSE(tilemap_command_runs_rules("terrain.paint"));
+    // a Tilemap component set from the Inspector, the Console or the AI, and the commands that put maps in the scene
+    CHECK(tilemap_command_runs_rules("scene.set_component", Json::object({{"id", "m"}, {"component", "Tilemap"}})));
+    CHECK_FALSE(
+        tilemap_command_runs_rules("scene.set_component", Json::object({{"id", "m"}, {"component", "Sprite"}})));
+    CHECK(tilemap_command_runs_rules("scene.import_map", Json::object({{"path", "maps/a.tmj"}})));
+    CHECK(tilemap_command_runs_rules("scene.import_ascii", Json::object({{"text", "#"}})));
+    CHECK(tilemap_command_runs_rules("scene.place_ascii", Json::object({{"text", "#"}})));
+    CHECK_FALSE(
+        tilemap_command_runs_rules("scene.import_ascii", Json::object({{"path", "a.scene.json"}})));  // file mode
 }
 
 namespace {
@@ -539,6 +577,19 @@ TEST_CASE("tilemap palette: the tileset is cut by tileSize, margin and spacing")
     CHECK_FALSE(tilemap_tileset_tile_origin(tm, wide, 64, 32, 5, x, y));
     CHECK(tilemap_tileset_index_at(tm, wide, 64, 32, 40.0f, 5.0f) == 2);
     CHECK(tilemap_tileset_index_at(tm, wide, 64, 32, 80.0f, 5.0f) == -1);
+}
+
+TEST_CASE("tilemap palette: a tileSize far below a pixel has no palette, and a sensible one still does") {
+    Tilemap tm = make_map(4, 4);
+    tm.tileSize = {1e-9f, 1e-9f};
+    const TilesetCut tiny = tilemap_tileset_cut(tm, 4096, 4096);
+    CHECK(tiny.count == 0);
+    CHECK(tiny.columns == 0);
+    CHECK(tilemap_palette_block(tiny, 0, 0, 0).tiles.empty());
+    tm.tileSize = {2.0f, 2.0f};  // 2048 x 2048 tiles: well inside what a palette holds
+    CHECK(tilemap_tileset_cut(tm, 4096, 4096).count == 2048 * 2048);
+    tm.tileSize = {0.5f, 0.5f};  // 8192 x 8192 tiles: over the 1 << 24 a palette holds
+    CHECK(tilemap_tileset_cut(tm, 4096, 4096).count == 0);
 }
 
 TEST_CASE("tilemap palette: a drag picks the block between two tiles, with the flips of the current pick") {
