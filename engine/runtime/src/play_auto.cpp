@@ -525,6 +525,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
     const bool hookFileExists = opt.useHook && fs::exists("scripts/autoplay.js");
     Explorer explorer(opt.seed);
     PlaySession s;
+    engine.dialogue_seen(true);  // the record of this run starts here
     s.source = "auto";
     s.fixedHz = hz;
     Json notes = Json::array();
@@ -1115,6 +1116,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
     s.ended = ended.empty() ? "aborted" : ended;
     s.endedWhy = endedWhy;
     s.notes = notes;
+    s.dialogueSeen = engine.dialogue_seen(true);
     s.scriptErrors = scriptErrors;
     s.input = Json::object({{"frames", replayFrames}});
     if (opt.speed > 1) s.input["timing"] = replayTiming;

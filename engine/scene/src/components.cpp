@@ -4533,9 +4533,9 @@ void register_builtin_components(TypeRegistry& r) {
          "shows "
          "them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no "
          "clock "
-         "or random numbers: the same choices always give the same conversation. The commands and the runner system "
-         "arrive "
-         "with the dialogue runtime; until then the component only stores these fields.",
+         "or random numbers: the same choices always give the same conversation. The commands dialogue.start, "
+         ".advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, \"Playing a "
+         "conversation\"); `autostart` begins it when the scene runs.",
          "UI")
         .asset_field(
             "file", &DialogueRunner::file, "dialogue",
@@ -4557,9 +4557,8 @@ void register_builtin_components(TypeRegistry& r) {
             "reached `end`. Do not assign it: use the commands.")
         .field("node", &DialogueRunner::node, "Runtime: the node the conversation is in now; empty while idle.")
         .field("lineId", &DialogueRunner::lineId,
-               "Runtime: the id of the line or choice list shown now (the `#id:` of the text; docs/DIALOGUE.md, \"Line "
-               "ids\"); "
-               "empty when none.")
+               "Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, \"Line ids\"); while "
+               "a choice list is shown, the id of its first option; empty when none.")
         .field("cursor", static_cast<Json DialogueRunner::*>(&DialogueRunner::cursor),
                "Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved "
                "so a game "

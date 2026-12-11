@@ -11622,7 +11622,7 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
-   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands and the runner system arrive with the dialogue runtime; until then the component only stores these fields.
+   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
    * 
    * Category: UI
    * @since unreleased
@@ -11654,7 +11654,7 @@ declare module "factoria" {
      */
     node: string;
     /**
-     * Runtime: the id of the line or choice list shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); empty when none.
+     * Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none.
      * @since unreleased
      */
     lineId: string;

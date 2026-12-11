@@ -262,6 +262,8 @@ TEST_CASE("i18n: {placeholders} take their value from the arguments") {
     std::vector<std::string> missing;
     CHECK(format_message("Hello {name}, {n} coins", Json{{"name", "Ana"}, {"n", 3}}) == "Hello Ana, 3 coins");
     CHECK(format_message("{a}{b}", Json{{"a", "x"}, {"b", "y"}}) == "xy");
+    CHECK(format_message("Stage {quest.stage}", Json{{"quest.stage", 3}}) ==
+          "Stage 3");                                       // a dotted name (dialogue variables)
     CHECK(format_message("{n}", Json{{"n", 2.0}}) == "2");  // a script number that happens to be whole
     CHECK(format_message("{n}", Json{{"n", 2.5}}) == "2.5");
     CHECK(format_message("{on} {off} {nothing}", Json{{"on", true}, {"off", false}, {"nothing", nullptr}}) ==

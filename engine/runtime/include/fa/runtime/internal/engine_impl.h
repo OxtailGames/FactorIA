@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@
 #include "fa/runtime/score_gate.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/scene/camera_geometry.h"
+#include "fa/scene/dialogue_runner.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/timeline.h"
@@ -138,7 +140,11 @@ struct Engine::Impl {
     Audio audio;
     TimelineHost
         timelineHost;  // what timelines play sounds, music and animations with and call commands with (filled by register_timeline_commands)
-    VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
+    DialogueHost
+        dialogueHost;  // what the dialogue runner loads, translates and listens with (filled by register_dialogue_commands)
+    std::map<std::string, std::set<std::string>>
+        dialogueSeen;  // file -> ids of the lines and choices shown (Engine::dialogue_seen)
+    VfxHost vfxHost;   // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     UiSystem ui;
     std::function<Vec2(Vec2)> designToWindow;  // Engine::set_design_to_window; empty = design pixels
@@ -442,6 +448,9 @@ void register_vfx_commands(Engine& engine,
 void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
+void register_dialogue_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.start, .advance, .choose, ...; fills dialogueHost
 void register_feel_commands(
     Engine& engine,
     Engine::Impl&
