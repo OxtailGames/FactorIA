@@ -203,6 +203,16 @@ std::string api_since(std::string_view section, std::string_view key) {
     return v != s->end() && v->is_string() ? v->get<std::string>() : std::string();
 }
 
+Json api_since_entries(std::string_view section) {
+    const Json& d = since_data();
+    auto s = d.find(std::string(section));
+    if (s == d.end() || !s->is_object()) return Json::object();
+    Json out = Json::object();
+    for (auto it = s->begin(); it != s->end(); ++it)
+        if (it.value().is_string()) out[it.key()] = it.value();
+    return out;
+}
+
 std::string api_since_label(const std::string& since) {
     if (since == "unreleased") return "Not released yet (on main after " FA_ENGINE_VERSION ")";
     return "Since " + since;

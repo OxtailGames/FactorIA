@@ -588,6 +588,7 @@ void Editor::on_cleanup() {
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
     queue_.close();
+    wall_release_textures();
     if (uiUp_) {
         ui::shutdown();
         uiUp_ = false;
@@ -620,19 +621,26 @@ std::string Editor::recent_projects_file() const {
 void Editor::load_recent_projects() {
     if (autotest_) return;
     recentProjects_ = existing_recent_projects(read_recent_projects(recent_projects_file()));
+    recentTimes_ = read_recent_times(recent_projects_file());
+    wallStale_ = true;
 }
 
 void Editor::remember_recent_project(const std::string& dir) {
     if (autotest_ || recent_projects_file().empty()) return;
     recentProjects_ = existing_recent_projects(fa::editor::remember_recent_project(recent_projects_file(), dir));
+    recentTimes_ = read_recent_times(recent_projects_file());
+    wallStale_ = true;
 }
 
 void Editor::forget_recent_project(const std::string& dir) {
     if (autotest_ || recent_projects_file().empty()) {
         std::erase(recentProjects_, normalize_project_path(dir));
+        wallStale_ = true;
         return;
     }
     recentProjects_ = existing_recent_projects(fa::editor::forget_recent_project(recent_projects_file(), dir));
+    recentTimes_ = read_recent_times(recent_projects_file());
+    wallStale_ = true;
 }
 
 bool Editor::open_project(const std::string& dir) {
@@ -642,7 +650,11 @@ bool Editor::open_project(const std::string& dir) {
 
 bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
-    trust_check_join();  // a trust check of the project that closes ends first, and its answer is dropped
+    trust_check_join();         // a trust check of the project that closes ends first, and its answer is dropped
+    write_project_cover(true);  // the game's last frame is this project's cover on the "My games" wall
+    coverPending_ = false;  // a cover a save asked for was just written (or is refused): it is never the next project's
+    coverWrittenAt_ = -1e9;   // the next project's first save may write its own
+    wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops
@@ -658,6 +670,7 @@ bool Editor::boot(const std::string& dirIn) {
             (void)path;
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
         }
+        free_retired_textures(true);
         for (auto& [path, p] : iconPreviews_) {
             (void)path;
             if (p.tex.view || p.tex.image) ui::destroy_texture(p.tex.image, p.tex.view);
@@ -1213,6 +1226,11 @@ void Editor::on_frame(double dt) {
         Renderer::commit_context();
         return;  // fresh GPU state; start rendering next frame
     }
+    if (coverPending_) {  // a save in the last frame: the capture commits the GPU frame, so it runs here and not inside the ImGui build
+        coverPending_ = false;
+        if (play_ == PlayState::Edit) write_project_cover(false);
+    }
+    if (!playAfterOpen_.empty()) poll_play_after_open();
     dpi_ = sapp_dpi_scale();
     if (autotest_) autotest_pre_frame();
     ai_settings_changed_elsewhere();
@@ -1244,6 +1262,9 @@ void Editor::on_frame(double dt) {
             // The viewport's debug view (View > Viewport view) holds for this frame only: a capture outside it is the lit picture.
             const ViewportViewScope viewScope(engine_->renderer(),
                                               viewport_view_effective(viewportView_, play_ == PlayState::Edit));
+            // The layers the Tilemap tool hides (its eye toggle): this frame's viewport only, never Play or a capture.
+            const TilemapHideScope hideScope(engine_->renderer(),
+                                             tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit));
             engine_->frame(dt);
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
@@ -1254,6 +1275,7 @@ void Editor::on_frame(double dt) {
     const int fbW = sapp_width(), fbH = sapp_height();
     ui::new_frame(fbW, fbH, dt, dpi_);
     ++uiFrame_;
+    free_retired_textures();
     build_ui();
     ui::flush();
 
@@ -1283,6 +1305,8 @@ Json Editor::snapshot_state() {
 
 void Editor::restore_scene(const Json& snapshot, bool withCells) {
     if (!engine_) return;
+    tilemap_.rulesChecked =
+        false;  // a restored world can give an entity the revision it had before: check its rules again
     // The cells loaded for editing (cell_edit.h): the snapshot's own, else what is loaded now, else their files. Without `withCells`
     // (Play) they are forgotten for now: the world is replaced and the game streams by distance.
     Json snapCells, keep;
@@ -1371,6 +1395,12 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
 void Editor::after_command(const std::string& name, const Json& args, const CommandResult& r) {
     if (engine_ && name.rfind("foliage.", 0) == 0) note_foliage_result(args, r);  // also a refusal: stale_history
     if (!r.ok || !engine_) return;
+    // A tile edit (a stroke of the Tilemap tool, the Console, the AI, an Undo or a Redo) changes what the rules of a map read: the
+    // rule layers run once now, so their output layers are dressed in this frame, not when the game plays.
+    if (play_ == PlayState::Edit && tilemap_command_runs_rules(name, args)) {
+        tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
+        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) engine_->update_tile_rules();
+    }
     if (play_ == PlayState::Edit && command_edits_scene(name, args)) {
         if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly)
             note_cells_edit(args.is_object() && args.contains("id") && args["id"].is_string()
@@ -1485,6 +1515,8 @@ bool Editor::save_scene_now() {
                    expanded.front().id + ": " + expanded.front().reason + "); they no longer follow their prefab file.",
                1);
     }
+    coverPending_ =
+        true;  // the saved scene as the tile of the "My games" wall (at most once a minute): written at the start of the next frame, not inside this one's UI build
     return true;
 }
 
@@ -1572,7 +1604,8 @@ void Editor::step_once() {
 
 void Editor::stop() {
     if (!engine_ || play_ == PlayState::Edit) return;
-    mark_finish(true);  // a note being typed is kept
+    write_project_cover(true);  // the last frame of the game, before the scene is put back
+    mark_finish(true);          // a note being typed is kept
     session_end();
     engine_->end_load_trace();  // a no-op after session_end; the editor's own reads after Stop are never recorded
     engine_->set_paused(true);
@@ -1817,7 +1850,8 @@ void Editor::step_history(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     UndoStack& to = forward ? undo_ : redo_;
     if (play_ != PlayState::Edit || from.empty() || !engine_) return;
-    levelGenSampleStale_ = true;  // the Level generator window reads its sample again
+    levelGenSampleStale_ = true;    // the Level generator window reads its sample again
+    tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
     // the entry on the other stack itself.
     using Apply = void (Editor::*)(const Json&, bool);
@@ -1867,6 +1901,8 @@ void Editor::step_history(bool forward) {
     to.push_back(UndoEntry::snapshot(snapshot_state()));
     UndoEntry s = from.take_back();
     restore_scene(s.data);
+    if (play_ == PlayState::Edit && engine_)
+        engine_->update_tile_rules();  // the restored maps' output layers are dressed in this frame
     dirty_ = true;
     cells_.note_edit(world());
     lastEditKey_.clear();
@@ -1919,7 +1955,7 @@ int Editor::panels_mask() const {
         showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showDialogue_,    showTable_};
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_, showTable_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1932,7 +1968,7 @@ void Editor::set_panels_mask(int mask) {
         &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showDialogue_,    &showTable_};
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_, &showTable_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -2161,6 +2197,10 @@ void Editor::build_ui() {
             draw_foliage_tool_panel();
         else if (foliage_.stroke.active())
             foliage_stroke_end();
+        if (showTilemapTool_)
+            draw_tilemap_tool_panel();
+        else if (tilemap_.stroke.active)
+            tilemap_stroke_end();
         if (pendingFocus_) {
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;

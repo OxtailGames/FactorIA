@@ -558,7 +558,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
     implicitStartScene = false;  // from now on the scene was chosen (scene.load, a script, --scene, reload)
     audio.on_scene_load();
     physics.reset();
-    if (streamer)
+    if (player_features().has(Feature::Terrain) && streamer)
         streamer
             ->reset();  // the cells of the old scene go with it; their loads stop and nothing is applied to the new one
     LoadReport report = load_scene_file(world, path);
@@ -570,6 +570,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
     world.reset_clock();
+    tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
     input.stop_all_rumble();   // a pad never keeps shaking into the next scene; its own onStart may rumble again
     sceneIssues.clear();
@@ -611,7 +612,7 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
     take_scene_props(false);
     audio.on_scene_load();
     physics.reset();
-    if (streamer) streamer->reset();
+    if (player_features().has(Feature::Terrain) && streamer) streamer->reset();
     const std::string keptPath = world.scene_path();
     if (loadTrace) loadTrace->scene_started(keptPath.empty() ? std::string(sourceName) : keptPath);
     LoadReport report = fa::load_scene(world, scene, sourceName);
@@ -659,7 +660,7 @@ void Engine::Impl::tick_background_loads() {
     }
     // The cells of a streamed world: the loader's finished cell jobs are added to the world now (within the streamer's budget).
     // Every frame, also when idle: it resets the per-frame counters of world.stream_status.
-    if (streamer) streamer->apply(f.cells, f.units);
+    if (player_features().has(Feature::Terrain) && streamer) streamer->apply(f.cells, f.units);
     if (!loaderBusy) return;
     for (const BackgroundLoader::SceneReady& ready :
          f.scenes) {  // its files are ready: the switch happens at the end of this frame
@@ -937,6 +938,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::ScriptsFixedUpdate);
             scripts.fixed_update(fdt);
         }
+        // Rule layers (Tilemap.rules): the logic cells the scripts just wrote are dressed now, so this step's physics (which reads the
+        // tiles when it starts) collides with the new tiles. A Tilemap without rules costs one test.
+        tileRules.update(world);
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
@@ -966,24 +970,25 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             update_spring_bones2d(world, float(fixedDt * scale));
             // IK3D rewrites the palettes of the skinned models after their clips (docs/ANIMATION.md, "3D IK"); its foot rays
             // ask the physics world, which has just stepped.
-            update_ik3d(world, float(fixedDt * scale),
-                        [this](Vec3 origin, Vec3 dir, float maxDistance, std::int32_t mask,
-                               Entity ignore) -> std::optional<GroundHit> {
-                            RaycastOptions ro;
-                            ro.mask = mask;
-                            ro.ignore = ignore;
-                            auto hit = physics.raycast3d(world, origin, dir, maxDistance, ro);
-                            if (!hit) return std::nullopt;
-                            return GroundHit{hit->point, hit->normal};
-                        });
+            if (player_features().has(Feature::Mesh3D))
+                update_ik3d(world, float(fixedDt * scale),
+                            [this](Vec3 origin, Vec3 dir, float maxDistance, std::int32_t mask,
+                                   Entity ignore) -> std::optional<GroundHit> {
+                                RaycastOptions ro;
+                                ro.mask = mask;
+                                ro.ignore = ignore;
+                                auto hit = physics.raycast3d(world, origin, dir, maxDistance, ro);
+                                if (!hit) return std::nullopt;
+                                return GroundHit{hit->point, hit->normal};
+                            });
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
-            update_spring_bones(world, float(fixedDt * scale));
+            if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.
             ProfSystemScope prof(ProfSystem::Animation);
-            update_videos(world, float(fixedDt * scale));
+            if (player_features().has(Feature::Video)) update_videos(world, float(fixedDt * scale));
         }
         feel_fixed_update(
             world, fixedDt * scale);  // knockback of entities without a physics body (the game clock WITH hit-stop)
@@ -1015,8 +1020,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         update_dialogue(world, dialogueHost);
         // Floating origin: the end of the fixed step is where the origin may move, after everything that moves things ran and
         // before the events are dispatched, so a script hears `originShifted` in the step that rebased.
-        auto_rebase_origin();
-        if (streamer)
+        if (player_features().has(Feature::Terrain)) auto_rebase_origin();
+        if (player_features().has(Feature::Terrain) && streamer)
             streamer
                 ->update();  // the cells to load and unload around the StreamingAnchors, from where they are after the rebase
         {
@@ -1214,8 +1219,20 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         I.commands.set_job_owner(&I.jobOwner);
         // Background loading: its IO thread runs only when the pool has worker threads (fa/core/background_io.h).
         I.loader = std::make_unique<BackgroundLoader>(&I.jobOwner, I.traceOwner);
-        I.streamer =
-            std::make_unique<WorldStreamer>(I.world, *I.loader);  // the cells of a StreamedWorld (world_streamer.h)
+        if (player_features().has(Feature::Terrain))
+            I.streamer =
+                std::make_unique<WorldStreamer>(I.world, *I.loader);  // the cells of a StreamedWorld (world_streamer.h)
+        else if (I.project.floatingOrigin.enabled) {
+            // The rebase belongs to the Terrain feature (run_frame skips it): say so, instead of a setting that does nothing.
+            const std::string problem =
+                "world.floatingOrigin: floating origin is not in this player (this player's profile has no " +
+                std::string(FeatureSet::doc(Feature::Terrain)) +
+                "), so factoria.json \"enabled\": true does nothing here. Export with the full web player (platform "
+                "web) "
+                "or set it to false.";
+            FA_WARN("engine", "{}", problem);
+            I.startupProblems.push_back(problem);
+        }
     }
     // Screenshots the engine named itself (game.screenshot without a path) pile up over a long session: drop the old ones.
     if (!dir.empty()) prune_screenshots(fs::path_from_utf8(dir));
@@ -1305,9 +1322,10 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         rd.frameGenerationMode = I.frameGeneration.mode;
         // Ray Reconstruction's plugin is loaded only for a game that can draw with DLSS (mode "dlss", or "auto" where it picks DLSS).
         // A project that asked for it under another mode is told which setting to change (rayReconstructionNeedsMode).
-        rd.rayReconstruction =
-            I.project.upscaler.rayReconstruction && render::upscaler_mode_may_use_dlss(I.project.upscaler.mode);
-        rd.rayReconstructionNeedsMode = I.project.upscaler.rayReconstruction && !rd.rayReconstruction;
+        rd.rayReconstruction = player_features().has(Feature::Upscalers) && I.project.upscaler.rayReconstruction &&
+                               render::upscaler_mode_may_use_dlss(I.project.upscaler.mode);
+        rd.rayReconstructionNeedsMode =
+            player_features().has(Feature::Upscalers) && I.project.upscaler.rayReconstruction && !rd.rayReconstruction;
         std::string gerr;
         bool ok = false;
         // One start of the renderer on `backend` ("" = it started). D3D12 and Vulkan in a window claim the native
@@ -1458,9 +1476,10 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // exportedGame: the player running the game of its own export (it sets projectTrusted only then): what a plugin may
     // restrict (api->is_exported_game, api->request_quit). Asked only for a player: the editor's trust check reads files.
     const bool exportedGame = config.exportedPlayer && config.projectTrusted && config.projectTrusted();
-    PluginInstall installed =
-        install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts,
-                        PluginGate{config.projectTrusted, config.pluginLibraryUnchanged, exportedGame});
+    PluginInstall installed;  // the playable player has no native plugins (DevCommands): nothing is loaded
+    if (player_features().has(Feature::DevCommands))
+        installed = install_plugins(I.project, dir, config.pluginDir, I.commands, I.scripts,
+                                    PluginGate{config.projectTrusted, config.pluginLibraryUnchanged, exportedGame});
     if (installed.quit) {
         // A plugin ended the game (a store that wants its own launcher): nothing of it starts, and it is not an error.
         FA_INFO("engine", "{} ended the game before it started (exit code {}){}", installed.quit->plugin,
@@ -1552,8 +1571,9 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // platform.wallet.*: the validator's currency kept on the server, whenever the game has a validator (not in the validator's own
     // replay child, which has no business spending).
     const bool walletGate = !config.captureScores && !I.platform.catalog().validatorUrl.empty();
-    if (I.platform.catalog().validatePurchases || (config.liveClock && !I.platform.catalog().validatorUrl.empty()) ||
-        walletGate) {
+    if (player_features().has(Feature::PlatformServices) &&
+        (I.platform.catalog().validatePurchases || (config.liveClock && !I.platform.catalog().validatorUrl.empty()) ||
+         walletGate)) {
         ValidatorClientConfig vc;
         vc.url = I.platform.catalog().validatorUrl;
         vc.gameId = I.project.id;
@@ -1583,7 +1603,9 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.scoreCapture.reset();
     I.scoreRecording = false;
     I.scoreRecordingOverflow = false;
-    if (config.captureScores) {
+    if (!player_features().has(Feature::PlatformServices)) {
+        // no leaderboards in this player: no score gate
+    } else if (config.captureScores) {
         I.scoreCapture = std::make_shared<ScoreCaptureGate>();
         I.platform.set_score_gate(I.scoreCapture);
     } else if (!I.platform.catalog().validatorUrl.empty() &&
@@ -2219,6 +2241,7 @@ std::string Engine::load_scene_json_now(const Json& scene, std::string_view sour
                                                                 : (err.empty() ? "scene load failed" : err);
 }
 World& Engine::world() { return impl_->world; }
+int Engine::update_tile_rules() { return impl_->tileRules.update(impl_->world); }
 Input& Engine::input() { return impl_->input; }
 Audio& Engine::audio() { return impl_->audio; }
 Physics& Engine::physics() { return impl_->physics; }

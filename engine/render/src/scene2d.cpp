@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/bounds.h"
@@ -813,7 +814,8 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
     // ---- tilemaps ----
     world.each<Tilemap>([&](Entity e, Tilemap& tm) {
         if (!f.wantWorld || !entity_active(world, f, e) || tm.tileSize.x <= 0 || tm.tileSize.y <= 0) return;
-        if (!f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
+        if (!f.mask.draws(world, e) || f.editor_hidden(e))
+            return;  // Camera.showTags / hideTags; a layer the editor hides
         // The same size 2D physics collides with (rows form: the rows; flat form: width/height). The tiles are read in
         // place from the component each frame: nothing is copied out of the Json.
         const TilemapSize grid = tilemap_size(tm);
@@ -870,6 +872,11 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
                 r1 = std::min(h - 1, int(std::ceil(maxB)) + 1);
             }
         }
+        // Animated tiles: the frame every animated tile index shows now (the engine clock, so a paused or recorded game shows
+        // the same frame). Null when the map has none; the cells are then drawn as they are.
+        TileAnimTable animScratch;
+        const TileAnimTable* anim =
+            tile_anim_table(f.tileAnims, e.bits(), tm.tileAnimations, world.time() * 1000.0, animScratch);
         // The rows r0..r1, in order, into `out` (the list of this pass, or a chunk's own list whose quads join it).
         auto emit_rows = [&](QuadList& out, int rowFrom, int rowTo) {
             QuadEmitter em{out, m, false, pack_color(tmColor), kModeTextured, 0};
@@ -877,7 +884,8 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
                 for (int c = c0; c <= c1; ++c) {
                     const int value = tilemap_tile_at(tm, grid, c, r);
                     if (value < 0) continue;
-                    const int idx = tile_index(value), flags = tile_flags(value);
+                    const int idx = anim ? anim->frame_of(tile_index(value)) : tile_index(value),
+                              flags = tile_flags(value);
                     float x0, x1, y0, y1;
                     if (iso) {
                         x0 = float(c - r) * isoHw - isoHw;
@@ -1133,8 +1141,10 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
         // A material with "buffers" draws the sprite's quad Sprite.instances times; one that does not fit its buffers
         // draws nothing (said once, with the entity). Checked here, on the main thread: the buffers are looked up in
         // the renderer's Compute.
-        if (s.instances > 0 ||
-            (p.material.use && !p.material.use->error && !p.material.use->material->buffers.empty())) {
+        // Without CustomShaders (M89) there is no material (Assets answers none) and instances draws the one normal quad.
+        if (feature_on(player_features(), Feature::CustomShaders) &&
+            (s.instances > 0 ||
+             (p.material.use && !p.material.use->error && !p.material.use->material->buffers.empty()))) {
             const MeshBufferUse bu = resolve_sprite_buffers(assets, f.compute, e, s, p.material.use);
             if (bu.skip) {
                 sl.state = State::Skip;

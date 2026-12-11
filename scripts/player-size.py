@@ -3,7 +3,7 @@
 each library adds. Standard library only, so it runs on every CI runner (use scripts/player-size.sh to find the interpreter).
 
     player-size.py measure --platform macos-arm64 [--build-dir build/macos-release] [--config Release]
-                           [--budget FILE] [--out-dir DIR] [--file PATH ...] [--map FILE]
+                           [--budget FILE] [--out-dir DIR] [--file PATH ...] [--map FILE] [--top N]
     player-size.py update player-size-<platform>.json ... [--budget FILE] [--percent 10]
     player-size.py validate [--budget FILE]
     player-size.py self-test
@@ -14,7 +14,8 @@ measure   Measures what the budget names for the platform: the stripped copy of 
           over maxBytes (2 when it could not measure). maxBytes null: reports only, exits 0.
           The per-library numbers come from the link map the build wrote (CMake option FA_PLAYER_LINK_MAP=ON: GNU ld, lld,
           ld64 and MSVC formats are read), else from the sizes of the archives the player links (player/player_libs-*.txt,
-          the same option; the web player has no map), else there are none and the report says so.
+          the same option; the web player of the budget entry `web-wasm` has no map), else there are none and the report says so.
+          --top N adds the N biggest objects and functions of a wasm-ld map to the report (entries with a `map`: web-playable).
 update    Writes the numbers of the given reports into the budget as the new baseline and sets maxBytes to the baseline plus
           --percent (default 10): what to run when growth is intended, or to fill a platform from the first CI run.
 validate  Checks the budget file's schema (the ctest test player_size_script does it too).
@@ -213,14 +214,24 @@ def parse_gnu_map(text):
 # `fa::(anonymous namespace)::helper(int)` also reads `<text>:(<text>)` and must not count as an input section.
 # Link-time optimization hands lld input sections that belong to no file (`<internal>`, `lto.tmp`, `/tmp/lto.o`): they are
 # counted under "(lto)" so the per-library numbers still add up to the map's total.
-LLD_LINE = re.compile(r"^\s*([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+(?:\d+\s+)?"
+LLD_LINE = re.compile(r"^\s*(-|[0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+(?:\d+\s+)?"
                       r"(\S.*?(?:\.(?:o|obj|lib)|\.a\([^()]*\))|<internal>|\S*lto[^\s:]*\.tmp):\(([^()\s]*)\)\s*$", re.I)
+
+
+WASM_MAP_HEADER = re.compile(r"^\s*Addr\s+Off\s+Size\s+Out", re.M)
+
+
+def is_wasm_map(text):
+    return bool(WASM_MAP_HEADER.search(text[:4000]))
 
 
 def parse_lld_map(text):
     """lld (ELF and COFF-less targets: Linux, Android) and wasm-ld: `VMA LMA Size Align Out In Symbol` / `Addr Off Size Out In
-    Symbol`; the input section lines read `<file>:(<section>)`."""
+    Symbol`; the input section lines read `<file>:(<section>)`. wasm-ld writes `-` as the address of a function (the
+    section lines of CODE: the symbol is the name of the function) and the same line shape for data segments; what it
+    gives to no file (`<internal>`: merged string literals, the start-up function) is "(linker)" there."""
     libs = {}
+    wasm = is_wasm_map(text)
     for line in text.splitlines():
         m = LLD_LINE.match(line)
         if not m or SKIP_SECTION.match(m.group(5)):
@@ -228,7 +239,10 @@ def parse_lld_map(text):
         n = int(m.group(3), 16)
         if n:
             f = m.group(4)
-            owner = "(lto)" if f == "<internal>" or f.lower().endswith(".tmp") else owner_of(f)
+            if f == "<internal>" and wasm:
+                owner = "(linker)"
+            else:
+                owner = "(lto)" if f == "<internal>" or f.lower().endswith(".tmp") else owner_of(f)
             libs[owner] = libs.get(owner, 0) + n
     return libs
 
@@ -566,6 +580,58 @@ def markdown(platform, entry, files, size, status, libs, source, total):
     return "\n".join(md) + "\n"
 
 
+# The biggest things in a wasm-ld map: what to cut first. `CODE` lines name a function (mangled, the demangled name follows on
+# the next line); `DATA` lines name a section of an object. Sizes are the linker's, before wasm-opt shrinks the code.
+WASM_NAME_LINE = re.compile(r"^\s*-\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s{2,}(\S.*)$")
+
+
+def parse_wasm_top(text):
+    """Returns (symbols, objects): symbols = [(bytes, name, owner)] for every input section that has a size, objects =
+    {"lib(object.o)": bytes}. Zero-fill and debug sections are left out like in the per-library numbers."""
+    symbols = []
+    objects = {}
+    last = None
+    for line in text.splitlines():
+        m = LLD_LINE.match(line)
+        if m and not SKIP_SECTION.match(m.group(5)):
+            n = int(m.group(3), 16)
+            f = m.group(4)
+            owner = "(linker)" if f == "<internal>" else owner_of(f)
+            if n:
+                last = [n, m.group(5), owner]
+                symbols.append(last)
+                key = f if f == "<internal>" else re.sub(r"^.*[\\/]", "", f)
+                key = f"{owner}: {key}" if "(" not in key and f != "<internal>" else key
+                objects[key] = objects.get(key, 0) + n
+            else:
+                last = None
+            continue
+        if last is not None:
+            d = WASM_NAME_LINE.match(line)
+            if d:
+                last[1] = d.group(1).strip()
+            last = None
+    return [(n, name, owner) for n, name, owner in symbols], objects
+
+
+def top_markdown(text, count):
+    """Markdown tables of the `count` biggest functions or data sections and objects of a wasm-ld map ("" when the map is
+    not one of wasm-ld's)."""
+    if not is_wasm_map(text):
+        return ""
+    symbols, objects = parse_wasm_top(text)
+    symbols.sort(key=lambda x: (-x[0], x[1]))
+    objs = sorted(objects.items(), key=lambda x: (-x[1], x[0]))
+    md = [f"### The {count} biggest objects (before wasm-opt)", "", "| Bytes | Object |", "|---:|---|"]
+    md += [f"| {n:,} | `{name}` |" for name, n in objs[:count]]
+    md += ["", f"### The {count} biggest functions and data sections (before wasm-opt)", "",
+           "| Bytes | Library | Name |", "|---:|---|---|"]
+    for n, name, owner in symbols[:count]:
+        short = name if len(name) <= 140 else name[:137] + "..."
+        md.append(f"| {n:,} | {owner} | `{short.replace('|', '/')}` |")
+    return "\n".join(md) + "\n"
+
+
 def cmd_measure(args):
     doc = load_json(args.budget)
     errs = validate_budget(doc)
@@ -594,6 +660,13 @@ def cmd_measure(args):
         json.dump(report, f, indent=2)
         f.write("\n")
     md = markdown(args.platform, entry, files, size, status, libs, source, total)
+    if args.top > 0:
+        map_path = args.map or (os.path.join(build_dir, entry["map"]) if entry.get("map") else None)
+        try:
+            if map_path and os.path.isfile(map_path):
+                md += "\n" + top_markdown(read_text(map_path), args.top)
+        except Exception as e:  # a report extra: never fails the step
+            md += f"\nThe biggest functions could not be listed ({type(e).__name__}: {e}).\n"
     with open(os.path.join(args.out_dir, f"player-size-{args.platform}.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(md)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -916,6 +989,28 @@ def self_test():
            "            1090             1090       50     4         /x/libfa_core.a(a.o):(.bss.z)\n")
     got = parse_lld_map(lld)
     check(got == {"fa_core": 0x40, "(lto)": 0x50}, f"lld lto sections are counted: {got}")
+    # wasm-ld: the address of a function is `-`, the next line names it demangled, `<internal>` is the linker's
+    wasm = ("    Addr      Off     Size Out     In      Symbol\n"
+            "       -        8      119a TYPE\n"
+            "       -    19518      300 CODE\n"
+            "       -    1951b       6c         <internal>:(__wasm_call_ctors)\n"
+            "       -    19587      100         engine/core/libfa_core.a(core.cpp.o):(_ZN2fa4coreEv)\n"
+            "       -    19587      100                 fa::core()\n"
+            "       -    19687      200         engine/render/libfa_render.a(render.cpp.o):(_ZN2fa6renderEv)\n"
+            "       -    19687      200                 fa::render()\n"
+            "       -    19900      200 DATA\n"
+            "     400    19901      180 .rodata\n"
+            "     400    19902       80         <internal>:(.rodata)\n"
+            "     480    19982      100         engine/core/libfa_core.a(core.cpp.o):(.rodata._ZL5table)\n"
+            "     580    19982       20         engine/core/libfa_core.a(core.cpp.o):(.bss._ZL1z)\n")
+    got, fmt = parse_link_map(wasm)
+    check(fmt == "lld" and got == {"(linker)": 0x6c + 0x80, "fa_core": 0x100 + 0x100, "fa_render": 0x200},
+          f"wasm-ld map: {got}")
+    syms, objs = parse_wasm_top(wasm)
+    check(sorted(syms, reverse=True)[0] == (0x200, "fa::render()", "fa_render") and (0x100, "fa::core()", "fa_core") in syms,
+          f"wasm-ld function names: {syms}")
+    check(objs.get("libfa_core.a(core.cpp.o)") == 0x200, f"wasm-ld objects: {objs}")
+    check("fa::render()" in top_markdown(wasm, 2) and top_markdown(lld, 2) == "", "the biggest-functions report is for wasm-ld maps")
     # GNU: zero-fill sections are skipped
     gnu = ("Linker script and memory map\n"
            " .text          0x0000000000001000       0x40 /x/libfa_core.a(a.o)\n"
@@ -944,6 +1039,8 @@ def main(argv):
     m.add_argument("--out-dir", default=".", help="where player-size-<platform>.json and .md go")
     m.add_argument("--file", action="append", help="measure this file as is instead of the budget's files (tests)")
     m.add_argument("--map", help="the link map to read instead of the budget's")
+    m.add_argument("--top", type=int, default=0, metavar="N",
+                   help="also list the N biggest objects and functions of a wasm-ld map (web players)")
     u = sub.add_parser("update", help="take the numbers of reports as the new baseline and budget")
     u.add_argument("reports", nargs="+")
     u.add_argument("--budget", default=DEFAULT_BUDGET)

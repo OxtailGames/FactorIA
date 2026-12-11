@@ -72,15 +72,35 @@ inline constexpr const char* kExportMarkerFile = ".factoria-export";
 
 struct ExportOptions {
     std::string projectDir;  // folder containing factoria.json
-    std::string platform;    // linux | windows | macos | android | ios | web ("" = the platform running factoria)
-    std::string outDir;      // parent folder of the export ("" = <projectDir>/build/export)
-    bool release = false;    // android: builds the release APK/AAB (signed with export.android.signing; without a
-                             // keystore it is an error unless allowDebugKey). linux/windows/macos: the game ships as
-                             // ONE archive, game.pak, with the scripts as bytecode (export.scriptBytecode). ios: only
-                             // changes the build commands of the script
-    bool vulkan = false;  // windows, linux, android: custom materials also ship their spirv_vk twin (SPIR-V, shaders.h
-                          // kShaderDialectVulkan) next to the platform's own. Nothing in the player reads it before the
-                          // Vulkan backend (M77), so it is off; the other platforms ship no SPIR-V either way
+    std::string
+        platform;  // linux | windows | macos | android | ios | web | playable ("" = the platform running factoria).
+                   // playable = one html page for ad networks: built like web with singleFile forced
+    // ---- platform playable only (every other platform refuses them: docs/exporting/EXPORTING_PLAYABLE.md) ----
+    std::string
+        network;  // the ad network (an id of fa::ad_networks()) the page is made for: its install call, its meta tags, its
+    // package (a zip for google and tiktok, one html for the rest); "" = one page that detects the network
+    std::string storeUrl, iosUrl,
+        androidUrl;  // where Install goes (http(s), market: or itms-apps(s) URLs); the page picks the
+                     // iOS or Android one by the device and falls back to storeUrl
+    std::string endCardTitle, endCardText,
+        endCardButton;        // the end card: title (default the game's name), a line under it, the
+                              // button's text (default "Install")
+    bool endCardIcon = true;  // the end card shows the game's icon (factoria.json "icon")
+    int maxSeconds =
+        0;  // the end card comes after this many seconds from the first touch (0 = only when the game ends)
+    bool hintHand = true;              // a pointing hand over the canvas until the first touch
+    double hintX = 0.5, hintY = 0.65;  // where the hand points, as fractions of the page's width and height
+    bool installButton = true;         // a small Install button, always visible after the first touch
+    bool strict =
+        false;  // with a network named, an `error` finding of the checks makes the export fail AFTER it wrote the files
+    std::string outDir;    // parent folder of the export ("" = <projectDir>/build/export)
+    bool release = false;  // android: builds the release APK/AAB (signed with export.android.signing; without a
+                           // keystore it is an error unless allowDebugKey). linux/windows/macos: the game ships as
+                           // ONE archive, game.pak, with the scripts as bytecode (export.scriptBytecode). ios: only
+                           // changes the build commands of the script
+    bool vulkan = false;   // windows, linux, android: custom materials also ship their spirv_vk twin (SPIR-V, shaders.h
+    // kShaderDialectVulkan) next to the platform's own. Nothing in the player reads it before the
+    // Vulkan backend (M77), so it is off; the other platforms ship no SPIR-V either way
     bool allowDebugKey =
         false;  // android release without a keystore: sign with the debug key (fine to try on a device,
                 // Google Play rejects it) instead of failing
@@ -118,7 +138,8 @@ struct ExportOptions {
                          // The other platforms have one format and ignore it
     std::uint32_t scriptCheckMaxAgeMs =
         0;  // plan_export only: reuse, for this many milliseconds, the last result of the check that the scripts call only
-            // commands the player has, without reading the scripts or walking the project, unless factoria.json or the
+    // commands the player has (the playable row walks the shipped files and stats them, and reads the scenes and
+    // scripts only when the key changes), up to this age, unless factoria.json or the
     // output folder changed or forget_script_check() was called (the editor's Export window plans every platform
     // every two seconds). 0 = read the scripts now; export_project always does
     std::function<void(const std::string& line)> progress;  // optional: called from the exporting thread with each line
@@ -197,6 +218,10 @@ struct ExportProtect {
 };
 
 struct ExportReport {
+    std::string platform;  // "playable" for a playable export; empty for the others
+    Json
+        playable;  // playable export: what was written, the network's rules the page follows and `checks` (the findings of
+                   // fa/tooling/export_playable_check.h) and `networkTable` (one row per network checked)
     std::string outputDir;  // absolute folder that was written
     std::string mode;       // android/ios: "prebuilt" or "source" (see above); web: where the player came from;
                             // empty for desktop exports
@@ -262,7 +287,7 @@ Result<ExportReport> export_project(const ExportOptions& options);
 // either absent, empty or written by an earlier export). An error is the one
 // export_project would return. The editor's Export window shows it for each platform before an export.
 struct ExportPlan {
-    std::string platform;   // normalized: linux | windows | macos | android | ios | web
+    std::string platform;   // normalized: linux | windows | macos | android | ios | web | playable
     std::string outputDir;  // absolute folder the export replaces: <out>/<game-slug>-<platform>
     std::string mode;       // android/ios: "prebuilt" or "source"; web: where the player comes from ("explicit",
                             // "package", "installed" or "build"); empty for desktop exports

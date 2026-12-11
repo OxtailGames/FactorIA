@@ -10,6 +10,7 @@
 #include <format>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/scene/chart.h"
 #include "fa/scene/text_field_view.h"
 #include "fa/scene/ui_rect.h"
@@ -456,7 +457,8 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
     if (kind == UiKind::TouchButton) c.capScale = world.get<TouchButton>(e)->maxTextScale;
     if (kind == UiKind::TouchStick || kind == UiKind::TouchButton) return draw_touch_control(c, world, e, b, r);
     if (kind == UiKind::Captions) return draw_captions(c, world, *world.get<Captions>(e), b, r);
-    if (kind == UiKind::Video) return draw_video(c, *world.get<Video>(e), b, r);
+    if (feature_on(player_features(), Feature::Video) && kind == UiKind::Video)
+        return draw_video(c, *world.get<Video>(e), b, r);
     if (kind == UiKind::Chart) return draw_chart(c, world, *world.get<Chart>(e), b, r);
     if (kind == UiKind::CameraView) return draw_camera_view(c, world, e, *world.get<CameraView>(e), b, r);
     const UiControl* ctl = ui_control(world, e);
@@ -598,12 +600,13 @@ void draw_tooltip(Frame& f, const World& world) {
 
 void gather_ui(World& world, Frame& f) {
     bool any = false;
-    for (const TypeInfo* t :
-         {&World::type_of<Panel>(), &World::type_of<Button>(), &World::type_of<Toggle>(), &World::type_of<Slider>(),
-          &World::type_of<TextField>(), &World::type_of<ScrollList>(), &World::type_of<TouchStick>(),
-          &World::type_of<TouchButton>(), &World::type_of<Captions>(), &World::type_of<Video>(),
-          &World::type_of<Chart>(), &World::type_of<CameraView>()})
+    for (const TypeInfo* t : {&World::type_of<Panel>(), &World::type_of<Button>(), &World::type_of<Toggle>(),
+                              &World::type_of<Slider>(), &World::type_of<TextField>(), &World::type_of<ScrollList>(),
+                              &World::type_of<TouchStick>(), &World::type_of<TouchButton>(),
+                              &World::type_of<Captions>(), &World::type_of<Chart>(), &World::type_of<CameraView>()})
         any = any || world.any(t);
+    // Video is a feature of the player (M89): a profile without it never registered the type, which type_of would assert on.
+    if (feature_on(player_features(), Feature::Video)) any = any || world.any<Video>();
     if (any)
         for (Entity root : world.roots()) visit(f, world, root);
     draw_tooltip(f, world);

@@ -24,6 +24,17 @@ struct MenuKitOptions {
 //  settings[], nextSteps[]}. Fails (with the list of parts) for an unknown part, and for a folder without factoria.json.
 Result<Json> add_menu_kit(const MenuKitOptions& options);
 
+// add_menu_kit also writes `menu-kit.lock.json` at the project root (committed with the game, so the record survives a
+// clone): engine version, kit version when kit.json has a "version" (it has none today, so the lock has no `kitVersion`), the parts added so far and per kit file the SHA-256 of the
+// text the kit wrote (line endings ignored). The result gains `manifest`.
+
+// Where each kit file stands, for project.upgrade_check: {manifest, engine?, kitVersion? (only when the lock has one), parts[], note?, attention,
+// files[{file, part, status, edit?}]}. With a lock the status is unchanged | kit_changed | game_changed | both_changed |
+// not_added (comparing the game's file, the recorded hash and the current kit file after the same transform); without
+// one (a copy made before the lock) it is identical | differs, and `note` says why it cannot tell who changed a file.
+// `attention` counts the files that need a decision (kit_changed, both_changed, differs). Never throws, never writes.
+Json menu_kit_status(const std::string& projectDir);
+
 // Names of the kit's parts, in kit order.
 std::vector<std::string> menu_kit_parts();
 

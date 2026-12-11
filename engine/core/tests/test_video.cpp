@@ -7,6 +7,7 @@
 #include <iterator>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/video.h"
 #include "fa_test_paths.h"
 
@@ -347,3 +348,14 @@ TEST_CASE("video: a picture size over the project's import limits is refused bef
     limits.maxImagePixels = 4096;
     CHECK(VideoDecoder::open(fixture_bytes(), "colors.mpg", limits).ok());
 }
+
+#ifndef FA_FEATURES_FIXED
+TEST_CASE("video: the playable profile has no decoder and says so") {
+    REQUIRE(set_player_features(FeatureSet::playable()));
+    auto r = VideoDecoder::open(fixture_bytes(), "colors.mpg");
+    REQUIRE(set_player_features(FeatureSet::full()));
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("not in this player") != std::string::npos);
+    CHECK(VideoDecoder::open(fixture_bytes(), "colors.mpg").ok());
+}
+#endif

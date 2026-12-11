@@ -798,12 +798,61 @@
     eraseTerrain(terrain, cells) { return N.tilePaintTerrain(this.$h, terrainName(terrain, "eraseTerrain"), terrainCells(cells, "eraseTerrain"), 1); }
     // Re-tiles every cell that belongs to a terrain (after writing tiles by hand or changing the rules).
     retile() { return N.tileRetile(this.$h); }
+    // Block editing (the commands tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy). `options.layer` is "tiles"
+    // (default) or "logic". Writing calls return {id, layer, changed, outside, previous}: `previous` is what setTiles takes to undo.
+    setTiles(cells, options) {
+      if (!Array.isArray(cells)) throw new Error(`tilemap.setTiles(cells) expects a list of {col, row, tile} (or [col, row, tile]), got ${inspect(cells)}`);
+      const list = cells.map((c, i) => {
+        if (Array.isArray(c) && c.length === 3) return { col: c[0], row: c[1], tile: c[2] };
+        if (c && typeof c === "object") return { col: c.col, row: c.row, tile: c.tile !== undefined ? c.tile : c.value };
+        throw new Error(`tilemap.setTiles: cells[${i}] is ${inspect(c)}, not {col, row, tile} or [col, row, tile]`);
+      });
+      return fa.call("tilemap.set_tiles", Object.assign({ id: N.idOf(this.$h), cells: list }, tileLayerOption(options)));
+    }
+    // `region` is {rect: {col, row, w, h}} or {flood: {col, row, diagonal?}}.
+    fill(value, region, options) {
+      if (typeof value !== "number" || !region || typeof region !== "object")
+        throw new Error(`tilemap.fill(value, {rect} or {flood}) expects a number and {rect: {col, row, w, h}} or {flood: {col, row}}, got ${inspect(value)}, ${inspect(region)}`);
+      return fa.call("tilemap.fill", Object.assign({ id: N.idOf(this.$h), value, rect: region.rect, flood: region.flood }, tileLayerOption(options)));
+    }
+    // `block` is {w, h, tiles} as copy() returns; options {flipX, flipY, rotate: 0|90|180|270, layer}.
+    stamp(col, row, block, options) {
+      if (typeof col !== "number" || typeof row !== "number" || !block || typeof block !== "object")
+        throw new Error(`tilemap.stamp(col, row, block) expects two cell numbers and a block {w, h, tiles}, got ${inspect(col)}, ${inspect(row)}, ${inspect(block)}`);
+      const o = options || {};
+      return fa.call("tilemap.stamp", Object.assign({ id: N.idOf(this.$h), col, row, block, flipX: o.flipX, flipY: o.flipY, rotate: o.rotate }, tileLayerOption(options)));
+    }
+    // Reads {col, row, w, h} as a block {w, h, tiles}.
+    copy(rect, options) {
+      if (!rect || typeof rect !== "object") throw new Error(`tilemap.copy(rect) expects {col, row, w, h}, got ${inspect(rect)}`);
+      return fa.call("tilemap.copy", Object.assign({ id: N.idOf(this.$h), rect }, tileLayerOption(options))).block;
+    }
+    // Rule layers (Tilemap.rules): the commands tilemap.apply_rules and tilemap.check_rules. applyRules(rect?) dresses the map from
+    // its logic layer (rect {col, row, w, h}, default the whole map) and returns {region, changed, outputs: [{target, id, changed,
+    // previous, changes, changesTruncated}]}; checkRules() returns {ok, errors, warnings, semantic, issues: [{severity, pointer, rule, message}]}.
+    applyRules(rect) {
+      if (rect !== undefined && (!rect || typeof rect !== "object"))
+        throw new Error(`tilemap.applyRules(rect?) expects {col, row, w, h} or nothing, got ${inspect(rect)}`);
+      return fa.call("tilemap.apply_rules", Object.assign({ id: N.idOf(this.$h) }, rect ? { rect } : {}));
+    }
+    checkRules() { return fa.call("tilemap.check_rules", { id: N.idOf(this.$h) }); }
+    // The logic layer (Tilemap.logic): 0..65535, 0 = empty or no layer.
+    logicAt(col, row) {
+      if (typeof col !== "number" || typeof row !== "number") throw new Error(`tilemap.logicAt(col, row) expects two cell numbers, got ${inspect(col)}, ${inspect(row)}`);
+      return N.tileLogicAt(this.$h, col, row);
+    }
+    setLogic(col, row, value) {
+      if (typeof col !== "number" || typeof row !== "number" || typeof value !== "number")
+        throw new Error(`tilemap.setLogic(col, row, value) expects three numbers (cell column, cell row, value 0..65535), got ${inspect(col)}, ${inspect(row)}, ${inspect(value)}`);
+      N.tileLogicSet(this.$h, col, row, value);
+    }
     // The name of the terrain the tile at (col, row) belongs to, or null.
     terrainAt(col, row) {
       if (typeof col !== "number" || typeof row !== "number") throw new Error(`tilemap.terrainAt(col, row) expects two cell numbers, got ${inspect(col)}, ${inspect(row)}`);
       return N.tileTerrainAt(this.$h, col, row);
     }
   }
+  const tileLayerOption = (o) => (o && o.layer !== undefined ? { layer: o.layer } : {});
   const terrainName = (t, fn) => {
     if (typeof t !== "string" || !t) throw new Error(`tilemap.${fn}(terrain, cells) expects the name of a terrain of Tilemap.terrains first, got ${inspect(t)}`);
     return t;
@@ -1696,6 +1745,18 @@
       if (typeof text !== "string") throw new Error(`clipboard.write(text) expects a string, e.g. clipboard.write("ABC123"), but got ${inspect(text)}`);
       N.clipboardSet(text);
     },
+  };
+  // Playable ads: the page that wraps the game as an ad (`factoria export --platform playable`) shows its end card and opens the
+  // store; everywhere else (desktop, phones, a plain web page, tests) these calls only leave a record (game.playableEvents()).
+  const playableApi = {
+    // end(result): the game is over ("won" by default, or "lost"): the ad page shows its end card.
+    end(result = "won") {
+      if (result !== "won" && result !== "lost")
+        throw new Error(`playable.end(result) expects "won" or "lost", e.g. playable.end("won"), but got ${inspect(result)}`);
+      N.playableEnd(result === "won");
+    },
+    // install(): asks the ad page to open the store, as the Install button does.
+    install() { N.playableInstall(); },
   };
   function clipboardUnsupported(label) {
     const e = new Error(`${label} failed: this platform has no clipboard for games (hint: check window.supports("clipboard") first)`);
@@ -5030,7 +5091,7 @@
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
     vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
-    window: windowApi, clipboard: clipboardApi, render, mesh, tween, ease, cancelTweens, bt,
+    window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.
   // `session` is the game's own bag of values (session.lives = 3): any key may be read before it is written.
@@ -5856,6 +5917,9 @@
     rumbleState(pad = 0) { return N.testRumbleState(pad); },
     // The pulses input.vibrate() asked for since the test started (cleared before each test), in seconds, oldest first.
     vibrations() { return N.testVibrations(); },
+    // What playable.end() and playable.install() asked for since the test started (cleared before each test), oldest first:
+    // { kind: "end", result: "won" | "lost" } or { kind: "install" }.
+    playableEvents() { return N.testPlayableEvents(); },
     mouseMove(p) { const a = posArg(p, "game.mouseMove"); N.inMouseMove(a[0], a[1]); },
     // Holds a mouse button ("left", "right" or "middle") until mouseUp: input.mouse.down(button) follows.
     mouseDown(button = "left") { N.inMouseEvent(button, true); },

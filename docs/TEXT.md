@@ -8,7 +8,8 @@ what it does not do.
 ## What a game must ship
 
 The built-in font is DejaVu Sans (`font: ""`): Latin, Greek, Cyrillic, Hebrew and Arabic letters, and common symbols
-such as ★ ☆ ✓ ✗ ♥ ♪ ← → (a star rating needs no extra font; colour emoji such as ⭐ are not in it). `font: "builtin:pixel"`
+such as ★ ☆ ✓ ✗ ♥ ♪ ← → (a star rating needs no extra font; colour emoji such as ⭐ are not in it). The small web
+player of a playable ad has a Latin-only copy of it (see "Built-in fonts"). `font: "builtin:pixel"`
 is Press Start 2P (Latin only, for a retro look). Four more Latin faces come with the engine, listed under
 [Built-in fonts](#built-in-fonts). **No other font is built in.** A game that shows Chinese, Japanese,
 Korean, Thai, an Indic script or any other script DejaVu Sans lacks must ship a font that has it, as a `.ttf` file in the
@@ -52,6 +53,13 @@ of the error an unknown `builtin:` name gives.
 Latin coverage of the four extra faces includes the Spanish, French, German and Portuguese accents, `¿ ¡ ß ñ ç` and typographic
 quotes and dashes; none has Greek, Cyrillic, Hebrew or Arabic (Kalam also has Devanagari), so those characters fall back to
 DejaVu Sans, as for any font.
+
+**The small web player (playable ads) has a Latin-only DejaVu Sans.** The playable web player, built for size, embeds a copy of
+DejaVu Sans cut down to ASCII, Latin-1, Latin Extended-A, the punctuation of running text and a few symbols (arrows, check
+marks, stars, math signs; `engine/render/assets/fonts/web/README.txt` lists them). Greek, Cyrillic, Hebrew and Arabic are NOT
+drawn there: a character without a glyph draws as nothing and logs one warning per font, as anywhere. A playable ad in one of
+those scripts names a font of its own in `Text.font` and `localization.fallbackFonts`. The full web player, the desktop players
+and the editor have the whole DejaVu Sans.
 
 **They cost nothing for games that do not use them.** DejaVu Sans and Press Start 2P are inside every player; the other four
 are files that live in `factoria` and the editor. `factoria export` copies the files of the families a game names into

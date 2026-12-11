@@ -10,6 +10,16 @@
 #include <span>
 #include <string_view>
 
+// A web build (Emscripten) has no ray tracing: WebGL2 has no ray queries and no compute. The kernel blobs (about 190 KB of SPIR-V and
+// MSL in the wasm) are neither included nor linked there, `all_rt_kernels()` is empty and `find_rt_kernel` finds nothing, so the
+// callers answer "not available on this platform" as they do for a device without ray tracing.
+#if defined(__EMSCRIPTEN__)
+#define FA_RT_KERNELS_AVAILABLE 0
+#else
+#define FA_RT_KERNELS_AVAILABLE 1
+#endif
+
+#if FA_RT_KERNELS_AVAILABLE
 #include "shaders/rt/rt_ao.rt.h"
 #include "shaders/rt/rt_bake.rt.h"
 #include "shaders/rt/rt_gi.rt.h"
@@ -22,6 +32,7 @@
 #include "shaders/rt/rt_shadow_local.rt.h"
 #include "shaders/rt/rt_shadow_local_pack.rt.h"
 #include "shaders/rt/rt_shadow_pack.rt.h"
+#endif
 
 namespace fa::rt_kernels {
 
@@ -35,7 +46,13 @@ struct RtKernel {
     std::string_view mslSha256;           // of the .metal the msl text is
 };
 
+// True when this build carries the ray tracing kernels (every platform but the web).
+inline constexpr bool kAvailable = FA_RT_KERNELS_AVAILABLE != 0;
+
 inline std::span<const RtKernel> all_rt_kernels() {
+#if !FA_RT_KERNELS_AVAILABLE
+    return {};
+#else
     static const RtKernel kernels[] = {
         {"rt_probe", kRtProbeDxil, kRtProbeSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtProbeMsl), sizeof(kRtProbeMsl) - 1), kRtProbeDxcVersion,
@@ -75,6 +92,7 @@ inline std::span<const RtKernel> all_rt_kernels() {
          kRtPathtraceDxcVersion, kRtPathtraceHlslSha256, kRtPathtraceMslSha256},
     };
     return kernels;
+#endif
 }
 
 inline const RtKernel* find_rt_kernel(std::string_view name) {

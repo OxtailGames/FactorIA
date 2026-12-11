@@ -1,11 +1,13 @@
 // Machine-readable API description and TypeScript declarations. Both come from src/js/api.json (hand-written
 // signatures + docs) plus the component types reflected in TypeRegistry (so new components appear automatically).
 #include <algorithm>
+#include <atomic>
 #include <format>
 #include <set>
 
 #include "fa/core/deprecation.h"
 #include "fa/core/reflect.h"
+#include "script_api_override.h"
 #include "script_internal.h"
 
 namespace fa {
@@ -137,7 +139,10 @@ std::string jsdoc(const std::string& doc, const std::string& indent) {
     return indent + "/**\n" + body + indent + " */\n";
 }
 
+std::atomic<const Json*> g_api_override{nullptr};
+
 const Json& api_data() {
+    if (const Json* o = g_api_override.load(std::memory_order_acquire)) return *o;
     static Json data = [] {
         Json j = Json::parse(embedded_script("api.json"), nullptr, false);
         return j.is_discarded() ? Json::object() : j;
@@ -375,6 +380,11 @@ std::string emit_plugins(const std::vector<ScriptPlugin>& plugins) {
 
 }  // namespace
 
+ApiDataOverride::ApiDataOverride(Json data) {
+    g_api_override.store(new Json(std::move(data)), std::memory_order_release);
+}
+ApiDataOverride::~ApiDataOverride() { delete g_api_override.exchange(nullptr, std::memory_order_acq_rel); }
+
 std::string ScriptSystem::Impl::typescript_declarations(const ScriptSystem::SinceFn& since) const {
     const Json& data = api_data();
     std::string out;
@@ -537,6 +547,12 @@ Json ScriptSystem::Impl::api_manifest() const {
         }
     }
     out["modules"] = mods;
+    // A web player built for size carries no api.json (engine/script/CMakeLists.txt): say so instead of listing nothing.
+    if (!data.contains("modules"))
+        out["unavailable"] =
+            "This player was built without the description of the script API (the web player built for size, "
+            "FA_WEB_SIZE=ON), so `modules` is empty. Run `factoria api` or `factoria docs read scripting` on the "
+            "desktop tools for it.";
     out["components"] = TypeRegistry::global().describe_all();
     out["plugins"] = plugins_json();  // plugins.<name>.<function>(...args)
     out["lifecycle"] =

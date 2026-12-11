@@ -9,6 +9,10 @@
 #
 # The game also opens a WebSocket to a local echo server (platforms/web/ws-echo.mjs, started here) and one to a port nobody
 # listens on, and logs what the browser's WebSocket client did ("smoke ws: ..."); the smoke waits for those lines.
+# The game also seals a save with a rollback counter ({encrypt: true, rollback: true}), which needs the browser's secret store
+# (WebCrypto keys and counters in IndexedDB, engine/platform/src/secret_store_web.cpp): it logs "smoke secret: ok <n>" once the
+# store has answered twice (the counter is made, then raised). A build whose Closure Compiler renamed the keys of the JSON the
+# store's JavaScript and C++ exchange fails here with "smoke secret: failed ...".
 # The game also runs tools/cli/tests/determinism_probe.js (M91.3); its "FA_DET_HASH ..." console line (Math, 2D and 3D physics, nav)
 # must carry the hashes of tools/cli/tests/determinism_expected.txt, the committed values every desktop CI job compares with (scripts/det-hash-check.sh).
 #
@@ -77,15 +81,55 @@ export default class SmokeWs extends Behaviour {
   }
 }
 JS
+# The secret store (engine/platform/src/secret_store_web.cpp): a save sealed with a rollback counter. The first write of a name
+# answers "unavailable" while the browser makes the counter, so the script asks again every few frames. The second write raises
+# the counter (a readwrite transaction of the store). It logs what storage.get returns, so a store that answers wrong is seen.
+cat > "$work/game/scripts/smoke_secret.js" <<'JS'
+import { Behaviour, storage } from "factoria";
+
+export default class SmokeSecret extends Behaviour {
+  onStart() {
+    this.frame = 0;
+    this.step = 0;
+    this.last = "";
+  }
+  onUpdate() {
+    this.frame++;
+    if (this.step >= 2 || this.frame % 10 !== 0) return;
+    if (this.frame > 1500) {
+      this.step = 2;
+      console.log("smoke secret: failed " + this.last);
+      return;
+    }
+    try {
+      storage.set("smoke_sealed", { n: this.step + 7 }, { encrypt: true, rollback: true });
+    } catch (e) {
+      this.last = String(e && e.message ? e.message : e);
+      return;
+    }
+    const got = storage.get("smoke_sealed");
+    if (!got || got.n !== this.step + 7) {
+      this.step = 2;
+      console.log("smoke secret: failed read back " + JSON.stringify(got));
+      return;
+    }
+    console.log("smoke secret: step " + this.step + " ok " + got.n);
+    this.step++;
+    if (this.step === 2) console.log("smoke secret: ok " + got.n);
+  }
+}
+JS
 python3 - "$work/game" <<'PY'
 import json, sys
 game = sys.argv[1]
 project = json.load(open(game + "/factoria.json"))
 project["network"] = {"hosts": ["127.0.0.1"], "purpose": "The web smoke test talks to a local echo server."}
+project["storage"] = {"encryptionSecret": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 json.dump(project, open(game + "/factoria.json", "w"), indent=2)
 scene_path = game + "/scenes/main.scene.json"
 scene = json.load(open(scene_path))
 scene["entities"].append({"id": "smokeWs", "components": {"Script": {"path": "scripts/smoke_ws.js"}}})
+scene["entities"].append({"id": "smokeSecret", "components": {"Script": {"path": "scripts/smoke_secret.js"}}})
 json.dump(scene, open(scene_path, "w"), indent=2)
 PY
 node "$here/platforms/web/ws-echo.mjs" "$wsport" > "$work/ws-echo.log" 2>&1 &
@@ -128,7 +172,7 @@ set +e
 node "$here/platforms/web/smoke.mjs" "$dir" --timeout 90 --screenshot "$work/web-smoke.png" \
     --type hello --expect "smoke text: " --also "FA_DET_HASH " --also "smoke ws: open smoke.v1" --also "smoke ws: text hello" \
     --also "smoke ws: binary 1,2,3" --also "smoke ws: close 3001 true" \
-    --also "smoke ws: closed port error" --also "smoke ws: closed port close 1006 false" \
+    --also "smoke secret: ok 8" --also "smoke ws: closed port error" --also "smoke ws: closed port close 1006 false" \
     --allow-log "WebSocket connection to 'ws://127.0.0.1:$deadport/' failed" 2>&1 | tee "$work/console.log"
 smoke_status="${PIPESTATUS[0]}"
 set -e

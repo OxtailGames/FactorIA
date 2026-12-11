@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "test_host.h"
+#include "../src/script_api_override.h"
 #include "../src/script_storage.h"
 #include "fa/core/compress.h"
 #include "fa/core/image.h"
@@ -399,6 +400,21 @@ TEST_CASE("api manifest and typescript declarations") {
     CHECK(m["modules"].size() == 2);
     CHECK(m["components"].size() > 5);
     if (const char* out = std::getenv("FA_DTS_OUT")) std::ofstream(out) << dts;
+}
+
+TEST_CASE("api manifest: a player without api.json says so instead of listing nothing") {
+    TestHost h("api-unavailable");
+    REQUIRE(h.start());
+    {
+        const Json full = h.scripts.api_manifest();
+        CHECK_FALSE(full.contains("unavailable"));
+    }
+    const fa::ApiDataOverride none{Json::object()};
+    const Json m = h.scripts.api_manifest();
+    CHECK(m["modules"].empty());
+    REQUIRE(m.contains("unavailable"));
+    CHECK(m["unavailable"].get<std::string>().find("without the description of the script API") != std::string::npos);
+    CHECK(m["components"].size() > 5);  // the rest of the manifest is still there
 }
 
 // ======================================================================================================================
@@ -2165,6 +2181,15 @@ TEST_CASE("entity.tilemap: getTile and setTile read and write one tile in place"
     CHECK(m.find("3 x 2 map") != std::string::npos);
     m = ev_err(h, "world.find('flat').tilemap.setTile(0, 0, 'a')");
     CHECK(m.find("expects three numbers") != std::string::npos);
+    // The tile VALUE truncates (-0.5 is tile 0, it must not become -1 and erase the cell); only cell coordinates floor.
+    ev_ok(h, "world.find('flat').tilemap.setTile(0, 0, 5); world.find('flat').tilemap.setTile(0, 0, -0.5)");
+    CHECK(ev_ok(h, "world.find('flat').tilemap.getTile(0, 0)") == 0);
+    ev_ok(h, "world.find('flat').tilemap.setTile(0.9, 0.2, 4)");
+    CHECK(ev_ok(h, "world.find('flat').tilemap.getTile(0, 0)") == 4);
+    ev_ok(h, "world.find('flat').tilemap.setTile(0, 0, 0)");
+    // A coordinate far outside int is a plain "outside the map", not undefined behaviour.
+    CHECK(ev_ok(h, "world.find('flat').tilemap.getTile(1e30, -1e30)") == -1);
+    CHECK(ev_err(h, "world.find('flat').tilemap.setTile(1e30, 0, 1)").find("3 x 2 map") != std::string::npos);
     m = ev_err(h, "world.spawn({id: 'plain'}).tilemap");
     CHECK(m.find("has no Tilemap component") != std::string::npos);
     // Rows are accepted where a whole component is given (spawn, load), not by the `tiles` field setter: flat numbers only.

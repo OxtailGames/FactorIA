@@ -128,11 +128,12 @@ constexpr double kPacingSlackMs = 1.0;  // a fixed margin on top: the sleep ends
 
 }  // namespace
 
-void LatencyController::attach(gpu::Device* device, const VendorEnv& env, bool pacing) {
+void LatencyController::attach(gpu::Device* device, const VendorEnv& env, bool pacing, bool vendorSdks) {
     detach();
     device_ = device;
     env_ = env;
     pacingAllowed_ = pacing;
+    vendorSdks_ = vendorSdks;
     for (Slot& s : slots_) s = Slot{};
     reset_stats();
     apply();
@@ -155,7 +156,10 @@ LatencyController::Slot& LatencyController::slot(LatencyDriver d) {
     if (!s.probed) {
         s.probed = true;
         LatencyProvider* p = latency_provider(d);
-        if (!p) {
+        if (!vendorSdks_) {
+            // Upscalers (M89) cut: the vendor SDKs are not part of this player, none is loaded to ask.
+            s.probe.reason = "this player has no low-latency SDK (only the engine's own pacing).";
+        } else if (!p) {
             s.probe.reason = "no provider for this mode.";
         } else {
             s.probe = p->probe(env_);

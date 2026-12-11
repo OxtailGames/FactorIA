@@ -7,7 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <set>
+
+// miniz, as vendored by the Basis Universal encoder this library already links (the zip export uses it too).
+#define MINIZ_HEADER_FILE_ONLY
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include <encoder/basisu_miniz.h>
 
 #include "export_internal.h"
 #include "export_zip.h"
@@ -24,6 +31,7 @@ namespace fa::export_detail {
 namespace {
 
 constexpr const char* kShellPath = "platforms/web/shell.html";
+constexpr const char* kPlayablePath = "platforms/web/playable.html";
 
 // The two files of a web player in `dir`, or an Error naming what is missing.
 Result<WebPlayer> player_in(const stdfs::path& dir, const std::string& from) {
@@ -146,10 +154,106 @@ bool write_base64_of(std::ofstream& out, const stdfs::path& file) {
     return static_cast<bool>(out) && (in.eof() || !in.bad());
 }
 
+}  // namespace
+
+std::string web_deflate_raw(std::string_view data) {
+    if (data.empty()) return std::string("\x03\x00", 2);  // one empty final fixed block
+    std::size_t n = 0;
+    void* heap = buminiz::tdefl_compress_mem_to_heap(data.data(), data.size(), &n, buminiz::TDEFL_MAX_PROBES_MASK);
+    if (!heap) return {};
+    std::string out(static_cast<const char*>(heap), n);
+    std::free(heap);
+    return out;
+}
+
+namespace {
+
+// What packed_wasm_of knows about a wasm: `packed` is its raw deflate, null when deflate does not make it smaller (the page then
+// carries it as plain base64); `size` is the file's size before deflating.
+struct WasmPack {
+    bool known = false;  // false: not compressed yet (a planning call that found nothing kept)
+    std::shared_ptr<const std::string> packed;
+    std::uint64_t size = 0;
+};
+
+// The wasm of a single-file page, as raw deflate (what DecompressionStream('deflate-raw') and the page's own inflate read).
+// Strongest miniz setting; deterministic. The last result is kept, "does not shrink" included: the size check and the writer
+// both ask for it, and compressing a 10 MB wasm takes seconds. The cache key is the path, the size and a CRC32 of the content
+// (a same-size rebuild within one file-time tick of a coarse clock must not hit). With `compress` false (the editor's planning,
+// every two seconds on the UI thread) nothing is read or compressed: the kept result is returned when the file's size and time
+// still match it, and an unknown WasmPack otherwise.
+WasmPack packed_wasm_of(const stdfs::path& file, bool compress) {
+    static std::mutex lock;
+    static stdfs::path lastFile;
+    static std::uint64_t lastSize = 0, lastCrc = 0;
+    static stdfs::file_time_type lastTime;
+    static WasmPack last;  // known only once something was kept
+    std::error_code ec;
+    const std::uint64_t size = file_size_of(file);
+    const auto time = stdfs::last_write_time(os_path(file), ec);
+    if (!compress) {
+        std::lock_guard<std::mutex> guard(lock);
+        if (!ec && last.known && lastFile == file && lastSize == size && lastTime == time) return last;
+        return {};
+    }
+    auto data = read_file(file);
+    if (!data || data->empty()) return {true, nullptr, size};
+    const std::uint64_t crc = buminiz::mz_crc32(buminiz::mz_crc32(0, nullptr, 0),
+                                                reinterpret_cast<const unsigned char*>(data->data()), data->size());
+    std::lock_guard<std::mutex> guard(lock);
+    if (last.known && lastFile == file && lastSize == data->size() && lastCrc == crc) {
+        if (!ec) lastTime = time;
+        return last;
+    }
+    WasmPack result{true, nullptr, static_cast<std::uint64_t>(data->size())};
+    std::string packed = web_deflate_raw(*data);
+    if (!packed.empty() && packed.size() < data->size())
+        result.packed = std::make_shared<const std::string>(std::move(packed));
+    lastFile = file;
+    lastSize = data->size();
+    lastCrc = crc;
+    lastTime = ec ? stdfs::file_time_type{} : time;
+    last = result;
+    return result;
+}
+
 // Text that goes inside <script type="text/plain">: "</" would end the element.
 std::string script_safe(const std::string& text) { return replace_all(text, "</", "<\\/"); }
 
 }  // namespace
+
+std::string web_fill_page(const std::string& shell, const std::map<std::string, std::string>& values,
+                          std::vector<std::string>& unknown) {
+    return fill_page(shell, values, unknown);
+}
+bool web_write_base64_of(std::ofstream& out, const stdfs::path& file) { return write_base64_of(out, file); }
+bool web_write_wasm_block(std::ofstream& out, const stdfs::path& wasm) {
+    const WasmPack pack = packed_wasm_of(wasm, true);
+    if (!pack.packed) {
+        out << "<script type=\"application/octet-stream\" id=\"fa-wasm\">";  // plain base64: the page decodes it
+        return write_base64_of(out, wasm);
+    }
+    const std::string& packed = *pack.packed;
+    // data-size: the bytes after inflating (of the content that was compressed), so the page's own inflate allocates once and a
+    // damaged block is refused.
+    out << "<script type=\"application/octet-stream\" data-encoding=\"deflate-raw\" data-size=\"" << pack.size
+        << "\" id=\"fa-wasm\">";
+    for (std::size_t at = 0; at < packed.size(); at += static_cast<std::size_t>(kBase64Chunk)) {
+        const std::string enc =
+            base64_encode(packed.data() + at, std::min(packed.size() - at, static_cast<std::size_t>(kBase64Chunk)));
+        out.write(enc.data(), static_cast<std::streamsize>(enc.size()));
+    }
+    return static_cast<bool>(out);
+}
+std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm, bool compress) {
+    const WasmPack pack = packed_wasm_of(wasm, compress);
+    if (pack.known) return base64_length(pack.packed ? pack.packed->size() : pack.size);
+    // Not compressed yet (planning): a wasm deflates to about a third, so this is on the low side. It only has to keep a plan
+    // from refusing an export that fits; the check with the pack (compress = true) in the export is the one that refuses.
+    return base64_length(file_size_of(wasm) / 3);
+}
+std::string web_script_safe(const std::string& text) { return script_safe(text); }
+std::uint64_t web_file_size_of(const stdfs::path& p) { return file_size_of(p); }
 
 std::string web_single_file_name(const Project& p) {
     const std::string slug = slugify(p.name, '-');
@@ -207,7 +311,8 @@ bool wasm_uses_shared_memory(std::string_view wasm) {
     return false;
 }
 
-Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes) {
+Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes,
+                                   bool compress) {
     if (auto wasm = read_file(player.wasm); wasm && wasm_uses_shared_memory(*wasm))
         return err("export: singleFile: this web player uses threads (its wasm has a shared memory), and a browser "
                    "starts those only on a page served with the "
@@ -217,14 +322,23 @@ Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer
                    "the default web player of this FactorIA "
                    "(it uses no threads): `factoria setup players --platforms web`");
     const std::uint64_t jsBytes = file_size_of(player.js), wasmBytes = file_size_of(player.wasm);
-    const std::uint64_t playerPage = base64_length(jsBytes) + base64_length(wasmBytes);
+    // The wasm as the page carries it: deflated, base64. A plan (`compress` false: the editor's and the CLI's, which run on the UI
+    // thread) does not compress it, only estimates it or takes it from the last export; the export (`compress` true) counts it
+    // exactly, even when its pack could not be read (packBytes 0).
+    const std::uint64_t wasmPage = web_wasm_page_bytes(player.wasm, compress);
+    const std::uint64_t playerPage = base64_length(jsBytes) + wasmPage;
     const std::uint64_t page =
         playerPage > UINT64_MAX - base64_length(packBytes) ? UINT64_MAX : playerPage + base64_length(packBytes);
     constexpr std::uint64_t kPageOverhead = 64 * 1024;  // the page's own text, the favicon and the notices
     if (page != UINT64_MAX && page + kPageOverhead <= options.singleFileMaxBytes) return {};
-    std::string what = "the player is " + mb_text(jsBytes + wasmBytes) + " (" + mb_text(playerPage) + " as base64)";
+    std::string what = "the player is " + mb_text(jsBytes + wasmBytes) + " (" + mb_text(playerPage) +
+                       " in the page: the wasm deflated, as base64)";
     if (packBytes > 0)
         what += " and the game " + mb_text(packBytes) + " (" + mb_text(base64_length(packBytes)) + " as base64)";
+    if (!compress)
+        what += ". This is a plan: it estimates the wasm as a third of its file and leaves the game out, so the page "
+                "is usually bigger; "
+                "the export counts both exactly";
     return err("export: singleFile: the page would be about " + mb_text(page) + " but the limit is " +
                    mb_text(options.singleFileMaxBytes) + "; " + what + "; base64 makes every file a third bigger",
                "make the game smaller (docs/ASSETS.md, \"Import settings\": compress textures and audio), raise the "
@@ -278,7 +392,19 @@ Result<void> write_host_headers(const WebExportSettings& w, const stdfs::path& o
     return {};
 }
 
-Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot) {
+namespace {
+
+// "playable" or "full" from the bytes of a player's wasm: a player with no marker (built before it existed) is a full one.
+std::string wasm_profile(const stdfs::path& wasm, std::string* fingerprint = nullptr) {
+    const auto data = read_file(wasm);
+    if (!data) return "full";
+    if (fingerprint) *fingerprint = find_build_fingerprint(*data);
+    return find_build_profile(*data) == "playable" ? "playable" : "full";
+}
+
+}  // namespace
+
+Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot, bool wantPlayable) {
     std::error_code ec;
     if (!o.playerBinary.empty()) {
         stdfs::path given(o.playerBinary);
@@ -294,39 +420,79 @@ Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sou
                        "pass --player <folder> with factoria_player.js and factoria_player.wasm (the build tree's "
                        "player/ folder, or web/ of the FactorIA download)");
         }
-        return player_in(given, "explicit");
+        auto w = player_in(given, "explicit");
+        if (w.ok()) w->profile = wasm_profile(w->wasm);
+        return w;
     }
-    // Every web player there is, in the order of preference when they all match: the download's web/ next to factoria, a web
-    // build of the engine source (Emscripten, preset web-release) in the checkout factoria was built from, then the one
-    // `factoria setup players` installed. The first whose build fingerprint is this factoria's wins, so a checkout's fresh
-    // build is used before an installed player of an older release; when none matches the first found is returned and the
-    // export then stops on the mismatch (check_player_build).
+    // Every web player there is, in the order of preference when they all match: the download's web-playable/ and web/ next to
+    // factoria, a web build of the engine source (Emscripten, preset web-playable or web-release) in the checkout factoria was
+    // built from, then the ones `factoria setup players` installed. A player is full or playable by the profile written in its
+    // wasm (find_build_profile; no marker = full), not by its folder: a playable export (`wantPlayable`) takes the small
+    // players first and falls back to a full one (check_player_build warns that the page is then larger), and a web export
+    // never takes a small one, which lacks features the game may use. Among those that fit, the first whose build fingerprint is
+    // this factoria's wins, so a checkout's fresh build is used before an installed player of an older release. A playable export
+    // whose small players are all of another build takes a full player of THIS build (same larger-page warning) rather than a
+    // stale small one; it stops on the mismatch (check_player_build) only when no player at all has this factoria's fingerprint
+    // (then the first small player found is returned).
     std::vector<std::string> searched;
     std::vector<WebPlayer> found;
+    std::vector<std::string> fingerprints;
+    auto consider = [&](const stdfs::path& dir, const char* from) {
+        if (!has_player(dir)) return;
+        auto w = player_in(dir, from);
+        if (!w.ok()) return;
+        std::string fingerprint;
+        w->profile = wasm_profile(w->wasm, &fingerprint);
+        found.push_back(*w);
+        fingerprints.push_back(std::move(fingerprint));
+    };
     const stdfs::path exeDir = executable_dir();
-    if (has_player(exeDir / "web"))
-        if (auto w = player_in(exeDir / "web", "package"); w.ok()) found.push_back(*w);
-    searched.push_back(generic(exeDir / "web"));
+    for (const char* folder : {"web-playable", "web"}) consider(exeDir / folder, "package");
+    searched.push_back(generic(exeDir / (wantPlayable ? "web-playable" : "web")));
     if (!sourceRoot.empty())
-        for (const char* build : {"web-release", "web"})
-            if (const stdfs::path dir = stdfs::path(sourceRoot) / "build" / build / "player"; has_player(dir))
-                if (auto w = player_in(dir, "build"); w.ok()) found.push_back(*w);
-    if (const std::string installed = installed_player("web"); !installed.empty())
-        if (auto w = player_in(stdfs::path(installed).parent_path(), "installed"); w.ok()) found.push_back(*w);
-    searched.push_back("<FactorIA home>/players/<version>/web (`factoria setup players --platforms web`)");
-    searched.push_back(generic(stdfs::path(sourceRoot) / "build" / "web-release" / "player") +
-                       " (a web build of the engine source)");
+        for (const char* build : {"web-playable", "web-release", "web"})
+            consider(stdfs::path(sourceRoot) / "build" / build / "player", "build");
+    for (const char* kind : {"web-playable", "web"})
+        if (const std::string installed = installed_player(kind); !installed.empty())
+            consider(stdfs::path(installed).parent_path(), "installed");
+    searched.push_back(std::string("<FactorIA home>/players/<version>/") + (wantPlayable ? "web-playable" : "web") +
+                       " (`factoria setup players --platforms web`)");
+    searched.push_back(
+        generic(stdfs::path(sourceRoot) / "build" / (wantPlayable ? "web-playable" : "web-release") / "player") +
+        " (a web build of the engine source)");
     const std::string mine = build_fingerprint();
-    if (mine != "unknown")
-        for (const WebPlayer& w : found)
-            if (const auto data = read_file(w.wasm); data && find_build_fingerprint(*data) == mine) return w;
-    if (!found.empty()) return found.front();
-    return err(
-        "export: no web player found: factoria_player.js and factoria_player.wasm are not in " + join(searched, ", "),
-        "run `factoria setup players --platforms web` (the editor: Set up in the Export window) to install the "
-        "web player of this FactorIA "
-        "version, or build it with Emscripten (docs/design/BUILDING.md, preset web-release) and pass its player/ "
-        "folder with --player <folder>");
+    // The players of the profile asked for; a playable export with no small player takes the full ones.
+    std::vector<std::size_t> pool;
+    for (std::size_t i = 0; i < found.size(); ++i)
+        if ((found[i].profile == "playable") == wantPlayable) pool.push_back(i);
+    if (pool.empty() && wantPlayable)
+        for (std::size_t i = 0; i < found.size(); ++i) pool.push_back(i);
+    if (!pool.empty()) {
+        if (mine != "unknown") {
+            for (const std::size_t i : pool)
+                if (fingerprints[i] == mine) return found[i];
+            // No small player is of this build but a full one is: a playable export takes it (check_player_build warns that the
+            // page is larger) instead of stopping on a stale small player.
+            if (wantPlayable)
+                for (std::size_t i = 0; i < found.size(); ++i)
+                    if (found[i].profile != "playable" && fingerprints[i] == mine) return found[i];
+        }
+        return found[pool.front()];
+    }
+    if (!found.empty())  // only small players, for a web export
+        return err("export: the web player '" + generic(found.front().js) +
+                       "' is the small player of playable ads (profile playable), which a web export does not use: it "
+                       "lacks engine features the game may use",
+                   "run `factoria setup players --platforms web` for the full web player of this FactorIA version, "
+                   "build the preset web-release (docs/design/BUILDING.md) and pass its player/ folder with --player "
+                   "<folder>, or export a playable ad with --platform playable");
+    return err("export: no web player found: factoria_player.js and factoria_player.wasm are not in " +
+                   join(searched, ", "),
+               "run `factoria setup players --platforms web` (the editor: Set up in the Export window) to install the "
+               "web player of this FactorIA "
+               "version, or build it with Emscripten (docs/design/BUILDING.md, preset " +
+                   std::string(wantPlayable ? "web-playable" : "web-release") +
+                   ") and pass its player/ folder with --player <folder>");
 }
 
 namespace {
@@ -338,7 +504,7 @@ Result<void> write_single_file(const ExportOptions& options, const Project& p, c
     const stdfs::path packFile = outRoot / kPackFileName;
     const std::uint64_t packBytes = file_size_of(packFile);
     // Before anything big is read or built: the sizes are on disk.
-    if (auto r = check_web_single_file(options, player, packBytes); !r.ok()) return r;
+    if (auto r = check_web_single_file(options, player, packBytes, true); !r.ok()) return r;
 
     static const std::string kSlot = "{{inlineData}}";
     const std::size_t slot = shell.find(kSlot);
@@ -362,8 +528,9 @@ Result<void> write_single_file(const ExportOptions& options, const Project& p, c
     std::ofstream out(os_path(page), std::ios::binary | std::ios::trunc);
     if (!out) return err("export: cannot write " + generic(page));
     out.write(head.data(), static_cast<std::streamsize>(head.size()));
-    const std::pair<const char*, const stdfs::path*> parts[] = {
-        {"fa-wasm", &player.wasm}, {"fa-pak", &packFile}, {"fa-js", &player.js}};
+    if (!web_write_wasm_block(out, player.wasm) || !(out << "</script>\n"))
+        return err("export: cannot read " + generic(player.wasm) + " to inline it, or cannot write " + generic(page));
+    const std::pair<const char*, const stdfs::path*> parts[] = {{"fa-pak", &packFile}, {"fa-js", &player.js}};
     for (const auto& [id, file] : parts) {
         out << "<script type=\"application/octet-stream\" id=\"" << id << "\">";  // never run: the page decodes it
         if (!write_base64_of(out, *file))
@@ -399,9 +566,16 @@ Result<void> write_single_file(const ExportOptions& options, const Project& p, c
 }  // namespace
 
 Result<void> export_web(const ExportOptions& options, const Project& p, const WebPlayer& playerAsFound,
-                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report) {
+                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report,
+                        bool playable) {
     std::error_code ec;
     stdfs::create_directories(os_path(outRoot), ec);
+    PlayableTarget target;
+    if (playable) {
+        auto t = plan_playable(options, true);
+        if (!t.ok()) return t.error();
+        target = t.value();
+    }
     // export.protect (a --release export): the pack is encrypted and signed, and the player's wasm carries the keys.
     auto protection = prepare_protection(options, p, report);
     if (!protection.ok()) return protection.error();
@@ -459,14 +633,16 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
                 return err("export: cannot copy the web player " + generic(*f) + " to " + generic(outRoot) + ": " +
                            ec.message());
         }
-    const auto shell = bundled_read(kShellPath);
+    const char* const shellPath = playable ? kPlayablePath : kShellPath;
+    const auto shell = bundled_read(shellPath);
     if (!shell)
-        return err(std::string("export: the page template ") + kShellPath + " is not in this factoria",
+        return err(std::string("export: the page template ") + shellPath + " is not in this factoria",
                    "this build of factoria lacks the platforms/ folder: build it from a complete checkout, or use the "
                    "FactorIA download");
     // The tab's icon: the game's icon (factoria.json "icon") as a 64x64 favicon.png. Without one, or with an icon that cannot be read
     // (the warning says why), the page keeps an empty icon, so that a host without a favicon logs no 404.
     std::string favicon = "data:,";
+    std::string endCardIcon;  // playable: the icon of the end card, a 128 px PNG as a data: URL ("" = none)
     {
         std::vector<std::string> ignored;  // load_icon_image's remarks (not square, under 512 px) are about app icons
         auto icon = load_platform_icon(p, "web", ignored);
@@ -475,6 +651,10 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
                                       (icon.error().hint.empty() ? "" : ". " + icon.error().hint) +
                                       ". The page has no icon in the browser tab");
         } else if (!icon->empty()) {
+            if (playable && options.endCardIcon) {
+                const std::vector<std::uint8_t> big = encode_png(fit_image(*icon, 128, 1.0f, Color{0, 0, 0, 0}));
+                if (!big.empty()) endCardIcon = "data:image/png;base64," + base64_encode(big.data(), big.size());
+            }
             const Image small = fit_image(*icon, 64, 1.0f, Color{0, 0, 0, 0});
             const std::vector<std::uint8_t> png = encode_png(small);
             if (png.empty()) {
@@ -501,6 +681,7 @@ Result<void> export_web(const ExportOptions& options, const Project& p, const We
             "and a page opened from a file has no host: with allowedHosts set it does not start there, only from an "
             "allowed "
             "host. Export the normal web folder to get the header files");
+    if (playable) return write_playable_page(options, target, p, player, outRoot, *shell, favicon, endCardIcon, report);
     if (single) {
         return write_single_file(options, p, player, outRoot, *shell, favicon,
                                  report);  // the guard deletes the inlined copy

@@ -1,0 +1,55 @@
+#include "fa/runtime/command_features.h"
+
+#include <array>
+
+namespace fa {
+
+namespace {
+
+constexpr std::array kTable = {
+    // The development commands: session reports, layout and picture inspection, the input recorder, test runners.
+    CommandFeature{"game.screenshot", Feature::DevCommands},
+    CommandFeature{"input.record", Feature::DevCommands},
+    CommandFeature{"play.report", Feature::DevCommands},
+    CommandFeature{"play.sessions", Feature::DevCommands},
+    CommandFeature{"project.test", Feature::DevCommands},
+    CommandFeature{"render.inspect", Feature::DevCommands},
+    CommandFeature{"render.pick", Feature::DevCommands},
+    CommandFeature{"ui.check_layout", Feature::DevCommands},
+    // Compute shaders.
+    CommandFeature{"compute.", Feature::ComputeShaders},
+    // Songs and sound-effect patches synthesised at run time.
+    CommandFeature{"audio.music", Feature::GenerativeAudio},
+    CommandFeature{"audio.music_state", Feature::GenerativeAudio},
+    // The big-world streaming of M75 (floating origin, streamed cells).
+    CommandFeature{"world.", Feature::Terrain},
+    // 3D navigation (nav.find_tile_path(s) and nav.flow_field are 2D tile navigation and stay).
+    CommandFeature{"nav.bake", Feature::Physics3D},
+    CommandFeature{"nav.find_path", Feature::Physics3D},
+    CommandFeature{"nav.find_paths", Feature::Physics3D},
+    CommandFeature{"nav.info", Feature::Physics3D},
+    // The fake platform's controls and the services behind them.
+    CommandFeature{"platform.", Feature::PlatformServices},
+};
+
+}  // namespace
+
+std::span<const CommandFeature> command_features() { return std::span<const CommandFeature>(kTable); }
+
+bool command_feature_of(std::string_view name, Feature& out) {
+    const CommandFeature* best = nullptr;
+    for (const CommandFeature& e : kTable) {
+        if (e.name == name) {
+            out = e.feature;
+            return true;
+        }
+        if (e.name.back() == '.' && name.substr(0, e.name.size()) == e.name &&
+            (best == nullptr || e.name.size() > best->name.size()))
+            best = &e;
+    }
+    if (best == nullptr) return false;
+    out = best->feature;
+    return true;
+}
+
+}  // namespace fa

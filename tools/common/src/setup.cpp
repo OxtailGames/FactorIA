@@ -322,7 +322,9 @@ void register_setup_commands(CommandRegistry& registry) {
             "was used). "
             "`webplayer`: builds the web player "
             "from the checkout this factoria was built from (CMake preset web-release) into "
-            "build/web-release/player, where the web export looks first; uses an Emscripten SDK it finds "
+            "build/web-release/player, where the web export looks first (platforms [\"playable\"] builds the preset "
+            "web-playable, the "
+            "small player of playable ads, into build/web-playable/player instead); uses an Emscripten SDK it finds "
             "($EMSDK, emcc on PATH, .cache/emsdk, ~/emsdk) or fetches the pinned one (6.0.10, about 1 GB) "
             "into the checkout's .cache/emsdk; takes several minutes, so ask the user first; skipped when "
             "the player there is of this factoria's build. `cmake`: CMake 3.31 from Kitware (macOS only, for "
@@ -378,8 +380,8 @@ void register_setup_commands(CommandRegistry& registry) {
           "properties":{
             "component":{"type":"string","enum":["android","players","webplayer","cmake","xcode","appimage","shaders","vscode","ffmpeg","launcher","directstorage","streamline","xess","fidelityfx","dxc"],"description":"What to install: android (JDK + Android SDK), players (other platforms' factoria_player + mobile libraries), webplayer (builds the web player from the engine checkout), cmake (iOS export), xcode (guidance only), appimage (appimagetool + runtime for the Linux AppImage export; Linux x86_64 only), shaders (sokol-shdc, compiles custom materials), vscode (the script debugger extension for VS Code, Insiders, VSCodium and Cursor), ffmpeg (turns --record-video recordings into .mp4), launcher (the app that opens the editor, with the FactorIA icon), directstorage (the DirectStorage DLLs a Windows export ships with the game), streamline (NVIDIA Streamline: DLSS and Reflex DLLs), xess (Intel XeSS DLLs), fidelityfx (AMD FidelityFX FSR DLLs), dxc (Microsoft's DirectX Shader Compiler, only to edit the engine's ray tracing kernels; Windows and Linux x86_64)."},
             "acceptLicenses":{"type":"boolean","default":false,"description":"android, streamline, xess, fidelityfx: the user has read the license (setup.status components[].licenses) and agreed to it. Without it the install refuses with license_required. Never set it without asking the user."},
-            "platforms":{"type":"array","items":{"type":"string","enum":["windows","linux","macos","mobile","web"]},"description":"players: which players to install (default: every desktop OS but this one, plus the mobile libraries when this factoria has none next to it). \"web\" installs the web export's player (factoria_player.js + .wasm); every download carries it next to factoria, so it is only fetched when asked for."},
-            "force":{"type":"boolean","default":false,"description":"android, cmake, players, webplayer, ffmpeg, launcher, directstorage, streamline, xess, fidelityfx, dxc: install again even when it is found (a JDK or CMake that is already there is used otherwise)."}
+            "platforms":{"type":"array","items":{"type":"string","enum":["windows","linux","macos","mobile","web","playable"]},"description":"players: which players to install (default: every desktop OS but this one, plus the mobile libraries when this factoria has none next to it). \"web\" installs the web export's player (factoria_player.js + .wasm) and, when the release has it, the small player of playable ads (web-playable/); every download carries them next to factoria, so they are only fetched when asked for. webplayer: \"web\" (the default) builds the preset web-release, \"playable\" the preset web-playable (the small player platform playable uses); both can be given."},
+            "force":{"type":"boolean","default":false,"description":"android, cmake, players, webplayer, ffmpeg, launcher, directstorage, streamline, xess, fidelityfx, dxc: install again even when it is found (a JDK or CMake that is already there is used otherwise); webplayer: build again even when build/web-release/player (build/web-playable/player for platforms [\"playable\"]) is of this factoria's build."}
           }})");
         registry.add(info, [cache](const Json& args) {
             SetupInstallOptions o;

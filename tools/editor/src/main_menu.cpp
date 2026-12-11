@@ -5,6 +5,7 @@
 #include "fa/core/build_info.h"
 #include "fa/tooling/docs.h"
 #include "native_menu.h"
+#include "recent_projects.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -40,8 +41,8 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         "Recent Projects",
         [this] {
             std::vector<Item> items;
-            for (const std::string& r : recentProjects_)
-                items.push_back(menu::action(r, [this, r] { open_project(r); }));
+            for (std::size_t i = 0; i < recentProjects_.size() && i < kRecentProjectsInMenu; ++i)  // the wall shows all
+                items.push_back(menu::action(recentProjects_[i], [this, r = recentProjects_[i]] { open_project(r); }));
             return items;
         },
         !recentProjects_.empty()));
@@ -262,6 +263,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         toggle("Foliage tool", showFoliageTool_), "menu:foliagetool",
         "Paint or erase the instances of the selected Foliage with a brush on its terrain; one stroke is one undo step "
         "and every piece of a stroke rewrites the instances file"));
+    view.push_back(
+        with(toggle("Tilemap tool", showTilemapTool_), "menu:tilemaptool",
+             "Paint tiles or logic values on the selected Tilemap layer with a brush, line, rectangle, flood fill or "
+             "stamp; one stroke is one undo step"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
     view.push_back(

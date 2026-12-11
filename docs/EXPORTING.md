@@ -5,7 +5,7 @@ function is available to tools as `fa::export_project` (`fa/tooling/export.h`), 
 `project.export`, and in the editor as the **Export Game** item of the menu bar ([From the editor](#from-the-editor)).
 
 ```bash
-factoria export [project] --platform <linux|windows|macos|android|ios|web> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
+factoria export [project] --platform <linux|windows|macos|android|ios|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
                 [--player PATH] [--engine-root DIR | --mobile-dir DIR] [--allow-player-mismatch] [--allow-missing-plugins]
                 [--single-file [--single-file-max-mb N]] [--json]
 ```
@@ -39,6 +39,7 @@ gets `AI_CONTENT_DISCLOSURE.md` ([AI content disclosure](exporting/EXPORTING_CON
 - [Setting up and platform settings](exporting/EXPORTING_SETUP.md): Setting up this computer and the platform settings of factoria.json.
 - [Desktop](exporting/EXPORTING_DESKTOP.md): Linux, Windows and macOS exports: release build, packages, signing, Steam, Epic, GOG, itch.io, Microsoft and Mac App Store.
 - [Web](exporting/EXPORTING_WEB.md): The web export: player, serving, single file, hosting.
+- [Playable ads](exporting/EXPORTING_PLAYABLE.md): `--platform playable`: a playable ad page for ad networks (MRAID, end card, Install button, per-network calls).
 - [Mobile](exporting/EXPORTING_MOBILE.md): Mobile exports: prebuilt or source, Android and iOS export details.
 - [Uploading to stores and store page material](exporting/EXPORTING_STORES.md): Uploading to stores and the store page material.
 

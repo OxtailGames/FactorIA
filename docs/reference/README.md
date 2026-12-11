@@ -8,6 +8,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 
 ### [2D](components/2d.md)
 
+- [Animator](components/2d.md#animator): Plays animation clips: the skeletal clips of a skinned glTF model (the model of the MeshRenderer on the same entity, or `model`), or, when there is no glTF model, the keyframed 2D clips of `clips` (*.anim.json files that animate fields of this entity and its children: position, rotation.z, color.a, Sprite.region...). _Since 0.2.0._
 - [Bone2D](components/2d.md#bone2d): A bone of a 2D skeleton, on a plain entity of the hierarchy (docs/ANIMATION.md, "Bones and IK"). _Since 0.7.0._
 - [DistortionZone2D](components/2d.md#distortionzone2d): A rectangle that bends what is drawn behind it (heat haze, a shockwave, a force field, a lens): the picture under the area is displaced by a ripple, or by the pattern of a sprite material. _Since 0.34.0._
 - [GlobalIllumination2D](components/2d.md#globalillumination2d): Scene-wide 2D global illumination with radiance cascades: light bounces off coloured sprites, shapes and tiles, and emissive visuals (Sprite.emissive, Tilemap.emissive, Light2D discs) light the scene around them, with no baking. _Since 0.34.0._
@@ -30,7 +31,6 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 
 ### [3D](components/3d.md)
 
-- [Animator](components/3d.md#animator): Plays animation clips: the skeletal clips of a skinned glTF model (the model of the MeshRenderer on the same entity, or `model`), or, when there is no glTF model, the keyframed 2D clips of `clips` (*.anim.json files that animate fields of this entity and its children: position, rotation.z, color.a, Sprite.region...). _Since 0.2.0._
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
 - [Foliage](components/3d.md#foliage): Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. _Since 0.35.0._
 - [IK3D](components/3d.md#ik3d): 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). _Since 0.16.0._
@@ -634,6 +634,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`play.report`](commands/play.md#playreport): What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
 - [`play.sessions`](commands/play.md#playsessions): List the recent play sessions (recorded by the editor on Play .. Stop, or by play.auto), newest first.
 - [`play.to_test`](commands/play.md#playto_test-modifies-state): Turn a recorded play session into a factoria:test file: each click, tap, key or action becomes a step that waits until the game is still and checks what the player sees. _Since 0.49.0._
+- [`play.tune`](commands/play.md#playtune-modifies-state): Let bots tune a level: try values of numbers in your scenes and prefabs, play each combination with several seeds (play.auto) and report the win rate and time to win, and the values that fit your target. _Since 0.55.0._
 
 ### [project](commands/project.md)
 
@@ -664,6 +665,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.templates`](commands/project.md#projecttemplates): List the project templates `project.create` can start from.
 - [`project.test`](commands/project.md#projecttest-modifies-state): Run the project's JavaScript tests (tests/*.test.js) headless and return the report.
 - [`project.trust_status`](commands/project.md#projecttrust_status): Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it. _Since 0.40.0._
+- [`project.upgrade_check`](commands/project.md#projectupgrade_check): List what changes for this game when it moves to a newer engine version (read-only). _Since 0.55.0._
 - [`project.validate`](commands/project.md#projectvalidate): Check the whole project for errors: project file, scenes, assets, input bindings, scripts, feedback file.
 
 ### [publish](commands/publish.md)
@@ -716,6 +718,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`scene.format`](commands/scene.md#sceneformat-modifies-state): Rewrite scene and prefab files in the canonical compact layout, without loading them.
 - [`scene.get_entity`](commands/scene.md#sceneget_entity): Get one entity with every component field (including defaults and runtime values) and its revision.
 - [`scene.import_ascii`](commands/scene.md#sceneimport_ascii-modifies-state): Build a Tilemap level and the objects standing on it (coins, enemies, spawn points) from ASCII rows and a legend.
+- [`scene.import_map`](commands/scene.md#sceneimport_map-modifies-state): Import a Tiled (.tmx, .tmj) or LDtk (.ldtk) map into a scene file: Tilemap entities per layer, the objects as entities or prefab instances, collision and animation from the tilesets, LDtk auto-layer rules as Tilemap rules; importing an edited map again keeps what was changed in the engine. _Since 0.56.0._
 - [`scene.list_entities`](commands/scene.md#scenelist_entities): List entities (id, name, tags, components, revision) with optional filters.
 - [`scene.load`](commands/scene.md#sceneload-modifies-state): Replace the running scene with a scene file.
 - [`scene.paste_entities`](commands/scene.md#scenepaste_entities-modifies-state): Create the entities of a scene.copy_entities text in the running world. _Since 0.30.0._
@@ -730,8 +733,12 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin.auto_weights`](commands/scene.md#skinauto_weights-modifies-state): Write the skin's automatic weights out as explicit ones, to paint over with skin.set_weights. _Since 0.7.0._
 - [`skin.bind`](commands/scene.md#skinbind-modifies-state): Skin a Sprite to bones: add the SpriteSkin, name its bones and bind it at the pose they have now. _Since 0.7.0._
 - [`skin.set_weights`](commands/scene.md#skinset_weights-modifies-state): Paint the bone weights of chosen vertices: set, add or smooth. _Since 0.7.0._
+- [`tilemap.apply_rules`](commands/scene.md#tilemapapply_rules-modifies-state): Dress a Tilemap from its logic layer: evaluate Tilemap.rules over the whole map or a rectangle. _Since 0.56.0._
 - [`tilemap.cell_at`](commands/scene.md#tilemapcell_at): The cell of a Tilemap under a world point (orthogonal squares or isometric diamonds). _Since 0.3.0._
 - [`tilemap.cell_to_world`](commands/scene.md#tilemapcell_to_world): The world position of the centre of a Tilemap cell (orthogonal squares or isometric diamonds). _Since 0.3.0._
+- [`tilemap.check_rules`](commands/scene.md#tilemapcheck_rules): Check the rules of a Tilemap: what is wrong in them and what they never do. _Since 0.56.0._
+- [`tilemap.copy`](commands/scene.md#tilemapcopy): Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere. _Since 0.56.0._
+- [`tilemap.fill`](commands/scene.md#tilemapfill-modifies-state): Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value. _Since 0.56.0._
 - [`tilemap.generate`](commands/scene.md#tilemapgenerate-modifies-state): Generate a level from an example with Wave Function Collapse: a grid that only contains the patterns of the sample. _Since 0.17.0._
 - [`tilemap.generate_cancel`](commands/scene.md#tilemapgenerate_cancel-modifies-state): Drop a generation started with tilemap.generate_start and free its memory. _Since 0.17.0._
 - [`tilemap.generate_start`](commands/scene.md#tilemapgenerate_start-modifies-state): Check the arguments of tilemap.generate and start a generation that you advance yourself with tilemap.generate_step. _Since 0.17.0._
@@ -740,6 +747,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.retile`](commands/scene.md#tilemapretile-modifies-state): Re-tile every terrain cell of a Tilemap from its neighbours. _Since 0.16.0._
 - [`tilemap.set_terrains`](commands/scene.md#tilemapset_terrains-modifies-state): Set a Tilemap's autotile rules from a list or a rules file (as image.tileset.build writes them). _Since 0.16.0._
 - [`tilemap.set_tile`](commands/scene.md#tilemapset_tile-modifies-state): Change one tile of a Tilemap in the running scene, in place. _Since 0.3.0._
+- [`tilemap.set_tiles`](commands/scene.md#tilemapset_tiles-modifies-state): Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values. _Since 0.56.0._
+- [`tilemap.stamp`](commands/scene.md#tilemapstamp-modifies-state): Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated. _Since 0.56.0._
 - [`tilemap.terrains`](commands/scene.md#tilemapterrains): The autotile rules of a Tilemap: its terrains, their slots and how many cells belong to each. _Since 0.16.0._
 
 ### [screen](commands/screen.md)

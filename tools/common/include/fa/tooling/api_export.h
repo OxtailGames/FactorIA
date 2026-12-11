@@ -19,6 +19,9 @@ namespace fa {
 // "components", "commands" or "script". The unit test keeps the file complete (docs/design/ARCHITECTURE.md, conventions).
 inline constexpr const char* kApiSincePath = "tools/common/api_since.json";
 std::string api_since(std::string_view section, std::string_view key);
+// The whole section as a JSON object {key: since}, keys sorted (empty object for an unknown section): what the upgrade check
+// walks to list what was added between two versions.
+Json api_since_entries(std::string_view section);
 // "Since 0.1.3" or "Not released yet (on main after 0.1.6)".
 std::string api_since_label(const std::string& since);
 

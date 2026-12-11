@@ -8,6 +8,7 @@
 
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
+#include "fa/scene/component_features.h"
 
 namespace fa {
 
@@ -456,7 +457,8 @@ std::vector<WorldProblem> scatter_rule_problems(const ScatterRule& r) {
 }
 
 // ------------------------------------------------------------- reflection ----
-void register_world_components(TypeRegistry& r) {
+// Feature::Mesh3D: the levels of detail and the occlusion of meshes.
+static void register_mesh_world_components(TypeRegistry& r) {
     r.add<LodGroup>(
          "LodGroup",
          "The levels of detail of a model made of several meshes, and the far-away stand-in of a whole area. The "
@@ -579,7 +581,10 @@ void register_world_components(TypeRegistry& r) {
         .field("open", &OcclusionPortal::open,
                "true (default) = the portal lets the view through. false = shut (a closed door): the areas behind it "
                "are hidden. A script opens and closes it at run time.");
+}
 
+// Feature::Terrain
+static void register_terrain_components(TypeRegistry& r) {
     r.add<StreamingAnchor>(
          "StreamingAnchor",
          "Makes the world around this entity load and unload as it moves: a streamed scene is cut into cells (the "
@@ -828,6 +833,17 @@ void register_world_components(TypeRegistry& r) {
                "The random seed: the same rule and seed give the same instances. Default 1.")
         .field("terrain", &ScatterRule::terrain,
                "The entity with the Terrain to scatter on. Empty (default) = this entity's Terrain, or its parent's.");
+}
+
+void register_world_components(TypeRegistry& r, FeatureSet fs) {
+    if (feature_on(fs, Feature::Mesh3D))
+        register_mesh_world_components(r);
+    else
+        mark_feature_components_unavailable(r, Feature::Mesh3D);
+    if (feature_on(fs, Feature::Terrain))
+        register_terrain_components(r);
+    else
+        mark_feature_components_unavailable(r, Feature::Terrain);
 }
 
 }  // namespace fa

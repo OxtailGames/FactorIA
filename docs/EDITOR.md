@@ -18,6 +18,7 @@ The reference is split by topic (every heading keeps its name, so `docs.read edi
 - [Project, image, vector, sound and music panels](editor/EDITOR_PANELS.md): The asset panels: project, image, vector, sound and music.
 - [Lightmap, terrain, cells, scene settings and graph panels](editor/EDITOR_PANELS_WORLD.md): The world panels.
 - [Foliage tool](editor/EDITOR_FOLIAGE.md): The brush that paints and erases the instances of a Foliage.
+- [Tilemap tool](editor/EDITOR_TILEMAP.md): Painting the tiles and the logic values of a Tilemap layer in the viewport.
 - [Model, particles, animation and bone tools](editor/EDITOR_ANIMATION.md): The model, particles and animation panels and the bone tools.
 - [Testing the editor](editor/EDITOR_TESTING.md): The editor autotest: sections, environment variables and how to add a check.
 
@@ -27,7 +28,24 @@ Without a project the editor starts on the **Open or create a project** dialog (
 Project...). Type a path or press **Browse...** for the system's folder dialog (Windows, macOS; on Linux it needs
 `zenity` or `kdialog`): browsing to a project folder opens it at once. New projects go to `<Folder>/<Name>`; Folder
 starts at your Documents folder. Recent projects, and projects found in the current folder,
-are listed by name under the path; hover one to see its path.
+are listed by name under the path (Projects tab); hover one to see its path.
+
+### The My games tab
+
+The dialog's first tab is a wall of tiles, one per project (the recent ones and those found in the current folder; at most 36),
+newest first: a picture of where you left the game, its name (from `factoria.json`, else the folder's) and when you last opened
+it ("3 days ago"). **Click a tile** to open the project; **Play** on the tile opens it and starts Play once it is loaded (it asks
+the usual trust question first when the project needs it, and then does not play). A project whose folder is gone is not shown.
+With no projects yet the tab says so and the editor starts on the Projects tab.
+
+The picture is `.factoria/cover.png` (320 x 180) in the project, written by the editor from the last frame of the game when
+**Stop** ends a Play, when the project closes (opening another, File > Close) and when the scene is saved (at most once a minute).
+A frame that is one flat colour (a black screen before the scene drew) is never written, so it cannot replace a good cover; the
+editor does not write one when it quits. Without a cover the tile shows, in order, the project's `icon` (a picture inside the
+project folder), the picture that ended the newest session under `.factoria/sessions/`, and a generated tile: the initials of the
+name on a colour from the name. A picture that is damaged or over 32 MiB falls to the next one. The pictures are loaded as the
+tiles scroll into view (two per frame) and freed when the window closes. `.factoria/` is not part of the project's source: leave
+it out of version control (the scaffold's `.gitignore` already does).
 
 ### The Examples tab
 
@@ -51,7 +69,7 @@ paths). The download carries no examples, so the list comes from the GitHub rele
 The projects of the Projects tab no longer include a `~/FactorIA/examples` folder (no package creates one): a clone of the
 repository still lists its `examples/` when the editor starts in it.
 
-The recent list (up to 8, most recent first) lives in `~/.factoria/editor_recent.json`, outside the engine's install
+The recent list (up to 24, most recent first; File > Recent Projects shows the first 10) lives in `~/.factoria/editor_recent.json`, outside the engine's install
 folder, so it survives updates and reinstalls. The editor reads it once when it starts, even when it starts straight on
 a project (`factoria editor <dir>`, the restart after an update). Every time a project opens, the editor re-reads the
 file, puts that project first and writes the merge, so it never drops entries it did not show and two editors open at
@@ -59,7 +77,9 @@ once do not erase each other's history. Paths are compared normalised (absolute,
 listed once. A project whose folder has no `factoria.json` any more (deleted, or on a drive that is not mounted) is
 hidden from the dialog and from File > Recent Projects but stays in the file, and shows again when the folder comes back.
 When the list is full, such missing projects are the first to go, so they never push out projects that are still
-there. Otherwise only **Delete...** in the dialog removes a project from the list. The autotest never reads or writes the file.
+there. Otherwise only **Delete...** in the dialog removes a project from the list. The file stays a plain array of paths, so an older
+editor still reads it; when each project was last opened is kept next to it in `editor_recent_times.json` (path to seconds), which an
+older editor ignores. The autotest never reads or writes either file.
 
 The window title names the engine version and the open project, `FactorIA 0.1.3 — My Game` (just `FactorIA 0.1.3` on
 the Open or create a project dialog). The version is the one `factoria version` prints; the right end of the menu bar
@@ -209,6 +229,7 @@ Profiler stay closed). Two editors open at once share the file: the last one to 
 | Lightmap | (View > Lightmap, a window) bakes the scene's baked lights, its sky, its lit meshes and its light probes into lightmaps on a job thread: the bake options, a progress bar with the phase, Cancel, the pages, texels and probes of the result, a Show probes toggle for the probe gizmo and teaching errors; a finished bake sets `SceneSettings.lightmaps` as one undo step ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). |
 | Terrain tool | (View > Terrain tool, a tab next to Inspector) brushes on the selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut and fill holes; radius, strength, falloff, a cursor ring on the ground, `[` `]` for the radius; a stroke is one undo step and Save writes the terrain files ([Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). |
 | Foliage tool | (View > Foliage tool, a tab next to Inspector) a brush on the selected `Foliage`: add or remove instances (Ctrl swaps them), radius, density and mesh, Scatter all and Clear (it asks first), a cursor ring on the terrain; a stroke is one undo step, Esc takes it back ([Foliage tool](editor/EDITOR_FOLIAGE.md#foliage-tool)). |
+| Tilemap tool | (View > Tilemap tool, a tab next to Inspector) paints the selected `Tilemap` layer (a map's layers are listed in the panel): brush, line, rectangle, flood fill, eraser, picker (Alt+click), stamp and drag-select copy, a terrain brush, a palette of the tileset picture (click a tile, drag a block as a stamp, flips, animated and solid marks), and the `logic` layer with the names of `rules.values`; ghost tiles show the stroke before you release; a stroke is one undo step and Esc takes it back ([Tilemap tool](editor/EDITOR_TILEMAP.md)). |
 | Cells | (View > Cells, a window) edits the cells of a streamed world in Edit mode, where nothing streams by distance: load the cells around the camera or the ones you pick, see which have unsaved changes (also drawn as a grid in the viewport), unload, select a cell's root, and Save writes only the changed cells (an entity moved across a border goes to the other cell's file) ([Cells panel](editor/EDITOR_PANELS_WORLD.md#cells-panel)). |
 | Graph | (View > Graph, a window) the node graph of a material: nodes and links on a canvas, a searchable palette, a live lit preview (param sliders that change only the preview with Set as default, a Compare with the saved version, a compiler error painted on its node), the problems list, Save runs `material.graph.generate` ([Graph panel](editor/EDITOR_PANELS_WORLD.md#graph-panel)). |
 
@@ -247,7 +268,7 @@ in all (the oldest steps go first). A step is one of three kinds:
   a multi-selection, Duplicate, Cut and Paste (`scene.paste_entities`), dragging an entity onto another parent
   (`scene.set_parent`), creating a bone chain (`bones.create`), and a terrain edit (a brush stroke or
   `terrain.sculpt|paint|holes|generate` from the Console, the AI or MCP: `terrain.undo` / `terrain.redo`,
-  [Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). Undo of a set sets the old value of exactly the fields the edit
+  [Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). Tile edits are command steps too: `tilemap.set_tile`, `set_tiles`, `fill`, `stamp`, `paint_terrain` and `retile` (the tiles or the logic layer). Undo is ONE `tilemap.set_tiles` with the old value of every cell the edit changed (the neighbours a `paint_terrain` re-tiled too), so a 256x256 fill needs no copy of the scene; Redo runs the call again. `tilemap.apply_rules` is not covered yet. Undo of a set sets the old value of exactly the fields the edit
   named (a component the entity did not have is removed again), and Undo of a removed component adds it back with every field it
   had. Undo of a destroy pastes the entity back with its components and its whole subtree under the SAME ids, in the same parent
   and at the same sibling index, with the references that pointed at it from outside the subtree (a Joint, a UI target) set
@@ -473,7 +494,7 @@ The outline of the selected entity comes from the engine's own geometry (`fa/sce
 
 - a **Sprite** or **Shape2D** is its size box placed by `pivot` (a triangle with pivot `[0.5, 0.3333]` keeps its whole box around
   the entity); a **diamond** is outlined by its size box and, thinner, by its four tips; **Text** by the laid-out text box;
-  a **Tilemap** by `width` x `height` times `tileSize`, from its top-left corner (an isometric one by the box around its diamonds and the tile images; the editor has no tile painting tool, `tilemap.set_tile` and `scene.import_ascii` write the tiles);
+  a **Tilemap** by `width` x `height` times `tileSize`, from its top-left corner (an isometric one by the box around its diamonds and the tile images; the [Tilemap tool](editor/EDITOR_TILEMAP.md) paints the tiles, `tilemap.set_tiles` and `scene.import_ascii` write them from a script);
 - **rotation and scale** are applied: the outline and the click area are the turned box, not the box around it;
 - an entity with several visuals (a Sprite and a Text) is selectable on any of them, the highest `layer` wins;
 - **screen-space** items (`space: "screen"`, the HUD) are outlined and picked on the screen with their `anchor`, which

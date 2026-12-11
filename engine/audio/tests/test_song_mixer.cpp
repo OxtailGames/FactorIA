@@ -21,6 +21,7 @@
 #include "fa/audio/song_preview.h"
 #include "fa/audio/song_theory.h"
 #include "fa/audio/soundfont.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 
 using namespace fa;
@@ -819,6 +820,28 @@ TEST_CASE(
     CHECK(kit.tracks[0].notes == 2);
     CHECK(render(drums).clip.samples == kit.clip.samples);
 }
+
+#ifndef FA_FEATURES_FIXED
+TEST_CASE("soundfont: a player without the Soundfont feature answers the teaching error naming the track, and the file "
+          "is not read") {
+    Project p;
+    p.bytes("assets/audio/tiny.sf2", tiny_sf2());
+    Json j = song_of({{"keys", "x", "C4:1"}});
+    j["tracks"]["keys"]["instrument"] = Json("assets/audio/tiny.sf2#Test Sine");
+    // The full profile comes back when the scope ends, also when a REQUIRE throws.
+    struct Restore {
+        ~Restore() { set_player_features(FeatureSet::full()); }
+    };
+    REQUIRE(set_player_features(FeatureSet::full().without(Feature::Soundfont)));
+    const Restore restore;
+    const auto cut = try_render(j);
+    REQUIRE_FALSE(cut.ok());
+    CHECK(cut.error().message.find("not in this player") != std::string::npos);
+    CHECK(cut.error().message.find("keys") != std::string::npos);
+    CHECK(cut.error().message.find("tiny.sf2") != std::string::npos);
+    CHECK_FALSE(cut.error().hint.empty());
+}
+#endif
 
 TEST_CASE("soundfont: mistakes say which file, which track and how to fix them") {
     Project p;

@@ -5,7 +5,9 @@
 #include <fstream>
 #include <sstream>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
+#include "fa/core/reflect.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/serialize.h"
 
@@ -281,6 +283,18 @@ TEST_CASE("prefab.revert: teaching errors") {
     r = s.call("prefab.revert", Json{{"id", "a"}, {"component", "Transform"}, {"field", "/position/0"}});
     REQUIRE_FALSE(r.ok);
     CHECK(contains(error_text(r), "ONE field"));
+}
+
+TEST_CASE("prefab.revert: a component the profile left out gets the teaching error, not a did-you-mean") {
+    if (kFeaturesFixed) return;
+    Session s;
+    TypeRegistry::global().mark_unavailable("FakeCutComponent", Feature::Terrain);
+    const CommandResult r = s.call("prefab.revert", Json{{"id", "a"}, {"component", "FakeCutComponent"}});
+    TypeRegistry::global().unmark_unavailable("FakeCutComponent");
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.value("code", std::string()) == "feature_unavailable");
+    CHECK(contains(error_text(r), "FakeCutComponent is not in this player"));
+    CHECK_FALSE(contains(error_text(r), "Did you mean"));
 }
 
 TEST_CASE("prefab.apply: a field goes into the file and the other instances follow, keeping their own overrides") {

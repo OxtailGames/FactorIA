@@ -1,0 +1,661 @@
+<!doctype html>
+<!--
+  The page of a playable ad (`factoria export --platform playable`, M89). One file: nothing is fetched, nothing loads from the
+  network, the player and the game are inside it. These placeholders are replaced by the exporter:
+    {{title}}          the game's name, HTML-escaped
+    {{favicon}}        a data: URL of the game's icon (64 px), or data:, without one
+    {{networkMeta}}    <meta> tags (and, for Google, the one script tag its network requires) of the chosen ad network; empty without one
+    {{playableConfig}} the options as JSON for the <script id="fa-playable-config"> block (network, store URLs, end card, hint hand...)
+    {{inlineData}}     the <script type="application/octet-stream" id="fa-wasm|fa-pak|fa-js"> blocks of base64 and the notices block
+    {{wasmBytes}}, {{pakBytes}}  sizes of the wasm and the pack in bytes
+  The exporter removes this comment from the page it writes.
+
+  Two scripts follow the data. fa-playable-core is the wrapper's logic with no page in it (platforms/web/playable.test.mjs runs it in
+  Node against a fake mraid); the last script is the page: the loading screen, the end card, the install button, the hint hand, and
+  the player's start (the same contract as shell.html: createFactoriaPlayer, instantiateWasm, preRun, faFatal, faReady).
+
+  What the wrapper does, for every ad network (docs/exporting/EXPORTING_PLAYABLE.md):
+    - With mraid: waits for its ready event and isViewable() before starting the game, pauses on viewableChange(false), takes its size
+      from getMaxSize(), never calls expand, resize or close, and opens the store with mraid.open(url).
+    - Without it (or with the network named): the call of that network, ExitApi.exit() (Google), FbPlayableAd.onCTAClick() (Meta),
+      window.openAppStore() (TikTok), parent.postMessage('download','*') (Vungle), mraid.open (the MRAID networks); with no network
+      named, the first of Google, Meta, TikTok and MRAID that is there; else window.open(store URL), for a test in a browser.
+    - Audio waits for the first touch, the first touch never opens the store, the page fits any size and orientation, and
+      (Google) it uses no local storage.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+{{networkMeta}}
+<title>{{title}}</title>
+<link rel="icon" href="{{favicon}}">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1115; color: #e8eaf0;
+               font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { position: fixed; inset: 0; overscroll-behavior: none; -webkit-user-select: none; user-select: none;
+         -webkit-touch-callout: none; touch-action: none; }
+  #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none;
+            -webkit-tap-highlight-color: transparent; }
+  #screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 14px; padding: 24px; text-align: center; background: #0f1115; z-index: 2; }
+  #screen[hidden] { display: none; }
+  #name { font-size: clamp(20px, 5vw, 34px); font-weight: 600; margin: 0; }
+  #bar { width: min(420px, 80vw); height: 8px; border-radius: 4px; background: #262b36; overflow: hidden; }
+  #fill { height: 100%; width: 0; background: #4f9dff; transition: width .15s linear; }
+  #status { color: #9aa3b5; font-size: 14px; min-height: 1.4em; }
+  #error { max-width: min(560px, 90vw); padding: 14px 16px; border-radius: 8px; background: #3a1a1f; color: #ffd9de;
+           border: 1px solid #7a2c38; text-align: left; white-space: pre-wrap; word-break: break-word; }
+  #error[hidden] { display: none; }
+  .btn { padding: 12px 26px; border-radius: 999px; border: 0; background: #2fbf71; color: #fff; font: inherit; font-weight: 700;
+         cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  #fa-install { position: absolute; right: calc(env(safe-area-inset-right, 0px) + 12px);
+                bottom: calc(env(safe-area-inset-bottom, 0px) + 10vh); z-index: 3; padding: 8px 18px; font-size: 14px;
+                box-shadow: 0 2px 8px rgba(0, 0, 0, .45); }
+  #fa-end { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center;
+            justify-content: center; gap: 14px; padding: 24px; text-align: center; background: rgba(8, 10, 14, .82); }
+  #fa-end-icon { width: 96px; height: 96px; border-radius: 22%; object-fit: cover; }
+  #fa-end-title { font-size: clamp(22px, 6vw, 38px); font-weight: 700; margin: 0; }
+  #fa-end-text { color: #c4cad8; max-width: min(460px, 86vw); margin: 0; }
+  #fa-end .btn { font-size: 20px; padding: 14px 40px; }
+  #fa-hint { position: absolute; z-index: 3; width: 64px; height: 64px; margin: -8px 0 0 -26px; pointer-events: none;
+             animation: fa-tap 1.1s ease-in-out infinite; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .5)); }
+  @keyframes fa-tap { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-6px, -10px) scale(.88); } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="screen">
+  <h1 id="name">{{title}}</h1>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="status">Loading...</div>
+  <div id="error" hidden></div>
+</div>
+<svg id="fa-hint" viewBox="0 0 64 64" hidden aria-hidden="true"><path d="M26 6a5 5 0 0 1 10 0v26l4-1a5 5 0 0 1 6 3l1 2 3-1a5 5 0 0 1 6 4l1 3 2-1a5 5 0 0 1 5 5v10c0 9-7 16-16 16H34c-6 0-10-3-13-8L12 41a5 5 0 0 1 8-5l6 8z" fill="#fff" stroke="#222" stroke-width="2"/></svg>
+<button id="fa-install" class="btn" type="button" hidden></button>
+<div id="fa-end" hidden>
+  <img id="fa-end-icon" alt="" hidden>
+  <h2 id="fa-end-title"></h2>
+  <p id="fa-end-text"></p>
+  <button id="fa-end-install" class="btn" type="button"></button>
+</div>
+<script type="application/json" id="fa-playable-config">{{playableConfig}}</script>
+{{inlineData}}<script id="fa-playable-core">
+(function (global) {
+  'use strict';
+  // What each ad network gets: how the store is opened and what else it expects. '' is a page for no network in particular.
+  var NETWORKS = {
+    '': { install: 'auto' },
+    google: { install: 'exitapi', noStorage: true },
+    meta: { install: 'fb' },
+    tiktok: { install: 'tiktok' },
+    vungle: { install: 'vungle', complete: true },
+    mintegral: { install: 'mintegral', ready: true, gameEnd: true },
+    applovin: { install: 'mraid' },
+    unity_ads: { install: 'mraid' },
+    ironsource: { install: 'mraid', noTimer: true },
+    moloco: { install: 'auto' }
+  };
+  var CALL_GRACE_MS = 1000;  // playable.install() counts as the player's own for this long after a touch
+
+  function create(env) {
+    var win = env.win, cfg = env.config || {}, ui = env.ui;
+    var now = env.now || function () { return Date.now(); };
+    var later = env.setTimeout || function (fn, ms) { return win.setTimeout(fn, ms); };
+    var net = Object.prototype.hasOwnProperty.call(NETWORKS, cfg.network || '') ? NETWORKS[cfg.network || ''] : NETWORKS[''];
+    var st = { started: false, ended: false, paused: false, interactions: 0, lastTouch: -1e9, touchOpen: false, installs: 0, timerSet: false, pendingInstall: null };
+    var audio = { open: false, ctxs: [] };
+
+    function warn(text) { if (win.console && win.console.warn) win.console.warn('[playable] ' + text); }
+
+    // ---- audio: a context starts suspended and runs only after the first touch (and while the ad is viewable)
+    function audioActive() { return audio.open && !st.paused; }
+    function syncAudio() {
+      audio.ctxs.forEach(function (e) {
+        try {
+          if (audioActive()) e.resume();
+          else if (e.ctx.state === 'running') e.ctx.suspend();
+        } catch (x) { /* a closed context */ }
+      });
+    }
+    function gateAudio() {
+      var Orig = win.AudioContext || win.webkitAudioContext;
+      if (!Orig || cfg.audioAfterTouch === false) return;
+      function Gated(a, b) {
+        var ctx = new Orig(a, b);
+        var entry = { ctx: ctx, resume: ctx.resume.bind(ctx) };
+        ctx.resume = function () { return audioActive() ? entry.resume() : Promise.resolve(); };
+        audio.ctxs.push(entry);
+        if (!audioActive() && ctx.state === 'running') { try { ctx.suspend(); } catch (e) { /* ignored */ } }
+        return ctx;
+      }
+      Gated.prototype = Orig.prototype;
+      win.AudioContext = Gated;
+      if (win.webkitAudioContext) win.webkitAudioContext = Gated;
+    }
+    // ---- Google forbids local storage: the names are built so that this text holds no storage call of its own
+    function blockStorage() {
+      var mem = {};
+      var store = {
+        getItem: function (k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; },
+        setItem: function (k, v) { mem[k] = String(v); },
+        removeItem: function (k) { delete mem[k]; },
+        clear: function () { mem = {}; },
+        key: function (i) { return Object.keys(mem)[i] || null; }
+      };
+      Object.defineProperty(store, 'length', { get: function () { return Object.keys(mem).length; } });
+      ['local', 'session'].forEach(function (kind) {
+        try { Object.defineProperty(win, kind + 'Storage', { configurable: true, get: function () { return store; } }); }
+        catch (e) { /* the page keeps the real one: reported by the export */ }
+      });
+    }
+
+    // ---- start: with mraid, only once it is ready and the ad is viewable
+    function sizeFromMraid() {
+      var m = win.mraid;
+      if (!m || !m.getMaxSize || !ui.setSize) return;
+      var s = m.getMaxSize();
+      if (s && s.width > 0 && s.height > 0) ui.setSize(s.width, s.height);
+    }
+    function pause(p) {
+      if (!st.started || st.paused === p) return;
+      st.paused = p;
+      syncAudio();
+      if (ui.setPaused) ui.setPaused(p);
+    }
+    function whenReady(start) {
+      var m = win.mraid;
+      function go() {
+        if (st.started) return;
+        st.started = true;
+        start();
+      }
+      if (!m) { go(); return; }
+      function onViewable(v) {
+        if (v) { if (!st.started) go(); else pause(false); }
+        else pause(true);
+      }
+      function afterReady() {
+        sizeFromMraid();
+        if (m.addEventListener) {
+          m.addEventListener('viewableChange', onViewable);
+          m.addEventListener('sizeChange', sizeFromMraid);
+        }
+        if (m.isViewable && !m.isViewable()) return;  // viewableChange(true) starts it
+        go();
+      }
+      if (m.getState && m.getState() === 'loading' && m.addEventListener) m.addEventListener('ready', afterReady);
+      else afterReady();
+    }
+
+    // ---- the store
+    function pickUrl() {
+      var ua = env.userAgent || (win.navigator && win.navigator.userAgent) || '';
+      var touchMac = /Macintosh/.test(ua) && win.navigator && win.navigator.maxTouchPoints > 1;
+      var ios = /iPhone|iPad|iPod/.test(ua) || touchMac;
+      var android = /Android/.test(ua);
+      if (ios) return cfg.iosUrl || cfg.storeUrl || '';
+      if (android) return cfg.androidUrl || cfg.storeUrl || '';
+      return cfg.storeUrl || cfg.androidUrl || cfg.iosUrl || '';
+    }
+    function tryCall(how, url) {
+      switch (how) {
+        case 'exitapi':
+          if (win.ExitApi && typeof win.ExitApi.exit === 'function') { win.ExitApi.exit(); return 'exitapi'; }
+          break;
+        case 'fb':
+          if (win.FbPlayableAd && typeof win.FbPlayableAd.onCTAClick === 'function') { win.FbPlayableAd.onCTAClick(); return 'fb'; }
+          break;
+        case 'tiktok':
+          if (typeof win.openAppStore === 'function') { win.openAppStore(); return 'tiktok'; }
+          break;
+        case 'mintegral':
+          if (typeof win.install === 'function') { win.install(); return 'mintegral'; }
+          break;
+        case 'vungle':
+          if (win.parent && win.parent !== win && typeof win.parent.postMessage === 'function') {
+            win.parent.postMessage('download', '*');
+            return 'vungle';
+          }
+          break;
+        case 'mraid':
+          if (win.mraid && typeof win.mraid.open === 'function' && url) { win.mraid.open(url); return 'mraid'; }
+          break;
+      }
+      return '';
+    }
+    function openStore() {
+      var url = pickUrl();
+      var order = net.install === 'auto' ? ['exitapi', 'fb', 'tiktok', 'mraid'] : [net.install];
+      for (var i = 0; i < order.length; i++) {
+        var used = tryCall(order[i], url);
+        if (used) return used;
+      }
+      if (url && typeof win.open === 'function') { win.open(url, '_blank'); return 'window.open'; }
+      warn('no store URL: pass storeUrl (or iosUrl and androidUrl) to the export');
+      return '';
+    }
+    // `source` is "button" (the player pressed Install) or "script" (playable.install()). The first touch never opens the store: a
+    // button pressed by it (the end card shown before any touch, whose pointerdown is touch 1 and whose click follows) is ignored. A
+    // script's call comes from the frame loop, which is not a user gesture (a browser may block window.open there): it counts only
+    // just after a touch that is not the first one, and it is queued; gesture() runs it at the end of that touch (pointerup, click
+    // or keyup), inside the gesture. A fast tap can end (pointerup, click) before the frame loop runs the script: the call then finds
+    // the touch already over, and the store opens at once, still inside the browser's activation from that tap (the one second of
+    // CALL_GRACE_MS since the touch is the limit), instead of waiting for an end of touch that may come much later.
+    function run() {
+      st.installs++;
+      return openStore();
+    }
+    function install(source) {
+      if (source === 'script') {
+        if (st.interactions < 2 || now() - st.lastTouch > CALL_GRACE_MS) {
+          warn('playable.install() ignored: call it from the handler of a touch, after the first one');
+          return '';
+        }
+        if (!st.touchOpen) return run();
+        st.pendingInstall = now();
+        return 'queued';
+      }
+      if (st.interactions < 2) return '';  // the first touch never opens the store
+      return run();
+    }
+    // The end of a touch (pointerup, click, keyup): runs the install a script asked for within the last second.
+    function gesture() {
+      st.touchOpen = false;
+      if (st.pendingInstall === null) return '';
+      var asked = st.pendingInstall;
+      st.pendingInstall = null;
+      if (now() - asked > CALL_GRACE_MS) {
+        warn('playable.install() dropped: the touch ended more than a second after the call');
+        return '';
+      }
+      return run();
+    }
+
+    // ---- the ad's own moments
+    function end(result) {
+      if (st.ended) return;
+      st.ended = true;
+      if (ui.hideHint) ui.hideHint();
+      if (ui.hideInstallButton) ui.hideInstallButton();
+      if (ui.showEndCard) ui.showEndCard(result || 'won');
+      if (net.complete && win.parent && win.parent !== win && typeof win.parent.postMessage === 'function')
+        win.parent.postMessage('complete', '*');
+      if (net.gameEnd && typeof win.gameEnd === 'function') win.gameEnd();
+    }
+    function gameStarted() {
+      if (net.ready && typeof win.gameReady === 'function') win.gameReady();
+      if (ui.showHint && cfg.hint && cfg.hint.enabled !== false && st.interactions === 0) ui.showHint();
+    }
+    function touch() {
+      st.interactions++;
+      st.lastTouch = now();
+      st.touchOpen = true;
+      if (st.interactions === 1) {
+        audio.open = true;
+        syncAudio();
+        if (ui.hideHint) ui.hideHint();
+        if (cfg.installButton !== false && !st.ended && ui.showInstallButton) ui.showInstallButton();
+        if (cfg.maxSeconds > 0 && !net.noTimer && !st.timerSet) {
+          st.timerSet = true;
+          later(function () { end('timeout'); }, cfg.maxSeconds * 1000);
+        }
+      }
+    }
+
+    if (net.noStorage) blockStorage();
+    gateAudio();
+    return {
+      state: st, whenReady: whenReady, touch: touch, gesture: gesture, end: end, install: install, gameStarted: gameStarted, pause: pause,
+      storeUrl: pickUrl
+    };
+  }
+
+  global.FaPlayable = { create: create, NETWORKS: NETWORKS };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+(function () {
+  'use strict';
+  var cfg = JSON.parse(document.getElementById('fa-playable-config').textContent);
+  var WASM_BYTES = parseInt('{{wasmBytes}}', 10) || 0;
+  var PAK_BYTES = parseInt('{{pakBytes}}', 10) || 0;
+
+  var screenEl = document.getElementById('screen');
+  var fillEl = document.getElementById('fill');
+  var statusEl = document.getElementById('status');
+  var errorEl = document.getElementById('error');
+  var canvas = document.getElementById('canvas');
+  var hintEl = document.getElementById('fa-hint');
+  var installEl = document.getElementById('fa-install');
+  var endEl = document.getElementById('fa-end');
+  var failed = false;
+  var endCard = cfg.endCard || {};
+  var buttonText = endCard.buttonText || 'Install';
+
+  // ---- pausing: the player's frame loop is held while the ad is not viewable, and the page says it is hidden (the player pauses
+  // its audio and its game on that, like in a background tab)
+  var realRaf = window.requestAnimationFrame, held = [], paused = false;
+  window.requestAnimationFrame = function (cb) {
+    if (paused) { held.push(cb); return 0; }
+    return realRaf.call(window, cb);
+  };
+  function setHidden(h) {
+    try {
+      if (h) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'hidden'; } });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return true; } });
+      } else {
+        delete document.visibilityState;
+        delete document.hidden;
+      }
+      document.dispatchEvent(new Event('visibilitychange'));
+    } catch (e) { /* the frame loop is held anyway */ }
+  }
+
+  // The hidden attribute, set as an attribute: the hint is an <svg>, whose elements have no .hidden property, so `el.hidden = false`
+  // would leave the attribute (and the [hidden] rule that hides it) in place.
+  function setShown(el, on) {
+    if (on) el.removeAttribute('hidden');
+    else el.setAttribute('hidden', '');
+  }
+
+  var ui = {
+    setPaused: function (p) {
+      paused = p;
+      if (!p) { var q = held; held = []; q.forEach(function (cb) { realRaf.call(window, cb); }); }
+      setHidden(p);
+    },
+    setSize: function (w, h) {
+      document.body.style.width = w + 'px';
+      document.body.style.height = h + 'px';
+      window.dispatchEvent(new Event('resize'));
+    },
+    showHint: function () {
+      var hint = cfg.hint || {};
+      hintEl.style.left = Math.round((typeof hint.x === 'number' ? hint.x : 0.5) * 100) + '%';
+      hintEl.style.top = Math.round((typeof hint.y === 'number' ? hint.y : 0.65) * 100) + '%';
+      setShown(hintEl, true);
+    },
+    hideHint: function () { setShown(hintEl, false); },
+    showInstallButton: function () { setShown(installEl, true); },
+    hideInstallButton: function () { setShown(installEl, false); },
+    showEndCard: function () { setShown(endEl, true); }
+  };
+  installEl.textContent = buttonText;
+  document.getElementById('fa-end-install').textContent = buttonText;
+  document.getElementById('fa-end-title').textContent = endCard.title || document.title;
+  var textEl = document.getElementById('fa-end-text');
+  textEl.textContent = endCard.text || '';
+  textEl.hidden = !endCard.text;
+  if (endCard.icon) {
+    var iconEl = document.getElementById('fa-end-icon');
+    iconEl.src = endCard.icon;
+    iconEl.hidden = false;
+  }
+
+  var core = window.FaPlayable.create({ win: window, config: cfg, ui: ui });
+  // What the game's scripts say (playable.end, playable.install): the player calls this.
+  window.faPlayable = function (kind, result) {
+    if (kind === 'end') core.end(result);
+    else if (kind === 'install') core.install('script');
+  };
+  function buy() {
+    if (core.state.interactions === 0) core.touch();  // a click that no pointerdown came before is the first touch too
+    core.install('button');
+  }
+  installEl.addEventListener('click', buy);
+  document.getElementById('fa-end-install').addEventListener('click', buy);
+
+  // A touch is the first thing the page counts; the capture phase on the window sees it before the player and its audio unlock.
+  var touchEvents = window.PointerEvent ? ['pointerdown', 'keydown'] : ['touchstart', 'mousedown', 'keydown'];
+  // A key held down repeats keydown: only the first press is a touch.
+  touchEvents.forEach(function (name) { window.addEventListener(name, function (e) { if (!(e && e.repeat)) core.touch(); }, true); });
+  // The end of a touch is where a store that playable.install() asked for opens (still inside the player's gesture).
+  var endEvents = window.PointerEvent ? ['pointerup', 'click', 'keyup'] : ['touchend', 'mouseup', 'click', 'keyup'];
+  endEvents.forEach(function (name) { window.addEventListener(name, function () { core.gesture(); }); });
+  document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('mousedown', function () { canvas.focus(); });
+
+  function showError(text) {
+    if (failed) return;
+    failed = true;
+    screenEl.hidden = false;
+    document.getElementById('bar').hidden = true;
+    statusEl.textContent = 'The game could not start.';
+    errorEl.textContent = text;
+    errorEl.hidden = false;
+    if (window.console) console.error(text);
+  }
+  function hasWebGL2() {
+    try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; }
+  }
+  function takeBase64(id) {
+    var el = document.getElementById(id);
+    var text = el.textContent;
+    el.textContent = '';  // the page holds the bytes once, not the text as well
+    var STEP = 1 << 20;   // characters per atob call (a multiple of 4)
+    var len = text.length;
+    var pad = text.charAt(len - 1) === '=' ? (text.charAt(len - 2) === '=' ? 2 : 1) : 0;
+    var out = new Uint8Array(len / 4 * 3 - pad), at = 0;
+    for (var i = 0; i < len; i += STEP) {
+      var bin = atob(text.substring(i, Math.min(len, i + STEP)));
+      for (var j = 0; j < bin.length; j++) out[at++] = bin.charCodeAt(j);
+    }
+    return out;
+  }
+
+  // fa-inflate:begin
+  // Raw deflate (RFC 1951) to bytes: the fallback for a browser with no DecompressionStream (old WebViews). Our own code, tested
+  // in Node against the exporter's output (platforms/web/inflate.test.mjs). `outLen` is the size after inflating (data-size).
+  function faInflate(src, outLen) {
+    var out = new Uint8Array(outLen), op = 0, ip = 0, buf = 0, cnt = 0;
+    function bad(why) { throw new Error('The game data in this page is damaged (' + why + ').'); }
+    function bits(n) {
+      while (cnt < n) {
+        if (ip >= src.length) bad('it ends too early');
+        buf |= src[ip++] << cnt;
+        cnt += 8;
+      }
+      var v = buf & ((1 << n) - 1);
+      buf >>>= n;
+      cnt -= n;
+      return v;
+    }
+    // A canonical Huffman code: how many codes of each length, and the symbols in code order.
+    function build(lens, n) {
+      var count = new Uint16Array(16), sym = new Uint16Array(n), offs = new Uint16Array(16), i;
+      for (i = 0; i < n; i++) count[lens[i]]++;
+      count[0] = 0;
+      for (i = 1; i < 15; i++) offs[i + 1] = offs[i] + count[i];
+      for (i = 0; i < n; i++) if (lens[i]) sym[offs[lens[i]]++] = i;
+      return { count: count, sym: sym };
+    }
+    function decode(h) {
+      var code = 0, first = 0, index = 0;
+      for (var len = 1; len < 16; len++) {
+        code |= bits(1);
+        var c = h.count[len];
+        if (code - c < first) return h.sym[index + (code - first)];
+        index += c;
+        first = (first + c) << 1;
+        code <<= 1;
+      }
+      bad('a bad code');
+    }
+    var LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    var LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    var DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    var DE = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    function codes(lit, dist) {
+      for (;;) {
+        var s = decode(lit);
+        if (s < 256) {
+          if (op >= outLen) bad('more bytes than expected');
+          out[op++] = s;
+        } else if (s === 256) {
+          return;
+        } else {
+          s -= 257;
+          if (s > 28) bad('a bad length');
+          var len = LB[s] + bits(LE[s]), d = decode(dist);
+          if (d > 29) bad('a bad distance');
+          var dd = DB[d] + bits(DE[d]);
+          if (dd > op || op + len > outLen) bad('a bad copy');
+          for (var k = 0; k < len; k++, op++) out[op] = out[op - dd];
+        }
+      }
+    }
+    var fixed = null, last, i, n;
+    do {
+      last = bits(1);
+      var type = bits(2);
+      if (type === 0) {
+        buf = 0; cnt = 0;  // the rest of the byte is dropped (bits() never reads a byte it does not need)
+        if (ip + 4 > src.length) bad('it ends too early');
+        n = src[ip] | (src[ip + 1] << 8);
+        if ((n ^ 0xffff) !== (src[ip + 2] | (src[ip + 3] << 8))) bad('a bad stored block');
+        ip += 4;
+        if (ip + n > src.length || op + n > outLen) bad('a bad stored block');
+        out.set(src.subarray(ip, ip + n), op);
+        ip += n; op += n;
+      } else if (type === 1) {
+        if (!fixed) {
+          var fl = new Uint8Array(288);
+          for (i = 0; i < 288; i++) fl[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+          fixed = { lit: build(fl, 288), dist: build(new Uint8Array(30).fill(5), 30) };
+        }
+        codes(fixed.lit, fixed.dist);
+      } else if (type === 2) {
+        var nlen = bits(5) + 257, ndist = bits(5) + 1, ncode = bits(4) + 4;
+        var order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15], lens = new Uint8Array(320);
+        for (i = 0; i < ncode; i++) lens[order[i]] = bits(3);
+        var lc = build(lens, 19);
+        lens = new Uint8Array(320);
+        for (i = 0; i < nlen + ndist;) {
+          var sym = decode(lc), rep = 1, val = 0;
+          if (sym < 16) {
+            lens[i++] = sym;
+            continue;
+          }
+          if (sym === 16) { if (i === 0) bad('a bad code length'); val = lens[i - 1]; rep = 3 + bits(2); }
+          else if (sym === 17) rep = 3 + bits(3);
+          else rep = 11 + bits(7);
+          if (i + rep > nlen + ndist) bad('a bad code length');
+          while (rep--) lens[i++] = val;
+        }
+        codes(build(lens.subarray(0, nlen), nlen), build(lens.subarray(nlen, nlen + ndist), ndist));
+      } else {
+        bad('a bad block');
+      }
+    } while (!last);
+    if (op !== outLen) bad('fewer bytes than expected');
+    return out;
+  }
+
+  // The bytes of an inline block: base64, and for the wasm raw deflate inside it (data-encoding="deflate-raw", data-size = the size
+  // after inflating). The browser's DecompressionStream does it when it has one (and when it fails); faInflate otherwise.
+  function takeBlock(id) {
+    var el = document.getElementById(id);
+    var encoding = el.getAttribute('data-encoding'), size = parseInt(el.getAttribute('data-size') || '0', 10);
+    var bytes = takeBase64(id);
+    if (!encoding) return Promise.resolve(bytes);
+    if (encoding !== 'deflate-raw') return Promise.reject(new Error('This page uses a data encoding this version cannot read (' + encoding + ').'));
+    // Deflate cannot expand a byte to more than 1032: a size over that, or none, is a damaged page (and would allocate for nothing).
+    if (!(size > 0) || size > bytes.length * 1032) return Promise.reject(new Error('The game data in this page is damaged (its size does not fit).'));
+    var viaScript = function () { return faInflate(bytes, size); };
+    if (typeof DecompressionStream !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') {
+      return new Promise(function (resolve, reject) {
+        setTimeout(function () { try { resolve(viaScript()); } catch (e) { reject(e); } }, 30);  // lets the page paint first
+      });
+    }
+    try {  // a browser that has DecompressionStream but not 'deflate-raw' throws here
+      return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().then(
+        function (b) {
+          if (b.byteLength !== size) throw new Error('The game data in this page is damaged (it is not the size it should be).');
+          return new Uint8Array(b);
+        }, viaScript);
+    } catch (e) {
+      return new Promise(function (resolve, reject) { try { resolve(viaScript()); } catch (e2) { reject(e2); } });
+    }
+  }
+  // fa-inflate:end
+  function decodeLater(id) {
+    return new Promise(function (resolve, reject) {
+      setTimeout(function () { try { resolve(takeBlock(id)); } catch (e) { reject(e); } }, 30);
+    });
+  }
+
+  function load() {
+    if (!hasWebGL2()) {
+      showError('This device cannot run WebGL 2, which the game draws with.');
+      return;
+    }
+    if (typeof WebAssembly !== 'object') {
+      showError('This device is too old to run the game (it has no WebAssembly).');
+      return;
+    }
+    statusEl.textContent = 'Unpacking...';
+    var wasmP = decodeLater('fa-wasm');
+    var pakP = wasmP.then(function () { return decodeLater('fa-pak'); });
+    var scriptP = pakP.then(function () {
+      return new Promise(function (resolve, reject) {
+        setTimeout(function () {
+          try {
+            var s = document.createElement('script');
+            s.src = URL.createObjectURL(new Blob([takeBase64('fa-js')], { type: 'text/javascript' }));
+            s.onload = resolve;
+            s.onerror = function () { reject(new Error('Could not start the player script inside this page.')); };
+            document.head.appendChild(s);
+          } catch (e) { reject(e); }
+        }, 30);
+      });
+    });
+    Promise.all([wasmP, pakP, scriptP]).then(function (r) {
+      var wasm = r[0], pak = r[1];
+      statusEl.textContent = 'Starting...';
+      fillEl.style.width = '100%';
+      return createFactoriaPlayer({
+        canvas: canvas,
+        instantiateWasm: function (imports, done) {
+          WebAssembly.instantiate(wasm, imports).then(function (res) {
+            wasm = null;
+            done(res.instance, res.module);
+          }, function (e) {
+            showError('Could not start the game: its code did not compile on this device.\n' + (e && e.message ? e.message : e));
+          });
+          return {};
+        },
+        preRun: [function (mod) {
+          mod.FS.writeFile('/game.pak', pak, { canOwn: true });
+          pak = null;
+        }],
+        print: function (t) { if (window.console) console.log(t); },
+        printErr: function (t) { if (window.console) console.warn(t); },
+        faFatal: showError,
+        faBlocked: showError,
+        faReady: function () {
+          if (failed) return;
+          screenEl.hidden = true;
+          canvas.focus();
+          core.gameStarted();
+        },
+        onAbort: function (what) {
+          showError('The game stopped because of an unexpected error' + (what ? ' (' + what + ')' : '') + '.');
+        }
+      });
+    }).catch(function (e) {
+      showError('Could not unpack or start the game.\n' + (e && e.message ? e.message : String(e)));
+    });
+  }
+
+  // With mraid, nothing is unpacked before the ad is ready and viewable.
+  core.whenReady(load);
+})();
+</script>
+</body>
+</html>

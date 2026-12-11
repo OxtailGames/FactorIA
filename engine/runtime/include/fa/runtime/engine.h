@@ -345,6 +345,10 @@ public:
     bool hold_render_scale(double scale, std::string* error);
     // JSON dump of the world for AIs: entities, components, physics, logs, errors.
     Json state(const Json& query = Json::object());
+    // Runs the rule layers (Tilemap.rules, M102) of the world once, as each fixed step does before the physics step: every Tilemap
+    // with `auto` rules whose logic layer changed since the last pass is dressed again around the changes. A caller that edits a
+    // world without playing (the editor after a command) calls it; returns the number of evaluations it ran.
+    int update_tile_rules();
 
     const ProjectSettings& project() const;
     const EngineConfig& config() const;

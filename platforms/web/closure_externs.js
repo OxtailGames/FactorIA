@@ -1,0 +1,29 @@
+/**
+ * @fileoverview Names the page (platforms/web/shell.html) and the engine's JS share, for Closure Compiler (the web-playable
+ * preset, CMake option FA_WEB_SIZE): Closure renames every property it cannot see used from outside, and a renamed
+ * property breaks the page. The names the page sets on the module object or reads from it, the file-system call of the
+ * pack, and the IME state the page looks at (window.faText.el, engine/platform/src/ime_web.cpp). A name the page starts to
+ * use needs a line here. Not part of the build of any other player.
+ * @externs
+ */
+
+/** @type {!Object} */
+var faPageContract;
+
+faPageContract.faFatal;     // Module.faFatal(message): the game cannot start
+faPageContract.faBlocked;   // Module.faBlocked(message, address): export.web does not let the game run
+faPageContract.faReady;     // Module.faReady(): the game draws, the loading screen goes away
+faPageContract.writeFile;   // mod.FS.writeFile('/game.pak', ...) in preRun
+faPageContract.canOwn;      // the { canOwn: true } option of that call: the file system keeps the buffer instead of copying it
+faPageContract.faText;      // window.faText: the hidden input of the engine IME
+faPageContract.el;          // window.faText.el
+
+// The wasm exports the engine's EM_JS code calls as Module._name (engine/platform/src/*_web.cpp, sokol_audio): the glue sets
+// them under quoted names, so the unquoted reads must not be renamed.
+faPageContract._fa_web_save_restored;
+faPageContract._fa_web_http_done;
+faPageContract._fa_web_ws_ready;
+faPageContract._fa_web_ime_event;
+faPageContract._fa_web_lifecycle;
+faPageContract._fa_web_secret_done;
+faPageContract._fa_web_audio_pull;

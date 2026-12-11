@@ -8,7 +8,8 @@
     {{favicon}}    favicon.png (made from the game's icon), or data:, when the game has none
   A single-file export (project.export {singleFile:true}) puts the three files inside the page instead: the inlineData placeholder
   (once, just before the page's script) becomes <script type="application/octet-stream" id="fa-wasm|fa-pak|fa-js"> blocks of
-  base64 (the browser never runs them; the page decodes them) and a text/plain block fa-notices with the engine's licenses, and
+  base64 (the wasm block deflated first: data-encoding="deflate-raw", data-size = its size after inflating; the browser never runs them;
+  the page decodes them) and a text/plain block fa-notices with the engine's licenses, and
   favicon becomes a data: URL. The script below finds the blocks and uses them instead of downloading.
   Next to it: factoria_player.js (Emscripten, MODULARIZE=1, EXPORT_NAME=createFactoriaPlayer), factoria_player.wasm and
   game.pak. The page downloads the wasm and the pack with progress, writes the pack to /game.pak in the module's file
@@ -142,6 +143,142 @@
     return out;
   }
 
+  // fa-inflate:begin
+  // Raw deflate (RFC 1951) to bytes: the fallback for a browser with no DecompressionStream (old WebViews). Our own code, tested
+  // in Node against the exporter's output (platforms/web/inflate.test.mjs). `outLen` is the size after inflating (data-size).
+  function faInflate(src, outLen) {
+    var out = new Uint8Array(outLen), op = 0, ip = 0, buf = 0, cnt = 0;
+    function bad(why) { throw new Error('The game data in this page is damaged (' + why + ').'); }
+    function bits(n) {
+      while (cnt < n) {
+        if (ip >= src.length) bad('it ends too early');
+        buf |= src[ip++] << cnt;
+        cnt += 8;
+      }
+      var v = buf & ((1 << n) - 1);
+      buf >>>= n;
+      cnt -= n;
+      return v;
+    }
+    // A canonical Huffman code: how many codes of each length, and the symbols in code order.
+    function build(lens, n) {
+      var count = new Uint16Array(16), sym = new Uint16Array(n), offs = new Uint16Array(16), i;
+      for (i = 0; i < n; i++) count[lens[i]]++;
+      count[0] = 0;
+      for (i = 1; i < 15; i++) offs[i + 1] = offs[i] + count[i];
+      for (i = 0; i < n; i++) if (lens[i]) sym[offs[lens[i]]++] = i;
+      return { count: count, sym: sym };
+    }
+    function decode(h) {
+      var code = 0, first = 0, index = 0;
+      for (var len = 1; len < 16; len++) {
+        code |= bits(1);
+        var c = h.count[len];
+        if (code - c < first) return h.sym[index + (code - first)];
+        index += c;
+        first = (first + c) << 1;
+        code <<= 1;
+      }
+      bad('a bad code');
+    }
+    var LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    var LE = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    var DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    var DE = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    function codes(lit, dist) {
+      for (;;) {
+        var s = decode(lit);
+        if (s < 256) {
+          if (op >= outLen) bad('more bytes than expected');
+          out[op++] = s;
+        } else if (s === 256) {
+          return;
+        } else {
+          s -= 257;
+          if (s > 28) bad('a bad length');
+          var len = LB[s] + bits(LE[s]), d = decode(dist);
+          if (d > 29) bad('a bad distance');
+          var dd = DB[d] + bits(DE[d]);
+          if (dd > op || op + len > outLen) bad('a bad copy');
+          for (var k = 0; k < len; k++, op++) out[op] = out[op - dd];
+        }
+      }
+    }
+    var fixed = null, last, i, n;
+    do {
+      last = bits(1);
+      var type = bits(2);
+      if (type === 0) {
+        buf = 0; cnt = 0;  // the rest of the byte is dropped (bits() never reads a byte it does not need)
+        if (ip + 4 > src.length) bad('it ends too early');
+        n = src[ip] | (src[ip + 1] << 8);
+        if ((n ^ 0xffff) !== (src[ip + 2] | (src[ip + 3] << 8))) bad('a bad stored block');
+        ip += 4;
+        if (ip + n > src.length || op + n > outLen) bad('a bad stored block');
+        out.set(src.subarray(ip, ip + n), op);
+        ip += n; op += n;
+      } else if (type === 1) {
+        if (!fixed) {
+          var fl = new Uint8Array(288);
+          for (i = 0; i < 288; i++) fl[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+          fixed = { lit: build(fl, 288), dist: build(new Uint8Array(30).fill(5), 30) };
+        }
+        codes(fixed.lit, fixed.dist);
+      } else if (type === 2) {
+        var nlen = bits(5) + 257, ndist = bits(5) + 1, ncode = bits(4) + 4;
+        var order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15], lens = new Uint8Array(320);
+        for (i = 0; i < ncode; i++) lens[order[i]] = bits(3);
+        var lc = build(lens, 19);
+        lens = new Uint8Array(320);
+        for (i = 0; i < nlen + ndist;) {
+          var sym = decode(lc), rep = 1, val = 0;
+          if (sym < 16) {
+            lens[i++] = sym;
+            continue;
+          }
+          if (sym === 16) { if (i === 0) bad('a bad code length'); val = lens[i - 1]; rep = 3 + bits(2); }
+          else if (sym === 17) rep = 3 + bits(3);
+          else rep = 11 + bits(7);
+          if (i + rep > nlen + ndist) bad('a bad code length');
+          while (rep--) lens[i++] = val;
+        }
+        codes(build(lens.subarray(0, nlen), nlen), build(lens.subarray(nlen, nlen + ndist), ndist));
+      } else {
+        bad('a bad block');
+      }
+    } while (!last);
+    if (op !== outLen) bad('fewer bytes than expected');
+    return out;
+  }
+
+  // The bytes of an inline block: base64, and for the wasm raw deflate inside it (data-encoding="deflate-raw", data-size = the size
+  // after inflating). The browser's DecompressionStream does it when it has one (and when it fails); faInflate otherwise.
+  function takeBlock(id) {
+    var el = document.getElementById(id);
+    var encoding = el.getAttribute('data-encoding'), size = parseInt(el.getAttribute('data-size') || '0', 10);
+    var bytes = takeBase64(id);
+    if (!encoding) return Promise.resolve(bytes);
+    if (encoding !== 'deflate-raw') return Promise.reject(new Error('This page uses a data encoding this version cannot read (' + encoding + ').'));
+    // Deflate cannot expand a byte to more than 1032: a size over that, or none, is a damaged page (and would allocate for nothing).
+    if (!(size > 0) || size > bytes.length * 1032) return Promise.reject(new Error('The game data in this page is damaged (its size does not fit).'));
+    var viaScript = function () { return faInflate(bytes, size); };
+    if (typeof DecompressionStream !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') {
+      return new Promise(function (resolve, reject) {
+        setTimeout(function () { try { resolve(viaScript()); } catch (e) { reject(e); } }, 30);  // lets the page paint first
+      });
+    }
+    try {  // a browser that has DecompressionStream but not 'deflate-raw' throws here
+      return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().then(
+        function (b) {
+          if (b.byteLength !== size) throw new Error('The game data in this page is damaged (it is not the size it should be).');
+          return new Uint8Array(b);
+        }, viaScript);
+    } catch (e) {
+      return new Promise(function (resolve, reject) { try { resolve(viaScript()); } catch (e2) { reject(e2); } });
+    }
+  }
+  // fa-inflate:end
+
   // Downloads `url` with progress. `expected` is the size the exporter wrote into the page (0: unknown); the server's
   // Content-Length wins when it sends one (a compressed response has none that matches, so the page's size is preferred).
   function download(url, expected, onProgress) {
@@ -205,7 +342,7 @@
       var decodeLater = function (id) {
         return new Promise(function (resolve, reject) {
           setTimeout(function () {
-            try { resolve(takeBase64(id)); } catch (e) { reject(e); }
+            try { resolve(takeBlock(id)); } catch (e) { reject(e); }
           }, 30);
         });
       };

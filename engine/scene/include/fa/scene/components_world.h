@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/typed_array.h"
@@ -164,6 +165,6 @@ std::vector<WorldProblem> foliage_problems(const Foliage& f);
 std::vector<WorldProblem> scatter_rule_problems(const ScatterRule& r);
 
 // Registers the components above (components.cpp calls it).
-void register_world_components(TypeRegistry& registry);
+void register_world_components(TypeRegistry& registry, FeatureSet fs = player_features());
 
 }  // namespace fa

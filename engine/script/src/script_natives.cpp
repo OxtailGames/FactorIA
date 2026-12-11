@@ -9,13 +9,16 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
+#include <span>
 #include <sstream>
 
 #include "fa/audio/audio.h"
 #include "fa/audio/sfx.h"
 #include "fa/core/crypto.h"
 #include "fa/core/deprecation.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/js_capability_scan.h"
@@ -49,6 +52,7 @@
 #include "fa/scene/autotile.h"
 #include "fa/scene/tilemap.h"
 #include "fa/ui/ui.h"
+#include "fa/script/native_features.h"
 #include "debugger_internal.h"
 #include "script_internal.h"
 
@@ -194,6 +198,14 @@ const TypeInfo* find_type(JSContext* ctx, const std::string& name, JSValue* exc)
                     "warning shows once)");
     }
     if (!t) {
+        // A component the player's profile left out (a RigidBody3D in the small player) exists in the full player: say that it is
+        // not in this one, with the same words as the scene loader, and do not suggest a similar name.
+        if (const auto gone = reg.find_unavailable(name)) {
+            *exc = throw_err(ctx, feature_unavailable_error(gone->name, gone->feature,
+                                                            "the script call that names the component '" + name + "'")
+                                      .to_string());
+            return nullptr;
+        }
         const std::string sug = reg.suggest(name);
         // The closest names by edit distance (case-insensitive), nearest first, so a wrong guess still shows where to look.
         std::vector<std::pair<std::size_t, std::string>> ranked;
@@ -1730,7 +1742,7 @@ NATIVE(isTouching) {  // (entity, x, y, z, tolerance)
     Vec3 d{static_cast<float>(arg_num(ctx, argc, argv, 1)), static_cast<float>(arg_num(ctx, argc, argv, 2)),
            static_cast<float>(arg_num(ctx, argc, argv, 3))};
     Physics& ph = I->host->physics();
-    if (W.get<RigidBody3D>(e) || W.get<Collider3D>(e))
+    if (feature_on(player_features(), Feature::Physics3D) && (W.get<RigidBody3D>(e) || W.get<Collider3D>(e)))
         return JS_NewBool(ctx, ph.is_touching3d(W, e, d, static_cast<float>(arg_num(ctx, argc, argv, 4, 0.05))));
     return JS_NewBool(ctx, ph.is_touching2d(W, e, {d.x, d.y}, static_cast<float>(arg_num(ctx, argc, argv, 4, 2.0))));
 }
@@ -2617,6 +2629,20 @@ NATIVE(bounds) {  // (entity) -> [x, y, w, h] | null
 
 // Tilemap tile access of entity.tilemap: (entity, col, row[, tile]). The array of `tiles` is neither copied to JS nor
 // replaced: one element changes in place (see set_tilemap_tile).
+// A cell coordinate or tile value from a script number: floored and clamped before the cast (a double outside int is
+// undefined behaviour), NaN reads as 0. Far outside any map, so the cell is "outside" and the call says so.
+int cell_arg(double d) {
+    if (!(d == d)) return 0;
+    return static_cast<int>(std::floor(std::clamp(d, -2.0e9, 2.0e9)));
+}
+
+// A tile VALUE from a script number: truncated toward zero (-0.5 is 0, not -1, which would erase the cell; only a cell
+// coordinate floors) and clamped like cell_arg. NaN reads as 0.
+int tile_value_arg(double d) {
+    if (!(d == d)) return 0;
+    return static_cast<int>(std::trunc(std::clamp(d, -2.0e9, 2.0e9)));
+}
+
 Tilemap* script_tilemap(Impl* I, JSContext* ctx, Entity e, JSValue* exc) {
     Tilemap* tm = I->host->world().get<Tilemap>(e);
     if (!tm)
@@ -2632,8 +2658,7 @@ NATIVE(tileGet) {  // (entity, col, row) -> tile value (index + flag bits), -1 =
     JSValue exc = JS_UNDEFINED;
     Tilemap* tm = script_tilemap(I, ctx, e, &exc);
     if (!tm) return exc;
-    const int col = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 1, 0))),
-              row = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 2, 0)));
+    const int col = cell_arg(arg_num(ctx, argc, argv, 1, 0)), row = cell_arg(arg_num(ctx, argc, argv, 2, 0));
     return JS_NewInt32(ctx, tilemap_tile_at(*tm, tilemap_size(*tm), col, row));
 }
 
@@ -2678,8 +2703,8 @@ NATIVE(tileCellToWorld) {  // (entity, col, row) -> [x, y]: the WORLD position o
     JSValue exc = JS_UNDEFINED;
     Tilemap* tm = script_tilemap(I, ctx, e, &exc);
     if (!tm) return exc;
-    const Vec2 local = tilemap_cell_center(*tm, static_cast<int>(std::floor(arg_num(ctx, argc, argv, 1, 0))),
-                                           static_cast<int>(std::floor(arg_num(ctx, argc, argv, 2, 0))));
+    const Vec2 local =
+        tilemap_cell_center(*tm, cell_arg(arg_num(ctx, argc, argv, 1, 0)), cell_arg(arg_num(ctx, argc, argv, 2, 0)));
     const Vec3 w = W.world_matrix(e).transform_point({local.x, local.y, 0.0f});
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(ctx, a, 0, float_to_js(ctx, w.x));
@@ -2695,12 +2720,42 @@ NATIVE(tileSet) {  // (entity, col, row, tile) -> void; throws when outside the 
     if (!tm) return exc;
     const double c = arg_num(ctx, argc, argv, 1, 0), r = arg_num(ctx, argc, argv, 2, 0),
                  v = arg_num(ctx, argc, argv, 3, -1);
-    if (!set_tilemap_tile(*tm, static_cast<int>(std::floor(c)), static_cast<int>(std::floor(r)), static_cast<int>(v))) {
+    if (!set_tilemap_tile(*tm, cell_arg(c), cell_arg(r), tile_value_arg(v))) {
         const TilemapSize size = tilemap_size(*tm);
         return throw_err(
             ctx, std::format("tilemap.setTile({}, {}, {}) failed: the cell must be inside the {} x {} map (0-based, "
                              "row 0 = top) and the tile -1 (empty) or a tile index (plus optional flip flags)",
                              c, r, v, size.width, size.height));
+    }
+    return JS_UNDEFINED;
+}
+
+NATIVE(
+    tileLogicAt) {  // (entity, col, row) -> the logic value (0 when there is no logic layer or the cell is outside the map)
+    SETUP;
+    ENTITY(e, 0);
+    JSValue exc = JS_UNDEFINED;
+    Tilemap* tm = script_tilemap(I, ctx, e, &exc);
+    if (!tm) return exc;
+    const int col = cell_arg(arg_num(ctx, argc, argv, 1, 0)), row = cell_arg(arg_num(ctx, argc, argv, 2, 0));
+    return JS_NewInt32(ctx, tilemap_logic_at(*tm, tilemap_size(*tm), col, row));
+}
+
+NATIVE(tileLogicSet) {  // (entity, col, row, value) -> void; throws when outside the map or the value is not 0..65535
+    SETUP;
+    ENTITY(e, 0);
+    JSValue exc = JS_UNDEFINED;
+    Tilemap* tm = script_tilemap(I, ctx, e, &exc);
+    if (!tm) return exc;
+    const double c = arg_num(ctx, argc, argv, 1, 0), r = arg_num(ctx, argc, argv, 2, 0),
+                 v = arg_num(ctx, argc, argv, 3, 0);
+    if (!(v >= 0 && v <= 65535 && v == std::floor(v)) ||
+        !set_tilemap_logic(*tm, cell_arg(c), cell_arg(r), static_cast<int>(v))) {
+        const TilemapSize size = tilemap_size(*tm);
+        return throw_err(ctx,
+                         std::format("tilemap.setLogic({}, {}, {}) failed: the cell must be inside the {} x {} map "
+                                     "(0-based, row 0 = top) and the value a whole number 0..65535",
+                                     c, r, v, size.width, size.height));
     }
     return JS_UNDEFINED;
 }
@@ -2728,8 +2783,8 @@ NATIVE(tilePaintTerrain) {  // (entity, terrain, [[col,row],...], erase) -> {pai
     std::vector<std::pair<int, int>> cells;
     if (cellsJson.is_array())
         for (const Json& c : cellsJson)
-            if (c.is_array() && c.size() == 2)
-                cells.push_back({int(std::floor(c[0].get<double>())), int(std::floor(c[1].get<double>()))});
+            if (c.is_array() && c.size() == 2 && c[0].is_number() && c[1].is_number())
+                cells.push_back({cell_arg(c[0].get<double>()), cell_arg(c[1].get<double>())});
     auto r = paint_terrain(*tm, arg_str(ctx, argc, argv, 1), cells, arg_num(ctx, argc, argv, 3, 0) != 0);
     if (!r.ok()) return throw_err(ctx, "tilemap.paintTerrain: " + r.error().to_string());
     return I->from_json(terrain_result_json(*r));
@@ -2756,8 +2811,7 @@ NATIVE(tileTerrainAt) {  // (entity, col, row) -> the name of the terrain the ce
     if (!terrains.ok())
         return throw_err(ctx, "tilemap.terrainAt: this tilemap's terrain rules are invalid: " +
                                   terrains.error().to_string());
-    const int col = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 1, 0))),
-              row = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 2, 0)));
+    const int col = cell_arg(arg_num(ctx, argc, argv, 1, 0)), row = cell_arg(arg_num(ctx, argc, argv, 2, 0));
     const TerrainOfTile of = terrain_of_tile(*terrains, tilemap_tile_at(*tm, tilemap_size(*tm), col, row));
     return of.terrain.empty() ? JS_NULL : JS_NewString(ctx, of.terrain.c_str());
 }
@@ -2767,7 +2821,12 @@ NATIVE(hasComp) {
     SETUP;
     ENTITY(e, 0);
     JSValue exc = JS_UNDEFINED;
-    const TypeInfo* t = find_type(ctx, arg_str(ctx, argc, argv, 1), &exc);
+    const std::string name = arg_str(ctx, argc, argv, 1);
+    // A component the player's profile left out (RigidBody3D in the small player): no entity has it, so the answer is false.
+    // Not a mistake of the script: entity.isTouching() asks for the 3D bodies of every entity, and a game may check for them too.
+    if (const TypeRegistry& reg = TypeRegistry::global(); !reg.find(name) && reg.find_unavailable(name))
+        return JS_FALSE;
+    const TypeInfo* t = find_type(ctx, name, &exc);
     if (!t) return exc;
     return JS_NewBool(ctx, W.get(e, *t) != nullptr);
 }
@@ -3708,6 +3767,18 @@ NATIVE(inVibrate) {  // (seconds)
     return JS_UNDEFINED;
 }
 
+NATIVE(playableEnd) {  // (won)
+    SETUP;
+    I->host->input().request_playable_end(JS_ToBool(ctx, argv[0]) != 0);
+    return JS_UNDEFINED;
+}
+
+NATIVE(playableInstall) {
+    SETUP;
+    I->host->input().request_playable_install();
+    return JS_UNDEFINED;
+}
+
 NATIVE(inRumble) {  // (pad, low, high, seconds)
     SETUP;
     auto r = make_rumble_request("input.rumble", arg_num(ctx, argc, argv, 0, -1), arg_num(ctx, argc, argv, 1, 0),
@@ -3880,6 +3951,18 @@ NATIVE(testRumbleState) {  // (pad): what the motors do now
     if (!pad_index(ctx, argc, argv, 0, i, exc)) return exc;
     const RumbleState st = I->host->input().rumble_state(i);
     return I->from_json(Json::object({{"low", st.low}, {"high", st.high}, {"seconds", st.remaining}}));
+}
+
+NATIVE(testPlayableEvents) {
+    SETUP;
+    Json list = Json::array();
+    for (const Input::PlayableEvent& e : I->host->input().playable_events()) {
+        if (e.kind == Input::PlayableEventKind::Install)
+            list.push_back(Json::object({{"kind", "install"}}));
+        else
+            list.push_back(Json::object({{"kind", "end"}, {"result", e.won ? "won" : "lost"}}));
+    }
+    return I->from_json(list);
 }
 
 NATIVE(testVibrations) {
@@ -4712,7 +4795,8 @@ NATIVE(physicsApply) {  // (kind 0 impulse|1 force|2 velocity, entity, x, y, z)
         ph.set_velocity(W, e, v);
         // keep the mirrored component field in sync so the next physics step does not overwrite it
         if (auto* rb = W.get<RigidBody2D>(e)) rb->velocity = {v.x, v.y};
-        if (auto* rb3 = W.get<RigidBody3D>(e)) rb3->velocity = v;
+        if (feature_on(player_features(), Feature::Physics3D))
+            if (auto* rb3 = W.get<RigidBody3D>(e)) rb3->velocity = v;
     }
     return JS_UNDEFINED;
 }
@@ -6539,6 +6623,8 @@ const Reg kRegs[] = {
     R(windowSet, 3),
     R(testText, 1),
     R(inVibrate, 1),
+    R(playableEnd, 1),
+    R(playableInstall, 0),
     R(inRumble, 4),
     R(inStopRumble, 1),
     R(inPadCanRumble, 1),
@@ -6558,6 +6644,7 @@ const Reg kRegs[] = {
     R(clipboardReset, 0),
     R(testSystemLanguages, 1),
     R(testVibrations, 0),
+    R(testPlayableEvents, 0),
     R(testRumbles, 0),
     R(testRumbleState, 1),
     R(inKeyEvent, 2),
@@ -6591,12 +6678,7 @@ const Reg kRegs[] = {
     R(audioSnapshots, 0),
     R(audioFxReset, 0),
     R(raycast2d, 7),
-    R(raycast3d, 10),
     R(raycast2dAll, 8),
-    R(raycast3dAll, 11),
-    R(navFindPath, 1),
-    R(navFindPaths, 1),
-    R(navBake, 1),
     R(navFindTilePath, 1),
     R(navFindTilePaths, 1),
     R(navGridPaths, 3),
@@ -6612,7 +6694,6 @@ const Reg kRegs[] = {
     R(navFlowPath, 3),
     R(tileVersion, 1),
     R(shapeCast2d, 8),
-    R(shapeCast3d, 10),
     R(isTouching, 5),
     R(particlesBurst, 2),
     R(animCall, 4),
@@ -6620,6 +6701,8 @@ const Reg kRegs[] = {
     R(spriteAnimCall, 4),
     R(tileGet, 3),
     R(tileSet, 4),
+    R(tileLogicAt, 3),
+    R(tileLogicSet, 4),
     R(tileDims, 1),
     R(tileCellAt, 3),
     R(tileCellToWorld, 3),
@@ -6668,15 +6751,7 @@ const Reg kRegs[] = {
     R(uiAim, 1),
     R(overlapCircle, 4),
     R(overlapBox, 5),
-    R(overlapSphere, 5),
     R(physicsApply, 5),
-    R(moveCharacter, 4),
-    R(meshCreate, 2),
-    R(meshUpdate, 3),
-    R(meshDestroy, 1),
-    R(meshInfo, 1),
-    R(meshList, 0),
-    R(meshSave, 2),
     R(cameraMain, 0),
     R(cameraAll, 0),
     R(cameraAt, 2),
@@ -6771,7 +6846,47 @@ const Reg kRegs[] = {
 };
 #undef R
 
+// The natives of a feature a profile can leave out. One macro per feature, one row per native: X(native, argc, api, Feature).
+// The real function of a row is named only by the array of its group below, and that array only by install_natives() under
+// feature_on(): in a build that fixes a profile without the feature the array, the n_<native> functions and everything only they
+// reach are dropped by the linker (a table of function pointers would keep them all alive), and the row still gives the stub its
+// name. A new native of a feature: add its row here, never to kRegs.
+#define FA_NATIVES_PHYSICS3D(X)                                                                                        \
+    X(raycast3d, 10, "physics.raycast3d()", Physics3D)                                                                 \
+    X(raycast3dAll, 11, "physics.raycast3dAll()", Physics3D)                                                           \
+    X(shapeCast3d, 10, "physics.shapeCast() with 3D vectors", Physics3D)                                               \
+    X(overlapSphere, 5, "physics.overlapSphere()", Physics3D)                                                          \
+    X(moveCharacter, 4, "physics.moveCharacter()", Physics3D)                                                          \
+    X(navFindPath, 1, "nav.findPath()", Physics3D)                                                                     \
+    X(navFindPaths, 1, "nav.findPaths()", Physics3D)                                                                   \
+    X(navBake, 1, "nav.bake()", Physics3D)
+#define FA_NATIVES_MESH3D(X)                                                                                           \
+    X(meshCreate, 2, "mesh.create()", Mesh3D)                                                                          \
+    X(meshUpdate, 3, "mesh.update()", Mesh3D)                                                                          \
+    X(meshDestroy, 1, "mesh.destroy()", Mesh3D)                                                                        \
+    X(meshInfo, 1, "mesh.info()", Mesh3D)                                                                              \
+    X(meshList, 0, "mesh.list()", Mesh3D)                                                                              \
+    X(meshSave, 2, "mesh.save()", Mesh3D)
+
+#define FA_NATIVE_REG(n, a, api, f) {#n, n_##n, a},
+const Reg kPhysics3dRegs[] = {FA_NATIVES_PHYSICS3D(FA_NATIVE_REG)};
+const Reg kMesh3dRegs[] = {FA_NATIVES_MESH3D(FA_NATIVE_REG)};
+#undef FA_NATIVE_REG
+
+#define FA_NATIVE_ROW(n, a, api, f) {#n, Feature::f, api},
+const ScriptNativeFeature kFeatureNatives[] = {FA_NATIVES_PHYSICS3D(FA_NATIVE_ROW) FA_NATIVES_MESH3D(FA_NATIVE_ROW)};
+#undef FA_NATIVE_ROW
+
+// What a native a profile left out does: it throws the teaching error. `magic` is the row of kFeatureNatives.
+JSValue n_feature_unavailable(JSContext* ctx, JSValueConst, int, JSValueConst*, int magic, JSValueConst*) {
+    const ScriptNativeFeature& row = kFeatureNatives[static_cast<std::size_t>(magic)];
+    const std::string api(row.api);
+    return throw_long(ctx, feature_unavailable_error(api, row.feature, "the call to " + api).to_string());
+}
+
 }  // namespace
+
+std::span<const ScriptNativeFeature> script_native_features() { return kFeatureNatives; }
 
 void Impl::install_natives(JSValue N) {
     JSRuntime* jsRuntime = JS_GetRuntime(ctx);
@@ -6782,6 +6897,18 @@ void Impl::install_natives(JSValue N) {
         JS_NewClass(jsRuntime, g_navHandleClass, &def);
     }
     for (const Reg& r : kRegs) JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    // The natives of a feature: the real ones when the profile has it, else one stub per name that throws the teaching error.
+    if (feature_on(player_features(), Feature::Physics3D))
+        for (const Reg& r : kPhysics3dRegs)
+            JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    if (feature_on(player_features(), Feature::Mesh3D))
+        for (const Reg& r : kMesh3dRegs) JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    for (std::size_t i = 0; i < std::size(kFeatureNatives); ++i) {
+        const ScriptNativeFeature& row = kFeatureNatives[i];
+        if (feature_on(player_features(), row.feature)) continue;
+        JSValue stub = JS_NewCFunctionData(ctx, n_feature_unavailable, 0, static_cast<int>(i), 0, nullptr);
+        JS_SetPropertyStr(ctx, N, std::string(row.native).c_str(), stub);
+    }
 }
 
 }  // namespace fa

@@ -42,6 +42,7 @@ export default class Probe extends Behaviour {
       "prefab.save": { id: "probe", path: "prefabs/never.prefab.json" },
       "scene.import_ascii": { rows: ["#"], legend: { "#": 0 }, path: "scenes/never.scene.json", save: true },
       "scene.ascii_edit": { file: "levels/never.json", ops: [{ op: "fill", rect: [0, 0, 1, 1], glyph: "#" }] },
+      "scene.import_map": { file: "maps/never.tmj", scene: "scenes/never_map.scene.json" },
     };
     for (const name of Object.keys(tries)) {
       try { fa.call(name, tries[name]); globalThis.R[name] = "ok"; }
@@ -89,7 +90,8 @@ void check_game_script_set(bool editorMode) {
     CommandResult r = e.commands().call("script.eval", Json::object({{"code", "globalThis.R"}}));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     const Json probes = r.result["value"];
-    for (const char* denied : {"scene.format", "prefab.save", "scene.import_ascii", "scene.ascii_edit"}) {
+    for (const char* denied :
+         {"scene.format", "prefab.save", "scene.import_ascii", "scene.ascii_edit", "scene.import_map"}) {
         CAPTURE(denied);
         REQUIRE(probes[denied].is_object());
         CHECK(probes[denied]["code"] == "capability_denied");
@@ -303,6 +305,8 @@ TEST_CASE("capabilities: every authoring writer confines the path it writes, wit
              return Json::object(
                  {{"rows", Json::parse(R"(["#."])")}, {"legend", Json::parse(R"({"#":0})")}, {"path", path}});
          }},
+        {"scene.import_map", ".scene.json",
+         [](const std::string& path) { return Json::object({{"file", "maps/never.tmj"}, {"scene", path}}); }},
         {"scene.ascii_edit", ".json",
          [](const std::string& path) {
              return Json::object(

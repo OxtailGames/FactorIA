@@ -77,6 +77,14 @@ struct TilemapSize {
 };
 // Just the size of the effective grid (cheap: no tile list is built). 0 x 0 when `tiles` is empty.
 TilemapSize tilemap_size(const Tilemap& tm);
+// width * height of `size` as a 64-bit count (0 when it is empty): never overflows.
+std::uint64_t tilemap_cell_count(const TilemapSize& size);
+// True when the grid is not empty and its width * height is at most kMaxTypedArrayElements, the most cells a Tilemap array
+// can hold. A map whose width and height are far beyond its tiles (a hostile file, a half-loaded component) fails this; every
+// loop, allocation or write that sizes itself from width * height checks it first (set_tilemap_tile / set_tilemap_logic,
+// the tile rules, the block edits).
+bool tilemap_cells_ok(const TilemapSize& size);
+inline bool tilemap_cells_ok(const Tilemap& tm) { return tilemap_cells_ok(tilemap_size(tm)); }
 
 // The tile value at (col, row) read in place from `tiles` (no list is built, unlike tilemap_grid()); -1 when empty or
 // outside `size` (from tilemap_size()). The renderer draws through this every frame; it never touches tiles.version().
@@ -87,7 +95,8 @@ int tilemap_tile_at(const Tilemap& tm, const TilemapSize& size, int col, int row
 // by the array (tiles.version() goes up by one, the dirty range covers the cell) and recorded as a TileEdit (Tilemap::edits,
 // read through tilemap_edits_since) for the consumers that patch instead of rebuilding;
 // a cell that already holds `value` changes and records nothing, so version bumps and edits match one to one. Returns false
-// (nothing written) when (col, row) is outside the map's size (tilemap_size) or `value` is below -1.
+// (nothing written) when (col, row) is outside the map's size (tilemap_size), `value` is below -1, or the map's width * height
+// is over kMaxTypedArrayElements (tilemap_cells_ok).
 bool set_tilemap_tile(Tilemap& tm, int col, int row, int value);
 
 // The change counter of the map: tiles.version() plus the number of times width / height changed between two calls of
@@ -130,6 +139,13 @@ std::vector<TilemapIssue> check_tilemap_tiles_json(const Json& fields);
 // integer, a map over kMaxTypedArrayElements) as TilemapIssues whose pointers are relative to the component
 // ("/tiles/3", "/tiles/3/7"); then `fields` is left as it was. Nothing happens for a flat or missing `tiles`.
 std::vector<TilemapIssue> flatten_tilemap_rows(Json& fields);
+// The same for `logic` (M102): true when `fields` gives `logic` as an array of rows. flatten_tilemap_logic_rows() turns it into
+// the flat list; the rows must all have `width` entries (the first row's length when width is 0) and there must be `height`
+// of them when height is set, so call it AFTER flatten_tilemap_rows() on the same `fields` (a tiles array of rows has set
+// width and height by then). Unlike tiles, logic never sets width or height. Pointers ("/logic/3", "/logic/3/7") are relative
+// to the component; `fields` is left as it was when something is wrong.
+bool tilemap_logic_rows_form(const Json& fields);
+std::vector<TilemapIssue> flatten_tilemap_logic_rows(Json& fields);
 // Replaces the tiles from JSON for code that builds maps by hand (tests, tools): a flat array keeps width and height as
 // they are; an array of rows (shorter rows are padded with -1) sets them. Anything that is not a non-negative number is -1.
 void set_tilemap_tiles(Tilemap& tm, const Json& tiles);
@@ -160,8 +176,35 @@ int tileset_columns(const Tilemap& tm, int imageWidth);
 // factoria validate and the engine report it with file + JSON pointer).
 std::vector<TilemapIssue> check_tilemap(const Tilemap& tm);
 
+// ---- the logic layer (M102): Tilemap::logic, integers 0..65535 with the size and row order of `tiles` (empty = none).
+// Counted like the tiles: set_tilemap_logic() is the only write that keeps the edit log, and a whole-array write (load,
+// set_component, a script assigning the array) is a version step with no edit, which tilemap_logic_edits_since() answers
+// with false ("everything changed", look at every cell).
+
+// The logic value at (col, row), read in place; 0 when there is no logic layer, when `size` (tilemap_size()) is empty or the
+// cell lies outside it.
+int tilemap_logic_at(const Tilemap& tm, const TilemapSize& size, int col, int row);
+
+// Writes one logic value. `value` is 0..65535, else false (nothing written); false too when (col, row) is outside the map's
+// size or the map's width * height is over kMaxTypedArrayElements. A write that changes the cell is counted ONCE (logic.version() + 1) and recorded in Tilemap::logicEdits (TileEdit
+// with the old and new logic VALUES, not tile indices); a cell that already holds `value` records nothing. Writing a
+// non-zero value to a map with no logic layer creates it (width*height zeros first, a whole-array change); writing 0 to a map
+// with none does nothing and returns true.
+bool set_tilemap_logic(Tilemap& tm, int col, int row, int value);
+
+// The change counter of the logic layer: logic.version() (a size change of the map shows in tilemap_logic_stamp()).
+std::uint32_t tilemap_logic_version(const Tilemap& tm);
+
+// What a cache derived from the logic layer keeps: like TilemapStamp, of the `logic` array (arrayId = logic.id()).
+TilemapStamp tilemap_logic_stamp(const Tilemap& tm);
+
+// What changed in the logic layer since `stamp`: the same contract as tilemap_edits_since() on the logic edit log. false =
+// look at every cell (a whole-array write, another array, a different size, an edit dropped from a full list).
+bool tilemap_logic_edits_since(const Tilemap& tm, const TilemapStamp& stamp, std::span<const TileEdit>& edits);
+
 // Replaces the grid: width, height and `tiles` as a flat row-major array (row 0 = TOP row, -1 = empty).
-// tiles.size() must be width*height.
+// tiles.size() must be width*height. A non-empty `logic` layer is resized to the same width x height: the cells that exist in
+// both keep their value (by column and row), new cells are 0 (an edit log is not kept: that is a whole-array change).
 void set_tilemap_grid(Tilemap& tm, int width, int height, const std::vector<int>& tiles);
 
 // True when the map is drawn and collides as diamonds (Tilemap::projection == Isometric).

@@ -17,6 +17,7 @@
 #include "heightfield3d.h"
 #include "nav_grid.h"
 #include "shape3d.h"
+#include "tile_shapes2d.h"
 
 namespace fa::detail {
 
@@ -163,7 +164,24 @@ private:
         TilemapStamp stamp;      // the array the boxes were built from (fa/scene/tilemap.h): same stamp = same tiles
         int cols = 0;            // grid size the colliders were built for
         int rows = 0;
-        std::vector<int> solid;  // sorted solid tile indices
+        std::vector<int> solid;  // sorted solid tile indices (whole cells; a tile with tileShapes is not in it)
+        // Tiles that collide with their own shapes (Tilemap.tileShapes) instead of the whole cell, sorted by tile. Empty on an
+        // isometric map. A cell with one of them has its pieces in `shapedCells`, outside the merged boxes.
+        std::vector<ShapedTile> shaped;
+        struct ShapedPiece {
+            b2ShapeId shape = b2_nullShapeId;
+            std::uint64_t key = 0;
+            Rect rect;  // AABB relative to the map's position (debug)
+        };
+        struct ShapedCell {
+            int raw = -1;  // the tile value (flags included) the pieces were made for: a flag changes where they lie
+            std::vector<ShapedPiece> pieces;
+        };
+        std::map<int, ShapedCell>
+            shapedCells;              // by cell (row * cols + col); ordered, so a build is the same every time
+        std::size_t shapedCount = 0;  // live pieces in shapedCells
+        bool capNoted = false;        // kMaxTileColliderShapes was reached and said so
+        bool sliverNoted = false;     // a piece the transform flattened was dropped and said so
         struct Box {
             int c0 = 0, c1 = 0, r0 = 0, r1 = 0;  // cells, both ends included
             b2ShapeId shape = b2_nullShapeId;
@@ -185,11 +203,18 @@ private:
         std::uint64_t seen = 0;
         int fullScans = 0;            // times every cell had to be compared (no edit list explained the change)
         std::int64_t boxesBuilt = 0;  // boxes made since the body was made, the first build included
-        std::size_t shape_count() const { return boxes.size() - freeBoxes.size(); }
+        std::size_t shape_count() const { return boxes.size() - freeBoxes.size() + shapedCount; }
     };
     // Makes the box of cells c0..c1 x r0..r1 (one diamond per cell on an isometric map) and returns its id.
     std::uint32_t add_tile_box(TileBody& tb, const Tilemap& tm, const WorldPose& pose, int c0, int c1, int r0, int r1);
     void remove_tile_box(TileBody& tb, std::uint32_t id);
+    // The cells with a tile that has tileShapes: makes, replaces or removes their pieces so they match the map. `cells` are
+    // the cells that may have changed, sorted and unique (`all`: every cell). Returns whether any piece changed.
+    bool update_shaped_cells(TileBody& tb, const Tilemap& tm, const TilemapSize& size, const WorldPose& pose,
+                             const std::vector<int>& cells, bool all);
+    void add_shaped_cell(TileBody& tb, const Tilemap& tm, const WorldPose& pose, int cell, int raw,
+                         const ShapedTile& st);
+    void remove_shaped_cell(TileBody& tb, std::map<int, TileBody::ShapedCell>::iterator it);
     // Brings the boxes of `tb` to the map now: `cells` are the cells that may have changed solidity (`all`: every cell).
     // Boxes that come out the same are kept, with their contacts. Returns whether any box changed.
     bool update_tile_boxes(TileBody& tb, const Tilemap& tm, const TilemapSize& size, const WorldPose& pose,
@@ -216,6 +241,17 @@ private:
     std::unordered_set<std::uint64_t> jointWarned_;       // entities whose broken Joint2D was already reported
     std::unordered_map<std::uint64_t, Body> bodies_;
     std::unordered_map<std::uint64_t, TileBody> tiles_;
+    // Per Tilemap entity: a hash and the step it was last used. `seen` lets the sweep drop the entries of a Tilemap that is gone
+    // although it never had a body (an entry of a Tilemap with a body goes with its TileBody).
+    struct TileNote {
+        std::uint64_t hash = 0;
+        std::uint64_t seen = 0;
+    };
+    // The hash of the tileShapes whose problems were last logged, so a bad polygon is said once, not every frame.
+    std::unordered_map<std::uint64_t, TileNote> tileShapeNoted_;
+    // The layout hash (hash_tilemap_layout) of a Tilemap that was found to have no collision: while it is the same, the
+    // solidTiles and tileShapes are not read and parsed again every step.
+    std::unordered_map<std::uint64_t, TileNote> tileNoBody_;
     // Chunk borders (update_tile_seams): a Tilemap cut into chunks, one Tilemap entity each, has a seam at every border: the corner
     // of a box that ends there is a ghost vertex that catches a body sliding along the flat floor. A box side that lies against
     // solid tiles of another tilemap is marked in ShapeInfo::seams and pre_solve drops the contacts that push along it.

@@ -38,6 +38,7 @@ static void* fa_plm_realloc(void* old, size_t size) {
 #pragma warning(pop)
 #endif
 
+#include "fa/core/features.h"
 #include "fa/core/video.h"
 
 #include <algorithm>
@@ -251,6 +252,8 @@ VideoDecoder::~VideoDecoder() = default;
 Result<std::unique_ptr<VideoDecoder>> VideoDecoder::open(std::shared_ptr<const std::vector<std::uint8_t>> bytes,
                                                          std::string_view name, const ImportLimits& limits) {
     const std::string label(name);
+    if (!feature_on(player_features(), Feature::Video))
+        return feature_unavailable_error("Video '" + label + "'", Feature::Video, "the Video component");
     const std::string convert = "the engine plays MPEG-1 video with MP2 audio in an .mpg; convert any other video with "
                                 "`factoria call assets.import "
                                 "'{\"source\":\"movie.mp4\"}'` (needs ffmpeg: `factoria setup ffmpeg`), or by hand: "

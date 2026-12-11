@@ -13,6 +13,7 @@
 #pragma once
 
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <string>
@@ -99,9 +100,14 @@ std::string sh_quote(const std::string& s);
 // (export.cpp) The project-relative files (forward slashes, sorted) an export ships from the project at `dir`: everything but
 // the hidden files and folders, build/, tests/, tools/, types/... project.validate weighs them.
 std::vector<std::string> list_game_files(const stdfs::path& dir, const std::string& feedbackFile);
+// What an export of `p` ships (collect_game_files: export.exclude, dot names, autoplay.js and the dev-only folders are left out),
+// project-relative, forward slashes, sorted; `outDirAbs` and earlier exports inside the project are left out too.
+std::vector<std::string> shipped_files(const Project& p, const stdfs::path& outDirAbs);
 // How many times the export's check of the scripts' fa.call names has read the scripts in this process (tests: a plan that
 // reuses the result of an earlier one does not count).
 std::uint64_t script_check_scans();
+// How many times check_playable_features really read the game for a plan or export (the editor's repeated plans reuse the last result).
+std::uint64_t playable_check_runs();
 
 // (export_textures.cpp) The warning for textures that cannot be GPU-compressed (sides not multiples of 4), shared by the
 // export and `factoria validate`. texture_block_compressed: false when a texture of this size, with the import settings of
@@ -233,8 +239,11 @@ Result<stdfs::path> find_player(const ExportOptions& o, const std::string& platf
 // bytes (the desktop executable, the web .wasm, the Android .so, the iOS .a). A different one stops the export unless ExportOptions::allowPlayerMismatch (then `warnings` says so). Files that
 // are no executable (a test's stand-in) and a factoria or player built outside git ("unknown") are not compared; the same
 // commit with "-dirty" on one side only is a warning.
+// `wantProfile` ("full" or "playable", web only; "" = not checked) is the profile of the web player the export needs, read from
+// the player's bytes (find_build_profile): a web export with a playable player stops (unless allowPlayerMismatch, then it
+// warns), a playable export with a full player warns that the page will be larger and how to get the small one.
 Result<void> check_player_build(const ExportOptions& o, const stdfs::path& player, const std::string& platform,
-                                std::vector<std::string>& warnings);
+                                std::vector<std::string>& warnings, const std::string& wantProfile = {});
 // The Vulkan variant of a desktop player: factoria_player_vulkan in the player's folder (<dir>/<stem>_vulkan for a player
 // with another name). Only Linux ships it (decision D4 of M77: the GL player is its fallback).
 stdfs::path vulkan_player_beside(const stdfs::path& player);
@@ -286,13 +295,15 @@ struct WebPlayer {
     std::string
         from;  // "explicit" (--player), "package" (web/ next to factoria), "installed" (factoria setup players) or
                // "build" (a web build of the engine source)
+    std::string profile;  // "playable" (the small player of playable ads) or "full"; a player with no marker is full
 };
 
 // --player (a folder or factoria_player.js), else the web player whose build fingerprint is this factoria's among
-// <factoria dir>/web, the web build in the checkout `sourceRoot` (build/web-release) and the one `factoria setup players
-// --platforms web` installed, else the first of those found (check_player_build then stops on the mismatch); an error that
-// says how to get one when there is none.
-Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot);
+// <factoria dir>/web (and web-playable), the web builds in the checkout `sourceRoot` (build/web-release, build/web-playable) and
+// the ones `factoria setup players --platforms web` installed, else the first of those found (check_player_build then stops on
+// the mismatch); an error that says how to get one when there is none. `wantPlayable` (platform playable) takes the small
+// players (profile playable) first and falls back to a full one; a web export never takes a small one.
+Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sourceRoot, bool wantPlayable = false);
 
 // <outRoot>/{index.html, factoria_player.js, factoria_player.wasm, game.pak}. The page is platforms/web/shell.html with its
 // placeholders filled in (docs/EXPORTING.md, "Web").
@@ -300,8 +311,73 @@ Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sou
 // With options.singleFile it is ONE file instead, <outRoot>/<web_single_file_name(p)>, with the player's JavaScript, the wasm, the
 // favicon and the pack inlined as base64 (streamed to disk in chunks, so the memory it needs does not grow with the game); the size
 // is checked first (check_web_single_file), and nothing else but the pack, which is deleted again, is written.
+//
+// `playable` (platform "playable"): the page is platforms/web/playable.html, written by write_playable_page (export_playable.cpp)
+// from the same pieces, with the ad wrapper and the options of `options`.
 Result<void> export_web(const ExportOptions& options, const Project& p, const WebPlayer& player,
-                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report);
+                        const stdfs::path& outRoot, const std::vector<std::string>& files, ExportReport& report,
+                        bool playable = false);
+
+// ---- playable ads (export_playable.cpp) -------------------------------------------------------------------
+
+// What the playable options of `options` mean for the plan: the canonical network id ("" = none), and whether its package is a zip.
+struct PlayableTarget {
+    std::string network;  // canonical id of fa::ad_networks(), or ""
+    bool zip = false;     // google and tiktok: <slug>-playable.zip next to the folder, with index.html at its root
+};
+// Refuses a contradictory or malformed playable option, with its JSON pointer: an unknown network (did-you-mean over the table), a
+// URL that is not an http(s) or store link, numbers out of range, any playable option with a platform other than playable.
+Result<PlayableTarget> plan_playable(const ExportOptions& options, bool isPlayable);
+// Name of the page of a playable export: index.html in a zip package, else <slug>.html.
+std::string playable_page_name(const Project& p, const PlayableTarget& target);
+// Writes the playable page into outRoot (after the pack, the player and the favicon are ready): the wrapper template `shell`
+// (platforms/web/playable.html), the network's meta tags, the options as JSON, the player, wasm and pack inlined. For tiktok it
+// also writes config.json. Fills report.playable, report.format, report.artifact (the page; zip_playable replaces it with the zip).
+Result<void> write_playable_page(const ExportOptions& options, const PlayableTarget& target, const Project& p,
+                                 const WebPlayer& player, const stdfs::path& outRoot, const std::string& shell,
+                                 const std::string& faviconDataUrl, const std::string& endCardIconDataUrl,
+                                 ExportReport& report);
+// After the notices: zips the page (and config.json) of a playable export into `zipFile`, and nothing else (no notices file, no
+// disclosure: the page carries the licenses inside).
+Result<void> zip_playable(const stdfs::path& outRoot, const stdfs::path& zipFile, ExportReport& report);
+// Last step of a playable export (after the zip): runs the checks of every network (or the named one) over what was written and
+// fills report.playable["checks"] and ["networkTable"]; removes the zip of an earlier export of this game when this one is a single
+// html page. Findings are warnings in the report; a failure to read what was written is an error.
+Result<void> finish_playable(const ExportOptions& options, const PlayableTarget& target, const Project& p,
+                             const stdfs::path& outRoot, ExportReport& report);
+// With options.strict and a named network: the error to return when a finding of that network has severity error (the table and the
+// findings are in its message; the files stay on disk). Empty otherwise.
+std::optional<Error> playable_strict_error(const ExportOptions& options, const ExportReport& report);
+// (export_playable_features.cpp) A playable ad runs on the small web player: reads the scenes and prefabs of `files` (what
+// collect_game_files found, project-relative and sorted) for components, the shipped scripts for fa.call names and script natives
+// that need a feature the 'playable' profile lacks (the tables of component_features(), command_features(),
+// script_native_features()), and factoria.json for settings that do nothing there. An error lists each finding with file and JSON
+// pointer or line; a setting that only does nothing is a warning appended to `warnings`.
+Result<void> check_playable_features(const Project& p, const std::vector<std::string>& files,
+                                     std::vector<std::string>& warnings);
+// A text that changes when a file that check_playable_features reads (scene, prefab, script, factoria.json) changes size or time.
+std::string playable_check_key(const Project& p, const std::vector<std::string>& files);
+
+// The pieces of the single-file page that the playable page (export_playable.cpp) builds from too (export_web.cpp).
+// Replaces {{name}} in one pass; names without a value stay as they are and are listed in `unknown`.
+std::string web_fill_page(const std::string& shell, const std::map<std::string, std::string>& values,
+                          std::vector<std::string>& unknown);
+// Appends the file as base64 to `out`, chunk by chunk (the memory does not grow with the file).
+bool web_write_base64_of(std::ofstream& out, const stdfs::path& file);
+// Raw deflate (RFC 1951) of `data`, strongest miniz setting, deterministic; empty string when it cannot be made.
+std::string web_deflate_raw(std::string_view data);
+// Appends the wasm block of a page up to its data (`<script ... id="fa-wasm">` + the data, no closing tag): the wasm as raw
+// deflate in base64 with data-encoding="deflate-raw" and data-size (its size after inflating), or plain base64 with neither
+// attribute when deflate does not shrink it.
+bool web_write_wasm_block(std::ofstream& out, const stdfs::path& wasm);
+// Bytes that block's data takes in the page (what check_web_single_file counts). `compress` false never compresses (planning runs
+// on the editor's UI thread): the size of the last compressed result of this file when its size and time still match, else an
+// estimate of a third of the file.
+std::uint64_t web_wasm_page_bytes(const stdfs::path& wasm, bool compress = true);
+// Text for a <script type="text/plain"> block: "</" would end the element.
+std::string web_script_safe(const std::string& text);
+// The size of a file, 0 when it cannot be read.
+std::uint64_t web_file_size_of(const stdfs::path& p);
 
 // "<game-slug>.html": the file of a single-file web export.
 std::string web_single_file_name(const Project& p);
@@ -314,8 +390,11 @@ std::uint64_t base64_length(std::uint64_t bytes);
 bool wasm_uses_shared_memory(std::string_view wasm);
 
 // The single-file checks that need no pack: the player must not need a server, and its own base64 (JS plus wasm) must fit in
-// options.singleFileMaxBytes. `packBytes` (0 when the pack is not written yet) is added to the sum. Errors teach what to do.
-Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes);
+// options.singleFileMaxBytes. `packBytes` (0 when the pack is not written yet or could not be read) is added to the sum. With
+// `compress` false the wasm is not compressed (only estimated, or taken from the last export): that is a plan, which can run on
+// the UI thread, and its size is an estimate. The export passes true and counts it exactly. Errors teach what to do.
+Result<void> check_web_single_file(const ExportOptions& options, const WebPlayer& player, std::uint64_t packBytes,
+                                   bool compress);
 
 // After the notices are in outRoot: <zipFile> holds the export folder (index.html at its root) for itch.io and other hosts. Sets
 // report.format and report.artifact; limits of itch.io are warnings.

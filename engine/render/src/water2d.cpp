@@ -193,7 +193,9 @@ void gather_water_fx(World& world, Frame& f) {
             if (!w.material.empty()) {
                 // The material draws the area: its quad's uv run 0..1 across the area (u left to right, v from the surface down), v is
                 // negative in the strip above the surface, and the fields arrive as params of the names below (those it declares).
-                const MaterialAsset* mat = assets.material(w.material);
+                // A player without CustomShaders draws the built-in look: the material is not even loaded (sprite_material_once names it once).
+                const bool cut = assets.material_cut_by_profile(w.material);
+                const MaterialAsset* mat = cut ? nullptr : assets.material(w.material);
                 Json p = Json::object();
                 if (mat && mat->ok) {
                     const float size[2] = {a.width, a.height};
@@ -256,7 +258,8 @@ void gather_water_fx(World& world, Frame& f) {
             if (outside_view(f, a, -hw, hw, hh, -hh)) return;
             list.begin_item(z.layer, secondary(m), assets.white(), SamplerKind::Nearest);
             if (!z.material.empty()) {
-                const MaterialAsset* mat = assets.material(z.material);
+                const bool cut = assets.material_cut_by_profile(z.material);
+                const MaterialAsset* mat = cut ? nullptr : assets.material(z.material);
                 Json p = Json::object();
                 if (mat && mat->ok) {
                     const float size[2] = {a.width, a.height};

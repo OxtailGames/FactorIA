@@ -37,6 +37,7 @@
 #include "fa/ai/review.h"
 #include "fa/ai/skills.h"
 #include "fa/ai/session.h"
+#include "project_wall.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
@@ -68,6 +69,7 @@
 #include "anim3d_ui.h"
 #include "anim_ui.h"
 #include "foliage_ui.h"
+#include "tilemap_ui.h"
 #include "terrain_ui.h"
 #include "table_ui.h"
 #include "timeline_ui.h"
@@ -171,6 +173,9 @@ struct TextureEntry {
     std::uint32_t image = 0, view = 0;
     int w = 0, h = 0;
     bool failed = false;
+    std::int64_t mtime = 0;  // the file's time when it was read (Editor::texture_for reads it again when it changes)
+    double checkedAt =
+        0;  // ImGui::GetTime() of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
 // A picture of the Review window (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
@@ -223,7 +228,11 @@ public:
     void load_recent_projects();  // once, when the editor starts: recentProjects_ = the ones that exist
     void remember_recent_project(const std::string& dir);  // opened: first in the file, merged with what it holds
     void forget_recent_project(const std::string& dir);    // deleted from disk: out of the file
-    bool boot(const std::string& dir);                     // immediate (tears down and rebuilds graphics)
+    // The cover picture of the "My games" wall (project_wall.h): the game's frame, 320 x 180, in <project>/.factoria/cover.png.
+    // `always` false: skipped when one was written within the last minute (a save). Does nothing without a renderer, in the
+    // autotest (unless a section turns it on: atCoverOn_) and for a flat (blank) frame.
+    void write_project_cover(bool always);
+    bool boot(const std::string& dir);  // immediate (tears down and rebuilds graphics)
     bool has_project() const { return engine_ != nullptr; }
     World& world() { return engine_->world(); }
     // The project's importLimits (factoria.json), for the panels that decode a project picture; the defaults with no project.
@@ -1085,6 +1094,24 @@ public:
     void foliage_stroke_end();
     void foliage_stroke_cancel();
     FoliageUi foliage_;
+    // Tilemap tool (tilemap_tool.cpp; View > Tilemap tool): paint the tiles or the logic values of the selected Tilemap (one layer of
+    // a map). A stroke is collected (and drawn as ghost tiles) and becomes ONE command on the release, so it is one undo step; after
+    // every tilemap.* command in edit mode after_command runs the rule layers once (Engine::update_tile_rules).
+    void draw_tilemap_tool_panel();
+    bool
+    tilemap_tool_active();  // the panel is open, a mode is picked, the camera is 2D and the selected entity has a Tilemap
+    bool tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool tilemap_stroke_active() const;
+    // The tileset palette in the panel (tilemap_palette.cpp): the picture cut into tiles to click and drag on, the flips of the current
+    // pick and the terrain brushes; and for the logic layer the list of the named values.
+    void draw_tilemap_palette(const Tilemap& tm);
+    void draw_tilemap_logic_palette(const Tilemap& tm);
+    void tilemap_palette_use_brush();
+    void tilemap_stroke_begin(Entity e, CellPos at);
+    void tilemap_stroke_end();
+    void tilemap_stroke_cancel();
+    TilemapUi tilemap_;
     // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
     void draw_project_panel();
     void draw_project_tile(const BrowserFile& f, ImVec2 size);
@@ -1589,7 +1616,8 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
+         showTilemapTool_ = false;
     bool showLevelGen_ = false;
     LevelGenSession levelGen_;
     LevelGenOptions levelGenOpt_;
@@ -1784,6 +1812,13 @@ public:
 
     // textures for ImGui (texture_for, viewport.cpp), and image sizes for the selection bounds
     std::unordered_map<std::string, TextureEntry> textures_;
+    // Pictures texture_for replaced because their file changed: freed two frames later (this frame's draw list may still name them).
+    struct RetiredTexture {
+        std::uint64_t frame = 0;
+        std::uint32_t image = 0, view = 0;
+    };
+    std::vector<RetiredTexture> retiredTextures_;
+    void free_retired_textures(bool all = false);
     struct ImageSizeEntry {
         Vec2 size{32, 32};
         std::int64_t mtime = 0;
@@ -1812,7 +1847,25 @@ public:
     std::vector<std::string> recentProjects_;
     std::vector<std::string> detectedProjects_;
     bool dlgScanned_ = false;
-    std::string dlgDelete_;  // project waiting for the "Delete project?" confirmation
+    // "My games" wall: the tiles, each tile's picture (loaded lazily, at most two a frame), the project whose Play button was
+    // clicked (started once it is open), the tab the next frame selects (0 My games, 1 Projects, -1 none).
+    struct WallTile {
+        bool resolved = false;  // the picture was looked for (a tile that is not on screen is not)
+        CoverPick pick;
+        TextureEntry tex;
+    };
+    std::vector<WallEntry> wall_;
+    bool wallStale_ = true;
+    std::map<std::string, std::int64_t> recentTimes_;  // when each recent project was opened (recent_projects.h)
+    std::unordered_map<std::string, WallTile> wallTiles_;
+    std::string playAfterOpen_;
+    int playAfterOpenFrames_ = 0;
+    int dlgSelectTab_ = -1;
+    double coverWrittenAt_ = -1e9;  // time_ of the last cover written
+    bool coverPending_ =
+        false;  // a save asked for a cover: it is written at the start of the next frame, outside the UI build
+    bool atCoverOn_ = false;  // autotest: a section that tests the cover turns the writing on
+    std::string dlgDelete_;   // project waiting for the "Delete project?" confirmation
     // The Examples tab (examples_browser.h, dialogs.cpp): the list and the create run on worker threads
     ExamplesBrowser examples_;
     std::string dlgExampleSel_;      // the example picked in the list
@@ -1825,6 +1878,12 @@ public:
     void draw_examples_tab();
     void poll_examples_tab();   // every frame the window is up: takes a finished create in (opens the project)
     void close_examples_tab();  // the window is closed: cancels the jobs, forgets the list
+    // The "My games" tab (dialogs.cpp, project_wall.h).
+    void draw_wall_tab();
+    void rebuild_wall();           // wall_ from the recent list, the folder scan and the times
+    void wall_release_textures();  // the tiles' pictures: before ui::shutdown, and when the window closes
+    void wall_forget_tile(const std::string& dir);  // a new cover was written: the tile loads it again
+    void poll_play_after_open();                    // every frame: starts Play once the clicked project is open
 
     // Hierarchy / Inspector
     bool showHierarchy_ = true, showInspector_ = true;
@@ -2299,6 +2358,7 @@ public:
     void at_section_L4(AtScript& at);  // autotest_lightmap.cpp
     void at_section_T3(AtScript& at);  // autotest_terrain.cpp
     void at_section_F3(AtScript& at);  // autotest_foliage.cpp
+    void at_section_TM(AtScript& at);  // autotest_tilemap.cpp
     void at_section_W2(AtScript& at);  // autotest_cells.cpp
     void at_section_R3(AtScript& at);
     void at_section_A3(AtScript& at);
@@ -2307,6 +2367,7 @@ public:
     void at_section_R4(AtScript& at);
     void at_section_P4(AtScript& at);  // autotest_editing.cpp
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
+    void at_section_X3(AtScript& at);  // autotest_wall.cpp: the My games tab
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
     void at_section_T5(AtScript& at);  // autotest_tables.cpp: the Table panel

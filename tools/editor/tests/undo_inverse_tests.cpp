@@ -1048,3 +1048,93 @@ TEST_CASE("undo inverse: a Chain entry that lost its terrain step keeps its othe
     CHECK(st[0].forward[0].cmd == "scene.set");  // its terrain.redo went with the step
     CHECK(terrain_undo_count(st[1], "g") == 1);  // the newer terrain step is untouched
 }
+
+namespace {
+// A 6 x 4 map with a logic layer and two terrains, and a 256 x 256 one.
+std::string tile_scene() {
+    Json big = Json::array();
+    for (int i = 0; i < 256 * 256; ++i) big.push_back(-1);
+    return std::string(R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "map", "name": "Map", "components": { "Tilemap": {
+        "tileSize": [16, 16], "width": 6, "height": 4,
+        "tiles": [ 0,0,0,0,0,0,  0,1,1,0,1,0,  0,1,0,0,1,0,  0,0,0,0,0,0 ],
+        "logic": [ 0,0,0,0,0,0,  0,2,2,0,0,0,  0,0,0,0,0,0,  0,0,0,0,3,0 ],
+        "terrains": [ { "name": "grass", "mode": "basic16", "first": 0, "seed": 1 },
+                      { "name": "water", "mode": "basic16", "first": 16, "seed": 1 } ] } } },
+    { "id": "big", "name": "Big", "components": { "Tilemap": { "tileSize": [16, 16], "width": 256, "height": 256, "terrains": [ { "name": "grass", "mode": "basic16", "first": 0, "seed": 1 } ], "tiles": )") +
+           big.dump() + R"( } } }
+  ]
+})";
+}
+}  // namespace
+
+TEST_CASE("undo inverse: tilemap edits are one set_tiles each and give the tiles and the logic back exactly") {
+    const std::string text = tile_scene();
+    Session s(text.c_str());
+    for (const char* name : {"tilemap.set_tile", "tilemap.set_tiles", "tilemap.fill", "tilemap.stamp",
+                             "tilemap.paint_terrain", "tilemap.retile"})
+        CHECK(has_undo_builder(name));
+    auto trip = [&](const char* name, const char* args) {
+        const UndoPlan p = s.edit_round_trip(name, Json::parse(args));
+        REQUIRE(p.forward.size() == 1);
+        CHECK(p.forward[0].cmd == name);
+        REQUIRE(p.inverse.size() == 1);  // one step: one batch
+        CHECK(p.inverse[0].cmd == "tilemap.set_tiles");
+        CHECK(p.tilesBefore.empty());
+    };
+    trip("tilemap.set_tile", R"({"id":"Map","col":2,"row":1,"tile":9})");
+    trip("tilemap.set_tiles",
+         R"({"id":"map","cells":[{"col":0,"row":0,"tile":5},{"col":1,"row":0,"tile":6},{"col":0,"row":0,"tile":7}]})");
+    trip(
+        "tilemap.set_tiles",
+        R"({"id":"map","layer":"logic","cells":[{"col":1,"row":1,"tile":0},{"col":5,"row":3,"tile":9},{"col":9,"row":9,"tile":1}]})");
+    trip("tilemap.fill", R"({"id":"map","value":4,"rect":{"col":1,"row":1,"w":3,"h":2}})");
+    trip("tilemap.fill", R"({"id":"map","value":8,"flood":{"col":0,"row":0}})");
+    trip("tilemap.fill", R"({"id":"map","layer":"logic","value":6,"flood":{"col":0,"row":0,"diagonal":true}})");
+    trip("tilemap.stamp", R"({"id":"map","col":3,"row":1,"block":{"w":2,"h":1,"tiles":[7,8]},"rotate":90})");
+    trip("tilemap.paint_terrain", R"({"id":"map","terrain":"water","rect":{"col":1,"row":1,"width":3,"height":2}})");
+    trip("tilemap.retile", R"({"id":"map"})");
+}
+
+TEST_CASE("undo inverse: a tilemap edit that changes no cell makes no step, and a refused one has no plan") {
+    const std::string text = tile_scene();
+    Session s(text.c_str());
+    auto run = [&](const char* name, const char* args) {
+        const Json a = Json::parse(args);
+        std::optional<UndoPlan> plan = plan_undo(s.world(), name, a);
+        REQUIRE(plan.has_value());
+        const CommandResult r = s.engine.commands().call(name, a);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        REQUIRE(finish_undo_plan(s.world(), name, *plan, r.result));
+        return plan->noop;
+    };
+    CHECK(run("tilemap.set_tile", R"({"id":"map","col":1,"row":1,"tile":1})"));
+    CHECK(run("tilemap.set_tiles", R"({"id":"map","cells":[{"col":1,"row":1,"tile":1},{"col":50,"row":1,"tile":1}]})"));
+    CHECK(run("tilemap.fill", R"({"id":"map","value":0,"flood":{"col":0,"row":0}})"));  // the region already holds 0
+    CHECK_FALSE(run("tilemap.fill", R"({"id":"map","value":5,"flood":{"col":0,"row":0}})"));
+    run("tilemap.retile", R"({"id":"map"})");
+    CHECK(run("tilemap.retile", R"({"id":"map"})"));  // already re-tiled: nothing left to change
+    CHECK_FALSE(plan_undo(s.world(), "tilemap.fill", Json::parse(R"({"id":"nobody","value":1})")).has_value());
+    CHECK_FALSE(plan_undo(s.world(), "tilemap.fill", Json::parse(R"({"value":1})")).has_value());
+}
+
+TEST_CASE("undo inverse: a large fill undoes with the cells it changed, not a copy of the scene") {
+    const std::string text = tile_scene();
+    Session s(text.c_str());
+    const Json args = Json::parse(R"({"id":"big","value":3,"rect":{"col":0,"row":0,"w":200,"h":200}})");
+    const UndoPlan p = s.edit_round_trip("tilemap.fill", args);
+    REQUIRE(p.inverse.size() == 1);
+    CHECK(p.inverse[0].cmd == "tilemap.set_tiles");
+    CHECK(p.inverse[0].args["cells"].size() == 200u * 200u);
+    CHECK(p.tilesBefore.empty());
+    // a one-cell edit of the big map keeps one cell
+    const UndoPlan one =
+        s.edit_round_trip("tilemap.set_tile", Json::parse(R"({"id":"big","col":250,"row":250,"tile":2})"));
+    CHECK(one.inverse[0].args["cells"].size() == 1);
+    // a paint_terrain on it keeps only the cells it changed too
+    const UndoPlan paint =
+        s.edit_round_trip("tilemap.paint_terrain", Json::parse(R"({"id":"big","terrain":"grass","cells":[[10,10]]})"));
+    CHECK(paint.inverse[0].args["cells"].size() <= 9);
+}

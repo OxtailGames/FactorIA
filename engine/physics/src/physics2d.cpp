@@ -117,6 +117,31 @@ std::vector<int> read_solid(const Tilemap& tm) {
     return s;
 }
 
+// Hash of a JSON value (numbers as doubles): tileShapes is a small tree of arrays, objects and numbers.
+void hash_json(Hasher& h, const Json& j) {
+    h.add(int(j.type()));
+    if (j.is_number()) {
+        h.add(j.get<double>());
+    } else if (j.is_string()) {
+        const std::string& str = j.get_ref<const std::string&>();
+        h.bytes(str.data(), str.size());
+    } else if (j.is_array() || j.is_object()) {
+        h.add(j.size());
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            if (j.is_object()) h.bytes(it.key().data(), it.key().size());
+            hash_json(h, *it);
+        }
+    }
+}
+
+// Nothing (0) when the map lists no tile shapes, so the common map reads nothing here.
+std::uint64_t hash_tile_shapes(const Tilemap& tm) {
+    if (!tm.tileShapes.is_array() || tm.tileShapes.empty()) return 0;
+    Hasher h;
+    hash_json(h, tm.tileShapes);
+    return h.h;
+}
+
 // What forces a whole-body rebuild: everything about a Tilemap's collision except which tile is where.
 std::uint64_t hash_tilemap_layout(const Tilemap& tm, const TilemapSize& size, const WorldPose& pose) {
     Hasher h;
@@ -131,6 +156,7 @@ std::uint64_t hash_tilemap_layout(const Tilemap& tm, const TilemapSize& size, co
     if (tm.solidTiles.is_array())
         for (const Json& j : tm.solidTiles)
             if (j.is_number()) h.add(tile_index(int(j.get<double>())));
+    h.add(hash_tile_shapes(tm));  // the shapes themselves, their tileSize and the scale decide where the pieces lie
     return h.h;
 }
 
@@ -274,6 +300,8 @@ void Physics2D::destroy_tile_body(std::uint64_t key) {
     if (it == tiles_.end()) return;
     for (const TileBody::Box& box : it->second.boxes)
         if (box.alive) deadNow_.push_back(box.key);
+    for (const auto& [cell, sc] : it->second.shapedCells)
+        for (const TileBody::ShapedPiece& sp : sc.pieces) deadNow_.push_back(sp.key);
     if (B2_IS_NON_NULL(it->second.body) && b2Body_IsValid(it->second.body)) b2DestroyBody(it->second.body);
     tiles_.erase(it);
 }
@@ -459,14 +487,8 @@ struct RowRun {
     int row, c0, c1;
 };
 
-}  // namespace
-
-std::uint32_t Physics2D::add_tile_box(TileBody& tb, const Tilemap& tm, const WorldPose& pose, int c0, int c1, int r0,
-                                      int r1) {
-    const float inv = 1.0f / settings_.pixelsPerMeter;
-    const bool iso = tilemap_isometric(tm);
-    const float tw = tm.tileSize.x * pose.scale.x,
-                th = (iso ? tilemap_ground_height(tm) : tm.tileSize.y) * pose.scale.y;
+// The material and events of every tile collider, the merged boxes and the pieces of a shaped tile alike.
+b2ShapeDef tile_shape_def() {
     b2ShapeDef sd = b2DefaultShapeDef();
     sd.material.friction = 0.5f;
     sd.material.restitution = 0.0f;
@@ -479,6 +501,18 @@ std::uint32_t Physics2D::add_tile_box(TileBody& tb, const Tilemap& tm, const Wor
     // CREATED, and a neighbouring chunk can stream in while a body already touches this box, so the flag is on for every
     // tile box (one cheap callback per tile contact per step) instead of only once a second map exists.
     sd.enablePreSolveEvents = true;
+    return sd;
+}
+
+}  // namespace
+
+std::uint32_t Physics2D::add_tile_box(TileBody& tb, const Tilemap& tm, const WorldPose& pose, int c0, int c1, int r0,
+                                      int r1) {
+    const float inv = 1.0f / settings_.pixelsPerMeter;
+    const bool iso = tilemap_isometric(tm);
+    const float tw = tm.tileSize.x * pose.scale.x,
+                th = (iso ? tilemap_ground_height(tm) : tm.tileSize.y) * pose.scale.y;
+    const b2ShapeDef sd = tile_shape_def();
     TileBody::Box box;
     box.c0 = c0;
     box.c1 = c1;
@@ -536,6 +570,105 @@ void Physics2D::remove_tile_box(TileBody& tb, std::uint32_t id) {
     tb.freeBoxes.push_back(id);
 }
 
+void Physics2D::add_shaped_cell(TileBody& tb, const Tilemap& tm, const WorldPose& pose, int cell, int raw,
+                                const ShapedTile& st) {
+    const float inv = 1.0f / settings_.pixelsPerMeter;
+    const float tw = tm.tileSize.x * pose.scale.x, th = tm.tileSize.y * pose.scale.y;
+    const int col = cell % tb.cols, row = cell / tb.cols;
+    const int flags = tile_flags(raw);
+    const b2ShapeDef sd = tile_shape_def();
+    TileBody::ShapedCell& sc = tb.shapedCells[cell];
+    sc.raw = raw;
+    for (const std::vector<Vec2>& piece : st.pieces) {
+        if (tb.shapedCount >= kMaxTileColliderShapes) {
+            if (!tb.capNoted)
+                fa::log(LogLevel::Warn, "physics",
+                        "Tilemap " + tb.id + ": tile collision shapes reached the limit of " +
+                            std::to_string(kMaxTileColliderShapes) +
+                            " shapes; the cells after that have no collider (use fewer shaped cells, or merge them "
+                            "into solidTiles)");
+            tb.capNoted = true;
+            break;
+        }
+        // The shape is in tile pixels, y down. A tile image is transposed first, then mirrored in x, then in y (tilemap.h),
+        // so a point of the image lands where the renderer draws it. Cell (col, row) has its top-left corner at
+        // (col * tw, -row * th) of the map, +y up.
+        b2Vec2 pts[kMaxPiecePoints];
+        const int n = int(std::min<std::size_t>(piece.size(), std::size_t(kMaxPiecePoints)));
+        float minX = 0, minY = 0, maxX = 0, maxY = 0;
+        for (int i = 0; i < n; ++i) {
+            float fx = piece[std::size_t(i)].x / tm.tileSize.x, fy = piece[std::size_t(i)].y / tm.tileSize.y;
+            if (flags & kTileTranspose) std::swap(fx, fy);
+            if (flags & kTileFlipX) fx = 1.0f - fx;
+            if (flags & kTileFlipY) fy = 1.0f - fy;
+            const float lx = (float(col) + fx) * tw, ly = -(float(row) + fy) * th;
+            pts[i] = {lx * inv, ly * inv};
+            minX = i == 0 ? lx : std::min(minX, lx);
+            maxX = i == 0 ? lx : std::max(maxX, lx);
+            minY = i == 0 ? ly : std::min(minY, ly);
+            maxY = i == 0 ? ly : std::max(maxY, ly);
+        }
+        // b2ComputeHull refuses a sliver or a set of points in a line (count 0): such a piece is dropped, never handed on.
+        const b2Hull hull = b2ComputeHull(pts, n);
+        if (hull.count < 3) {
+            if (!tb.sliverNoted)
+                fa::log(LogLevel::Warn, "physics",
+                        "Tilemap " + tb.id + ": a collision shape of tile " + std::to_string(tile_index(raw)) +
+                            " at cell (" + std::to_string(col) + ", " + std::to_string(row) +
+                            ") is too thin or flat for the physics engine after scaling, so that piece has no collider "
+                            "(this is said once per map)");
+            tb.sliverNoted = true;
+            continue;
+        }
+        const b2Polygon poly = b2MakePolygon(&hull, 0.0f);
+        TileBody::ShapedPiece sp;
+        sp.shape = b2CreatePolygonShape(tb.body, &sd, &poly);
+        register_shape(sp.shape, tb.e, false, false);
+        sp.key = shape_key(sp.shape);
+        sp.rect = Rect::from_center({(minX + maxX) * 0.5f, (minY + maxY) * 0.5f}, {maxX - minX, maxY - minY});
+        sc.pieces.push_back(sp);
+        ++tb.shapedCount;
+    }
+}
+
+void Physics2D::remove_shaped_cell(TileBody& tb, std::map<int, TileBody::ShapedCell>::iterator it) {
+    for (const TileBody::ShapedPiece& sp : it->second.pieces) {
+        deadNow_.push_back(sp.key);
+        b2DestroyShape(sp.shape, false);
+    }
+    tb.shapedCount -= it->second.pieces.size();
+    tb.shapedCells.erase(it);
+}
+
+// A cell whose tile has tileShapes keeps the pieces of its shapes for the tile value it holds (flags included: a flip moves
+// them). The pieces of a cell are made and removed with that cell only, so an edit of a shaped cell touches no other collider.
+bool Physics2D::update_shaped_cells(TileBody& tb, const Tilemap& tm, const TilemapSize& size, const WorldPose& pose,
+                                    const std::vector<int>& cells, bool all) {
+    (void)size;
+    if (tb.shaped.empty()) return false;
+    const std::size_t total = std::size_t(tb.cols) * std::size_t(tb.rows);
+    const std::int32_t* data = std::as_const(tm.tiles).cdata();
+    const std::size_t have = tm.tiles.size();
+    bool changed = false;
+    auto visit = [&](int cell) {
+        if (cell < 0 || std::size_t(cell) >= total) return;
+        const int raw = std::size_t(cell) < have ? data[std::size_t(cell)] : -1;
+        const ShapedTile* st = raw >= 0 ? find_shaped_tile(tb.shaped, tile_index(raw)) : nullptr;
+        auto old = tb.shapedCells.find(cell);
+        if (!st && old == tb.shapedCells.end()) return;
+        if (st && old != tb.shapedCells.end() && old->second.raw == raw) return;
+        if (old != tb.shapedCells.end()) remove_shaped_cell(tb, old);
+        if (st) add_shaped_cell(tb, tm, pose, cell, raw, *st);
+        changed = true;
+    };
+    if (all) {
+        for (std::size_t i = 0; i < total; ++i) visit(int(i));
+    } else {
+        for (int cell : cells) visit(cell);
+    }
+    return changed;
+}
+
 // The colliders of a map are ONE decomposition of its solid cells, whatever the edits that led there: every row is cut into
 // its maximal horizontal runs, and a box is a maximal vertical stack of identical runs (same columns, consecutive rows). A
 // fresh build and any sequence of edits give the same boxes, so a flat floor is one box however long it is (no seam for a
@@ -548,6 +681,12 @@ bool Physics2D::update_tile_boxes(TileBody& tb, const Tilemap& tm, const Tilemap
     const int cols = tb.cols, rows = tb.rows;
     const std::size_t total = std::size_t(cols) * std::size_t(rows);
     const TileSolid solid{std::as_const(tm.tiles).cdata(), tm.tiles.size(), size.width, &tb.solid};
+    if (!all) {
+        std::sort(cells.begin(), cells.end());
+        cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+    }
+    // The shaped tiles come first: they are not in `solid`, so the boxes below never see them.
+    const bool shapedChanged = update_shaped_cells(tb, tm, size, pose, cells, all);
     // 1. The cells whose solidity is not what the boxes show (a write and its revert, a flag on a solid tile: none).
     std::vector<int> dirty;
     auto visit = [&](int cell) {
@@ -557,11 +696,9 @@ bool Physics2D::update_tile_boxes(TileBody& tb, const Tilemap& tm, const Tilemap
     if (all) {
         for (std::size_t i = 0; i < total; ++i) visit(int(i));
     } else {
-        std::sort(cells.begin(), cells.end());
-        cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
         for (int cell : cells) visit(cell);
     }
-    if (dirty.empty()) return false;
+    if (dirty.empty()) return shapedChanged;
 
     if (tilemap_isometric(tm)) {  // a diamond is its own shape: one per solid cell, nothing to merge
         for (int cell : dirty) {
@@ -714,8 +851,12 @@ void Physics2D::sync_tilemaps(World& world) {
                 const bool explained = tilemap_edits_since(*tm, tb.stamp, edits);
                 if (explained) {
                     cells.reserve(edits.size());
+                    // An edit's indices have no flags: a shaped tile is looked at whenever it is written (a flip moves its
+                    // pieces), a whole-cell tile only when its solidity changes.
                     for (const TileEdit& ed : edits)
-                        if (is_solid_index(tb.solid, ed.oldIndex) != is_solid_index(tb.solid, ed.newIndex))
+                        if (is_solid_index(tb.solid, ed.oldIndex) != is_solid_index(tb.solid, ed.newIndex) ||
+                            (!tb.shaped.empty() &&
+                             (find_shaped_tile(tb.shaped, ed.oldIndex) || find_shaped_tile(tb.shaped, ed.newIndex))))
                             cells.push_back(ed.cell);
                 } else {
                     ++tb.fullScans;
@@ -725,8 +866,51 @@ void Physics2D::sync_tilemaps(World& world) {
                 tb.stamp = stamp;
             }
         } else {
+            // A map found to have no collision stays that way while its layout hash (size, tileSize, scale, solidTiles and
+            // tileShapes) is the same: nothing is read or parsed again.
+            auto noBody = tileNoBody_.find(key);
+            if (noBody != tileNoBody_.end() && noBody->second.hash == layoutHash) {
+                noBody->second.seen = stepCounter_;
+                if (auto noted = tileShapeNoted_.find(key); noted != tileShapeNoted_.end())
+                    noted->second.seen =
+                        stepCounter_;  // the log memory of this map lives as long as the map is visited
+                continue;
+            }
             std::vector<int> solid = read_solid(*tm);
-            if (solid.empty() || size.empty()) continue;  // no collision: remember nothing, read no tile
+            std::vector<ShapedTile> shaped;
+            const std::uint64_t shapesHash = hash_tile_shapes(*tm);
+            if (shapesHash != 0 && !size.empty()) {
+                // Parsed every time a body is built: the shapes are the collision of a map that has no solidTiles, so a
+                // rebuild (a scale or tileSize change, the tiles emptied and restored) must find them again. `known` only
+                // keeps the log quiet: the problems of these shapes were said already.
+                auto noted = tileShapeNoted_.find(key);
+                const bool known = noted != tileShapeNoted_.end() && noted->second.hash == shapesHash;
+                std::vector<std::string> notes;
+                if (tilemap_isometric(*tm)) {
+                    notes.push_back(
+                        "tileShapes are ignored on an isometric map (its cells collide as whole diamonds: list "
+                        "the tile in solidTiles)");
+                } else if (!(tm->tileSize.x > 0.0f) || !(tm->tileSize.y > 0.0f)) {
+                    notes.push_back("tileShapes need a tileSize above 0, so no tile has a collision shape");
+                } else {
+                    shaped = make_shaped_tiles(tm->tileShapes, tm->tileSize, notes);
+                }
+                if (!known) {
+                    for (const std::string& n : notes)
+                        fa::log(LogLevel::Warn, "physics", "Tilemap " + world.id_of(e) + ": " + n);
+                    tileShapeNoted_[key].hash = shapesHash;
+                }
+                tileShapeNoted_[key].seen = stepCounter_;
+                // A tile with shapes collides with them instead of its whole cell: it leaves the whole-cell list.
+                solid.erase(std::remove_if(solid.begin(), solid.end(),
+                                           [&](int t) { return find_shaped_tile(shaped, t) != nullptr; }),
+                            solid.end());
+            }
+            if ((solid.empty() && shaped.empty()) || size.empty()) {
+                tileNoBody_[key] = {layoutHash, stepCounter_};  // no collision: read no tile, and do not parse again
+                continue;
+            }
+            tileNoBody_.erase(key);
             TileBody tb;
             tb.e = e;
             tb.id = world.id_of(e);
@@ -736,6 +920,7 @@ void Physics2D::sync_tilemaps(World& world) {
             tb.rows = size.height;
             tb.boxAt.assign(std::size_t(size.width) * std::size_t(size.height), 0u);
             tb.solid = std::move(solid);
+            tb.shaped = std::move(shaped);
             tb.pos = pose.position;
             tb.rotZ = pose.rotZ;
             tb.ortho = !tilemap_isometric(*tm);
@@ -1058,10 +1243,16 @@ void Physics2D::sync(World& world) {
             std::uint64_t k = it->first;
             ++it;
             destroy_tile_body(k);
+            tileShapeNoted_.erase(k);  // the map is gone: its log memory goes with it
         } else {
             ++it;
         }
     }
+    // The notes of a Tilemap that never had a body: dropped once the map is not visited any more (destroyed).
+    std::erase_if(tileNoBody_, [&](const auto& kv) { return kv.second.seen != stepCounter_; });
+    std::erase_if(tileShapeNoted_, [&](const auto& kv) {
+        return kv.second.seen != stepCounter_ && tiles_.find(kv.first) == tiles_.end();
+    });
     update_tile_seams();
     sync_joints(world);  // after the bodies: a joint needs both of its bodies to exist
     apply_carry(world);
@@ -1769,6 +1960,7 @@ void Physics2D::debug_state(const World& world, Json& out) const {
             j["kind"] = "tilemap";
             j["position"] = Json::array({tt->second.pos.x, tt->second.pos.y});
             j["shapeCount"] = tt->second.shape_count();
+            j["shapedCells"] = tt->second.shapedCells.size();  // cells whose tile collides with tileShapes
             j["boxesBuilt"] = tt->second.boxesBuilt;
             j["fullScans"] = tt->second.fullScans;
             out.push_back(j);
@@ -1818,6 +2010,14 @@ void Physics2D::debug_shapes(const World& world, std::vector<Physics::DebugShape
                          {box.rect.w, box.rect.h, 0.0f},
                          0.0f,
                          false});
+            // A shaped tile shows the box around each of its pieces (the debug view has no polygon).
+            for (const auto& [cell, sc] : tt->second.shapedCells)
+                for (const TileBody::ShapedPiece& sp : sc.pieces)
+                    out.push_back({Physics::DebugShape::Box,
+                                   {tt->second.pos.x + sp.rect.center().x, tt->second.pos.y + sp.rect.center().y, 0.0f},
+                                   {sp.rect.w, sp.rect.h, 0.0f},
+                                   0.0f,
+                                   false});
         }
     }
 }

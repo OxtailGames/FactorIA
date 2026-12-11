@@ -453,6 +453,8 @@ void Editor::draw_terrain_tool_panel() {
             terrain_stroke_end();
             foliage_stroke_end();  // one brush tool at a time
             foliage_.mode = FoliageMode::Off;
+            tilemap_stroke_end();
+            tilemap_.mode = TilemapMode::Off;
             t.mode = on ? TerrainMode::Off : mode;
             t.pickingHeight = false;
         }

@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "fa/core/capability.h"
+#include "fa/core/features.h"
 #include "fa/core/json.h"
 #include "fa/core/json_schema.h"
 
@@ -345,12 +346,38 @@ public:
     CommandHandler handler(std::string_view name) const;
     std::vector<const CommandInfo*> list(std::string_view category = {}) const;  // sorted by name
 
+    // ---- commands a feature profile leaves out (core/features.h; docs/design/ARCHITECTURE_CORE.md, "Feature profiles") ----
+    struct Unavailable {
+        std::string name;  // a command name ("shot.take"), or a prefix that ends in '.' ("wfc.") for the whole group
+        Feature feature;   // the feature the profile lacks
+    };
+    // Records that the command `name` (or, when `name` ends in '.', every command that starts with it) is not registered
+    // because `feature` is not in the profile. Does nothing when a command of exactly that name is registered, when the name
+    // is empty or when it is already recorded. Call it from the `else` of the block that registers the commands:
+    //     if (player_features().has(Feature::DevCommands)) register_wfc_commands(...);
+    //     else registry.mark_unavailable("tilemap.generate", Feature::DevCommands);
+    // It is a registration-time call, made once on the thread that registers (not while commands run); the record is not locked.
+    void mark_unavailable(std::string_view name, Feature feature);
+    // The reverse of mark_unavailable (tests); false when the name was not recorded.
+    bool unmark_unavailable(std::string_view name);
+    // The record that covers `name`: an exact record first, then the longest prefix record; nullopt when a command of that
+    // name is registered or nothing covers it. Also answers the MCP spelling of a name ('_' for '.'), whichever way the record was written
+    // (a record "scene.set_component" covers "scene_set_component" and "scene.set_component"). The returned `name` is the
+    // record's own (the prefix, for a group).
+    std::optional<Unavailable> find_unavailable(std::string_view name) const;
+    // The records, in the order they were marked.
+    const std::vector<Unavailable>& unavailable() const { return unavailable_; }
+    // Marks each name unavailable.
+    void mark_all_unavailable(Feature feature, std::initializer_list<std::string_view> names);
+
     // Validates `args` against inputSchema (fills defaults for missing optional
     // properties that declare "default"), runs the handler, never throws. The handler gets the caller's `args` itself, not a
     // copy, when the call does not change them (no default to fill, no `_meta` to strip): it must not keep a reference to it
     // past its return (a copy of the Json is fine).
     // Unknown command -> code "unknown_command" with a "did you mean" hint. A command whose capabilities the caller is
-    // not granted (caller_capabilities()) -> code "capability_denied", before the arguments are looked at.
+    // not granted (caller_capabilities()) -> code "capability_denied", before the arguments are looked at. A name that
+    // find_unavailable() covers -> code "feature_unavailable" with the teaching error of feature_unavailable_error (which
+    // feature, which profile, how to fix it) and no "did you mean": a similar command would be one the full player has.
     CommandResult call(std::string_view name, const Json& args = Json::object()) const;
 
     // [{name, summary, description, details, inputSchema, readOnly, capabilities, capabilitiesDeclared, category}, ...]
@@ -386,6 +413,7 @@ private:
     };
     std::map<std::string, Entry, std::less<>> commands_;
     std::vector<std::string> replaced_;  // see take_replaced_commands()
+    std::vector<Unavailable> unavailable_;
     std::function<void(std::string_view)> beforeCall_;
     std::shared_ptr<const CommandInterceptor> interceptor_;
     jobs::Owner* jobOwner_ = nullptr;

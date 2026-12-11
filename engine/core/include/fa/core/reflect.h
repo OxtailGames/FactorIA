@@ -31,12 +31,14 @@
 #include <initializer_list>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/typed_array.h"
@@ -170,6 +172,27 @@ public:
 
     Json describe_all() const;
 
+    // ---- types a feature profile leaves out (core/features.h; docs/design/ARCHITECTURE_CORE.md, "Feature profiles") ----
+    // A component that exists in the full engine but is not registered in this build. Only the NAME is kept, so the scene
+    // loader can say "X is not in this player" instead of "unknown component" and suggest the full player, not a similar name.
+    struct Unavailable {
+        std::string name;  // the registered spelling of the full engine
+        Feature feature;   // the feature the profile lacks
+    };
+    // Records that `name` is not registered because `feature` is not in the profile. Does nothing when a type of that name
+    // is registered (a name is either here or unavailable) or when it is already recorded.
+    void mark_unavailable(std::string_view name, Feature feature);
+    // The reverse of mark_unavailable (tests); false when the name was not recorded.
+    bool unmark_unavailable(std::string_view name);
+    // The record for `name`, exact spelling first, then ignoring case; nullopt when the name is registered or unknown.
+    std::optional<Unavailable> find_unavailable(std::string_view name) const;
+    // The names recorded, in the order they were marked.
+    const std::vector<Unavailable>& unavailable() const { return unavailable_; }
+    // Marks each name unavailable. The block it stands for is guarded where the engine decides, so the compiler can drop it:
+    //     if (player_features().has(Feature::Terrain)) { r.add<...>(...); ... }
+    //     else r.mark_all_unavailable(Feature::Terrain, {"Terrain", "Foliage"});
+    void mark_all_unavailable(Feature feature, std::initializer_list<std::string_view> names);
+
 private:
     template <class T>
     static TypeId& type_slot() {
@@ -178,6 +201,7 @@ private:
     }
     TypeInfo& add_raw(std::unique_ptr<TypeInfo> info);
     std::vector<std::unique_ptr<TypeInfo>> types_;
+    std::vector<Unavailable> unavailable_;
 };
 
 namespace detail {

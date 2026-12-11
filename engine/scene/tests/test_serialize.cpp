@@ -4,6 +4,7 @@
 #include <filesystem>
 
 #include "fa/core/deprecation.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/json_schema.h"
 #include "fa/core/log.h"
@@ -925,4 +926,46 @@ TEST_CASE("scene: a patch that fails on another field still logs the deprecation
     remove_log_sink(sink);
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].find("component field 'Sprite.flipX'") != std::string::npos);
+}
+
+TEST_CASE("serialize: a component the player's profile leaves out gets the teaching error, with its pointer and no "
+          "suggestion") {
+    ensure_builtin_components();
+    TypeRegistry& reg = TypeRegistry::global();
+    // A name no real component has, so the case does not depend on which features this tree builds.
+    reg.mark_unavailable("ProofGhost3D", Feature::Mesh3D);
+    const char* text = R"({
+      "name": "t",
+      "entities": [
+        { "id": "ok", "components": { "Sprite": {} } },
+        { "id": "a", "components": { "ProofGhost3D": { "x": 1 }, "ProofGhostTypo": {} } },
+        { "id": "b", "components": { "proofghost3d": {} } }
+      ]
+    })";
+    World w;
+    LoadReport r = load_scene(w, Json::parse(text), "levels/one.scene.json");
+    reg.unmark_unavailable("ProofGhost3D");
+    CHECK(!r.ok());
+    CHECK(w.entity_count() == 3);  // everything else still loaded
+    const std::string doc(FeatureSet::doc(Feature::Mesh3D));
+    CHECK(has_message(
+        r, kErr,
+        "levels/one.scene.json#/entities/1/components/ProofGhost3D: ProofGhost3D is not in this player: the "
+        "'playable' profile has no " +
+            doc));
+    CHECK(has_message(r, kErr,
+                      "Export with the full web player (platform web) or remove it from "
+                      "levels/one.scene.json#/entities/1/components/ProofGhost3D"));
+    // The case-insensitive spelling is the same error, with the registered name.
+    CHECK(has_message(r, kErr, "#/entities/2/components/proofghost3d: ProofGhost3D is not in this player"));
+    // No "did you mean" for an unavailable name (it would suggest a component that does the same in the full player)...
+    for (const auto& m : r.messages)
+        if (m.message.find("is not in this player") != std::string::npos)
+            CHECK(m.hint.find("Did you mean") == std::string::npos);
+    // ...and an unknown name that is not recorded keeps the usual error.
+    CHECK(has_message(r, kErr, "#/entities/1/components/ProofGhostTypo: Unknown component 'ProofGhostTypo'"));
+    // Once unmarked, the name is just unknown.
+    World w2;
+    LoadReport r2 = load_scene(w2, Json::parse(text), "levels/one.scene.json");
+    CHECK(has_message(r2, kErr, "Unknown component 'ProofGhost3D'"));
 }

@@ -14,6 +14,11 @@
 using namespace fa::rt_kernels;
 
 TEST_CASE("rt kernels: every kernel has DXIL, SPIR-V with ray query and MSL") {
+    // The web build carries no kernels (kAvailable is false there): nothing to check, and that is not a failure.
+    if (!kAvailable) {
+        CHECK(all_rt_kernels().empty());
+        return;
+    }
     REQUIRE(!all_rt_kernels().empty());
     for (const RtKernel& k : all_rt_kernels()) {
         CAPTURE(std::string(k.name));

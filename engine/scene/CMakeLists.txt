@@ -47,3 +47,13 @@ fa_add_tests(scene DEPS fa_ext_cgltf fa_ext_meshoptimizer)
 if(TARGET fa_test_scene)
     add_test(NAME det_replay_hashes COMMAND fa_test_scene --no-skip "-tc=det replay*" WORKING_DIRECTORY ${FA_ROOT})
 endif()
+
+# The built-in components registered for the 'playable' profile (tests/programs/playable): its own process, because the registry's
+# type slots are process-global (a second registration of the same C++ type stops). Label `scene`, like the module's own test.
+if(FA_BUILD_TESTS)
+    add_executable(fa_test_scene_playable tests/programs/playable/test_playable_scene.cpp ${FA_ROOT}/cmake/doctest_main.cpp)
+    target_link_libraries(fa_test_scene_playable PRIVATE fa_scene fa_ext_cgltf fa_ext_meshoptimizer fa_ext_doctest fa_warnings)
+    target_include_directories(fa_test_scene_playable PRIVATE ${FA_GENERATED_DIR})
+    add_test(NAME scene_playable COMMAND fa_test_scene_playable WORKING_DIRECTORY ${FA_ROOT})
+    set_tests_properties(scene_playable PROPERTIES LABELS "scene")
+endif()

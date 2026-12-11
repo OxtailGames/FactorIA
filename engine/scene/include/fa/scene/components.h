@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/typed_array.h"
@@ -450,6 +451,14 @@ struct Tilemap {
     // dirty range): reads must use the const accessors, see fa/core/typed_array.h
     Json solidTiles = Json::array();  // tile indices that collide (empty = none collide); flags are not part of them
     Json terrains = Json::array();  // autotile rules: terrains painted with tilemap.paint_terrain (fa/scene/autotile.h)
+    ArrayI32 logic;  // M102: optional logic layer, same size and row order as `tiles` (width*height integers, row 0 =
+    // TOP row); 0 = empty, 1..65535 = a meaning (ground, wall, water...); empty array = no logic layer.
+    // Written through set_tilemap_logic(), which counts the change (fa/scene/tilemap.h)
+    Json rules = Json::object();  // M102: rule layers that dress other cells from `logic` (fa/scene/tile_rules.h)
+    Json tileAnimations =
+        Json::array();  // M102: animated tiles, [{tile, frames: [{tile, ms}]}] (fa/scene/tile_rules.h)
+    Json tileShapes =
+        Json::array();  // M102: collision shapes of single tiles, [{tile, shapes}] (fa/scene/tile_rules.h)
     Color color{1, 1, 1, 1};
     std::int32_t layer = -10;
     bool lit = false;              // shaded by Light2D entities and SceneSettings.ambientLight
@@ -466,6 +475,10 @@ struct Tilemap {
     // keeps its list.
     TileEditLog edits;
     std::uint64_t editsArray = 0;
+    // Runtime only: the same for `logic`: the last logic values written by set_tilemap_logic() (TileEdit.oldIndex and
+    // newIndex hold the logic values, not tile indices), and the logic.id() the list belongs to.
+    TileEditLog logicEdits;
+    std::uint64_t logicEditsArray = 0;
     // Runtime only: how often `width` / `height` changed as tilemap_version() saw it (the part of the map's change counter
     // that `tiles.version()` does not count). `sizeSeen` is false until tilemap_version() looked once.
     std::int32_t seenWidth = 0;
@@ -1907,7 +1920,9 @@ struct SceneSettings {
 
 // Registers every component above (plus SceneSettings as a reflected type)
 // in the registry. Called once by World construction via ensure_builtin_components().
-void register_builtin_components(TypeRegistry& registry);
+// `fs` is the profile to register for (core/features.h): the blocks of a feature it lacks are not registered, their names go to
+// the registry's unavailable table (component_features.h lists them). The default is the build's profile.
+void register_builtin_components(TypeRegistry& registry, FeatureSet fs = player_features());
 void ensure_builtin_components();  // idempotent, registers into TypeRegistry::global()
 
 }  // namespace fa

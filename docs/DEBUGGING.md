@@ -457,6 +457,33 @@ command that plays it again, so a problem is reproduced without the bot: `factor
 Without a GPU (a CI machine with no display) the run still happens; it only has no pictures, and the session's `notes` say so. A graphics device
 that is already in use makes `play.auto` play in a child process instead.
 
+### Tune a level with bots: `play.tune`
+
+`play.tune` (MCP `play_tune`, `factoria call play.tune`) answers "how hard is this level?" with numbers. You name a few fields of your
+own files (a scene's enemy health, a prefab's speed, a timer) and the values to try; it plays every combination with `play.auto` and
+several seeds and reports how often the bot won and how long it took, and which combination fits the target you give.
+
+```
+factoria call --project games/x play.tune '{"knobs":[{"path":"prefabs/boss.prefab.json#/components/Health/max","values":{"min":50,"max":200,"steps":4}}],"seeds":5,"seconds":120,"target":{"winRate":[0.6,0.8],"timeToWin":[30,90]}}'
+```
+
+- A knob is `path` (`<project-relative file>#/json/pointer` of a field that already exists, so its type is known) and `values`: a list
+  (1 to 32 values of that type) or a range `{min, max, steps}` of numbers (both ends included).
+- Every combination is played with seeds 1 to `seeds` for up to `seconds` game seconds. The most is 64 combinations and 300 runs
+  (combinations x seeds); asking for more fails and says how to cut it. `scene`, `speed`, `bot` and `stuckSeconds` go to `play.auto`.
+- The knobs are changed in a copy of the project in `.factoria/tune/run-<n>/` (without exports, builds, `.git` and old sessions; a
+  project over 1 GB is refused) that is deleted at the end. Your files are never changed: the answer carries `best.edits`
+  (`file`, `pointer`, `value`) for you to apply.
+- The answer lists each combination (`won`, `lost`, `timeouts`, `winRate`, `timeToWin` = mean game seconds of the won runs, `score`,
+  each seed's result) in a fixed order (the first knob changes slowest), and `best`: the fitting combination whose win rate is nearest
+  the middle of `target.winRate`, or, when none fits, the closest one with `fitsTarget: false`.
+- The game needs an end `play.auto` can see (the bot hook returns `{ end }`, or `game.phase(name, { ends })`). When no run ends `won` or
+  `lost` the command fails and says what to add.
+- `budgetSeconds` (real time, default 1800, the copy of the project counts) is a safety net: the tuning stops after the seed it is in
+  and reports the combinations it finished (`budgetReached`; the one it was in is dropped and counted in `skippedCombinations`).
+  A copy that cannot be removed (an antivirus holding a file) is named in `leftover`. Each run is a child process, so plan minutes, not seconds. Cancelling stops it and removes the copy.
+- Project trust is per folder, so the copy has none: a project with native plugins plays without them, and `notes` says so. `scene` must be project-relative (the copy's scene is played).
+
 ## Under the hood
 
 `factoria dap` is a Debug Adapter Protocol server on stdio, which is what VS Code starts. It runs the game on the main

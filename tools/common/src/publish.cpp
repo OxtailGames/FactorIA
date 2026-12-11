@@ -117,6 +117,14 @@ Result<std::vector<std::string>> explicit_platforms(const PublishOptions& o) {
             return err("publish." + o.store + ": '" + name + "' cannot be uploaded to " + o.store,
                        "publish.steam, itch, epic and gog upload the desktop exports (windows, macos, linux); mobile "
                        "builds go to Google Play and the App Store with publish.googleplay and publish.appstore.");
+        if (normalized == "web" ||
+            normalized == "playable")  // not a desktop folder: nothing here launches or uploads it
+            return err(
+                "publish." + o.store + ": '" + name + "' cannot be uploaded to " + o.store,
+                "publish.steam, itch, epic and gog upload the desktop exports (windows, macos, linux). The web "
+                "export's "
+                "zip (<slug>-web.zip) is uploaded to itch.io by hand as an HTML5 game, and a playable ad (platform "
+                "playable) goes to the ad network's own page.");
         if (normalized.empty())
             return err("publish." + o.store + ": unknown platform '" + name + "'",
                        did_you_mean(name, publish_platforms()));
