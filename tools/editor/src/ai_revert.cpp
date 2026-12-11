@@ -141,8 +141,8 @@ void Editor::ai_note_files(const std::string& chatId, const std::vector<std::str
 
 // The tilemap commands that change the live world (tilemap.copy only reads).
 static bool is_tilemap_edit(const std::string& name) {
-    return name == "tilemap.set_tile" || name == "tilemap.set_tiles" || name == "tilemap.fill" || name == "tilemap.stamp" ||
-           name == "tilemap.paint_terrain" || name == "tilemap.retile";
+    return name == "tilemap.set_tile" || name == "tilemap.set_tiles" || name == "tilemap.fill" ||
+           name == "tilemap.stamp" || name == "tilemap.paint_terrain" || name == "tilemap.retile";
 }
 
 void Editor::ai_note_files(const std::string& chatId, const std::string& name, const Json& args,

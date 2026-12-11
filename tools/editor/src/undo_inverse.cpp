@@ -603,11 +603,11 @@ std::optional<UndoPlan> plan_tilemap_call(const World& w, const Json& a, bool ke
 }
 
 // One plan function per command (the table holds plain function pointers, with no name argument).
-#define FA_TILE_PLAN(fn, command, keep)                                        \
-    std::optional<UndoPlan> fn(const World& w, const Json& a) {                \
-        std::optional<UndoPlan> plan = plan_tilemap_call(w, a, keep);          \
-        if (plan) plan->forward[0].cmd = command;                              \
-        return plan;                                                           \
+#define FA_TILE_PLAN(fn, command, keep)                                                                                \
+    std::optional<UndoPlan> fn(const World& w, const Json& a) {                                                        \
+        std::optional<UndoPlan> plan = plan_tilemap_call(w, a, keep);                                                  \
+        if (plan) plan->forward[0].cmd = command;                                                                      \
+        return plan;                                                                                                   \
     }
 FA_TILE_PLAN(plan_tile_set_tile, "tilemap.set_tile", false)
 FA_TILE_PLAN(plan_tile_set_tiles, "tilemap.set_tiles", false)
@@ -616,7 +616,6 @@ FA_TILE_PLAN(plan_tile_stamp, "tilemap.stamp", false)
 FA_TILE_PLAN(plan_tile_paint_terrain, "tilemap.paint_terrain", true)
 FA_TILE_PLAN(plan_tile_retile, "tilemap.retile", true)
 #undef FA_TILE_PLAN
-
 
 UndoCommand set_tiles_call(const std::string& id, const char* layer, Json cells) {
     UndoCommand c;
@@ -665,8 +664,9 @@ bool finish_tile_diff(const World& w, UndoPlan& plan, const Json&) {
     Json cells = Json::array();
     for (std::size_t i = 0; i < plan.tilesBefore.size(); ++i)
         if (now[i] != plan.tilesBefore[i])
-            cells.push_back(Json::object(
-                {{"col", int(i % std::size_t(size.width))}, {"row", int(i / std::size_t(size.width))}, {"tile", plan.tilesBefore[i]}}));
+            cells.push_back(Json::object({{"col", int(i % std::size_t(size.width))},
+                                          {"row", int(i / std::size_t(size.width))},
+                                          {"tile", plan.tilesBefore[i]}}));
     plan.tilesBefore = {};
     if (cells.empty()) {
         plan.noop = true;

@@ -264,7 +264,7 @@ in all (the oldest steps go first). A step is one of three kinds:
   a multi-selection, Duplicate, Cut and Paste (`scene.paste_entities`), dragging an entity onto another parent
   (`scene.set_parent`), creating a bone chain (`bones.create`), and a terrain edit (a brush stroke or
   `terrain.sculpt|paint|holes|generate` from the Console, the AI or MCP: `terrain.undo` / `terrain.redo`,
-  [Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). Undo of a set sets the old value of exactly the fields the edit
+  [Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). Tile edits are command steps too: `tilemap.set_tile`, `set_tiles`, `fill`, `stamp`, `paint_terrain` and `retile` (the tiles or the logic layer). Undo is ONE `tilemap.set_tiles` with the old value of every cell the edit changed (the neighbours a `paint_terrain` re-tiled too), so a 256x256 fill needs no copy of the scene; Redo runs the call again. `tilemap.apply_rules` is not covered yet. Undo of a set sets the old value of exactly the fields the edit
   named (a component the entity did not have is removed again), and Undo of a removed component adds it back with every field it
   had. Undo of a destroy pastes the entity back with its components and its whole subtree under the SAME ids, in the same parent
   and at the same sibling index, with the references that pointed at it from outside the subtree (a Joint, a UI target) set
