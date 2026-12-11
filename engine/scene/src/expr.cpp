@@ -39,7 +39,11 @@ std::optional<ExprValue> ExprValue::from_json(const Json& j) {
 
 Json ExprValue::to_json() const {
     switch (kind) {
-        case Kind::Number: return Json(number);
+        case Kind::Number:
+            // A whole number is written as an integer (10, not 10.0): a saved variable reads back the way it was written.
+            if (std::isfinite(number) && number == std::floor(number) && std::fabs(number) < 9007199254740992.0)
+                return Json(static_cast<std::int64_t>(number));
+            return Json(number);
         case Kind::Text: return Json(text);
         case Kind::Bool: return Json(boolean);
     }
@@ -178,7 +182,8 @@ public:
         lex();
         Expr out;
         out.source = std::string(src_);
-        if (toks_.size() == 1) fail_at(toks_[0], "the expression is empty", "Write a value, a variable or a comparison.");
+        if (toks_.size() == 1)
+            fail_at(toks_[0], "the expression is empty", "Write a value, a variable or a comparison.");
         const int root = parse_or();
         if (cur().kind != Tok::End)
             fail_at(cur(), "unexpected " + describe(cur()) + " after the end of the expression",
@@ -363,7 +368,7 @@ private:
                 out += src_[j++];
             }
         }
-        if (j >= src_.size())
+        if (j >= src_.size() || src_[j] != quote)  // a backslash as the last character leaves j on it
             fail(i, src_.size(), "a text that never ends",
                  std::string("Close it with a ") + quote + " (a quote inside the text is written \\" + quote + ").");
         t.kind = Tok::Str;
@@ -394,7 +399,8 @@ private:
             case '%': return one("%");
             case '=':
                 if (d == '=') return two("==");
-                fail(i, i + 1, "`=` is not an operator in an expression", "Use `==` to compare. Assignment is `set $x = ...` in a dialogue.");
+                fail(i, i + 1, "`=` is not an operator in an expression",
+                     "Use `==` to compare. Assignment is `set $x = ...` in a dialogue.");
             case '!': return d == '=' ? two("!=") : one("!");
             case '<': return d == '=' ? two("<=") : one("<");
             case '>': return d == '=' ? two(">=") : one(">");
@@ -421,6 +427,14 @@ private:
         if (int(nodes_.size()) >= kExprMaxNodes)
             fail(0, src_.size(), "the expression is too big (more than " + std::to_string(kExprMaxNodes) + " parts)",
                  "Split it into smaller conditions.");
+        int below = 0;
+        for (const int a : n.args) below = std::max(below, nodes_[std::size_t(a)].height);
+        n.height = below + 1;
+        if (n.height > kExprMaxHeight)
+            fail(0, src_.size(),
+                 "the expression is too long a chain (more than " + std::to_string(kExprMaxHeight) +
+                     " operations one after the other)",
+                 "Split it into smaller conditions, or give a long sum to a table column of its own.");
         nodes_.push_back(std::move(n));
         return int(nodes_.size()) - 1;
     }
@@ -430,7 +444,9 @@ private:
         Parser& p;
         explicit Depth(Parser& parser) : p(parser) {
             if (++p.depth_ > kExprMaxDepth)
-                p.fail_at(p.cur(), "the expression is nested too deeply (more than " + std::to_string(kExprMaxDepth) + " levels)",
+                p.fail_at(p.cur(),
+                          "the expression is nested too deeply (more than " + std::to_string(kExprMaxDepth) +
+                              " levels)",
                           "Use fewer parentheses and `not`s.");
         }
         ~Depth() { --p.depth_; }
@@ -447,7 +463,6 @@ private:
     }
 
     int parse_or() {
-        Depth d(*this);
         int l = parse_and();
         while (is_word("or") || is_sym("||")) {
             ++at_;
@@ -481,13 +496,20 @@ private:
     }
     static bool cmp_op(const Tok& t, ExprOp& op) {
         if (t.kind != Tok::Sym) return false;
-        if (t.text == "==") op = ExprOp::Eq;
-        else if (t.text == "!=") op = ExprOp::Ne;
-        else if (t.text == "<") op = ExprOp::Lt;
-        else if (t.text == "<=") op = ExprOp::Le;
-        else if (t.text == ">") op = ExprOp::Gt;
-        else if (t.text == ">=") op = ExprOp::Ge;
-        else return false;
+        if (t.text == "==")
+            op = ExprOp::Eq;
+        else if (t.text == "!=")
+            op = ExprOp::Ne;
+        else if (t.text == "<")
+            op = ExprOp::Lt;
+        else if (t.text == "<=")
+            op = ExprOp::Le;
+        else if (t.text == ">")
+            op = ExprOp::Gt;
+        else if (t.text == ">=")
+            op = ExprOp::Ge;
+        else
+            return false;
         return true;
     }
     int parse_cmp() {
@@ -574,7 +596,8 @@ private:
             case Tok::Var: {
                 ++at_;
                 if (is_sym("("))
-                    fail(t.pos, cur().end, "`$" + t.text + "` is a variable, not a function", "Remove the parentheses.");
+                    fail(t.pos, cur().end, "`$" + t.text + "` is a variable, not a function",
+                         "Remove the parentheses.");
                 return variable(t);
             }
             case Tok::Name: return parse_name(t);
@@ -590,8 +613,9 @@ private:
                     return inner;
                 }
                 fail_at(t, "expected a value but found " + describe(t),
-                        t.text == ")" || t.text == "," ? "Put a value, a variable or a function call here." :
-                                                         "A value is a number, \"text\", true, false, a variable or a function call.");
+                        t.text == ")" || t.text == ","
+                            ? "Put a value, a variable or a function call here."
+                            : "A value is a number, \"text\", true, false, a variable or a function call.");
             case Tok::End:
                 fail_at(t, "the expression ends where a value was expected",
                         "Finish it with a value or a variable (e.g. after `+` or `and`).");
@@ -621,22 +645,24 @@ private:
         }
         if (t.text == "and" || t.text == "or" || t.text == "not")
             fail_at(t, "`" + t.text + "` is a keyword and needs something on each side",
-                    t.text == "not" ? "Write `not` in front of a condition." : "Write a condition before and after it.");
+                    t.text == "not" ? "Write `not` in front of a condition."
+                                    : "Write a condition before and after it.");
         const bool call = toks_[at_ + 1].kind == Tok::Sym && toks_[at_ + 1].text == "(";
         if (!call) {
             ++at_;
             if (opt_.dollarVariables)
                 fail_at(t, "`" + t.text + "` is not a variable here: variables start with `$`",
-                        "Write `$" + t.text + "`. Text goes in quotes (\"" + t.text + "\"); true and false are the only bare words.");
+                        "Write `$" + t.text + "`. Text goes in quotes (\"" + t.text +
+                            "\"); true and false are the only bare words.");
             return variable(t);
         }
         if (t.text.find('.') != std::string::npos)
             fail_at(t, "`" + t.text + "` is not a function name", "Functions have no dots in their name.");
         bool host = false;
         const ExprFunction* f = find_function(t.text, host);
-        if (!f)
-            fail_at(t, "unknown function " + t.text + "()", did_you_mean(t.text, fnNames_, 20));
-        at_ += 2;  // name and `(`
+        if (!f) fail_at(t, "unknown function " + t.text + "()", did_you_mean(t.text, fnNames_, 20));
+        Depth depth(*this);  // a call inside a call is one more level, like a parenthesis
+        at_ += 2;            // name and `(`
         std::vector<int> args;
         if (!is_sym(")")) {
             while (true) {
@@ -657,9 +683,12 @@ private:
         const int most = f->maxArgs == kExprVariadic ? kExprVariadic : f->maxArgs;
         if (count < f->minArgs || count > most) {
             std::string want = f->minArgs == most ? std::to_string(f->minArgs)
-                               : f->maxArgs == kExprVariadic ? "at least " + std::to_string(f->minArgs)
-                                                             : std::to_string(f->minArgs) + " to " + std::to_string(most);
-            fail(t.pos, close.end, t.text + "() takes " + want + " argument" + (want == "1" ? "" : "s") + ", not " + std::to_string(count),
+                               : f->maxArgs == kExprVariadic
+                                   ? "at least " + std::to_string(f->minArgs)
+                                   : std::to_string(f->minArgs) + " to " + std::to_string(most);
+            fail(t.pos, close.end,
+                 t.text + "() takes " + want + " argument" + (want == "1" ? "" : "s") + ", not " +
+                     std::to_string(count),
                  f->doc.empty() ? std::string() : "Usage: " + f->doc + ".");
         }
         ExprNode n;
@@ -740,12 +769,16 @@ private:
     }
     bool bool_of(const ExprNode& at, const ExprValue& v, const char* what) const {
         if (v.kind != ExprValue::Kind::Bool)
-            fail(at, std::string(what) + " needs a bool (true or false) but got " + expr_kind_name(v.kind) + " " + v.display(),
-                 v.kind == ExprValue::Kind::Number ? "Compare it: write `x != 0` or `x > 0`." : "Compare it: write `x == \"...\"`.");
+            fail(at,
+                 std::string(what) + " needs a bool (true or false) but got " + expr_kind_name(v.kind) + " " +
+                     v.display(),
+                 v.kind == ExprValue::Kind::Number ? "Compare it: write `x != 0` or `x > 0`."
+                                                   : "Compare it: write `x == \"...\"`.");
         return v.boolean;
     }
     ExprValue finite(const ExprNode& at, double v) const {
-        if (!std::isfinite(v)) fail(at, "the result is not a finite number", "Check the values: a number grew too big.");
+        if (!std::isfinite(v))
+            fail(at, "the result is not a finite number", "Check the values: a number grew too big.");
         return ExprValue::from_number(v);
     }
 
@@ -788,8 +821,10 @@ private:
         const ExprValue r = eval(n.args[1]);
         switch (n.op) {
             case ExprOp::Add:
-                if (l.kind == ExprValue::Kind::Text && r.kind == ExprValue::Kind::Text) return ExprValue::from_text(l.text + r.text);
-                if (l.kind == ExprValue::Kind::Number && r.kind == ExprValue::Kind::Number) return finite(n, l.number + r.number);
+                if (l.kind == ExprValue::Kind::Text && r.kind == ExprValue::Kind::Text)
+                    return ExprValue::from_text(l.text + r.text);
+                if (l.kind == ExprValue::Kind::Number && r.kind == ExprValue::Kind::Number)
+                    return finite(n, l.number + r.number);
                 fail(n, std::string("cannot add ") + expr_kind_name(l.kind) + " and " + expr_kind_name(r.kind),
                      "`+` adds two numbers or joins two texts. Use str(x) to turn a value into text.");
             case ExprOp::Sub: return finite(n, number_of(ln, l, "`-`") - number_of(rn, r, "`-`"));
@@ -807,8 +842,9 @@ private:
             case ExprOp::Eq:
             case ExprOp::Ne: {
                 if (l.kind != r.kind)
-                    fail(n, std::string("cannot compare ") + expr_kind_name(l.kind) + " " + l.display() + " with " +
-                                expr_kind_name(r.kind) + " " + r.display(),
+                    fail(n,
+                         std::string("cannot compare ") + expr_kind_name(l.kind) + " " + l.display() + " with " +
+                             expr_kind_name(r.kind) + " " + r.display(),
                          "Both sides of a comparison must be the same kind; str(x) turns a value into text.");
                 return ExprValue::from_bool((l == r) == (n.op == ExprOp::Eq));
             }
@@ -823,11 +859,15 @@ private:
                     c = l.text.compare(r.text);
                     c = c < 0 ? -1 : c > 0 ? 1 : 0;
                 } else {
-                    fail(n, std::string("cannot order ") + expr_kind_name(l.kind) + " " + l.display() + " and " +
-                                expr_kind_name(r.kind) + " " + r.display(),
+                    fail(n,
+                         std::string("cannot order ") + expr_kind_name(l.kind) + " " + l.display() + " and " +
+                             expr_kind_name(r.kind) + " " + r.display(),
                          "`<` `<=` `>` `>=` compare two numbers or two texts.");
                 }
-                const bool v = n.op == ExprOp::Lt ? c < 0 : n.op == ExprOp::Le ? c <= 0 : n.op == ExprOp::Gt ? c > 0 : c >= 0;
+                const bool v = n.op == ExprOp::Lt   ? c < 0
+                               : n.op == ExprOp::Le ? c <= 0
+                               : n.op == ExprOp::Gt ? c > 0
+                                                    : c >= 0;
                 return ExprValue::from_bool(v);
             }
             default: break;
@@ -859,16 +899,20 @@ private:
         if (f == "round") return ExprValue::from_number(std::round(num(0)));
         if (f == "sign") return ExprValue::from_number(num(0) > 0 ? 1 : num(0) < 0 ? -1 : 0);
         if (f == "sqrt") {
-            if (num(0) < 0) fail(n, "the square root of a negative number (" + expr_format_number(num(0)) + ")", "Check the value first.");
+            if (num(0) < 0)
+                fail(n, "the square root of a negative number (" + expr_format_number(num(0)) + ")",
+                     "Check the value first.");
             return ExprValue::from_number(std::sqrt(num(0)));
         }
         if (f == "clamp") {
-            if (num(1) > num(2)) fail(n, "clamp() has its lowest value above its highest", "The order is clamp(n, lo, hi).");
+            if (num(1) > num(2))
+                fail(n, "clamp() has its lowest value above its highest", "The order is clamp(n, lo, hi).");
             return ExprValue::from_number(std::min(std::max(num(0), num(1)), num(2)));
         }
         if (f == "min" || f == "max") {
             double best = num(0);
-            for (std::size_t i = 1; i < a.size(); ++i) best = f == "min" ? std::min(best, num(i)) : std::max(best, num(i));
+            for (std::size_t i = 1; i < a.size(); ++i)
+                best = f == "min" ? std::min(best, num(i)) : std::max(best, num(i));
             return ExprValue::from_number(best);
         }
         if (f == "str") return ExprValue::from_text(a[0].to_text());
@@ -915,8 +959,10 @@ Result<bool> eval_condition(const Expr& expr, const ExprEnv& env, ExprIssue* iss
         const ExprNode& root = expr.nodes[std::size_t(expr.root)];
         i.column = root.column;
         i.length = root.length;
-        i.message = std::string("a condition must be true or false but this is a ") + expr_kind_name(v->kind) + " (" + v->display() + ")";
-        i.hint = v->kind == ExprValue::Kind::Number ? "Compare it: write `x > 0` or `x != 0`." : "Compare it: write `x == \"...\"`.";
+        i.message = std::string("a condition must be true or false but this is a ") + expr_kind_name(v->kind) + " (" +
+                    v->display() + ")";
+        i.hint = v->kind == ExprValue::Kind::Number ? "Compare it: write `x > 0` or `x != 0`."
+                                                    : "Compare it: write `x == \"...\"`.";
         if (issueOut) *issueOut = i;
         return make_error(expr_issue_text(i));
     }
@@ -928,7 +974,8 @@ Result<bool> eval_condition(const Expr& expr, const ExprEnv& env, ExprIssue* iss
 std::vector<std::string> expr_variables(const Expr& expr) {
     std::vector<std::string> out;
     for (const ExprNode& n : expr.nodes)
-        if (n.kind == ExprNodeKind::Variable && std::find(out.begin(), out.end(), n.name) == out.end()) out.push_back(n.name);
+        if (n.kind == ExprNodeKind::Variable && std::find(out.begin(), out.end(), n.name) == out.end())
+            out.push_back(n.name);
     return out;
 }
 
@@ -942,7 +989,8 @@ std::vector<ExprCall> expr_host_calls(const Expr& expr) {
         c.length = n.length;
         for (const int a : n.args) {
             const ExprNode& arg = expr.nodes[std::size_t(a)];
-            c.literalArgs.push_back(arg.kind == ExprNodeKind::Literal ? std::optional<ExprValue>(arg.value) : std::nullopt);
+            c.literalArgs.push_back(arg.kind == ExprNodeKind::Literal ? std::optional<ExprValue>(arg.value)
+                                                                      : std::nullopt);
         }
         out.push_back(std::move(c));
     }
@@ -997,13 +1045,16 @@ std::string print(const Expr& e, int idx, bool dollar, int minPrec) {
         case ExprNodeKind::Literal: s = n.value.display(); break;
         case ExprNodeKind::Variable: s = (dollar ? "$" : "") + n.name; break;
         case ExprNodeKind::Unary:
-            if (n.op == ExprOp::Not) s = "not " + print(e, n.args[0], dollar, 3);
-            else s = "-" + print(e, n.args[0], dollar, 8);
+            if (n.op == ExprOp::Not)
+                s = "not " + print(e, n.args[0], dollar, 3);
+            else
+                s = "-" + print(e, n.args[0], dollar, 8);
             break;
         case ExprNodeKind::Binary: {
             const int p = precedence(e, idx);
             const bool cmp = p == 4;
-            s = print(e, n.args[0], dollar, cmp ? p + 1 : p) + " " + op_text(n.op) + " " + print(e, n.args[1], dollar, p + 1);
+            s = print(e, n.args[0], dollar, cmp ? p + 1 : p) + " " + op_text(n.op) + " " +
+                print(e, n.args[1], dollar, p + 1);
             break;
         }
         case ExprNodeKind::Call: {
