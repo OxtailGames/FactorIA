@@ -162,19 +162,24 @@ void morph_pack_header(const MorphActive& a, int vertices, int width, int flags,
     }
 }
 
-bool morph_weight_sum(const MorphWeights* w, const std::vector<float>& defaults, float& sum) {
+bool morph_weight_sum(const MorphWeights* w, const Json& meshNames, const MorphData& md, int targets, float& sum) {
     sum = 0.0f;
+    // The weights the draw resolves (the same names rule as morph_pick_part), so two targets with one name count twice, as they blend. Local
+    // vectors only: mesh_cull_bounds runs in the parallel gather jobs.
+    MorphNameMap map;
+    const MorphNameMap* use = nullptr;
+    if (w) {
+        morph_map_names(w->names.is_array() && !w->names.empty() ? w->names : meshNames, md.names, map);
+        use = &map;
+    }
+    std::vector<float> resolved;
+    morph_resolve_weights(w, use, md.defaultWeights, targets, resolved);
     bool any = false;
-    const auto add = [&](float v) {
-        if (v != 0.0f && std::isfinite(v)) {
+    for (const float v : resolved)
+        if (v != 0.0f) {
             any = true;
             sum += std::fabs(v);
         }
-    };
-    if (w)
-        for (std::size_t i = 0; i < w->weights.size(); ++i) add(w->weights[i]);
-    else
-        for (const float v : defaults) add(v);
     return any;
 }
 

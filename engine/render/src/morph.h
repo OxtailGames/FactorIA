@@ -18,6 +18,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -67,6 +68,7 @@ MorphImage morph_pack_image(const MorphData& d, int maxSide);
 // fingerprint of both name lists (morph_names_key): a mapping is kept while the key stays the same.
 struct MorphNameMap {
     std::uint64_t key = 0;
+    std::uint64_t stamp = 0;  // the frame that last used it (morph_evict_names)
     std::vector<int> index;
 };
 std::uint64_t morph_names_key(const Json& names, const std::vector<std::string>& targets);
@@ -89,9 +91,20 @@ void morph_pick_part(const MorphWeights* w, const Json& meshNames, const MorphDa
                      MorphNameMap* map, std::vector<float>& scratch, MorphActive& out);
 // Writes the header of a draw (morph_header_texels(a.count) texels, four floats each) to `out`.
 void morph_pack_header(const MorphActive& a, int vertices, int width, int flags, float* out);
-// True when the entity may blend something: a finite weight other than 0 in its component (or in `defaults` when it has none). `sum` = the
-// sum of those |weights|, a bound of what the parts are blended by: a part's box grows by sum * MorphImage::maxDelta on every side.
-bool morph_weight_sum(const MorphWeights* w, const std::vector<float>& defaults, float& sum);
+// True when the part may blend something: a weight other than 0 among the first `targets` targets' resolved weights (the same names rule
+// as morph_pick_part; no component = the part's defaults; a weight that is not finite counts as 0). `sum` = the sum of those |weights|, a
+// bound of what the part is blended by: its box grows by sum * MorphImage::maxDelta on every side. Two targets with one name each count
+// their weight. Touches no shared state (the culling runs it in parallel jobs).
+bool morph_weight_sum(const MorphWeights* w, const Json& meshNames, const MorphData& md, int targets, float& sum);
+
+// The name maps of the entities are cached per (entity, part) and stamped with the frame that used them (`stamp`). Above `cap` entries this
+// drops the ones not used in the frame `now` or the one before (a scene that really holds more than `cap` morphed parts in view keeps all of
+// them: the cap only bounds what leaves the view). A map that is dropped is made again, with the same result, on its next use.
+template <class Map>
+void morph_evict_names(Map& cache, std::uint64_t now, std::size_t cap) {
+    if (cache.size() <= cap) return;
+    std::erase_if(cache, [&](const auto& kv) { return kv.second.stamp + 1 < now; });
+}
 
 }  // namespace render
 }  // namespace fa

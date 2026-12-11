@@ -44,7 +44,7 @@ as before). The levels are numbered from 0: level 0 is `MeshRenderer.mesh` (or t
   shows exactly one of the two levels and the share of the new one grows from 0 to 1. There is no blending: the dither is a
   `discard` driven by one per-draw number, so it works with the depth prepass, the opaque pass and every backend
   (`render.supports` `lodCrossFade` is true everywhere). Only the draws that fade have a program with that `discard`: the
-  engine's own mesh and prepass programs get a variant for it (`mesh_lod`, `mesh_skin_lod`, `prepass_lod`, `prepass_skin_lod`,
+  engine's own mesh and prepass programs get a variant for it (`mesh_lod`, `mesh_skin_lod`, `prepass_lod`, `prepass_skin_lod` and their `_morph` twins for a part with morph targets,
   compiled the first time a fade draws), and a custom material with `alphaMode` `"clip"` dithers inside the `discard` it
   already has. Every other draw keeps the programs it had, with no `discard` (a tile-based GPU keeps its early depth test and
   hidden surface removal for them). The variants are about 120 KB of GLSL ES and 155 KB of WGSL more in the player. The fade state

@@ -79,7 +79,7 @@ of every original text, and `compile_shaders.sh` writes `tests/shader_text_index
 `shader_text_tests.cpp` decodes every text, compares the hashes, and checks that the GLES3 and GLCORE descs hand the driver exactly those texts.
 
 Custom materials get the same dialect on request (docs/design/CUSTOM_SHADERS.md, "Dialects per target"). Every mesh program (`mesh`,
-`mesh_skin`, `prepass`, `prepass_skin`, `shadow`, `shadow_skin`) comes from one template, `shaders/mesh_common.glsl`: a top file defines the
+`mesh_skin`, `prepass`, `prepass_skin`, `shadow`, `shadow_skin`, each with a `_morph` twin) comes from one template, `shaders/mesh_common.glsl`: a top file defines the
 `@block fa_user` (a `surface()` snippet, plus `vertex()` with `FA_HAS_VERTEX`), `@include`s the template and declares
 the programs. `mesh.glsl` is that top file with an empty `surface()`; a custom material is the same with its own
 snippet, so the engine and the materials share one source of truth (an empty `surface()` renders pixel-identical to a
@@ -194,15 +194,15 @@ significant bits first: mesh name rank (12 bits), texture name rank (11), normal
 other MeshRenderer values, the skinning entity, the material name, the two override hashes, the flash, in the order the
 comparator had). A rank is the position of the value among the DISTINCT values of the frame, in the order of the
 comparator (names as text, floats through `order_float`), never an address or an id of a table that outlives the frame; the
-table is rebuilt from nothing each frame, so it cannot grow, and the order equals the comparator's exactly (equal keys
-exactly where the comparator finds the items equal). A camera that swaps a mesh (lods) or a render-target texture ranks that
+table is rebuilt each frame, so it cannot grow, and the order equals the comparator's exactly (equal keys
+where the comparator finds the items equal). A camera that swaps a mesh (lods) or a render-target texture ranks that
 item again from the same table. The limits count distinct NAMES in one frame: 4096 meshes (the lod levels of
-every `MeshRenderer.lods` count as meshes, used or not), 2048 textures (colour and normal maps share the one table of names
+every `MeshRenderer.lods` count, used or not), 2048 textures (colour and normal maps share the one table of names
 and so the 2048, and the empty name of "no texture" counts as one texture), 2^30 "rest" values. Past a limit, or when a
 camera's value is not in the table, the items are left unkeyed and that list is sorted by the comparator as before (the same
-order, slower); the first frame that overflowed logs a warning that names the limit, and `RenderScene::sort_key_fallbacks()`
+order, slower); the first frame that overflowed warns, naming the limit, and `RenderScene::sort_key_fallbacks()`
 counts the frames. The table dedupes the assets by pointer first and ranks only the distinct names, and keeps its work
-buffers between frames (one that a huge frame left with more than four times what the frame needs, plus 4096 elements, is
+buffers (one that a huge frame left with more than four times what the frame needs, plus 4096 elements, is
 freed). Batches are runs of equal keys (unequal keys end a batch without reading the fields; equal ones are still checked
 field by field).
 
@@ -236,7 +236,7 @@ decides, and the game event `ui.viewPointer` goes out like the other ui.* events
 - *Generator* (`tools/common/src/shaders_generate.cpp`). `generate_material_shader` writes the sokol-shdc top file: the
   params as one alphabetical block (each padded to a `vec4`), the textures, the snippet verbatim with a line table, then
   `@include mesh_common.glsl` and the programs (`mesh`, `mesh_skin`, `prepass`, `prepass_skin`, plus `shadow`, `shadow_skin`
-  with `vertex()` or `"clip"`). `shaders_compile.cpp` runs sokol-shdc through the injectable `SetupContext::run`, maps its errors back to
+  with `vertex()` or `"clip"`, and the `_morph` twins). `shaders_compile.cpp` runs sokol-shdc through the injectable `SetupContext::run`, maps its errors back to
   the snippet's lines and adds hints, and reads the YAML reflection (`shaders_yaml.cpp`).
 - *Twins and cache.* Each dialect becomes a `factoria.shader/1` JSON document, the *twin*
   `<material>.json.<slang>.shader` (cross-compiled source per program plus binding reflection, stamped with the engine

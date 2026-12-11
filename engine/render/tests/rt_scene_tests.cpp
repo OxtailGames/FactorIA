@@ -2051,10 +2051,6 @@ TEST_CASE(
     CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
     CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 0);
 
-    // Names: a weight named after the second target, the first has none.
-    w.names = Json::array();
-    w.weights = {0.0f, 0.0f};
-    rig.dev->clear_commands();
     // The item a renderer marks `morph` is what the scene trusts: an item with the flag off is the static BLAS whatever the weights say.
     w.weights = {1.0f, 1.0f};
     render::MeshItem plain = rig.morph_item(m, &w, {0, 0, -3}, 1);
@@ -2150,8 +2146,13 @@ TEST_CASE(
     rig.frame(items);
     rig.frame(items);
     CHECK(rig.scene.stats().morphBytes == 96);
-    CHECK(rig.scene.instance_count() == 2);  // both are traced: the second without its blend
-    CHECK(rig.scene.stats().skinnedInstances == 2);
+    CHECK(rig.scene.instance_count() ==
+          2);  // both are traced: the second without its blend, from the static BLAS (no skinning)
+    CHECK(rig.scene.stats().skinnedInstances == 1);
+    CHECK(rig.scene.stats().morphedInstances == 1);                // the one over the budget is not counted
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 2);  // one per frame: only the first is skinned
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) != 0);
+    CHECK((rig.scene.frame_instances()[1].record.flags & render::kRtFlagSkinned) == 0);
     CHECK(log.count("over the ray tracing scene's budget") == 1);
     CHECK(log.count("Hint:") == 1);
     // The memory goes with its asset: the budget is free again for the other one.
@@ -2159,6 +2160,144 @@ TEST_CASE(
     rig.frame({rig.morph_item(b, &w, {2, 0, -3}, 2)});
     CHECK(rig.scene.stats().morphBytes == 96);
     CHECK(log.count("over the ray tracing scene's budget") == 1);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt morph: a part with joints and no delta buffer stays on the animated path, without counting as morphed") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    rig.scene.set_morph_budget_for_test(10);
+    render::MeshAsset* m = rig.morph_mesh("hero", 2, true);
+    Animator anim = posed(1.0f);
+    MorphWeights w = weights_of({1.0f, 0.0f});
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1, &anim)});
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 1);  // the joints still skin it
+    CHECK(rig.scene.stats().skinnedInstances == 1);
+    CHECK(rig.scene.stats().morphedInstances == 0);
+    CHECK(rig.scene.stats().morphBytes == 0);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE(
+    "rt morph: a delta buffer bigger than the GPU's storage range is not made: the part is traced unmorphed, once "
+    "warned") {
+    Warnings log;
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    render::MeshAsset* m = rig.morph_mesh("huge", 2, false);  // 96 bytes of deltas
+    MorphWeights w = weights_of({1.0f, 0.0f});
+    rig.scene.set_storage_range_for_test(64);
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 1);
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 0);  // no skinning of a copy of the base shape
+    CHECK(rig.scene.stats().morphBytes == 0);
+    CHECK(rig.scene.stats().morphedInstances == 0);
+    CHECK(log.count("bigger than a storage buffer") == 1);
+    CHECK(log.count("Hint:") == 1);
+    // A GPU whose range holds it blends.
+    rig.scene.set_storage_range_for_test(96);
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) != 0);
+    CHECK(rig.scene.stats().morphBytes == 96);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE(
+    "rt morph: the weights go back to 0: the own BLAS stays until the static one is built, and the delta buffer goes "
+    "after the idle frames") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    rig.scene.set_morph_idle_frames_for_test(4);
+    render::MeshAsset* m = rig.morph_mesh("face", 2, false);
+    MorphWeights w = weights_of({0.0f, 0.5f});
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    REQUIRE(rig.scene.instance_count() == 1);
+    const std::uint32_t own = rig.scene.frame_instances()[0].record.blasId;
+    CHECK(rig.scene.blas_state(own) != "gone");
+    CHECK(rig.scene.stats().morphBytes == 96);
+    // No BLAS build is granted: the static BLAS the part needs now stays pending. The instance keeps its own BLAS (the base shape).
+    rig.scene.set_builds_per_frame(0);
+    w.weights = {0.0f, 0.0f};
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 1);
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) != 0);
+    CHECK(rig.scene.frame_instances()[0].record.blasId == own);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 1);
+    CHECK(rig.scene.stats().morphedInstances == 0);
+    CHECK(rig.scene.stats().morphBytes == 96);  // not idle for long enough yet
+    // The static BLAS gets built: collected pending in this frame (the own BLAS still carries it), built in it, used in the next.
+    rig.scene.set_builds_per_frame(render::RtScene::kMaxBuildsPerFrame);
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 1);
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 1);
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
+    CHECK(rig.scene.frame_instances()[0].record.blasId != own);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 0);
+    CHECK(rig.scene.blas_state(own) == "gone");  // the own BLAS is released
+    // The delta buffer goes once nothing asked for it for the idle frames, and is made again when a weight comes back.
+    for (int f = 0; f < 4; ++f) rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.stats().morphBytes == 0);
+    w.weights = {0.0f, 0.25f};
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) != 0);
+    CHECK(rig.scene.stats().morphBytes == 96);
+    CHECK(rig.scene.stats().morphedInstances == 1);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt morph: the weights are picked by name: the component's, else the model's, else the model's own order") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    render::MeshAsset* m = rig.morph_mesh("named", 2, false);
+    const_cast<render::MorphData&>(*m->parts[0].morph).names = {"a", "b"};
+    const auto morphed = [&](const MorphWeights& w) {
+        rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+        return rig.scene.stats().morphedInstances == 1;
+    };
+    MorphWeights w = weights_of({0.0f, 0.5f});
+    CHECK(morphed(w));  // no names anywhere: the weights are in the model's order
+    w.weights = {0.5f, 0.0f};
+    w.names = Json::array({"x", "a"});  // "a" is the component's second entry, which is 0; "b" is not in it
+    CHECK_FALSE(morphed(w));
+    w.names = Json::array({"a", "x"});
+    CHECK(morphed(w));
+    w.names = Json::array({"x", "y"});  // no name of the model's
+    CHECK_FALSE(morphed(w));
+    w.names = Json::array();  // the model's own names take over
+    m->morphNames = Json::array({"x", "a"});
+    CHECK_FALSE(morphed(w));
+    w.weights = {0.0f, 0.5f};
+    CHECK(morphed(w));
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt morph: a morphed part with a material of mode full keeps its base shape, like the main pass") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    render::MeshAsset* m = rig.morph_mesh("full", 2, false);
+    MorphWeights w = weights_of({1.0f, 0.0f});
+    render::MaterialAsset mat;
+    mat.ok = true;
+    mat.full = true;
+    render::MeshItem mi = rig.morph_item(m, &w, {0, 0, -3}, 1);
+    mi.material = &mat;
+    rig.dev->clear_commands();
+    rig.frame({mi});
+    CHECK(rig.scene.instance_count() == 1);
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 0);
     CHECK(rig.dev->errors().empty());
 }
 

@@ -71,7 +71,7 @@ struct RtSceneStats {
     std::uint64_t skinnedVertices = 0;  // vertices the last record() skinned
     // Morph targets (M108.1): the skinned path also carries parts blended by MorphWeights (a morph-only part has no joints).
     std::uint32_t morphedInstances =
-        0;                         // instances of the last collect() whose BLAS holds a morph blend (after the budgets)
+        0;  // BLASes of the last record() that blend morph targets (counted after every budget, plan_skin)
     std::uint64_t morphBytes = 0;  // memory of the morph delta buffers alive (kMaxMorphBytes at most)
 };
 
@@ -99,8 +99,11 @@ public:
     // part of a mesh asset that was traced morphed): 256 MiB. A part whose buffer would go past it is traced without its morph blend, with one
     // warning (a deterministic count: the buffers are made in BLAS id order).
     static constexpr std::uint64_t kMaxMorphBytes = 256ull << 20;
+    // The frames a part's delta buffer lives with no morphed instance asking for it (the weights went back to 0, the entity left): then it is
+    // released and its memory leaves morphBytes (a deterministic frame count, not time).
+    static constexpr std::uint64_t kMorphIdleFrames = 600;
     static constexpr std::size_t kMorphNameCacheMax =
-        4096;  // cached name mappings (cleared all at once past it, like the renderer's)
+        4096;  // cached name mappings (past it the ones not used in the last two frames go, like the renderer's)
 
     RtScene() = default;
     ~RtScene();
@@ -148,6 +151,9 @@ public:
     void set_max_morph_targets(int n) { maxMorphTargets_ = std::clamp(n, 1, kMorphMaxTargetsHard); }
     // Tests: a smaller budget for the morph delta buffers (kMaxMorphBytes by default).
     void set_morph_budget_for_test(std::uint64_t bytes) { morphBudget_ = bytes; }
+    // Tests: the frames an idle delta buffer lives (kMorphIdleFrames by default), and a storage buffer range limit instead of the device's.
+    void set_morph_idle_frames_for_test(std::uint64_t frames) { morphIdleFrames_ = frames; }
+    void set_storage_range_for_test(std::uint64_t bytes) { storageRangeTest_ = bytes; }
     void set_track_changes(bool on) { trackChanges_ = on; }
     std::uint64_t content_hash() const { return contentHash_; }
 
@@ -229,6 +235,7 @@ private:
         gpu::Buffer deltas{};
         gpu::View deltaView{};
         std::uint64_t deltaBytes = 0;
+        std::uint64_t lastMorphFrame = 0;  // the frameCounter_ of the last morph_source() that answered true for it
     };
     struct SkinKey {
         std::uint64_t entity = 0;
@@ -278,6 +285,8 @@ private:
     // The delta buffer of a part's morph targets (false: it could not be made or the budget is spent; the part is then traced unmorphed).
     bool morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_t part);
     void destroy_source(SkinSource& s);
+    void release_deltas(SkinSource& s);  // the delta buffer of a source alone (its morphBytes_ go back)
+    void release_idle_morph();           // the delta buffers no morphed instance asked for in kMorphIdleFrames frames
     bool ensure_palette_buffer();
     // What record() does for the skinned BLASes of the frame (one entry per BLAS, in id order).
     struct SkinWork {
@@ -337,6 +346,8 @@ private:
     int maxMorphTargets_ = kMorphMaxTargetsHard;
     std::uint64_t morphBytes_ = 0;
     std::uint64_t morphBudget_ = kMaxMorphBytes;
+    std::uint64_t morphIdleFrames_ = kMorphIdleFrames;
+    std::uint64_t storageRangeTest_ = 0;
     std::uint32_t paletteCount_ = 0;
     gpu::Buffer paletteBuffer_{};
     gpu::View paletteView_{};
@@ -376,7 +387,7 @@ private:
     std::uint32_t untracedCollected_ = 0;  // RtSceneStats::untracedCasters as collect() left it
     bool warnedCap_ = false, warnedSkinned_ = false, warnedBlasMake_ = false, warnedBlasBuild_ = false,
          warnedTlasMake_ = false, warnedTlasBuild_ = false, warnedBuffers_ = false, warnedRead_ = false,
-         warnedSkinKernel_ = false, warnedMorph_ = false;
+         warnedSkinKernel_ = false, warnedMorph_ = false, warnedMorphRange_ = false;
 };
 
 }  // namespace fa::render

@@ -64,7 +64,7 @@ Like the velocity image: a private renderer request, never a project setting.
 
 | Draw | Program | Written |
 |---|---|---|
-| opaque mesh, alpha-tested mesh, LOD levels, instances, foliage, skinned mesh | `mesh_gbuffer`, `mesh_gbuffer_skin` (`@program gbuffer`, `gbuffer_skin` in `mesh.glsl`), fragment stage `gbuffer_fs` | the surface's albedo, roughness and metalness; the mesh's own base colour and the textures of its glTF parts |
+| opaque mesh, alpha-tested mesh, LOD levels, instances, foliage, skinned mesh | `mesh_gbuffer`, `mesh_gbuffer_skin` (`@program gbuffer`, `gbuffer_skin` in `mesh.glsl`; `_morph` twins for a part with morph targets), fragment stage `gbuffer_fs` | the surface's albedo, roughness and metalness; the mesh's own base colour and the textures of its glTF parts |
 | custom (M72) and layered (M73) material on a mesh renderer | the engine's own `gbuffer` program | **documented default**: the mesh renderer's own colour, roughness and metallic and the textures of its glTF parts. The material's `surface()` is not run |
 | terrain nodes | `terrain_gbuffer` (`gbuffer_fs_plain`), built by `plan_prepass` before the first terrain draw | the blended splat layers' albedo, roughness and metallic |
 | impostor cards | `impostor_gbuffer` (`gbuffer_fs_plain`), built by `plan_prepass` before the first impostor draw | the card's albedo, the impostor's roughness, metalness 0 |

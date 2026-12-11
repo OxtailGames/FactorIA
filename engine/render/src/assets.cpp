@@ -826,6 +826,7 @@ public:
             if (part.morph && part.morph->targets > 0) {
                 sm.morph = part.morph;
                 bytes += assets_.upload_morph(sm, path.c_str());
+                bytes += assets_.trim_morph(sm);
             }
             if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_();
             out.parts.push_back(sm);
@@ -1035,6 +1036,29 @@ std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
     sm.morphFlags = img.flags;
     sm.morphMaxDelta = img.maxDelta;
     return std::uint64_t(img.texels.size()) * sizeof(float);
+}
+
+std::uint64_t Assets::trim_morph(SubMesh& sm) {
+    if (!sm.morph) return 0;
+    // The deltas now live in the GPU image (the packing's texel array was a temporary, gone with upload_morph). The names, counts and
+    // default weights stay: the weights' resolution and the culling box read them. The ray tracing scene's morph kernel reads the position
+    // deltas of the targets the image holds, so those stay while it can run (accelInput_), and are counted; the rest goes.
+    auto kept = std::make_shared<MorphData>();
+    kept->names = sm.morph->names;
+    kept->targets = sm.morph->targets;
+    kept->vertices = sm.morph->vertices;
+    kept->hasNormals = sm.morph->hasNormals;
+    kept->hasTangents = sm.morph->hasTangents;
+    kept->defaultWeights = sm.morph->defaultWeights;
+    std::uint64_t bytes = 0;
+    if (accelInput_ && sm.morphTargets > 0 && gpu_.device().features().compute) {
+        const std::size_t n =
+            std::min(sm.morph->positions.size(), std::size_t(sm.morphTargets) * std::size_t(sm.morph->vertices) * 3u);
+        kept->positions.assign(sm.morph->positions.begin(), sm.morph->positions.begin() + std::ptrdiff_t(n));
+        bytes = std::uint64_t(n) * sizeof(float);
+    }
+    sm.morph = std::move(kept);
+    return bytes;
 }
 
 void Assets::clear() {

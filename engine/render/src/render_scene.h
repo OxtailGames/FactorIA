@@ -31,8 +31,8 @@ inline const std::vector<Mat4>& palette_of(const Animator& a, int skin) {
 // every skinned part carried by the joints of its own skin, joined with the rest. `anim` is set when the mesh is drawn
 // deformed by that Animator's palette (such an item is never batched with another).
 // Morph targets (M108.1): when `morphed` is given, it is set when a part with morph targets on the GPU (SubMesh::morphView) blends one
-// (a finite weight other than 0 in `morphW`, the entity's MorphWeights, or in the mesh's default weights when it has none; morph.h,
-// morph_weight_sum): that part's box grows by the sum of the |weights| times its longest delta on every side, before the joints carry it.
+// (a resolved weight other than 0: from `morphW`, the entity's MorphWeights, through the names, or the part's default weights when it has
+// none; morph.h, morph_weight_sum): that part's box grows by the sum of the |weights| times its longest delta on every side, before the joints carry it.
 void mesh_cull_bounds(const MeshAsset& mesh, const Animator* animator, Vec3& bmin, Vec3& bmax, const Animator*& anim,
                       const MorphWeights* morphW = nullptr, bool* morphed = nullptr);
 

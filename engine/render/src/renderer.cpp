@@ -1712,6 +1712,9 @@ void RendererTestAccess::force_no_palette_sampling(Renderer& r, bool on) {
 void RendererTestAccess::set_palette_row_cap(Renderer& r, int rows) {
     if (r.impl_) r.impl_->paletteRowCap = rows;
 }
+void RendererTestAccess::reset_morph_warnings(Renderer& r) {
+    if (r.impl_) r.impl_->warnedMorph = r.impl_->warnedMorphPrev = r.impl_->warnedMorphMaterial = false;
+}
 bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh) {
     if (!r.impl_ || !r.impl_->assets || r.impl_->assets->has_mesh(key)) return false;
     r.impl_->assets->adopt_mesh(key, mesh, {});
