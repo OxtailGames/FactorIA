@@ -110,13 +110,49 @@ void sample_channel(const AnimChannel& c, float time, float* out) {
     }
 }
 
+// The `width` weights of a Weights channel at `time`: lerp per target (Linear), the key's values (Step), Hermite per target
+// (CubicSpline), the way a bone channel is sampled.
+void sample_weights(const AnimChannel& c, float time, std::vector<float>& out) {
+    const std::size_t width = std::size_t(c.width);
+    out.assign(width, 0.0f);
+    const Key k = find_key(c.times, time);
+    std::vector<float> a(width), b(width);
+    value_at(c, width, k.i0, a.data());
+    if (k.i0 == k.i1 || c.interp == AnimInterp::Step) {
+        out = a;
+        return;
+    }
+    value_at(c, width, k.i1, b.data());
+    if (c.interp == AnimInterp::Linear) {
+        for (std::size_t j = 0; j < width; ++j) out[j] = a[j] + (b[j] - a[j]) * k.t;
+        return;
+    }
+    std::vector<float> m0(width), m1(width);
+    tangent_at(c, width, k.i0, true, m0.data());
+    tangent_at(c, width, k.i1, false, m1.data());
+    const float t = k.t, t2 = t * t, t3 = t2 * t;
+    const float h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+    for (std::size_t j = 0; j < width; ++j)
+        out[j] = h00 * a[j] + h10 * k.span * m0[j] + h01 * b[j] + h11 * k.span * m1[j];
+}
+
 }  // namespace
 
 void sample_clip(const SkeletonAsset& sk, const AnimClip& clip, float time, Pose& pose) {
     time = std::clamp(time, 0.0f, clip.duration);
     for (const AnimChannel& c : clip.channels) {
         if (c.node < 0 || std::size_t(c.node) >= sk.nodes.size() || c.times.empty()) continue;
-        if (c.path == AnimPath::Weights) continue;  // morph weights: sampled by the Animator, not a bone pose
+        if (c.path == AnimPath::Weights) {
+            // A morph target weight: written by name; a later channel of the clip naming the same target wins.
+            if (c.width <= 0 ||
+                c.values.size() < std::size_t(c.width) * c.times.size() * (c.interp == AnimInterp::CubicSpline ? 3 : 1))
+                continue;
+            std::vector<float> w;
+            sample_weights(c, time, w);
+            for (std::size_t j = 0; j < w.size(); ++j)
+                pose.weights[j < c.targetNames.size() ? c.targetNames[j] : std::format("target{}", j)] = w[j];
+            continue;
+        }
         float v[4];
         sample_channel(c, time, v);
         const std::size_t n = std::size_t(c.node);
@@ -136,6 +172,15 @@ Pose blend_poses(const Pose& a, const Pose& b, float w) {
         r.scale[i] = a.scale[i] + (b.scale[i] - a.scale[i]) * w;
         r.rotation[i] = slerp(a.rotation[i], b.rotation[i], w);
     }
+    // Morph weights: a target both poses drive is blended; one only a drives (or only b) counts as 0 on the other side, so it
+    // fades out (in) with the cross-fade. A target neither drives is not in the result.
+    for (const auto& [name, bv] : b.weights) {
+        const auto it = a.weights.find(name);
+        const float av = it == a.weights.end() ? 0.0f : it->second;
+        r.weights[name] = av + (bv - av) * w;
+    }
+    for (auto& [name, av] : r.weights)
+        if (!b.weights.count(name)) av = av * (1.0f - w);
     return r;
 }
 
@@ -546,6 +591,14 @@ void build_palette(Animator& a) {
 
 }  // namespace
 
+void write_morph_weights(World& w, Entity e, const Animator& a) {
+    const std::map<std::string, float>& weights = a.rt.pose.weights;
+    if (weights.empty() || !w.alive(e)) return;
+    MorphWeights* m = w.get<MorphWeights>(e);
+    if (!m) m = &w.add<MorphWeights>(e);
+    for (const auto& [name, value] : weights) morph_set_weight(*m, name, std::isfinite(value) ? value : 0.0f);
+}
+
 void animator_apply_pose(Animator& a, const Pose& pose) {
     AnimatorRuntime& rt = a.rt;
     const SkeletonAsset& sk = *rt.skeleton;
@@ -665,12 +718,16 @@ void update_animators(World& world, float dt) {
         if (Animator* a = world.get<Animator>(e); a && a->rt.skeleton) anims.push_back(a);
     if (nodes < kParallelPoseNodes || anims.size() < 2 || jobs::worker_count() == 0) {
         for (Animator* a : anims) build_palette(*a);
-        return;
+    } else {
+        auto r = jobs::parallel_for("scene.animation_poses", anims.size(), kPoseGrain, [&](const jobs::Chunk& c) {
+            for (std::size_t i = c.begin; i < c.end; ++i) build_palette(*anims[i]);
+        });
+        if (!r) FA_ERROR("animation", "building the poses of the animators failed: {}", r.error().message);
     }
-    auto r = jobs::parallel_for("scene.animation_poses", anims.size(), kPoseGrain, [&](const jobs::Chunk& c) {
-        for (std::size_t i = c.begin; i < c.end; ++i) build_palette(*anims[i]);
-    });
-    if (!r) FA_ERROR("animation", "building the poses of the animators failed: {}", r.error().message);
+    // The morph weights go into the components on this thread, in the order of the animators, after the world was iterated
+    // (adding a MorphWeights moves storage that world.each walks).
+    for (Entity e : posed)
+        if (Animator* a = world.get<Animator>(e)) write_morph_weights(world, e, *a);
 }
 
 // ==================================================================================================== API ======
@@ -704,7 +761,10 @@ Result<void> animator_stop(World& w, Entity e) {
     clear_fade(a->rt);
     a->time = a->rt.lastTime = 0.0f;
     a->playing = false;
-    if (feature_on(player_features(), Feature::Mesh3D) && a->rt.skeleton) build_palette(*a);
+    if (feature_on(player_features(), Feature::Mesh3D) && a->rt.skeleton) {
+        build_palette(*a);
+        write_morph_weights(w, e, *a);
+    }
     return {};
 }
 

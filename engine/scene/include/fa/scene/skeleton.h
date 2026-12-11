@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -79,11 +80,14 @@ struct AnimClip {
     int loop = -1;  // -1 = the Animator's `loop` decides, 0 = plays once, 1 = repeats (a clip file's `loop`)
 };
 
-// Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes).
+// Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes), plus the morph target weights the
+// clips drive. `weights` holds only the targets some sampled clip animates (by target name, ascending: deterministic); a target
+// that is not in it is left as the game set it (the Animator writes only these into MorphWeights, animation.h).
 struct Pose {
     std::vector<Vec3> translation;
     std::vector<Quat> rotation;
     std::vector<Vec3> scale;
+    std::map<std::string, float> weights;
 };
 
 // JOINTS_0 / WEIGHTS_0 of one triangle primitive of a skinned mesh node. `node` and `primitive` (index in the mesh's

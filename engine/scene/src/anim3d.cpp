@@ -17,6 +17,7 @@ const char* anim3d_channel_name(Anim3DChannel c) {
         case Anim3DChannel::Rotation: return "rotation";
         case Anim3DChannel::Translation: return "translation";
         case Anim3DChannel::Scale: return "scale";
+        case Anim3DChannel::Weights: return "weights";
     }
     return "rotation";
 }
@@ -62,6 +63,14 @@ bool read_floats(const Json& j, int n, std::array<float, 4>& out, std::string* w
             return false;
         }
     return true;
+}
+
+// A key's value or tangent: `n` numbers in an array, or (n == 1, a weights track) one bare number.
+bool read_key_floats(const Json& j, int n, std::array<float, 4>& out, std::string* why) {
+    if (n != 1) return read_floats(j, n, out, why);
+    if (read_number(j, out[0])) return true;
+    *why = "expected a number, got " + describe_json_value(j);
+    return false;
 }
 
 const char* kInterpHelp =
@@ -177,7 +186,7 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
                       "Write {\"bone\": \"head\", \"channel\": \"rotation\", \"keys\": [...]}.");
                 continue;
             }
-            p.unknown_keys(tj, tp, {"bone", "channel", "keys"});
+            p.unknown_keys(tj, tp, {"bone", "channel", "target", "keys"});
             Anim3DTrack tr;
             bool ok = true;
             if (auto it = tj.find("bone"); it == tj.end() || !it->is_string() || it->get<std::string>().empty()) {
@@ -197,32 +206,57 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
                     tr.channel = Anim3DChannel::Translation;
                 else if (c == "scale")
                     tr.channel = Anim3DChannel::Scale;
+                else if (c == "weights")
+                    tr.channel = Anim3DChannel::Weights;
                 else {
                     p.err(tp + "/channel", "unknown channel " + describe_json_value(*it),
-                          did_you_mean(c, std::vector<std::string>{"rotation", "translation", "scale"}) +
-                              " Valid: rotation, translation, scale.");
+                          did_you_mean(c, std::vector<std::string>{"rotation", "translation", "scale", "weights"}) +
+                              " Valid: rotation, translation, scale, weights.");
                     ok = false;
                 }
             }
+            if (auto it = tj.find("target"); tr.channel == Anim3DChannel::Weights) {
+                if (it == tj.end() || !it->is_string() || it->get<std::string>().empty()) {
+                    p.err(tp + "/target",
+                          it == tj.end() ? "a weights track needs `target`"
+                                         : "target must be a morph target name, got " + describe_json_value(*it),
+                          "Name the morph target of the model, as MorphWeights.names does: \"smile\" (one track per "
+                          "target).");
+                    ok = false;
+                } else {
+                    tr.target = it->get<std::string>();
+                }
+            } else if (it != tj.end()) {
+                p.err(tp + "/target", "`target` only applies to the weights channel",
+                      "Remove it, or set \"channel\": \"weights\".");
+                ok = false;
+            }
             if (ok) {
                 for (const Anim3DTrack& o : clip->tracks)
-                    if (o.bone == tr.bone && o.channel == tr.channel) {
+                    if (o.bone == tr.bone && o.channel == tr.channel && o.target == tr.target) {
                         p.err(tp + "/bone",
                               std::format("the {} of '{}' is already driven by an earlier track",
-                                          anim3d_channel_name(tr.channel), tr.bone),
+                                          anim3d_channel_name(tr.channel) +
+                                              (tr.target.empty() ? "" : " '" + tr.target + "'"),
+                                          tr.bone),
                               "Two tracks on the same bone and channel would fight: merge their keys into one track.");
                         ok = false;
                         break;
                     }
             }
-            const int comps = tr.channel == Anim3DChannel::Rotation && clip->quat ? 4 : 3;
+            const int comps = tr.channel == Anim3DChannel::Weights                  ? 1
+                              : tr.channel == Anim3DChannel::Rotation && clip->quat ? 4
+                                                                                    : 3;
             auto kit = tj.find("keys");
             if (kit == tj.end() || !kit->is_array() || kit->empty()) {
-                p.err(tp + "/keys",
-                      kit == tj.end()   ? "a track needs `keys`"
-                      : kit->is_array() ? "a track needs at least one key"
-                                        : "keys must be an array, got " + describe_json_value(*kit),
-                      comps == 4 ? "Write [{\"t\": 0, \"value\": [0, 0, 0, 1]}, {\"t\": 1, \"value\": [0, 0.38, 0, "
+                p.err(
+                    tp + "/keys",
+                    kit == tj.end()   ? "a track needs `keys`"
+                    : kit->is_array() ? "a track needs at least one key"
+                                      : "keys must be an array, got " + describe_json_value(*kit),
+                    comps == 1 ? "Write [{\"t\": 0, \"value\": 0}, {\"t\": 1, \"value\": 1}]: t in seconds, value the "
+                                 "weight of the target (0 to 1)."
+                    : comps == 4 ? "Write [{\"t\": 0, \"value\": [0, 0, 0, 1]}, {\"t\": 1, \"value\": [0, 0.38, 0, "
                                    "0.92]}]: t in seconds, value a quaternion."
                                  : "Write [{\"t\": 0, \"value\": [0, 0, 0]}, {\"t\": 1, \"value\": [20, 0, 0]}]: t in "
                                    "seconds, value three numbers.");
@@ -267,15 +301,17 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
                 key.t = t;
                 if (auto it = kj.find("value"); it == kj.end()) {
                     p.err(kp + "/value", "a key needs `value`",
-                          comps == 4                              ? "A quaternion [x, y, z, w]."
+                          comps == 1                              ? "A number, the weight of the target."
+                          : comps == 4                            ? "A quaternion [x, y, z, w]."
                           : tr.channel == Anim3DChannel::Rotation ? "Euler degrees [x, y, z]."
                                                                   : "Three numbers [x, y, z].");
                     keyOk = false;
                 } else {
                     std::string why;
-                    if (!read_floats(*it, comps, key.value, &why)) {
+                    if (!read_key_floats(*it, comps, key.value, &why)) {
                         p.err(kp + "/value", "value " + why,
-                              comps == 4 ? "Write the quaternion as [x, y, z, w] (the clip says rotation: quat)."
+                              comps == 1   ? "Write the weight as one number: 0.5."
+                              : comps == 4 ? "Write the quaternion as [x, y, z, w] (the clip says rotation: quat)."
                               : tr.channel == Anim3DChannel::Rotation
                                   ? "Write euler degrees [x, y, z] (pitch, yaw, roll), or set \"rotation\": \"quat\" "
                                     "on the clip to use quaternions."
@@ -325,9 +361,11 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
                     if (comps == 4) {
                         p.err(kp + "/" + tan, "tangents do not apply to quaternion keys", "Leave `in` and `out` out.");
                         keyOk = false;
-                    } else if (!read_floats(*it, 3, dst, &why)) {
+                    } else if (!read_key_floats(*it, comps == 1 ? 1 : 3, dst, &why)) {
                         p.err(kp + "/" + tan, "tangent " + why,
-                              "A tangent is the slope of the curve in value units per second: three numbers.");
+                              comps == 1
+                                  ? "A tangent is the slope of the curve in weight units per second: one number."
+                                  : "A tangent is the slope of the curve in value units per second: three numbers.");
                         keyOk = false;
                     } else {
                         (tan[0] == 'i' ? in : out) = true;
@@ -342,7 +380,7 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
                 hasOut.push_back(out);
             }
             if (!ok || tr.keys.empty()) continue;
-            if (comps == 3) {
+            if (comps != 4) {
                 for (std::size_t i = 0; i < tr.keys.size(); ++i) {
                     if (hasIn[i] && hasOut[i]) continue;
                     std::array<float, 4> slope{};
@@ -435,24 +473,33 @@ Json anim3d_to_json(const Anim3DClip& c) {
     if (c.groundSpeed > 0) j["groundSpeed"] = num(c.groundSpeed);
     Json tracks = Json::array();
     for (const Anim3DTrack& t : c.tracks) {
-        const int comps = t.channel == Anim3DChannel::Rotation && c.quat ? 4 : 3;
+        const int comps = t.channel == Anim3DChannel::Weights              ? 1
+                          : t.channel == Anim3DChannel::Rotation && c.quat ? 4
+                                                                           : 3;
+        // A weights key is one bare number, the others an array of `comps` numbers.
+        auto value_json = [&](const std::array<float, 4>& v, int n) {
+            return comps == 1 ? Json(num(v[0])) : floats_json(v, n);
+        };
         Json keys = Json::array();
         for (const ClipKey& k : t.keys) {
             Json kj = Json::object();
             kj["t"] = num(k.t);
-            kj["value"] = floats_json(k.value, comps);
+            kj["value"] = value_json(k.value, comps);
             if (k.interp == ClipInterp::Step)
                 kj["interp"] = "step";
             else if (k.interp == ClipInterp::Bezier) {
                 kj["interp"] = "bezier";
-                kj["in"] = floats_json(k.inTan, 3);
-                kj["out"] = floats_json(k.outTan, 3);
+                kj["in"] = value_json(k.inTan, 3);
+                kj["out"] = value_json(k.outTan, 3);
             } else if (k.interp == ClipInterp::Ease && k.ease >= 0 && std::size_t(k.ease) < clip_ease_names().size()) {
                 kj["interp"] = clip_ease_names()[std::size_t(k.ease)];
             }
             keys.push_back(kj);
         }
-        tracks.push_back({{"bone", t.bone}, {"channel", anim3d_channel_name(t.channel)}, {"keys", keys}});
+        Json track = {{"bone", t.bone}, {"channel", anim3d_channel_name(t.channel)}};
+        if (t.channel == Anim3DChannel::Weights) track["target"] = t.target;
+        track["keys"] = keys;
+        tracks.push_back(std::move(track));
     }
     j["tracks"] = tracks;
     if (!c.events.empty()) {
@@ -598,6 +645,7 @@ void apply_value(const Anim3DClip& clip, const Anim3DTrack& tr, const std::array
         case Anim3DChannel::Scale:
             pose.scale[n] = Vec3{rest.scale.x * v[0], rest.scale.y * v[1], rest.scale.z * v[2]};
             break;
+        case Anim3DChannel::Weights: pose.weights[tr.target] = v[0]; break;
     }
 }
 }  // namespace
@@ -657,7 +705,9 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
         ch.node = node;
         ch.path = tr.channel == Anim3DChannel::Rotation      ? AnimPath::Rotation
                   : tr.channel == Anim3DChannel::Translation ? AnimPath::Translation
+                  : tr.channel == Anim3DChannel::Weights     ? AnimPath::Weights
                                                              : AnimPath::Scale;
+        if (ch.path == AnimPath::Weights) ch.targetNames = {tr.target};
         ch.interp = AnimInterp::Linear;
         Pose scratch = rest_pose(sk);
         for (float t : times) {
@@ -673,6 +723,8 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
                         q = {-q.x, -q.y, -q.z, -q.w};
                 }
                 ch.values.insert(ch.values.end(), {q.x, q.y, q.z, q.w});
+            } else if (ch.path == AnimPath::Weights) {
+                ch.values.push_back(scratch.weights[tr.target]);
             } else {
                 const Vec3 v = ch.path == AnimPath::Translation ? scratch.translation[n] : scratch.scale[n];
                 ch.values.insert(ch.values.end(), {v.x, v.y, v.z});

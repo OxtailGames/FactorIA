@@ -99,10 +99,16 @@
           "enum": [
             "rotation",
             "translation",
-            "scale"
+            "scale",
+            "weights"
           ],
           "default": "rotation",
-          "description": "rotation: the bone's local rotation from rest. translation: an offset from the rest position in the parent's frame, meters (normally only the root). scale: a multiplier of the rest scale."
+          "description": "rotation: the bone's local rotation from rest. translation: an offset from the rest position in the parent's frame, meters (normally only the root). scale: a multiplier of the rest scale. weights: the weight of one morph target (blend shape) named by `target`; `bone` is then the glTF node that carries the mesh and keys hold one number. Older engines reject this channel."
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "description": "weights only (required there, not allowed on other channels): the morph target this track drives, as MorphWeights.names names it. One track per target. The Animator writes the weight into the entity's MorphWeights by name; a target no playing clip drives keeps the value the game set."
         },
         "keys": {
           "type": "array",
@@ -128,13 +134,13 @@
           "description": "Seconds from the start of the clip, at most the clip's `duration`."
         },
         "value": {
-          "type": "array",
+          "type": ["array", "number"],
           "minItems": 3,
           "maxItems": 4,
           "items": {
             "type": "number"
           },
-          "description": "The value at `t`: [x, y, z] for rotation (euler degrees, pitch yaw roll), translation (meters) and scale (multiplier); [x, y, z, w] for rotation when the clip says \"rotation\": \"quat\". Before the first key and after the last the track holds that key's value."
+          "description": "The value at `t`: a single number for a weights track (the morph target's weight, 0 to 1); [x, y, z] for rotation (euler degrees, pitch yaw roll), translation (meters) and scale (multiplier); [x, y, z, w] for rotation when the clip says \"rotation\": \"quat\". Before the first key and after the last the track holds that key's value."
         },
         "interp": {
           "description": "How the value reaches the next key. \"linear\" (default), \"step\" (holds until the next key), \"bezier\" (cubic Hermite curve using this key's `out` and the next key's `in`; not for quaternions), or an easing name of tween().",

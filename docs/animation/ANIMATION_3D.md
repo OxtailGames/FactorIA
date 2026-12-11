@@ -27,7 +27,20 @@ and the events are the ones of the 2D clips.
   are quaternions `(x, y, z, w)`. Every `rig.bake` bone rests with an identity rotation, so the rotation is the bone's local
   rotation in a frame with the model's axes (+Y up, the character faces +Z; +X rotation tips an upward-pointing bone towards +Z).
   `translation` is an offset from the rest position in the parent's frame, in model units (normally only `root` has one).
-  `scale` multiplies the rest scale per axis. A bone with no track rests.
+  `scale` multiplies the rest scale per axis. A bone with no track rests. `weights` animates one morph target (blend shape) of the
+  model: `"bone"` is the glTF node that carries the mesh, `"target"` names the target (the names of `MorphWeights.names`) and each key's
+  `value` is one number; one track per target:
+  `{ "bone": "Face", "channel": "weights", "target": "smile", "keys": [ { "t": 0, "value": 0 }, { "t": 0.4, "value": 1 } ] }`.
+  Keep `"factoria.anim3d/1"`: every older file stays valid and only an engine from before the channel existed rejects a file that
+  uses it (its "unknown channel" error lists the valid ones). A `weights` track on a node the model lacks is skipped like a missing bone.
+- **Morph weights in glTF animations.** A glTF animation channel on `weights` (LINEAR, STEP or CUBICSPLINE) plays like a bone
+  channel: each target is named by the mesh's `extras.targetNames` (`target0`, `target1`... when unnamed). The Animator writes the
+  sampled weights into the entity's `MorphWeights` by target name, in the order of the Animators, adding the component the first
+  time a playing clip has weight tracks. A cross-fade blends a target both clips drive; a target only one of them drives fades from
+  or to 0. **A target no playing clip drives keeps the value the game set** (it is not reset to 0 every frame), so a script can hold
+  `blink` by hand while a clip animates `smile`; a non-finite weight is written as 0. The Animator's layers and masks are for 2D clips,
+  so 3D clips have none. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into
+  `weights` tracks (CUBICSPLINE keeps the key values, linear); `anim3d.retarget` and the cleaning keep the `weights` tracks as they are.
 - **`contacts`** say when a bone rests on the ground (`from`/`to` in seconds; `from > to` wraps through the end of a looping clip).
   `groundSpeed` is the speed in model units per second at which the ground moves under the feet in stance. The generators write
   both; retargeting uses them to keep feet planted; `anim3d.info` and the preview show them. A hand-made clip may leave them out.
