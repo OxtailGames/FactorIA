@@ -14,7 +14,8 @@ constexpr int kDenseTiles = 65536;  // tile indices below this are looked up in 
 void TileAnimTable::build(const Json& tileAnimations) {
     *this = TileAnimTable();
     std::vector<TileAnimation> parsed = parse_tile_animations_lenient(tileAnimations);
-    std::sort(parsed.begin(), parsed.end(), [](const TileAnimation& a, const TileAnimation& b) { return a.tile < b.tile; });
+    std::sort(parsed.begin(), parsed.end(),
+              [](const TileAnimation& a, const TileAnimation& b) { return a.tile < b.tile; });
     int maxDense = -1;
     for (const TileAnimation& a : parsed) {
         if (a.frames.empty() || !(a.totalMs > 0.0)) continue;

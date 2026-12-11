@@ -37,10 +37,11 @@ private:
         double total = 0.0;
     };
     int sparse_frame(int index) const;
-    std::vector<Anim> anims_;          // sorted by tile
-    std::vector<double> ends_;         // per frame: the time (inside its animation's loop) at which it stops showing
-    std::vector<int> frameTiles_;      // per frame: the tileset index
-    std::vector<int> dense_;           // tile index -> index shown, for the indices below kDenseTiles that animate or lie before one
+    std::vector<Anim> anims_;      // sorted by tile
+    std::vector<double> ends_;     // per frame: the time (inside its animation's loop) at which it stops showing
+    std::vector<int> frameTiles_;  // per frame: the tileset index
+    std::vector<int>
+        dense_;  // tile index -> index shown, for the indices below kDenseTiles that animate or lie before one
     std::vector<std::pair<int, int>> sparse_;  // (tile, shown) of the animated tiles from kDenseTiles up, sorted
     bool timed_ = false;
     double lastMs_ = 0.0;

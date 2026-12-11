@@ -22,9 +22,9 @@ using namespace fa::render;
 namespace {
 
 Json two_frames(int tile, int a, int b, double ms = 100) {
-    return Json::array({Json::object(
-        {{"tile", tile}, {"frames", Json::array({Json::object({{"tile", a}, {"ms", ms}}),
-                                                  Json::object({{"tile", b}, {"ms", ms}})})}})});
+    return Json::array({Json::object({{"tile", tile},
+                                      {"frames", Json::array({Json::object({{"tile", a}, {"ms", ms}}),
+                                                              Json::object({{"tile", b}, {"ms", ms}})})}})});
 }
 
 // 4 tiles of 16 x 16 side by side: 0 red, 1 green left half and blue right half, 2 yellow, 3 magenta.
@@ -211,7 +211,8 @@ TEST_CASE("animated tiles: a cell draws the frame of the engine clock, keeps its
     CHECK(tilemap_tile_at(tm, tilemap_size(tm), 1, 0) == make_tile(0, 0, true));
 }
 
-TEST_CASE("animated tiles: no entry or only bad entries draw exactly the plain map; editing the field is seen next frame") {
+TEST_CASE(
+    "animated tiles: no entry or only bad entries draw exactly the plain map; editing the field is seen next frame") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     const std::string tileset = write_anim_tileset();

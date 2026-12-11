@@ -40,13 +40,16 @@ Tilemap& need_tilemap(Engine::Impl& I, const Json& a, Entity& e) {
 std::int64_t rect_member(const Json& o, const char* key, const char* alt, bool required) {
     const char* k = o.contains(key) ? key : (alt && o.contains(alt) ? alt : nullptr);
     if (!k) {
-        if (required) bad_arg(std::string("/rect needs \"") + key + "\"", "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
+        if (required)
+            bad_arg(std::string("/rect needs \"") + key + "\"",
+                    "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
         return 0;
     }
     const Json& v = o[k];
     if (!v.is_number() || v.get<double>() != std::floor(v.get<double>()) || v.get<double>() < -2147483647.0 ||
         v.get<double>() > 2147483647.0)
-        bad_arg(std::string("/rect/") + k + " is " + describe_json_value(v) + ", not a whole number", "Use an integer.");
+        bad_arg(std::string("/rect/") + k + " is " + describe_json_value(v) + ", not a whole number",
+                "Use an integer.");
     return std::int64_t(v.get<double>());
 }
 
@@ -56,7 +59,8 @@ TileRegion read_region(const Json& r) {
                 "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}. Leave rect out to evaluate the whole map.");
     const std::int64_t col = rect_member(r, "col", nullptr, true), row = rect_member(r, "row", nullptr, true);
     const std::int64_t w = rect_member(r, "w", "width", true), h = rect_member(r, "h", "height", true);
-    if (w < 0 || h < 0) bad_arg("/rect w and h cannot be negative", "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
+    if (w < 0 || h < 0)
+        bad_arg("/rect w and h cannot be negative", "Example: {\"col\": 2, \"row\": 3, \"w\": 5, \"h\": 4}.");
     TileRegion out;
     out.col0 = int(col);
     out.row0 = int(row);
@@ -73,7 +77,8 @@ std::string rule_name_of(const Json& rules, const std::string& pointer) {
         return {};
     std::size_t i = kPrefix.size(), n = 0;
     if (i >= pointer.size()) return {};
-    for (; i < pointer.size() && pointer[i] >= '0' && pointer[i] <= '9' && n < 100000000; ++i) n = n * 10 + std::size_t(pointer[i] - '0');
+    for (; i < pointer.size() && pointer[i] >= '0' && pointer[i] <= '9' && n < 100000000; ++i)
+        n = n * 10 + std::size_t(pointer[i] - '0');
     if (n >= rules["rules"].size()) return {};
     const Json& r = rules["rules"][n];
     return r.is_object() && r.contains("name") && r["name"].is_string() ? r["name"].get<std::string>() : std::string();
@@ -90,10 +95,13 @@ Json issue_json(const TilemapIssue& issue, const Json& rules) {
 
 Json output_json(World& world, const TileRulesOutcome& o) {
     Json previous = Json::array(), changes = Json::array();
-    for (const TileRuleChange& c : o.changes) previous.push_back(Json::object({{"col", c.col}, {"row", c.row}, {"tile", c.before}}));
+    for (const TileRuleChange& c : o.changes)
+        previous.push_back(Json::object({{"col", c.col}, {"row", c.row}, {"tile", c.before}}));
     for (std::size_t i = 0; i < o.changes.size() && i < kMaxChangesListed; ++i)
-        changes.push_back(Json::object(
-            {{"col", o.changes[i].col}, {"row", o.changes[i].row}, {"from", o.changes[i].before}, {"to", o.changes[i].after}}));
+        changes.push_back(Json::object({{"col", o.changes[i].col},
+                                        {"row", o.changes[i].row},
+                                        {"from", o.changes[i].before},
+                                        {"to", o.changes[i].after}}));
     return Json::object({{"target", o.target},
                          {"id", world.id_of(o.entity)},
                          {"changed", o.changes.size()},
@@ -108,21 +116,33 @@ void register_tilemap_rules_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"tilemap.apply_rules",
          "Dress a Tilemap from its logic layer: evaluate Tilemap.rules over the whole map or a rectangle.",
-         "Evaluates the rules (Tilemap.rules, docs/ai-guide/AI_GUIDE_TILEMAPS.md \"Rule layers\") of the Tilemap on entity `id` "
-         "over its logic layer (Tilemap.logic) and writes the tiles they choose into the output layers: the Tilemap itself "
-         "(rules with no `target`) and the child or sibling Tilemap entities the rules name by `target`. Every cell of `rect` "
-         "({col, row, w, h}, clipped to the map; default the whole map) on each output layer is rewritten, so a cell no rule "
-         "writes becomes empty (-1): hand-painted tiles on an output layer last only until the next evaluation around them. "
-         "The result is deterministic: the same logic and rules give the same tiles on every run. With `auto` rules the engine "
-         "does this by itself around every logic edit (each fixed step, before physics, and in the editor); call this to dress "
-         "a map once, to re-dress it after changing the rules with auto off, or from a script. Refuses a Tilemap whose tiles or "
-         "logic are not width x height cells, rules that do not parse (the message starts with the JSON pointer) and a `target` "
+         "Evaluates the rules (Tilemap.rules, docs/ai-guide/AI_GUIDE_TILEMAPS.md \"Rule layers\") of the Tilemap on "
+         "entity `id` "
+         "over its logic layer (Tilemap.logic) and writes the tiles they choose into the output layers: the Tilemap "
+         "itself "
+         "(rules with no `target`) and the child or sibling Tilemap entities the rules name by `target`. Every cell of "
+         "`rect` "
+         "({col, row, w, h}, clipped to the map; default the whole map) on each output layer is rewritten, so a cell "
+         "no rule "
+         "writes becomes empty (-1): hand-painted tiles on an output layer last only until the next evaluation around "
+         "them. "
+         "The result is deterministic: the same logic and rules give the same tiles on every run. With `auto` rules "
+         "the engine "
+         "does this by itself around every logic edit (each fixed step, before physics, and in the editor); call this "
+         "to dress "
+         "a map once, to re-dress it after changing the rules with auto off, or from a script. Refuses a Tilemap whose "
+         "tiles or "
+         "logic are not width x height cells, rules that do not parse (the message starts with the JSON pointer) and a "
+         "`target` "
          "that is no child or sibling Tilemap (with did-you-mean); nothing is written then. Example: "
          "tilemap.apply_rules {\"id\":\"map\",\"rect\":{\"col\":0,\"row\":0,\"w\":8,\"h\":8}}" FA_COMMAND_DETAILS
-         "Changes the RUNNING world only (scene.save keeps it). Returns {id, region: {col, row, w, h}, changed, outputs: "
+         "Changes the RUNNING world only (scene.save keeps it). Returns {id, region: {col, row, w, h}, changed, "
+         "outputs: "
          "[{target, id, changed, previous: [{col, row, tile}], changes: [{col, row, from, to}] (the first 200), "
-         "changesTruncated}]}: one output per layer the rules write, `previous` holds the OLD tile of every cell that changed in "
-         "the shape tilemap.set_tiles takes as `cells`, so calling it with the layer's `id` restores that layer exactly. Script "
+         "changesTruncated}]}: one output per layer the rules write, `previous` holds the OLD tile of every cell that "
+         "changed in "
+         "the shape tilemap.set_tiles takes as `cells`, so calling it with the layer's `id` restores that layer "
+         "exactly. Script "
          "form: `entity.tilemap.applyRules(rect?)`.",
          parse_schema(R"json({"type":"object","required":["id"],"properties":{
                "id":{"type":"string","description":"Id (or name) of the entity that has the Tilemap with the rules."},
@@ -137,7 +157,8 @@ void register_tilemap_rules_commands(Engine&, Engine::Impl& I) {
             if (!rules.ok()) throw_error(rules.error());
             if (rules->empty())
                 bad_arg("The Tilemap '" + I.world.info(e).name + "' has no rules to apply (Tilemap.rules is empty)",
-                        "Write rules into Tilemap.rules (scene.set_component), see \"Rule layers\" in docs/ai-guide/AI_GUIDE_TILEMAPS.md.");
+                        "Write rules into Tilemap.rules (scene.set_component), see \"Rule layers\" in "
+                        "docs/ai-guide/AI_GUIDE_TILEMAPS.md.");
             TileRegion region;
             const bool hasRect = a.contains("rect") && !a["rect"].is_null();
             if (hasRect) region = read_region(a["rect"]);
@@ -155,53 +176,62 @@ void register_tilemap_rules_commands(Engine&, Engine::Impl& I) {
                                  {"outputs", outputs}});
         });
 
-    I.commands.add(
-        {"tilemap.check_rules", "Check the rules of a Tilemap: what is wrong in them and what they never do.",
-         "Reads Tilemap.rules of the entity `id` and lists every problem as {severity, pointer, rule, message, hint}: the shape "
-         "problems parsing finds (an unknown key or value name with did-you-mean, a pattern that is not N x N, a weight count "
-         "that does not match the tiles, ...), then, when the rules parse, what only the map shows: a `target` that is no child "
-         "or sibling Tilemap (error, with did-you-mean), a tile outside the tileset (error), a stamp anchor outside the stamp "
-         "(error), a pattern that asks for a value no cell of the logic layer holds (warning), a rule an earlier `stop` rule hides "
-         "(warning) and a rule that matches no cell of the current map (warning, a hint: edit the logic and it may). `pointer` is "
-         "relative to the component (\"/rules/rules/3/pattern/1\") and `rule` is the rule's name. Read only: it writes nothing. "
-         "Returns {id, ok (no errors), errors, warnings, issues}; `semantic` is false when only the shape checks ran because the "
-         "rules do not parse or the map's tiles or logic are not width x height cells (an issue says which). Script form: "
-         "`entity.tilemap.checkRules()`. Example: tilemap.check_rules {\"id\":\"map\"}",
-         parse_schema(R"json({"type":"object","required":["id"],"properties":{
+    I.commands.add({"tilemap.check_rules",
+                    "Check the rules of a Tilemap: what is wrong in them and what they never do.",
+                    "Reads Tilemap.rules of the entity `id` and lists every problem as {severity, pointer, rule, "
+                    "message, hint}: the shape "
+                    "problems parsing finds (an unknown key or value name with did-you-mean, a pattern that is not N x "
+                    "N, a weight count "
+                    "that does not match the tiles, ...), then, when the rules parse, what only the map shows: a "
+                    "`target` that is no child "
+                    "or sibling Tilemap (error, with did-you-mean), a tile outside the tileset (error), a stamp anchor "
+                    "outside the stamp "
+                    "(error), a pattern that asks for a value no cell of the logic layer holds (warning), a rule an "
+                    "earlier `stop` rule hides "
+                    "(warning) and a rule that matches no cell of the current map (warning, a hint: edit the logic and "
+                    "it may). `pointer` is "
+                    "relative to the component (\"/rules/rules/3/pattern/1\") and `rule` is the rule's name. Read "
+                    "only: it writes nothing. "
+                    "Returns {id, ok (no errors), errors, warnings, issues}; `semantic` is false when only the shape "
+                    "checks ran because the "
+                    "rules do not parse or the map's tiles or logic are not width x height cells (an issue says "
+                    "which). Script form: "
+                    "`entity.tilemap.checkRules()`. Example: tilemap.check_rules {\"id\":\"map\"}",
+                    parse_schema(R"json({"type":"object","required":["id"],"properties":{
                "id":{"type":"string","description":"Id (or name) of the entity that has the Tilemap with the rules."}}})json"),
-         true, "scene"},
-        [&I](const Json& a) {
-            Entity e;
-            Tilemap& tm = need_tilemap(I, a, e);
-            std::vector<TilemapIssue> issues = tile_rules_issues(tm.rules);
-            bool semantic = false;
-            if (issues.empty()) {
-                auto rules = parse_entity_tile_rules(tm);
-                if (!rules.ok()) {
-                    issues.push_back({true, "/rules", rules.error().message, rules.error().hint});
-                } else if (!rules->empty()) {
-                    auto found = check_entity_tile_rules(I.world, e, *rules);
-                    if (found.ok()) {
-                        semantic = true;
-                        issues = std::move(*found);
-                    } else {
-                        issues.push_back({true, "/tiles", found.error().message, found.error().hint});
-                    }
-                }
-            }
-            int errors = 0, warnings = 0;
-            Json list = Json::array();
-            for (const TilemapIssue& issue : issues) {
-                (issue.error ? errors : warnings)++;
-                list.push_back(issue_json(issue, tm.rules));
-            }
-            return Json::object({{"id", I.world.id_of(e)},
-                                 {"ok", errors == 0},
-                                 {"errors", errors},
-                                 {"warnings", warnings},
-                                 {"semantic", semantic},
-                                 {"issues", list}});
-        });
+                    true, "scene"},
+                   [&I](const Json& a) {
+                       Entity e;
+                       Tilemap& tm = need_tilemap(I, a, e);
+                       std::vector<TilemapIssue> issues = tile_rules_issues(tm.rules);
+                       bool semantic = false;
+                       if (issues.empty()) {
+                           auto rules = parse_entity_tile_rules(tm);
+                           if (!rules.ok()) {
+                               issues.push_back({true, "/rules", rules.error().message, rules.error().hint});
+                           } else if (!rules->empty()) {
+                               auto found = check_entity_tile_rules(I.world, e, *rules);
+                               if (found.ok()) {
+                                   semantic = true;
+                                   issues = std::move(*found);
+                               } else {
+                                   issues.push_back({true, "/tiles", found.error().message, found.error().hint});
+                               }
+                           }
+                       }
+                       int errors = 0, warnings = 0;
+                       Json list = Json::array();
+                       for (const TilemapIssue& issue : issues) {
+                           (issue.error ? errors : warnings)++;
+                           list.push_back(issue_json(issue, tm.rules));
+                       }
+                       return Json::object({{"id", I.world.id_of(e)},
+                                            {"ok", errors == 0},
+                                            {"errors", errors},
+                                            {"warnings", warnings},
+                                            {"semantic", semantic},
+                                            {"issues", list}});
+                   });
 
     declare_command_capabilities(I.commands, {
                                                  {"tilemap.apply_rules", capability_sets::changes_state()},

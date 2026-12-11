@@ -19,6 +19,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 
 #include "authoring_internal.h"
 #include "fa/core/fs.h"
@@ -607,7 +608,7 @@ struct Builder {
             p.gridW = L.width;
             p.gridH = L.height;
             p.tiles = std::move(grids[g]);
-            if (first) p.logic = std::move(logic);
+            if (first) p.logic = std::exchange(logic, {});
             Json tm = Json::object();
             const double cw = L.cellWidth > 0 ? L.cellWidth : m.tileWidth,
                          ch = L.cellHeight > 0 ? L.cellHeight : m.tileHeight;
