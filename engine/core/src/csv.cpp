@@ -11,14 +11,16 @@ constexpr std::string_view kBom = "\xEF\xBB\xBF";
 // Characters between `from` and `to` of `text` (a UTF-8 continuation byte is not a character of its own).
 int count_chars(std::string_view text, std::size_t from, std::size_t to) {
     int n = 0;
-    for (std::size_t i = from; i < to && i < text.size(); ++i) n += (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80;
+    for (std::size_t i = from; i < to && i < text.size(); ++i)
+        n += (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80;
     return n;
 }
 
 }  // namespace
 
 std::string csv_issue_text(const CsvIssue& issue) {
-    std::string out = "line " + std::to_string(issue.line) + ", column " + std::to_string(issue.column) + ": " + issue.message;
+    std::string out =
+        "line " + std::to_string(issue.line) + ", column " + std::to_string(issue.column) + ": " + issue.message;
     if (!issue.hint.empty()) out += " " + issue.hint;
     return out;
 }
@@ -55,8 +57,8 @@ Result<CsvParsed> parse_csv(std::string_view text, const CsvOptions& options, Cs
     CsvRow row;
     row.line = 1;
     std::string field;
-    bool quoted = false;     // the cell being read started with a quote
-    bool inQuotes = false;   // inside the quotes right now
+    bool quoted = false;               // the cell being read started with a quote
+    bool inQuotes = false;             // inside the quotes right now
     int openLine = 0, openColumn = 0;  // where the quote that is open began
 
     const auto fail = [&](int atLine, int atColumn, std::string message, std::string hint) -> Result<CsvParsed> {
@@ -70,8 +72,9 @@ Result<CsvParsed> parse_csv(std::string_view text, const CsvOptions& options, Cs
         quoted = false;
     };
     const auto end_row = [&] {
+        const bool wasQuoted = quoted;  // a row of one cell written "" is an empty text, not a blank line
         end_field();
-        const bool blank = row.cells.size() == 1 && row.cells[0].empty();
+        const bool blank = !wasQuoted && row.cells.size() == 1 && row.cells[0].empty();
         if (!(blank && options.skipBlankRows)) out.rows.push_back(std::move(row));
         row = CsvRow{};
     };
@@ -82,7 +85,8 @@ Result<CsvParsed> parse_csv(std::string_view text, const CsvOptions& options, Cs
 
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
-        const int column = count_chars(text, lineStart, i) + 1;
+        // The column is only needed to open a quote or to report an error: counting it per character would be quadratic on a long line.
+        const auto column = [&] { return count_chars(text, lineStart, i) + 1; };
         if (inQuotes) {
             if (c == '"') {
                 if (i + 1 < text.size() && text[i + 1] == '"') {
@@ -102,7 +106,7 @@ Result<CsvParsed> parse_csv(std::string_view text, const CsvOptions& options, Cs
         } else if (c == '"' && field.empty() && !quoted) {
             inQuotes = quoted = true;
             openLine = line;
-            openColumn = column;
+            openColumn = column();
         } else if (c == delimiter) {
             end_field();
         } else if (c == '\r' || c == '\n') {
@@ -112,12 +116,13 @@ Result<CsvParsed> parse_csv(std::string_view text, const CsvOptions& options, Cs
             row.line = line;
         } else {
             if (options.strict && c == '"')
-                return fail(line, column, "a quote inside a cell that does not start with one",
+                return fail(line, column(), "a quote inside a cell that does not start with one",
                             "A cell with a quote in it goes in double quotes, and the quote is written twice (\"\").");
             if (options.strict && quoted)
-                return fail(line, column, "text after the closing quote of a cell",
-                            "After the closing quote comes a delimiter or the end of the row. A quote inside the cell is "
-                            "written twice (\"\").");
+                return fail(
+                    line, column(), "text after the closing quote of a cell",
+                    "After the closing quote comes a delimiter or the end of the row. A quote inside the cell is "
+                    "written twice (\"\").");
             field += c;
         }
     }
@@ -141,6 +146,8 @@ std::string csv_field(std::string_view cell, char delimiter) {
 
 std::string csv_row(std::span<const std::string> cells, char delimiter, std::string_view lineEnd) {
     std::string out;
+    // A row of one empty cell would be an empty line, which a reader skips as blank: write the empty text in quotes.
+    if (cells.size() == 1 && cells[0].empty()) return std::string("\"\"") + std::string(lineEnd);
     for (std::size_t i = 0; i < cells.size(); ++i) {
         if (i) out += delimiter;
         out += csv_field(cells[i], delimiter);

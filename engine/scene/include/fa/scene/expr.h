@@ -28,7 +28,7 @@
 // Every error has the 1-based column (in characters) and length of what is wrong, what is wrong and how to fix it; a name that is
 // not a function gets "did you mean" with the real ones. The callers add the file and the line (dialogue: the line of the
 // statement and the column of the expression inside it). Limits: kExprMaxLength bytes of source, kExprMaxNodes nodes and
-// kExprMaxDepth levels of nesting, so a hostile file cannot make the parser or evaluator recurse or allocate without bound.
+// kExprMaxDepth levels of nesting and kExprMaxHeight levels from the root to a leaf, so a hostile file cannot make the parser or evaluator recurse or allocate without bound.
 #pragma once
 
 #include <cstdint>
@@ -46,7 +46,9 @@ namespace fa {
 
 constexpr int kExprMaxLength = 4000;  // bytes of source
 constexpr int kExprMaxNodes = 1000;
-constexpr int kExprMaxDepth = 64;
+constexpr int kExprMaxDepth = 64;  // nested parentheses, calls and `not`s / unary minuses
+constexpr int kExprMaxHeight =
+    256;  // longest path from the root to a leaf (a chain `1+1+1+...` has one level per term)
 
 // ------------------------------------------------------------------------------------------------------------- values --
 struct ExprValue {
@@ -89,6 +91,7 @@ struct ExprNode {
     std::vector<int> args;     // indices into Expr::nodes: 1 operand (Unary), 2 (Binary), the arguments (Call)
     int column = 1;            // 1-based, in characters, where this node starts in the source
     int length = 1;            // characters it covers
+    int height = 1;            // 1 + the highest of its arguments: the recursion depth evaluating or printing it takes
 };
 
 // A parsed expression: nodes are stored children first, `root` is the last. Plain data: copy it, keep it, evaluate it as often as
@@ -107,7 +110,8 @@ struct ExprFunction {
     int maxArgs = 0;  // the same as minArgs for a fixed count; kExprVariadic for "any number from minArgs on"
     std::string doc;  // one line, shown by the docs and editors
 };
-constexpr int kExprVariadic = 8;  // the most arguments a call may have (max / min), and the maxArgs meaning "no fixed count"
+constexpr int kExprVariadic =
+    8;  // the most arguments a call may have (max / min), and the maxArgs meaning "no fixed count"
 // The functions of the language, in a fixed order.
 std::span<const ExprFunction> expr_builtin_functions();
 

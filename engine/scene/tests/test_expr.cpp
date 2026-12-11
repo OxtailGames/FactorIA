@@ -78,8 +78,10 @@ TEST_CASE("expr: comparison and logic, with short-circuit") {
 }
 
 TEST_CASE("expr: variables, bare in tables and with a dollar in dialogue") {
-    const Vars vars{{"gold", ExprValue::from_number(12)}, {"name", ExprValue::from_text("Ada")},
-                    {"quest.stage", ExprValue::from_number(2)}, {"met", ExprValue::from_bool(true)}};
+    const Vars vars{{"gold", ExprValue::from_number(12)},
+                    {"name", ExprValue::from_text("Ada")},
+                    {"quest.stage", ExprValue::from_number(2)},
+                    {"met", ExprValue::from_bool(true)}};
     CHECK(run("gold * 2 + 1", vars) == "25");
     CHECK(run("name + \"!\"", vars) == "\"Ada!\"");
     CHECK(run("quest.stage == 2 and met", vars) == "true");
@@ -291,15 +293,38 @@ TEST_CASE("expr: limits: length, nesting and size") {
     std::string nots;
     for (int i = 0; i < kExprMaxDepth + 4; ++i) nots += "not ";
     CHECK(contains(parse_error(nots + "true"), "nested too deeply"));
-    std::string sum = "1";
-    for (int i = 0; i < kExprMaxNodes; ++i) sum += "+1";
-    CHECK(contains(parse_error(sum), "too big"));
+    // Too many parts: a call with a thousand arguments is wide, not deep.
+    std::string wide = "max(1";
+    for (int i = 0; i < kExprMaxNodes; ++i) wide += ",1";
+    CHECK(contains(parse_error(wide + ")"), "too big"));
+    // A long chain `1+1+...` stays within the nesting limit but is as high as it is long: the evaluator and printer are bounded too.
+    std::string chain = "1";
+    for (int i = 0; i < kExprMaxHeight - 2; ++i) chain += "+1";
+    CHECK(run(chain) == std::to_string(kExprMaxHeight - 1));
+    CHECK(contains(parse_error(chain + "+1+1+1"), "too long a chain"));
     // Just under the limits is fine.
     std::string ok;
     for (int i = 0; i < kExprMaxDepth / 4; ++i) ok += "(";
     ok += "1";
     for (int i = 0; i < kExprMaxDepth / 4; ++i) ok += ")";
     CHECK(run(ok) == "1");
+}
+
+TEST_CASE("expr: exactly kExprMaxDepth nested parentheses are accepted and one more is not") {
+    const auto parens = [](int n) { return std::string(std::size_t(n), '(') + "1" + std::string(std::size_t(n), ')'); };
+    CHECK(run(parens(kExprMaxDepth)) == "1");
+    CHECK(contains(parse_error(parens(kExprMaxDepth + 1)), "nested too deeply"));
+    // Nested calls count too.
+    std::string calls = "1";
+    for (int i = 0; i < kExprMaxDepth + 1; ++i) calls = "abs(" + calls + ")";
+    CHECK(contains(parse_error(calls), "nested too deeply"));
+}
+
+TEST_CASE("expr: a text that ends in a backslash never ends") {
+    CHECK(contains(parse_error("\"abc\\"), "never ends"));
+    CHECK(contains(parse_error("'abc\\"), "never ends"));
+    CHECK(contains(parse_error("\"abc\\\""), "never ends"));  // the backslash escapes the closing quote
+    CHECK(run("\"abc\\\\\"") == "\"abc\\\\\"");               // an escaped backslash, then the closing quote
 }
 
 TEST_CASE("expr: values convert to and from JSON and to text") {
@@ -309,6 +334,12 @@ TEST_CASE("expr: values convert to and from JSON and to text") {
     CHECK_FALSE(ExprValue::from_json(Json()).has_value());
     CHECK_FALSE(ExprValue::from_json(Json::array()).has_value());
     CHECK(ExprValue::from_number(2).to_json() == Json(2.0));
+    // A whole number is an integer in JSON (a saved variable reads 10, not 10.0); a fraction stays a double.
+    CHECK(ExprValue::from_number(10).to_json().is_number_integer());
+    CHECK(ExprValue::from_number(-3).to_json().is_number_integer());
+    CHECK(ExprValue::from_number(2.5).to_json().is_number_float());
+    CHECK(ExprValue::from_number(1e300).to_json().is_number_float());
+    CHECK(ExprValue::from_number(9007199254740992.0).to_json().is_number_float());
     CHECK(ExprValue::from_number(2).to_text() == "2");
     CHECK(ExprValue::from_number(-0.0).to_text() == "0");
     CHECK(ExprValue::from_number(2.25).to_text() == "2.25");

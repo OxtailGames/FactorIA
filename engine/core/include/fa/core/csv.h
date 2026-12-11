@@ -1,7 +1,7 @@
 // CSV text (RFC 4180) with our own reader and writer: quoted fields, embedded line breaks and quotes, CRLF, LF and lone CR line
 // ends, a UTF-8 byte order mark, the delimiters Excel and LibreOffice use (",", ";" and a tab), and errors that name the line and
 // the column. No dependencies: the translators' sheets (fa_tooling), the data tables (`data.import_csv` / `data.export_csv`,
-// fa_authoring) and any tool read and write CSV through these four functions, so a quoting rule is fixed in one place.
+// fa_authoring) and any tool read and write CSV through these functions, so a quoting rule is fixed in one place.
 //
 //   parse_csv(text, options)     text -> rows of cells (each row remembers the line it started on)
 //   detect_csv_delimiter(text)   the delimiter the first line uses most outside quotes
@@ -12,7 +12,6 @@
 // Everything is deterministic and locale-free: a cell is the bytes between the delimiters, never converted.
 #pragma once
 
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -48,7 +47,8 @@ std::string csv_issue_text(const CsvIssue& issue);
 
 struct CsvRow {
     std::vector<std::string> cells;
-    int line = 0;  // the line of the file the row starts on (a quoted cell can hold line breaks, so rows may span lines)
+    int line =
+        0;  // the line of the file the row starts on (a quoted cell can hold line breaks, so rows may span lines)
 };
 
 struct CsvParsed {
