@@ -1154,6 +1154,12 @@ double rounded(double v) { return std::round(v * kRoundTo) / kRoundTo; }
 Json vec3_json(Vec3 v) { return Json::array({rounded(v.x), rounded(v.y), rounded(v.z)}); }
 }  // namespace
 
+Json Renderer::mesh_morph_targets(const std::string& mesh) const {
+    if (!impl_ || !impl_->assets) return Json::array();
+    const MeshAsset* m = impl_->assets->find_mesh(mesh);
+    return m ? m->morphNames : Json::array();
+}
+
 Json Renderer::light_probes_report(World& world, Entity entity) {
     Json j = Json::object();
     j["lightmaps"] = world.settings().lightmaps;
@@ -1200,7 +1206,8 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     MeshAsset* mesh = assets.mesh(mr->mesh);
     const Animator* anim = nullptr;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
-    mesh_cull_bounds(*mesh, world.get<Animator>(entity), bmin, bmax, anim);
+    bool morphed = false;
+    mesh_cull_bounds(*mesh, world.get<Animator>(entity), bmin, bmax, anim, world.get<MorphWeights>(entity), &morphed);
     const Mat4 model = world.drawn_matrix(entity);
     const Vec3 at = probe_point(world, *mr, model, bmin, bmax);
     e["position"] = vec3_json(at);
@@ -1710,6 +1717,14 @@ void RendererTestAccess::force_no_palette_sampling(Renderer& r, bool on) {
 }
 void RendererTestAccess::set_palette_row_cap(Renderer& r, int rows) {
     if (r.impl_) r.impl_->paletteRowCap = rows;
+}
+bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh) {
+    if (!r.impl_ || !r.impl_->assets || r.impl_->assets->has_mesh(key)) return false;
+    r.impl_->assets->adopt_mesh(key, mesh, {});
+    return r.impl_->assets->has_mesh(key);
+}
+const render::MeshAsset* RendererTestAccess::find_mesh(Renderer& r, const std::string& key) {
+    return r.impl_ && r.impl_->assets ? r.impl_->assets->find_mesh(key) : nullptr;
 }
 std::size_t RendererTestAccess::palette_image_allocs(Renderer& r) {
     return r.impl_ ? r.impl_->gpu.palette_image_allocs() : 0;

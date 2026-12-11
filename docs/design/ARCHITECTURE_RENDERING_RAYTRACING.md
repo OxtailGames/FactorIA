@@ -99,7 +99,8 @@ whose package has landed overrides it to say what its GPU lacks ("this GPU lacks
 - **Refit** (`update` true) needs a structure built with `allowUpdate` and the same counts: the topology stays, vertices or
   transforms move. `src` invalid or equal to `dst` refits in place. A TLAS keeps the bounds of its BLASes as they were when
   it was built: **rebuild (or refit) the TLAS after a BLAS refit**, then trace; tracing a TLAS that was not rebuilt may miss
-  the moved geometry (the barriers keep the order, they do not update the TLAS).
+  the moved geometry (the barriers keep the order, they do not update the TLAS). The renderer's skinned and morphed meshes use this: a compute
+  kernel writes their vertices, the BLAS is refitted every frame and rebuilt now and then (ARCHITECTURE_RT_SCENE.md, "Skinned meshes").
 - **Compaction**: build with `allowCompaction`, `query_compacted_size` into a storage buffer, read it after the frame (an
   asynchronous read), make a smaller BLAS and `copy_accel_structure(Compact)`; the original is destroyed once the copy has run.
 

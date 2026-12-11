@@ -142,6 +142,24 @@ ik.solvers = [{ type: "lookAt", bone: "head", target: "player" }];   // look at 
 this.after(2, () => { ik.weight = 0; });                              // two seconds later, stop
 ```
 
+## Morph targets
+
+A glTF model can carry morph targets (blend shapes): whole-mesh shapes such as a smile, a blink or a muscle bulge, blended over the
+base shape. The `MorphWeights` component holds their weights: `names` lists the targets (the engine fills it with the model's own
+targets once the model has loaded, when it is empty) and `weights` gives each one a value, 0 the base shape and 1 the full target
+(negative and larger values extrapolate). Without the component the model shows its own default weights.
+
+```js
+const face = this.entity.morphWeights;
+face.weights = face.names.map(n => (n === "smile" ? 0.8 : 0));   // assign the whole array: weights is a copy
+```
+
+The GPU blends the targets in the vertex stage, with or without a skin (the shape is blended before the joints move it), on every
+backend. Per mesh it blends the targets with the largest weights, at most the preset's `maxActiveMorphTargets` (4, 8 and 16 on Low,
+Medium and High; 64, all of them, on Ultra). A weight that is not a number counts as 0. An entity whose weights are all 0 costs what
+a plain mesh costs; one that blends is drawn on its own (never instanced with others). Not blended yet: shadows and the other
+depth passes, custom materials and lightmapped meshes draw the base shape.
+
 ## Spring bones
 
 `SpringBones` makes the chains of a skinned model swing after the body without a clip: hair, a tail, a cape, a skirt, ears, a scarf.

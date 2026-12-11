@@ -301,7 +301,7 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
 // of the motion vectors, view 29).
 @block fa_skin_common
 layout(binding=3) uniform fa_skin {
-    vec4 fa_skin_info;          // x = the first texel of the palette in fa_pal_tex (-1: none)
+    vec4 fa_skin_info;          // x = first texel of the palette in fa_pal_tex, y = of the morph header (-1: none)
 };
 layout(binding=30) uniform texture2D fa_pal_tex;
 layout(binding=11) uniform sampler fa_pal_smp;
@@ -349,6 +349,57 @@ mat4 fa_prev_skin_matrix(vec4 joints, vec4 weights, int base) {
     }
     return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0),
                 vec4(r0.w, r1.w, r2.w, 1.0));
+}
+@end
+
+// Morph targets (M108.1; engine/render/src/morph.h has the layout). Included after fa_skin_common: the header of the draw is in the palette
+// image (texel fa_skin_info.y, -1 = nothing to blend): (count, vertices, width of the delta image, flags 1 = normal deltas, 2 = tangent
+// deltas), then the (target, weight) pairs, two per texel. The deltas are in fa_morph_tex (vertex view 31, through the palette's nearest
+// sampler 11): texel (target * vertices + vertex) * stride + attribute, stride = 1 + the normal and tangent flags. The vertex is
+// gl_VertexIndex: the draw binds the part's own vertex buffer at offset 0, base vertex 0. A vertex shader calls fa_morph (or
+// fa_morph_position, for the depth-only passes) on the model-space attributes before anything else, the skin matrix included.
+@block fa_morph_common
+layout(binding=31) uniform texture2D fa_morph_tex;
+@image_sample_type fa_morph_tex unfilterable_float
+vec4 fa_morph_texel(int t, int width) {
+    return texelFetch(sampler2D(fa_morph_tex, fa_pal_smp), ivec2(t % width, t / width), 0);
+}
+void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, bool shading) {
+    int h = int(fa_skin_info.y);
+    if (h < 0) return;
+    vec4 info = fa_pal_texel(h);
+    int count = min(int(info.x), 64);
+    int verts = int(info.y);
+    int width = max(int(info.z), 1);
+    int flags = int(info.w);
+    int stride = 1 + (flags & 1) + ((flags >> 1) & 1);
+    int tangentAt = 1 + (flags & 1);
+    int v = gl_VertexIndex;
+    if (v >= verts) return;
+    vec3 dp = vec3(0.0);
+    vec3 dn = vec3(0.0);
+    vec3 dt = vec3(0.0);
+    for (int i = 0; i < count; ++i) {
+        vec4 pair = fa_pal_texel(h + 1 + (i >> 1));
+        vec2 tw = (i & 1) == 0 ? pair.xy : pair.zw;
+        int t = (int(tw.x) * verts + v) * stride;
+        dp += fa_morph_texel(t, width).xyz * tw.y;
+        if (shading) {
+            if ((flags & 1) != 0) dn += fa_morph_texel(t + 1, width).xyz * tw.y;
+            if ((flags & 2) != 0) dt += fa_morph_texel(t + tangentAt, width).xyz * tw.y;
+        }
+    }
+    position += dp;
+    normal += dn;
+    tangent.xyz += dt;
+}
+void fa_morph(inout vec3 position, inout vec3 normal, inout vec4 tangent) {
+    fa_morph_blend(position, normal, tangent, true);
+}
+void fa_morph_position(inout vec3 position) {
+    vec3 n = vec3(0.0);
+    vec4 t = vec4(0.0);
+    fa_morph_blend(position, n, t, false);
 }
 @end
 

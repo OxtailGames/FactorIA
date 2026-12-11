@@ -31,6 +31,7 @@
 #include "command_capture.h"
 #include "decal_atlas.h"
 #include "light_clusters.h"
+#include "morph.h"
 #include "portal_graph.h"
 #include "renderer_env.h"
 #include "renderer_lod.h"
@@ -572,6 +573,14 @@ struct Renderer::Impl {
     bool warnedPrevPalette =
         false;  // one warning for skinned draws that got no previous palette (upload_prev_palettes)
     bool warnedSkinPalette = false;  // one warning for skinned draws that got no palette (upload_skin_palettes)
+    // Morph targets (M108.1, upload_skin_palettes): how each entity's MorphWeights.names maps to the targets of a part (by entity bits and
+    // the part's MorphData; kept while morph_names_key says both lists are the same, dropped all at once past kMorphNameCacheMax entries),
+    // the weights of the part being packed, and one warning for morphed draws that got no header (drawn in their base shape).
+    static constexpr std::size_t kMorphNameCacheMax = 4096;
+    std::map<std::pair<std::uint64_t, const MorphData*>, render::MorphNameMap> morphNames;
+    std::vector<float> morphWeights;
+    render::MorphActive morphActive;
+    bool warnedMorph = false;
     // Tests (RendererTestAccess::force_no_velocity_target): behave as a GPU that cannot render to RG16F.
     bool noVelocityTarget = false;
     // Tests (RendererTestAccess::force_no_palette_sampling / set_palette_row_cap): behave as a GPU that cannot sample RGBA32F in the vertex stage,

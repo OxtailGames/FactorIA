@@ -19,6 +19,8 @@ namespace render {
 
 class Gpu;
 class FrameGraph;
+struct PreparedMesh;
+struct MeshAsset;
 class RtScene;
 class RtEffects;
 class RtGiProbes;
@@ -183,6 +185,11 @@ struct RendererTestAccess {
     // their bind pose (the current palettes) and write the sentinel vector (the previous ones), with one warning each.
     static void force_no_palette_sampling(Renderer& r, bool on);
     static void set_palette_row_cap(Renderer& r, int rows);
+    // M108.1: puts a hand-built mesh into the asset cache under `key` (a MeshRenderer.mesh), uploaded like a loaded glTF: what the morph
+    // target tests draw before the glTF importer fills MorphData. False when the key is taken already.
+    static bool adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh);
+    // M108.1: the uploaded mesh `key` (null when not loaded): its parts' morph images (SubMesh::morphTargets / morphMaxDelta).
+    static const render::MeshAsset* find_mesh(Renderer& r, const std::string& key);
     // How many palette images the renderer has made (or made again, bigger) so far: a scene whose skin count changes from frame to frame makes
     // none after its biggest frame.
     static std::size_t palette_image_allocs(Renderer& r);

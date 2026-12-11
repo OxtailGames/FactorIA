@@ -44,6 +44,8 @@ struct MeshItem {
     Color flash{0, 0, 0, 0};     // feel.h flash: rgb = the colour, a = how much of it replaces the shading (0 = none)
     const Animator* anim =
         nullptr;  // set when the mesh is drawn skinned by this Animator's palette: never batched with another
+    const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
+    bool morph = false;  // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // model-space bounds used for culling (the mesh's, or the skinned ones)
     bool visible = true;                // inside the camera frustum: drawn in the main pass
     bool casts = false;                 // inside a shadow map's frustum and castShadows: drawn in the shadow pass
@@ -137,10 +139,11 @@ struct SortFields {
     bool lightmapped =
         false;  // a batch of its own, like a skinned one: its entity is part of what the batches differ by
     std::uint64_t probeKey = 0;  // probe_light_key: items with other light probe SH are other batches
+    bool morph = false;          // blends morph targets (M108.1): a batch of its own, like a skinned one
 };
 inline SortFields fields_of(const MeshItem& m) {
-    return {m.mesh,       m.tex,   m.normalTex,          m.mr,      m.entity, m.anim, m.material, m.paramsHash,
-            m.colorsHash, m.flash, m.lm.mesh != nullptr, m.probeKey};
+    return {m.mesh,       m.tex,   m.normalTex,          m.mr,       m.entity, m.anim, m.material, m.paramsHash,
+            m.colorsHash, m.flash, m.lm.mesh != nullptr, m.probeKey, m.morph};
 }
 
 // The 64-bit sort key: four fields, most significant first, each the RANK of the value among those of the frame (never

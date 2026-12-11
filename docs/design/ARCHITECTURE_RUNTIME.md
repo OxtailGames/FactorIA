@@ -20,6 +20,27 @@ Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests 
   skinned programs of the mesh template (`mesh_skin`, `shadow_skin`: only the vertex stage differs, the lighting code is
   shared). Skinned items carry the Animator pointer in their material key so they never join an instanced batch, and their
   culling box is `skinned_bounds` (the bind box carried by every joint, joined).
+- **Morph targets (M108.1, `engine/render/src/morph.h`).** A glTF part with targets keeps them as `MorphData` (`SubMesh::morph`);
+  the upload packs its deltas into one RGBA32F image per part (`fa_morph_tex`, vertex view 31, read through the palette's nearest
+  sampler 11): texel `(target * vertices + vertex) * stride + attribute`, stride 1 to 3 (position, then the normal and tangent deltas
+  when the model has them), rows of at least 1024 texels and a power of two, at most `Limits::maxImageSize2d` a side (targets that do
+  not fit are dropped with a warning). Each frame `upload_skin_palettes` resolves the weights of every part a drawn item blends:
+  `MorphWeights` mapped by name to the part's targets (cached per entity and part, rebuilt when either name list changes; empty
+  `names` = the model's order, `MeshAsset::morphNames`, the union of its parts), the model's default weights when the entity has no
+  component, NaN and infinity counted as 0. `morph_pick` keeps the largest |weights|, at most
+  `QualityLimits::maxActiveMorphTargets` (1..64), and their header (count, vertices, image width, flags, then the (target, weight)
+  pairs) is appended to the palette stream; `fa_skin_info.y` is its first texel. The vertex stages `vs_morph` and `vs_skin_morph`
+  (mesh.glsl: they must not sit in mesh_common.glsl, whose every vertex stage is compiled into each shader that includes it) blend
+  the model-space attributes with `fa_morph` before anything else, the joints included, indexing the deltas by `gl_VertexIndex`: a
+  morphed draw binds the part's own vertex buffer at offset 0 with base vertex 0. The programs are `mesh_morph`,
+  `mesh_skin_morph` and their `_sss` and `_lod` twins (`Gpu::mesh_pipeline(..., morph)`, `sss_pipeline`). An entity whose weights
+  are all 0 draws the plain programs and batches like any mesh; one that blends sets `SceneMesh::morph`, which keeps it out of
+  every instanced batch, and grows each blended part's culling box by the sum of its |weights| times the part's longest delta
+  before the joints carry it (`mesh_cull_bounds`). A GPU that cannot sample RGBA32F in the vertex stage and a full palette stream
+  draw the base shape with one warning; so does a morph program that fails to build (logged when it is built). Not blended yet:
+  lightmapped parts, custom materials, mesh buffers, and the shadow, depth prepass, G-buffer and debug views (they draw the base
+  shape). The runtime fills an empty `MorphWeights.names` from `Renderer::mesh_morph_targets` once the model has loaded
+  (`Engine::Impl::draw`, after the frame).
 - The tween module (`tween`, `ease`) is JavaScript (`factoria.js`), advanced by the script system's update with the scaled `dt`,
   so it shares the game clock with timers.
 - **Sprite animators and particles are simulation too.** `update_sprite_animators(world, dt)` (`fa/scene/sprite_animator.h`) advances

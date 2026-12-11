@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
-  "engine": "0.47.0",
-  "template": "eab512e81a252ebac714ad0358050de470e0dc6c9946e6ad56a254d5737c6f88",
+  "engine": "0.55.0",
+  "template": "5e74dc24340a5ff45203e65d1064e1e263ccc319607d16ab6acf6e48e0c9015f",
   "slang": "metal_macos",
   "params": [
     "alphaCutoff"

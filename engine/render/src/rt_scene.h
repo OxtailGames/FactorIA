@@ -28,6 +28,7 @@
 #include "fa/core/math.h"
 #include "gpu/device.h"
 #include "mesh_batch.h"
+#include "morph.h"
 #include "rt_records.h"
 
 namespace fa::render {
@@ -68,6 +69,10 @@ struct RtSceneStats {
         0;  // skinned BLASes built from scratch by the last record() (first, periodic or extent rebuild)
     std::uint32_t skinnedRefits = 0;    // skinned BLASes refitted by the last record()
     std::uint64_t skinnedVertices = 0;  // vertices the last record() skinned
+    // Morph targets (M108.1): the skinned path also carries parts blended by MorphWeights (a morph-only part has no joints).
+    std::uint32_t morphedInstances =
+        0;                         // instances of the last collect() whose BLAS holds a morph blend (after the budgets)
+    std::uint64_t morphBytes = 0;  // memory of the morph delta buffers alive (kMaxMorphBytes at most)
 };
 
 class RtScene {
@@ -90,6 +95,12 @@ public:
     // The scratch memory the builds of the skinned BLASes of one frame get side by side (builds past it share the start, which the backend
     // serializes): 64 MiB.
     static constexpr std::uint64_t kSkinScratchBytes = 64ull << 20;
+    // The memory of the morph delta buffers (the position deltas of the targets a part holds, 12 bytes per target and vertex, one buffer per
+    // part of a mesh asset that was traced morphed): 256 MiB. A part whose buffer would go past it is traced without its morph blend, with one
+    // warning (a deterministic count: the buffers are made in BLAS id order).
+    static constexpr std::uint64_t kMaxMorphBytes = 256ull << 20;
+    static constexpr std::size_t kMorphNameCacheMax =
+        4096;  // cached name mappings (cleared all at once past it, like the renderer's)
 
     RtScene() = default;
     ~RtScene();
@@ -133,6 +144,10 @@ public:
     // M79-P5a: what the path tracer asks to know whether the picture it accumulates is still the scene's: a hash of the instances of the last
     // record() (their transforms, masks, BLAS ids and records; a frame with a skinned instance never repeats). It is only computed while
     // `set_track_changes(true)` (the cost is one pass over the frame's instances, so the scene is free of it otherwise); 0 without instances.
+    // QualityLimits::maxActiveMorphTargets: the targets one part blends in the BLAS, like the main pass (the renderer sets it every frame).
+    void set_max_morph_targets(int n) { maxMorphTargets_ = std::clamp(n, 1, kMorphMaxTargetsHard); }
+    // Tests: a smaller budget for the morph delta buffers (kMaxMorphBytes by default).
+    void set_morph_budget_for_test(std::uint64_t bytes) { morphBudget_ = bytes; }
     void set_track_changes(bool on) { trackChanges_ = on; }
     std::uint64_t content_hash() const { return contentHash_; }
 
@@ -189,7 +204,7 @@ private:
         gpu::AccelTriangles triangles{};
         std::string label;
         // A skinned instance's own BLAS (never compacted, built with allowUpdate): refitted every frame from `positions`, which the skinning
-        // kernel writes.
+        // kernel writes. `skinned` covers a part blended by morph targets too (with or without joints).
         bool skinned = false;
         std::uint64_t entity = 0;
         const MeshAsset* mesh = nullptr;
@@ -201,12 +216,19 @@ private:
         std::uint64_t updateScratch = 0;
         std::uint64_t seen = 0;        // the frameCounter_ of the last collect() that kept an instance of it
         std::uint64_t builtFrame = 0;  // the frameCounter_ of the last full build
-        Vec3 builtMin{0, 0, 0}, builtMax{0, 0, 0};  // the bone extent at that build
+        Vec3 builtMin{0, 0, 0}, builtMax{0, 0, 0};      // the bone extent at that build
+        std::vector<std::pair<int, float>> builtMorph;  // the (target, weight) list at that build
     };
-    // The storage views of a skinned part's source buffers (made on first use, freed with the mesh entry).
+    // The storage views of a skinned part's source buffers (made on first use, freed with the mesh entry). A part with morph targets also has
+    // the buffer of their position deltas (`deltas`, made from `morph` when a morphed instance is first traced).
     struct SkinSource {
         gpu::Buffer vb{}, skinVb{};
         gpu::View vbView{}, skinView{};
+        const MorphData* morph = nullptr;
+        int morphTargets = 0;
+        gpu::Buffer deltas{};
+        gpu::View deltaView{};
+        std::uint64_t deltaBytes = 0;
     };
     struct SkinKey {
         std::uint64_t entity = 0;
@@ -232,7 +254,11 @@ private:
         std::uint32_t blasId = 0;
         std::uint32_t entityId = 0;
         float dist = 0.0f;
-        bool skinned = false;
+        bool skinned = false;     // the animated path: an Animator palette and/or morph targets
+        bool joints = false;      // skinned: the palette deforms it (false: a morph-only part)
+        std::int32_t morph = -1;  // skinned: the targets it blends, an index of morphLists_ (-1 = none)
+        float morphGrow = 0.0f;   // sum(|weight|) * the longest delta: how far a vertex may be from the base shape
+        float morphMaxDelta = 0.0f;
         std::uint64_t entity = 0;
         const std::vector<Mat4>* palette =
             nullptr;  // skinned: the Animator's palette of the part's skin (valid during collect() only)
@@ -249,6 +275,9 @@ private:
     std::uint32_t skinned_blas(MeshEntry& entry, const MeshAsset& mesh, std::uint32_t part, std::uint64_t entity);
     void free_unseen_skinned();
     bool skin_sources(MeshEntry& entry, const MeshAsset& mesh, std::uint32_t part);
+    // The delta buffer of a part's morph targets (false: it could not be made or the budget is spent; the part is then traced unmorphed).
+    bool morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_t part);
+    void destroy_source(SkinSource& s);
     bool ensure_palette_buffer();
     // What record() does for the skinned BLASes of the frame (one entry per BLAS, in id order).
     struct SkinWork {
@@ -257,6 +286,9 @@ private:
         Vec3 boneMin{0, 0, 0}, boneMax{0, 0, 0};
         std::size_t scratchOffset = 0;
         std::uint32_t paletteIndex = 0;  // the slot of its palette in paletteRows_
+        bool joints = false;             // the Animator's palette deforms it (false: a morph-only part)
+        std::int32_t morph = -1;         // the targets it blends (an index of morphLists_; -1 = none)
+        float morphMaxDelta = 0.0f;
     };
     void plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, std::uint64_t& scratchNeed);
     void record_skin_dispatches(gpu::CommandList& list, const std::vector<SkinWork>& work);
@@ -297,6 +329,14 @@ private:
     // each distinct one, kRtSkinPaletteFloats floats), and the buffer record() writes them to.
     std::map<SkinKey, std::uint32_t> skinned_;
     std::vector<float> paletteRows_;
+    // Morph targets: the lists of the frame's morphed items (collect() fills them), the cached name mappings by (entity, part data), the
+    // targets one part may blend, and the memory of the delta buffers.
+    std::vector<MorphActive> morphLists_;
+    std::map<std::pair<std::uint64_t, const MorphData*>, MorphNameMap> morphNames_;
+    std::vector<float> morphScratch_;
+    int maxMorphTargets_ = kMorphMaxTargetsHard;
+    std::uint64_t morphBytes_ = 0;
+    std::uint64_t morphBudget_ = kMaxMorphBytes;
     std::uint32_t paletteCount_ = 0;
     gpu::Buffer paletteBuffer_{};
     gpu::View paletteView_{};
@@ -336,7 +376,7 @@ private:
     std::uint32_t untracedCollected_ = 0;  // RtSceneStats::untracedCasters as collect() left it
     bool warnedCap_ = false, warnedSkinned_ = false, warnedBlasMake_ = false, warnedBlasBuild_ = false,
          warnedTlasMake_ = false, warnedTlasBuild_ = false, warnedBuffers_ = false, warnedRead_ = false,
-         warnedSkinKernel_ = false;
+         warnedSkinKernel_ = false, warnedMorph_ = false;
 };
 
 }  // namespace fa::render

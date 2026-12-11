@@ -3,7 +3,9 @@
 // per vertex of a skinned part writes the skinned position (x, y, z; model space, the instance's transform is applied by the TLAS) into a
 // per-instance storage buffer, which the acceleration structure build of that instance reads. It is the vertex shader's maths (mesh_common.glsl,
 // fa_skin_matrix and vs_skin): the same 128-joint palette of 3 rows per joint (a 3x4 matrix), the same four influences, the same bytes of
-// joints. rt_skin.h holds the CPU twin the tests compare with. No GLES3 / WebGL2 version exists (compute shaders), like hiz.glsl: the
+// joints. M108.1: a part with morph targets adds the blend of its active targets (the deltas as one storage buffer, the (target, weight) list in
+// the parameters) to the position first, like the vertex shader does before the joints; a part with no joints (flag 1 of dims.w clear)
+// writes the morphed position as it is. rt_skin.h holds the CPU twin the tests compare with. No GLES3 / WebGL2 version exists (compute shaders), like hiz.glsl: the
 // compile script gives this file its own dialect list.
 @module rt_skin
 
@@ -13,18 +15,37 @@ struct rt_skin_vertex { float f; };                       // MeshVertex: 13 floa
 struct rt_skin_influence { uint u; };                     // SkinVertex: 5 words: the four joint bytes, then the four weights as float bits
 struct rt_skin_row { vec4 v; };                           // the palette: 3 rows per joint
 struct rt_skin_out { float f; };                          // 3 floats per vertex
+struct rt_skin_delta { float f; };                        // the position deltas of the morph targets: [target][vertex][xyz]
 layout(binding=0) readonly buffer rt_skin_vertices_buf { rt_skin_vertex data[]; } rt_skin_vertices;
 layout(binding=1) readonly buffer rt_skin_influences_buf { rt_skin_influence data[]; } rt_skin_influences;
 layout(binding=2) readonly buffer rt_skin_palette_buf { rt_skin_row data[]; } rt_skin_palette;
 layout(binding=3) writeonly buffer rt_skin_out_buf { rt_skin_out data[]; } rt_skin_dst;
+layout(binding=4) readonly buffer rt_skin_deltas_buf { rt_skin_delta data[]; } rt_skin_deltas;
 layout(binding=0) uniform rt_skin_params {
-    ivec4 dims;     // x = the vertex count of the part, y = the first row of this instance's palette in the palette buffer (384 rows each)
+    ivec4 dims;     // x = the vertex count of the part, y = the first row of this instance's palette in the palette buffer (384 rows each),
+                    // z = the morph targets to blend (0..64), w = flags: 1 = the part has joints (binding 1 and the palette are read)
+    vec4 morph[32]; // the active morph targets, two per vec4: (target, weight, target, weight)
 };
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= uint(dims.x)) return;
     vec3 p = vec3(rt_skin_vertices.data[i * 13u].f, rt_skin_vertices.data[i * 13u + 1u].f, rt_skin_vertices.data[i * 13u + 2u].f);
+    uint morphs = uint(clamp(dims.z, 0, 64));
+    for (uint k = 0u; k < morphs; ++k) {
+        vec4 m = morph[k >> 1];
+        bool odd = (k & 1u) != 0u;
+        uint target = uint(odd ? m.z : m.x);
+        float w = odd ? m.w : m.y;
+        uint at = (target * uint(dims.x) + i) * 3u;
+        p += w * vec3(rt_skin_deltas.data[at].f, rt_skin_deltas.data[at + 1u].f, rt_skin_deltas.data[at + 2u].f);
+    }
+    if ((dims.w & 1) == 0) {   // no joints: the morphed position is the result
+        rt_skin_dst.data[i * 3u].f = p.x;
+        rt_skin_dst.data[i * 3u + 1u].f = p.y;
+        rt_skin_dst.data[i * 3u + 2u].f = p.z;
+        return;
+    }
     uint packed_joints = rt_skin_influences.data[i * 5u].u;
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (uint k = 0u; k < 4u; ++k) {

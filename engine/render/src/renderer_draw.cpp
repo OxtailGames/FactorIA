@@ -18,6 +18,7 @@
 #include <cmath>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -210,6 +211,10 @@ struct Renderer::Impl::DrawContext {
     std::unordered_map<std::uint64_t, int> skinPalBase;
     // The first texel of the palette of skin `skin` of `a` in the image, -1 when it has none (the draw is in bind pose).
     int skin_base(const Animator& a, int skin) const;
+    // upload_skin_palettes (M108.1): the texel of the morph header (morph.h) of each part an item draws blended, by (entity bits, part), in
+    // the same image; morph_base answers -1 for a part that blends nothing (the plain program draws it).
+    std::map<std::pair<std::uint64_t, const SubMesh*>, int> morphBase;
+    int morph_base(const MeshItem& mi, const SubMesh& part) const;
     // fill_prev_models: whether the entities' histories count this frame (false after a cut: no motion of their own), and the game time of
     // the frame before in seconds, what a material's vertex() reads as fa_time.x in the prepass's second run (the time now after a cut).
     bool prevHistory = false;
@@ -461,6 +466,19 @@ std::uint64_t skin_palette_key(const Animator& a, int skin) {
 mesh_fa_skin_t pack_skin(const Renderer::Impl::DrawContext& ctx, const Animator& a, int skin) {
     mesh_fa_skin_t u{};
     u.fa_skin_info[0] = float(ctx.skin_base(a, skin));
+    u.fa_skin_info[1] = -1.0f;  // no morph header (only the morph programs read it)
+    return u;
+}
+
+static_assert(VIEW_mesh_fa_morph_tex == kMorphView,
+              "morph.h names the view of the delta image: keep it with mesh_common.glsl");
+
+// The same for a draw that may also blend morph targets (M108.1): `a` null = not skinned (x = -1), `morphBase` = the texel of the part's
+// morph header (DrawContext::morph_base; -1 = none).
+mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Animator* a, int skin, int morphBase) {
+    mesh_fa_skin_t u{};
+    u.fa_skin_info[0] = a ? float(ctx.skin_base(*a, skin)) : -1.0f;
+    u.fa_skin_info[1] = float(morphBase);
     return u;
 }
 
@@ -1497,6 +1515,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.material = sm.material;
         mi.flash = sm.flash;
         mi.anim = sm.anim;
+        mi.morphW = sm.morphW;
+        mi.morph = sm.morph;
         mi.bmin = sm.bmin;
         mi.bmax = sm.bmax;
         mi.paramsHash = sm.paramsHash;
@@ -1643,7 +1663,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             if (name == mr.mesh) return false;
             item.mesh = assets->mesh(name);
             item.lm = {};  // another mesh: the entity was baked for the one the manifest names
-            mesh_cull_bounds(*item.mesh, world.get<Animator>(item.entity), item.bmin, item.bmax, item.anim);
+            mesh_cull_bounds(*item.mesh, world.get<Animator>(item.entity), item.bmin, item.bmax, item.anim, item.morphW,
+                             &item.morph);
             return true;
         };
         // Puts the level `level` (or the impostor's card, kImpostorLevel) into `item` and says whether the result is blended.
@@ -2582,15 +2603,25 @@ int Renderer::Impl::DrawContext::skin_base(const Animator& a, int skin) const {
     return it == skinPalBase.end() ? -1 : it->second;
 }
 
+int Renderer::Impl::DrawContext::morph_base(const MeshItem& mi, const SubMesh& part) const {
+    if (!mi.morph || morphBase.empty()) return -1;
+    const auto it = morphBase.find({mi.entity.bits(), &part});
+    return it == morphBase.end() ? -1 : it->second;
+}
+
 // The CURRENT joint palettes of every skinned item the job draws (opaque and blended, which the shadow passes read too), in one RGBA32F image:
 // one palette of kPrevPaletteTexels texels per skin of each animator, from `ctx.skinPalBase`, joints past the skin's the identity. Every pass
 // of the job reads it (block fa_skin_common: view 30, sampler 11), so a skin of up to kMaxSkinJoints joints needs no vertex uniforms. Done
 // before the first pass of the frame, next to the instance buffers: an image cannot be written inside a pass. A GPU that cannot sample RGBA32F
 // in the vertex stage, and the palettes past kPrevPaletteMaxRows rows, get none: their draws are in bind pose (one warning). Reads: ctx.opaque,
 // ctx.blended, the animators. Writes: ctx.skinPalView, ctx.skinPalBase, Impl::skinPalTexels, warnedSkinPalette.
+// Morph targets (M108.1, morph.h): after the palettes, the header of every part an item draws blended (the targets it keeps of its weights,
+// at most QualityLimits::maxActiveMorphTargets); ctx.morphBase has where. Reads MeshItem::morphW and the parts' MorphData; writes
+// morphNames, warnedMorph.
 void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     ctx.skinPalView = {};
     ctx.skinPalBase.clear();
+    ctx.morphBase.clear();
     const bool canSample = !noPaletteSampling && gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
     const int rowCap = std::clamp(paletteRowCap, 1, kPrevPaletteMaxRows);
     const std::size_t maxTexels = std::size_t(kPrevPaletteWidth) * std::size_t(rowCap);
@@ -2620,6 +2651,59 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
                 ctx.skinPalBase[key] = int(first);
             }
         }
+    }
+    // The morph headers, by (entity, part): the weights by the component's names (or the mesh's defaults), the largest ones kept.
+    bool morphClipped = false;
+    if (morphNames.size() > kMorphNameCacheMax) morphNames.clear();
+    const int maxActive = std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxTargetsHard);
+    for (const std::vector<MeshItem>* items : {&ctx.opaque, &ctx.blended}) {
+        for (const MeshItem& mi : *items) {
+            if (!mi.morph || mi.lm.mesh || !mi.mesh) continue;
+            for (const SubMesh& part : mi.mesh->parts) {
+                if (!part.morphView.id || !part.morph || part.morphTargets <= 0) continue;
+                if (ctx.morphBase.count({mi.entity.bits(), &part})) continue;
+                const MorphData& md = *part.morph;
+                // The component's names, or the model's own order while they are empty (the weights follow MeshAsset::morphNames).
+                const render::MorphNameMap* map = nullptr;
+                if (mi.morphW) {
+                    const Json& names = mi.morphW->names.is_array() && !mi.morphW->names.empty() ? mi.morphW->names
+                                                                                                 : mi.mesh->morphNames;
+                    render::MorphNameMap& m = morphNames[{mi.entity.bits(), &md}];
+                    if (m.index.size() != md.names.size() || m.key != render::morph_names_key(names, md.names))
+                        render::morph_map_names(names, md.names, m);
+                    map = &m;
+                }
+                render::morph_resolve_weights(mi.morphW, map, md.defaultWeights, part.morphTargets, morphWeights);
+                render::morph_pick(morphWeights, maxActive, morphActive);
+                if (morphActive.count == 0) continue;
+                any = true;
+                const std::size_t first = texels.size() / 4;
+                const std::size_t count = std::size_t(morph_header_texels(morphActive.count));
+                if (!canSample || first + count > maxTexels) {
+                    morphClipped = true;
+                    continue;
+                }
+                texels.resize(texels.size() + count * 4);
+                render::morph_pack_header(morphActive, part.vertexCount, part.morphTexWidth, part.morphFlags,
+                                          texels.data() + first * 4);
+                ctx.morphBase[{mi.entity.bits(), &part}] = int(first);
+            }
+        }
+    }
+    if (morphClipped && !warnedMorph) {
+        warnedMorph = true;
+        if (canSample)
+            FA_WARN(
+                "render",
+                "Too many skinned and morphed meshes in one camera's frame: the morph targets of the ones past what "
+                "the palette image holds are not blended (drawn in their base shape). Hint: draw fewer of them per "
+                "camera, or lower QualityLimits.maxActiveMorphTargets.");
+        else
+            FA_WARN(
+                "render",
+                "This GPU cannot sample 32-bit float textures in the vertex stage, which morph targets need: meshes "
+                "with morph targets are drawn in their base shape. Hint: nothing to fix in the project; update the "
+                "graphics driver.");
     }
     if (clipped && !warnedSkinPalette) {
         warnedSkinPalette = true;
@@ -4842,8 +4926,11 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             const bool skinned = mi.anim && part.skinVb.id;
             const PartDraw d = part_draw(ctx, mi, part);
             if (d.error || d.mat) continue;
-            const MaterialProgram& prog = gpu.sss_program(skinned);
-            const gpu::Pipeline pipe = gpu.sss_pipeline(part.doubleSided, skinned);
+            // Morph targets (M108.1): the same shape as the main pass draws (mesh_morph_sss / mesh_skin_morph_sss).
+            const int morphBase = mi.lm.mesh ? -1 : ctx.morph_base(mi, part);
+            const bool morphed = morphBase >= 0 && gpu.sss_morph_ready(skinned);
+            const MaterialProgram& prog = gpu.sss_program(skinned, morphed);
+            const gpu::Pipeline pipe = gpu.sss_pipeline(part.doubleSided, skinned, morphed);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
             gpu::Bindings bind;
@@ -4858,13 +4945,15 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             bind.indexBuffer = part.ib;
             bind.indexBufferOffset = part.ibOffset;
             bind_textures(ctx, bind, d, &prog, MaterialInputs{}, false, true);
-            if (skinned) bind_skin_palette(ctx, gpu, bind, &prog);
+            if (skinned || morphed) bind_skin_palette(ctx, gpu, bind, &prog);
+            if (morphed) bind.views[kMorphView] = part.morphView;
             bind.views[VIEW_mesh_fa_screen_tex] =
                 pre.texView;  // the shader's visibility test, always (contact shadows read it too)
             cl.set_bindings(bind);
             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
-            if (skinned && prog.has_ub(UB_mesh_fa_skin))
-                apply_uniforms(cl, UB_mesh_fa_skin, pack_skin(ctx, *mi.anim, part.skin));
+            if ((skinned || morphed) && prog.has_ub(UB_mesh_fa_skin))
+                apply_uniforms(cl, UB_mesh_fa_skin,
+                               pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin, morphed ? morphBase : -1));
             if (prog.has_ub(UB_mesh_fa_mesh_fs_params))
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, d, mbu));
             if (prog.has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -5554,6 +5643,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 for (const SubMesh& part : drawParts) {
                     const bool skinned = mi.anim && part.skinVb.id;
                     const PartDraw pd = part_draw(ctx, mi, part);
+                    // Morph targets (M108.1): the engine's program of a part with a header in the palette image; a custom material, a
+                    // material with buffers and a lightmapped part keep the base shape (their morph variants are not made yet).
+                    const int morphBase = pd.mat || mbu.active || mi.lm.mesh ? -1 : ctx.morph_base(mi, part);
+                    const bool morphed = morphBase >= 0 && gpu.morph_ready(skinned, mi.lodFade != 0.0f);
                     if (pd.error && mi.material && mi.material->ok &&
                         std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(), mi.material->path) ==
                             stats.materialFallbacks.end())
@@ -5583,7 +5676,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                                 isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
                                 // multisampled target
-                                pd.clip && gpu.scene_a2c(isBlend)));
+                                pd.clip && gpu.scene_a2c(isBlend), morphed));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBuffers[1] = mainInst;
@@ -5598,16 +5691,18 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         b.indexBuffer = part.ib;
                         b.indexBufferOffset = part.ibOffset;
                         bind_textures(ctx, b, pd, prog, inputs, false, !isBlend);
-                        if (skinned) bind_skin_palette(ctx, gpu, b, prog);
+                        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+                        if (morphed) b.views[kMorphView] = part.morphView;
                         if (mbu.active && prog) bind_mesh_buffers(b, mbu, *prog);
                         cl.set_bindings(b);
                         if (mbu.active && prog) apply_mesh_base_model(cl, *prog, mi.model);
                         // A full shader declares only the blocks it reads (the compiler drops an unused one).
                         if (declares(prog, UB_mesh_fa_mesh_vs_params))
                             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
-                        if (skinned && declares(prog, UB_mesh_fa_skin)) {
+                        if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin)) {
                             if (!paletteMade) {
-                                palette = pack_skin(ctx, *mi.anim, part.skin);
+                                palette = pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin,
+                                                          morphed ? morphBase : -1);
                                 paletteMade = true;
                             }
                             apply_uniforms(cl, UB_mesh_fa_skin, palette);
