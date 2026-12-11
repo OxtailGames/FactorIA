@@ -222,9 +222,8 @@ std::vector<Entity> tilemap_layer_entities(const World& w, Entity selected) {
     if (w.has<Tilemap>(group)) out.push_back(group);
     for (Entity c : w.children(group))
         if (w.has<Tilemap>(c) && c != group) out.push_back(c);
-    std::stable_sort(out.begin(), out.end(), [&](Entity a, Entity b) {
-        return w.get<Tilemap>(a)->layer < w.get<Tilemap>(b)->layer;
-    });
+    std::stable_sort(out.begin(), out.end(),
+                     [&](Entity a, Entity b) { return w.get<Tilemap>(a)->layer < w.get<Tilemap>(b)->layer; });
     return out;
 }
 
@@ -278,10 +277,10 @@ std::optional<TilemapCall> tilemap_stroke_call(const TilemapStroke& s) {
     switch (s.mode) {
         case TilemapMode::Brush: return set_tiles(s.cells, s.invert ? eraseValue : s.value);
         case TilemapMode::Eraser: return set_tiles(s.cells, s.invert ? s.value : eraseValue);
-        case TilemapMode::Line:
-            return set_tiles(tilemap_line_cells(s.start, s.end, s.mapWidth, s.mapHeight), s.value);
+        case TilemapMode::Line: return set_tiles(tilemap_line_cells(s.start, s.end, s.mapWidth, s.mapHeight), s.value);
         case TilemapMode::Rect: {
-            if (!s.filled) return set_tiles(tilemap_rect_cells(s.start, s.end, false, s.mapWidth, s.mapHeight), s.value);
+            if (!s.filled)
+                return set_tiles(tilemap_rect_cells(s.start, s.end, false, s.mapWidth, s.mapHeight), s.value);
             int col = 0, row = 0, w = 0, h = 0;
             if (!tilemap_rect_clip(s.start, s.end, s.mapWidth, s.mapHeight, col, row, w, h)) return std::nullopt;
             call.command = "tilemap.fill";
@@ -300,10 +299,12 @@ std::optional<TilemapCall> tilemap_stroke_call(const TilemapStroke& s) {
             return call;
         }
         case TilemapMode::Stamp: {
-            if (s.stamp.w <= 0 || s.stamp.h <= 0 || s.stamp.tiles.size() != std::size_t(s.stamp.w) * std::size_t(s.stamp.h))
+            if (s.stamp.w <= 0 || s.stamp.h <= 0 ||
+                s.stamp.tiles.size() != std::size_t(s.stamp.w) * std::size_t(s.stamp.h))
                 return std::nullopt;
             const bool swap = s.rotate == 90 || s.rotate == 270;
-            const CellPos origin = tilemap_stamp_origin(s.end, swap ? s.stamp.h : s.stamp.w, swap ? s.stamp.w : s.stamp.h);
+            const CellPos origin =
+                tilemap_stamp_origin(s.end, swap ? s.stamp.h : s.stamp.w, swap ? s.stamp.w : s.stamp.h);
             Json tiles = Json::array();
             for (int v : s.stamp.tiles) tiles.push_back(v);
             call.command = "tilemap.stamp";
@@ -408,8 +409,8 @@ void Editor::tilemap_stroke_begin(Entity e, CellPos at) {
         bool truncated = false;
         s.flood = tilemap_flood_cells(
             size.width, size.height,
-            [&](int c, int r) { return logic ? tilemap_logic_at(*tm, size, c, r) : tilemap_tile_at(*tm, size, c, r); }, at,
-            s.diagonal, kTilemapMaxPreviewCells, truncated);
+            [&](int c, int r) { return logic ? tilemap_logic_at(*tm, size, c, r) : tilemap_tile_at(*tm, size, c, r); },
+            at, s.diagonal, kTilemapMaxPreviewCells, truncated);
         if (truncated) s.flood.clear();
     }
     t.stroke = std::move(s);
@@ -428,7 +429,8 @@ void Editor::tilemap_stroke_end() {
             t.notice = "Nothing to copy: the selection is outside the map.";
             return;
         }
-        Json args = Json::object({{"id", s.entity}, {"rect", Json::object({{"col", col}, {"row", row}, {"w", w}, {"h", h}})}});
+        Json args =
+            Json::object({{"id", s.entity}, {"rect", Json::object({{"col", col}, {"row", row}, {"w", w}, {"h", h}})}});
         if (s.logic) args["layer"] = "logic";
         const CommandResult res = engine_->commands().call("tilemap.copy", args);
         if (!res.ok || !res.result.is_object() || !res.result.contains("block")) {
@@ -452,15 +454,17 @@ void Editor::tilemap_stroke_end() {
         return;
     }
     if (s.mode == TilemapMode::Stamp && s.logic != t.stampIsLogic) {
-        t.error = s.logic ? "This stamp holds tiles, not logic values: copy a block of the logic layer, or switch to Tiles."
-                          : "This stamp holds logic values, not tiles: copy a block of the tile layer, or switch to Logic.";
+        t.error = s.logic
+                      ? "This stamp holds tiles, not logic values: copy a block of the logic layer, or switch to Tiles."
+                      : "This stamp holds logic values, not tiles: copy a block of the tile layer, or switch to Logic.";
         notify(t.error, 1);
         return;
     }
     const std::optional<TilemapCall> call = tilemap_stroke_call(s);
     if (!call) return;  // nothing inside the map to write
     std::string error;
-    const CommandResult res = edit_command("tilemap:stroke:" + std::to_string(uiFrame_), call->command, call->args, &error);
+    const CommandResult res =
+        edit_command("tilemap:stroke:" + std::to_string(uiFrame_), call->command, call->args, &error);
     if (!res.ok) {
         t.error = call->command + ": " + error;
         notify(t.error, 2);
@@ -514,7 +518,8 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
                 if (fx) t.tile = tilemap_tile_flipped_x(t.tile);
                 if (fy) t.tile = tilemap_tile_flipped_y(t.tile);
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) t.brushSize = std::min(t.brushSize + 1, kTilemapMaxBrush);
+            if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true))
+                t.brushSize = std::min(t.brushSize + 1, kTilemapMaxBrush);
             if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true)) t.brushSize = std::max(t.brushSize - 1, 1);
         }
     }
@@ -550,7 +555,8 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
         return true;
     }
     if (hovered && t.hasCell && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (t.mode == TilemapMode::Picker || io.KeyAlt) {  // the eyedropper: the cell's tile and flips, or its logic value
+        if (t.mode == TilemapMode::Picker ||
+            io.KeyAlt) {  // the eyedropper: the cell's tile and flips, or its logic value
             const std::optional<int> v = tilemap_pick_value(*tm, t.editLogic, cell);
             if (!v) {
                 t.notice = "That cell is outside the map.";
@@ -621,7 +627,8 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     const CellPos at = active ? s.end : t.cell;
     int value = active ? s.value : (logic ? t.logicValue : t.tile);
     const int eraseValue = logic ? 0 : -1;
-    if ((mode == TilemapMode::Eraser) != invert && (mode == TilemapMode::Eraser || mode == TilemapMode::Brush)) value = eraseValue;
+    if ((mode == TilemapMode::Eraser) != invert && (mode == TilemapMode::Eraser || mode == TilemapMode::Brush))
+        value = eraseValue;
 
     // The tileset picture for the ghost tiles of an orthogonal map (an isometric tile is drawn as its ground diamond: the image is a
     // tall picture whose place depends on groundOffset).
@@ -650,8 +657,8 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 Vec2 uv[4];
                 tilemap_tile_quad_uv(v, Vec2{px / float(tex->w), py / float(tex->h)},
                                      Vec2{(px + tw) / float(tex->w), (py + th) / float(tex->h)}, uv);
-                dl->AddImageQuad(ImTextureRef(ImTextureID(ui::texture_from_view(tex->view, true))), q[0], q[1], q[2], q[3],
-                                 ImVec2(uv[0].x, uv[0].y), ImVec2(uv[1].x, uv[1].y), ImVec2(uv[2].x, uv[2].y),
+                dl->AddImageQuad(ImTextureRef(ImTextureID(ui::texture_from_view(tex->view, true))), q[0], q[1], q[2],
+                                 q[3], ImVec2(uv[0].x, uv[0].y), ImVec2(uv[1].x, uv[1].y), ImVec2(uv[2].x, uv[2].y),
                                  ImVec2(uv[3].x, uv[3].y), IM_COL32(255, 255, 255, 170));
             } else {
                 dl->AddConvexPolyFilled(q, 4, IM_COL32(120, 200, 255, 90));
@@ -688,12 +695,15 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                 ghost(at, value, true);
             break;
         case TilemapMode::Fill:
-            if (active) ghost_cells(s.flood, invert ? eraseValue : value);
-            else ghost(at, value, true);
+            if (active)
+                ghost_cells(s.flood, invert ? eraseValue : value);
+            else
+                ghost(at, value, true);
             break;
         case TilemapMode::Select:
             if (active)
-                for (const CellPos& c : tilemap_rect_cells(s.start, s.end, false, msize.width, msize.height)) ghost(c, 0, true);
+                for (const CellPos& c : tilemap_rect_cells(s.start, s.end, false, msize.width, msize.height))
+                    ghost(c, 0, true);
             else
                 ghost(at, 0, true);
             break;
@@ -746,8 +756,9 @@ void Editor::draw_tilemap_tool_panel() {
     const Entity e = selected();
     const Tilemap* tm = e.is_null() ? nullptr : w.get<Tilemap>(e);
     if (!tm) {
-        ImGui::TextWrapped("Select an entity with a Tilemap component (a layer of a map). The tool paints the selected layer in "
-                           "the viewport.");
+        ImGui::TextWrapped(
+            "Select an entity with a Tilemap component (a layer of a map). The tool paints the selected layer in "
+            "the viewport.");
         ImGui::End();
         return;
     }
@@ -780,7 +791,8 @@ void Editor::draw_tilemap_tool_panel() {
             select_id(id);
         }
         at_track("tilemap:layer:" + std::to_string(i));
-        ImGui::SetItemTooltip("Paint this layer (selects its entity). Layers are drawn in the order of their Tilemap.layer.");
+        ImGui::SetItemTooltip(
+            "Paint this layer (selects its entity). Layers are drawn in the order of their Tilemap.layer.");
         ImGui::PopID();
     }
     const bool hasLogic = !tm->logic.empty() || (tm->rules.is_object() && !tm->rules.empty());
@@ -797,10 +809,11 @@ void Editor::draw_tilemap_tool_panel() {
     }
     ImGui::EndDisabled();
     at_track("tilemap:edit:logic", hasLogic);
-    ImGui::SetItemTooltip(hasLogic ? "Paint the logic layer: integer values (ground, wall, water...) that the rules of this map "
-                                     "turn into tiles on their output layers."
-                                   : "This Tilemap has no logic layer and no rules: fill Tilemap.logic or Tilemap.rules in the "
-                                     "Inspector (or paint a logic value with tilemap.set_tiles) to use it.");
+    ImGui::SetItemTooltip(
+        hasLogic ? "Paint the logic layer: integer values (ground, wall, water...) that the rules of this map "
+                   "turn into tiles on their output layers."
+                 : "This Tilemap has no logic layer and no rules: fill Tilemap.logic or Tilemap.rules in the "
+                   "Inspector (or paint a logic value with tilemap.set_tiles) to use it.");
     if (!hasLogic) t.editLogic = false;
     const bool logic = t.editLogic;
     const bool locked = t.locked.count(w.id_of(e)) != 0;
@@ -839,30 +852,39 @@ void Editor::draw_tilemap_tool_panel() {
     };
     mode_button(" Brush ", TilemapMode::Brush, "tilemap:mode:brush",
                 "Paint the current tile (or logic value) with a square or round brush. Ctrl (Cmd on a Mac) erases.");
-    mode_button(" Line ", TilemapMode::Line, "tilemap:mode:line", "Drag a straight line of cells (Bresenham) from the press to the mouse.");
+    mode_button(" Line ", TilemapMode::Line, "tilemap:mode:line",
+                "Drag a straight line of cells (Bresenham) from the press to the mouse.");
     mode_button(" Rect ", TilemapMode::Rect, "tilemap:mode:rect", "Drag a rectangle, filled or only its border.");
     mode_button(" Fill ", TilemapMode::Fill, "tilemap:mode:fill",
-                "Flood fill: every cell connected to the one you click that holds the same value. Ctrl (Cmd on a Mac) empties the "
+                "Flood fill: every cell connected to the one you click that holds the same value. Ctrl (Cmd on a Mac) "
+                "empties the "
                 "region instead.");
-    mode_button(" Eraser ", TilemapMode::Eraser, "tilemap:mode:eraser", "Empty cells (-1 on the tile layer, 0 on the logic layer). Ctrl (Cmd on a Mac) paints instead.");
+    mode_button(" Eraser ", TilemapMode::Eraser, "tilemap:mode:eraser",
+                "Empty cells (-1 on the tile layer, 0 on the logic layer). Ctrl (Cmd on a Mac) paints instead.");
     mode_button(" Picker ", TilemapMode::Picker, "tilemap:mode:picker",
-                "Click a cell to make its tile (with its flips) or logic value the current one. Alt+click does it in any mode.");
+                "Click a cell to make its tile (with its flips) or logic value the current one. Alt+click does it in "
+                "any mode.");
     mode_button(" Stamp ", TilemapMode::Stamp, "tilemap:mode:stamp",
-                "Paste the copied block where you click. R turns it, X and Y mirror it. -1 cells of the block leave the map as it is.");
+                "Paste the copied block where you click. R turns it, X and Y mirror it. -1 cells of the block leave "
+                "the map as it is.");
     mode_button(" Select ", TilemapMode::Select, "tilemap:mode:select",
-                "Drag a rectangle to copy its cells (tilemap.copy): the block becomes the stamp and the mode switches to Stamp.");
+                "Drag a rectangle to copy its cells (tilemap.copy): the block becomes the stamp and the mode switches "
+                "to Stamp.");
     mode_button(" Terrain ", TilemapMode::Terrain, "tilemap:mode:terrain",
-                "Paint a terrain of Tilemap.terrains: the tiles around the brush are re-tiled so edges and corners line up. Ctrl "
+                "Paint a terrain of Tilemap.terrains: the tiles around the brush are re-tiled so edges and corners "
+                "line up. Ctrl "
                 "(Cmd on a Mac) erases.",
                 !terrainNames.empty() && !logic);
     if (t.mode == TilemapMode::Off) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("Pick a mode. While one is on the viewport gizmo is off (click the mode again to leave it).");
+        ImGui::TextWrapped(
+            "Pick a mode. While one is on the viewport gizmo is off (click the mode again to leave it).");
         ImGui::PopStyleColor();
     }
 
     // ---- what each mode needs
-    const bool sizeMode = t.mode == TilemapMode::Brush || t.mode == TilemapMode::Eraser || t.mode == TilemapMode::Terrain;
+    const bool sizeMode =
+        t.mode == TilemapMode::Brush || t.mode == TilemapMode::Eraser || t.mode == TilemapMode::Terrain;
     if (sizeMode) {
         ImGui::SeparatorText("Brush");
         ImGui::SetNextItemWidth(160);
@@ -901,7 +923,9 @@ void Editor::draw_tilemap_tool_panel() {
         const std::vector<std::pair<int, std::string>> names = tilemap_logic_names(tm->rules);
         const std::string current = tilemap_logic_name(tm->rules, t.logicValue);
         ImGui::SetNextItemWidth(200);
-        const std::string shown = t.logicValue == 0 ? std::string("0 (empty)") : std::to_string(t.logicValue) + (current.empty() ? "" : " " + current);
+        const std::string shown = t.logicValue == 0
+                                      ? std::string("0 (empty)")
+                                      : std::to_string(t.logicValue) + (current.empty() ? "" : " " + current);
         if (ImGui::BeginCombo("value", shown.c_str())) {
             if (ImGui::Selectable("0 (empty)", t.logicValue == 0)) t.logicValue = 0;
             for (const auto& [v, name] : names)
@@ -925,8 +949,9 @@ void Editor::draw_tilemap_tool_panel() {
             t.tile = index | tile_flags(t.tile);
         }
         at_track("tilemap:tile");
-        ImGui::SetItemTooltip("Index of the tile in the tileset (0 = the first, row by row). The palette of the tileset comes "
-                              "with its own panel; until then the picker and this field choose the tile.");
+        ImGui::SetItemTooltip(
+            "Index of the tile in the tileset (0 = the first, row by row). The palette of the tileset comes "
+            "with its own panel; until then the picker and this field choose the tile.");
         if (count > 0) ImGui::TextDisabled("The tileset has %d tiles.", count);
         bool fx = (t.tile & kTileFlipX) != 0, fy = (t.tile & kTileFlipY) != 0, tr = (t.tile & kTileTranspose) != 0;
         auto flag = [&](const char* label, bool& v, int bit, const char* id) {
@@ -947,7 +972,8 @@ void Editor::draw_tilemap_tool_panel() {
                 const float py = float(tm->margin) + float(index / columns) * (tm->tileSize.y + float(tm->spacing));
                 Vec2 uv[4];
                 tilemap_tile_quad_uv(t.tile, Vec2{px / float(tex->w), py / float(tex->h)},
-                                     Vec2{(px + tm->tileSize.x) / float(tex->w), (py + tm->tileSize.y) / float(tex->h)}, uv);
+                                     Vec2{(px + tm->tileSize.x) / float(tex->w), (py + tm->tileSize.y) / float(tex->h)},
+                                     uv);
                 const float side = 56.0f;
                 const ImVec2 p0 = ImGui::GetCursorScreenPos();
                 ImGui::Dummy(ImVec2(side, side));
@@ -974,8 +1000,9 @@ void Editor::draw_tilemap_tool_panel() {
             ImGui::TextDisabled("No block yet. Use Select to copy one, or take the current tile.");
         } else {
             const bool swap = t.stampTurns % 2 != 0;
-            ImGui::Text("%d x %d cells (%s), turned %d degrees%s%s", swap ? t.stamp.h : t.stamp.w, swap ? t.stamp.w : t.stamp.h,
-                        t.stampIsLogic ? "logic" : "tiles", ((t.stampTurns % 4) + 4) % 4 * 90, t.stampFlipX ? ", mirrored X" : "",
+            ImGui::Text("%d x %d cells (%s), turned %d degrees%s%s", swap ? t.stamp.h : t.stamp.w,
+                        swap ? t.stamp.w : t.stamp.h, t.stampIsLogic ? "logic" : "tiles",
+                        ((t.stampTurns % 4) + 4) % 4 * 90, t.stampFlipX ? ", mirrored X" : "",
                         t.stampFlipY ? ", mirrored Y" : "");
             at_track("tilemap:stampinfo");
         }
@@ -995,7 +1022,8 @@ void Editor::draw_tilemap_tool_panel() {
             t.mode = TilemapMode::Stamp;
         }
         at_track("tilemap:stamp:current");
-        ImGui::SetItemTooltip("Make a 1 x 1 block of the current tile or logic value. Turning and mirroring it turns the tile's own flips too.");
+        ImGui::SetItemTooltip("Make a 1 x 1 block of the current tile or logic value. Turning and mirroring it turns "
+                              "the tile's own flips too.");
     }
 
     // ---- state

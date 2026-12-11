@@ -53,22 +53,23 @@ struct TilemapStroke {
     bool round = false;
     bool filled = true;
     bool diagonal = false;
-    CellPos start, end;                // the cells of the press and of the mouse now
-    std::vector<CellPos> flood;        // fill: the region the press found (the ghost tiles; empty when it was too big)
-    std::vector<CellPos> cells;        // brush, eraser, terrain: the cells touched, in the order the mouse drew them (each once)
+    CellPos start, end;          // the cells of the press and of the mouse now
+    std::vector<CellPos> flood;  // fill: the region the press found (the ghost tiles; empty when it was too big)
+    std::vector<CellPos>
+        cells;  // brush, eraser, terrain: the cells touched, in the order the mouse drew them (each once)
     std::unordered_set<std::uint64_t> seen;
-    TileBlock stamp;                   // stamp: the block as copied (the transforms below are given to the command)
-    int rotate = 0;                    // clockwise degrees: 0, 90, 180, 270
+    TileBlock stamp;  // stamp: the block as copied (the transforms below are given to the command)
+    int rotate = 0;   // clockwise degrees: 0, 90, 180, 270
     bool flipX = false, flipY = false;
     std::string terrain;
-    int mapWidth = 0, mapHeight = 0;   // the size of the map at the press
+    int mapWidth = 0, mapHeight = 0;  // the size of the map at the press
 };
 
 struct TilemapUi {
     // ---- what the user picked (the panel)
     TilemapMode mode = TilemapMode::Off;
-    int tile = 0;           // the current tile's value: tileset index plus flip bits (kTileFlipX...)
-    int logicValue = 1;     // the current logic value 0..65535
+    int tile = 0;            // the current tile's value: tileset index plus flip bits (kTileFlipX...)
+    int logicValue = 1;      // the current logic value 0..65535
     bool editLogic = false;  // paint the logic layer instead of the tiles
     int brushSize = 1;
     bool roundBrush = false;
@@ -78,7 +79,7 @@ struct TilemapUi {
     bool stampIsLogic = false;  // the block holds logic values (copied from the logic layer)
     int stampTurns = 0;         // quarter turns clockwise
     bool stampFlipX = false, stampFlipY = false;
-    int terrain = 0;  // an index into the parsed Tilemap.terrains
+    int terrain = 0;                         // an index into the parsed Tilemap.terrains
     std::unordered_set<std::string> locked;  // ids of the layers the tool refuses to paint (editor-only, not saved)
     // ---- the cell under the mouse this frame
     bool hasCell = false;
@@ -86,10 +87,10 @@ struct TilemapUi {
     bool cellInside = false;
     // ---- the stroke being drawn
     TilemapStroke stroke;
-    int strokes = 0;      // strokes sent (the autotest reads it)
-    int ghostCells = 0;   // ghost tiles drawn in the last frame (the autotest reads it)
-    std::string error;    // the last problem, shown in the panel
-    std::string notice;   // the last thing the tool did (a pick, a copy), shown in the panel
+    int strokes = 0;     // strokes sent (the autotest reads it)
+    int ghostCells = 0;  // ghost tiles drawn in the last frame (the autotest reads it)
+    std::string error;   // the last problem, shown in the panel
+    std::string notice;  // the last thing the tool did (a pick, a copy), shown in the panel
 };
 
 // ---------------------------------------------------------------------------------------------------------- pure parts --
