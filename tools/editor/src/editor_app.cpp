@@ -670,6 +670,7 @@ bool Editor::boot(const std::string& dirIn) {
             (void)path;
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
         }
+        free_retired_textures(true);
         for (auto& [path, p] : iconPreviews_) {
             (void)path;
             if (p.tex.view || p.tex.image) ui::destroy_texture(p.tex.image, p.tex.view);
@@ -1240,6 +1241,9 @@ void Editor::on_frame(double dt) {
             // The viewport's debug view (View > Viewport view) holds for this frame only: a capture outside it is the lit picture.
             const ViewportViewScope viewScope(engine_->renderer(),
                                               viewport_view_effective(viewportView_, play_ == PlayState::Edit));
+            // The layers the Tilemap tool hides (its eye toggle): this frame's viewport only, never Play or a capture.
+            const TilemapHideScope hideScope(engine_->renderer(),
+                                             tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit));
             engine_->frame(dt);
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
@@ -1250,6 +1254,7 @@ void Editor::on_frame(double dt) {
     const int fbW = sapp_width(), fbH = sapp_height();
     ui::new_frame(fbW, fbH, dt, dpi_);
     ++uiFrame_;
+    free_retired_textures();
     build_ui();
     ui::flush();
 
@@ -1279,6 +1284,8 @@ Json Editor::snapshot_state() {
 
 void Editor::restore_scene(const Json& snapshot, bool withCells) {
     if (!engine_) return;
+    tilemap_.rulesChecked =
+        false;  // a restored world can give an entity the revision it had before: check its rules again
     // The cells loaded for editing (cell_edit.h): the snapshot's own, else what is loaded now, else their files. Without `withCells`
     // (Play) they are forgotten for now: the world is replaced and the game streams by distance.
     Json snapCells, keep;
@@ -1363,6 +1370,12 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
 void Editor::after_command(const std::string& name, const Json& args, const CommandResult& r) {
     if (engine_ && name.rfind("foliage.", 0) == 0) note_foliage_result(args, r);  // also a refusal: stale_history
     if (!r.ok || !engine_) return;
+    // A tile edit (a stroke of the Tilemap tool, the Console, the AI, an Undo or a Redo) changes what the rules of a map read: the
+    // rule layers run once now, so their output layers are dressed in this frame, not when the game plays.
+    if (play_ == PlayState::Edit && tilemap_command_runs_rules(name, args)) {
+        tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
+        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) engine_->update_tile_rules();
+    }
     if (play_ == PlayState::Edit && command_edits_scene(name, args)) {
         if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly)
             note_cells_edit(args.is_object() && args.contains("id") && args["id"].is_string()
@@ -1812,7 +1825,8 @@ void Editor::step_history(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     UndoStack& to = forward ? undo_ : redo_;
     if (play_ != PlayState::Edit || from.empty() || !engine_) return;
-    levelGenSampleStale_ = true;  // the Level generator window reads its sample again
+    levelGenSampleStale_ = true;    // the Level generator window reads its sample again
+    tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
     // the entry on the other stack itself.
     using Apply = void (Editor::*)(const Json&, bool);
@@ -1860,6 +1874,8 @@ void Editor::step_history(bool forward) {
     to.push_back(UndoEntry::snapshot(snapshot_state()));
     UndoEntry s = from.take_back();
     restore_scene(s.data);
+    if (play_ == PlayState::Edit && engine_)
+        engine_->update_tile_rules();  // the restored maps' output layers are dressed in this frame
     dirty_ = true;
     cells_.note_edit(world());
     lastEditKey_.clear();
@@ -1908,11 +1924,11 @@ void Editor::open_screenshots_folder() {
 // The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
 int Editor::panels_mask() const {
     const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,     showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,   showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,     showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,    showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_};
+        showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
+        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
+        showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
+        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1921,11 +1937,11 @@ int Editor::panels_mask() const {
 
 void Editor::set_panels_mask(int mask) {
     bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,     &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,   &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,     &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,    &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_};
+        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
+        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
+        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
+        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -2162,6 +2178,10 @@ void Editor::build_ui() {
             draw_foliage_tool_panel();
         else if (foliage_.stroke.active())
             foliage_stroke_end();
+        if (showTilemapTool_)
+            draw_tilemap_tool_panel();
+        else if (tilemap_.stroke.active)
+            tilemap_stroke_end();
         if (pendingFocus_) {
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;

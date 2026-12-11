@@ -13,19 +13,40 @@ namespace fa::editor {
 
 // An ImGui texture for a project image (cached; nullptr when the file cannot be loaded). Used for image thumbnails.
 const TextureEntry* Editor::texture_for(const std::string& path) {
-    auto it = textures_.find(path);
-    if (it != textures_.end()) return it->second.failed ? nullptr : &it->second;
-    TextureEntry t;
+    // The file's time is looked at twice a second: a tileset the AI or an image tool regenerates shows its new size and pixels,
+    // and a picture assigned before its file existed (a `failed` entry) is read once the file appears.
+    const double now = ImGui::GetTime();
+    TextureEntry& slot =
+        textures_[path];  // the node stays where it is: pointers handed out earlier in the frame stay valid
+    const bool fresh = slot.checkedAt == 0 && slot.mtime == 0 && !slot.failed && slot.view == 0;
+    if (!fresh) {
+        if (now - slot.checkedAt < 0.5 && now >= slot.checkedAt) return slot.failed ? nullptr : &slot;
+        slot.checkedAt = now;
+        if (fs::modified_time(path) == slot.mtime) return slot.failed ? nullptr : &slot;
+        // The old picture may already be in this frame's draw list: it is freed two frames later.
+        if (slot.view || slot.image) retiredTextures_.push_back({uiFrame_, slot.image, slot.view});
+    }
+    slot = TextureEntry{};
+    slot.mtime = fs::modified_time(path);
+    slot.checkedAt = now;
     auto img = load_image(path, import_limits());
     if (!img || img->empty() || img->width > 8192 || img->height > 8192 ||
-        !ui::make_texture(img->width, img->height, img->rgba.data(), t.image, t.view)) {
-        t.failed = true;
+        !ui::make_texture(img->width, img->height, img->rgba.data(), slot.image, slot.view)) {
+        slot.failed = true;
+        slot.image = slot.view = 0;
     } else {
-        t.w = img->width;
-        t.h = img->height;
+        slot.w = img->width;
+        slot.h = img->height;
     }
-    auto& slot = textures_[path] = t;
     return slot.failed ? nullptr : &slot;
+}
+
+void Editor::free_retired_textures(bool all) {
+    std::erase_if(retiredTextures_, [&](const RetiredTexture& r) {
+        if (!all && r.frame + 2 > uiFrame_) return false;
+        ui::destroy_texture(r.image, r.view);
+        return true;
+    });
 }
 
 Vec2 Editor::image_size_of(const std::string& path) {
@@ -310,6 +331,7 @@ void Editor::draw_viewport() {
     if (terrain_.stroke.active() && !terrain_tool_active())
         terrain_stroke_end();  // the tool went away mid-stroke: as the release
     if (foliage_.stroke.active() && !foliage_tool_active()) foliage_stroke_end();
+    if (tilemap_.stroke.active && !tilemap_tool_active()) tilemap_stroke_end();
     if (play_ != PlayState::Playing) {
         bool onHandle = false;
         if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
@@ -328,6 +350,11 @@ void Editor::draw_viewport() {
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = foliage_tool_frame(*r, imgMin, sz, hovered);
+        } else if (tilemap_tool_active()) {  // and the tilemap tool: the click paints cells
+            gizmo_end_drag(false);
+            gizmoShapes_.clear();
+            gizmoHover_ = {};
+            onHandle = tilemap_tool_frame(*r, imgMin, sz, hovered);
         } else {
             onHandle = gizmo_frame(*r, imgMin, sz, hovered);
         }
@@ -338,7 +365,7 @@ void Editor::draw_viewport() {
             const Entity hit = pick_at(design_of(io.MousePos));
             if (!hit.is_null()) {
                 click_in_space(selection_, w.id_of(hit), mods);
-            } else if (terrain_tool_active() || foliage_tool_active()) {
+            } else if (terrain_tool_active() || foliage_tool_active() || tilemap_tool_active()) {
                 // A press that misses the terrain (the sky, off the edge) and every other entity keeps the terrain selected and its
                 // tool on: the empty-space click would clear the selection, and the tool with it.
             } else {
@@ -535,6 +562,7 @@ void Editor::draw_viewport() {
     bone_tools_draw(dl, *r, imgMin, sz);
     terrain_tool_draw(dl, *r, imgMin, sz);
     foliage_tool_draw(dl, *r, imgMin, sz);
+    tilemap_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);
     if (marquee_.active) {
         dl->AddRectFilled(marquee_.start, marquee_.now, IM_COL32(80, 160, 255, 40));

@@ -20,6 +20,9 @@ void register_scene_clipboard_commands(
     Engine::Impl& impl);  // scene_clipboard_commands.cpp: scene.copy_entities, scene.paste_entities
 void register_ascii_level_commands(Engine& engine,
                                    Engine::Impl& impl);  // level_commands.cpp: scene.import_ascii, scene.ascii_edit
+void register_map_import_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // map_import_commands.cpp: scene.import_map (Tiled and LDtk maps)
 
 void register_anim_commands(Engine& engine,
                             Engine::Impl& impl);  // anim_commands.cpp (+ anim_view_commands.cpp): anim.*

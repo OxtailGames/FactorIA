@@ -20,7 +20,7 @@ if(FA_BUILD_TESTS AND NOT FA_PLAYER_PROFILE STREQUAL "playable")
     add_executable(fa_test_physics_fixed
         tests/programs/fixed/test_physics_fixed.cpp ${FA_ROOT}/cmake/doctest_main.cpp
         ${_fa_phys_src}/physics.cpp ${_fa_phys_src}/physics2d.cpp ${_fa_phys_src}/physics2d_tasks.cpp
-        ${_fa_phys_src}/cast_shape.cpp ${_fa_phys_src}/nav_grid.cpp ${_fa_phys_src}/nav_tiles.cpp ${_fa_phys_src}/nav_flow.cpp)
+        ${_fa_phys_src}/tile_shapes2d.cpp ${_fa_phys_src}/cast_shape.cpp ${_fa_phys_src}/nav_grid.cpp ${_fa_phys_src}/nav_tiles.cpp ${_fa_phys_src}/nav_flow.cpp)
     target_compile_definitions(fa_test_physics_fixed PRIVATE FA_FEATURES_FIXED=0)
     target_include_directories(fa_test_physics_fixed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_fa_phys_src} ${FA_GENERATED_DIR})
     target_link_libraries(fa_test_physics_fixed PRIVATE fa_core fa_scene fa_ext_box2d fa_ext_doctest fa_warnings)

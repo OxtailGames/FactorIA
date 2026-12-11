@@ -27,6 +27,7 @@
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/score_gate.h"
+#include "fa/runtime/tile_rules_runtime.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
@@ -140,6 +141,8 @@ struct Engine::Impl {
         timelineHost;  // what timelines play sounds, music and animations with and call commands with (filled by register_timeline_commands)
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
+    TileRulesRuntime
+        tileRules;  // Tilemap.rules at run time (M102): dresses the cells around logic edits before physics steps
     UiSystem ui;
     std::function<Vec2(Vec2)> designToWindow;  // Engine::set_design_to_window; empty = design pixels
     PlatformServices
@@ -415,10 +418,16 @@ void register_terrain_commands(
     Engine& engine,
     Engine::Impl&
         impl);  // terrain_commands.cpp: tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
+void register_tilemap_edit_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // tilemap_edit_commands.cpp: tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy
 void register_world_commands(
     Engine& engine,
     Engine::Impl&
         impl);  // world_commands.cpp: world.origin, world.rebase, world.cells, world.stream_status (M75 stubs)
+void register_tilemap_rules_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // tilemap_rules_commands.cpp: tilemap.apply_rules, tilemap.check_rules
 void register_wfc_commands(Engine& engine, Engine::Impl& impl);  // wfc_commands.cpp: tilemap.generate
 void register_play_session_commands(Engine& engine,
                                     Engine::Impl& impl);  // play_sessions.cpp: play.sessions, play.report

@@ -5569,6 +5569,38 @@
        "doc": "The name of the terrain the tile at column col, row row belongs to (its tile index is one of the terrain's tiles), or null for an empty cell, a cell outside the map or a tile that is no terrain's."
       },
       {
+       "sig": "setTiles(cells: ({ col: number; row: number; tile: number } | [number, number, number])[], options?: { layer?: \"tiles\" | \"logic\" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] }",
+       "doc": "Writes a list of cells in one step (a brush stroke), in order, in place: the same write as setTile, so 2D physics, navigation and the tile rules see it. `tile` is a tileset index plus optional flip bits (-1 = empty), or on layer \"logic\" the logic value 0..65535. Cells outside the map are skipped and counted in `outside`; an invalid value throws and writes nothing. Returns `changed` (cells that got another value), `outside` and `previous` (the old value of each changed cell: pass it to setTiles again, with the same layer, to undo exactly). Example: `map.tilemap.setTiles([{ col: 1, row: 2, tile: 5 }, [2, 2, 5]])`."
+      },
+      {
+       "sig": "fill(value: number, region: { rect?: { col: number; row: number; w: number; h: number }; flood?: { col: number; row: number; diagonal?: boolean } }, options?: { layer?: \"tiles\" | \"logic\" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] }",
+       "doc": "Sets a rectangle (`region.rect`, clipped to the map) or the connected region around a cell (`region.flood`: every cell with the same value as the start cell, joined by edges, or by corners too with `diagonal`) to `value` (a tile index plus flip bits, -1 = empty; on layer \"logic\" 0..65535). Give one of rect and flood. A flood over 4,000,000 cells throws and writes nothing. Returns the same as setTiles. Example: `map.tilemap.fill(3, { flood: { col: 4, row: 4 } })`."
+      },
+      {
+       "sig": "stamp(col: number, row: number, block: { w: number; h: number; tiles: number[] }, options?: { flipX?: boolean; flipY?: boolean; rotate?: 0 | 90 | 180 | 270; layer?: \"tiles\" | \"logic\" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] }",
+       "doc": "Writes a block with its top-left corner at (col, row). A -1 in the block leaves that cell as it is. The block is turned `rotate` degrees clockwise, then mirrored by flipX / flipY; on the tiles layer each tile's own flip bits are turned with it, so the stamp looks like the same picture turned (a 90 degree turn swaps w and h). Cells outside the map are clipped and counted in `outside`. Returns the same as setTiles. Example: `map.tilemap.stamp(10, 4, map.tilemap.copy({ col: 0, row: 0, w: 3, h: 3 }), { flipX: true })`."
+      },
+      {
+       "sig": "copy(rect: { col: number; row: number; w: number; h: number }, options?: { layer?: \"tiles\" | \"logic\" }): { w: number; h: number; tiles: number[] }",
+       "doc": "Reads a rectangle as a block {w, h, tiles} (row-major, row 0 first, flip bits kept) that stamp() takes. Cells outside the map read as -1 (tiles) or 0 (logic). Note a -1 in a block is left alone when stamped, so empty cells of a copy do not clear their target."
+      },
+      {
+       "sig": "applyRules(rect?: { col: number; row: number; w: number; h: number }): { id: string; region: { col: number; row: number; w: number; h: number }; changed: number; outputs: { target: string; id: string; changed: number; previous: { col: number; row: number; tile: number }[]; changes: { col: number; row: number; from: number; to: number }[]; changesTruncated: boolean }[] }",
+       "doc": "Dresses the map from its logic layer: evaluates Tilemap.rules over `rect` (clipped to the map; default the whole map) and rewrites every cell of it on each output layer (this Tilemap and the child or sibling Tilemaps the rules name as `target`); a cell no rule writes becomes empty. With `auto` rules the engine does this around every logic edit by itself (each fixed step, before physics), so call it to dress a map once or after changing the rules. Throws, writing nothing, when the rules do not parse, the tiles or logic are not width x height cells or a target is no child or sibling Tilemap. `outputs[i].previous` is the old tile of every changed cell: pass it to setTiles on the entity `outputs[i].id` to undo. Example: `map.tilemap.setLogic(3, 4, 2); map.tilemap.applyRules({ col: 0, row: 0, w: 8, h: 8 })`."
+      },
+      {
+       "sig": "checkRules(): { id: string; ok: boolean; errors: number; warnings: number; semantic: boolean; issues: { severity: \"error\" | \"warning\"; pointer: string; rule?: string; message: string; hint?: string }[] }",
+       "doc": "Checks Tilemap.rules without writing anything: the shape problems of the rules (unknown key or value name with did-you-mean, a pattern that is not N x N, ...) and, when they parse, what the map shows: a target that is no child or sibling Tilemap, a tile outside the tileset, a stamp anchor outside the stamp, a pattern that asks for a value no cell holds, a rule an earlier stop rule hides, a rule that matches no cell yet. `pointer` is relative to the component (\"/rules/rules/3/pattern/1\") and `rule` the rule's name; `semantic` is false when only the shape checks ran."
+      },
+      {
+       "sig": "logicAt(col: number, row: number): number",
+       "doc": "The logic value (0..65535) at column col, row row of the logic layer (Tilemap.logic); 0 when the map has no logic layer or the cell is outside the map."
+      },
+      {
+       "sig": "setLogic(col: number, row: number, value: number): void",
+       "doc": "Writes one logic value (0..65535; the first non-zero write creates the layer). Throws an Error naming the map size when the cell is outside the map or the value is not a whole number 0..65535. Counted like setTile, so the tile rules re-evaluate around it."
+      },
+      {
        "sig": "readonly width: number",
        "doc": "Map width in tiles."
       },

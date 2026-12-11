@@ -255,6 +255,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         toggle("Foliage tool", showFoliageTool_), "menu:foliagetool",
         "Paint or erase the instances of the selected Foliage with a brush on its terrain; one stroke is one undo step "
         "and every piece of a stroke rewrites the instances file"));
+    view.push_back(
+        with(toggle("Tilemap tool", showTilemapTool_), "menu:tilemaptool",
+             "Paint tiles or logic values on the selected Tilemap layer with a brush, line, rectangle, flood fill or "
+             "stamp; one stroke is one undo step"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
     view.push_back(

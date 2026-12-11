@@ -1678,14 +1678,17 @@ static void register_core_and_2d(TypeRegistry& r) {
             "are packed edge to edge. With margin M and spacing S, tile (col, row) starts at "
             "(M + col*(tileSize.x+S), M + row*(tileSize.y+S)).")
         .range(0, 4096)
-        .field("width", &Tilemap::width,
-               "Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). "
-               "Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size "
-               "from the rows.")
+        .field(
+            "width", &Tilemap::width,
+            "Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). "
+            "Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size "
+            "from the rows. Each side is at most 65536, and width*height at most 16,777,216 cells (the longest array a "
+            "component can hold): a bigger map is refused by the editing commands and reported by the scene load.")
         .range(0, 65536)
         .field("height", &Tilemap::height,
                "Map height in tiles: the number of rows of the flat tiles array. Not needed when a scene or prefab "
-               "file writes tiles as an array of rows.")
+               "file writes tiles as an array of rows. Each side is at most 65536, and width*height at most 16,777,216 "
+               "cells.")
         .range(0, 65536)
         .field(
             "tiles", &Tilemap::tiles,
@@ -1729,6 +1732,66 @@ static void register_core_and_2d(TypeRegistry& r) {
             "so no border is drawn there; default \"empty\"). image.tileset.build writes the terrain of a tileset it "
             "bakes; "
             "tilemap.set_terrains sets them from a rules file. Empty = no rules.")
+        .field("logic", &Tilemap::logic,
+               "Logic layer: ONE flat array of width*height integers with the same size and row order as `tiles` "
+               "(row-major, row 0 at the TOP), or an array of rows in a scene or prefab file (the loader flattens it; "
+               "the file is saved flat). 0 = empty; 1..65535 = a meaning you choose (1 ground, 2 wall, 3 water...; "
+               "`rules.values` can name them). It draws nothing and collides with nothing: it is the data the `rules` "
+               "read to choose tiles. Empty array (the default) = no logic layer. Stored as an Int32Array in scripts "
+               "(a COPY, like `tiles`). A value outside 0..65535 or an array of another size than `tiles` is "
+               "reported when the scene loads. Single cells are written with the tilemap editing commands, which "
+               "count the change.")
+        .field("rules", &Tilemap::rules,
+               "Rule layers (empty object = none): dress cells of tilemaps from the integers of `logic`. "
+               "{\"values\": {\"ground\": 1, \"wall\": 2}, \"seed\": 0, \"auto\": true, \"rules\": [rule...]}. "
+               "`values` names logic values (optional: patterns may use numbers); `seed` mixes with each rule's seed; "
+               "`auto` true (the default) re-evaluates around logic edits at run time and in the editor. A rule is "
+               "{\"name\": \"wall top\" (required, unique in this Tilemap), \"target\": \"\" (the NAME of the "
+               "Tilemap entity the rule writes: \"\" = this one, else a sibling or a child of this entity), "
+               "\"pattern\": [\"* wall *\", \"* wall *\", \"* !wall *\"] (N rows of N space-separated tokens, N odd, 1 "
+               "to 7; "
+               "the centre token is the cell being dressed; a token is a value name or number, \"*\" any, \"!x\" not "
+               "x, \".\" empty (0), \"!.\" not empty; cells outside the map read as empty), \"tiles\": [12, 13] "
+               "(candidate tiles, flip bits allowed, one is picked per cell) with optional \"weights\": [3, 1] (same "
+               "length) OR \"stamp\": {\"w\": 2, \"h\": 3, \"tiles\": [w*h tile values, -1 = leave the cell]} with "
+               "\"anchor\": [x, y] (the cell of the stamp put on the matched cell, default [0, 0]), \"chance\": 1.0 "
+               "(0..1, decided deterministically per seed, rule seed, column and row), \"seed\": 0, \"mirrorX\" / "
+               "\"mirrorY\": false (also match the pattern mirrored; the written tile gets the flip bit), "
+               "\"offset\": [0, 0] (write at the matched cell plus this many cells, -256..256), \"every\": [1, 1] "
+               "with \"everyOffset\": [0, 0] (only cells where (col - ox) % ex == 0 and (row - oy) % ey == 0), "
+               "\"stop\": true (the first matching rule wins for that cell; false = keep looking)}. Rules are tried in "
+               "order for every cell. A Tilemap that any rule writes is an OUTPUT layer: evaluating a region rewrites "
+               "every cell of it, and the cells no rule writes become empty (-1), so a hand edit of an output layer "
+               "lasts until the next evaluation around it. At most 4096 rules. Problems are reported when the scene "
+               "loads, with the JSON pointer of the entry.")
+        .field(
+            "tileAnimations", &Tilemap::tileAnimations,
+            "Animated tiles: [{\"tile\": 5, \"frames\": [{\"tile\": 5, \"ms\": 100}, {\"tile\": 6, \"ms\": 100}]}]. "
+            "A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping "
+            "the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are "
+            "plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat "
+            "in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light "
+            "stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); "
+            "the "
+            "picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = "
+            "no "
+            "tile animates. The renderer compares this list with the one its table was built from every frame, so "
+            "list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is "
+            "skipped.")
+        .field(
+            "tileShapes", &Tilemap::tileShapes,
+            "Collision shapes of single tiles: [{\"tile\": 7, \"shapes\": [{\"rect\": [x, y, w, h]}, "
+            "{\"polygon\": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT "
+            "of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with "
+            "its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning "
+            "the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave "
+            "polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a "
+            "warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` "
+            "as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one "
+            "entry per tile. Empty array (the default) = no custom shapes. Physics compares a hash of this list with "
+            "the "
+            "last one every fixed step to notice a change, so a very long list costs a little per step. Problems are "
+            "reported when the scene loads.")
         .field("color", &Tilemap::color, "Tint multiplied with the tileset.")
         .field("layer", &Tilemap::layer, "Draw order. Defaults below sprites (-10).")
         .field("lit", &Tilemap::lit,

@@ -55,16 +55,16 @@ if(FA_BUILD_TESTS)
             set(editor_autotest_runs ON)
         endif()
         if(editor_autotest_runs)
-            # The sections of the autotest (src/autotest_sections.h) in four ctest entries that ctest -j runs at the same time,
+            # The sections of the autotest (src/autotest_sections.h) in five ctest entries that ctest -j runs at the same time,
             # each in its own window, temp project and output folder (test-output/editor/<entry>, uploaded by CI on failure).
-            # Balanced by the frames each section draws (the table a run prints at the end: about 4500 per entry, 13 sections in entry 2 drew 4494); E, F, M5 and N
-            # stay together in one entry only for that balance of frames. FA_EDITOR_AUTOTEST=1 alone still plays every section
+            # Balanced by the frames each section draws (the table a run prints at the end: every entry stays under about 4500; the M102 run drew 2638, 4404, 3905, 3037 (with TM's 755 frames)
+            # and 4504); E, F, M5 and N stay together in one entry only for that balance of frames. FA_EDITOR_AUTOTEST=1 alone still plays every section
             # in one window, and FA_EDITOR_AUTOTEST_SECTIONS=K,M only those (docs/EDITOR.md).
             set(editor_autotest_entries
                 "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,X3,L4,T3,F3"
                 "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8"
                 "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5"
-                "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2"
+                "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2,TM"
                 "5:D2,F2,I2,J2,K3,L3,N3,M6,O3,Q2,R2,R3,T2,S3,U2,M7")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/autotest_sections.h)
             file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/autotest_sections.h editor_autotest_rows REGEX "^ *\\{\"[A-Z0-9]+\", ")
