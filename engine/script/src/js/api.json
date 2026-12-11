@@ -3694,6 +3694,96 @@
     },
     {
      "kind": "interface",
+     "name": "DialogueState",
+     "doc": "What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, \"Playing a conversation\").",
+     "members": [
+      {
+       "sig": "id: string",
+       "doc": "The entity's id."
+      },
+      {
+       "sig": "file: string",
+       "doc": "The document the runner plays."
+      },
+      {
+       "sig": "state: \"idle\" | \"line\" | \"choices\" | \"ended\"",
+       "doc": "What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended)."
+      },
+      {
+       "sig": "node: string",
+       "doc": "The node it is in."
+      },
+      {
+       "sig": "lineId: string",
+       "doc": "The id of the line it shows."
+      },
+      {
+       "sig": "line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string }",
+       "doc": "The line shown while state is \"line\": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist."
+      },
+      {
+       "sig": "choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[]",
+       "doc": "The options shown while state is \"choices\", the disabled ones too (`reason` says why). Evaluated again against the variables on every call."
+      },
+      {
+       "sig": "variables: Record<string, number | string | boolean>",
+       "doc": "The conversation's variables."
+      },
+      {
+       "sig": "visits: Record<string, number>",
+       "doc": "How many times each node was entered."
+      },
+      {
+       "sig": "chosen: unknown",
+       "doc": "The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "DialogueAPI",
+     "doc": "Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events (\"started\", \"node\", \"line\", \"tag\", \"choices\", \"chosen\", \"call\", \"ended\") are the game events \"dialogue.<name>\" of world.on; they reach scripts in the step after the call.",
+     "members": [
+      {
+       "sig": "start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState",
+       "doc": "Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file })."
+      },
+      {
+       "sig": "advance(entity?: Entity | string): DialogueState",
+       "doc": "Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs."
+      },
+      {
+       "sig": "choose(choice: number | string, entity?: Entity | string): DialogueState",
+       "doc": "Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason."
+      },
+      {
+       "sig": "stop(entity?: Entity | string): DialogueState",
+       "doc": "Ends the conversation where it is, with the event \"ended\" {reason: \"stopped\"}. Its variables stay."
+      },
+      {
+       "sig": "state(entity?: Entity | string): DialogueState",
+       "doc": "What the conversation shows now. A game loaded mid-conversation draws its box from this."
+      },
+      {
+       "sig": "set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState",
+       "doc": "Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`."
+      },
+      {
+       "sig": "snapshot(entity?: Entity | string): object",
+       "doc": "The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene)."
+      },
+      {
+       "sig": "resume(state: object, entity?: Entity | string): DialogueState",
+       "doc": "Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`)."
+      },
+      {
+       "sig": "on(name: \"started\" | \"node\" | \"line\" | \"tag\" | \"choices\" | \"chosen\" | \"call\" | \"ended\", fn: (data: any, source?: Entity | null) => void): () => void",
+       "doc": "Listens to the game event \"dialogue.<name>\" (the data is in docs/DIALOGUE.md, \"Playing a conversation\": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "UiEvent",
      "doc": "What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).",
      "members": [
@@ -5313,6 +5403,12 @@
      "name": "timeline",
      "type": "TimelineAPI",
      "doc": "Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call."
+    },
+    {
+     "kind": "const",
+     "name": "dialogue",
+     "type": "DialogueAPI",
+     "doc": "Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner."
     },
     {
      "kind": "const",

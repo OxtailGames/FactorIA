@@ -1,0 +1,97 @@
+{
+  "format": "factoria.prefab/1",
+  "entity": {
+    "name": "DialogueBox",
+    "components": {
+      "Panel": {
+        "size": [1280, 720],
+        "anchor": [0.5, 0.5],
+        "layer": 250,
+        "color": [0, 0, 0, 0],
+        "layout": "column",
+        "justify": "end",
+        "align": "center",
+        "padding": [0, 0, 0, 24]
+      }
+    },
+    "children": [
+      {
+        "id": "dialogue_box_panel",
+        "components": {
+          "Panel": {
+            "layer": 260,
+            "color": [0.06, 0.08, 0.12, 0.95],
+            "layout": "column",
+            "align": "start",
+            "spacing": 10,
+            "padding": [24, 16, 24, 20],
+            "fit": true,
+            "minSize": [880, 0],
+            "maxSize": [880, 0]
+          }
+        },
+        "children": [
+          {
+            "id": "dialogue_speaker",
+            "components": {
+              "Text": {
+                "text": "",
+                "fontSize": 26,
+                "color": [1, 0.82, 0.29, 1],
+                "space": "screen",
+                "align": "start",
+                "maxWidth": 832,
+                "maxTextScale": 1.25,
+                "layer": 261
+              }
+            }
+          },
+          {
+            "id": "dialogue_text",
+            "components": {
+              "Text": {
+                "text": "",
+                "fontSize": 22,
+                "space": "screen",
+                "align": "start",
+                "maxWidth": 832,
+                "maxTextScale": 1.25,
+                "layer": 261
+              }
+            }
+          },
+          {
+            "id": "dialogue_choices",
+            "components": {
+              "Panel": {
+                "layer": 261,
+                "color": [0, 0, 0, 0],
+                "layout": "column",
+                "align": "start",
+                "spacing": 6,
+                "padding": [0, 0, 0, 0],
+                "fit": true
+              }
+            }
+          },
+          {
+            "id": "dialogue_next",
+            "components": {
+              "Button": {
+                "text": "Continue",
+                "key": "dialogueBox.continue",
+                "size": [832, 40],
+                "autoSize": true,
+                "autoShrink": true,
+                "minFontSize": 10,
+                "maxTextScale": 1.25,
+                "layer": 262,
+                "autoFocus": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

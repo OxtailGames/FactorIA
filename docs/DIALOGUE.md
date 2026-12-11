@@ -356,7 +356,43 @@ every machine. The player (not only the editor) has the commands below.
   `dialogue.line` event; the id of a disabled option's reason is its choice's id plus `_why`). The key is left out when
   nothing was shown. It is the data of the coverage check of a play. The voice clip is found
   from the current language, then the default one (section 7); this needs `localization` in `factoria.json`.
-- In scripts: `fa.dialogue.*` (**Not available yet**).
+- In scripts: `import { dialogue } from "factoria"` (section "In scripts" below).
+
+### In scripts
+
+```js
+import { dialogue, world } from "factoria";
+
+dialogue.on("line", (e) => console.log(e.speaker, e.text)); // the game event "dialogue.line"
+dialogue.on("ended", (e) => console.log("done:", e.reason));
+dialogue.start("elder", { node: "greeting", vars: { gold: 3 } }); // or dialogue.start({ file: "assets/dialogue/elder.dialogue" })
+dialogue.advance();                // the only DialogueRunner of the scene when no entity is given
+dialogue.choose(1);                // the position in the list shown; dialogue.choose("c00001") takes the option by its line id
+dialogue.set("gold", 25);
+const saved = dialogue.snapshot(); // plain JSON for a save slot
+dialogue.resume(saved);
+```
+
+Each call is the command of the same name (`dialogue.start`, `dialogue.advance`, `dialogue.choose`, `dialogue.stop`,
+`dialogue.state`, `dialogue.set`, `dialogue.snapshot`, `dialogue.resume`) and returns what `dialogue.state` returns
+(`snapshot` returns the `state` object to keep). `entity` is the last argument of each call except `start`, where it is the
+first (an Entity or its id); `options.file` of `start` is the command's `path`, and `options.vars` its `variables`. A wrong
+argument throws before the command runs, and a command error (a problem in the document, an option that is disabled)
+throws with its message. `dialogue.on(name, fn)` is `world.on("dialogue." + name, fn)` and returns the function that
+stops listening: the events are the ones of the list above (`started`, `node`, `line`, `tag`, `choices`, `chosen`, `call`,
+`ended`) and reach scripts in the step after the call; an unknown name throws and suggests the closest one. A script that
+reacts to a `call` statement listens to `dialogue.on("call", ...)`.
+
+### The kit's dialogue box
+
+The `dialogueBox` part of the menu kit (`factoria call project.add_menu_kit '{"parts":["dialogueBox"]}'`, docs/MENUS.md)
+is a box for these events: `scripts/ui/dialogue_box.js` on one entity of the scene shows the speaker and the line, typed out
+at the player's text speed (all at once when the speed is 0 or the system asks to reduce motion). The Continue button
+(Enter, Space, the pad's A, a click or a tap) first completes the line and, pressed again, calls `dialogue.advance`. A
+choice list is a button per option, in order, with a disabled option greyed out and its reason under it; the arrows, the pad
+and touch pick one and the box calls `dialogue.choose`. The clip in the `voice` of a line plays with it and stops when the
+player moves on; with the read-aloud option on, the line is said with the system's speech. The box closes on
+`dialogue.ended`. The part's `say()` captions (`dialogue` part) are separate and stay.
 
 ## 9. Checks
 

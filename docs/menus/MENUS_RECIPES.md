@@ -122,7 +122,7 @@ The files are read with `docs.read menu-kit` (see "The files" below). `tests/slo
 
 `{"parts":["textSpeed"]}` (or the whole kit) adds a "Text speed" button to the Options Audio tab: slow, normal, fast and instant
 (`TEXT_SPEEDS` in `scripts/settings.js`), kept as `settings.load().textSpeed` in characters per second (0 = a whole line at once; the
-default is 45, or 0 when the system asks to reduce motion). The kit does not draw dialogue lines: the game's dialogue box sets
+default is 45, or 0 when the system asks to reduce motion). The `dialogueBox` part draws the lines of a `DialogueRunner` (docs/DIALOGUE.md) with this speed; a box of your own sets
 `Text.visibleCharacters = settings.revealedCharacters(secondsSinceTheLineAppeared)`. For any other row of the game, call
 `addOptionsRow("audio", { id, text, click })` of `scripts/ui/options.js` before the panel is spawned (its comment says how).
 

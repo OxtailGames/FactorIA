@@ -4607,6 +4607,24 @@ Inserts the node `node` (a new name) with a blank line between it and its neighb
 | `text` | string | no | The body of the node, or the whole node starting with `== <node>`. Default: `end`. |
 | `after` | string | no | An existing node: the new one goes right after it. Default: the end of the file. |
 
+## game
+
+### `dialogue.advance` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Move a conversation on from the line it shows.
+
+Capabilities: read, state
+
+Continues the conversation of `entity` (the only DialogueRunner when not given) after the line it waits on: the next lines, choice lists, jumps and `set`/`call` statements run until the next line or choice list, or the end. An error when the runner shows a choice list (use dialogue.choose) or is not running (dialogue.start). Returns the state like dialogue.state. Example: dialogue.advance {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+## assets
+
 ### `dialogue.check`
 
 Not released yet (on main after 0.54.0).
@@ -4620,6 +4638,26 @@ Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | Project path of one dialogue, e.g. "assets/dialogue/elder.dialogue". Without it every .dialogue under assets/ is checked. Path the command reads. |
+
+## game
+
+### `dialogue.choose` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Take an option of the choice list a conversation shows.
+
+Capabilities: read, state
+
+Takes the option `index` (its position in the list of the last "dialogue.choices" event or dialogue.state, counting the disabled ones) or the option whose text has the line id `id`, then runs the conversation on to its next line, list or end. An index out of range, an unknown id and an option that is listed but disabled are errors that give the valid ones (a disabled option's reason is in the message). Give exactly one of `index` and `id`. Returns the state like dialogue.state. Example: dialogue.choose {"entity":"elder","index":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `index` | integer | no | Position of the option in the list shown (0 is the first listed one). |
+| `id` | string | no | The line id of the option's text (the `id` of an entry of "dialogue.choices"). |
+
+## assets
 
 ### `dialogue.cover`
 
@@ -4726,37 +4764,8 @@ Every command that writes a dialogue returns `undo` = {command: "dialogue.restor
 |---|---|---|---|
 | `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `text` | any | yes | The whole text to write, or null to delete the file. |
+
 ## game
-
-### `dialogue.advance` (modifies state)
-
-Not released yet (on main after 0.54.0).
-
-Move a conversation on from the line it shows.
-
-Capabilities: read, state
-
-Continues the conversation of `entity` (the only DialogueRunner when not given) after the line it waits on: the next lines, choice lists, jumps and `set`/`call` statements run until the next line or choice list, or the end. An error when the runner shows a choice list (use dialogue.choose) or is not running (dialogue.start). Returns the state like dialogue.state. Example: dialogue.advance {"entity":"elder"}
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
-
-### `dialogue.choose` (modifies state)
-
-Not released yet (on main after 0.54.0).
-
-Take an option of the choice list a conversation shows.
-
-Capabilities: read, state
-
-Takes the option `index` (its position in the list of the last "dialogue.choices" event or dialogue.state, counting the disabled ones) or the option whose text has the line id `id`, then runs the conversation on to its next line, list or end. An index out of range, an unknown id and an option that is listed but disabled are errors that give the valid ones (a disabled option's reason is in the message). Give exactly one of `index` and `id`. Returns the state like dialogue.state. Example: dialogue.choose {"entity":"elder","index":1}
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
-| `index` | integer | no | Position of the option in the list shown (0 is the first listed one). |
-| `id` | string | no | The line id of the option's text (the `id` of an entry of "dialogue.choices"). |
 
 ### `dialogue.resume` (modifies state)
 
@@ -4788,6 +4797,26 @@ Sets the declared (`@var`) variable `name` of the DialogueRunner of `entity` to 
 | `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
 | `name` | string | yes | The variable, without the `$`. |
 | `value` | any | yes | The new value: a number, a text or a bool, of the kind the document declares. |
+
+## assets
+
+### `dialogue.set_node` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
+
+Capabilities: read, writeProject
+
+Replaces the lines `line`..`endLine` of the node (dialogue.list) with `text`: a text that starts with `== <node>` is the whole node; any other text is the body and the node's own header line (with its tags) is kept; the statements of a node start at column 1. Comments above the header, other nodes, blank lines and line ends (LF or CRLF) stay as they are. The new file is parsed and checked: when it has an error the file did not have, or when the text is not exactly one node, nothing is written and `errors` lists the issues. To rename a node use dialogue.rename_node. Result: {path, node, line, endLine, undo}; `undo` is a dialogue.restore call. Example: dialogue.set_node {"path":"assets/dialogue/elder.dialogue","node":"start","text":"elder: Hello.\n-> end"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | The node to replace. |
+| `text` | string | yes | The new body of the node, or the whole node starting with `== <node>`. |
+
+## game
 
 ### `dialogue.snapshot`
 
@@ -4847,22 +4876,6 @@ Ends the conversation of `entity` (the only DialogueRunner when not given) with 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
-
-### `dialogue.set_node` (modifies state)
-
-Not released yet (on main after 0.54.0).
-
-Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
-
-Capabilities: read, writeProject
-
-Replaces the lines `line`..`endLine` of the node (dialogue.list) with `text`: a text that starts with `== <node>` is the whole node; any other text is the body and the node's own header line (with its tags) is kept; the statements of a node start at column 1. Comments above the header, other nodes, blank lines and line ends (LF or CRLF) stay as they are. The new file is parsed and checked: when it has an error the file did not have, or when the text is not exactly one node, nothing is written and `errors` lists the issues. To rename a node use dialogue.rename_node. Result: {path, node, line, endLine, undo}; `undo` is a dialogue.restore call. Example: dialogue.set_node {"path":"assets/dialogue/elder.dialogue","node":"start","text":"elder: Hello.\n-> end"}
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `node` | string | yes | The node to replace. |
-| `text` | string | yes | The new body of the node, or the whole node starting with `== <node>`. |
 
 ## docs
 
@@ -9151,7 +9164,7 @@ A language the kit has no texts for gets the English ones. The "pause" part also
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `parts` | array | no | Which parts to add; default all. Parts and what they copy: core: Shared by every menu: the player's settings saved in storage (scripts/settings.js), the stack of panels that open over each other (scripts/ui/menu_stack.js), read-aloud for focused widgets (scripts/ui/read_aloud.js) and the menu.* strings.; options: The options panel: video, a colour filter, a graphics tab (quality of the screen effects, bloom, grain, vignette, chromatic aberration, outlines, HDR output, and a second page with the graphics preset, the upscaler mode and quality, the render scale, the sharpness and the dynamic resolution, and a third page with the low-latency mode, a fourth with the frame generation, a fifth with ray tracing and a sixth with the retro display: screen mode, scanline and curvature strength, pixel scaling and filter, the game's palette, each row only where this renderer can draw it), audio per bus, controls (rebinding every action of the game) and language, saved between runs (prefabs/ui/options.prefab.json, scripts/ui/options.js). The textSpeed part adds a dialogue "Text speed" row to the audio tab; addOptionsRow() of scripts/ui/options.js adds a row of the game to any tab.; textSpeed: A "Text speed" row in the options panel's audio tab (slow, normal, fast, instant), saved as settings.textSpeed in characters per second; the game's dialogue box reveals a line with Text.visibleCharacters = revealedCharacters(seconds) (scripts/settings.js). Without this part the options prefab has no such row (all parts by default).; credits: The credits panel that lists the software inside the runtime (scripts/ui/credits.js).; shop: The shop panel for in-app purchases (scripts/ui/shop.js) and the behaviour that pauses a level while the store's overlay is open (scripts/store_events.js). Needs the products in factoria.json "platform" (docs/PLATFORM.md).; ageGate: The age gate for a game whose ads reach children and adults (factoria.json platform.ads.audience "mixed"): a neutral birth-year screen (prefabs/ui/age_gate.prefab.json, scripts/ui/age_gate.js) that tells the ad network whether the player is under the age of consent with platform.ads.setUnderAge(). The main menu, when added too, opens it once, before any ad; its tests/age_gate.test.js checks it.; analyticsConsent: The analytics question for a game whose factoria.json has an "analytics" section (docs/ANALYTICS.md): a short screen (prefabs/ui/analytics_consent.prefab.json, scripts/ui/analytics_consent.js) that asks once whether the game may count anonymous usage, and gives the answer to analytics.setConsent(). Nothing is sent before it. The main menu, when added too, opens it on its first run; the Options switch (options part) changes the answer later. tests/analytics_consent.test.js checks it.; main-menu: The title screen: scenes/menu.scene.json (Play, Options, Credits, Quit, with the options and credits panels in it), scripts/main_menu.js, and tests/recipe.test.js, the kit's test, which drives the menu with a gamepad only. Needs core, options and credits. The Shop button and panel, the line that opens the age gate and the line that opens the analytics question are written only when the shop, ageGate and analyticsConsent parts are added too (all parts by default).; pause: The pause menu (prefabs/ui/pause.prefab.json, scripts/pause_menu.js): Resume, Options, Main menu. Put one entity with scripts/pause_menu.js in every level; adds the "pause" action to factoria.json when the game has none.; loading: The loading screen (scenes/loading.scene.json, scripts/loading.js): the main menu's Play button goes through it to the first level, which it loads in the background (scene.load with {async: true}) while it shows the real progress.; keyboard: The on-screen keyboard for a player without a physical one (prefabs/ui/keyboard.prefab.json, scripts/ui/keyboard.js): put one entity with the script in every scene that has a TextField.; slots: Save slots (scripts/slots.js, scripts/ui/slot_screen.js, prefabs/ui/slots.prefab.json, prefabs/ui/slot_dialog.prefab.json, tests/slots.test.js): five named slots and an autosave in storage, each a record with a counter, name, chapter, play time, picture and the game's data, the cloud merge by counter, and the save / load screen with a dialog that names a save (the on-screen keyboard opens for a gamepad player). Needs core and keyboard. The game supplies what is saved and how a slot is loaded: docs/MENUS.md, "Save slots".; dialogue: Subtitles for spoken lines and hints: say(key, {sound, speaker}) in scripts/dialogue.js, drawn by a Captions entity. Its strings are the example lines captions.* (replace them with the game's own).; card: A choice card for events, stories and decisions (scripts/ui/card.js, prefabs/ui/card.prefab.json): a modal panel (Panel.modal) with a title, a wrapped body, choice buttons that each have a detail line, a choice greyed out with its reason, a result stage with Continue, and an option to hold the game clock (game.paused) while it is open. The mouse, the arrows and the pad reach only the card. tests/card.test.js checks it.; cameraRig: The strategy camera for a management or strategy game (scripts/camera_rig.js): put the script on the orthographic camera. Drag pan, keys, screen-edge pan, wheel zoom towards the cursor between zoomMin and zoomMax, and a limit from the bounds() of an entity; it ignores the wheel and drags over the UI. Adds the input actions camera_drag, camera_left, camera_right, camera_up, camera_down, camera_zoom_in and camera_zoom_out to factoria.json when the game has none of that name. tests/camera_rig.test.js checks it. |
+| `parts` | array | no | Which parts to add; default all. Parts and what they copy: core: Shared by every menu: the player's settings saved in storage (scripts/settings.js), the stack of panels that open over each other (scripts/ui/menu_stack.js), read-aloud for focused widgets (scripts/ui/read_aloud.js) and the menu.* strings.; options: The options panel: video, a colour filter, a graphics tab (quality of the screen effects, bloom, grain, vignette, chromatic aberration, outlines, HDR output, and a second page with the graphics preset, the upscaler mode and quality, the render scale, the sharpness and the dynamic resolution, and a third page with the low-latency mode, a fourth with the frame generation, a fifth with ray tracing and a sixth with the retro display: screen mode, scanline and curvature strength, pixel scaling and filter, the game's palette, each row only where this renderer can draw it), audio per bus, controls (rebinding every action of the game) and language, saved between runs (prefabs/ui/options.prefab.json, scripts/ui/options.js). The textSpeed part adds a dialogue "Text speed" row to the audio tab; addOptionsRow() of scripts/ui/options.js adds a row of the game to any tab.; textSpeed: A "Text speed" row in the options panel's audio tab (slow, normal, fast, instant), saved as settings.textSpeed in characters per second; the game's dialogue box reveals a line with Text.visibleCharacters = revealedCharacters(seconds) (scripts/settings.js). Without this part the options prefab has no such row (all parts by default).; credits: The credits panel that lists the software inside the runtime (scripts/ui/credits.js).; shop: The shop panel for in-app purchases (scripts/ui/shop.js) and the behaviour that pauses a level while the store's overlay is open (scripts/store_events.js). Needs the products in factoria.json "platform" (docs/PLATFORM.md).; ageGate: The age gate for a game whose ads reach children and adults (factoria.json platform.ads.audience "mixed"): a neutral birth-year screen (prefabs/ui/age_gate.prefab.json, scripts/ui/age_gate.js) that tells the ad network whether the player is under the age of consent with platform.ads.setUnderAge(). The main menu, when added too, opens it once, before any ad; its tests/age_gate.test.js checks it.; analyticsConsent: The analytics question for a game whose factoria.json has an "analytics" section (docs/ANALYTICS.md): a short screen (prefabs/ui/analytics_consent.prefab.json, scripts/ui/analytics_consent.js) that asks once whether the game may count anonymous usage, and gives the answer to analytics.setConsent(). Nothing is sent before it. The main menu, when added too, opens it on its first run; the Options switch (options part) changes the answer later. tests/analytics_consent.test.js checks it.; main-menu: The title screen: scenes/menu.scene.json (Play, Options, Credits, Quit, with the options and credits panels in it), scripts/main_menu.js, and tests/recipe.test.js, the kit's test, which drives the menu with a gamepad only. Needs core, options and credits. The Shop button and panel, the line that opens the age gate and the line that opens the analytics question are written only when the shop, ageGate and analyticsConsent parts are added too (all parts by default).; pause: The pause menu (prefabs/ui/pause.prefab.json, scripts/pause_menu.js): Resume, Options, Main menu. Put one entity with scripts/pause_menu.js in every level; adds the "pause" action to factoria.json when the game has none.; loading: The loading screen (scenes/loading.scene.json, scripts/loading.js): the main menu's Play button goes through it to the first level, which it loads in the background (scene.load with {async: true}) while it shows the real progress.; keyboard: The on-screen keyboard for a player without a physical one (prefabs/ui/keyboard.prefab.json, scripts/ui/keyboard.js): put one entity with the script in every scene that has a TextField.; slots: Save slots (scripts/slots.js, scripts/ui/slot_screen.js, prefabs/ui/slots.prefab.json, prefabs/ui/slot_dialog.prefab.json, tests/slots.test.js): five named slots and an autosave in storage, each a record with a counter, name, chapter, play time, picture and the game's data, the cloud merge by counter, and the save / load screen with a dialog that names a save (the on-screen keyboard opens for a gamepad player). Needs core and keyboard. The game supplies what is saved and how a slot is loaded: docs/MENUS.md, "Save slots".; dialogue: Subtitles for spoken lines and hints: say(key, {sound, speaker}) in scripts/dialogue.js, drawn by a Captions entity. Its strings are the example lines captions.* (replace them with the game's own).; dialogueBox: The dialogue box for a conversation run by a DialogueRunner (scripts/ui/dialogue_box.js, prefabs/ui/dialogue_box.prefab.json, tests/dialogue_box.test.js): put one entity with the script in every scene that has conversations. It shows the speaker and the line with a typewriter at the player's text speed (all at once when the speed is 0 or reduce motion is on), the first press of Continue completes the line and the second advances, the choices are buttons with the arrows, pad and touch (a disabled one shows its reason), the line's voice clip plays and stops when the player moves on, the line is read aloud with the read-aloud option, and the box closes on dialogue.ended. Needs core. tests/dialogue_box.test.js checks it.; card: A choice card for events, stories and decisions (scripts/ui/card.js, prefabs/ui/card.prefab.json): a modal panel (Panel.modal) with a title, a wrapped body, choice buttons that each have a detail line, a choice greyed out with its reason, a result stage with Continue, and an option to hold the game clock (game.paused) while it is open. The mouse, the arrows and the pad reach only the card. tests/card.test.js checks it.; cameraRig: The strategy camera for a management or strategy game (scripts/camera_rig.js): put the script on the orthographic camera. Drag pan, keys, screen-edge pan, wheel zoom towards the cursor between zoomMin and zoomMax, and a limit from the bounds() of an entity; it ignores the wheel and drags over the UI. Adds the input actions camera_drag, camera_left, camera_right, camera_up, camera_down, camera_zoom_in and camera_zoom_out to factoria.json when the game has none of that name. tests/camera_rig.test.js checks it. |
 | `overwrite` | boolean | no | Replace a kit file the game has changed (a file that is the same is left alone). Without it that file is left as it is and listed in `skipped`. String keys the game has are never replaced. Default false. |
 
 ### `project.create` (modifies state)
@@ -17147,6 +17160,115 @@ declare module "factoria" {
   }
 
   /**
+   * What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, "Playing a conversation").
+   * @since unreleased
+   */
+  export interface DialogueState {
+    /**
+     * The entity's id.
+     * @since unreleased
+     */
+    id: string;
+    /**
+     * The document the runner plays.
+     * @since unreleased
+     */
+    file: string;
+    /**
+     * What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended).
+     * @since unreleased
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * The node it is in.
+     * @since unreleased
+     */
+    node: string;
+    /**
+     * The id of the line it shows.
+     * @since unreleased
+     */
+    lineId: string;
+    /**
+     * The line shown while state is "line": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist.
+     * @since unreleased
+     */
+    line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string };
+    /**
+     * The options shown while state is "choices", the disabled ones too (`reason` says why). Evaluated again against the variables on every call.
+     * @since unreleased
+     */
+    choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[];
+    /**
+     * The conversation's variables.
+     * @since unreleased
+     */
+    variables: Record<string, number | string | boolean>;
+    /**
+     * How many times each node was entered.
+     * @since unreleased
+     */
+    visits: Record<string, number>;
+    /**
+     * The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand.
+     * @since unreleased
+     */
+    chosen: unknown;
+  }
+
+  /**
+   * Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events ("started", "node", "line", "tag", "choices", "chosen", "call", "ended") are the game events "dialogue.<name>" of world.on; they reach scripts in the step after the call.
+   * @since unreleased
+   */
+  export interface DialogueAPI {
+    /**
+     * Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file }).
+     * @since unreleased
+     */
+    start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState;
+    /**
+     * Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs.
+     * @since unreleased
+     */
+    advance(entity?: Entity | string): DialogueState;
+    /**
+     * Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason.
+     * @since unreleased
+     */
+    choose(choice: number | string, entity?: Entity | string): DialogueState;
+    /**
+     * Ends the conversation where it is, with the event "ended" {reason: "stopped"}. Its variables stay.
+     * @since unreleased
+     */
+    stop(entity?: Entity | string): DialogueState;
+    /**
+     * What the conversation shows now. A game loaded mid-conversation draws its box from this.
+     * @since unreleased
+     */
+    state(entity?: Entity | string): DialogueState;
+    /**
+     * Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`.
+     * @since unreleased
+     */
+    set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState;
+    /**
+     * The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene).
+     * @since unreleased
+     */
+    snapshot(entity?: Entity | string): object;
+    /**
+     * Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`).
+     * @since unreleased
+     */
+    resume(state: object, entity?: Entity | string): DialogueState;
+    /**
+     * Listens to the game event "dialogue.<name>" (the data is in docs/DIALOGUE.md, "Playing a conversation": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion.
+     * @since unreleased
+     */
+    on(name: "started" | "node" | "line" | "tag" | "choices" | "chosen" | "call" | "ended", fn: (data: any, source?: Entity | null) => void): () => void;
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -19018,6 +19140,12 @@ declare module "factoria" {
    * @since 0.52.0
    */
   export const timeline: TimelineAPI;
+
+  /**
+   * Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner.
+   * @since unreleased
+   */
+  export const dialogue: DialogueAPI;
 
   /**
    * Game UI events and focus, text measurement.

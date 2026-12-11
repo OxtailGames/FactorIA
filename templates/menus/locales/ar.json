@@ -255,6 +255,9 @@
   "card": {
     "continue": "متابعة"
   },
+  "dialogueBox": {
+    "continue": "متابعة"
+  },
   "slots": {
     "titleSave": "حفظ اللعبة",
     "titleLoad": "تحميل اللعبة",

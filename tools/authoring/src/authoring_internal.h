@@ -26,7 +26,7 @@ void register_anim_commands(Engine& engine,
 void register_timeline_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
-void register_dialogue_commands(
+void register_dialogue_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.check, dialogue.fix_ids, dialogue.restore
 void register_bones_commands(Engine& engine, Engine::Impl& impl);  // bones_commands.cpp: bones.create, skin.*
