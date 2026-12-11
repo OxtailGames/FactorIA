@@ -26,6 +26,7 @@
 #include "fa/core/math.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/runtime/project.h"
 #include "fa/scene/gltf_validate.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_uv.h"
@@ -448,9 +449,10 @@ void check_dialogue_documents(const std::string& projectDir, std::vector<Validat
                               std::vector<ValidationIssue>& warnings);
 // project.validate: every *.table.json under assets/: the parser's errors (JSON pointer, row, column, fix), a `row` cell whose row is not in its
 // table, an `asset` cell whose file is missing or of another kind, two files or two tables with one name (the same code as the command
-// data.check; docs/DATA_TABLES.md, "Checks").
+// data.check; docs/DATA_TABLES.md, "Checks"). With `localization` (and languages in it) the localized cells with no translation key are
+// warnings too (`missing-localization`).
 void check_table_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
-                           std::vector<ValidationIssue>& warnings);
+                           std::vector<ValidationIssue>& warnings, const LocalizationSettings* localization = nullptr);
 // project.validate: every *.song.json that does not parse is an error (file, JSON pointer, line and column inside note text, fix), so is an
 // instrument or drum-kit file it names that is missing or not a sound patch; the findings of the music checks that need no render (off-key
 // notes, clashes, mud, a track that never plays...) are warnings (docs/MUSIC.md).

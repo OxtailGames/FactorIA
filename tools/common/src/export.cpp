@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <regex>
 #include <set>
 
@@ -962,9 +963,19 @@ struct Plan {
     std::vector<std::string> warnings;
 };
 
+// The data tables of the project (docs/DATA_TABLES.md, "Checks"): the error an export gives when one of them has errors.
+std::optional<Error> data_table_error(const Project& p) {
+    std::vector<ValidationIssue> tableErrors, tableWarnings;
+    assets_detail::check_table_documents(generic(p.dir), tableErrors, tableWarnings);
+    if (tableErrors.empty()) return std::nullopt;
+    return Error{"export: the data tables have " + std::to_string(tableErrors.size()) +
+                     " error(s), the first: " + tableErrors[0].to_string(),
+                 "Run `factoria validate` (or data.check) to list them all, fix them, and export again."};
+}
+
 // With `forExport` the icon of a desktop or iOS export is decoded (it is used right away); a plan alone only checks
 // that its file exists (plan_export runs every few seconds in the editor), with the same error the export would give.
-Result<Plan> make_plan(const ExportOptions& options, bool forExport = false) {
+Result<Plan> make_plan(const ExportOptions& options, bool forExport = false, bool checkTables = false) {
     Plan plan;
     plan.platform = normalize_export_platform(options.platform);
     if (plan.platform.empty())
@@ -994,15 +1005,10 @@ Result<Plan> make_plan(const ExportOptions& options, bool forExport = false) {
         !r.ok())
         return r.error();
     // Data tables (docs/DATA_TABLES.md, "Checks"): a game that ships a table with a bad cell, a row that points at nothing or a
-    // missing asset fails here, with the same errors as `factoria validate`. Not on the editor's plans (they repeat every few seconds).
-    if (forExport) {
-        std::vector<ValidationIssue> tableErrors, tableWarnings;
-        assets_detail::check_table_documents(generic(p.dir), tableErrors, tableWarnings);
-        if (!tableErrors.empty())
-            return err("export: the data tables have " + std::to_string(tableErrors.size()) +
-                           " error(s), the first: " + tableErrors[0].to_string(),
-                       "Run `factoria validate` (or data.check) to list them all, fix them, and export again.");
-    }
+    // missing asset fails here, with the same errors as `factoria validate`. Not on the editor's plans (they repeat every few seconds);
+    // a dry run of project.export checks them (`checkTables`).
+    if (forExport || checkTables)
+        if (auto e = data_table_error(p)) return *e;
     // A release export puts the storage secret into the player slot, which holds a limited length: say it before any work.
     if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true)))
         if (auto secret = project_storage_secret(fs::path_to_utf8(p.dir)); !secret.ok())
@@ -1426,7 +1432,8 @@ Result<ExportPlan> plan_export(const ExportOptions& options) {
 }
 
 Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretScanResult& scan) {
-    auto planned = make_plan(options);
+    // A dry run answers whether the export can run: the data tables count as in a real one (a plan of the editor does not).
+    auto planned = make_plan(options, false, true);
     if (!planned.ok()) return planned.error();
     const Plan& plan = planned.value();
     scan = run_secret_scan(plan.project, scan_output_exclusion(plan.project, plan.outParent, plan.outRoot));

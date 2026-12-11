@@ -55,7 +55,7 @@ void TableUsedByHandle::cancel() {
     state_.reset();
 }
 
-TableUsedByHandle::~TableUsedByHandle() {
+void TableUsedByHandle::stop() {
     if (!state_) return;
     state_->cancel.store(true);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCloseWaitMs);
@@ -63,6 +63,8 @@ TableUsedByHandle::~TableUsedByHandle() {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     state_.reset();  // a scan that outlasted the wait ends by itself: the thread holds its own share of the state
 }
+
+TableUsedByHandle::~TableUsedByHandle() { stop(); }
 
 namespace {
 
@@ -257,6 +259,7 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
     if (play_ != PlayState::Edit) return fail("Stop the game to edit data tables.");
     if (!engine_->commands().has(command))
         return fail(command + " is not available in this build of the engine, so this edit cannot be made here.");
+    stop_used_by_scan();
     const CommandResult r = engine_->commands().call(command, args);
     u.forceCommand.clear();
     u.forceArgs = Json();
@@ -299,9 +302,18 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
     return true;
 }
 
+// The Used by scan reads the project's files from its own thread; a write that replaces one of them while it is open fails on
+// Windows. So an edit first ends the scan; the tab asks for a new one once the table is read again.
+void Editor::stop_used_by_scan() {
+    TableUi& u = table_;
+    if (!u.usedBy.running()) return;
+    u.usedBy.stop();
+    u.usedByAsked = false;
+}
+
 void Editor::table_queue(const std::string& key, const std::string& command, const Json& args,
                          std::function<void()> onOk, const std::string& closePopup, bool closeList) {
-    table_.pending.push_back(TablePending{key, command, args, std::move(onOk), closePopup, closeList});
+    table_.pending.push_back(TablePending{key, command, args, std::move(onOk), closePopup, closeList, table_.path});
 }
 
 // One queued edit per frame, run after the frame drew everything that points into the document.
@@ -311,7 +323,14 @@ void Editor::table_run_pending() {
     TablePending p = std::move(u.pending.front());
     u.pending.erase(u.pending.begin());
     if (!table_edit(p.key, p.command, p.args)) {
-        u.pending.clear();  // the rest were made for the state the refused edit was meant to change
+        // The edits queued after it for the same table were made for the state the refused edit was meant to change: they are
+        // dropped, and the message says how many. Another table's queued edits are not touched.
+        const std::size_t before = u.pending.size();
+        u.pending.erase(
+            std::remove_if(u.pending.begin(), u.pending.end(), [&](const TablePending& q) { return q.path == p.path; }),
+            u.pending.end());
+        if (const std::size_t dropped = before - u.pending.size(); dropped > 0)
+            u.error += std::format(" {} edit(s) not applied.", dropped);
         return;
     }
     if (!p.closePopup.empty()) u.closePopup = p.closePopup;
@@ -319,24 +338,32 @@ void Editor::table_run_pending() {
     if (p.onOk) p.onOk();
 }
 
-// A reload can shift the rows: the edit in progress and the open list belong to a row and a column by name, and are dropped when the
-// document no longer has that row there.
+// A reload can shift the rows: the edit in progress and the open list belong to a row and a column by name, so they follow them to
+// where they are now and are dropped only when the document no longer has that row or that column.
 void Editor::table_validate_edit_state() {
     TableUi& u = table_;
     const TableModel& m = u.model;
-    auto holds = [&](int row, int col, const std::string& rowId, const std::string& colName) {
-        return m.loaded() && row >= 0 && row < m.rows() && col >= 0 && col < m.columns() &&
-               m.doc().rows[std::size_t(row)].id == rowId && m.doc().columns[std::size_t(col)].name == colName;
+    auto follow = [&](int& row, int& col, const std::string& rowId, const std::string& colName) {
+        if (row < 0) return false;
+        if (m.loaded()) {
+            const int newRow = m.doc().row_index(rowId);
+            const int newCol = m.doc().column_index(colName);
+            if (newRow >= 0 && newCol >= 0) {
+                row = newRow;
+                col = newCol;
+                return true;
+            }
+        }
+        row = col = -1;
+        return false;
     };
-    if (u.editRow >= 0 && !holds(u.editRow, u.editColumn, u.editRowId, u.editColumnName)) {
-        u.editRow = u.editColumn = -1;
-        u.colorPending = false;
-    }
-    if (u.listRow >= 0 && !holds(u.listRow, u.listColumn, u.listRowId, u.listColumnName)) u.listRow = u.listColumn = -1;
+    if (u.editRow >= 0 && !follow(u.editRow, u.editColumn, u.editRowId, u.editColumnName)) u.colorPending = false;
+    follow(u.listRow, u.listColumn, u.listRowId, u.listColumnName);
 }
 
 void Editor::table_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$table"];
+    stop_used_by_scan();
     const CommandResult r = engine_->commands().call("data.restore", args);
     if (!r.ok) {
         notify("Could not " + std::string(forward ? "redo" : "undo") +
@@ -1330,17 +1357,22 @@ void Editor::draw_table_panel() {
     else if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
         ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(table_em() * 70, table_em() * 32), ImGuiCond_FirstUseEver);
+    // An edit queued in an earlier frame must not run in a later one that the panel was not drawn or could not edit: the state it
+    // was asked for is gone.
     if (!ImGui::Begin("Table", &showTable_)) {
+        table_.pending.clear();
         ImGui::End();
         return;
     }
     TableUi& u = table_;
     if (!engine_) {
+        u.pending.clear();
         ImGui::TextDisabled("Open a project to edit its data tables.");
         ImGui::End();
         return;
     }
     if (play_ != PlayState::Edit) {
+        u.pending.clear();
         ImGui::TextDisabled(
             "The game is running. Stop it to edit data tables (the running game reads them as they were loaded).");
         ImGui::End();

@@ -945,3 +945,59 @@ TEST_CASE("table: print, unique numbers, format range and the issue cap") {
     CHECK(issues.back().code == "too-many");
     CHECK(issues[999].code == "unknown-row");
 }
+
+TEST_CASE("table: a list of text can be localized, a list of anything else cannot") {
+    const Json col = Json::parse(R"J({"name": "tags", "type": "list", "of": {"type": "text"}, "localized": true})J");
+    auto doc = must_parse(with_row(col, Json::parse(R"J({"id": "a", "tags": ["x", "y"]})J")));
+    CHECK(doc->columns[1].localized);
+    // printed and read back with the key
+    auto json = parse_json(print_table(*doc), "x.json");
+    REQUIRE(json.ok());
+    CHECK((*json)["columns"][1]["localized"] == true);
+    CHECK(must_parse(*json)->columns[1].localized);
+    // an `of` of another kind says why
+    fails_at(with_column(Json::parse(R"J({"name": "n", "type": "list", "of": {"type": "int"}, "localized": true})J")),
+             "/columns/1/localized", "only a text column (or a list of text)");
+    // the item itself takes none
+    fails_at(with_column(Json::parse(R"J({"name": "n", "type": "list", "of": {"type": "text", "localized": true}})J")),
+             "/columns/1/of/localized", "not a setting of a list's `of`");
+}
+
+TEST_CASE("table: a big table parses and validates") {
+    // 20000 rows x 40 columns: the parser and validate_table must not build texts or scan columns per cell
+    Json j = Json::parse(R"J({"format": 1, "name": "big", "columns": [{"name": "id", "type": "id"}], "rows": []})J");
+    for (int c = 0; c < 39; ++c)
+        j["columns"].push_back(Json{{"name", "c" + std::to_string(c)},
+                                    {"type", c % 3 == 0   ? "int"
+                                             : c % 3 == 1 ? "text"
+                                                          : "row"},
+                                    {"table", "big"},
+                                    {"default", c % 3 == 0   ? Json(0)
+                                                : c % 3 == 1 ? Json("")
+                                                             : Json("")}});
+    // `table` is only a row column's key: drop it elsewhere
+    for (int c = 0; c < 39; ++c)
+        if (c % 3 != 2) j["columns"][std::size_t(c + 1)].erase("table");
+    for (int r = 0; r < 20000; ++r) {
+        Json row = Json{{"id", "r" + std::to_string(r)}};
+        for (int c = 0; c < 39; ++c) {
+            if (c % 3 == 0)
+                row["c" + std::to_string(c)] = r % 100;
+            else if (c % 3 == 1)
+                row["c" + std::to_string(c)] = "t";
+            else
+                row["c" + std::to_string(c)] = "r0";
+        }
+        j["rows"].push_back(std::move(row));
+    }
+    auto doc = must_parse(j, "assets/data/big.table.json");
+    CHECK(doc->rows.size() == 20000);
+    CHECK(validate_table(*doc, set_of({doc})).empty());
+    // an error is still reported with its pointer and the row
+    j["rows"][19999]["c2"] = "nope";
+    auto bad = must_parse(j, "assets/data/big.table.json");
+    const auto issues = validate_table(*bad, set_of({bad}));
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].pointer == "/rows/19999/c2");
+    CHECK(issues[0].message.find("row 'r19999', column 'c2': 'nope' is not a row") == 0);
+}

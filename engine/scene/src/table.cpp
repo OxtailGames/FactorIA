@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 
 #include "fa/core/csv.h"
 #include "fa/core/fs.h"
@@ -364,7 +365,10 @@ std::vector<std::string> allowed_keys(TableColumnType t, bool isElement) {
         case TableColumnType::Enum: keys.push_back("values"); break;
         case TableColumnType::Asset: keys.push_back("assetType"); break;
         case TableColumnType::Row: keys.push_back("table"); break;
-        case TableColumnType::List: keys.push_back("of"); break;
+        case TableColumnType::List:
+            keys.push_back("of");
+            if (!isElement) keys.push_back("localized");  // only a list of text can use it: checked with the settings
+            break;
         default: break;
     }
     return keys;
@@ -378,7 +382,7 @@ const char* key_owner(const std::string& key) {
     if (key == "table") return "row";
     if (key == "of") return "list";
     if (key == "expr" || key == "result") return "computed";
-    if (key == "localized") return "text";
+    if (key == "localized") return "text and list-of-text";
     return nullptr;
 }
 
@@ -1043,24 +1047,33 @@ Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::strin
     std::vector<std::string> storedNames;
     for (const TableColumn& c : doc->columns)
         if (c.spec.type != TableColumnType::Computed) storedNames.push_back(c.name);
+    // The columns are looked up by name once per row key, not scanned per row x column; the pointer and "who" texts of a
+    // cell are built only when something is reported (a big table has hundreds of thousands of cells).
+    std::unordered_map<std::string, std::size_t> columnAt;
+    for (std::size_t c = 0; c < nc; ++c) columnAt.emplace(doc->columns[c].name, c);
+    std::vector<const Json*> cellJson(nc, nullptr);
     for (std::size_t r = 0; r < rows->size(); ++r) {
         const Json& rj = (*rows)[r];
-        const std::string rptr = "/rows/" + std::to_string(r);
         TableRow row;
         row.index = int(r);
         row.cells.assign(nc, Json());
         if (!rj.is_object()) {
-            p.err("bad-row", rptr, "a row must be an object, got " + describe_json_value(rj),
+            p.err("bad-row", "/rows/" + std::to_string(r), "a row must be an object, got " + describe_json_value(rj),
                   "Write {\"id\": \"sword\", ...}.");
             doc->rows.push_back(std::move(row));
             continue;
         }
-        if (auto idv = rj.find(doc->columns[0].name); idv != rj.end() && idv->is_string())
-            row.id = idv->get<std::string>();
+        std::fill(cellJson.begin(), cellJson.end(), nullptr);
         for (auto it = rj.begin(); it != rj.end(); ++it) {
-            const int ci = doc->column_index(it.key());
-            if (ci >= 0 && doc->columns[std::size_t(ci)].spec.type != TableColumnType::Computed) continue;
-            if (ci >= 0)
+            auto at = columnAt.find(it.key());
+            if (at != columnAt.end() && !cellJson[at->second]) cellJson[at->second] = &it.value();
+        }
+        if (cellJson[0] && cellJson[0]->is_string()) row.id = cellJson[0]->get<std::string>();
+        for (auto it = rj.begin(); it != rj.end(); ++it) {
+            auto at = columnAt.find(it.key());
+            if (at != columnAt.end() && doc->columns[at->second].spec.type != TableColumnType::Computed) continue;
+            const std::string rptr = "/rows/" + std::to_string(r);
+            if (at != columnAt.end())
                 p.err("computed-written", rptr + "/" + pointer_escape(it.key()),
                       "row '" + row.id + "': '" + it.key() + "' is a computed column and cannot be written",
                       "Remove it: it is calculated from the other columns.", row.id, it.key());
@@ -1072,16 +1085,17 @@ Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::strin
         for (std::size_t c = 0; c < nc; ++c) {
             const TableColumn& col = doc->columns[c];
             if (col.spec.type == TableColumnType::Computed) continue;
-            const std::string cptr = rptr + "/" + pointer_escape(col.name);
-            auto it = rj.find(col.name);
-            const std::string who = "row '" + row.id + "', column '" + col.name + "': ";
-            if (it == rj.end()) {
+            auto cell_ptr = [&] { return "/rows/" + std::to_string(r) + "/" + pointer_escape(col.name); };
+            auto who = [&] { return "row '" + row.id + "', column '" + col.name + "': "; };
+            if (!cellJson[c]) {
                 if (c == 0) {
-                    p.err("missing-id", rptr, "a row needs its id: `" + col.name + "` is missing",
-                          "Add \"" + col.name + "\": \"name\".", row.id, col.name);
+                    p.err("missing-id", "/rows/" + std::to_string(r),
+                          "a row needs its id: `" + col.name + "` is missing", "Add \"" + col.name + "\": \"name\".",
+                          row.id, col.name);
                 } else if (col.required) {
-                    p.err("missing-required", rptr, who + "a value is required and the cell is missing",
-                          "Add \"" + col.name + "\" to the row.", row.id, col.name);
+                    p.err("missing-required", "/rows/" + std::to_string(r),
+                          who() + "a value is required and the cell is missing", "Add \"" + col.name + "\" to the row.",
+                          row.id, col.name);
                 } else {
                     row.cells[c] = column_default(col);
                 }
@@ -1089,13 +1103,13 @@ Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::strin
             }
             Bad bad;
             Json out;
-            if (!convert_cell(col, *it, out, bad)) {
-                p.err(bad.code.c_str(), cptr + bad.sub, who + bad.message, bad.hint, row.id, col.name);
+            if (!convert_cell(col, *cellJson[c], out, bad)) {
+                p.err(bad.code.c_str(), cell_ptr() + bad.sub, who() + bad.message, bad.hint, row.id, col.name);
                 continue;
             }
             if (col.required && (col.spec.type == TableColumnType::Row || col.spec.type == TableColumnType::Asset) &&
                 out.get<std::string>().empty())
-                p.err("missing-required", cptr, who + "a value is required and the cell is empty",
+                p.err("missing-required", cell_ptr(), who() + "a value is required and the cell is empty",
                       "Write the " + std::string(col.spec.type == TableColumnType::Row ? "row id" : "path") + ".",
                       row.id, col.name);
             row.cells[c] = std::move(out);
@@ -1340,33 +1354,45 @@ std::vector<TableIssue> validate_table(const TableDoc& doc, const TableSet& othe
                 did_you_mean(s->table, tableNames), {}, c.name);
     }
 
-    // the cells
+    // the cells (the pointer and "who" texts are built only for a cell that has an error)
+    std::vector<const TableDoc*> targetOf(doc.columns.size(), nullptr);
+    std::vector<bool> checked(doc.columns.size(), false);
+    for (std::size_t ci = 0; ci < doc.columns.size(); ++ci) {
+        const TableColumn& c = doc.columns[ci];
+        if (const TableValueSpec* s = spec_of(c); s && s->type == TableColumnType::Row)
+            targetOf[ci] = lookup_table(doc, others, s->table);
+        checked[ci] =
+            c.spec.type == TableColumnType::List
+                ? c.item.type == TableColumnType::Row || (c.item.type == TableColumnType::Asset && asset_exists)
+                : c.spec.type == TableColumnType::Row || (c.spec.type == TableColumnType::Asset && asset_exists);
+    }
     for (const TableRow& row : doc.rows) {
         for (std::size_t ci = 0; ci < doc.columns.size() && ci < row.cells.size(); ++ci) {
+            if (!checked[ci]) continue;
             const TableColumn& c = doc.columns[ci];
             const Json& cell = row.cells[ci];
             if (cell.is_null()) continue;
-            const std::string cptr = "/rows/" + std::to_string(row.index) + "/" + pointer_escape(c.name);
-            const std::string who = "row '" + row.id + "', column '" + c.name + "': ";
-            auto check_one = [&](const TableValueSpec& s, const Json& v, const std::string& ptr) {
+            auto check_one = [&](const TableValueSpec& s, const Json& v, auto&& pointer) {
                 if (!v.is_string() || v.get_ref<const std::string&>().empty()) return;
                 const std::string& t = v.get_ref<const std::string&>();
+                auto who = [&] { return "row '" + row.id + "', column '" + c.name + "': "; };
                 if (s.type == TableColumnType::Row) {
-                    const TableDoc* target = lookup_table(doc, others, s.table);
+                    const TableDoc* target = targetOf[ci];
                     if (target && !target->find_row(t))
-                        add("unknown-row", ptr, who + "'" + t + "' is not a row of table '" + s.table + "'",
+                        add("unknown-row", pointer(), who() + "'" + t + "' is not a row of table '" + s.table + "'",
                             did_you_mean(t, ids_of(*target)), row.id, c.name);
                 } else if (s.type == TableColumnType::Asset && asset_exists && !asset_exists(t)) {
-                    add("asset-not-found", ptr, who + "asset not found: '" + t + "'",
+                    add("asset-not-found", pointer(), who() + "asset not found: '" + t + "'",
                         "Check the path, or import the file into the project.", row.id, c.name);
                 }
             };
+            auto cell_ptr = [&] { return "/rows/" + std::to_string(row.index) + "/" + pointer_escape(c.name); };
             if (c.spec.type == TableColumnType::List) {
                 if (cell.is_array())
                     for (std::size_t k = 0; k < cell.size(); ++k)
-                        check_one(c.item, cell[k], cptr + "/" + std::to_string(k));
+                        check_one(c.item, cell[k], [&] { return cell_ptr() + "/" + std::to_string(k); });
             } else {
-                check_one(c.spec, cell, cptr);
+                check_one(c.spec, cell, cell_ptr);
             }
         }
     }
@@ -1677,7 +1703,8 @@ Result<std::vector<TableRow>> table_from_csv(const TableDoc& schema, std::string
                                       kTableMaxRows),
                           "Split it into several tables.");
     std::vector<TableRow> out;
-    std::map<std::string, int> ids;  // id -> CSV line
+    std::map<std::string, int> ids;                             // id -> CSV line
+    std::map<std::size_t, std::map<std::string, int>> uniques;  // unique column -> value -> CSV line of its first row
     for (std::size_t r = 1; r < parsed->rows.size(); ++r) {
         const CsvRow& line = parsed->rows[r];
         TableRow row;
@@ -1734,6 +1761,20 @@ Result<std::vector<TableRow>> table_from_csv(const TableDoc& schema, std::string
             return make_error(
                 std::format("{}: line {}: the id '{}' is already used on line {}", name, line.line, row.id, it->second),
                 "Row ids are unique in a table.");
+        for (std::size_t c = 1; c < schema.columns.size(); ++c) {
+            const TableColumn& col = schema.columns[c];
+            const Json& cell = row.cells[c];
+            if (!col.unique || !mapped.count(int(c)) || cell.is_null()) continue;
+            if (cell.is_string() && cell.get_ref<const std::string&>().empty()) continue;
+            // the same key as the parser's check: numbers compare as numbers, everything else as its JSON text
+            const std::string key = cell.is_number() ? "n" + double_text(cell.get<double>()) : cell.dump();
+            if (auto [it, inserted] = uniques[c].emplace(key, line.line); !inserted)
+                return make_error(
+                    std::format("{}: line {}, column '{}': {} is also the value on line {}, and the column "
+                                "is `unique`",
+                                name, line.line, col.name, describe_json_value(cell), it->second),
+                    "Change one of the values, or remove `unique` from the column.");
+        }
         out.push_back(std::move(row));
     }
     return out;

@@ -4,6 +4,7 @@
 
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
+#include "fa/tooling/secret_scan.h"
 #include "fa/tooling/validate.h"
 #include "test_helpers.h"
 
@@ -96,4 +97,44 @@ TEST_CASE("export refuses a game whose tables have errors") {
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("data tables") != std::string::npos);
     CHECK(r.error().message.find("/rows/0/hp") != std::string::npos);
+}
+
+TEST_CASE("project.export dryRun checks the data tables like the export does") {
+    Project p;
+    p.file("assets/data/bad.table.json",
+           R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"}],
+        "rows":[{"id":"orc","hp":"many"}]})");
+    ExportOptions o;
+    o.projectDir = p.dir;
+    o.platform = "linux";
+    o.outDir = p.tmp.sub("out");
+    SecretScanResult scan;
+    auto r = plan_export_with_scan(o, scan);  // what the dryRun of project.export calls
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("data tables") != std::string::npos);
+    CHECK(r.error().message.find("/rows/0/hp") != std::string::npos);
+    auto plan = plan_export(o);  // the plan of the editor does not run the check
+    CHECK((plan.ok() || plan.error().message.find("data tables") == std::string::npos));
+}
+
+TEST_CASE("validate: a localized cell with no translation key in a language other than the default is a warning, never "
+          "an error") {
+    Project p;
+    auto project = parse_json(fs::read_text(p.dir + "/factoria.json").value());
+    REQUIRE(project.ok());
+    (*project)["localization"] = Json{{"defaultLanguage", "en"}, {"languages", Json::array({"en", "es"})}};
+    p.file("factoria.json", project->dump(2));
+    p.file("locales/en.json", R"({"$name":"English"})");
+    p.file("locales/es.json", R"({"$name":"Espanol","data":{"items":{"sword":{"name":"Espada"}}}})");
+    p.file("assets/data/items.table.json",
+           R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"name","type":"text","localized":true},
+        {"name":"tips","type":"list","of":{"type":"text"},"localized":true}],
+        "rows":[{"id":"sword","name":"Sword","tips":[]},{"id":"potion","name":"Potion","tips":["Drink"]}]})");
+    const ValidationReport r = validate_project(p.dir);
+    for (const auto& e : r.errors) CHECK_MESSAGE(e.file != "assets/data/items.table.json", e.to_string());
+    const ValidationIssue* name = find(r.warnings, "assets/data/items.table.json", "data.items.potion.name");
+    REQUIRE(name);
+    CHECK(name->message.find("'es'") != std::string::npos);
+    CHECK(find(r.warnings, "assets/data/items.table.json", "data.items.potion.tips.1"));
+    CHECK_FALSE(find(r.warnings, "assets/data/items.table.json", "data.items.sword.name"));  // translated
 }

@@ -151,6 +151,13 @@ struct Engine::Impl {
     struct DataFileProbe {
         std::function<std::int64_t(const std::string&)> modified_time, file_size;
         std::function<bool(const std::string&)> exists;
+        // A table file with no time is an asset of an APK (true: read once, never asked again). Elsewhere a file whose time
+        // cannot be read (a failed stat) is looked at again at the next look. Android only by default; a test may set it.
+#if defined(__ANDROID__)
+        bool noTimeAssets = true;
+#else
+        bool noTimeAssets = false;
+#endif
     } dataProbe;
     // Engine::invalidate_data_tables bumps it: the next data command looks at every table file again.
     std::uint64_t dataGeneration = 0;
@@ -464,8 +471,9 @@ void register_dialogue_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.start, .advance, .choose, ...; fills dialogueHost
 // What a look at a data table file decides (data_commands.cpp; public for tests). `last` is what the previous read saw. Gone: the
-// file is not there any more. A file with no time (`mtime` -1: an asset of an Android APK, which never changes) that was
-// read once is Unchanged, and the data commands do not ask the file system anything about it again (no time, no size, no exists). Otherwise a new time or size is Reread, and so is a file whose time is within two
+// file is not there any more. On Android (`noTimeAssets`) a file with no time (`mtime` -1: an asset of an APK, which never changes)
+// that was read once is Unchanged, and the data commands do not ask the file system anything about it again (no time, no size,
+// no exists); on the other systems a file with no time is a stat that failed, and it is Reread at every look. Otherwise a new time or size is Reread, and so is a file whose time is within two
 // seconds of now (either side: a clock that is ahead or behind) until its text was found equal once for that time, because file
 // times step ~15 ms on Windows and a second edit of the same size can keep the same time.
 struct DataFileStamp {
@@ -475,7 +483,7 @@ struct DataFileStamp {
 };
 enum class DataFileLook { Unchanged, Reread, Gone };
 DataFileLook data_file_look(bool present, std::int64_t mtime, std::int64_t size, std::int64_t nowNs,
-                            const DataFileStamp& last);
+                            const DataFileStamp& last, bool noTimeAssets);
 
 void register_data_commands(
     Engine& engine,

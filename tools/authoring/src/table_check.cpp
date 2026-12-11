@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_set>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -150,9 +151,119 @@ void asset_kind_issues(const TableDoc& doc, std::vector<TableProjectIssue>& out)
     }
 }
 
+bool is_localized(const TableColumn& c) {
+    return c.localized && (c.spec.type == TableColumnType::Text ||
+                           (c.spec.type == TableColumnType::List && c.item.type == TableColumnType::Text));
+}
+
+constexpr int kMaxListedMissing = 100;
+
+// The names of one language file, or why it cannot be used (a missing file has neither: it is no problem here).
+struct LocaleNames {
+    std::string tag, path, problem;
+    bool exists = false;
+    std::unordered_set<std::string> names;
+};
+
+LocaleNames read_locale_names(const std::string& tag) {
+    LocaleNames f;
+    f.tag = tag;
+    f.path = "locales/" + tag + ".json";
+    f.exists = fs::exists(f.path);
+    if (!f.exists) return f;
+    auto bytes = fs::read_bytes(f.path);
+    if (!bytes.ok()) {
+        f.problem = bytes.error().message;
+        return f;
+    }
+    std::string body(bytes->begin(), bytes->end());
+    if (starts_with(body, "\xEF\xBB\xBF")) body.erase(0, 3);
+    auto j = parse_json(body, f.path);
+    if (!j.ok())
+        f.problem = j.error().message;
+    else if (!j->is_object())
+        f.problem = "the file is not a JSON object";
+    else
+        index_locale_names(*j, "", f.names);
+    return f;
+}
+
+// The warnings `missing-localization`: a localized cell with text and no key in the string table of a language other than the
+// default one. Lists up to kMaxListedMissing and a last warning that counts the rest; returns how many cells lack a key.
+int missing_localization(const TableLocalization& loc, const std::vector<std::string>& files,
+                         const std::map<std::string, TableFile>& loaded, std::vector<TableProjectIssue>& out) {
+    auto warn = [&](std::string file, std::string pointer, std::string row, std::string column, const char* code,
+                    std::string message, std::string hint) {
+        out.push_back({std::move(file), std::move(pointer), std::move(row), std::move(column), false, code,
+                       std::move(message), std::move(hint)});
+    };
+    std::vector<LocaleNames> locales;
+    for (const std::string& tag : loc.languages) locales.push_back(read_locale_names(tag));
+    // a file that cannot be used is a warning, never a failure of the check
+    for (const LocaleNames& lf : locales)
+        if (lf.exists && !lf.problem.empty())
+            warn(lf.path, "", "", "", "locale-unreadable",
+                 "'" + lf.path + "' could not be used (" + lf.problem + "), so the translations of language '" +
+                     lf.tag + "' were not checked.",
+                 "Fix the language file (factoria validate lists the problem).");
+    int total = 0;
+    for (const std::string& file : files) {
+        const auto found = loaded.find(file);
+        if (found == loaded.end() || !found->second.doc) continue;
+        const TableDoc& doc = *found->second.doc;
+        for (std::size_t ci = 0; ci < doc.columns.size(); ++ci) {
+            const TableColumn& c = doc.columns[ci];
+            if (!is_localized(c)) continue;
+            for (const TableRow& row : doc.rows) {
+                const Json& cell = ci < row.cells.size() && !row.cells[ci].is_null() ? row.cells[ci] : c.defaultValue;
+                std::vector<std::pair<std::string, std::string>> keys;  // key, pointer
+                const std::string ptr = "/rows/" + std::to_string(row.index) + "/" + c.name;
+                if (c.spec.type == TableColumnType::List) {
+                    if (cell.is_array())
+                        for (std::size_t k = 0; k < cell.size(); ++k)
+                            if (cell[k].is_string() && !cell[k].get<std::string>().empty())
+                                keys.push_back({table_text_key(doc.name, row.id, c.name, int(k) + 1),
+                                                ptr + "/" + std::to_string(k)});
+                } else if (cell.is_string() && !cell.get<std::string>().empty()) {
+                    keys.push_back({table_text_key(doc.name, row.id, c.name), ptr});
+                }
+                for (const auto& [key, pointer] : keys)
+                    for (const LocaleNames& lf : locales) {
+                        if (lf.tag == loc.defaultLanguage || (lf.exists && lf.problem.empty() && lf.names.count(key)))
+                            continue;
+                        if (lf.exists && !lf.problem.empty()) continue;  // the file itself is the problem (validate)
+                        if (++total > kMaxListedMissing) continue;
+                        warn(file, pointer, row.id, c.name, "missing-localization",
+                             "row '" + row.id + "', column '" + c.name + "': no translation for the key '" + key +
+                                 "' in language '" + lf.tag + "' (" + lf.path + ").",
+                             "Add the key to " + lf.path +
+                                 " (i18n.import fills many at once); until then the game shows the default language's "
+                                 "text.");
+                    }
+            }
+        }
+    }
+    if (total > kMaxListedMissing)
+        warn("", "", "", "", "missing-localization",
+             "and " + std::to_string(total - kMaxListedMissing) + " more cells without a translation are not listed.",
+             "Fix the listed ones, or run i18n.state for the counts per language.");
+    return total;
+}
+
 }  // namespace
 
-TableProjectCheck check_table_project(const std::vector<std::string>& only) {
+void index_locale_names(const Json& node, const std::string& prefix, std::unordered_set<std::string>& names) {
+    for (auto it = node.begin(); it != node.end(); ++it) {
+        if (!it.key().empty() && it.key()[0] == '$') continue;
+        const std::string name = prefix.empty() ? it.key() : prefix + "." + it.key();
+        for (std::size_t at = name.find('.'); at != std::string::npos; at = name.find('.', at + 1))
+            names.insert(name.substr(0, at));
+        names.insert(name);
+        if (it->is_object()) index_locale_names(*it, name, names);
+    }
+}
+
+TableProjectCheck check_table_project(const std::vector<std::string>& only, const TableLocalization* localization) {
     TableProjectCheck result;
     const std::vector<std::string> all = list_table_files();
     std::vector<std::string> files = only.empty() ? all : only;
@@ -171,21 +282,28 @@ TableProjectCheck check_table_project(const std::vector<std::string>& only) {
         if (!loaded.count(f)) loaded.emplace(f, read_table_file(f));
 
     // Names: two files with one stem (the key of the commands) and two tables with one name (the key of `row` columns).
+    // A collision is reported on the file that was asked, whichever of the two it is (the first or the later one).
     std::map<std::string, std::string> stems, names;
+    auto is_asked = [&](const std::string& f) { return std::find(files.begin(), files.end(), f) != files.end(); };
     for (const std::string& f : all) {
         const std::string stem = to_lower(table_stem(f));
-        const bool asked = std::find(files.begin(), files.end(), f) != files.end();
-        if (auto [it, fresh] = stems.emplace(stem, f); !fresh && asked)
-            result.issues.push_back({f, "", "", "", true, "stem-collision",
-                                     "'" + f + "' and '" + it->second + "' have the same file name, so '" +
-                                         table_stem(f) + "' would name both.",
+        if (auto [it, fresh] = stems.emplace(stem, f); !fresh && (is_asked(f) || is_asked(it->second))) {
+            const std::string& on = is_asked(f) ? f : it->second;
+            const std::string& other = is_asked(f) ? it->second : f;
+            result.issues.push_back({on, "", "", "", true, "stem-collision",
+                                     "'" + on + "' and '" + other + "' have the same file name, so '" + table_stem(on) +
+                                         "' would name both.",
                                      "Rename one of the files: a table is found by its file name (ignoring case)."});
+        }
         const auto& tf = loaded.at(f);
         if (!tf.doc) continue;
-        if (auto [it, fresh] = names.emplace(tf.doc->name, f); !fresh && asked)
-            result.issues.push_back({f, "/name", "", "", true, "duplicate-name",
-                                     "the table name '" + tf.doc->name + "' is also used by '" + it->second + "'.",
+        if (auto [it, fresh] = names.emplace(tf.doc->name, f); !fresh && (is_asked(f) || is_asked(it->second))) {
+            const std::string& on = is_asked(f) ? f : it->second;
+            const std::string& other = is_asked(f) ? it->second : f;
+            result.issues.push_back({on, "/name", "", "", true, "duplicate-name",
+                                     "the table name '" + tf.doc->name + "' is also used by '" + other + "'.",
                                      "Table names are unique in a project: change `name` in one of them."});
+        }
     }
 
     for (const std::string& f : files) {
@@ -199,6 +317,8 @@ TableProjectCheck check_table_project(const std::vector<std::string>& only) {
             result.issues.push_back(from_issue(i, f));
         asset_kind_issues(*tf.doc, result.issues);
     }
+    if (localization && !localization->languages.empty())
+        result.missingLocalization = missing_localization(*localization, files, loaded, result.issues);
     return result;
 }
 

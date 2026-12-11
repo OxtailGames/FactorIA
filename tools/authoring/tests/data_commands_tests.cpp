@@ -289,6 +289,11 @@ TEST_CASE("data.import_csv refuses duplicates in a unique column and bad cells; 
     f.p.put("design/dup.csv", "id,tag\na1,same\na2,same\n");
     auto dup = f.call("data.import_csv", Json{{"table", "items"}, {"file", "design/dup.csv"}, {"mode", "replace"}});
     CHECK_FALSE(dup.ok);
+    // names both lines, before anything is written
+    const std::string dupMessage = dup.error["message"].get<std::string>();
+    CHECK_MESSAGE(dupMessage.find("line 3") != std::string::npos, dupMessage);
+    CHECK_MESSAGE(dupMessage.find("line 2") != std::string::npos, dupMessage);
+    CHECK_MESSAGE(dupMessage.find("tag") != std::string::npos, dupMessage);
     f.p.put("design/bad.csv", "id,price\na1,abc\n");
     auto bad = f.call("data.import_csv", Json{{"table", "items"}, {"file", "design/bad.csv"}, {"mode", "merge"}});
     CHECK_FALSE(bad.ok);
@@ -501,8 +506,7 @@ TEST_CASE("data.set_column converts a whole number to text and a whole float to 
     f.p.put("assets/data/t.table.json",
             R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"a","type":"number"},
         {"name":"b","type":"int"}],"rows":[{"id":"x","a":3,"b":4},{"id":"y","a":2.5,"b":5}]})");
-    auto toInt = f.call("data.set_column",
-                        Json{{"table", "t"}, {"column", "a"}, {"spec", Json{{"type", "int"}}}, {"convert", true}});
+    auto toInt = f.call("data.set_column", Json{{"table", "t"}, {"column", "a"}, {"spec", Json{{"type", "int"}}}});
     REQUIRE_FALSE(toInt.ok);  // 2.5 does not convert
     REQUIRE(toInt.error["data"]["cells"].size() == 1);
     CHECK(toInt.error["data"]["cells"][0]["row"] == "y");
@@ -814,8 +818,78 @@ TEST_CASE("data.set_column that stops a column being localized lists its transla
     REQUIRE(r.result.contains("orphanKeys"));
     CHECK(r.result["orphanKeys"][0]["key"] == "data.items.sword.name");
     CHECK(r.result["orphanKeyCount"] == 1);
+}
+
+TEST_CASE("data.set_column that turns a localized column into another type lists its translations as orphanKeys") {
+    Fixture f(kLocProject);
+    f.p.put("assets/data/items.table.json",
+            R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"name","type":"text","localized":true}],
+    "rows":[{"id":"sword"},{"id":"potion"}]})");
+    f.p.put("locales/es.json", R"({"data":{"items":{"sword":{"name":"Siete"}}}})");
     auto t = f.call("data.set_column", Json{{"table", "items"}, {"column", "name"}, {"spec", Json{{"type", "int"}}}});
-    CHECK_FALSE(t.result.contains("orphanKeys"));  // no longer localized: nothing more to list
+    REQUIRE_MESSAGE(t.ok, t.error.dump());
+    REQUIRE(t.result.contains("orphanKeys"));  // an int is no longer read through the locale
+    CHECK(t.result["orphanKeys"][0]["key"] == "data.items.sword.name");
+    CHECK(t.result["orphanKeyCount"] == 1);
+}
+
+TEST_CASE("a table with no localized column never reads the language files, so a broken one is no warning there") {
+    Fixture f(kLocProject);
+    f.tables();
+    f.p.put("locales/es.json", "{ not json");
+    auto sc = f.call("data.set_column", Json{{"table", "items"}, {"column", "price"}, {"spec", Json{{"min", 1}}}});
+    REQUIRE_MESSAGE(sc.ok, sc.error.dump());
+    CHECK_FALSE(sc.result.contains("warnings"));
+    auto rc = f.call("data.remove_column", Json{{"table", "items"}, {"column", "tag"}});
+    REQUIRE_MESSAGE(rc.ok, rc.error.dump());
+    CHECK_FALSE(rc.result.contains("warnings"));
+    auto rm = f.call("data.remove", Json{{"table", "items"}, {"row", "sword"}});
+    REQUIRE_MESSAGE(rm.ok, rm.error.dump());
+    CHECK_FALSE(rm.result.contains("warnings"));
+}
+
+TEST_CASE("data.check {table} reports two tables with one name whichever of the two files is asked") {
+    Fixture f;
+    f.tables();
+    f.p.put("assets/data/other.table.json",
+            R"({"format":1,"name":"loot","columns":[{"name":"id","type":"id"}],"rows":[]})");
+    for (const char* asked : {"loot", "other"}) {
+        auto r = f.call("data.check", Json{{"table", asked}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        bool found = false;
+        for (const Json& e : r.result["errors"]) found = found || e["code"] == "duplicate-name";
+        CHECK_MESSAGE(found, asked);
+        CHECK_MESSAGE(r.result["ok"] == false, asked);
+    }
+    auto none = f.call("data.check", Json{{"table", "items"}});  // a table with no part in it
+    REQUIRE(none.ok);
+    CHECK(none.result["ok"] == true);
+}
+
+TEST_CASE(
+    "data.export_csv refuses a file that exists and is not UTF-8 (its undo could not be kept) and writes nothing") {
+    Fixture f;
+    f.tables();
+    const std::string legacy = "id;name\n"
+                               "caf\xE9;1\n";  // Windows-1252: not valid UTF-8
+    f.p.put("design/items.csv", legacy);
+    auto r = f.call("data.export_csv", Json{{"table", "items"}, {"file", "design/items.csv"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error["message"].get<std::string>().find("not UTF-8") != std::string::npos);
+    CHECK(f.p.get("design/items.csv") == legacy);
+    // data.restore of such a file is refused for the same reason
+    auto rs =
+        f.call("data.restore", Json{{"files", Json::array({Json{{"path", "design/items.csv"}, {"text", "id\n"}}})}});
+    CHECK_FALSE(rs.ok);
+    CHECK(f.p.get("design/items.csv") == legacy);
+}
+
+TEST_CASE("data.restore takes the extension .json exactly: locales/es.JSON is not a language file") {
+    Fixture f(kLocProject);  // no locales/es.json yet: a file system that folds case must not map the path onto one
+    auto r = f.call("data.restore", Json{{"files", Json::array({Json{{"path", "locales/es.JSON"}, {"text", "{}"}}})}});
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(f.p.has("locales/es.json"));
+    CHECK(f.call("data.restore", Json{{"files", Json::array({Json{{"path", "locales/es.json"}, {"text", "{}"}}})}}).ok);
 }
 
 TEST_CASE("a language file that cannot be used is a warning in data.check and never fails a remove that was written") {

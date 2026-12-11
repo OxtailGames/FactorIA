@@ -488,7 +488,7 @@ Command make_api_command() {
             auto session = open_tool_session(ctx, Gfx::None);
             Session& s = *session;
             if (a.has("dts")) {
-                text = export_typescript(s.engine().scripts());
+                text = export_typescript(s.engine().scripts(), s.scratch() ? "" : s.project_dir());
                 if (out.empty() && !s.scratch() && a.has("project"))
                     out = (fsys::path(s.project_dir()) / "types" / "factoria.d.ts").string();
             } else if (a.has("json")) {

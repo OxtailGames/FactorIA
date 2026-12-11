@@ -372,6 +372,7 @@ TEST_CASE("data: a file with no time that was read once is never asked about aga
     p.start(false);
     int calls = 0;
     Engine::Impl::DataFileProbe& probe = p.engine.runtime_impl().dataProbe;
+    probe.noTimeAssets = true;  // the platform default on Android only
     probe.modified_time = [&](const std::string&) -> std::int64_t {
         ++calls;
         return -1;
@@ -418,31 +419,52 @@ TEST_CASE("data: what a look at a table file decides (an APK asset has no time a
     const std::int64_t s = 1'000'000'000LL, now = 1000 * s;
     DataFileStamp last;
     // Never read: read it. Not there: gone.
-    CHECK(data_file_look(true, 5 * s, 10, now, last) == DataFileLook::Reread);
-    CHECK(data_file_look(false, 5 * s, 10, now, last) == DataFileLook::Gone);
+    CHECK(data_file_look(true, 5 * s, 10, now, last, true) == DataFileLook::Reread);
+    CHECK(data_file_look(false, 5 * s, 10, now, last, true) == DataFileLook::Gone);
     last.read = true;
     last.mtime = 5 * s;
     last.size = 10;
-    CHECK(data_file_look(true, 5 * s, 10, now, last) == DataFileLook::Unchanged);  // old and the same
-    CHECK(data_file_look(true, 6 * s, 10, now, last) == DataFileLook::Reread);     // a new time
-    CHECK(data_file_look(true, 5 * s, 11, now, last) == DataFileLook::Reread);     // a new size
-    CHECK(data_file_look(false, 5 * s, 10, now, last) == DataFileLook::Gone);
+    CHECK(data_file_look(true, 5 * s, 10, now, last, true) == DataFileLook::Unchanged);  // old and the same
+    CHECK(data_file_look(true, 6 * s, 10, now, last, true) == DataFileLook::Reread);     // a new time
+    CHECK(data_file_look(true, 5 * s, 11, now, last, true) == DataFileLook::Reread);     // a new size
+    CHECK(data_file_look(false, 5 * s, 10, now, last, true) == DataFileLook::Gone);
     // Recent: compared by content until found equal once for that time.
     last.mtime = now - s / 2;
-    CHECK(data_file_look(true, now - s / 2, 10, now, last) == DataFileLook::Reread);
+    CHECK(data_file_look(true, now - s / 2, 10, now, last, true) == DataFileLook::Reread);
     last.contentSeen = true;
-    CHECK(data_file_look(true, now - s / 2, 10, now, last) == DataFileLook::Unchanged);
+    CHECK(data_file_look(true, now - s / 2, 10, now, last, true) == DataFileLook::Unchanged);
     // A time in the future (a file from another machine) is not compared forever.
     DataFileStamp future{true, now + 30 * s, 10, false};
-    CHECK(data_file_look(true, now + 30 * s, 10, now, future) == DataFileLook::Unchanged);
+    CHECK(data_file_look(true, now + 30 * s, 10, now, future, true) == DataFileLook::Unchanged);
     DataFileStamp nearFuture{true, now + s, 10, false};
-    CHECK(data_file_look(true, now + s, 10, now, nearFuture) == DataFileLook::Reread);
+    CHECK(data_file_look(true, now + s, 10, now, nearFuture, true) == DataFileLook::Reread);
     // No time (Android: fs::modified_time is -1 for every asset): present and read once = unchanged, however often it is asked.
     DataFileStamp apk{true, -1, 10, false};
-    CHECK(data_file_look(true, -1, 10, now, apk) == DataFileLook::Unchanged);
-    CHECK(data_file_look(true, -1, -1, now, apk) == DataFileLook::Unchanged);
-    CHECK(data_file_look(true, -1, 10, now, DataFileStamp{}) == DataFileLook::Reread);  // the first read
-    CHECK(data_file_look(false, -1, -1, now, apk) == DataFileLook::Gone);  // a real disappearance still drops it
+    CHECK(data_file_look(true, -1, 10, now, apk, true) == DataFileLook::Unchanged);
+    CHECK(data_file_look(true, -1, -1, now, apk, true) == DataFileLook::Unchanged);
+    CHECK(data_file_look(true, -1, 10, now, DataFileStamp{}, true) == DataFileLook::Reread);  // the first read
+    CHECK(data_file_look(false, -1, -1, now, apk, true) == DataFileLook::Gone);  // a real disappearance still drops it
+    // Anywhere else a time of -1 on a present file is a stat that failed: every look reads it again.
+    CHECK(data_file_look(true, -1, 10, now, apk, false) == DataFileLook::Reread);
+    CHECK(data_file_look(true, -1, -1, now, apk, false) == DataFileLook::Reread);
+    CHECK(data_file_look(false, -1, -1, now, apk, false) == DataFileLook::Gone);
+}
+
+TEST_CASE("data: on a desktop a file whose time cannot be read is looked at again") {
+    Project p;
+    p.start(false);
+    Engine::Impl::DataFileProbe& probe = p.engine.runtime_impl().dataProbe;
+    probe.noTimeAssets = false;
+    // the stat fails (-1) while the file is there and has the same size as before
+    probe.modified_time = [](const std::string&) -> std::int64_t { return -1; };
+    probe.exists = [](const std::string&) { return true; };
+    CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 500);
+    Json items = Json::parse(kItems);
+    items["rows"][2]["price"] = 501;  // the same size
+    p.rewrite("assets/data/items.table.json", items.dump(), 30);
+    p.engine.step(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 501);
 }
 
 TEST_CASE("data script API: table handle, rows, query, find, column and the one-cell form") {

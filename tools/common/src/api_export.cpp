@@ -15,6 +15,7 @@
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
 #include "fa/core/reflect.h"
+#include "fa/authoring/table_check.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/script/script.h"
@@ -262,6 +263,13 @@ std::string export_typescript(const ScriptSystem& scripts) {
         std::string v = api_since(section, key);
         return v == "0.1.0" ? std::string() : v;
     });
+}
+
+std::string export_typescript(const ScriptSystem& scripts, const std::string& projectDir) {
+    std::string text = export_typescript(scripts);
+    if (projectDir.empty()) return text;
+    tooling_detail::ProjectRootScope scope(projectDir);
+    return text + table_typings();
 }
 
 std::string export_components_markdown() {

@@ -4664,7 +4664,7 @@ Write a table as a CSV file a spreadsheet opens.
 
 Capabilities: read, writeProject
 
-Writes `file` (a .csv path inside the project): the first row holds the column names, then one row per table row; a list cell is its elements joined by `|`, a bool is true or false, a color its #hex (docs/DATA_TABLES.md, section 7). Computed columns are left out unless `includeComputed` is true (then data.import_csv cannot read the file back). The file is written with a byte-order mark and CRLF line ends, which Excel and LibreOffice expect. The table must be valid. Result: {path, file, rows, columns: [names], undo}. Example: data.export_csv {"table":"items","file":"design/items.csv"}
+Writes `file` (a .csv path inside the project): the first row holds the column names, then one row per table row; a list cell is its elements joined by `|`, a bool is true or false, a color its #hex (docs/DATA_TABLES.md, section 7). Computed columns are left out unless `includeComputed` is true (then data.import_csv cannot read the file back). The file, and the one it replaces, are at most 8 MiB (the undo holds the whole text): above it the export is refused and writes nothing. The file is written with a byte-order mark and CRLF line ends, which Excel and LibreOffice expect. The table must be valid. Result: {path, file, rows, columns: [names], undo}. Example: data.export_csv {"table":"items","file":"design/items.csv"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

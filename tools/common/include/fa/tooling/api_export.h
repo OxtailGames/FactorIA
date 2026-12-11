@@ -33,6 +33,10 @@ void install_deprecations(bool reload = false);
 Json deprecation_json(std::string_view section, std::string_view key);
 // The types/factoria.d.ts text with @since tags on components, fields and script exports added after 0.1.0.
 std::string export_typescript(const ScriptSystem& scripts);
+// The same, plus the typed rows of the data tables of the project in `projectDir` (a `DataTableRows` entry per table, see
+// table_typings in fa/authoring/table_check.h): what `factoria api --dts --project`, `factoria validate --fix-types` and a new
+// project write into types/factoria.d.ts. A project with no table gets the text of the overload above.
+std::string export_typescript(const ScriptSystem& scripts, const std::string& projectDir);
 
 Json export_components_json();  // TypeRegistry::global().describe_all() (built-ins registered first)
 std::string export_components_markdown();

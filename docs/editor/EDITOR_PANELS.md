@@ -362,8 +362,13 @@ the column (no scripts, no scenes). When another table's computed column reads i
 message with the list of those columns and **Do it anyway**, which repeats the command with `force`. When a computed column of the
 same table reads it, `force` cannot help (the table would not be valid): the panel shows the refusal and offers nothing. Every
 edit, the column ones too, runs after the frame has been drawn, once per frame, because the command reads the file again and
-replaces what the grid was drawing; a refusal or a success is shown in the frame after the click. The Used by list is marked stale
-after an edit and scanned again when you look at it.
+replaces what the grid was drawing; a refusal or a success is shown in the frame after the click. When an edit is refused, the edits
+queued behind it for the same table are dropped (they were made for the state the refused one should have changed) and the message
+ends with "N edit(s) not applied."; a queued edit is also dropped when the panel is closed or collapsed, no project is open or the
+game plays before it runs. An edit in progress (a cell, the list popup) follows its row and column by name when the file is read
+again and rows move; it is dropped only when the row or the column is gone. An edit first ends a Used by scan that is still reading
+the project (Windows cannot replace a file that is open), and the list is marked stale after an edit and scanned again when you look
+at it.
 
 While the game plays the panel shows a note instead of the grid and edits nothing: stop the game to edit.
 

@@ -1644,7 +1644,8 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     assets_detail::check_vfx_documents(c.dir, c.report.errors, c.report.warnings, c.vfxEffects);
     assets_detail::check_timeline_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_dialogue_documents(c.dir, c.report.errors, c.report.warnings);
-    assets_detail::check_table_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_table_documents(c.dir, c.report.errors, c.report.warnings,
+                                         c.projectFileRead && c.localization.ok() ? &c.localization.settings : nullptr);
 
     // String tables, the `key`s scenes use, and whether the fonts have a glyph for every character (not with a broken section).
     if (c.projectFileRead && c.localization.ok())

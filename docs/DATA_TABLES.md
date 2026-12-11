@@ -140,7 +140,12 @@ referenced row's id: `data.table("loot").get(item.drops[0])` follows it. A `list
 `"#ff3344"`. In the typings a row is `DataRow` (an object with any column); a game that wants named fields adds them in a
 `.d.ts` of its own, outside the generated `types/factoria.d.ts`:
 `declare module "factoria" { interface DataTableRows { items: { id: string; name: string; price: number } } }` makes
-`data.table("items")` a `DataTable` of that row type. `get` answers `null` for a row that does not exist; a table, column or row that is named wrongly anywhere else
+`data.table("items")` a `DataTable` of that row type. You rarely write that: `factoria api --dts --project .` (and `factoria validate --fix-types`,
+and a new project) already appends a `DataTableRows` entry for every table of the project to `types/factoria.d.ts`: a column is
+`string`, `number`, `boolean`, the union of an enum's values (`"common" | "rare"`) or an array for a list, and a computed column has its
+result type; the table's and the columns' `doc` become JSDoc. Tables are sorted by name; a file that does not parse, or a second
+table with a name that is taken, is left out with a `// skipped:` comment. Regenerate after a table's columns change. Declaring the same
+table again in a `.d.ts` of your own is an error (two types for one name), so edit the table instead. `get` answers `null` for a row that does not exist; a table, column or row that is named wrongly anywhere else
 throws with the names that exist and a "did you mean". Every call reads the table as it is now, so keep ids, not rows,
 across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through the command: in
 code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. `find` compares
@@ -191,14 +196,15 @@ data.<table>.<id>.<column>        e.g. data.items.sword.name
 
 so `locales/es.json` holds `{"data": {"items": {"sword": {"name": "Espada de hierro"}}}}`. A script that reads the cell
 gets the current language's text, with the language fallback of LOCALIZATION.md, section 2 (`data.get` and `data.query`
-take `raw: true` to read the text of the file instead; `where` and `sort` always see the text of the file). A list of text uses the key
-`data.<table>.<id>.<column>.<n>` with `n` from 1. `data.check` lists a localized cell with no key in a language of the project
+take `raw: true` to read the text of the file instead; `where` and `sort` always see the text of the file). A list of text (`list` of `text`, with `localized` on the list column) uses the key
+`data.<table>.<id>.<column>.<n>` with `n` from 1; `localized` on a list of anything else is refused. `data.check` lists a localized cell with no key in a language of the project
 (section 8), and `data.rename_row` and `data.rename_column` move the keys of the cells they rename (section 9).
 
 A language file may write a key flat (`"data.items.sword.name": "..."`), nested, or half and half: the commands read the names
 the way the engine flattens them, and a moved key is written again in the form it had, in the same place of the file. A rewritten
 language file keeps its byte-order mark and its line ends (CRLF stays CRLF). A command that writes refuses, before it writes
-anything, when a file of its `undo` would be over the 8 MiB or the 100 files `data.restore` takes.
+anything, when a file of its `undo` would be over the 8 MiB or the 100 files `data.restore` takes. The commands that move keys
+report `localizationKeys`: the number of leaf keys (one text of one language file each) they moved, not the number of cells.
 
 ## 7. CSV import and export
 
@@ -216,8 +222,11 @@ accident:
 - `merge`: a CSV row whose id is in the table updates that row, **only the columns the CSV has** (the others keep their values; an
   empty cell of a column the CSV has gives the cell its default); a new id adds a row at the end; rows the CSV lacks stay.
 
-`table_from_csv` checks every cell against its column, but not the `unique` columns: the import parses the result again as a whole
-table, so two rows with one value in a `unique` column are refused, with the pointer of the second, before anything is written.
+`table_from_csv` checks every cell against its column and the `unique` columns: two rows with one value in a `unique` column are
+refused, with the CSV line of both ("line 5, column 'tag': x is also the value on line 3"), before anything is written. A CSV or a
+table file over 8 MiB is refused (the undo of a write holds the old file, and `data.restore` takes 8 MiB per file): `data.export_csv`
+refuses a result over the limit, and an existing CSV that is over it or is not UTF-8 text (a spreadsheet's Windows code page), because
+its undo could not be kept; both ask for another file name, and nothing is written.
 
 ## 8. Checks
 
@@ -236,8 +245,8 @@ checked:
   one name (`stem-collision`, any case: a table is found by its file name) and two tables with one `name` (`duplicate-name`).
 - `factoria validate` (`project.validate`) runs the same check on every table, with the file and JSON pointer of each problem.
 - An export (`factoria export`, `project.export`) stops with the first of those errors and says how many there are, so a game never
-  ships a table with a row that points at nothing. A dry run and the editor's export window do not run it (they repeat every few
-  seconds).
+  ships a table with a row that points at nothing. A dry run (`project.export {dryRun: true}`) runs it too, so it
+  reports what the export would; the editor's export window does not (it repeats every few seconds).
 - `project.graph` shows a table as kind `table`: the assets and prefabs its cells name are what it uses, and so are the tables its
   `row` columns point at.
 
@@ -245,6 +254,8 @@ In a project with `localization.languages` (LOCALIZATION.md), `data.check` adds 
 `localized` column that has text and no key `data.<table>.<id>.<column>` in `locales/<tag>.json`, once per cell and language other
 than the default one (the file's text is the default language's). It lists the first 100 and a last warning counts the rest; the
 result's `missingLocalization` is the total. A language file that cannot be read or is not valid JSON is a warning `locale-unreadable` (its translations were not checked).
+`factoria validate` (`project.validate`) reports the same two warnings, from the same code, with the file and JSON pointer of the cell.
+Two tables with one `name` are reported whichever of the two files `data.check {table}` is asked for.
 
 ## 9. Commands and the editor panel
 
