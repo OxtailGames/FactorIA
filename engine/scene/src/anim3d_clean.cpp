@@ -282,6 +282,7 @@ struct Work {
                 case Anim3DChannel::Scale:
                     p.scale[nd] = Vec3{rest.scale.x * v[0], rest.scale.y * v[1], rest.scale.z * v[2]};
                     break;
+                case Anim3DChannel::Weights: break;
             }
         }
         return p;
@@ -465,6 +466,7 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
 
     // The dense tracks; the last track of a bone and channel wins, as it does when the clip plays.
     for (const Anim3DTrack& tr : clip.tracks) {
+        if (tr.channel == Anim3DChannel::Weights) continue;  // morph weights are kept as they are (below)
         Dense* d = w.find(tr.bone, tr.channel);
         if (!d) {
             w.D.emplace_back();
@@ -906,6 +908,8 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
         rep.tracks.push_back(tre);
         out.tracks.push_back(std::move(tr));
     }
+    for (const Anim3DTrack& tr : clip.tracks)
+        if (tr.channel == Anim3DChannel::Weights) out.tracks.push_back(tr);
     for (CleanTrackReport& t : rep.tracks) {
         t.maxError = std::round(t.maxError * 1000.0f) / 1000.0f;
     }

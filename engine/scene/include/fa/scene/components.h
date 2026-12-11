@@ -1412,7 +1412,10 @@ struct AnimatorRuntime {
     bool extraClipsBuilt = false;
     std::vector<std::string>
         clipWarnings;  // what the last build of extraClips dropped (bones the model lacks...), once logged
-    Pose pose;         // the animated pose the palettes were built from, before IK3D (empty until the first build)
+    // The morph targets this Animator wrote into MorphWeights at its last step (sorted): one that leaves the pose (a clip stopped,
+    // a cross-fade finished) is written once more with 0, then released to the game (write_morph_weights, animation.h).
+    std::vector<std::string> morphWritten;
+    Pose pose;  // the animated pose the palettes were built from, before IK3D (empty until the first build)
     // The pose after the clip and IK3D, before SpringBones (spring_bones.h) moves the chains: the springs start from it every step
     // and the palettes are rewritten from it plus the swinging chains. Empty until a component that solves on top of the clip has run.
     Pose solvedPose;

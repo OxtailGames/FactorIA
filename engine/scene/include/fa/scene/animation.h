@@ -25,13 +25,23 @@ namespace fa {
 struct Animator;  // components.h
 
 Pose rest_pose(const SkeletonAsset& skeleton);
-// Overwrites the nodes the clip animates; the others keep what `pose` has. `time` is clamped to [0, clip.duration].
+// Overwrites the nodes the clip animates; the others keep what `pose` has. Morph weight channels set `pose.weights` by target
+// name. `time` is clamped to [0, clip.duration].
 void sample_clip(const SkeletonAsset& skeleton, const AnimClip& clip, float time, Pose& pose);
-// Per node: translation and scale lerp, rotation slerp. weight 0 = a, 1 = b.
+// Per node: translation and scale lerp, rotation slerp. weight 0 = a, 1 = b. A morph weight both poses drive is lerped; one only a
+// (or only b) drives is blended with 0.
+
 Pose blend_poses(const Pose& a, const Pose& b, float weight);
 // Writes the palettes of an Animator (palette, skinPalettes) from `pose`, a pose of the skeleton the Animator plays. The Animator's own
 // update does it with the clip's pose (kept in rt.pose); update_ik3d does it again with the IK-adjusted copy.
 void animator_apply_pose(Animator& animator, const Pose& pose);
+// Writes the morph weights of the Animator's current pose (rt.pose.weights) into the MorphWeights of entity `e` by name, adding the
+// component the first time there is one to write. The rule: a target some playing clip drives is written every step the pose is built;
+// a target the Animator wrote at its last step that no clip drives now (a cross-fade ended, another clip started without a fade, the
+// Animator stopped) is written once with 0, its rest value, and then released: from the next step on the game's value stays. A target no
+// clip ever drove is never touched. All meshes of the model share the entity's one MorphWeights: the same target name on two meshes is
+// one weight. A non-finite weight is written as 0. The animation system calls it after every pose it builds.
+void write_morph_weights(World& world, Entity e, Animator& animator);
 // World (model-space) matrix of every node.
 std::vector<Mat4> pose_globals(const SkeletonAsset& skeleton, const Pose& pose);
 // jointGlobal * inverseBind for each joint of `skin`; empty when the file has no such skin.

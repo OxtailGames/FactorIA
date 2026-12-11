@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -79,11 +80,32 @@ struct AnimClip {
     int loop = -1;  // -1 = the Animator's `loop` decides, 0 = plays once, 1 = repeats (a clip file's `loop`)
 };
 
-// Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes).
+// Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes), plus the morph target weights the
+// clips drive. `weights` holds only the targets some sampled clip animates (by target name, ascending: deterministic); a target
+// that is not in it is left as the game set it (the Animator writes only these into MorphWeights, animation.h).
 struct Pose {
     std::vector<Vec3> translation;
     std::vector<Quat> rotation;
     std::vector<Vec3> scale;
+    // Sorted by target name, so the order never depends on how the poses were made; a vector, so a pose without weights allocates nothing.
+    std::vector<std::pair<std::string, float>> weights;
+
+    // The weight of `name`, or nullptr when no sampled clip drives it.
+    const float* find_weight(std::string_view name) const {
+        auto it =
+            std::lower_bound(weights.begin(), weights.end(), name,
+                             [](const std::pair<std::string, float>& w, std::string_view n) { return w.first < n; });
+        return it != weights.end() && it->first == name ? &it->second : nullptr;
+    }
+    void set_weight(std::string_view name, float value) {
+        auto it =
+            std::lower_bound(weights.begin(), weights.end(), name,
+                             [](const std::pair<std::string, float>& w, std::string_view n) { return w.first < n; });
+        if (it != weights.end() && it->first == name)
+            it->second = value;
+        else
+            weights.insert(it, {std::string(name), value});
+    }
 };
 
 // JOINTS_0 / WEIGHTS_0 of one triangle primitive of a skinned mesh node. `node` and `primitive` (index in the mesh's

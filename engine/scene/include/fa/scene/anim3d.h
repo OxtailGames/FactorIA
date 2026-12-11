@@ -10,6 +10,9 @@
 //                rotation, in a frame with the model's axes: +X tips an upward-pointing bone towards +Z (forward).
 //   translation  an offset from the bone's rest position in its parent's frame, model units (meters). Only the root normally has one.
 //   scale        a multiplier of the rest scale, per axis (1 = rest).
+//   weights      the weight of one morph target (blend shape), `target` names it; keys hold one number. `bone` is the node that
+//                carries the mesh. The Animator writes it into the entity's MorphWeights by name; a target no clip drives keeps
+//                the value the game set.
 // A bone with no track rests. A track on a bone the model lacks is skipped with one warning (the clip says it was made for another
 // rig: retarget it, anim3d.retarget).
 //
@@ -37,7 +40,7 @@ namespace fa {
 
 inline constexpr const char* kAnim3DFormat = "factoria.anim3d/1";
 
-enum class Anim3DChannel : std::uint8_t { Rotation, Translation, Scale };
+enum class Anim3DChannel : std::uint8_t { Rotation, Translation, Scale, Weights };
 const char* anim3d_channel_name(Anim3DChannel c);
 
 struct Anim3DTrack {
@@ -46,6 +49,8 @@ struct Anim3DTrack {
     // keys[i].value holds 3 numbers (rotation as euler degrees, translation, scale) or 4 (a quaternion x y z w, when the clip's
     // rotation is "quat"). Tangents are filled in for bezier keys that give none.
     std::vector<ClipKey> keys;
+    // Weights only: the morph target this track drives (one track per target). `bone` then names the glTF node that carries the mesh.
+    std::string target;
 };
 
 // A stretch of the clip where a bone rests on the ground (a foot's stance): the clip generators write them, retargeting keeps the
@@ -103,7 +108,7 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
 // Checks the clip against a rig: every bone a track names must exist (did you mean), contacts must name bones too.
 std::vector<ClipIssue> check_anim3d_rig(const Anim3DClip& clip, const Rig3D& rig);
 
-// Keys of a track at `t` is the value; the helper the editor-free tools use to read a key by time.
+// Keys of a track at `t` is the value (a Weights track: one number, in [0]); the helper the editor-free tools use to read a key by time.
 std::array<float, 4> sample_anim3d_track(const Anim3DTrack& track, bool quat, float time);
 
 }  // namespace fa
