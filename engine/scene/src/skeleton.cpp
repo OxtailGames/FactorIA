@@ -292,6 +292,9 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
         n.parent = node_index(data->nodes[i].parent);
         read_node_rest(data->nodes[i], n);
         read_node_extras(data, data->nodes[i], n);
+        if (const cgltf_mesh* mesh = data->nodes[i].mesh)
+            n.morphTargets = int(std::min<cgltf_size>(
+                mesh->primitives_count > 0 ? mesh->primitives[0].targets_count : mesh->weights_count, 1u << 20));
     }
     // Parents before children, whatever the order of the file (stable: file order among siblings).
     std::vector<char> placed(out.nodes.size(), 0);

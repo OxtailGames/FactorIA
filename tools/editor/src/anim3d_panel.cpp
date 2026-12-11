@@ -18,6 +18,7 @@
 #include "fa/scene/anim3d_gen.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/ik3d.h"
+#include "fa/scene/skeleton.h"
 #include "fa/tooling/model_view.h"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
@@ -311,6 +312,53 @@ void Editor::draw_animation_panel_3d() {
     }
 
     m.set_shape_names(anim3d_morph_names());
+    {  // In Edit mode the slider shows the scene's weights (what an undo, the inspector, the console or a script left there).
+        // In Play it keeps its own values.
+        const Entity me = anim3d_morph_entity();
+        if (play_ == PlayState::Edit) {
+            std::map<std::string, float> scene;
+            if (!me.is_null())
+                if (const MorphWeights* mw = world().get<MorphWeights>(me))
+                    if (mw->names.is_array())
+                        for (std::size_t i = 0; i < mw->names.size(); ++i)
+                            if (mw->names[i].is_string())
+                                scene[mw->names[i].get<std::string>()] = i < mw->weights.size() ? mw->weights[i] : 0.0f;
+            m.set_shape_values(std::move(scene));
+        }
+    }
+    {  // the mesh node of the picked entity's model that has morph targets (read once per path): where Key shape puts its track
+        std::string path;
+        const Entity me = anim3d_morph_entity();
+        if (!me.is_null())
+            if (const MeshRenderer* mr = world().get<MeshRenderer>(me)) path = mr->mesh;
+        // The file's time and size are part of the key (looked at twice a second): a reimport, or a file that was not there at
+        // the first look, gives the node again.
+        std::int64_t stamp = u.morphMeshStamp;
+        if (path != u.morphMeshPath || uiFrame_ - u.morphMeshLook >= 30) {
+            u.morphMeshLook = uiFrame_;
+            stamp = 0;
+            std::error_code ec;
+            if (!path.empty()) {
+                const stdfs::path file = fs::path_from_utf8(projectDir_) / fs::path_from_utf8(path);
+                const auto t = stdfs::last_write_time(file, ec);
+                const auto n = ec ? std::uintmax_t(0) : stdfs::file_size(file, ec);
+                if (!ec) stamp = std::int64_t(t.time_since_epoch().count()) ^ std::int64_t(n << 1) ^ 1;
+            }
+        }
+        if (path != u.morphMeshPath || stamp != u.morphMeshStamp) {
+            u.morphMeshPath = path;
+            u.morphMeshStamp = stamp;
+            u.morphMeshNode.clear();
+            if (!path.empty())
+                if (auto sk = load_skeleton(path); sk.ok() && *sk)
+                    for (const SkelNode& n : (*sk)->nodes)
+                        if (n.morphTargets > 0) {
+                            u.morphMeshNode = n.name;
+                            break;
+                        }
+        }
+        m.set_shape_node(u.morphMeshNode);
+    }
     anim3d_toolbar();
     if (!m.is_open() || !m.clip()) {
         ImGui::Spacing();
@@ -545,15 +593,17 @@ void Editor::anim3d_bone_list() {
     Anim3DUi& u = anim3d_;
     Anim3DModel& m = *u.model;
     // The morph targets of the model (a clip's weights tracks add theirs), under the node that carries the mesh: a slider each while no clip
-    // drives the target (a preview only: nothing is written), the value read-only while the clip does.
+    // drives the target (it writes the picked entity's MorphWeights, so the scene viewport shows it; nothing goes in the clip), the
+    // value read-only while the clip does. A model with many targets (a face has dozens) starts folded.
     auto shapes_group = [&] {
         const std::vector<Anim3DShapeRow> shapes = m.shapes(u.playhead);
         if (shapes.empty()) return;
         ImGui::Spacing();
         const std::string node = m.shape_node();
-        ImGui::TextUnformatted("Shapes");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", node.empty() ? "morph targets" : node.c_str());
+        ImGui::SetNextItemOpen(shapes.size() <= 8, ImGuiCond_Once);
+        const bool open = ImGui::CollapsingHeader(
+            std::format("Shapes  {}###a3_shapes", node.empty() ? "morph targets" : node).c_str());
+        if (!open) return;
         for (const Anim3DShapeRow& s : shapes) {
             ImGui::PushID(s.target.c_str());
             const std::string label = s.keys > 0 ? std::format("{}  ({})", s.target, s.keys) : s.target;
@@ -571,13 +621,15 @@ void Editor::anim3d_bone_list() {
                 float v = s.value;
                 ImGui::SetNextItemWidth(-1);
                 if (ImGui::SliderFloat("##a3_shapeval", &v, 0.0f, 1.0f, "%.2f")) {
-                    m.set_shape_preview(s.target, v);
-                    u.picture.key = ~0ULL;
+                    m.set_shape_preview(s.target, v);  // the picture key mixes the shape values: it redraws by itself
+                    anim3d_preview_shape(s.target, v);
                 }
                 at_track("a3:shapeval:" + s.target);
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Preview weight of this shape, 0 to 1. Ctrl+click and type a value to go beyond. "
-                                      "Nothing is saved: Key shape puts it in the clip.");
+                    ImGui::SetTooltip(
+                        "Weight of this shape, 0 to 1. Ctrl+click and type a value to go beyond. It sets the "
+                        "weight on the picked entity (an undoable scene edit; the scene view shows it, "
+                        "this picture does not draw morphs). Key shape puts it in the clip.");
             }
             ImGui::PopID();
         }
@@ -1654,17 +1706,28 @@ void Editor::anim3d_dopesheet() {
 }
 
 // ------------------------------------------------------------------------------------------------------------- inspector --
+Entity Editor::anim3d_morph_entity() {
+    for (Entity e = selected(); !e.is_null() && world().alive(e); e = world().parent(e))
+        if (world().has<MorphWeights>(e)) return e;
+    return kNullEntity;
+}
+
 std::vector<std::string> Editor::anim3d_morph_names() {
     std::vector<std::string> out;
-    for (Entity e = selected(); !e.is_null() && world().alive(e); e = world().parent(e)) {
-        const MorphWeights* mw = world().get<MorphWeights>(e);
-        if (!mw) continue;
-        if (mw->names.is_array())
-            for (const Json& n : mw->names)
-                if (n.is_string()) out.push_back(n.get<std::string>());
-        break;
-    }
+    const Entity e = anim3d_morph_entity();
+    if (e.is_null()) return out;
+    const MorphWeights* mw = world().get<MorphWeights>(e);
+    if (mw && mw->names.is_array())
+        for (const Json& n : mw->names)
+            if (n.is_string()) out.push_back(n.get<std::string>());
     return out;
+}
+
+void Editor::anim3d_preview_shape(const std::string& target, float value) {
+    const Entity e = anim3d_morph_entity();
+    if (e.is_null() || play_ != PlayState::Edit) return;
+    begin_edit("anim3d.shape:" + target);  // before the change; a drag of the same slider is one undo step
+    if (MorphWeights* mw = world().get<MorphWeights>(e)) morph_set_weight(*mw, target, value);
 }
 
 Entity Editor::anim3d_spring_entity() {
@@ -1837,8 +1900,12 @@ void Editor::anim3d_inspector() {
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip(
-                "Put a key for the picked shape at the playhead, with the value it has now (the clip's, or "
-                "the slider's). A shape the clip did not animate gets its track.");
+                node.empty() ? "Key shape needs the mesh node that carries the morph targets, and none is known: the "
+                               "clip has no weights track yet, and the picked entity's model (its MeshRenderer) has no "
+                               "mesh node with morph targets."
+                : !picked ? "Pick a shape under Shapes in the list first."
+                          : "Put a key for the picked shape at the playhead, with the value it has now (the clip's, or "
+                            "the slider's). A shape the clip did not animate gets its track.");
     }
 
     // ---- the picked key
@@ -1870,8 +1937,9 @@ void Editor::anim3d_inspector() {
                     ImGui::DragFloat3("##a3_keyval", u.keyVals.data(), k.channel == 0 ? 0.5f : 0.005f);
                 at_track("a3:keyvalue");
                 if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    const Anim3DEdit e = m.set_key(k.bone, k.channel, double(ck->t), u.keyVals,
-                                                   weights ? key3d_interp(*ck) : std::string(), k.target);
+                    // An empty interpolation keeps the key's own (put_key), for every channel: a weights key stays as it was.
+                    const Anim3DEdit e =
+                        m.set_key(k.bone, k.channel, double(ck->t), u.keyVals, std::string(), k.target);
                     anim3d_commit(e);
                     u.keyShownRev = ~0ULL;
                 }

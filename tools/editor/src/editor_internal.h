@@ -601,6 +601,10 @@ public:
     anim3d_spring_entity();  // the selected entity, or the nearest parent, that has a SpringBones (null when none)
     // The morph target names of the selected entity, or of the nearest parent, that has a MorphWeights (empty when none): the Shapes group lists them.
     std::vector<std::string> anim3d_morph_names();
+    Entity anim3d_morph_entity();  // that entity (null when none)
+    // The Shapes slider: sets the weight of `target` on the picked entity's MorphWeights, so the scene viewport shows it. An undoable
+    // scene edit in Edit mode (the component is part of the scene); nothing in Play.
+    void anim3d_preview_shape(const std::string& target, float value);
     void anim3d_scan_lists();
     Anim3DModel& anim3d_ensure_model();
     bool open_anim3d_clip(const std::string& rel,

@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/core/import_limits.h"
@@ -37,6 +38,8 @@ struct SkelNode {
         0;  // which strand of the chain this node is on (extras "chainIndex"; the strands of a chain with count > 1 or mirror)
     Vec3 axis{0, 0, 0};   // unit vector from the bone's head to its tail in the model's rest pose; (0,0,0) = not stored
     float length = 0.0f;  // distance from the head to the tail at rest; 0 = not stored
+    int morphTargets =
+        0;  // the morph targets of the mesh on this node (its first primitive's count); 0 = no mesh or none
 };
 
 // A skin: joints are node indices; inverseBind[i] belongs to joints[i] (identity when the file has none).

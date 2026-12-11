@@ -264,8 +264,11 @@ TEST_CASE("check: deterministic, and every code a report can hold is in the cata
 
 namespace {
 
-// A tiny .glb: one triangle with `targets` morph targets (position deltas, and normal deltas when `normals`), named `name`.
-std::vector<std::uint8_t> morph_glb(int targets, bool normals, const char* name) {
+// A tiny .glb: one triangle with `targets` morph targets (position deltas, and normal deltas when `normals`), named `name`
+// (nullptr: unnamed). `otherTargets` >= 0 adds a second primitive (a second triangle) with that many targets, `padMeshes`
+// unnamed meshes without targets before the morphed one (so its index is `padMeshes`).
+std::vector<std::uint8_t> morph_glb(int targets, bool normals, const char* name, int otherTargets = -1,
+                                    int padMeshes = 0) {
     std::vector<std::uint8_t> bin;
     Json accessors = Json::array(), views = Json::array();
     auto add = [&](const std::vector<float>& v) {
@@ -283,13 +286,28 @@ std::vector<std::uint8_t> morph_glb(int targets, bool normals, const char* name)
         if (normals) tj["NORMAL"] = add({0, 0, 0.1f, 0, 0, 0.1f, 0, 0, 0.1f});
         tgts.push_back(tj);
     }
+    Json prims = Json::array({Json{{"attributes", {{"POSITION", pos}}}, {"targets", tgts}}});
+    if (otherTargets >= 0) {
+        Json t2 = Json::array();
+        for (int t = 0; t < otherTargets; ++t) t2.push_back({{"POSITION", add({0, 0.1f, 0, 0, 0.1f, 0, 0, 0.1f, 0})}});
+        prims.push_back(Json{{"attributes", {{"POSITION", pos}}}, {"targets", t2}});
+    }
+    Json meshes = Json::array(), nodes = Json::array(), sceneNodes = Json::array();
+    for (int i = 0; i < padMeshes; ++i) {
+        meshes.push_back(Json{{"primitives", Json::array({Json{{"attributes", {{"POSITION", pos}}}}})}});
+        nodes.push_back(Json{{"mesh", i}});
+        sceneNodes.push_back(i);
+    }
+    Json morphed = {{"primitives", prims}};
+    if (name) morphed["name"] = name;
+    meshes.push_back(morphed);
+    nodes.push_back(Json{{"mesh", padMeshes}});
+    sceneNodes.push_back(padMeshes);
     Json doc = {{"asset", {{"version", "2.0"}}},
                 {"scene", 0},
-                {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
-                {"nodes", Json::array({Json{{"mesh", 0}}})},
-                {"meshes", Json::array({Json{{"name", name},
-                                             {"primitives", Json::array({Json{{"attributes", {{"POSITION", pos}}},
-                                                                              {"targets", tgts}}})}}})},
+                {"scenes", Json::array({Json{{"nodes", sceneNodes}}})},
+                {"nodes", nodes},
+                {"meshes", meshes},
                 {"accessors", accessors},
                 {"bufferViews", views},
                 {"buffers", Json::array({Json{{"byteLength", bin.size()}}})}};
@@ -324,17 +342,37 @@ TEST_CASE("check: read_gltf_mesh summarises the morph targets the editable mesh 
     auto n = read_gltf_mesh_bytes(morph_glb(2, true, "face"), "face.glb");
     REQUIRE(n.ok());
     CHECK(n->morphs.meshes[0].hasNormals);
+    CHECK(g->morphs.meshes[0].source == "face.glb");
+}
+
+TEST_CASE("check: the morph summary counts the vertices of every primitive and names unnamed meshes by their index") {
+    // A second primitive with another count than the first one's is a file cgltf_validate rejects (the renderer would drop
+    // that primitive's targets; the summary never sees such a file).
+    CHECK_FALSE(read_gltf_mesh_bytes(morph_glb(3, false, "face", 5), "face.glb").ok());
+    // The same count in both primitives: both are counted.
+    auto same = read_gltf_mesh_bytes(morph_glb(3, false, "face", 3), "face.glb");
+    REQUIRE(same.ok());
+    CHECK(same->morphs.meshes[0].vertices == 6);
+    // An unnamed mesh is "mesh <index of the mesh>", not the index of the node or of the morphed meshes seen so far.
+    auto un = read_gltf_mesh_bytes(morph_glb(2, true, nullptr, -1, 2), "face.glb");
+    REQUIRE(un.ok());
+    REQUIRE(un->morphs.meshes.size() == 1);
+    CHECK(un->morphs.meshes[0].name == "mesh 2");
 }
 
 TEST_CASE("check: morph findings (too many, over budget, no normals, dropped by the editable mesh)") {
     ModelCheckOptions o;
-    o.morphs.meshes.push_back({"face", 70, 100000, false, false});
+    o.morphs.meshes.push_back({"face", 70, 100000, false, false, "assets/face.glb"});
     auto r = check_model_mesh(cube(), o);
     const ModelFinding* many = find(r, "morph_too_many");
     REQUIRE(many);
     CHECK(many->severity == "warning");
-    CHECK(many->message.find("'face' has 70") != std::string::npos);
+    CHECK(many->message.find("'face' in assets/face.glb has 70") != std::string::npos);
     CHECK(many->message.find("64") != std::string::npos);
+    CHECK(many->message.find("if you use this .glb directly as a model") != std::string::npos);
+    REQUIRE(find(r, "morph_no_normals"));
+    CHECK(find(r, "morph_no_normals")->message.find("if you use this .glb directly as a model") != std::string::npos);
+    CHECK(find(r, "morph_no_normals")->message.find("assets/face.glb") != std::string::npos);
     CHECK(find(r, "morph_no_normals"));
     CHECK(find(r, "morph_editable_dropped"));
     // 64 x 100000 = 6.4 M vertices: over every platform's morphVertices; targets over web and mobile only
@@ -349,7 +387,7 @@ TEST_CASE("check: morph findings (too many, over budget, no normals, dropped by 
 
     ModelCheckOptions ok;
     ok.platforms = {"desktop"};
-    ok.morphs.meshes.push_back({"face", 20, 1000, true, true});
+    ok.morphs.meshes.push_back({"face", 20, 1000, true, true, "assets/face.glb"});
     auto r2 = check_model_mesh(cube(), ok);
     CHECK_FALSE(find(r2, "morph_too_many"));
     CHECK_FALSE(find(r2, "morph_over_budget"));
@@ -358,11 +396,12 @@ TEST_CASE("check: morph findings (too many, over budget, no normals, dropped by 
 
     ModelCheckOptions mobile;
     mobile.platforms = {"mobile"};
-    mobile.morphs.meshes.push_back({"face", 20, 1000, true, true});  // 20 targets > mobile 16
+    mobile.morphs.meshes.push_back({"face", 20, 1000, true, true, "assets/face.glb"});  // 20 targets > mobile 16
     auto r3 = check_model_mesh(cube(), mobile);
     REQUIRE(find(r3, "morph_over_budget"));
     CHECK(find(r3, "morph_over_budget")->platform == "mobile");
-    CHECK(find(r3, "morph_over_budget")->message.find("'face' (20 targets") != std::string::npos);
+    CHECK(find(r3, "morph_over_budget")->message.find("'face' in assets/face.glb (20 targets") != std::string::npos);
+    CHECK(find(r3, "morph_over_budget")->message.find("if you use this .glb directly as a model") != std::string::npos);
 
     ModelCheckOptions ign = o;
     ign.ignore = {"morph_no_normals", "morph_editable_dropped"};

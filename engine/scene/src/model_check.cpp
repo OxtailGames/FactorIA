@@ -89,8 +89,6 @@ std::string where(const ModelFinding& f) {
 
 int severity_rank(const std::string& s) { return s == "error" ? 0 : s == "warning" ? 1 : 2; }
 
-constexpr int kMorphKeptTargets = 64;  // render/src/morph.h kMorphMaxTargetsHard (scene cannot include render)
-
 }  // namespace
 
 const std::vector<ModelCheckKind>& model_check_kinds() {
@@ -445,23 +443,27 @@ ModelCheckReport check_model_mesh(const MeshData& mesh, const ModelCheckOptions&
         }
     }
 
-    // Morph targets of the source files (not budgets): listed in the order of the files' meshes.
+    // Morph targets of the source files (not budgets): listed in the order of the files' meshes. The findings are about the .glb itself:
+    // the document's `mesh` node drops every target (morph_editable_dropped), so they matter when the file is used directly as a model.
+    const auto label = [](const MorphMeshInfo& m) {
+        return m.source.empty() ? std::format("'{}'", m.name) : std::format("'{}' in {}", m.name, m.source);
+    };
     {
         std::string many, noNormals, dropped;
         for (const MorphMeshInfo& m : options.morphs.meshes) {
-            const std::string q = std::format("{}'{}'", dropped.empty() ? "" : ", ", m.name);
-            dropped += q;
-            if (m.targets > kMorphKeptTargets)
-                many += std::format("{}'{}' has {}", many.empty() ? "" : ", ", m.name, m.targets);
-            if (!m.hasNormals) noNormals += std::format("{}'{}'", noNormals.empty() ? "" : ", ", m.name);
+            dropped += std::format("{}{}", dropped.empty() ? "" : ", ", label(m));
+            if (m.targets > kMorphMaxTargets)
+                many += std::format("{}{} has {}", many.empty() ? "" : ", ", label(m), m.targets);
+            if (!m.hasNormals) noNormals += std::format("{}{}", noNormals.empty() ? "" : ", ", label(m));
         }
         if (!many.empty()) {
             ModelFinding f;
             f.code = "morph_too_many";
             f.severity = "warning";
-            f.message = std::format("{} morph targets: more than the {} the renderer keeps, so the extra ones are "
-                                    "dropped and only the first {} are blended.",
-                                    many, kMorphKeptTargets, kMorphKeptTargets);
+            f.message =
+                std::format("{} morph targets: more than the {} the renderer keeps; if you use this .glb directly "
+                            "as a model, the extra ones are dropped and only the first {} are blended.",
+                            many, kMorphMaxTargets, kMorphMaxTargets);
             f.hint = "Remove the shape keys the game never uses in the modelling tool, or split the mesh so each "
                      "part has fewer targets, then export again.";
             push(f);
@@ -470,8 +472,9 @@ ModelCheckReport check_model_mesh(const MeshData& mesh, const ModelCheckOptions&
             ModelFinding f;
             f.code = "morph_no_normals";
             f.severity = "info";
-            f.message = std::format("The morph targets of {} move positions only (no NORMAL deltas): the lighting "
-                                    "stays that of the base shape while it deforms.",
+            f.message = std::format("The morph targets of {} move positions only (no NORMAL deltas): if you use this "
+                                    ".glb directly as a model, the lighting stays that of the base shape while it "
+                                    "deforms.",
                                     noNormals);
             f.hint = "Export the shape keys with normals (Blender's glTF exporter: Data > Shape Keys > Normals), "
                      "or accept flat-looking lighting on the morphed area.";
@@ -538,11 +541,11 @@ ModelCheckReport check_model_mesh(const MeshData& mesh, const ModelCheckOptions&
             std::size_t morphVertices = 0;
             std::string over;
             for (const MorphMeshInfo& m : options.morphs.meshes) {
-                const int kept = std::min(m.targets, kMorphKeptTargets);
+                const int kept = std::min(m.targets, kMorphMaxTargets);
                 maxTargets = std::max(maxTargets, kept);
                 morphVertices += std::size_t(kept) * m.vertices;
                 if (std::size_t(kept) > b.morphTargets || std::size_t(kept) * m.vertices > b.morphVertices)
-                    over += std::format("{}'{}' ({} targets x {} vertices)", over.empty() ? "" : ", ", m.name, kept,
+                    over += std::format("{}{} ({} targets x {} vertices)", over.empty() ? "" : ", ", label(m), kept,
                                         m.vertices);
             }
             if (std::size_t(maxTargets) > b.morphTargets || morphVertices > b.morphVertices) {
@@ -551,8 +554,9 @@ ModelCheckReport check_model_mesh(const MeshData& mesh, const ModelCheckOptions&
                 f.severity = "warning";
                 f.platform = b.platform;
                 f.message = std::format(
-                    "Morph targets over the {} budget of {} targets and {} morphed vertices (targets x vertices): "
-                    "most targets on one mesh {}, {} morphed vertices in all{}.",
+                    "Morph targets over the {} budget of {} targets and {} morphed vertices (targets x vertices), "
+                    "if you use this .glb directly as a model: most targets on one mesh {}, {} morphed vertices in "
+                    "all{}.",
                     b.platform, b.morphTargets, b.morphVertices, maxTargets, morphVertices,
                     over.empty() ? "" : "; over by " + over);
                 f.hint = "Delete the shape keys the game never blends (keep the few that carry expressions), or split "

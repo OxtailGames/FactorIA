@@ -606,6 +606,24 @@ TEST_CASE("shapes: a weights track is listed by target, keyed by node and target
     REQUIRE(p.model->shapes(0.0).size() == 2);
     CHECK_FALSE(p.model->shapes(0.0)[0].driven);
 
+    // The node that carries the mesh: unknown for this rig (no node of it has morph targets), then the one the picked entity's
+    // model names, then (once the clip has a weights track) the track's own.
+    CHECK(p.model->shape_node().empty());
+    p.model->set_shape_node("head");
+    CHECK(p.model->shape_node() == "head");
+
+    // The panel hands the picked entity's weights over each frame: they replace every held value, so the sliders follow an undo, an
+    // entity with a saved weight and another entity.
+    p.model->set_shape_preview("smile", 0.9f);
+    p.model->set_shape_values({{"smile", 0.25f}, {"blink", 0.5f}});
+    CHECK(p.model->shape_value("smile", 0.0) == doctest::Approx(0.25));
+    CHECK(p.model->shape_value("blink", 0.0) == doctest::Approx(0.5));
+    p.model->set_shape_values({{"smile", 0.1f}});  // the previous value of an undone edit
+    CHECK(p.model->shape_value("smile", 0.0) == doctest::Approx(0.1));
+    CHECK(p.model->shape_value("blink", 0.0) == 0.0f);  // a target the new entity does not hold is back at 0
+    p.model->set_shape_values({});
+    CHECK(p.model->shape_value("smile", 0.0) == 0.0f);
+
     // a slider value is a preview: it reaches the pose, never the file
     const std::string before = p.text();
     p.model->set_shape_preview("smile", 0.4f);
@@ -649,8 +667,10 @@ TEST_CASE("shapes: a weights track is listed by target, keyed by node and target
     CHECK(rows[0].value == doctest::Approx(1.0));
     CHECK_FALSE(rows[1].driven);
 
-    // the rotation keys of the bones are untouched, and the keys of the node count under its name
-    CHECK(p.model->key_count("face") == 2);
+    // a node's key count is its transform keys: the weights keys are counted per shape (rows[0].keys), not under the node
+    CHECK(p.model->key_count("face") == 0);
+    CHECK(p.model->rows().size() > 0);
+    for (const Anim3DBoneRow& r : p.model->rows()) CHECK(r.keys == p.model->key_count(r.name));
 
     // keys by target: move one, ease it, delete it
     const Key3D k{"face", kChannelWeights, 600, "smile"};

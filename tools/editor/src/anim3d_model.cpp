@@ -99,8 +99,7 @@ int channel_of(Anim3DChannel c) {
 // The only place the editor writes Pose::weights (the container of the engine's pose), so a change of it touches one function.
 // `overwrite` false leaves a target the pose already has.
 void pose_set_weight(Pose& pose, const std::string& target, float value, bool overwrite) {
-    if (overwrite || pose.find_weight(target) == nullptr)
-        pose.set_weight(target, value);
+    if (overwrite || pose.find_weight(target) == nullptr) pose.set_weight(target, value);
 }
 
 }  // namespace
@@ -223,8 +222,9 @@ Pose Anim3DModel::pose_at(double t) const {
         pose = rig_->rig.rest;
         if (clip_) sample_anim3d(*clip_, binding_, *rig_->skeleton, float(t), pose);
     }
-    // The morph weights: the clip's (the same numbers sample_anim3d writes; also with no rig or a node the rig lacks), and the slider values of the targets it does not drive. The viewport
-    // writes them into the preview the way the Animator writes MorphWeights.
+    // The morph weights: the clip's (the same numbers sample_anim3d writes; also with no rig or a node the rig lacks), and the slider
+    // values of the targets it does not drive. The panel's picture (skin_rig_mesh) does not draw morphs; the scene viewport shows them
+    // through the picked entity's MorphWeights, which the Shapes slider writes (Editor::anim3d_preview_shape).
     if (clip_)
         for (const Anim3DTrack& tr : clip_->tracks)
             if (tr.channel == Anim3DChannel::Weights && !tr.keys.empty())
@@ -266,7 +266,7 @@ int Anim3DModel::key_count(const std::string& bone) const {
     int n = 0;
     if (clip_)
         for (const Anim3DTrack& t : clip_->tracks)
-            if (t.bone == bone) n += int(t.keys.size());
+            if (t.bone == bone && t.channel != Anim3DChannel::Weights) n += int(t.keys.size());
     return n;
 }
 
@@ -303,10 +303,10 @@ std::string Anim3DModel::shape_node() const {
     if (clip_)
         for (const Anim3DTrack& t : clip_->tracks)
             if (t.channel == Anim3DChannel::Weights) return t.bone;
+    if (!shapeNode_.empty()) return shapeNode_;
     if (rig_ && rig_->skeleton)
-        for (const SkinVertices& sv : rig_->skeleton->skinVertices)
-            if (sv.node >= 0 && std::size_t(sv.node) < rig_->skeleton->nodes.size())
-                return rig_->skeleton->nodes[std::size_t(sv.node)].name;
+        for (const SkelNode& n : rig_->skeleton->nodes)
+            if (n.morphTargets > 0) return n.name;
     return {};
 }
 
