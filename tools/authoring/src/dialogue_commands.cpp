@@ -146,12 +146,6 @@ std::vector<std::string> given_lines(const std::string& t) {
     return out;
 }
 
-std::size_t indent_of(const std::string& l) {
-    std::size_t i = 0;
-    while (i < l.size() && (l[i] == ' ' || l[i] == '\t')) ++i;
-    return i;
-}
-
 // The lines of a whole node (header included) from what a caller passed: a text that starts with `== name` is the whole node;
 // any other text is its body and gets `header`. The statements of a node start at column 1, like the header.
 std::vector<std::string> node_lines(const std::string& node, const std::string& text, const std::string& header,
