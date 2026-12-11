@@ -1,6 +1,7 @@
 // Morph targets on the GPU (M108.1): the delta image and the per-draw header (morph.h), the programs that blend them, the culling box,
-// the batching and MorphWeights by name. The meshes are built by hand (a quad whose targets move its corners) and put into the asset cache
-// as a loaded glTF would be.
+// the batching and MorphWeights by name; the other passes (shadows, the depth prepass and its motion vectors of a weight change, the thin
+// G-buffer, the counting debug views) and the parts with alphaMode "clip" (the engine's clip material). The meshes are built by hand (a quad
+// whose targets move its corners) and put into the asset cache as a loaded glTF would be.
 #include "test_util.h"
 
 #include <array>
@@ -13,6 +14,7 @@
 
 #include "fa/render/graphics_preset.h"
 #include "morph.h"
+#include "postprocess.h"
 #include "render_internal.h"
 #include "render_scene.h"
 #include "renderer_test_access.h"
@@ -22,19 +24,22 @@ using namespace fa::test;
 
 namespace {
 
-void add_camera(World& w, Vec3 pos, Vec3 lookAt) {
+Entity add_camera(World& w, Vec3 pos, Vec3 lookAt) {
     Entity cam = make(w, "cam", pos);
     auto& c = w.add<Camera>(cam);
     c.projection = Projection::Perspective;
     c.fov = 60;
     const Vec3 f = normalize(lookAt - pos);
     w.get<Transform>(cam)->rotation = {degrees(std::asin(f.y)), degrees(std::atan2(-f.x, -f.z)), 0};
+    return cam;
 }
 
 // A unit quad in the XY plane facing +Z, corners 0 (-x -y), 1 (+x -y), 2 (+x +y), 3 (-x +y). Its targets: "up" moves the top corners up
 // by 1, "right" the right corners right by 1, "far" every corner 10 to the right. `normals` / `tangents`: the deltas the image carries (zero
 // ones: the layout's stride changes, the shape does not).
-render::PreparedMesh morph_quad(std::vector<float> defaults, bool normals, bool tangents, bool skinned = false) {
+// `clip`: its material has alphaMode "clip" (glTF MASK), drawn with the engine's clip material.
+render::PreparedMesh morph_quad(std::vector<float> defaults, bool normals, bool tangents, bool skinned = false,
+                                bool clip = false) {
     render::PreparedMesh m;
     render::PreparedPart part;
     const float xy[4][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
@@ -54,6 +59,7 @@ render::PreparedMesh morph_quad(std::vector<float> defaults, bool normals, bool 
     part.material.bmax = {0.5f, 0.5f, 0.0f};
     part.material.doubleSided = true;
     part.material.hasUv = true;
+    part.material.alphaClip = clip;
     if (skinned) {
         part.skinIndex = 0;
         for (int i = 0; i < 4; ++i) part.skin.push_back(render::SkinVertex{{0, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
@@ -80,22 +86,25 @@ render::PreparedMesh morph_quad(std::vector<float> defaults, bool normals, bool 
     return m;
 }
 
-// The quads of these tests, put into the renderer's cache once (the renderer is shared by the whole test process).
-void ensure_quads(Gfx& g) {
+// The quads of these tests, put into a renderer's cache once (the shared one lives as long as the test process).
+void ensure_quads(Renderer& r) {
     struct Quad {
         const char* key;
         std::vector<float> defaults;
-        bool normals, tangents, skinned;
+        bool normals, tangents, skinned, clip;
     };
-    const Quad quads[] = {{"assets/morph_quad.gltf", {}, true, false, false},
-                          {"assets/morph_quad_up.gltf", {1.0f, 0.0f, 0.0f}, false, false, false},
-                          {"assets/morph_quad_skin.gltf", {}, false, true, true}};
+    const Quad quads[] = {{"assets/morph_quad.gltf", {}, true, false, false, false},
+                          {"assets/morph_quad_up.gltf", {1.0f, 0.0f, 0.0f}, false, false, false, false},
+                          {"assets/morph_quad_skin.gltf", {}, false, true, true, false},
+                          {"assets/morph_quad_clip.gltf", {}, true, false, false, true},
+                          {"assets/morph_quad_clip_skin.gltf", {}, false, false, true, true}};
     for (const Quad& q : quads) {
-        if (RendererTestAccess::find_mesh(g.renderer, q.key)) continue;
-        render::PreparedMesh m = morph_quad(q.defaults, q.normals, q.tangents, q.skinned);
-        REQUIRE(RendererTestAccess::adopt_mesh(g.renderer, q.key, m));
+        if (RendererTestAccess::find_mesh(r, q.key)) continue;
+        render::PreparedMesh m = morph_quad(q.defaults, q.normals, q.tangents, q.skinned, q.clip);
+        REQUIRE(RendererTestAccess::adopt_mesh(r, q.key, m));
     }
 }
+void ensure_quads(Gfx& g) { ensure_quads(g.renderer); }
 
 Entity add_quad(World& w, const char* mesh, Vec3 pos) {
     Entity e = make(w, "quad", pos);
@@ -383,4 +392,273 @@ TEST_CASE("3D morph targets: a GPU that cannot sample the palette draws the base
     CHECK(diff_images(base, fallback, 1.0f / 255.0f).meanError < 1e-5);
     // Sampling back: blended again.
     CHECK(diff_images(base, g.render(w), 1.0f / 255.0f).meanError > 1e-3);
+}
+
+namespace {
+
+constexpr int kW = 320, kH = 180;
+
+// A renderer of its own, so its histories start empty: `velocity` asks for the motion vectors, `gbuffer` for the thin G-buffer, `view`
+// paints a counting debug view (each kept in a probe the test reads back).
+struct Own {
+    Gfx& g;
+    Renderer r;
+    bool ok = false;
+    std::string error;
+    Own(Gfx& gx, bool velocity, bool gbuffer = false, DebugView view = DebugView::None) : g(gx) {
+        RendererDesc d;
+        d.designWidth = kW;
+        d.designHeight = kH;
+        d.sampleCount = 1;
+        d.headless = true;
+        d.adoptContext = true;
+        ok = r.init(d, g.gpu.environment(), &error);
+        if (!ok) return;
+        RendererTestAccess::force_velocity(r, velocity);
+        RendererTestAccess::force_gbuffer(r, gbuffer);
+        if (view != DebugView::None) {
+            RendererTestAccess::force_debug_probe(r, true);
+            r.set_debug_view(view);
+        }
+        ensure_quads(r);
+    }
+    ~Own() { r.shutdown(); }
+    Own(const Own&) = delete;
+    Own& operator=(const Own&) = delete;
+    void frame(World& w) {
+        r.begin_frame();
+        r.render_world(w, 0.0f);
+        r.end_frame();
+        g.gpu.end_frame();
+    }
+};
+
+// One of the probes as floats: 0 the velocity image, 1 the G-buffer's albedo, 2 the debug view.
+struct Probe {
+    std::vector<float> px;
+    int w = 0, h = 0;
+    const float* at(int x, int y) const { return &px[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4]; }
+    bool moved_none(int x, int y) const {
+        return render::VelocityRef::is_none(at(x, y)[0]) || render::VelocityRef::is_none(at(x, y)[1]);
+    }
+};
+Probe read_probe(Own& o, int which) {
+    Probe p;
+    std::string err;
+    const bool ok = which == 0   ? RendererTestAccess::read_velocity(o.r, p.px, p.w, p.h, &err)
+                    : which == 1 ? RendererTestAccess::read_gbuffer(o.r, 0, p.px, p.w, p.h, &err)
+                                 : RendererTestAccess::read_debug_view(o.r, p.px, p.w, p.h, &err);
+    INFO("probe " << which << ": " << err);
+    REQUIRE(ok);
+    REQUIRE(p.w == kW);
+    REQUIRE(p.h == kH);
+    REQUIRE(p.px.size() == std::size_t(kW) * std::size_t(kH) * 4);
+    return p;
+}
+// The pixels a mesh covers in that probe: a vector, an albedo written (a = 1), a count of at least one.
+int covered(Own& o, int which) {
+    const Probe p = read_probe(o, which);
+    int n = 0;
+    for (int y = 0; y < p.h; ++y)
+        for (int x = 0; x < p.w; ++x)
+            n += which == 0 ? (p.moved_none(x, y) ? 0 : 1) : (p.at(x, y)[which == 1 ? 3 : 0] > 0.5f ? 1 : 0);
+    return n;
+}
+
+// The uv (0..1 over the image, y down) of a world point in the picture of `vp`, and its pixel.
+Vec2 uv_of(const Mat4& vp, Vec3 q) {
+    const Vec4 c = vp * Vec4{q.x, q.y, q.z, 1.0f};
+    return {c.x / c.w * 0.5f + 0.5f, 0.5f - c.y / c.w * 0.5f};
+}
+void pixel_of(const Mat4& vp, Vec3 at, int& x, int& y) {
+    const Vec2 uv = uv_of(vp, at);
+    x = int(std::floor(uv.x * float(kW)));
+    y = int(std::floor(uv.y * float(kH)));
+}
+
+bool is_skinned(const char* mesh) { return std::string(mesh).find("_skin") != std::string::npos; }
+
+// A quad of `mesh` facing the camera of morph_scene; a skinned one gets an Animator that keeps it where it is.
+Entity add_test_quad(World& w, const char* mesh, Vec3 pos = {0, 0, 0}) {
+    Entity q = add_quad(w, mesh, pos);
+    if (is_skinned(mesh)) w.add<Animator>(q).palette = {Mat4::translate({0, 0, 0})};
+    return q;
+}
+
+}  // namespace
+
+TEST_CASE("3D morph targets: a part with alphaMode clip (glTF MASK) blends in the main pass too") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ensure_quads(g);
+    for (const char* mesh : {"assets/morph_quad_clip.gltf", "assets/morph_quad_clip_skin.gltf"}) {
+        CAPTURE(mesh);
+        World w;
+        morph_scene(w);
+        Entity q = add_test_quad(w, mesh);
+        clear_recent_logs();
+        const RedArea base = red_area(g.render(w));
+        REQUIRE(base.count > 200);
+        set_weights(w, q, Json::array({"up"}), {1.0f});
+        const RedArea up = red_area(g.render(w));
+        CHECK(error_count() == 0);
+        CHECK(double(up.count) / base.count == doctest::Approx(2.0).epsilon(0.08));
+        int warnings = 0;
+        for (const LogEntry& e : recent_logs(200, LogLevel::Warn))
+            if (e.message.find("morph") != std::string::npos) ++warnings;
+        CHECK(warnings == 0);
+    }
+}
+
+TEST_CASE("3D morph targets: a morphed mesh casts the shadow of its blended shape") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ensure_quads(g);
+    for (const char* mesh : {"assets/morph_quad.gltf", "assets/morph_quad_skin.gltf", "assets/morph_quad_clip.gltf"}) {
+        CAPTURE(mesh);
+        // A camera looking down at a white floor; a sun at 50 degrees puts the shadow of the quad (2 m up, lying flat) 1.7 m to its side,
+        // where the camera sees it next to the quad.
+        World w;
+        add_camera(w, {0, 8, 0.01f}, {0, 0, 0});
+        Entity floor = make(w, "floor", {0, -0.1f, 0});
+        w.get<Transform>(floor)->scale = {20, 0.2f, 20};
+        auto& fm = w.add<MeshRenderer>(floor);
+        fm.mesh = "cube";
+        fm.color = Color::white();
+        Entity sun = make(w, "sun", {0, 5, 0});
+        w.get<Transform>(sun)->rotation = {-50, 0, 0};
+        w.add<Light>(sun).type = LightType::Directional;
+        w.get<Light>(sun)->intensity = 1.0f;
+        Entity q = add_test_quad(w, mesh, {0, 2, 0});
+        w.get<Transform>(q)->rotation = {-90, 0, 0};
+        // The floor pixels the shadow darkens: the picture with the shadow against the one without.
+        auto shadow_area = [&]() {
+            w.get<Light>(sun)->castShadows = false;
+            const Image lit = g.render(w);
+            w.get<Light>(sun)->castShadows = true;
+            const Image shaded = g.render(w);
+            int n = 0;
+            for (std::size_t i = 0; i + 3 < lit.rgba.size(); i += 4) {
+                const int a = lit.rgba[i] + lit.rgba[i + 1] + lit.rgba[i + 2];
+                const int b = shaded.rgba[i] + shaded.rgba[i + 1] + shaded.rgba[i + 2];
+                if (a - b > 3 * 30) ++n;
+            }
+            return n;
+        };
+        clear_recent_logs();
+        const int base = shadow_area();
+        REQUIRE(base > 100);
+        set_weights(w, q, Json::array({"right"}), {1.0f});  // twice as wide
+        const int right = shadow_area();
+        CHECK(error_count() == 0);
+        CHECK(double(right) / base == doctest::Approx(2.0).epsilon(0.15));
+    }
+}
+
+TEST_CASE(
+    "3D morph targets: the motion vectors of a weight change, of a weight going back to 0, and the prepass's shape") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (const char* mesh : {"assets/morph_quad.gltf", "assets/morph_quad_skin.gltf", "assets/morph_quad_clip.gltf"}) {
+        CAPTURE(mesh);
+        Own o(g, true);
+        REQUIRE_MESSAGE(o.ok, o.error);
+        World w;
+        const Entity cam = add_camera(w, {0, 0, 6}, {0, 0, 0});
+        const Entity q = add_test_quad(w, mesh);
+        clear_recent_logs();
+        o.frame(w);  // the base shape
+        const int baseCover = covered(o, 0);
+        REQUIRE(baseCover > 200);
+        Mat4 vp;
+        REQUIRE(RendererTestAccess::prev_view_proj(o.r, cam, vp));
+        // "far" at 0.05 moves every corner 0.5 m to the right: the quad's pixels hold uvPrev - uvCurr of that translation.
+        const Vec3 d{0.5f, 0.0f, 0.0f};
+        const Vec2 want{uv_of(vp, {0, 0, 0}).x - uv_of(vp, d).x, uv_of(vp, {0, 0, 0}).y - uv_of(vp, d).y};
+        REQUIRE(std::fabs(want.x) > 0.02f);  // the case is not a still one
+        auto motion_at = [&](Vec3 at) {
+            int x = 0, y = 0;
+            pixel_of(vp, at, x, y);
+            const Probe p = read_probe(o, 0);
+            REQUIRE_FALSE(p.moved_none(x, y));
+            return Vec2{p.at(x, y)[0], p.at(x, y)[1]};
+        };
+        set_weights(w, q, Json::array({"far"}), {0.05f});
+        o.frame(w);
+        Vec2 got = motion_at(d);
+        CHECK(got.x == doctest::Approx(want.x).epsilon(0.0).scale(1.0).epsilon(0.002));
+        CHECK(std::fabs(got.y - want.y) < 2.0e-3f);
+        // The same weight again: no motion.
+        o.frame(w);
+        got = motion_at(d);
+        CHECK(std::fabs(got.x) < 5.0e-4f);
+        CHECK(std::fabs(got.y) < 5.0e-4f);
+        // Back to 0: the quad moved back, and the prepass still saw where it was.
+        set_weights(w, q, Json::array({"far"}), {0.0f});
+        o.frame(w);
+        got = motion_at({0, 0, 0});
+        CHECK(got.x == doctest::Approx(-want.x).epsilon(0.0).scale(1.0).epsilon(0.002));
+        CHECK(std::fabs(got.y + want.y) < 2.0e-3f);
+        o.frame(w);
+        got = motion_at({0, 0, 0});
+        CHECK(std::fabs(got.x) < 5.0e-4f);
+        // The prepass draws the blended shape: "up" at 1 doubles what it covers.
+        set_weights(w, q, Json::array({"up"}), {1.0f});
+        o.frame(w);
+        o.frame(w);
+        CHECK(double(covered(o, 0)) / baseCover == doctest::Approx(2.0).epsilon(0.08));
+        CHECK(error_count() == 0);
+    }
+}
+
+TEST_CASE("3D morph targets: the thin G-buffer and the overdraw debug view hold the blended shape") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (const char* mesh : {"assets/morph_quad.gltf", "assets/morph_quad_skin.gltf", "assets/morph_quad_clip.gltf"}) {
+        for (int which = 1; which <= 2; ++which) {
+            CAPTURE(mesh);
+            CAPTURE(which);
+            Own o(g, false, which == 1, which == 2 ? DebugView::Overdraw : DebugView::None);
+            REQUIRE_MESSAGE(o.ok, o.error);
+            World w;
+            add_camera(w, {0, 0, 6}, {0, 0, 0});
+            const Entity q = add_test_quad(w, mesh);
+            clear_recent_logs();
+            o.frame(w);
+            const int base = covered(o, which);
+            REQUIRE(base > 200);
+            set_weights(w, q, Json::array({"up"}), {1.0f});
+            o.frame(w);
+            CHECK(double(covered(o, which)) / base == doctest::Approx(2.0).epsilon(0.08));
+            CHECK(error_count() == 0);
+        }
+    }
+}
+
+TEST_CASE("3D morph targets: a custom material keeps the base shape and says so once") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    Own o(g, true);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World w;
+    add_camera(w, {0, 0, 6}, {0, 0, 0});
+    const Entity q = add_test_quad(w, "assets/morph_quad.gltf");
+    w.get<MeshRenderer>(q)->material = "materials/glow.material.json";
+    clear_recent_logs();
+    o.frame(w);
+    const int base = covered(o, 0);
+    REQUIRE(base > 200);
+    set_weights(w, q, Json::array({"up"}), {1.0f});
+    o.frame(w);
+    o.frame(w);
+    CHECK(double(covered(o, 0)) / base == doctest::Approx(1.0).epsilon(0.05));  // the base shape, in the prepass too
+    int warnings = 0;
+    for (const LogEntry& e : recent_logs(200, LogLevel::Warn))
+        if (e.message.find("no morph target variant") != std::string::npos) {
+            ++warnings;
+            CHECK(e.message.find("materials/glow.material.json") != std::string::npos);
+        }
+    CHECK(warnings == 1);
+    CHECK(error_count() == 0);
 }

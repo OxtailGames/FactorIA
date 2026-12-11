@@ -25,6 +25,15 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc) {
     return out;
 }
 
+// The morph variants keep the attribute locations of the programs they vary, so the custom pipelines' vertex layout serves both.
+static_assert(ATTR_mesh_clip_mesh_morph_fa_inst_m0 == ATTR_mesh_clip_mesh_fa_inst_m0 &&
+                  ATTR_mesh_clip_mesh_skin_morph_fa_joints == ATTR_mesh_clip_mesh_skin_fa_joints &&
+                  ATTR_mesh_clip_shadow_morph_fa_texcoord0 == ATTR_mesh_clip_shadow_fa_texcoord0 &&
+                  ATTR_mesh_clip_shadow_skin_morph_fa_color == ATTR_mesh_clip_shadow_skin_fa_color &&
+                  ATTR_mesh_clip_prepass_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_fa_prev_r0 &&
+                  ATTR_mesh_clip_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_skin_fa_prev_r0,
+              "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
+
 }  // namespace
 
 MaterialAsset* ClipMaterial::get(gpu::Device& device) {
@@ -69,6 +78,36 @@ MaterialAsset* ClipMaterial::get(gpu::Device& device) {
     m->programs[kProgShadowSkin] = program_slots(shaders_[3], descs[3]);
     m->programs[kProgPrepass] = program_slots(shaders_[4], descs[4]);
     m->programs[kProgPrepassSkin] = program_slots(shaders_[5], descs[5]);
+    // The morph target variants (M108.1, mesh_morph.glsl): optional; when the driver rejects one, the cut-out parts of a morphed mesh keep
+    // their base shape (said once) and every other part of the material still draws.
+    const gpu::ShaderDesc morphDescs[6] = {
+        gpu::generated_shader_desc(device, mesh_clip_mesh_morph_shader_desc),
+        gpu::generated_shader_desc(device, mesh_clip_mesh_skin_morph_shader_desc),
+        gpu::generated_shader_desc(device, mesh_clip_shadow_morph_shader_desc),
+        gpu::generated_shader_desc(device, mesh_clip_shadow_skin_morph_shader_desc),
+        gpu::generated_shader_desc(device, mesh_clip_prepass_morph_shader_desc),
+        gpu::generated_shader_desc(device, mesh_clip_prepass_skin_morph_shader_desc)};
+    const char* morphLabels[6] = {"mesh_clip_mesh_morph",    "mesh_clip_mesh_skin_morph",
+                                  "mesh_clip_shadow_morph",  "mesh_clip_shadow_skin_morph",
+                                  "mesh_clip_prepass_morph", "mesh_clip_prepass_skin_morph"};
+    bool morphOk = true;
+    for (int i = 0; i < 6; ++i) {
+        gpu::Shader& sh = shaders_[6 + i];
+        sh = make_shader(device, morphDescs[i], morphLabels[i]);
+        if (sh.id && device.state(sh) == gpu::ResourceState::Valid) {
+            m->programs[morph_program_slot(kProgMesh + i)] = program_slots(sh, morphDescs[i]);
+        } else {
+            if (sh.id) device.destroy_shader(sh);
+            sh = {};
+            morphOk = false;
+        }
+    }
+    if (!morphOk)
+        FA_WARN(
+            "render",
+            "Some morph target programs of the materials with alphaMode \"clip\" could not be built for this graphics "
+            "backend (see the sokol log lines above): the cut-out parts of a morphed mesh keep their base shape in "
+            "those passes. Hint: update the graphics driver (Mesa: try LIBGL_ALWAYS_SOFTWARE=1).");
     m->generation = 1;
     m->ok = true;
     material_ = std::move(m);

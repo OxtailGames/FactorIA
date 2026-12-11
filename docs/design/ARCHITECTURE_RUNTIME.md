@@ -37,10 +37,25 @@ Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests 
   are all 0 draws the plain programs and batches like any mesh; one that blends sets `SceneMesh::morph`, which keeps it out of
   every instanced batch, and grows each blended part's culling box by the sum of its |weights| times the part's longest delta
   before the joints carry it (`mesh_cull_bounds`). A GPU that cannot sample RGBA32F in the vertex stage and a full palette stream
-  draw the base shape with one warning; so does a morph program that fails to build (logged when it is built). Not blended yet:
-  lightmapped parts, custom materials, mesh buffers, and the shadow, depth prepass, G-buffer and debug views (they draw the base
-  shape). Nothing writes an empty `MorphWeights.names` from the model (the world does not depend on drawing): it means the
-  model's order, and the Animator adds the names its weight tracks drive.
+  draw the base shape with one warning; so does a morph program that fails to build (logged when it is built). The other passes
+  (M108.1-P4b) have twins of their vertex stages in `shaders/mesh_morph.glsl`: `shadow_morph`, `prepass_morph` (and `_lod`),
+  `gbuffer_morph`, `debugview_morph`, each with its `_skin_` form, and in `mesh_clip.glsl` (the engine's alphaMode "clip"
+  material, glTF `MASK`) `mesh_morph`, `shadow_morph` and `prepass_morph` with theirs; the pipelines take a `morph` flag
+  (`Gpu::shadow_pipeline`, `prepass_pipeline`, `debug_view_pipeline`; `gbuffer_program` and `prepass_program` index
+  `[skinned + 2 * morph]`), and the clip programs sit in the `MaterialProgramId` slots `kProgMeshMorph..kProgPrepassSkinMorph`
+  (`morph_program_slot`). Each keeps the attribute locations of the program it varies (static_asserts in gpu.cpp and
+  renderer_clip.cpp). Motion vectors: `PrevMorph` (`Renderer::Impl::prevMorphs`, per entity and part, kept by the rules of
+  `prevPalettes`) holds the active targets of the frame before; when they differ, `upload_skin_palettes` writes their header
+  right after the current one and `fa_skin_info.z` points at it (-1 = the same weights), so the prepass's previous position is
+  the current one moved by the difference of the two blends (`fa_morph_prev_shift`). An entity whose weights went back to 0 is
+  drawn by the morph programs once more (`fill_prev_models` sets `SceneMesh::morph` from the history) with an empty current header.
+  Base shape with one warning (`warnedMorphMaterial`): a part with a custom (tooling) material, whose programs have no morph
+  variant, and a draw placed by mesh buffers. Base shape without one: `model.bake_impostor` (its CPU rasterizer reads the model's base positions, no
+  weights; the card drawn past `impostorDistance`, `ImpostorRenderer::make_item`, blends nothing); the ray-tracing scene traces the blend
+  (ARCHITECTURE_RT_SCENE.md). A
+  blending entity drops its lightmap (`render_scene`, like a skinned one).
+  Nothing writes an empty `MorphWeights.names` from the model (the world does not depend on drawing): it means the model's
+  order, and the Animator adds the names its weight tracks drive.
 - The tween module (`tween`, `ease`) is JavaScript (`factoria.js`), advanced by the script system's update with the scaled `dt`,
   so it shares the game clock with timers.
 - **Sprite animators and particles are simulation too.** `update_sprite_animators(world, dt)` (`fa/scene/sprite_animator.h`) advances

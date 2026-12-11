@@ -781,8 +781,21 @@ enum MaterialProgramId : int {
     // The thin G-buffer's program (M79-P0c, mesh_common.glsl fa_prepass_fs_main with FA_GBUFFER): made by the engine for its own terrain and impostor
     // materials only, on first use; a material of the tooling has none (its twin has no such program), so the engine's gbuffer program draws it.
     kProgGbuffer,
+    // The morph target variants (M108.1, morph.h) of the six programs above, in their order: made by the engine for its alphaMode "clip"
+    // material (renderer_clip.cpp, mesh_clip.glsl) only; a material of the tooling has none (its twin has no such program), so its parts are
+    // drawn in their base shape (one warning, Renderer::Impl::warnedMorphMaterial). morph_program_slot() names them.
+    kProgMeshMorph,
+    kProgMeshSkinMorph,
+    kProgShadowMorph,
+    kProgShadowSkinMorph,
+    kProgPrepassMorph,
+    kProgPrepassSkinMorph,
     kProgCount  // the programs of a mesh material; the other kinds name theirs in material_program_names()
 };
+// The morph variant of kProgMesh .. kProgPrepassSkin.
+inline int morph_program_slot(int slot) { return kProgMeshMorph + (slot - kProgMesh); }
+static_assert(kProgPrepassSkinMorph - kProgMeshMorph == kProgPrepassSkin - kProgMesh,
+              "the morph slots follow the order of the programs they vary");
 // A full-shader mesh material (mode "full") keeps the programs of pass p >= 1 after kProgCount: pass p is
 // kProgCount + 2 * (p - 1), and + 1 for the skinned one. Pass 0 is kProgMesh / kProgMeshSkin.
 constexpr int kMaxMaterialPasses = 4;
@@ -1887,9 +1900,21 @@ public:
     }
     bool gbuffer_ready();
     gpu::Shader gbuffer_shader(bool skinned) const { return skinned ? gbufferSkinShader_ : gbufferShader_; }
-    const MaterialProgram& gbuffer_program(bool skinned) const { return gbufferProgram_[skinned ? 1 : 0]; }
+    const MaterialProgram& gbuffer_program(bool skinned, bool morph = false) const {
+        return gbufferProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
+    }
     // The slots (uniform blocks, views, samplers) the built-in prepass program declares, for a draw that binds only those; after prepass_ready().
-    const MaterialProgram& prepass_program(bool skinned) const { return prepassProgram_[skinned ? 1 : 0]; }
+    // `morph`: the morph target variant's (after prepass_morph_ready()).
+    const MaterialProgram& prepass_program(bool skinned, bool morph = false) const {
+        return prepassProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
+    }
+    // The morph target variants of the engine's shadow, prepass (with its dither variant), G-buffer and debug view programs (M108.1,
+    // mesh_morph.glsl): made on first use; false when the driver rejects one (said once by builtin_shader): the draw keeps the plain program
+    // and the part its base shape in that pass. The pipelines take them with their `morph` flag.
+    bool shadow_morph_ready(bool skinned);
+    bool prepass_morph_ready(bool skinned, bool lod = false);
+    bool gbuffer_morph_ready(bool skinned);
+    bool debug_view_morph_ready(bool skinned);
     // `shader` = a program of a custom material (its prepass or prepass_skin), default = the built-in one. The vertex layout is the
     // main program's (every attribute), the culling the main pass's: `doubleSided` as for mesh_pipeline. Invalid when the built-in
     // shader cannot be made.
@@ -1900,9 +1925,10 @@ public:
     // `shader` is the G-buffer program of a terrain or an impostor; the vertex layout is the prepass's.
     // `lod`: the built-in program (no `shader`) of a draw that cross-fades between two levels of detail (prepass_lod / prepass_skin_lod,
     // the prepass with the dither); it declares the slots of prepass_program().
+    // `morph`: the built-in program's morph target variant (no `shader`; ask prepass_morph_ready() / gbuffer_morph_ready() first).
     gpu::Pipeline prepass_pipeline(const TargetFormat& format, bool doubleSided, bool skinned = false,
                                    gpu::Shader shader = {}, MeshExtras extras = {}, bool cullFront = false,
-                                   bool lod = false, bool gbuffer = false);
+                                   bool lod = false, bool gbuffer = false, bool morph = false);
     gpu::Pipeline prepass_pipeline(bool doubleSided, bool skinned = false, gpu::Shader shader = {},
                                    MeshExtras extras = {}) {
         return prepass_pipeline(prepass_target_format(), doubleSided, skinned, shader, extras);
@@ -1941,8 +1967,11 @@ public:
     void set_debug_view_force_rgba8(bool on) { debugViewForceRgba8_ = on; }
     TargetFormat debug_view_target_format() const;
     bool debug_view_ready();
-    const MaterialProgram& debug_view_program(bool skinned) const { return debugViewProgram_[skinned ? 1 : 0]; }
-    gpu::Pipeline debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive);
+    const MaterialProgram& debug_view_program(bool skinned, bool morph = false) const {
+        return debugViewProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
+    }
+    gpu::Pipeline debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive,
+                                      bool morph = false);
     bool debug_quads_ready();
     gpu::Pipeline debug_quads_pipeline(const TargetFormat& format);
     // M76-P1d: the motion vectors and the reactive mask of the 2D quads of the world (shaders/quad_motion.glsl). The mask is an R8 image
@@ -1991,11 +2020,12 @@ public:
     // `fullVertex` (custom shadow programs: vertex() or alphaMode "clip") also reads normal, texcoord0 and tangent from
     // vertex buffer 0, at locations 5, 6, 7 (skinned: 7, 8, 9) as shadow_vs of mesh_common.glsl declares them.
     // `extras` count only with `fullVertex` (the shadow programs without vertex() and clip do not read them).
+    // `morph`: the built-in program's morph target variant (no `shader`; ask shadow_morph_ready() first), same vertex layout.
     gpu::Pipeline shadow_pipeline(const TargetFormat& format, bool skinned = false, gpu::Shader shader = {},
-                                  bool fullVertex = false, MeshExtras extras = {});
+                                  bool fullVertex = false, MeshExtras extras = {}, bool morph = false);
     gpu::Pipeline shadow_pipeline(bool skinned = false, gpu::Shader shader = {}, bool fullVertex = false,
-                                  MeshExtras extras = {}) {
-        return shadow_pipeline(shadow_target_format(), skinned, shader, fullVertex, extras);
+                                  MeshExtras extras = {}, bool morph = false) {
+        return shadow_pipeline(shadow_target_format(), skinned, shader, fullVertex, extras, morph);
     }
     // Destroys a custom material program together with the pipelines made from it.
     void destroy_shader(gpu::Shader shader);
@@ -2187,6 +2217,9 @@ public:
         false;  // the shader of blit_keep_over_pipeline could not be made: said once, not tried again
     gpu::Shader meshSkinShader_{}, shadowSkinShader_{};
     gpu::Shader meshMorphShader_{}, meshSkinMorphShader_{}, meshMorphLodShader_{}, meshSkinMorphLodShader_{};  // M108.1
+    // M108.1, the other passes' morph variants (made on first use): shadow, prepass, prepass with the dither, G-buffer, debug view; [skinned].
+    gpu::Shader shadowMorphShader_[2]{}, prepassMorphShader_[2]{}, prepassMorphLodShader_[2]{},
+        gbufferMorphShader_[2]{}, debugViewMorphShader_[2]{};
     gpu::Shader meshLodShader_{}, meshSkinLodShader_{}, prepassLodShader_{},
         prepassSkinLodShader_{};  // made on the first fade
     gpu::Shader bloom_shaders_[int(BloomStage::Count)]{};
@@ -2207,6 +2240,10 @@ private:
     // defined and used in gpu.cpp only.
     template <class GeneratedShader>
     gpu::Shader make_builtin(GeneratedShader desc, const char* label);
+    // A morph target variant (M108.1): `slot` made on first use with builtin_shader and, when `prog` is given, its declared slots; true
+    // when it works.
+    template <class GeneratedShader>
+    bool morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShader desc, const char* label);
     // Destroys `s` when it was made and clears it.
     void drop_shader(gpu::Shader& s);
     bool shader_valid(gpu::Shader s) const;
@@ -2236,24 +2273,24 @@ private:
     int sampleCount_ = 1;
     bool zeroToOne_ = false, isGl_ = true, shadowsSupported_ = false;
     int postReadyCalls_ = 0;
-    int bloomState_ = 0;        // 0 = shaders not created yet, 1 = ready, -1 = creation failed
-    int colorfilterState_ = 0;  // same meaning as bloomState_
-    int screenState_ = 0;       // same meaning as bloomState_
-    int lightState_ = 0;        // same meaning as bloomState_
-    int postState_ = 0;         // same meaning as bloomState_
-    int exposureState_ = 0;     // same meaning as bloomState_
-    int ssaoState_ = 0;         // same meaning as bloomState_
-    MaterialProgram prepassProgram_[2];
-    MaterialProgram sssProgram_[4];  // plain, skinned, morph, skinned + morph (sss_program)
-    MaterialProgram gbufferProgram_[2];
-    int gbufferState_ = 0;  // same meaning as sssState_ (the built-in G-buffer programs)
-    MaterialProgram debugViewProgram_[2];
-    int debugViewState_ = 0;            // same meaning as bloomState_ (the counting debug views' mesh programs)
-    int debugQuadsState_ = 0;           // same meaning as bloomState_ (the counting debug views' quad program)
-    bool debugViewForceRgba8_ = false;  // set_debug_view_force_rgba8
-    int sssState_ = 0;                  // same meaning as bloomState_ (the built-in subsurface programs)
-    int prepassState_ = 0;              // same meaning as bloomState_ (the built-in prepass programs)
-    int prepassViewState_ = 0;          // same meaning as bloomState_ (the debug view)
+    int bloomState_ = 0;                   // 0 = shaders not created yet, 1 = ready, -1 = creation failed
+    int colorfilterState_ = 0;             // same meaning as bloomState_
+    int screenState_ = 0;                  // same meaning as bloomState_
+    int lightState_ = 0;                   // same meaning as bloomState_
+    int postState_ = 0;                    // same meaning as bloomState_
+    int exposureState_ = 0;                // same meaning as bloomState_
+    int ssaoState_ = 0;                    // same meaning as bloomState_
+    MaterialProgram prepassProgram_[4];    // plain, skinned, morph, skinned + morph (prepass_program)
+    MaterialProgram sssProgram_[4];        // plain, skinned, morph, skinned + morph (sss_program)
+    MaterialProgram gbufferProgram_[4];    // the same order
+    int gbufferState_ = 0;                 // same meaning as sssState_ (the built-in G-buffer programs)
+    MaterialProgram debugViewProgram_[4];  // the same order
+    int debugViewState_ = 0;               // same meaning as bloomState_ (the counting debug views' mesh programs)
+    int debugQuadsState_ = 0;              // same meaning as bloomState_ (the counting debug views' quad program)
+    bool debugViewForceRgba8_ = false;     // set_debug_view_force_rgba8
+    int sssState_ = 0;                     // same meaning as bloomState_ (the built-in subsurface programs)
+    int prepassState_ = 0;                 // same meaning as bloomState_ (the built-in prepass programs)
+    int prepassViewState_ = 0;             // same meaning as bloomState_ (the debug view)
     gpu::Shader quadVelShader_{}, quadReactShader_{};
     int quadMotionState_ = 0;  // same meaning as bloomState_ (the quad motion programs)
     gpu::PixelFormat lightFormat_ = gpu::PixelFormat::None;

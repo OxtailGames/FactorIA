@@ -159,8 +159,19 @@ face.weights = [0.8, 0];           // assign the whole array: weights is a copy
 The GPU blends the targets in the vertex stage, with or without a skin (the shape is blended before the joints move it), on every
 backend. Per mesh it blends the targets with the largest weights, at most the preset's `maxActiveMorphTargets` (4, 8 and 16 on Low,
 Medium and High; 64, all of them, on Ultra). A weight that is not a number counts as 0. An entity whose weights are all 0 costs what
-a plain mesh costs; one that blends is drawn on its own (never instanced with others). Not blended yet: shadows and the other
-depth passes, custom materials and lightmapped meshes draw the base shape.
+a plain mesh costs; one that blends is drawn on its own (never instanced with others).
+
+Every pass draws the blended shape: the main pass and subsurface scattering, the shadows it casts, the depth prepass, the thin
+G-buffer, the debug views, and the parts whose glTF material has `alphaMode` `MASK` (cut-outs such as eyelashes). The motion vectors
+(temporal antialiasing, motion blur, the upscalers) follow a weight change, from the weights of the frame before to the current
+ones, a weight going back to 0 included. Hardware ray tracing (reflections, shadows and GI from the ray-traced scene) traces the
+blended shape too. What keeps the base shape:
+
+- A part drawn with a custom material (`MeshRenderer.material`, a tooling material) or placed by mesh buffers: the custom programs
+  have no morph variant. The log says so once per run, naming the mesh and the material.
+- `model.bake_impostor` bakes the base shape (not the model's default weights), so the card drawn past `impostorDistance` shows it.
+
+A lightmapped mesh that blends is lit like a dynamic one while some weight is not 0: its baked light would not follow the new shape.
 
 ## Spring bones
 
