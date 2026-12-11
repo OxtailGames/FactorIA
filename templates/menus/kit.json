@@ -95,6 +95,13 @@
       "localeKeys": ["captions"]
     },
     {
+      "name": "dialogueBox",
+      "description": "The dialogue box for a conversation run by a DialogueRunner (scripts/ui/dialogue_box.js, prefabs/ui/dialogue_box.prefab.json, tests/dialogue_box.test.js): put one entity with the script in every scene that has conversations. It shows the speaker and the line with a typewriter at the player's text speed (all at once when the speed is 0 or reduce motion is on), the first press of Continue completes the line and the second advances, the choices are buttons with the arrows, pad and touch (a disabled one shows its reason), the line's voice clip plays and stops when the player moves on, the line is read aloud with the read-aloud option, and the box closes on dialogue.ended. Needs core. tests/dialogue_box.test.js checks it.",
+      "requires": ["core"],
+      "files": ["prefabs/ui/dialogue_box.prefab.json", "scripts/ui/dialogue_box.js", "tests/dialogue_box.test.js"],
+      "localeKeys": ["dialogueBox"]
+    },
+    {
       "name": "card",
       "description": "A choice card for events, stories and decisions (scripts/ui/card.js, prefabs/ui/card.prefab.json): a modal panel (Panel.modal) with a title, a wrapped body, choice buttons that each have a detail line, a choice greyed out with its reason, a result stage with Continue, and an option to hold the game clock (game.paused) while it is open. The mouse, the arrows and the pad reach only the card. tests/card.test.js checks it.",
       "requires": [],

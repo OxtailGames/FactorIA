@@ -255,6 +255,9 @@
   "card": {
     "continue": "Continuar"
   },
+  "dialogueBox": {
+    "continue": "Continuar"
+  },
   "slots": {
     "titleSave": "Guardar partida",
     "titleLoad": "Cargar partida",

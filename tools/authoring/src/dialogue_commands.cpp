@@ -381,7 +381,7 @@ double percent_of(std::size_t seen, std::size_t total) {
 
 }  // namespace
 
-void register_dialogue_commands(Engine& engine, Engine::Impl& I) {
+void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
 
     I.commands.add(
