@@ -41,6 +41,7 @@ void register_authoring_commands(Engine& engine) {
     register_hlod_commands(engine, impl);           // world.bake_hlod, world.bake_cell_hlods
     // levels
     register_ascii_level_commands(engine, impl);
+    register_map_import_commands(engine, impl);
 }
 
 }  // namespace

@@ -28,6 +28,7 @@ and `factoria export` treat it (import settings).
 - [Assets: a 3D model as a sprite sheet](assets/ASSETS_BAKE_DIRECTIONS.md): assets.bake_directions: a model drawn from 1 to 16 directions into sprite sheets.
 - [Assets: checking, choosing and store art](assets/ASSETS_REVIEW.md): Sheets, contact sheets, candidates, art checks, reviews, the icon and store capsules.
 - [Assets: bringing files in](assets/ASSETS_IMPORT.md): Import settings, importing files and the checks.
+- [Assets: importing Tiled and LDtk maps](assets/ASSETS_IMPORT_MAPS.md): scene.import_map: maps into scene files, objects to prefabs, LDtk rules, importing again without losing engine edits.
 - [Assets: import limits](assets/ASSETS_IMPORT_LIMITS.md): The size limits every importer checks before it allocates (`importLimits`).
 
 ## assets.json

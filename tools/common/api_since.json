@@ -1788,6 +1788,7 @@
     "tilemap.cell_to_world": "0.3.0",
     "tilemap.copy": "unreleased",
     "tilemap.fill": "unreleased",
+    "scene.import_map": "unreleased",
     "tilemap.split_cells": "0.35.0",
     "tilemap.generate": "0.17.0",
     "tilemap.paint_terrain": "0.16.0",
