@@ -52,7 +52,8 @@ TableFileLookup find_table_file(const std::string& stem) {
         r.hint = "Tables are assets/**/<name>.table.json; data.create makes one. Pass the project path to name a file.";
     } else {
         r.error = "Two tables are called '" + stem + "': '" + hits[0] + "' and '" + hits[1] + "'.";
-        r.hint = "Pass the project path of the one you mean, and rename one of the files: a table is found by its file name.";
+        r.hint = "Pass the project path of the one you mean, and rename one of the files: a table is found by its file "
+                 "name.";
     }
     return r;
 }
@@ -77,8 +78,9 @@ TableFile read_table_file(const std::string& path) {
     auto json = parse_json(f.text, path);
     if (!json.ok()) {
         f.issues.push_back({path, "", "", "", "bad-json", json.error().message,
-                            json.error().hint.empty() ? "Fix the JSON syntax; schemas/table.schema.json describes the format."
-                                                      : json.error().hint});
+                            json.error().hint.empty()
+                                ? "Fix the JSON syntax; schemas/table.schema.json describes the format."
+                                : json.error().hint});
         return f;
     }
     f.json = std::move(*json);
@@ -140,7 +142,8 @@ void asset_kind_issues(const TableDoc& doc, std::vector<TableProjectIssue>& out)
             };
             const std::string ptr = "/rows/" + std::to_string(row.index) + "/" + c.name;
             if (list && row.cells[ci].is_array())
-                for (std::size_t k = 0; k < row.cells[ci].size(); ++k) check(row.cells[ci][k], ptr + "/" + std::to_string(k));
+                for (std::size_t k = 0; k < row.cells[ci].size(); ++k)
+                    check(row.cells[ci][k], ptr + "/" + std::to_string(k));
             else if (!list)
                 check(row.cells[ci], ptr);
         }
@@ -171,14 +174,15 @@ TableProjectCheck check_table_project(const std::vector<std::string>& only) {
     std::map<std::string, std::string> stems, names;
     for (const std::string& f : all) {
         const std::string stem = to_lower(table_stem(f));
-        if (auto [it, fresh] = stems.emplace(stem, f); !fresh)
+        const bool asked = std::find(files.begin(), files.end(), f) != files.end();
+        if (auto [it, fresh] = stems.emplace(stem, f); !fresh && asked)
             result.issues.push_back({f, "", "", "", true, "stem-collision",
-                                     "'" + f + "' and '" + it->second + "' have the same file name, so '" + table_stem(f) +
-                                         "' would name both.",
+                                     "'" + f + "' and '" + it->second + "' have the same file name, so '" +
+                                         table_stem(f) + "' would name both.",
                                      "Rename one of the files: a table is found by its file name (ignoring case)."});
         const auto& tf = loaded.at(f);
         if (!tf.doc) continue;
-        if (auto [it, fresh] = names.emplace(tf.doc->name, f); !fresh)
+        if (auto [it, fresh] = names.emplace(tf.doc->name, f); !fresh && asked)
             result.issues.push_back({f, "/name", "", "", true, "duplicate-name",
                                      "the table name '" + tf.doc->name + "' is also used by '" + it->second + "'.",
                                      "Table names are unique in a project: change `name` in one of them."});
@@ -191,7 +195,8 @@ TableProjectCheck check_table_project(const std::vector<std::string>& only) {
                                      "Check that the file exists and its permissions."});
         for (const TableIssue& i : tf.issues) result.issues.push_back(from_issue(i, f));
         if (!tf.doc) continue;
-        for (const TableIssue& i : validate_table(*tf.doc, set, asset_exists)) result.issues.push_back(from_issue(i, f));
+        for (const TableIssue& i : validate_table(*tf.doc, set, asset_exists))
+            result.issues.push_back(from_issue(i, f));
         asset_kind_issues(*tf.doc, result.issues);
     }
     return result;

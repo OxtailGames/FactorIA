@@ -405,7 +405,7 @@ struct Builder {
 
     // A data table: the files its cells name are edges of kind "table" (walk_strings: textures, prefabs, sounds...); the tables its
     // `row` columns point at are edges too, to their files (found by file name under assets/, as the commands find them).
-    std::map<std::string, std::string> tableFileOfStem;
+    std::map<std::string, std::string> tableFileOfName;
     bool tablesIndexed = false;
     void table_row_edges(const std::string& rel, const Json& j, std::size_t& perFile) {
         const auto cols = j.find("columns");
@@ -415,8 +415,18 @@ struct Builder {
             for (const std::string& f : g.files)
                 if (starts_with(f, "assets/") && ends_with(to_lower(f), kTableSuffix)) {
                     const std::size_t slash = f.find_last_of('/');
-                    tableFileOfStem.emplace(
-                        f.substr(slash + 1, f.size() - slash - 1 - std::string(kTableSuffix).size()), f);
+                    std::string name = f.substr(slash + 1, f.size() - slash - 1 - std::string(kTableSuffix).size());
+                    // A `row` column names the table by its `name` field, which defaults to the file name.
+                    std::error_code ec;
+                    const stdfs::path fp = fs::os_path(fs::path_from_utf8(dir) / fs::path_from_utf8(f));
+                    const auto size = stdfs::file_size(fp, ec);
+                    if (!ec && size <= kTableMaxFileBytes)
+                        if (const auto text = tooling_detail::read_file(fp))
+                            if (auto doc = parse_json(*text, f); doc.ok() && doc->is_object() &&
+                                                                 doc->contains("name") && (*doc)["name"].is_string() &&
+                                                                 !(*doc)["name"].get<std::string>().empty())
+                                name = (*doc)["name"].get<std::string>();
+                    tableFileOfName.emplace(name, f);
                 }
         }
         int i = 0;
@@ -432,8 +442,8 @@ struct Builder {
             if (!spec->contains("type") || (*spec)["type"] != "row" || !spec->contains("table") ||
                 !(*spec)["table"].is_string())
                 continue;
-            const auto it = tableFileOfStem.find((*spec)["table"].get<std::string>());
-            if (it != tableFileOfStem.end()) reference(rel, it->second, "table", pointer, 0, false, true, perFile);
+            const auto it = tableFileOfName.find((*spec)["table"].get<std::string>());
+            if (it != tableFileOfName.end()) reference(rel, it->second, "table", pointer, 0, false, true, perFile);
         }
     }
 

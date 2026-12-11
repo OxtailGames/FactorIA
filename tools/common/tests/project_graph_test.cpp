@@ -424,3 +424,17 @@ TEST_CASE("project.graph: a data table uses the assets its cells name and the ta
     REQUIRE(r.ok);
     CHECK(has(r.result["unused"], "assets/data/items.table.json"));  // nothing names the table yet
 }
+
+TEST_CASE("project.graph: a row column names its table by the `name` field, not the file name") {
+    testing::TempDir tmp;
+    put(tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    put(tmp, "assets/data/l.table.json",
+        R"({"format":1,"name":"loot","columns":[{"name":"id","type":"id"}],"rows":[]})");
+    put(tmp, "assets/data/i.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},
+        {"name":"drop","type":"row","table":"loot","default":""}],"rows":[]})");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+    auto r = call(registry, R"({"path":"assets/data/i.table.json"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["uses"], "assets/data/l.table.json", "table"));
+}

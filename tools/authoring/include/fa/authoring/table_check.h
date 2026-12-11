@@ -22,8 +22,9 @@ struct TableProjectIssue {
     std::string row;      // the row id, "" when not in one row
     std::string column;   // the column name, "" when not in one column
     bool error = true;
-    std::string code;  // parse_table's and validate_table's codes plus "bad-json", "unreadable", "stem-collision", "duplicate-name",
-                       // "asset-kind" (a warning when the file's kind is not known)
+    std::string
+        code;  // parse_table's and validate_table's codes plus "bad-json", "unreadable", "stem-collision", "duplicate-name",
+               // "asset-kind" (a warning when the file's kind is not known)
     std::string message;
     std::string hint;
 };

@@ -10,7 +10,7 @@ Add one or more rows to a table.
 
 Capabilities: read, writeProject
 
-Adds the row object `row` (or the list `rows`): {column: value}, the id column included; missing cells take the column's default. They go at the end, or right after the row `after`. The table is checked as a whole before it is written: a duplicate id, a missing required cell, a value of the wrong kind or a `row` cell that points at nothing refuse the edit and the file stays as it was. Result: {path, added: [ids], undo}. Example: data.add {"table":"items","row":{"id":"shield","name":"Wooden shield","price":60}}
+Adds the row object `row` (or the list `rows`): {column: value}, the id column included; missing cells take the column's default. They go at the end, or right after the row `after`. The table is checked as a whole before it is written: a duplicate id, a missing required cell, a value of the wrong kind or a `row` cell that points at nothing refuse the edit and the file stays as it was; a file of another kind in an `asset` cell is not refused here, data.check reports it. Result: {path, added: [ids], undo}. Example: data.add {"table":"items","row":{"id":"shield","name":"Wooden shield","price":60}}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -139,7 +139,7 @@ Set cells of a table: one cell, or a batch of them.
 
 Capabilities: read, writeProject
 
-Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [{row, column, value}, ...] (not together with row/column/value). `value` is in the column's own kind (a number for `int`, a list for `list`...); null clears the cell, so it takes the column's default again. A computed column cannot be written. The table is checked as a whole before it is written and the file stays as it was when anything is wrong. `table` is the table's file name ("items") or its path. Result: {path, changed, undo}. Example: data.set {"table":"items","row":"sword","column":"price","value":150}
+Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [{row, column, value}, ...] (not together with row/column/value). `value` is in the column's own kind (a number for `int`, a list for `list`...); null clears the cell, so it takes the column's default again. A computed column cannot be written. The table is checked as a whole before it is written and the file stays as it was when anything is wrong. `table` is the table's file name ("items") or its path. A file of another kind in an `asset` cell is not refused here: data.check reports it. Result: {path, changed, undo}. Example: data.set {"table":"items","row":"sword","column":"price","value":150}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

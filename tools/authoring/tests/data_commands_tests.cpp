@@ -59,7 +59,8 @@ struct Fixture {
     CommandResult call(const char* cmd, Json args) { return e.commands().call(cmd, args); }
     // loot (a plain table) and items (price, a `row` list into loot).
     void tables() {
-        p.put("assets/data/loot.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"}],"rows":[{"id":"glass"},{"id":"gold"}]})");
+        p.put("assets/data/loot.table.json",
+              R"({"format":1,"columns":[{"name":"id","type":"id"}],"rows":[{"id":"glass"},{"id":"gold"}]})");
         p.put("assets/data/items.table.json", R"({
   "format": 1,
   "columns": [
@@ -89,10 +90,10 @@ Json items_cell(const Fixture& f, const std::string& row, const std::string& col
 
 TEST_CASE("data.create writes a canonical table, refuses a second one and its undo deletes it") {
     Fixture f;
-    Json args = Json::object(
-        {{"path", "assets/data/items.table.json"},
-         {"columns", Json::parse(R"([{"name":"id","type":"id"},{"name":"price","type":"int","min":0}])")},
-         {"rows", Json::parse(R"([{"id":"sword","price":120}])")}});
+    Json args =
+        Json::object({{"path", "assets/data/items.table.json"},
+                      {"columns", Json::parse(R"([{"name":"id","type":"id"},{"name":"price","type":"int","min":0}])")},
+                      {"rows", Json::parse(R"([{"id":"sword","price":120}])")}});
     auto r = f.call("data.create", args);
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["name"] == "items");
@@ -151,7 +152,9 @@ TEST_CASE("data.set changes one cell or a batch, clears with null, refuses a bad
     auto noRow = f.call("data.set", Json{{"table", "items"}, {"row", "swrod"}, {"column", "price"}, {"value", 1}});
     CHECK_FALSE(noRow.ok);
     CHECK(noRow.error["message"].get<std::string>().find("sword") != std::string::npos);  // did you mean
-    auto dangling = f.call("data.set", Json{{"table", "items"}, {"row", "sword"}, {"column", "drops"}, {"value", Json::parse(R"(["glas"])")}});
+    auto dangling =
+        f.call("data.set",
+               Json{{"table", "items"}, {"row", "sword"}, {"column", "drops"}, {"value", Json::parse(R"(["glas"])")}});
     CHECK_FALSE(dangling.ok);
     CHECK(f.p.get("assets/data/items.table.json") == before);
 
@@ -174,8 +177,10 @@ TEST_CASE("data.set changes one cell or a batch, clears with null, refuses a bad
 TEST_CASE("data.add inserts after a row and refuses duplicates and unknown references") {
     Fixture f;
     f.tables();
-    auto r = f.call("data.add", Json{{"table", "items"}, {"after", "sword"},
-                                     {"rows", Json::parse(R"([{"id":"axe","price":80,"tag":"c"},{"id":"bow","tag":"d"}])")}});
+    auto r = f.call("data.add",
+                    Json{{"table", "items"},
+                         {"after", "sword"},
+                         {"rows", Json::parse(R"([{"id":"axe","price":80,"tag":"c"},{"id":"bow","tag":"d"}])")}});
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     auto doc = parse_table(*parse_json(f.p.get("assets/data/items.table.json")), "items");
     REQUIRE(doc.ok());
@@ -186,7 +191,9 @@ TEST_CASE("data.add inserts after a row and refuses duplicates and unknown refer
 
     const std::string before = f.p.get("assets/data/items.table.json");
     CHECK_FALSE(f.call("data.add", Json{{"table", "items"}, {"row", Json{{"id", "axe"}}}}).ok);  // duplicate id
-    CHECK_FALSE(f.call("data.add", Json{{"table", "items"}, {"row", Json{{"id", "mace"}, {"drops", Json::parse(R"(["nothing"])")}}}}).ok);
+    CHECK_FALSE(f.call("data.add", Json{{"table", "items"},
+                                        {"row", Json{{"id", "mace"}, {"drops", Json::parse(R"(["nothing"])")}}}})
+                    .ok);
     CHECK_FALSE(f.call("data.add", Json{{"table", "items"}, {"row", Json{{"price", 1}}}}).ok);  // no id
     CHECK(f.p.get("assets/data/items.table.json") == before);
 }
@@ -247,7 +254,8 @@ TEST_CASE("data.export_csv and data.import_csv round trip, merge by id, and refu
 
     const std::string before = f.p.get("assets/data/items.table.json");
     f.p.put("design/all.csv", "id,price,tag\nsword,500,x\naxe,70,y\n");
-    auto replaced = f.call("data.import_csv", Json{{"table", "items"}, {"file", "design/all.csv"}, {"mode", "replace"}});
+    auto replaced =
+        f.call("data.import_csv", Json{{"table", "items"}, {"file", "design/all.csv"}, {"mode", "replace"}});
     REQUIRE_MESSAGE(replaced.ok, replaced.error.dump());
     CHECK(replaced.result["rows"] == 2);
     CHECK(f.p.get("assets/data/items.table.json").find("potion") == std::string::npos);
@@ -285,10 +293,12 @@ TEST_CASE("data.import_csv refuses duplicates in a unique column and bad cells; 
 TEST_CASE("data.check lists problems with file, pointer, row and column; two files with one name are an error") {
     Fixture f;
     f.tables();
-    f.p.put("assets/data/bad.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"},
+    f.p.put("assets/data/bad.table.json",
+            R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"},
         {"name":"loot","type":"row","table":"loot","default":""},{"name":"icon","type":"asset","assetType":"texture"}],
         "rows":[{"id":"orc","hp":5,"loot":"gold"},{"id":"elf","hp":3,"loot":"mud","icon":"assets/none.png"}]})");
-    f.p.put("assets/data/cell.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"}],
+    f.p.put("assets/data/cell.table.json",
+            R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"}],
         "rows":[{"id":"orc","hp":"many"}]})");
     auto r = f.call("data.check", Json::object());
     REQUIRE_MESSAGE(r.ok, r.error.dump());
@@ -303,7 +313,8 @@ TEST_CASE("data.check lists problems with file, pointer, row and column; two fil
     CHECK(unknownRow);
     CHECK(missingAsset);
 
-    f.p.put("assets/data2/loot.table.json", R"({"format":1,"name":"loot2","columns":[{"name":"id","type":"id"}],"rows":[]})");
+    f.p.put("assets/data2/loot.table.json",
+            R"({"format":1,"name":"loot2","columns":[{"name":"id","type":"id"}],"rows":[]})");
     auto all = f.call("data.check", Json::object());
     REQUIRE(all.ok);
     bool collision = false;
@@ -319,7 +330,8 @@ TEST_CASE("data.check lists problems with file, pointer, row and column; two fil
 TEST_CASE("data.check finds a texture column that holds a sound; data.restore only writes tables and csv files") {
     Fixture f;
     f.p.put("assets/a.wav", "x");
-    f.p.put("assets/data/t.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"icon","type":"asset","assetType":"texture"}],
+    f.p.put("assets/data/t.table.json",
+            R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"icon","type":"asset","assetType":"texture"}],
         "rows":[{"id":"a","icon":"assets/a.wav"}]})");
     auto r = f.call("data.check", Json{{"table", "t"}});
     REQUIRE(r.ok);
@@ -338,4 +350,52 @@ TEST_CASE("the data.* commands declare their capabilities: only data.check is re
         CHECK_MESSAGE(info->capabilitiesDeclared, name);
         CHECK_MESSAGE(info->readOnly == (std::string(name) == "data.check"), name);
     }
+}
+
+TEST_CASE("data.remove force: a row of the same table that points at a removed row is left pointing at nothing") {
+    Fixture f;
+    f.p.put("assets/data/tree.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},
+        {"name":"parent","type":"row","table":"tree","default":""}],
+        "rows":[{"id":"root"},{"id":"leaf","parent":"root"}]})");
+    CHECK_FALSE(f.call("data.remove", Json{{"table", "tree"}, {"row", "root"}}).ok);
+    auto r = f.call("data.remove", Json{{"table", "tree"}, {"row", "root"}, {"force", true}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["dangling"].size() == 1);
+    CHECK(f.p.get("assets/data/tree.table.json").find("\"root\"") != std::string::npos);  // leaf's parent
+}
+
+TEST_CASE("data.remove and data.rename_row warn about tables that do not parse; replace counts by id") {
+    Fixture f;
+    f.tables();
+    f.p.put("assets/data/broken.table.json", "{ nope");
+    auto r = f.call("data.rename_row", Json{{"table", "loot"}, {"row", "glass"}, {"to", "crystal"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(r.result.contains("warnings"));
+    CHECK(r.result["warnings"][0].get<std::string>().find("broken.table.json") != std::string::npos);
+    f.p.put("design/rep.csv", "id,price,tag\nsword,500,x\naxe,70,y\n");
+    auto rep = f.call("data.import_csv", Json{{"table", "items"}, {"file", "design/rep.csv"}, {"mode", "replace"}});
+    REQUIRE_MESSAGE(rep.ok, rep.error.dump());
+    CHECK(rep.result["added"] == 1);
+    CHECK(rep.result["updated"] == 1);
+    CHECK(rep.result["removed"] == 1);
+}
+
+TEST_CASE(
+    "data.import_csv reads a BOM and CRLF; merge keeps columns the CSV lacks and an empty cell takes the default") {
+    Fixture f;
+    f.tables();
+    f.p.put("design/m.csv", "\xEF\xBB\xBFid,price\r\nsword,\r\npotion,77\r\n");
+    auto r = f.call("data.import_csv", Json{{"table", "items"}, {"file", "design/m.csv"}, {"mode", "merge"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["updated"] == 2);
+    CHECK(items_cell(f, "sword", "price") == 10);  // empty cell: the default
+    CHECK(items_cell(f, "potion", "price") == 77);
+    CHECK(items_cell(f, "sword", "tag") == "a");  // column not in the CSV
+    // the export's undo puts a BOM file back with its BOM
+    f.p.put("design/out.csv", "\xEF\xBB\xBFold\r\n");
+    auto ex = f.call("data.export_csv", Json{{"table", "items"}, {"file", "design/out.csv"}});
+    REQUIRE_MESSAGE(ex.ok, ex.error.dump());
+    auto undo = f.call("data.restore", ex.result["undo"]["args"]);
+    REQUIRE_MESSAGE(undo.ok, undo.error.dump());
+    CHECK(f.p.get("design/out.csv") == "\xEF\xBB\xBFold\r\n");
 }

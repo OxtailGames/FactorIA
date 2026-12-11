@@ -23,7 +23,8 @@ struct Project {
     }
 };
 
-const ValidationIssue* find(const std::vector<ValidationIssue>& list, const std::string& file, const std::string& text) {
+const ValidationIssue* find(const std::vector<ValidationIssue>& list, const std::string& file,
+                            const std::string& text) {
     for (const auto& i : list)
         if (i.file == file && i.message.find(text) != std::string::npos) return &i;
     return nullptr;
@@ -33,7 +34,8 @@ const char* kLoot = R"({"format":1,"columns":[{"name":"id","type":"id"}],"rows":
 
 }  // namespace
 
-TEST_CASE("validate: a good table adds no error; a bad cell, a missing row and a missing asset are errors with pointers") {
+TEST_CASE(
+    "validate: a good table adds no error; a bad cell, a missing row and a missing asset are errors with pointers") {
     Project p;
     p.file("assets/data/loot.table.json", kLoot);
     p.file("assets/icons/sword.png", "x");
@@ -44,7 +46,8 @@ TEST_CASE("validate: a good table adds no error; a bad cell, a missing row and a
         {"name":"drop","type":"row","table":"loot","default":""},{"name":"icon","type":"asset","assetType":"texture"},
         {"name":"prefab","type":"asset","assetType":"prefab"}],
         "rows":[{"id":"orc","hp":4},{"id":"elf","hp":3,"drop":"glas","icon":"assets/none.png","prefab":"prefabs/none.prefab.json"}]})");
-    p.file("assets/data/cell.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"}],
+    p.file("assets/data/cell.table.json",
+           R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"}],
         "rows":[{"id":"orc","hp":"many"}]})");
     const ValidationReport r = validate_project(p.dir);
     for (const auto& e : r.errors) {
@@ -66,7 +69,8 @@ TEST_CASE("validate: a good table adds no error; a bad cell, a missing row and a
 TEST_CASE("validate: a table whose asset is of another kind, a table that is not JSON, two tables with one name") {
     Project p;
     p.file("assets/sound.wav", "x");
-    p.file("assets/data/a.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"icon","type":"asset","assetType":"texture"}],
+    p.file("assets/data/a.table.json",
+           R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"icon","type":"asset","assetType":"texture"}],
         "rows":[{"id":"a","icon":"assets/sound.wav"}]})");
     p.file("assets/data/broken.table.json", "{ nope");
     p.file("assets/x/Dup.table.json", kLoot);
@@ -81,7 +85,8 @@ TEST_CASE("validate: a table whose asset is of another kind, a table that is not
 
 TEST_CASE("export refuses a game whose tables have errors") {
     Project p;
-    p.file("assets/data/bad.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"}],
+    p.file("assets/data/bad.table.json",
+           R"({"format":1,"columns":[{"name":"id","type":"id"},{"name":"hp","type":"int"}],
         "rows":[{"id":"orc","hp":"many"}]})");
     ExportOptions o;
     o.projectDir = p.dir;

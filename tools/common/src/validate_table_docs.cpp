@@ -14,8 +14,9 @@ void check_table_documents(const std::string& projectDir, std::vector<Validation
     for (const TableProjectIssue& i : check.issues) {
         std::string message = i.message;
         (i.error ? errors : warnings)
-            .push_back({i.file, i.pointer, message,
-                        i.hint.empty() ? "Fix the table (docs/DATA_TABLES.md); data.check lists every problem." : i.hint});
+            .push_back(
+                {i.file, i.pointer, message,
+                 i.hint.empty() ? "Fix the table (docs/DATA_TABLES.md); data.check lists every problem." : i.hint});
     }
 }
 
