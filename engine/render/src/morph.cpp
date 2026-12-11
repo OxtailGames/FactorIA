@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <mutex>
 
 #include "fa/scene/components.h"
 #include "render_internal.h"
@@ -164,12 +165,36 @@ void morph_pack_header(const MorphActive& a, int vertices, int width, int flags,
 
 bool morph_weight_sum(const MorphWeights* w, const Json& meshNames, const MorphData& md, int targets, float& sum) {
     sum = 0.0f;
-    // The weights the draw resolves (the same names rule as morph_pick_part), so two targets with one name count twice, as they blend. Local
-    // vectors only: mesh_cull_bounds runs in the parallel gather jobs.
+    // The weights the draw resolves (the same names rule as morph_pick_part), so two targets with one name count twice, as they blend. The
+    // name mapping is cached in the MorphData by its key (a few entries: one per distinct names list), so a crowd pays a hash, not
+    // targets x names compares, per call. mesh_cull_bounds runs in the parallel gather jobs: the cache has its lock.
     MorphNameMap map;
     const MorphNameMap* use = nullptr;
-    if (w) {
-        morph_map_names(w->names.is_array() && !w->names.empty() ? w->names : meshNames, md.names, map);
+    const Json* namesOf = w ? (w->names.is_array() && !w->names.empty() ? &w->names : &meshNames) : nullptr;
+    if (namesOf && namesOf->is_array() &&
+        !namesOf->empty()) {  // no names list: the identity, morph_resolve_weights' own
+        const Json& names = *namesOf;
+        const std::uint64_t key = morph_names_key(names, md.names);
+        std::shared_ptr<const std::vector<int>> found;
+        {
+            std::lock_guard<std::mutex> lock(md.sumCache.mutex);
+            for (const auto& kv : md.sumCache.maps)
+                if (kv.first == key && kv.second->size() == md.names.size()) found = kv.second;
+        }
+        if (!found) {
+            morph_map_names(names, md.names, map);
+            auto made = std::make_shared<const std::vector<int>>(map.index);
+            std::lock_guard<std::mutex> lock(md.sumCache.mutex);
+            for (const auto& kv : md.sumCache.maps)  // another culling job may have added it meanwhile
+                if (kv.first == key && kv.second->size() == md.names.size()) found = kv.second;
+            if (!found) {
+                if (md.sumCache.maps.size() >= 8)
+                    md.sumCache.maps.clear();  // a bound, not a policy: 8 names lists on one part is already rare
+                md.sumCache.maps.emplace_back(key, made);
+                found = made;
+            }
+        }
+        map.index = *found;
         use = &map;
     }
     std::vector<float> resolved;

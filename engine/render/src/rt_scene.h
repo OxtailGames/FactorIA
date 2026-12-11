@@ -98,7 +98,8 @@ public:
     // The memory of the morph delta buffers (the position deltas of the targets a part holds, 12 bytes per target and vertex, one buffer per
     // part of a mesh asset that was traced morphed): 256 MiB. A part whose buffer would go past it is traced without its morph blend, with one
     // warning (a deterministic count: a morph-only part makes its buffer in collect, in item order; a part with joints in
-    // plan_skin, in BLAS id order).
+    // plan_skin, in BLAS id order; a buffer made this frame for an item the skinned budgets then cut is released in the same frame, so
+    // it holds no memory, but while it lived it counted against the budget of the items after it).
     static constexpr std::uint64_t kMaxMorphBytes = 256ull << 20;
     // The frames a part's delta buffer lives with no morphed instance asking for it (the weights went back to 0, the entity left): then it is
     // released and its memory leaves morphBytes (a deterministic frame count, not time).
@@ -236,6 +237,8 @@ private:
         gpu::Buffer deltas{};
         gpu::View deltaView{};
         std::uint64_t deltaBytes = 0;
+        std::uint64_t madeFrame =
+            0;  // the frameCounter_ that made `deltas` (prepare_skinned returns it when the item is cut)
         std::uint64_t lastMorphFrame = 0;  // the frameCounter_ of the last morph_source() that answered true for it
     };
     struct SkinKey {

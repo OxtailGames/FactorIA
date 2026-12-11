@@ -2301,6 +2301,27 @@ TEST_CASE("rt morph: a morphed part with a material of mode full keeps its base 
     CHECK(rig.dev->errors().empty());
 }
 
+TEST_CASE("rt morph: an item the skinned budgets cut reserves no delta memory, even in the frame it was cut") {
+    Warnings log;
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.scene.skinKernel = [] {
+        return gpu::Pipeline{};
+    };  // no skinning program: every skinned item is cut in prepare_skinned
+    render::MeshAsset* m = rig.morph_mesh("far", 2, false);
+    MorphWeights w = weights_of({1.0f, 0.0f});
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 0);
+    CHECK(rig.scene.stats().skippedSkinned == 1);
+    CHECK(rig.scene.stats().morphBytes == 0);  // made in collect, given back in the same frame
+    // The memory is then free for what stays: a budget of exactly one mesh holds a second frame's buffer.
+    rig.scene.set_morph_budget_for_test(96);
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.stats().morphBytes == 0);
+    CHECK(log.count("over the ray tracing scene's budget") == 0);
+    CHECK(rig.dev->errors().empty());
+}
+
 TEST_CASE("rt morph: a morphed part over the skinned vertex budget is left out like a skinned one") {
     Warnings log;
     Rig rig;

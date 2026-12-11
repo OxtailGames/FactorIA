@@ -4,6 +4,7 @@
 // whose targets move its corners) and put into the asset cache as a loaded glTF would be.
 #include "test_util.h"
 
+#include <chrono>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -238,6 +239,51 @@ TEST_CASE("morph helpers: the delta image layout, the pick of the largest weight
     mw.names = Json::array();
     CHECK(render::morph_weight_sum(&mw, Json::array({"b"}), d, 2, sum));
     CHECK(sum == 0.5f);
+}
+
+TEST_CASE("3D morph targets: morph_weight_sum caches the name mapping (same sums, duplicate names, a timing)") {
+    render::MorphData d;
+    constexpr int kTargets = 52;
+    Json names = Json::array();
+    for (int t = 0; t < kTargets; ++t) {
+        d.names.push_back("t" + std::to_string(t));
+        names.push_back("t" + std::to_string(kTargets - 1 - t));  // the component lists them in the reverse order
+    }
+    d.names[7] = "t3";  // two targets with one name: the weight counts twice
+    MorphWeights mw;
+    mw.names = names;
+    for (int i = 0; i < kTargets; ++i) mw.weights.push_back(i == 48 ? 0.5f : 0.0f);  // names[48] = "t3"
+    float cold = 0.0f, warm = 0.0f, other = 0.0f;
+    CHECK(render::morph_weight_sum(&mw, Json::array(), d, kTargets, cold));  // builds the cache entry
+    CHECK(cold == 1.0f);                                                     // targets 3 and 7
+    CHECK(d.sumCache.maps.size() == 1);
+    CHECK(render::morph_weight_sum(&mw, Json::array(), d, kTargets, warm));  // served from it
+    CHECK(warm == cold);
+    CHECK(d.sumCache.maps.size() == 1);
+    mw.names = Json::array();  // another names list is another entry, with its own answer (the model's order)
+    CHECK(render::morph_weight_sum(&mw, Json::array(), d, kTargets, other));
+    CHECK(other == 0.5f);
+    CHECK(d.sumCache.maps.size() == 2);
+    // A copy of the data starts with an empty cache and gives the same sums.
+    const render::MorphData copy = d;
+    CHECK(copy.sumCache.maps.empty());
+    float again = 0.0f;
+    mw.names = names;
+    CHECK(render::morph_weight_sum(&mw, Json::array(), copy, kTargets, again));
+    CHECK(again == cold);
+    // Rough timing of 200 entities x 2 calls (printed, never asserted).
+    const auto t0 = std::chrono::steady_clock::now();
+    float acc = 0.0f;
+    for (int e = 0; e < 200; ++e)
+        for (int pass = 0; pass < 2; ++pass) {
+            float s = 0.0f;
+            render::morph_weight_sum(&mw, Json::array(), d, kTargets, s);
+            acc += s;
+        }
+    const auto us =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(acc == 400.0f);
+    MESSAGE("400 morph_weight_sum calls, 52 targets: " << us << " us");
 }
 
 TEST_CASE("3D morph targets: weights 0, 1 and 0.5 blend the shape; an all-zero entity draws the plain program") {

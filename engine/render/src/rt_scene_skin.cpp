@@ -296,6 +296,12 @@ void RtScene::prepare_skinned(const Vec3&) {
     }
     if (dropped) {
         stats_.skippedSkinned += dropped;
+        // A morph-only item cut here made its delta buffer in collect (morph_source) for nothing: when that buffer is from this frame and no
+        // item that stays uses the part, it goes back now (its bytes leave morphBytes_), not after kMorphIdleFrames frames.
+        std::vector<std::pair<const MeshAsset*, std::uint32_t>> cutParts;
+        for (std::size_t i = 0; i < items_.size(); ++i)
+            if (!keep[i] && !items_[i].joints && items_[i].morph >= 0)
+                cutParts.emplace_back(items_[i].mesh, items_[i].part);
         std::size_t out = 0;
         for (std::size_t i = 0; i < items_.size(); ++i)
             if (keep[i]) {
@@ -303,6 +309,16 @@ void RtScene::prepare_skinned(const Vec3&) {
                 ++out;
             }
         items_.resize(out);
+        for (const auto& [mesh, part] : cutParts) {
+            const bool used = std::any_of(items_.begin(), items_.end(), [&](const Item& it) {
+                return it.mesh == mesh && it.part == part && it.skinned && !it.joints && it.morph >= 0;
+            });
+            if (used) continue;
+            const auto found = meshes_.find(mesh);
+            if (found == meshes_.end() || part >= found->second.sources.size()) continue;
+            SkinSource& src = found->second.sources[part];
+            if (src.deltaView.id && src.madeFrame == frameCounter_) release_deltas(src);
+        }
     }
     // The BLASes, the palettes and the bone extent of the instances that stay.
     std::unordered_map<const void*, std::uint32_t> palettes;  // only looked up
@@ -430,6 +446,7 @@ bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
             s.morphTargets = sm.morphTargets;
             s.deltaBytes = bytes;
             s.lastMorphFrame = frameCounter_;
+            s.madeFrame = frameCounter_;
             morphBytes_ += bytes;
             return true;
         }
