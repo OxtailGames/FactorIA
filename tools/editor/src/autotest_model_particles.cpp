@@ -797,6 +797,91 @@ void Editor::at_section_O3(AtScript& at) {
         click("a3:springs");
         step(2, [this] { at_check(!anim3d_.springs, "the Springs toggle goes off again"); });
 
+        // ---- Shapes: a clip with a weights track (a morph target) lists it, a key is moved, its value edited, and the file says so
+        // The weights value of the "smile" key at `ms` in the saved clip, or -99 when there is no such key.
+        auto smile_on_disk = [clip_text](long long ms) {
+            const Json doc = Json::parse(clip_text(), nullptr, false);
+            if (!doc.is_object() || !doc.contains("tracks")) return -99.0;
+            for (const Json& t : doc["tracks"])
+                if (t.value("channel", "") == "weights" && t.value("target", "") == "smile")
+                    for (const Json& k : t["keys"])
+                        if (std::llround(k.value("t", 0.0) * 1000.0) == ms && k.contains("value"))
+                            return k["value"].get<double>();
+            return -99.0;
+        };
+        step(2, [this, os] {
+            anim3d_.selection.clear();
+            const Json a = Json::object({{"path", "anim/at-hero_walk.anim.json"},
+                                         {"bone", "body"},
+                                         {"channel", "weights"},
+                                         {"target", "smile"},
+                                         {"keys", Json::array({Json::object({{"t", 0.0}, {"value", 0.0}}),
+                                                               Json::object({{"t", 0.5}, {"value", 1.0}})})}});
+            const CommandResult r = engine_->commands().call("anim3d.set_keys", a);
+            after_command("anim3d.set_keys", a, r);
+            at_check(r.ok,
+                     "anim3d.set_keys wrote a weights track: " + (r.ok ? std::string() : command_error_text(r.error)));
+            if (r.ok) anim3d_.model->reload();
+            os->undo = undo_depth();
+        });
+        wait_until([this] { return at_shown("a3:shape:smile"); });
+        step(3, [this] {
+            const Anim3DModel& m = *anim3d_.model;
+            at_check(m.shapes(0.0).size() == 1 && m.shapes(0.0)[0].driven && m.shapes(0.0)[0].keys == 2,
+                     "the Shapes group lists the clip's target with its two keys, driven by the clip");
+            at_check(m.shape_node() == "body", "...under the node the track names");
+        });
+        click("a3:shape:smile");
+        click("a3:onlybone");
+        wait_until(
+            [this] { return anim3d_.shape == "smile" && anim3d_.bone.empty() && at_shown("a3:key:body:3:smile:500"); });
+        step(3, [this] { at_check(at_enabled("a3:keyshape"), "Key shape is enabled with a shape picked"); });
+        snap("editor_anim3d_shapes.png");
+        drag("a3:key:body:3:smile:500", [](Vec2 start, int i) { return Vec2{start.x + 14.0f * float(i), start.y}; });
+        wait_until(settled);
+        step(3, [this, os] {
+            const Anim3DModel& m = *anim3d_.model;
+            at_check(undo_depth() == os->undo + 1, "dragging a weights key in the dopesheet is one undo step");
+            at_check(m.key_at(Key3D{"body", kChannelWeights, 500, "smile"}) == nullptr, "...the key left its time");
+            at_check(m.key_at(Key3D{"body", 0, 500}) == nullptr && m.key_count("body") == 2,
+                     "...no rotation key came out of it: the weights track moved");
+            at_check(!anim3d_.selection.empty() && anim3d_.selection.begin()->target == "smile" &&
+                         anim3d_.selection.begin()->channel == kChannelWeights && anim3d_.selection.begin()->ms > 500,
+                     "...and the selection followed it, still a weights key");
+        });
+        wait_until([this] { return at_shown("a3:keyvalue"); });
+        // The slider of the picked key: a drag from its middle to the left sets a lower weight, one write on release.
+        step(2, [this, os] {
+            os->undo = undo_depth();
+            at_check(!anim3d_.selection.empty(), "a weights key is picked for the value edit");
+            os->head = Vec3{float(anim3d_.selection.empty() ? 0 : anim3d_.selection.begin()->ms), 0, 0};
+        });
+        drag("a3:keyvalue", [](Vec2 start, int i) { return Vec2{start.x - 12.0f * float(i), start.y}; });
+        wait_until([this, os] { return undo_depth() == os->undo + 1 && anim3d_.drag == Anim3DUi::Drag::None; });
+        step(3, [this, os, smile_on_disk] {
+            const long long ms = (long long)(os->head.x);
+            const double saved = smile_on_disk(ms);
+            at_check(saved > -50.0 && saved < 0.95 && saved > 0.0,
+                     "editing the key's value saved a weight between 0 and 1 (" + std::to_string(saved) + ")");
+            at_check(std::fabs(saved - double(anim3d_.keyVals[0])) < 0.002,
+                     "...the file holds the number the slider shows (" + std::to_string(saved) + " vs " +
+                         std::to_string(anim3d_.keyVals[0]) + ")");
+            at_check(smile_on_disk(0) == 0.0, "...and the other key of the track is untouched");
+        });
+        // Undo twice: the value, then the move; the saved clip has the original key back
+        step(2, [this] { undo(); });
+        wait_until(settled);
+        step(2, [this] { undo(); });
+        wait_until([this, settled] {
+            return settled() && anim3d_.model->key_at(Key3D{"body", kChannelWeights, 500, "smile"});
+        });
+        step(3, [this, os, smile_on_disk] {
+            at_check(undo_depth() == os->undo - 1 && std::fabs(smile_on_disk(500) - 1.0) < 1e-6,
+                     "Undo twice put the 500 ms key back with its value 1");
+        });
+        click("a3:onlybone");
+        step(2, [this] { anim3d_.shape.clear(); });
+
         // ---- Generate from the panel: a new clip, opened, with Undo and Redo
         step(2, [this, os] {
             os->undo = undo_depth();

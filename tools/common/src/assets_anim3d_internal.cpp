@@ -317,14 +317,16 @@ Json clip_summary(const Anim3DClip& c) {
                 {"contacts", c.contacts.size()}});
 }
 
-// The index in doc["tracks"] of the track for (bone, channel), or -1.
-int find_track_json(const Json& doc, const std::string& bone, Anim3DChannel channel) {
+// The index in doc["tracks"] of the track for (bone, channel), or -1. A weights track is one per morph `target` of the node `bone`.
+int find_track_json(const Json& doc, const std::string& bone, Anim3DChannel channel, const std::string& target) {
     if (!doc.contains("tracks") || !doc["tracks"].is_array()) return -1;
     for (std::size_t i = 0; i < doc["tracks"].size(); ++i) {
         const Json& t = doc["tracks"][i];
         const std::string c =
             t.contains("channel") && t["channel"].is_string() ? t["channel"].get<std::string>() : "rotation";
-        if (t.contains("bone") && t["bone"] == bone && c == anim3d_channel_name(channel)) return int(i);
+        if (!t.contains("bone") || t["bone"] != bone || c != anim3d_channel_name(channel)) continue;
+        if (channel == Anim3DChannel::Weights && !(t.contains("target") && t["target"] == target)) continue;
+        return int(i);
     }
     return -1;
 }
@@ -352,12 +354,13 @@ Json commit_clip(const std::string& projectDir, const std::string& rel, const Js
 
 // Sets (or adds) the key at time `t` of the (bone, channel) track in `doc`; interp "" keeps what an existing key has.
 void put_key(Json& doc, const std::string& bone, Anim3DChannel channel, double t, const Json& value,
-             const std::string& interp) {
+             const std::string& interp, const std::string& target) {
     if (!doc.contains("tracks") || !doc["tracks"].is_array()) doc["tracks"] = Json::array();
-    int index = find_track_json(doc, bone, channel);
+    int index = find_track_json(doc, bone, channel, target);
     if (index < 0) {
-        doc["tracks"].push_back(
-            obj({{"bone", bone}, {"channel", anim3d_channel_name(channel)}, {"keys", Json::array()}}));
+        Json track = obj({{"bone", bone}, {"channel", anim3d_channel_name(channel)}, {"keys", Json::array()}});
+        if (channel == Anim3DChannel::Weights) track["target"] = target;
+        doc["tracks"].push_back(track);
         index = int(doc["tracks"].size()) - 1;
     }
     Json& keys = doc["tracks"][std::size_t(index)]["keys"];

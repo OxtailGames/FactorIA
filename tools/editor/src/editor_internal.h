@@ -599,6 +599,8 @@ public:
     void anim3d_inspector();
     Entity
     anim3d_spring_entity();  // the selected entity, or the nearest parent, that has a SpringBones (null when none)
+    // The morph target names of the selected entity, or of the nearest parent, that has a MorphWeights (empty when none): the Shapes group lists them.
+    std::vector<std::string> anim3d_morph_names();
     void anim3d_scan_lists();
     Anim3DModel& anim3d_ensure_model();
     bool open_anim3d_clip(const std::string& rel,

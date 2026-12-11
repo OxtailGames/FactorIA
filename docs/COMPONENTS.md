@@ -2723,12 +2723,12 @@ Move keys of a 3D clip in time by dt seconds (a dopesheet drag); a moved key rep
 
 Capabilities: read, writeProject
 
-`keys` selects keys as [{bone, channel?, t}]; each moves to t + dt (rounded to 0.1 ms). A key may not leave the clip: before 0 is an error, past the duration is an error unless `extendDuration`. Two moved keys of one track landing on the same time is an error; a moved key replaces an unselected key at its new time. Bezier keys get smooth tangents again. Result: the clip summary plus {moved, dt, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"dt":0.05} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+`keys` selects keys as [{bone, channel?, target?, t}] (`target` for a weights key); each moves to t + dt (rounded to 0.1 ms). A key may not leave the clip: before 0 is an error, past the duration is an error unless `extendDuration`. Two moved keys of one track landing on the same time is an error; a moved key replaces an unselected key at its new time. Bezier keys get smooth tangents again. Result: the clip summary plus {moved, dt, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"dt":0.05} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `keys` | array | yes | The keys, each {bone, channel (default rotation), t}. |
+| `keys` | array | yes | The keys, each {bone, channel (default rotation), target (weights keys), t}. |
 | `dt` | number | yes | Seconds to move by (negative = earlier). |
 | `extendDuration` | boolean | no | Lengthen the clip when a key moves past its end. |
 
@@ -2811,18 +2811,18 @@ Delete keys of a 3D clip by bone, channel and time; a track left with no key goe
 
 Capabilities: read, writeProject
 
-`keys` selects keys as [{bone, channel?, t}] (anim3d.info lists the tracks; a time within 1 ms matches). Result: the clip summary plus {removed, tracksRemoved, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+`keys` selects keys as [{bone, channel?, target?, t}] (anim3d.info lists the tracks; a time within 1 ms matches). Result: the clip summary plus {removed, tracksRemoved, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `keys` | array | yes | The keys, each {bone, channel (default rotation), t}. |
+| `keys` | array | yes | The keys, each {bone, channel (default rotation), target (weights keys), t}. |
 
 ### `anim3d.remove_track` (modifies state)
 
 Since 0.16.0.
 
-Remove the tracks of one bone from a 3D clip (all its channels, or the one in `channel`).
+Remove the tracks of one bone from a 3D clip (all its channels, or the one in `channel`; a weights track by `target`).
 
 Capabilities: read, writeProject
 
@@ -2832,7 +2832,8 @@ The clip is checked with the loader's rules and written in canonical form. A bon
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `bone` | string | yes | The bone whose track to remove. |
-| `channel` | string ["rotation","translation","scale"] | no | Which channel of the bone (default rotation). |
+| `channel` | string ["rotation","translation","scale","weights"] | no | Which channel of the bone (default rotation). weights drives one morph target (blend shape) of the mesh node `bone`: it needs `target`, and each key's value is one number. |
+| `target` | string | no | weights channel only: the morph target the track drives, as MorphWeights.names spells it ("smile"). One track per target; remove_track without it removes every weights track of the node. |
 
 ### `anim3d.restore` (modifies state)
 
@@ -2917,30 +2918,31 @@ Set how selected keys of a 3D clip reach the next key: linear, step, bezier or a
 
 Capabilities: read, writeProject
 
-`keys` selects keys as [{bone, channel?, t}]; `interp` is linear, step, bezier (smooth tangents through the neighbours) or an easing name (quadIn, quadOut, quadInOut, backOut, elasticOut... as tween()). A quaternion clip takes linear, step or an easing. Result: the clip summary plus {changed, interp, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"interp":"quadInOut"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+`keys` selects keys as [{bone, channel?, target?, t}]; `interp` is linear, step, bezier (smooth tangents through the neighbours) or an easing name (quadIn, quadOut, quadInOut, backOut, elasticOut... as tween()). A quaternion clip takes linear, step or an easing. Result: the clip summary plus {changed, interp, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"interp":"quadInOut"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `keys` | array | yes | The keys, each {bone, channel (default rotation), t}. |
+| `keys` | array | yes | The keys, each {bone, channel (default rotation), target (weights keys), t}. |
 | `interp` | string | yes | linear, step, bezier or an easing name. |
 
 ### `anim3d.set_keys` (modifies state)
 
 Since 0.16.0.
 
-Add or replace keys of one bone's track in a 3D clip (rotation as euler degrees or quaternion, translation, scale); a key at the time of an existing one replaces it.
+Add or replace keys of one bone's track in a 3D clip (rotation as euler degrees or quaternion, translation, scale, or the weight of a morph target); a key at the time of an existing one replaces it.
 
 Capabilities: read, writeProject
 
-Edits one track (`bone` + `channel`, made when it does not exist): each key is {t, value, interp, in, out} as in the file (schemas/anim3d.schema.json). `value` is [x, y, z] (rotation: pitch, yaw, roll degrees; translation: an offset from the rest position in the parent's frame, model units; scale: a multiplier) or [x, y, z, w] for a quaternion clip. `interp` is linear (default), step, bezier or an easing name (quadInOut, backOut...). Keys within 0.1 ms of an existing key replace it; the rest are added; keys end up in time order. `duration` sets the length of the clip (a key later than it is an error). `rig` (optional) checks that the bone exists in that rig (with 'did you mean'). The whole clip is checked with the loader's rules and nothing is written if it is wrong. The file is written in canonical form. Example: {"path":"anim/hero_wave.anim.json","bone":"arm_upper_l","keys":[{"t":0,"value":[0,0,0]},{"t":0.4,"value":[0,0,150],"interp":"quadOut"}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+Edits one track (`bone` + `channel`, made when it does not exist; a `weights` track is `bone` = the node that carries the mesh + `target` = the morph target, each key's `value` one number such as 0.8): each key is {t, value, interp, in, out} as in the file (schemas/anim3d.schema.json). `value` is [x, y, z] (rotation: pitch, yaw, roll degrees; translation: an offset from the rest position in the parent's frame, model units; scale: a multiplier) or [x, y, z, w] for a quaternion clip. `interp` is linear (default), step, bezier or an easing name (quadInOut, backOut...). Keys within 0.1 ms of an existing key replace it; the rest are added; keys end up in time order. `duration` sets the length of the clip (a key later than it is an error). `rig` (optional) checks that the bone exists in that rig (with 'did you mean'). The whole clip is checked with the loader's rules and nothing is written if it is wrong. The file is written in canonical form. Example: {"path":"anim/hero_wave.anim.json","bone":"arm_upper_l","keys":[{"t":0,"value":[0,0,0]},{"t":0.4,"value":[0,0,150],"interp":"quadOut"}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `bone` | string | yes | Canonical bone name: role[_index][_side], e.g. "spine_1", "thigh_l", "root". |
-| `channel` | string ["rotation","translation","scale"] | no | Which channel of the bone (default rotation). |
-| `keys` | array | yes | [{t, value, interp?, in?, out?}]: seconds from the start and the value (3 numbers, or 4 for a quaternion). |
+| `channel` | string ["rotation","translation","scale","weights"] | no | Which channel of the bone (default rotation). weights drives one morph target (blend shape) of the mesh node `bone`: it needs `target`, and each key's value is one number. |
+| `target` | string | no | weights channel only: the morph target the track drives, as MorphWeights.names spells it ("smile"). One track per target; remove_track without it removes every weights track of the node. |
+| `keys` | array | yes | [{t, value, interp?, in?, out?}]: seconds from the start and the value (3 numbers, 4 for a quaternion, one number for a weights track). |
 | `duration` | number | no | Set the clip's length in seconds (it must reach the last key). |
 | `rig` | string | no | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
 
