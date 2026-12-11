@@ -76,8 +76,9 @@ TEST_CASE("tilemap tool: a line is Bresenham with both ends, in any direction") 
     CHECK(back.back() == CellPos{0, 0});
     CHECK(tilemap_line_cells({2, 2}, {2, 2}, 8, 6).size() == 1);
     CHECK(tilemap_line_cells({0, 3}, {7, 3}, 8, 6).size() == 8);
-    CHECK(as_set(tilemap_line_cells({-2, 0}, {2, 0}, 8, 6)) == std::set<std::pair<int, int>>{{0, 0}, {1, 0}, {2, 0}});  // clipped
-    CHECK(tilemap_line_cells({0, 0}, {5, 5}, 8, 6).size() == 6);                                                         // diagonal
+    CHECK(as_set(tilemap_line_cells({-2, 0}, {2, 0}, 8, 6)) ==
+          std::set<std::pair<int, int>>{{0, 0}, {1, 0}, {2, 0}});  // clipped
+    CHECK(tilemap_line_cells({0, 0}, {5, 5}, 8, 6).size() == 6);   // diagonal
 }
 
 TEST_CASE("tilemap tool: a rectangle is filled or only its border, corners in any order, clipped") {
@@ -109,7 +110,8 @@ TEST_CASE("tilemap tool: a flood region follows edges, or corners with diagonals
     const auto four = tilemap_flood_cells(5, 3, at, {0, 0}, false, 1000, truncated);
     CHECK_FALSE(truncated);
     CHECK(as_set(four) == std::set<std::pair<int, int>>{{0, 0}, {1, 0}, {0, 1}});
-    CHECK(tilemap_flood_cells(5, 3, at, {0, 0}, true, 1000, truncated).size() == 12);  // corner steps pass the diagonal wall
+    CHECK(tilemap_flood_cells(5, 3, at, {0, 0}, true, 1000, truncated).size() ==
+          12);  // corner steps pass the diagonal wall
     CHECK(tilemap_flood_cells(5, 3, at, {3, 0}, false, 1000, truncated).size() == 9);
     CHECK(tilemap_flood_cells(5, 3, at, {2, 1}, true, 1000, truncated).size() == 12);  // every cell that is not a 9
     const auto capped = tilemap_flood_cells(5, 3, at, {3, 0}, false, 4, truncated);
@@ -169,7 +171,8 @@ TEST_CASE("tilemap tool: the texture corners of a flipped tile follow transpose,
     CHECK((uv[1].x == 0.25f && uv[1].y == 0.75f));  // the top-right shows the source's bottom-left
 }
 
-TEST_CASE("tilemap tool: picking a cell from the world works in orthogonal and isometric maps and under a moved entity") {
+TEST_CASE(
+    "tilemap tool: picking a cell from the world works in orthogonal and isometric maps and under a moved entity") {
     for (TilemapProjection p : {TilemapProjection::Orthogonal, TilemapProjection::Isometric}) {
         Tilemap tm = make_map(6, 5, p);
         tm.groundHeight = p == TilemapProjection::Isometric ? 8.0f : 0.0f;
@@ -316,7 +319,8 @@ TEST_CASE("tilemap tool: every kind of stroke becomes exactly one command with t
         s.filled = false;
         call = tilemap_stroke_call(s);
         CHECK(call->command == "tilemap.set_tiles");
-        CHECK(call->args["cells"].size() == 3);  // the right and bottom borders lie outside the map: only what is inside is written
+        CHECK(call->args["cells"].size() ==
+              3);  // the right and bottom borders lie outside the map: only what is inside is written
         s.start = s.end = {-4, -4};
         CHECK_FALSE(tilemap_stroke_call(s).has_value());  // nothing inside the map
     }
