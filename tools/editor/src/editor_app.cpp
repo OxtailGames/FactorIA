@@ -702,6 +702,7 @@ bool Editor::boot(const std::string& dirIn) {
     textures_.clear();
     imageSizes_.clear();
     timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
+    table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
     anim_ = AnimUi{};
     undo_.clear();
     redo_.clear();
@@ -1811,6 +1812,7 @@ void Editor::step_history(bool forward) {
         {"$music", &Editor::music_apply_undo},        // music_panel.cpp
         {"$modeler", &Editor::modeler_apply_undo},    // modeler_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},  // timeline_panel.cpp
+        {"$table", &Editor::table_apply_undo},        // table_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -1888,11 +1890,11 @@ void Editor::open_screenshots_folder() {
 // The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
 int Editor::panels_mask() const {
     const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,     showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,   showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,     showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,    showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_};
+        showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
+        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
+        showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
+        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTable_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1901,11 +1903,11 @@ int Editor::panels_mask() const {
 
 void Editor::set_panels_mask(int mask) {
     bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,     &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,   &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,     &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,    &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_};
+        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
+        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
+        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
+        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTable_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -2107,6 +2109,7 @@ void Editor::build_ui() {
             draw_timeline_panel();
         else if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running)
             timeline_close();  // the panel was closed: no preview, the entities go back to their rest values, no sound
+        if (showTable_) draw_table_panel();
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();

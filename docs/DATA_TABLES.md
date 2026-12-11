@@ -8,8 +8,7 @@ game. A script reads it with `data.table("items").get("sword")`.
 This page is the format and the reference. The data model is `engine/scene/include/fa/scene/table.h`. Conditions and
 computed columns use the expression language of [DIALOGUE.md](DIALOGUE.md), section 4.
 
-Parts of this page are marked **Not available yet**: they say what a later part of the feature fills in (the editor
-panel). The file format, sections 1 to 6, is fixed.
+Parts of this page are marked **Not available yet**: they say what a later part of the feature fills in. The file format, sections 1 to 6, is fixed.
 
 ## 1. A first table
 
@@ -273,7 +272,11 @@ data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
 ```
 
 **Not available yet:** commands that change the schema of an existing table (add, rename or remove a column; edit the `columns` of
-the file to do it) and the editor's table panel (a grid with a column per field, errors under the cell, filters).
+the file to do it).
+
+The editor shows a table as a grid with a column per field, errors at the cell, sort, filters and the files that use it: View > Table,
+or a double click on a `*.table.json` in the Project panel ([Table panel](editor/EDITOR_PANELS.md#table-panel)). Every edit it makes is
+one of the commands above, so it has the same checks and one Undo step.
 
 ## 10. Limits
 

@@ -194,6 +194,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "The *.timeline.json of the selected entity's Timeline: tracks of keys, cards, fades, sounds, music, "
              "events and "
              "commands on one ruler, a scrubbable playhead that poses the scene without changing it, and Check"));
+    view.push_back(
+        with(toggle("Table", showTable_), "menu:table",
+             "A data table (*.table.json): one row per item, one typed column per field, errors at the cell, "
+             "sort, filter, bulk edit, CSV import and export, and the files that use the table"));
     view.push_back(with(toggle("Image", showImage_), "menu:image",
                         "Paint and edit an image document (*.image.json): layers, brushes, selections, transform, "
                         "adjustments and effects; Save bakes the PNG"));
