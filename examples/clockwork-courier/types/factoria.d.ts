@@ -8897,14 +8897,14 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
-   * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script sets it by assigning the whole array (entity.morphWeights.weights = [0.5, 0]: reading `weights` returns a copy, so writing one element of it changes nothing). The engine fills `names` when the model loads.
+   * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script sets it by assigning the whole array (entity.morphWeights.weights = [0.5, 0]: reading `weights` returns a copy, so writing one element of it changes nothing). Empty `names` = the model's own order of targets.
    * 
    * Category: 3D
    * @since unreleased
    */
   export interface MorphWeightsComponent {
     /**
-     * The morph target names of the entity's model, in model order: the union of the targets of all its meshes by name, first seen first (an unnamed glTF target is "target<i>"). The engine fills it when the model loads and it is empty; a game may set it to choose its own order. Returns a plain-object COPY; assign a new value to write.
+     * The morph targets the weights belong to, by name (an unnamed glTF target is "target<i>"). Empty: the weights follow the model's own order, the union of the targets of all its meshes by name, first seen first. The engine never fills it from the model, so a script reads the same with and without a renderer; a game may set it to choose its own order. Returns a plain-object COPY; assign a new value to write.
      * @since unreleased
      */
     names: any;
