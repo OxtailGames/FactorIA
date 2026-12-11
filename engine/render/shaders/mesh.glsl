@@ -11,6 +11,74 @@ void surface(in SurfaceInput i, inout Surface s) {}
 
 @include mesh_common.glsl
 
+// The morph variants (M108.1): the same outputs, the attributes blended with the draw's morph targets first (fa_morph_common). Chosen by the
+// draws of a part with morph targets whose entity has a weight other than 0; the others keep vs / vs_skin. A morphed mesh is never
+// lightmapped (it moves: fa_lm_so.x is 0), but vs_morph reads the lightmap UV as vs does, so both have the same attributes.
+// They live here, not in mesh_common.glsl: sokol-shdc compiles every vertex stage of the files a shader includes, so in the template they
+// would be built into every shader that includes it (impostor, mesh_clip, the custom materials).
+@vs vs_morph
+@include_block fa_vs_common
+@include_block fa_skin_common
+@include_block fa_morph_common
+@include_block fa_mesh_vs
+layout(location=0) in vec3 fa_position;
+layout(location=1) in vec3 fa_normal;
+layout(location=2) in vec2 fa_texcoord0;
+layout(location=3) in vec4 fa_tangent;
+layout(location=4) in vec4 fa_color;
+layout(location=5) in vec4 fa_inst_m0;
+layout(location=6) in vec4 fa_inst_m1;
+layout(location=7) in vec4 fa_inst_m2;
+layout(location=8) in vec4 fa_inst_m3;
+#define FA_X_BASE 9
+#define FA_LM_PASS
+@include_block fa_extra_attrs
+
+void main() {
+    fa_inst_begin();
+    vec3 p = fa_position;
+    vec3 n = fa_normal;
+    vec4 t = fa_tangent;
+    fa_morph(p, n, t);
+    fa_shade_vertex(FA_INST_MODEL, p, n, t, fa_texcoord0, fa_color);
+#ifdef FA_LM_ATTR
+    fa_lm = vec3(fa_attr_uv1 * fa_lm_so.xy + fa_lm_so.zw, fa_lm_so.x > 0.0 ? 1.0 : 0.0);
+#else
+    fa_lm = vec3(0.0);
+#endif
+}
+@end
+
+@vs vs_skin_morph
+@include_block fa_vs_common
+@include_block fa_skin_common
+@include_block fa_morph_common
+@include_block fa_mesh_vs
+layout(location=0) in vec3 fa_position;
+layout(location=1) in vec3 fa_normal;
+layout(location=2) in vec2 fa_texcoord0;
+layout(location=3) in vec4 fa_tangent;
+layout(location=4) in vec4 fa_color;
+layout(location=5) in vec4 fa_inst_m0;
+layout(location=6) in vec4 fa_inst_m1;
+layout(location=7) in vec4 fa_inst_m2;
+layout(location=8) in vec4 fa_inst_m3;
+layout(location=9) in vec4 fa_joints;
+layout(location=10) in vec4 fa_weights;
+#define FA_X_BASE 11
+@include_block fa_extra_attrs
+
+void main() {
+    fa_inst_begin();
+    vec3 p = fa_position;
+    vec3 n = fa_normal;
+    vec4 t = fa_tangent;
+    fa_morph(p, n, t);
+    fa_shade_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights), p, n, t, fa_texcoord0, fa_color);
+    fa_lm = vec3(0.0);  // a skinned mesh is never lightmapped
+}
+@end
+
 @program mesh vs fs
 @program mesh_skin vs_skin fs
 // The subsurface variants (M73.5): the diffuse light and the scatter parameters in two targets, drawn by renderer_subsurface.cpp.
@@ -19,6 +87,14 @@ void surface(in SurfaceInput i, inout Surface s) {}
 // The LOD cross-fade variants (M75.1): the only programs with the dither's discard, used by the draws that fade (renderer_draw.cpp).
 @program mesh_lod vs fs_lod
 @program mesh_skin_lod vs_skin fs_lod
+// The morph target variants (M108.1; engine/render/src/morph.h): the vertex stages vs_morph / vs_skin_morph with the same fragment stages,
+// used by the draws of a part whose entity blends a morph target (renderer_draw.cpp). A weight of 0 everywhere keeps the programs above.
+@program mesh_morph vs_morph fs
+@program mesh_skin_morph vs_skin_morph fs
+@program mesh_morph_sss vs_morph fs_sss
+@program mesh_skin_morph_sss vs_skin_morph fs_sss
+@program mesh_morph_lod vs_morph fs_lod
+@program mesh_skin_morph_lod vs_skin_morph fs_lod
 @program shadow shadow_vs shadow_fs
 @program shadow_skin shadow_vs_skin shadow_fs
 @program prepass prepass_vs prepass_fs

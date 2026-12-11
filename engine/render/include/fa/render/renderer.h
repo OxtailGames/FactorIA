@@ -828,6 +828,9 @@ public:
     std::string shader_dialect() const;
     void clear_asset_cache();
     Json asset_report() const;  // loaded assets + failures (missing files with hints)
+    // The morph target names of the model `mesh` (a MeshRenderer.mesh) once it is loaded: the union of its meshes' targets, first seen first
+    // (what MorphWeights.names is filled with). An empty array while the model is not loaded (this never loads it) or when it has none.
+    Json mesh_morph_targets(const std::string& mesh) const;
     // What the material of a MeshRenderer costs the renderer: the extra passes of its features (a transmissive mesh copies the opaque
     // picture, a full-shader material draws once per pass), its phase and the features that only add fragment work; the command
     // render.material_cost and the Inspector's cost view show this report (material_cost.h). Loads the mesh and the material when they are

@@ -21,6 +21,7 @@
 #include "fa/scene/material_layers.h"
 #include "fa/scene/skeleton.h"
 #include "decal_atlas.h"
+#include "morph.h"
 #include "fa/core/image_tools.h"
 #include "render_internal.h"
 
@@ -701,9 +702,20 @@ public:
                                                part.color1.size() * sizeof(std::uint32_t), "color1");
                 bytes += part.color1.size() * sizeof(std::uint32_t);
             }
+            if (part.morph && part.morph->targets > 0) {
+                sm.morph = part.morph;
+                bytes += assets_.upload_morph(sm, path.c_str());
+            }
             if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_();
             out.parts.push_back(sm);
         }
+        // The model's morph target names (M108.1): the union of its parts' targets, first seen first (MorphWeights.names).
+        out.morphNames = Json::array();
+        for (const PreparedPart& part : p.parts)
+            if (part.morph)
+                for (const std::string& n : part.morph->names)
+                    if (std::find(out.morphNames.begin(), out.morphNames.end(), n) == out.morphNames.end())
+                        out.morphNames.push_back(n);
         out.bmin = p.bmin;
         out.bmax = p.bmax;
         return bytes + embeddedBytes_;
@@ -837,8 +849,71 @@ void Assets::destroy_mesh(MeshAsset& m) {
         if (p.skinVb.id) gpu_.device().destroy_buffer(p.skinVb);
         if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
         if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
+        if (p.morphView.id) gpu_.device().destroy_view(p.morphView);
+        if (p.morphTex.id) gpu_.device().destroy_image(p.morphTex);
     }
     m.parts.clear();
+}
+
+std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
+    sm.morphTex = {};
+    sm.morphView = {};
+    sm.morphTexWidth = sm.morphTargets = sm.morphFlags = 0;
+    sm.morphMaxDelta = 0.0f;
+    if (!sm.morph || sm.morph->targets <= 0) return 0;
+    gpu::Device& dev = gpu_.device();
+    const MorphData& d = *sm.morph;
+    if (d.vertices != sm.vertexCount) {
+        FA_WARN(
+            "render",
+            "'{}': a part has {} vertices but its morph targets have {}: the part is drawn in its base shape. Hint: "
+            "export the model again.",
+            what, sm.vertexCount, d.vertices);
+        return 0;
+    }
+    if (!dev.pixel_format_caps(gpu::PixelFormat::Rgba32F).sample) {
+        if (!warnedMorphFormat_) {
+            warnedMorphFormat_ = true;
+            FA_WARN("render",
+                    "This GPU cannot sample 32-bit float textures, which morph targets need: '{}' and every other "
+                    "model with morph targets are drawn in their base shape. Hint: nothing to fix in the project; "
+                    "update the graphics driver.",
+                    what);
+        }
+        return 0;
+    }
+    const render::MorphImage img = render::morph_pack_image(d, dev.limits().maxImageSize2d);
+    if (img.dropped)
+        FA_WARN("render",
+                "'{}': a part has {} morph targets of {} vertices; the renderer keeps the first {} (at most {}, and as "
+                "many as fit one image the GPU can make). Hint: split the mesh or remove unused targets.",
+                what, d.targets, d.vertices, img.targets, kMorphMaxTargetsHard);
+    if (img.targets <= 0) return 0;
+    gpu::ImageDesc desc;
+    desc.width = img.width;
+    desc.height = img.rows;
+    desc.pixelFormat = gpu::PixelFormat::Rgba32F;
+    desc.data.mipLevels[0] = gpu::Range{img.texels.data(), img.texels.size() * sizeof(float)};
+    desc.label = "morph-deltas";
+    const gpu::Image image = dev.make_image(desc);
+    if (dev.state(image) != gpu::ResourceState::Valid) {
+        if (image.id) dev.destroy_image(image);
+        FA_WARN("render",
+                "'{}': the GPU could not make the {}x{} image of the morph targets of a part: it is drawn in its base "
+                "shape. Hint: fewer morph targets or vertices in that mesh.",
+                what, img.width, img.rows);
+        return 0;
+    }
+    gpu::ViewDesc vd;
+    vd.texture.image = image;
+    vd.label = "morph-deltas";
+    sm.morphTex = image;
+    sm.morphView = dev.make_view(vd);
+    sm.morphTexWidth = img.width;
+    sm.morphTargets = img.targets;
+    sm.morphFlags = img.flags;
+    sm.morphMaxDelta = img.maxDelta;
+    return std::uint64_t(img.texels.size()) * sizeof(float);
 }
 
 void Assets::clear() {
@@ -2035,6 +2110,11 @@ bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entity
                     p.color1Vb = lm.color1;
                     p.skinVb = {};
                     p.skin = -1;
+                    p.morph =
+                        nullptr;  // split vertices: the mesh's morph targets do not index them (never drawn morphed)
+                    p.morphTex = {};
+                    p.morphView = {};
+                    p.morphTargets = 0;
                     p.ibOffset = int(b.geo.partFirstIndex[i] * sizeof(std::uint32_t));
                     p.indexCount = int(b.geo.partFirstIndex[i + 1] - b.geo.partFirstIndex[i]);
                     p.vertexCount = int(b.verts.size());

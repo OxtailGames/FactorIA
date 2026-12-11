@@ -464,7 +464,8 @@ void Gpu::shutdown() {
     blitKeepOverFailed_ = false;
     for (gpu::Shader* s : {&quad_shader_, &quadPlainShader_, &mesh_shader_, &sky_shader_, &shadow_shader_,
                            &blit_shader_, &blitKeepShader_, &blitKeepOverShader_, &meshSkinShader_, &shadowSkinShader_,
-                           &meshLodShader_, &meshSkinLodShader_, &prepassLodShader_, &prepassSkinLodShader_})
+                           &meshLodShader_, &meshSkinLodShader_, &prepassLodShader_, &prepassSkinLodShader_,
+                           &meshMorphShader_, &meshSkinMorphShader_, &meshMorphLodShader_, &meshSkinMorphLodShader_})
         drop_shader(*s);
     for (gpu::Shader& s : bloom_shaders_) {
         if (s.id) device_->destroy_shader(s);
@@ -496,11 +497,12 @@ void Gpu::shutdown() {
         *s = {};
     }
     prepassState_ = prepassViewState_ = quadMotionState_ = 0;
-    for (gpu::Shader* s : {&sssShader_, &sssSkinShader_}) {
+    for (gpu::Shader* s : {&sssShader_, &sssSkinShader_, &sssMorphShader_, &sssSkinMorphShader_}) {
         if (s->id) device_->destroy_shader(*s);
         *s = {};
     }
     sssState_ = 0;
+    for (MaterialProgram& p : sssProgram_) p = {};
     for (gpu::Shader* s : {&gbufferShader_, &gbufferSkinShader_}) {
         if (s->id) device_->destroy_shader(*s);
         *s = {};
@@ -690,16 +692,30 @@ gpu::Pipeline Gpu::quad_pipeline(const TargetFormat& format, bool depthTest, boo
     return find_or_make(key, format, d);
 }
 
+gpu::Shader Gpu::mesh_morph_shader(bool skinned, bool lod) {
+    if (lod)
+        return skinned ? builtin_shader(meshSkinMorphLodShader_, mesh_mesh_skin_morph_lod_shader_desc,
+                                        "mesh_mesh_skin_morph_lod")
+                       : builtin_shader(meshMorphLodShader_, mesh_mesh_morph_lod_shader_desc, "mesh_mesh_morph_lod");
+    return skinned ? builtin_shader(meshSkinMorphShader_, mesh_mesh_skin_morph_shader_desc, "mesh_mesh_skin_morph")
+                   : builtin_shader(meshMorphShader_, mesh_mesh_morph_shader_desc, "mesh_mesh_morph");
+}
+
+bool Gpu::morph_ready(bool skinned, bool lod) { return shader_valid(mesh_morph_shader(skinned, lod)); }
+
 gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned,
-                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c) {
+                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c, bool morph) {
     lod = lod && !shader.id;  // a custom material has no variant: its alphaMode "clip" program dithers
     a2c = a2c && shader.id && !blended && format.samples > 1;
+    morph = morph && !shader.id;  // the engine's programs only (a custom material's morph variants are not made yet)
     PipelineKey key{0x200u | (blended ? 1u : 0u) | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (glass ? 8u : 0u) |
-                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u),
+                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u) | (morph ? 0x40u : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     if (shader.id)
         d.shader = shader;
+    else if (morph)
+        d.shader = mesh_morph_shader(skinned, lod);
     else if (lod)
         d.shader = skinned ? builtin_shader(meshSkinLodShader_, mesh_mesh_skin_lod_shader_desc, "mesh_mesh_skin_lod")
                            : builtin_shader(meshLodShader_, mesh_mesh_lod_shader_desc, "mesh_mesh_lod");
@@ -1164,6 +1180,23 @@ bool Gpu::sss_ready() {
     sssProgram_[0] = program_slots(sssShader_, gpu::generated_shader_desc(*device_, mesh_mesh_sss_shader_desc));
     sssProgram_[1] =
         program_slots(sssSkinShader_, gpu::generated_shader_desc(*device_, mesh_mesh_skin_sss_shader_desc));
+    // The morph target variants (M108.1): optional; one the driver rejects leaves its parts in their base shape here.
+    sssMorphShader_ = make_builtin(mesh_mesh_morph_sss_shader_desc, "mesh_mesh_morph_sss");
+    sssSkinMorphShader_ = make_builtin(mesh_mesh_skin_morph_sss_shader_desc, "mesh_mesh_skin_morph_sss");
+    for (gpu::Shader* s : {&sssMorphShader_, &sssSkinMorphShader_})
+        if (!shader_valid(*s)) {
+            if (s->id) device_->destroy_shader(*s);
+            *s = {};
+            FA_WARN("render", "The subsurface program with morph targets failed to compile for this graphics backend "
+                              "(see the sokol log lines above): subsurface meshes are drawn in their base shape in "
+                              "the scattering pass. Hint: update the graphics driver.");
+        }
+    if (sssMorphShader_.id)
+        sssProgram_[2] =
+            program_slots(sssMorphShader_, gpu::generated_shader_desc(*device_, mesh_mesh_morph_sss_shader_desc));
+    if (sssSkinMorphShader_.id)
+        sssProgram_[3] = program_slots(sssSkinMorphShader_,
+                                       gpu::generated_shader_desc(*device_, mesh_mesh_skin_morph_sss_shader_desc));
     sssState_ = 1;
     return true;
 }
@@ -1196,11 +1229,12 @@ bool Gpu::gbuffer_ready() {
     return true;
 }
 
-gpu::Pipeline Gpu::sss_pipeline(bool doubleSided, bool skinned) {
+gpu::Pipeline Gpu::sss_pipeline(bool doubleSided, bool skinned, bool morph) {
     if (!sss_ready()) return {};
-    PipelineKey key{0xD80u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u)};
+    morph = morph && sss_morph_ready(skinned);
+    PipelineKey key{0xD80u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (morph ? 8u : 0u)};
     gpu::PipelineDesc d{};
-    d.shader = skinned ? sssSkinShader_ : sssShader_;
+    d.shader = morph ? (skinned ? sssSkinMorphShader_ : sssMorphShader_) : (skinned ? sssSkinShader_ : sssShader_);
     if (skinned) {
         d.layout.attrs[ATTR_mesh_mesh_skin_sss_fa_position].format = gpu::VertexFormat::Float3;
         d.layout.attrs[ATTR_mesh_mesh_skin_sss_fa_normal].format = gpu::VertexFormat::Float3;
