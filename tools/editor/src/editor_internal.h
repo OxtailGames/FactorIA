@@ -69,6 +69,7 @@
 #include "anim_ui.h"
 #include "foliage_ui.h"
 #include "terrain_ui.h"
+#include "table_ui.h"
 #include "timeline_ui.h"
 #include "dialogue_ui.h"
 #include "viewport_view.h"
@@ -617,6 +618,41 @@ public:
     dialogue_play(const std::string& node);  // "" = the start node; plays the buffer as it is now in the preview pane
     DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
+    // Table panel (table_panel.cpp; View > Table, a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md)
+    // as a grid with one typed editor per column, errors at the cell, filter, sort, bulk edit, CSV, and the files that use it. The
+    // model (table_model.h) holds no ImGui. Every edit is a data.* command run by table_edit(), so the Console and the AI see the same
+    // calls; a table file is not part of the scene, so its undo steps are entries of the editor's own stack ({"$table": data.restore
+    // arguments}).
+    struct TableWidgetOut {
+        bool changed = false, committed = false, reverted = false;
+    };
+    void draw_table_panel();
+    void draw_table_toolbar();
+    void draw_table_grid(float height);
+    void draw_table_cell(int row, int column);
+    void draw_table_side();
+    void draw_table_column_menu(int column);
+    void draw_table_popups();
+    TableWidgetOut table_value_widget(const TableValueSpec& spec, bool localized, Json& value,
+                                      const std::string& localKey,
+                                      float width = 0.0f);  // width 0: the rest of the cell
+    const std::vector<std::string>& table_row_ids(const std::string& table);
+    bool open_table_document(const std::string& rel);  // *.table.json; false and a toast on failure
+    void table_switch(const std::string& rel);
+    void table_reload(bool force = false);
+    void table_read_values();  // data.check and the computed columns of the document just read
+    bool table_edit(const std::string& key, const std::string& command, const Json& args, std::string* error = nullptr);
+    void table_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a table file
+    void table_start_used_by();
+    // The drawing code never runs a command (it would read the file again under the frame's own references): it queues the edit, and
+    // draw_table_panel runs one queued edit per frame once everything is drawn.
+    void table_queue(const std::string& key, const std::string& command, const Json& args,
+                     std::function<void()> onOk = {}, const std::string& closePopup = std::string(),
+                     bool closeList = false);
+    void table_run_pending();
+    void table_validate_edit_state();
+    bool table_has_command(const char* name) const;
+    TableUi table_;
     // Animation panel, 3D mode (anim3d_panel.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
     // bone tools (a rotation gizmo, IK handles, mirror pose) and the generators. The rules are in anim3d_model.h: every edit is the anim3d.* / ik3d.key
@@ -1549,6 +1585,7 @@ public:
     bool showConsole_ = true, showAi_ = true, showFeedback_ = true, showAudio_ = false, showProfiler_ = false,
          showProject_ = true;
     bool showTimeline_ = false;
+    bool showTable_ = false;
     bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false;
     bool showLevelGen_ = false;
@@ -2270,6 +2307,7 @@ public:
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
+    void at_section_T5(AtScript& at);  // autotest_tables.cpp: the Table panel
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view

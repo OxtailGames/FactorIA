@@ -195,6 +195,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "events and "
              "commands on one ruler, a scrubbable playhead that poses the scene without changing it, and Check"));
     view.push_back(
+        with(toggle("Table", showTable_), "menu:table",
+             "A data table (*.table.json): one row per item, one typed column per field, errors at the cell, "
+             "sort, filter, bulk edit, CSV import and export, and the files that use the table"));
+    view.push_back(
         with(toggle("Dialogue", showDialogue_), "menu:dialogue",
              "The *.dialogue files of the project as text with syntax colours, the errors and warnings under their "
              "lines, the nodes and the list of issues; Save also writes the ids of the texts"));

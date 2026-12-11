@@ -309,6 +309,74 @@ number (volume, pan, a repeat) is one edit when the mouse is released, not one p
 Undo and Redo through the editor's stack, clicks a snare into the drum grid, raises a section's repeat and mutes a track in the mixer (each one undo step), plays and
 checks that the playhead moves, fades the top layer in and out with the Intense and Calm buttons, loops a section, and saves (the mix and the stems exist).
 
+## Table panel
+
+View > Table (a tab next to Animation or Console, the first time) shows one `*.table.json` ([DATA_TABLES.md](../DATA_TABLES.md)) as a grid.
+A double click on a table in the Project panel opens it; the file box of the toolbar lists every table of the project. The
+header row and the id column stay in place while the grid scrolls, and only the rows on screen are drawn, so a table of 20000
+rows scrolls like a small one. The panel reads the file again when it changes on disk; your selection, filter and sort stay.
+
+**Editing.** Each cell has the editor of its column's type: a number or integer field (dragged or typed, kept inside `min`
+and `max`), a checkbox, a combo for an enum, a colour picker with its hex text, a text box (a column with `localized` shows an `L` and
+says which localization key the cell uses), an asset box that takes a file dragged from the Project panel and has a combo of the
+project's files of that type, a searchable combo of the ids of the referenced table for a `row` column, and a button that
+opens a list with its entries, **Add entry**, **Apply** and **Cancel**. A computed column is read-only. A number is written when you
+leave the field or press Enter, a colour when you let the mouse go, Escape takes the edit back. Every edit runs a `data.*`
+command (`data.set`, `data.add`, `data.remove`, `data.rename_row`, `data.import_csv`, `data.export_csv`) and one editing action is
+one step of the editor's Undo and Redo (it runs `data.restore` with the text the command returned); typing in one cell several times
+in a row is one step. When a command refuses (a value outside the column's range, an id that exists), the message and the hint of
+the command are shown above the grid and nothing is written. When **Remove** is refused because other tables point at the row,
+the list of those cells is shown with **Do it anyway**, which runs the command again with `force`.
+
+**Toolbar.** **Add row** (a new id that is not taken, selected at once), **Remove** (the selected rows), **Rename** (one row's id;
+the cells of other tables that point at it follow, a double click on an id does the same), **Bulk set** (one column to one value or
+cleared, for the selected rows or the cells picked with Alt+click, Alt+Shift+click extends; one undo step), **CSV** (import by
+replacing the rows or merging by id, or export; the path starts as the table's own with `.csv`, **Browse...** picks another), a
+filter box (text over every cell, case ignored), **Problems only**, **Reset view** (sort and filters) and **Details**, which shows
+the side pane. Click an id to select its row, Ctrl or Cmd click toggles it, Shift click selects a range, Ctrl+A selects the rows shown.
+
+**Sort and filter.** A click on a header sorts ascending, a second click descending, a third clicks the file's order back; the
+header's right-click menu also has the sort entries and a filter on the values of that column. Sort and filters change only what
+the grid shows, never the file.
+
+**Problems.** The panel marks the cells `data.check` finds wrong (a red outline for an error, an orange one for a warning; hover for
+the message and the fix) and, when the table has computed columns, shows their values from `data.query`. The Details pane's
+**Problems** tab lists them; a click goes to the cell. If one computed cell fails, the others still show their value and the bad
+one shows its error.
+
+**Used by.** The Details pane's **Used by** tab lists the files of the project that refer to the table (tables with a `row` column
+that points at it, scenes, scripts and other files the project graph links to it). The scan runs in the background from the
+project graph, **Refresh** runs it again.
+
+**Column menu.** A right click on a header opens the menu (it opens when the button is let go). Besides the sort and the filter of that
+column it has **Add column...** (`data.add_column`, the new column goes after the one you clicked; you write its JSON), **Rename
+column...** (`data.rename_column`: the rows, the expressions that read the column and the translation keys follow), **Edit
+column...** (`data.set_column`), **Move left** and **Move right** (`data.move_column`; the id column stays first) and **Remove
+column...** (`data.remove_column`, after a question). **Edit column...** sends only what you changed, except when you change the
+`type`: the engine then keeps only the name, doc, required, unique and localized settings of the old column, so the panel sends
+every setting of the new JSON (the name is changed with Rename) and the option to convert the cells that convert without loss
+applies. An item whose command is not registered in this build is greyed out and its tooltip says so.
+
+The check before a removal is made by the engine, not by the panel: `data.remove_column` looks only at computed columns that read
+the column (no scripts, no scenes). When another table's computed column reads it, the command refuses and the panel shows the
+message with the list of those columns and **Do it anyway**, which repeats the command with `force`. When a computed column of the
+same table reads it, `force` cannot help (the table would not be valid): the panel shows the refusal and offers nothing. Every
+edit, the column ones too, runs after the frame has been drawn, once per frame, because the command reads the file again and
+replaces what the grid was drawing; a refusal or a success is shown in the frame after the click. The Used by list is marked stale
+after an edit and scanned again when you look at it.
+
+While the game plays the panel shows a note instead of the grid and edits nothing: stop the game to edit.
+
+**Autotest.** Section T5 of `fa_editor_autotest` opens a table of four rows and a table that refers to it, checks the computed
+column and the mark on a missing asset, sorts by clicking the header three times, selects a row by its id, edits a cell (one undo
+step, undone and redone), tries a value outside the range (refused, the file unchanged, no step), bulk-sets two rows, filters,
+adds and removes a row with the buttons, removes a row another table points at (refused, then Do it anyway), renames a row (the
+other table follows, undo restores both files), picks a row id from the combo of a `row` cell, uses the column menu with the mouse
+(Add column then Undo, Rename column typed into its box then Undo, Move right then Undo, Edit column turning an `int` column into a
+`number` one with its range kept, Remove column refused because a computed column of the table reads it with no Do it anyway, then
+refused for a column another table's computed column reads and forced with Do it anyway, then Undo), reads Used by, and opens a table
+of 4000 rows to check that only the rows on screen are drawn. It is in the second shard.
+
 ## Dialogue panel
 
 View > Dialogue opens the Dialogue panel; double-clicking a `*.dialogue` in the Project panel opens that file in it. It edits ONE dialogue at a
