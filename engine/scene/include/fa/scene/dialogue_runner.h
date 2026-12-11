@@ -62,8 +62,9 @@ struct DialogueHost {
 };
 
 struct DialogueStartOptions {
-    std::string node;                  // "" = DialogueRunner::startNode, else the document's start node
-    Json variables = Json::object();   // first values that replace the `@var` ones: {name: value}; each must be declared, of its kind
+    std::string node;  // "" = DialogueRunner::startNode, else the document's start node
+    Json variables =
+        Json::object();  // first values that replace the `@var` ones: {name: value}; each must be declared, of its kind
 };
 
 // All of these act on the DialogueRunner of `e`, send their events before they return and report a mistake of the caller (not
@@ -72,8 +73,12 @@ struct DialogueStartOptions {
 // with "dialogue.ended" {reason: "error"}.
 //
 // start: begins from scratch. The variables go back to their `@var` first values (those in `options` replace them), the visit counts
-// and the `[once]` record are emptied, the start node is entered and the conversation runs to its first line or list.
-Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, const DialogueStartOptions& options = {});
+// and the `[once]` record are emptied, the start node is entered and the conversation runs to its first line or list. An error
+// found before anything changed (a file, node or variable that does not check out) leaves the component as it was; `*began`
+// (when given) tells the two kinds of error apart: false for that one, true once the runner was reset, so an error then is a
+// conversation that failed while it ran (it ended with "dialogue.ended" {reason: "error"} and the component is coherent).
+Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, const DialogueStartOptions& options = {},
+                            bool* began = nullptr);
 // advance: from a shown line to the next statement. An error when the runner waits for a choice, or is not running.
 Result<void> dialogue_advance(World& world, Entity e, const DialogueHost& host);
 // choose: takes the listed option `index` (its position in the last "dialogue.choices" list) or the option whose text has `id`. An
@@ -83,7 +88,8 @@ Result<void> dialogue_choose_id(World& world, Entity e, const DialogueHost& host
 // stop: ends a running conversation where it is ("dialogue.ended" {reason: "stopped"}); nothing happens when it is not running.
 void dialogue_stop(World& world, Entity e, const DialogueHost& host);
 // set_variable: sets a declared variable from the game; the value must be of the variable's kind. Nothing else moves.
-Result<void> dialogue_set_variable(World& world, Entity e, const DialogueHost& host, const std::string& name, const Json& value);
+Result<void> dialogue_set_variable(World& world, Entity e, const DialogueHost& host, const std::string& name,
+                                   const Json& value);
 // snapshot: the runner's saved state as plain JSON {format, file, startNode, state, node, lineId, cursor, variables, visits,
 // chosen}: the same data the reflected fields hold, for a game that keeps its saves itself.
 Json dialogue_snapshot(const World& world, Entity e);

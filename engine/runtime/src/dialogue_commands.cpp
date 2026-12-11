@@ -96,80 +96,91 @@ void register_dialogue_commands(Engine& /*engine*/, Engine::Impl& I) {
         I.dialogueSeen[key].insert(id);
     };
 
-    I.commands.add({"dialogue.start", "Start a conversation (a *.dialogue document) from the beginning.",
-                    "Begins the conversation of the DialogueRunner of `entity` from scratch: its variables go back to "
-                    "their `@var` first values "
-                    "(those in `variables` replace them), the visit counts and the `[once]` record are emptied, the "
-                    "start node is entered "
-                    "(`node`, else DialogueRunner.startNode, else the document's `@start`) and the conversation runs "
-                    "to its first line or "
-                    "choice list. Events: \"dialogue.started\", \"dialogue.node\", \"dialogue.line\" or "
-                    "\"dialogue.choices\" (docs/DIALOGUE.md, "
-                    "\"Playing a conversation\"); they reach scripts in the next step. The file is read now: an error "
-                    "names file, line and "
-                    "column of its first problem. With only `path`, it starts on the runner entity that has that file "
-                    "(one is made when the "
-                    "scene has none). A start the call refuses (a file, node or variable that does not check out) "
-                    "changes nothing: the runner "
-                    "keeps its file, state and variables, and a runner made for the call is removed. Started over a "
-                    "conversation that is "
-                    "running, it first ends that one with \"dialogue.ended\" {reason: \"stopped\"}. An error found "
-                    "while the conversation "
-                    "runs (a line that fails) ends it with {reason: \"error\"} and the message. Returns the state like "
-                    "dialogue.state. "
-                    "Example: dialogue.start "
-                    "{\"entity\":\"elder\",\"variables\":{\"gold\":3}}",
-                    parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
+    I.commands.add(
+        {"dialogue.start", "Start a conversation (a *.dialogue document) from the beginning.",
+         "Begins the conversation of the DialogueRunner of `entity` from scratch: its variables go back to "
+         "their `@var` first values "
+         "(those in `variables` replace them), the visit counts and the `[once]` record are emptied, the "
+         "start node is entered "
+         "(`node`, else DialogueRunner.startNode, else the document's `@start`) and the conversation runs "
+         "to its first line or "
+         "choice list. Events: \"dialogue.started\", \"dialogue.node\", \"dialogue.line\" or "
+         "\"dialogue.choices\" (docs/DIALOGUE.md, "
+         "\"Playing a conversation\"); they reach scripts in the next step. The file is read now: an error "
+         "names file, line and "
+         "column of its first problem. With only `path`, it starts on the runner entity that has that file "
+         "(one is made when the "
+         "scene has none). A start the call refuses (a file, node or variable that does not check out) "
+         "changes nothing: the runner "
+         "keeps its file, state and variables, and a runner made for the call is removed. Started over a "
+         "conversation that is "
+         "running, it first ends that one with \"dialogue.ended\" {reason: \"stopped\"}. An error found "
+         "while the conversation "
+         "runs (a jump loop, a failing `set`) is not refused: the conversation ends with {reason: \"error\"} and "
+         "the message, the runner stays as it is and the returned state has the same message as `error`. "
+         "Returns the state like dialogue.state. "
+         "Example: dialogue.start "
+         "{\"entity\":\"elder\",\"variables\":{\"gold\":3}}",
+         parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "entity":{"type":"string","description":"The entity (id or name) with the DialogueRunner. Without it: the one with `path`, or the only DialogueRunner of the scene."},
                "path":{"type":"string","description":"Project path of the document, e.g. \"assets/dialogue/elder.dialogue\". Replaces DialogueRunner.file of `entity`; without `entity` it picks (or makes) the runner entity of that document."},
                "node":{"type":"string","description":"The node to begin at. Default: DialogueRunner.startNode, else the document's @start, else the node `start`, else the first one."},
                "variables":{"type":"object","description":"First values that replace the @var ones, {name: value}. Each must be declared in the document and be of its kind (number, text or bool)."}}})"),
-                    false, "game"},
-                   [&I](const Json& a) {
-                       World& w = I.world;
-                       const std::string path = text_arg(a, "path", "dialogue.start");
-                       Entity e;
-                       bool created = false;
-                       if (a.contains("entity") && !a["entity"].is_null()) {
-                           e = target(I, a, "dialogue.start");
-                       } else if (!path.empty()) {
-                           for (Entity c : w.entities_with(&World::type_of<DialogueRunner>()))
-                               if (alive(w, c) && w.get<DialogueRunner>(c)->file == path) {
-                                   e = c;
-                                   break;
-                               }
-                           if (e.is_null()) {
-                               e = w.create("dialogue");
-                               w.info(e).scriptSpawned = true;
-                               w.add<DialogueRunner>(e).file = path;
-                               created = true;
-                           }
-                       } else {
-                           e = target(I, a, "dialogue.start");
-                       }
-                       DialogueRunner& rn = *w.get<DialogueRunner>(e);
-                       const std::string oldFile = rn.file;
-                       if (!path.empty()) rn.file = path;
-                       DialogueStartOptions o;
-                       o.node = text_arg(a, "node", "dialogue.start");
-                       if (a.contains("variables")) {
-                           if (!a["variables"].is_object() && !a["variables"].is_null())
-                               throw CommandError("invalid_argument",
-                                                  "dialogue.start: `variables` must be an object {name: value}, got " +
-                                                      a["variables"].dump() + ".",
-                                                  "Example: \"variables\": {\"gold\": 3}.");
-                           if (a["variables"].is_object()) o.variables = a["variables"];
-                       }
-                       if (auto r = dialogue_start(w, e, I.dialogueHost, o); !r.ok()) {
-                           // A start that fails (a bad file, node or variable) changes nothing: the runner keeps its file, and one made for this call goes.
-                           if (created)
-                               w.destroy(e);
-                           else
-                               rn.file = oldFile;
-                           fail("dialogue.start", r.error());
-                       }
-                       return dialogue_view(w, e, I.dialogueHost);
-                   });
+         false, "game"},
+        [&I](const Json& a) {
+            World& w = I.world;
+            const std::string path = text_arg(a, "path", "dialogue.start");
+            Entity e;
+            bool created = false;
+            if (a.contains("entity") && !a["entity"].is_null()) {
+                e = target(I, a, "dialogue.start");
+            } else if (!path.empty()) {
+                for (Entity c : w.entities_with(&World::type_of<DialogueRunner>()))
+                    if (alive(w, c) && w.get<DialogueRunner>(c)->file == path) {
+                        e = c;
+                        break;
+                    }
+                if (e.is_null()) {
+                    e = w.create("dialogue");
+                    w.info(e).scriptSpawned = true;
+                    w.add<DialogueRunner>(e).file = path;
+                    created = true;
+                }
+            } else {
+                e = target(I, a, "dialogue.start");
+            }
+            DialogueRunner& rn = *w.get<DialogueRunner>(e);
+            const std::string oldFile = rn.file;
+            if (!path.empty()) rn.file = path;
+            DialogueStartOptions o;
+            o.node = text_arg(a, "node", "dialogue.start");
+            if (a.contains("variables")) {
+                if (!a["variables"].is_object() && !a["variables"].is_null())
+                    throw CommandError("invalid_argument",
+                                       "dialogue.start: `variables` must be an object {name: value}, got " +
+                                           a["variables"].dump() + ".",
+                                       "Example: \"variables\": {\"gold\": 3}.");
+                if (a["variables"].is_object()) o.variables = a["variables"];
+            }
+            bool began = false;
+            if (auto r = dialogue_start(w, e, I.dialogueHost, o, &began); !r.ok()) {
+                if (began) {
+                    // The conversation started and failed while it ran (a jump loop, a failing `set`): it ended
+                    // with "dialogue.ended" {reason: "error"}, so the runner stays as it is and the state says why.
+                    Json view = dialogue_view(w, e, I.dialogueHost);
+                    view["error"] = r.error().to_string();
+                    return view;
+                }
+                // A start refused before anything changed (a bad file, node or variable): the runner keeps its
+                // file, and one made for this call goes.
+                if (created)
+                    w.destroy(e);
+                else
+                    rn.file = oldFile;
+                fail("dialogue.start", r.error());
+            }
+            return dialogue_view(w, e, I.dialogueHost);
+        });
 
     I.commands.add({"dialogue.advance", "Move a conversation on from the line it shows.",
                     "Continues the conversation of `entity` (the only DialogueRunner when not given) after the line it "

@@ -99,6 +99,8 @@ struct Run {
     std::shared_ptr<const DialogueDoc> doc;
     std::vector<std::pair<std::string, Json>> events;
     int steps = 0;
+    std::size_t keep =
+        0;  // the first `keep` events are never dropped by fail(): the "stopped" of the conversation a start replaced
 };
 
 void emit(Run& r, const char* name, Json data) {
@@ -305,7 +307,8 @@ Result<void> finish(Run& r, const char* reason, const std::string& message = {})
 }
 
 Result<void> fail(Run& r, Error err, bool dropEvents = false) {
-    if (dropEvents) r.events.clear();
+    if (dropEvents && r.events.size() > r.keep)
+        r.events.erase(r.events.begin() + static_cast<std::ptrdiff_t>(r.keep), r.events.end());
     FA_ERROR("dialogue", "{}: the conversation ended with an error: {}", r.rn.file, err.to_string());
     (void)finish(r, "error", err.message);
     return err;
@@ -560,7 +563,9 @@ Result<void> check_position(const DialogueDoc& doc, DialogueRunState state, cons
 }  // namespace
 
 // -------------------------------------------------------------------------------------------------------------- public --
-Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, const DialogueStartOptions& options) {
+Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, const DialogueStartOptions& options,
+                            bool* began) {
+    if (began) *began = false;
     auto rnr = runner_of(world, e);
     if (!rnr) return rnr.error();
     DialogueRunner& rn = **rnr;
@@ -595,6 +600,8 @@ Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, co
                               Json::object({{"reason", "stopped"},
                                             {"entity", world.id_of(e)},
                                             {"file", rn.rt.loadedFile.empty() ? rn.file : rn.rt.loadedFile}}));
+    r.keep = r.events.size();
+    if (began) *began = true;
     rn.rt.doc = *doc;
     rn.rt.loadedFile = rn.file;
     rn.variables = std::move(vars);

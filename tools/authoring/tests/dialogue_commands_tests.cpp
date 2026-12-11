@@ -491,7 +491,8 @@ TEST_CASE("dialogue.rename_node finds visits(\"name\") for nodes whose names are
 
 TEST_CASE("dialogue.create refuses speaker names that are not names") {
     Fixture f;
-    for (const char* bad : {"el der", "elder,hero", "a\nb", "", "1x"}) {
+    for (const char* bad : {"el der", "elder,hero", "a\nb", "", "1x", "old-man", "\xC3\xA9lder", "h\xC3\xA9ro"}) {
+        INFO("speaker: " << bad);
         auto c = f.call("dialogue.create",
                         Json{{"path", "assets/dialogue/s.dialogue"}, {"speakers", Json::array({"hero", bad})}});
         CHECK_FALSE(c.ok);

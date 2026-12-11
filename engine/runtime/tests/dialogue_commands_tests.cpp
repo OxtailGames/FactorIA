@@ -220,6 +220,58 @@ TEST_CASE(
     CHECK(g.last("dialogue.ended")->data["reason"] == "stopped");
 }
 
+// The DialogueRunner entities that are not about to be destroyed.
+static long count_runners(Game& g) {
+    long n = 0;
+    for (Entity e : g.engine.world().entities_with(&World::type_of<DialogueRunner>()))
+        if (g.engine.world().alive(e) && !g.engine.world().pending_destroy(e)) ++n;
+    return n;
+}
+
+TEST_CASE(
+    "dialogue commands: a start that fails while it runs keeps the runner ended and says why; a refused one leaves "
+    "nothing behind") {
+    Game g("startfail");
+    g.write("assets/dialogue/loop.dialogue", "== a\n-> b\n\n== b\n-> a\n");
+    g.write("assets/dialogue/bad.dialogue", "== a\nx: hi #id:l00001\n  ???\n");
+    const long runners = count_runners(g);
+
+    // Refused before any change: a runner made for the call is gone again.
+    CHECK(g.call("dialogue.start", Json{{"path", "assets/dialogue/bad.dialogue"}}).contains("error"));
+    CHECK(count_runners(g) == runners);
+
+    // Started and failed while it ran, over a running conversation and on a runner the call made.
+    REQUIRE(g.call("dialogue.start", Json{{"entity", "elder"}})["state"] == "line");
+    g.engine.world().events().game.clear();
+    Json r = g.call("dialogue.start", Json{{"path", "assets/dialogue/loop.dialogue"}});
+    REQUIRE(r.contains("error"));
+    CHECK(r["state"] == "ended");
+    CHECK(r["file"] == "assets/dialogue/loop.dialogue");
+    CHECK(r["error"].get<std::string>().find("loop.dialogue") != std::string::npos);
+    CHECK(count_runners(g) == runners + 1);
+    REQUIRE(g.last("dialogue.ended") != nullptr);
+    CHECK(g.last("dialogue.ended")->data["reason"] == "error");
+    CHECK(g.call("dialogue.state", Json{{"entity", "elder"}})["state"] ==
+          "line");  // the elder's own conversation is untouched
+
+    // Over a running conversation on the same runner: stopped first, then the error; file and node are of the new run.
+    REQUIRE(g.call("dialogue.start", Json{{"entity", "elder"}})["state"] == "line");
+    g.engine.world().events().game.clear();
+    Json r2 = g.call("dialogue.start", Json{{"entity", "elder"}, {"path", "assets/dialogue/loop.dialogue"}});
+    REQUIRE(r2.contains("error"));
+    CHECK(r2["state"] == "ended");
+    CHECK(r2["file"] == "assets/dialogue/loop.dialogue");
+    Json st = g.call("dialogue.state", Json{{"entity", "elder"}});
+    CHECK(st["state"] == "ended");
+    CHECK(st["file"] == "assets/dialogue/loop.dialogue");
+    std::vector<std::string> reasons;
+    for (const GameEvent& e : g.engine.world().events().game)
+        if (e.name == "dialogue.ended") reasons.push_back(e.data["reason"].get<std::string>());
+    REQUIRE(reasons.size() == 2);
+    CHECK(reasons[0] == "stopped");
+    CHECK(reasons[1] == "error");
+}
+
 TEST_CASE("dialogue commands: snapshot and resume keep a conversation, the scene file keeps it too") {
     Game g("snap");
     g.call("dialogue.start");

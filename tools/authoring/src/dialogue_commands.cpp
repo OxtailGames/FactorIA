@@ -97,12 +97,14 @@ Json issue_json_of(const DialogueIssue& i) {
                                            i.message, i.hint});
 }
 
-// A name of a node or a speaker: letters, digits and `_` (bytes of UTF-8 letters too), not starting with a digit.
+// A speaker name, by the parser's rule (docs/DIALOGUE.md, "The file"): ASCII letters, digits and `_`, not starting with a digit.
+// Plain byte comparisons: std::isalnum would follow the locale of the process and a UTF-8 byte is never a letter here.
 bool is_name(const std::string& n) {
     if (n.empty() || (n[0] >= '0' && n[0] <= '9')) return false;
-    for (char c : n)
-        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || static_cast<unsigned char>(c) >= 0x80))
-            return false;
+    for (char c : n) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        if (!ok) return false;
+    }
     return true;
 }
 

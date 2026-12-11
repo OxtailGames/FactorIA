@@ -315,7 +315,10 @@ every machine. The player (not only the editor) has the commands below.
   first problem of the file as `file:line:column: what, and how to fix it`. A start the call refuses (a file, node or
   variable that does not check out) changes nothing: the runner keeps its file, state and variables, and a runner made
   for the call is removed. Started over a conversation that is running, it first ends that one with `dialogue.ended`
-  `{reason: "stopped"}`; an error that comes up while the new one runs ends it with `{reason: "error"}` (see below).
+  `{reason: "stopped"}`, so a script that chains conversations on `dialogue.ended` filters by `reason`. An error that
+  comes up once the new one has started (a jump loop, a `set` that fails) is not a refusal: the conversation ends with
+  `{reason: "error"}`, the runner keeps the file and the (ended) state of that run, and the command returns the state with
+  the same message in `error`.
   Without `entity`, the only `DialogueRunner` of the scene (or the one with `path`) is used.
 - `dialogue.advance` moves on from the line shown. `dialogue.choose {index}` or `{id}` takes an option: `index` counts
   the options of the list as shown (the hidden ones are not in it, the disabled ones are), `id` is the line id of the
@@ -352,8 +355,10 @@ every machine. The player (not only the editor) has the commands below.
     for an answer.
   - `dialogue.ended`: `reason` (`end`, `stopped` or `error`), `message` (for `error`).
 
-  When a conversation fails while it runs, only the event `dialogue.ended` with the reason `error` is sent and the
-  command returns the error.
+  When a conversation fails while it runs, only the event `dialogue.ended` with the reason `error` is sent.
+  `dialogue.advance` and `dialogue.choose` then return the error; `dialogue.start` returns the state with the error as
+  its `error` field. A `dialogue.ended` with `reason` `stopped` also arrives when a conversation is started over a
+  running one.
 - A variable placed in a line (`{gold}`, `{quest.stage}`) is filled from the conversation's variables after the
   translation is chosen.
 - Every line id and choice id shown (and the id of a disabled option's reason) is recorded in the play session as
@@ -426,7 +431,7 @@ Besides the file's own issues the project check reports:
 | `stem-collision` | error | Two files with the same name (ignoring case), in any folders: they would share keys and voice paths. |
 | `missing-translation` | warning | A written id has no key `dialogue.<stem>.<id>` in the table of a language that is not the default. |
 | `unused-translation` | warning | A key `dialogue.<stem>.<id>` of a table whose file has no such id, or whose dialogue does not exist. |
-| `orphan-voice` | warning | A recording `assets/voice/<language>/<stem>/<id>.<ext>` of a line or dialogue that does not exist. The folder and the file name are compared with the stem and the id the way the file system compares names: ignoring case on Windows and macOS, exactly on Linux. |
+| `orphan-voice` | warning | A recording `assets/voice/<language>/<stem>/<id>.<ext>` of a line or dialogue that does not exist. The folder and the file name are compared with the stem and the id the way the file system compares names: ignoring case on Windows and macOS, exactly on Linux. The rule is by platform, not by the volume a project sits on (a case-sensitive volume on macOS is still compared without case). |
 
 At most 100 of each kind are listed per table, then one more says how many were left out. A project with no `.dialogue` file
 reads no translation table for these checks. `project.graph` shows a dialogue
@@ -448,7 +453,7 @@ deletes the file when `text` is null (the undo of `dialogue.create`); it refuses
 | Command | What |
 |---|---|
 | `dialogue.fix_ids {path}` | Appends ` #id:<id>` to every spoken line and choice text without a written id (section 5). The spaces at the end of a patched line stay and the tag follows them (a line with none gets one space); nothing else of the line changes. Refuses a file with errors; does nothing the second time. Result: `assigned`, `ids` (`line`, `id`, `text`), `undo`. |
-| `dialogue.create {path, speakers?, start?}` | A new file with `@speakers`, `@start` (when `start` is given) and one node (`start` by default) that ends the conversation. Refuses to overwrite a file, and a speaker that is not a name (letters, digits, `_` and `-`, not starting with a digit), naming it as `/speakers/<n>`. |
+| `dialogue.create {path, speakers?, start?}` | A new file with `@speakers`, `@start` (when `start` is given) and one node (`start` by default) that ends the conversation. Refuses to overwrite a file, and a speaker that is not a name (ASCII letters, digits and `_`, not starting with a digit), naming it as `/speakers/<n>`. |
 | `dialogue.list {path}` | `start`, `speakers`, `variables`, and per node: `name`, `line`..`endLine`, `tags`, `targets` (where its `->` go) and its `texts` (`id`, `key`, `kind`, `line`, `speaker`, `text`, `explicitId`). |
 | `dialogue.set_node {path, node, text}` | Replaces the lines `line`..`endLine` of one node. `text` is the whole node (starting with `== node`) or its body, which keeps the header line with its tags (the statements of a node start at column 1). Comments above the header and the rest of the file stay. Refused when the text is not exactly one node or adds an error. |
 | `dialogue.add_node {path, node, text?, after?}` | Inserts a new node after the node `after` (default: at the end of the file), with a blank line around it. Default body: `end`. |

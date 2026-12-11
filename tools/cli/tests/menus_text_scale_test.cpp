@@ -6,6 +6,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -133,73 +134,114 @@ TEST_CASE("menus fixture at 200 % text in Spanish: the five options tabs stay in
 
 // The kit's dialogue box (scripts/ui/dialogue_box.js) with the longest list it is meant for, eight long options of which two are
 // disabled with a reason, at 200 % text size, in Spanish (long words) and in Arabic (right to left): the list is a ScrollList that
-// stops at the screen's height, so every option drawn and every reason is inside the screen, none overflows its widget and no two overlap.
+// stops at the screen's height, so the whole box (speaker, line, options, reasons) is inside the screen, none overflows its widget
+// and no two overlap. With one option the list is as tall as that option (no empty band under it).
 TEST_CASE(
     "menus fixture: the dialogue box with eight choices at 200 % text, in Spanish and in Arabic, fits the screen") {
-    for (const char* language : {"es", "ar"}) {
-        CAPTURE(std::string(language));
-        const stdfs::path oldRoot = fa::fs::project_root();
-        fa::cli::SessionOptions so;
-        so.gfx = fa::cli::Gfx::Auto;
-        so.width = 1280;
-        so.height = 720;
-        auto session = fa::cli::Session::open(
-            (stdfs::path(FA_REPO_ROOT) / "tools" / "cli" / "tests" / "fixtures" / "menus").string(), so);
-        fa::Engine& engine = session->engine();
-        engine.step(5);
-        auto run = [&](const fa::Json& args) {
-            return fa::cli::run_command_json(session->registry(), fa::Json{{"command", "script.eval"}, {"args", args}});
-        };
-        CHECK(fa::cli::run_command_json(session->registry(),
-                                        fa::Json{{"command", "i18n.set_language"},
-                                                 {"args", fa::Json{{"language", language}}}})["ok"] == true);
-        const char* code = R"JS(
+    for (const char* language : {"es", "ar"})
+        for (const int count : {8, 1}) {
+            CAPTURE(std::string(language));
+            CAPTURE(count);
+            const stdfs::path oldRoot = fa::fs::project_root();
+            fa::cli::SessionOptions so;
+            so.gfx = fa::cli::Gfx::Auto;
+            so.width = 1280;
+            so.height = 720;
+            auto session = fa::cli::Session::open(
+                (stdfs::path(FA_REPO_ROOT) / "tools" / "cli" / "tests" / "fixtures" / "menus").string(), so);
+            fa::Engine& engine = session->engine();
+            engine.step(5);
+            auto run = [&](const fa::Json& args) {
+                return fa::cli::run_command_json(session->registry(),
+                                                 fa::Json{{"command", "script.eval"}, {"args", args}});
+            };
+            CHECK(fa::cli::run_command_json(session->registry(),
+                                            fa::Json{{"command", "i18n.set_language"},
+                                                     {"args", fa::Json{{"language", language}}}})["ok"] == true);
+            const char* code = R"JS(
             world.find('main_menu').active = false;
             world.spawn({ id: 'box_host', components: { Script: { path: 'scripts/ui/dialogue_box.js' } } });
             1)JS";
-        REQUIRE(run(fa::Json{{"code", code}})["ok"] == true);
-        engine.step(3);
-        const char* emit = R"JS(
+            REQUIRE(run(fa::Json{{"code", code}})["ok"] == true);
+            engine.step(3);
+            const std::string emit = R"JS(
+            world.emit("dialogue.line", { entity: "elder", node: "ask", id: "l1", speaker: "Anciano del pueblo",
+                text: "Una pregunta bastante larga que ocupa varias palabras del cuadro de dialogo para ver donde queda" });
             const choices = [];
-            for (let i = 0; i < 8; i++)
+            for (let i = 0; i < )JS" +
+                                     std::to_string(count) +
+                                     R"JS(; i++)
                 choices.push({ index: i, id: "c" + i, text: "Una respuesta bastante larga numero " + (i + 1) + " que ocupa varias palabras del cuadro",
                                enabled: i % 4 !== 1, reason: i % 4 === 1 ? "No tienes suficiente oro para esto." : "" });
             world.emit("dialogue.choices", { entity: "elder", node: "ask", choices });
             1)JS";
-        REQUIRE(run(fa::Json{{"code", emit}})["ok"] == true);
-        engine.set_text_scale(2.0f);
-        engine.step(5);
+            REQUIRE(run(fa::Json{{"code", emit}})["ok"] == true);
+            engine.set_text_scale(2.0f);
+            engine.step(5);
 
-        const fa::Json state =
-            fa::cli::run_command_json(session->registry(), fa::Json::parse(R"({"command":"ui.state","args":{}})"));
-        REQUIRE(state["ok"] == true);
-        std::vector<std::pair<std::string, fa::Rect>> boxes;
-        int choicesSeen = 0, reasons = 0;
-        for (const fa::Json& w : state["result"]["widgets"]) {
-            const std::string id = w["id"].get<std::string>();
-            if (id.rfind("dialogue_choice_", 0) != 0 || !w["visible"].get<bool>()) continue;
-            const fa::Json& r = w["rect"];
-            CAPTURE(id);
-            CHECK_FALSE(w.value("overflowed", false));
-            CHECK(r[0].get<float>() >= 0.0f);
-            CHECK(r[1].get<float>() >= 0.0f);
-            CHECK(r[0].get<float>() + r[2].get<float>() <= 1280.5f);
-            CHECK(r[1].get<float>() + r[3].get<float>() <= 720.5f);
-            (id.size() > 7 && id.compare(id.size() - 7, 7, "_reason") == 0 ? reasons : choicesSeen)++;
-            boxes.push_back({id, fa::Rect{r[0].get<float>(), r[1].get<float>(), r[2].get<float>(), r[3].get<float>()}});
-        }
-        // The list is a ScrollList that stops at the screen's height: the options that do not fit are scrolled out (not visible),
-        // never drawn below the screen.
-        CHECK(choicesSeen >= 4);
-        CHECK(choicesSeen <= 8);
-        CHECK(reasons <= 2);
-        for (std::size_t i = 0; i < boxes.size(); ++i)
-            for (std::size_t j = i + 1; j < boxes.size(); ++j) {
-                const fa::Rect a = boxes[i].second, b = boxes[j].second;
-                const bool overlap = a.x < b.x + b.w - 0.5f && b.x < a.x + a.w - 0.5f && a.y < b.y + b.h - 0.5f &&
-                                     b.y < a.y + a.h - 0.5f;
-                CHECK_MESSAGE(!overlap, boxes[i].first << " overlaps " << boxes[j].first);
+            const fa::Json state =
+                fa::cli::run_command_json(session->registry(), fa::Json::parse(R"({"command":"ui.state","args":{}})"));
+            REQUIRE(state["ok"] == true);
+            auto rect_of = [](const fa::Json& w) {
+                const fa::Json& r = w["rect"];
+                return fa::Rect{r[0].get<float>(), r[1].get<float>(), r[2].get<float>(), r[3].get<float>()};
+            };
+            std::vector<std::pair<std::string, fa::Rect>> boxes;
+            std::optional<fa::Rect> panel, list, speaker, line;
+            int choicesSeen = 0, reasons = 0;
+            for (const fa::Json& w : state["result"]["widgets"]) {
+                const std::string id = w["id"].get<std::string>();
+                if (id == "dialogue_box_panel") panel = rect_of(w);
+                if (id == "dialogue_choices") list = rect_of(w);
+                if (id == "dialogue_speaker") speaker = rect_of(w);
+                if (id == "dialogue_text") line = rect_of(w);
+                if (id.rfind("dialogue_choice_", 0) != 0 || !w["visible"].get<bool>()) continue;
+                const fa::Rect r = rect_of(w);
+                CAPTURE(id);
+                CHECK_FALSE(w.value("overflowed", false));
+                CHECK(r.x >= 0.0f);
+                CHECK(r.y >= 0.0f);
+                CHECK(r.x + r.w <= 1280.5f);
+                CHECK(r.y + r.h <= 720.5f);
+                (id.size() > 7 && id.compare(id.size() - 7, 7, "_reason") == 0 ? reasons : choicesSeen)++;
+                boxes.push_back({id, r});
             }
-        fa::fs::set_project_root(oldRoot);
-    }
+            REQUIRE(panel);
+            REQUIRE(list);
+            REQUIRE(speaker);
+            REQUIRE(line);
+            // The whole box is on the screen: the speaker and the line at the top of it, the panel down to its bottom.
+            CHECK(speaker->y >= 0.0f);
+            CHECK(line->y >= speaker->y + speaker->h - 0.5f);
+            CHECK(panel->y >= 0.0f);
+            CHECK(panel->y + panel->h <= 720.5f);
+            // The options are inside the list at its sides (a focus ring grows inward, so it is never clipped there); a long
+            // list scrolls, so the first and last visible option may be cut by its top or bottom edge.
+            for (const auto& [id, r] : boxes) {
+                CAPTURE(id);
+                CHECK(r.x >= list->x - 0.5f);
+                CHECK(r.x + r.w <= list->x + list->w + 0.5f);
+                CHECK(r.y + r.h > list->y);
+                CHECK(r.y < list->y + list->h);
+            }
+            if (count == 8) {
+                // The options that do not fit are scrolled out (not visible), never drawn below the screen.
+                CHECK(choicesSeen >= 4);
+                CHECK(choicesSeen <= 8);
+                CHECK(reasons <= 2);
+            } else {
+                REQUIRE(choicesSeen == 1);
+                CHECK(reasons == 0);
+                // As tall as its option: no empty band under it.
+                CHECK(list->h <= boxes[0].second.h + 8.0f);
+            }
+            for (std::size_t i = 0; i < boxes.size(); ++i)
+                for (std::size_t j = i + 1; j < boxes.size(); ++j) {
+                    const fa::Rect a = boxes[i].second, b = boxes[j].second;
+                    const bool overlap = a.x < b.x + b.w - 0.5f && b.x < a.x + a.w - 0.5f && a.y < b.y + b.h - 0.5f &&
+                                         b.y < a.y + a.h - 0.5f;
+                    CHECK_MESSAGE(!overlap, boxes[i].first << " overlaps " << boxes[j].first);
+                }
+            fa::fs::set_project_root(oldRoot);
+        }
 }
