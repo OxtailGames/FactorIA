@@ -8897,7 +8897,7 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
-   * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script can set it too (entity.morphWeights.weights[0] = 0.5). The engine fills `names` when the model loads.
+   * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script sets it by assigning the whole array (entity.morphWeights.weights = [0.5, 0]: reading `weights` returns a copy, so writing one element of it changes nothing). The engine fills `names` when the model loads.
    * 
    * Category: 3D
    * @since unreleased

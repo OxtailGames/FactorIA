@@ -40,6 +40,7 @@ namespace {
 //   terrainLodQuality     0.5     0.75    1       1
 //   gi2d (qual, res)      off     low .25 medium .5  high 1
 //   lightScale            0.5     0.75    1       1
+//   maxActiveMorphTargets 4       8       16      64 (no limit)
 //   realtimeGiProbes      2       4       8       32
 //   rtShadows             off     off     hard    soft (no limit)
 //   rtAo                  off     off     on      on
