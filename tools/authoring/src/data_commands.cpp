@@ -374,7 +374,7 @@ Json csv_row_json(const TableDoc& schema, const TableRow& row) {
 
 }  // namespace
 
-void register_data_commands(Engine& engine, Engine::Impl& I) {
+void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
 
     // ------------------------------------------------------------------------------------------------------ create --
