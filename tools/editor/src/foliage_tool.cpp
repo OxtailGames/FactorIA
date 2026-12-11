@@ -380,6 +380,8 @@ void Editor::draw_foliage_tool_panel() {
             foliage_stroke_end();
             terrain_stroke_end();  // one brush tool at a time
             terrain_.mode = TerrainMode::Off;
+            tilemap_stroke_end();  // one brush tool at a time
+            tilemap_.mode = TilemapMode::Off;
             t.mode = on ? FoliageMode::Off : mode;
             t.clearArmed = false;
         }

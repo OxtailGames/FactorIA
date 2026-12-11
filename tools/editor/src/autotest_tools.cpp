@@ -310,6 +310,8 @@ void Editor::at_build_tools_script() {
             showTerrainTool_ = false;
             foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
             showFoliageTool_ = false;
+            tilemap_ = TilemapUi{};  // the tilemap tool is not carried over either
+            showTilemapTool_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
                 showModelCompare_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
