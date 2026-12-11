@@ -261,7 +261,7 @@ void Editor::at_section_TM(AtScript& at) {
     step(4, [this] { at_check(tilemap_.tile == 5, "four quarter turns give the tile back as it was"); });
 
     // ---- a brush stroke
-    step(2, [this, begin_stroke_check] { begin_stroke_check("tm_ground"); });
+    step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 1, 1, 4, 1);
     undo_redo("tm_ground", "brush");
     step(3, [this, m, at_cell] {
@@ -281,7 +281,7 @@ void Editor::at_section_TM(AtScript& at) {
 
     // ---- a line, a rectangle and a flood fill
     click("tilemap:mode:line");
-    step(2, [this, begin_stroke_check] { begin_stroke_check("tm_ground"); });
+    step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 0, 3, 7, 3);
     undo_redo("tm_ground", "line");
     step(3, [this, m, at_cell] {
@@ -290,7 +290,7 @@ void Editor::at_section_TM(AtScript& at) {
         at_check(ok, "the line covers the whole bottom row");
     });
     click("tilemap:mode:rect");
-    step(2, [this, begin_stroke_check] { begin_stroke_check("tm_ground"); });
+    step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 5, 0, 7, 2);
     undo_redo("tm_ground", "rectangle");
     step(3, [this, m, at_cell] {
@@ -300,7 +300,7 @@ void Editor::at_section_TM(AtScript& at) {
         at_check(ok, "the filled rectangle covers its 3 x 3 cells");
     });
     click("tilemap:mode:fill");
-    step(2, [this, begin_stroke_check] { begin_stroke_check("tm_ground"); });
+    step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 0, 0, 0, 0);
     undo_redo("tm_ground", "flood fill");
     step(3, [this, m, at_cell] {
@@ -312,7 +312,7 @@ void Editor::at_section_TM(AtScript& at) {
 
     // ---- the eraser
     click("tilemap:mode:eraser");
-    step(2, [this, begin_stroke_check] { begin_stroke_check("tm_ground"); });
+    step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 1, 1, 2, 1);
     undo_redo("tm_ground", "eraser");
     step(3, [this, m, at_cell] {
@@ -422,7 +422,7 @@ void Editor::at_section_TM(AtScript& at) {
         at_check(tilemap_.hidden.empty(), "the eye check box shows the layer again");
         tilemap_.mode = TilemapMode::Brush;
     });
-    step(2, [this, begin_stroke_check] { begin_stroke_check("tm_ground"); });
+    step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     for (int ctrl = 0; ctrl < 2; ++ctrl) {
         step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, cell_pt("tm_ground", 3, 2)); });
         step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, cell_pt("tm_ground", 3, 2)); });

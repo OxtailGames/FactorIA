@@ -182,8 +182,8 @@ TEST_CASE("animated tiles: a cell draws the frame of the engine clock, keeps its
     Gfx& g = gfx();
     REQUIRE(g.ok);
     const std::string tileset = write_anim_tileset();
-    const Color red = Color::hex(0xe02020), green = Color::hex(0x20e020), blue = Color::hex(0x2020e0),
-                yellow = Color::hex(0xe0e020), magenta = Color::hex(0xe020e0);
+    const Color green = Color::hex(0x20e020), blue = Color::hex(0x2020e0), yellow = Color::hex(0xe0e020),
+                magenta = Color::hex(0xe020e0);
     World w;
     anim_map(w, tileset, two_frames(0, 1, 2));
     // x: 164 = left half of cell 0, 172 = right half; 180 / 188 the same for cell 1 (flipped in X); 200 the third cell.
