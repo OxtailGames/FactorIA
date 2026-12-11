@@ -612,6 +612,18 @@ TEST_CASE("shapes: a weights track is listed by target, keyed by node and target
     p.model->set_shape_node("head");
     CHECK(p.model->shape_node() == "head");
 
+    // The panel hands the picked entity's weights over each frame: they replace every held value, so the sliders follow an undo, an
+    // entity with a saved weight and another entity.
+    p.model->set_shape_preview("smile", 0.9f);
+    p.model->set_shape_values({{"smile", 0.25f}, {"blink", 0.5f}});
+    CHECK(p.model->shape_value("smile", 0.0) == doctest::Approx(0.25));
+    CHECK(p.model->shape_value("blink", 0.0) == doctest::Approx(0.5));
+    p.model->set_shape_values({{"smile", 0.1f}});  // the previous value of an undone edit
+    CHECK(p.model->shape_value("smile", 0.0) == doctest::Approx(0.1));
+    CHECK(p.model->shape_value("blink", 0.0) == 0.0f);  // a target the new entity does not hold is back at 0
+    p.model->set_shape_values({});
+    CHECK(p.model->shape_value("smile", 0.0) == 0.0f);
+
     // a slider value is a preview: it reaches the pose, never the file
     const std::string before = p.text();
     p.model->set_shape_preview("smile", 0.4f);

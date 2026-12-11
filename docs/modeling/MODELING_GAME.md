@@ -129,7 +129,7 @@ faults, `count`, `parts`, `bounds` and up to `samples` positions in model space.
 | `triangle_budget` | warning | More triangles than a platform's budget for one model (information when a LOD of the document's `gameReady` fits). |
 | `draw_call_budget` | warning | More submeshes than a platform's budget. |
 | `morph_too_many` | warning | A mesh of a source .glb has more morph targets than the renderer keeps (64): if you use that .glb directly as a model, only the first 64 are blended. |
-| `morph_over_budget` | warning | The morph targets of the source .glb files (the most on one mesh, or targets x vertices in all) are over a platform's `morphTargets` or `morphVertices` budget (the `Budgets` paragraph above). |
+| `morph_over_budget` | warning | The morph targets of the source .glb files (the most on one mesh, or targets x vertices in all) are over a platform's `morphTargets` or `morphVertices` budget (the budgets sentence under the table of Game-ready models above). |
 | `morph_no_normals` | info | The morph targets of a source .glb move positions only (no NORMAL deltas): if you use it directly as a model, the lighting stays that of the base shape. |
 | `morph_editable_dropped` | info | A `mesh` node of the document reads a .glb with morph targets: the editable mesh keeps the base shape only, so the targets are not in the checked mesh or the baked model. Use the .glb itself as the entity's model to blend them. |
 

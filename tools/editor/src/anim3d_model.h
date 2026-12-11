@@ -87,7 +87,7 @@ struct Anim3DBoneRow {
     std::string name;
     int node = -1;
     int depth = 0;
-    int keys = 0;  // keys over every channel of this bone
+    int keys = 0;  // the bone's transform keys (a morph weights track sits on the mesh node and is counted per shape)
 };
 
 // ---------------------------------------------------------------------------------------------------------------- the model --
@@ -139,6 +139,9 @@ public:
                       double t) const;  // the clip's value at t when it drives it, else the preview value, else 0
     // The preview value of a target the clip does not drive (the slider in the Shapes group). Never written to the file.
     void set_shape_preview(const std::string& target, float value) { shapeHeld_[target] = value; }
+    // Replaces every preview value: the Edit-mode panel passes the picked entity's MorphWeights each frame, so the sliders show the
+    // scene's weights (after an undo, an edit elsewhere, another entity).
+    void set_shape_values(std::map<std::string, float> values) { shapeHeld_ = std::move(values); }
     std::vector<Anim3DShapeRow> shapes(double t) const;
 
     // ---- springs: the viewport's "Springs" toggle. The chains the rig marks (rig.add_chain, the tail and chain templates) swing as

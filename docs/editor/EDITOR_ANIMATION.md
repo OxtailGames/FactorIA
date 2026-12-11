@@ -218,8 +218,10 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   clip has `weights` tracks, a **Shapes** group at the top of the bone list shows each target by name, with its number of keys and its
   weight at the playhead. The group is a collapsing header named after the mesh node; it starts open for up to 8 targets and folded
   for more (a face has dozens). While no track of the clip animates a target it is a slider (0 to 1, Ctrl+click to type a value outside
-  that range): it sets that weight on the picked entity's `MorphWeights`, an undoable scene edit (one undo step per drag), so the scene
-  view shows the shape; nothing is written to the clip, and in Play mode the slider changes nothing in the scene. The panel's own
+  that range): it sets that weight on the picked entity's `MorphWeights`. That is a scene edit, not a preview: it marks the scene
+  modified, is saved with the scene, and on a prefab instance it is an override of the prefab. It is one undo step per drag, and the
+  slider always shows the weight the entity has (an undo, the inspector, the console or a script change it too). Nothing is
+  written to the clip, and in Play mode the slider changes nothing in the scene. The panel's own
   picture does not draw morph targets. When the clip animates the target, the weight is shown read-only and follows the playhead. Click a
   name to pick the shape; picking a bone or a shape unpicks the other. The dopesheet has one
   row per `weights` track (`shape <target>`, in pink), under the other rows; its keys are picked, moved (`anim3d.move_keys` with

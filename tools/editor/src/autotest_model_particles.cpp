@@ -886,6 +886,40 @@ void Editor::at_section_O3(AtScript& at) {
         click("a3:onlybone");
         step(2, [this] { anim3d_.shape.clear(); });
 
+        // ---- The Shapes slider shows the scene's weight: an entity with a saved weight starts there, and an undo brings it back
+        step(2, [this, os] {
+            os->undo = undo_depth();
+            Entity e = world().create("at_morph", "at_morph");
+            MorphWeights& mw = world().add<MorphWeights>(e);
+            mw.names = Json::array({"blink"});
+            mw.weights = {0.6f};
+            select(e);
+        });
+        step(3, [this] {
+            at_check(std::fabs(anim3d_.model->shape_value("blink", 0.0) - 0.6) < 1e-4,
+                     "an entity with a saved weight shows it in the Shapes slider from the first frame");
+            anim3d_preview_shape("blink", 0.9f);  // what the slider writes
+        });
+        step(3, [this, os] {
+            const MorphWeights* mw = world().get<MorphWeights>(world().find_by_id("at_morph"));
+            at_check(mw && morph_weight(*mw, "blink") > 0.89f, "the slider wrote the weight on the entity");
+            at_check(std::fabs(anim3d_.model->shape_value("blink", 0.0) - 0.9) < 1e-4, "...and shows it");
+            at_check(undo_depth() == os->undo + 1, "...as one undo step");
+        });
+        step(2, [this] { undo(); });
+        step(3, [this] {
+            const Entity e = world().find_by_id("at_morph");
+            at_check(!e.is_null(), "Undo kept the entity");
+            if (!e.is_null()) select(e);
+        });
+        step(3, [this] {
+            at_check(std::fabs(anim3d_.model->shape_value("blink", 0.0) - 0.6) < 1e-4,
+                     "after Undo the slider shows the weight the entity has again, not the undone one");
+            const Entity e = world().find_by_id("at_morph");
+            if (!e.is_null()) world().destroy(e);
+            select(kNullEntity);
+        });
+
         // ---- Generate from the panel: a new clip, opened, with Undo and Redo
         step(2, [this, os] {
             os->undo = undo_depth();

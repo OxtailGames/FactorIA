@@ -312,13 +312,42 @@ void Editor::draw_animation_panel_3d() {
     }
 
     m.set_shape_names(anim3d_morph_names());
+    {  // In Edit mode the slider shows the scene's weights (what an undo, the inspector, the console or a script left there).
+        // In Play it keeps its own values.
+        const Entity me = anim3d_morph_entity();
+        if (play_ == PlayState::Edit) {
+            std::map<std::string, float> scene;
+            if (!me.is_null())
+                if (const MorphWeights* mw = world().get<MorphWeights>(me))
+                    if (mw->names.is_array())
+                        for (std::size_t i = 0; i < mw->names.size(); ++i)
+                            if (mw->names[i].is_string())
+                                scene[mw->names[i].get<std::string>()] = i < mw->weights.size() ? mw->weights[i] : 0.0f;
+            m.set_shape_values(std::move(scene));
+        }
+    }
     {  // the mesh node of the picked entity's model that has morph targets (read once per path): where Key shape puts its track
         std::string path;
         const Entity me = anim3d_morph_entity();
         if (!me.is_null())
             if (const MeshRenderer* mr = world().get<MeshRenderer>(me)) path = mr->mesh;
-        if (path != u.morphMeshPath) {
+        // The file's time and size are part of the key (looked at twice a second): a reimport, or a file that was not there at
+        // the first look, gives the node again.
+        std::int64_t stamp = u.morphMeshStamp;
+        if (path != u.morphMeshPath || uiFrame_ - u.morphMeshLook >= 30) {
+            u.morphMeshLook = uiFrame_;
+            stamp = 0;
+            std::error_code ec;
+            if (!path.empty()) {
+                const stdfs::path file = fs::path_from_utf8(projectDir_) / fs::path_from_utf8(path);
+                const auto t = stdfs::last_write_time(file, ec);
+                const auto n = ec ? std::uintmax_t(0) : stdfs::file_size(file, ec);
+                if (!ec) stamp = std::int64_t(t.time_since_epoch().count()) ^ std::int64_t(n << 1) ^ 1;
+            }
+        }
+        if (path != u.morphMeshPath || stamp != u.morphMeshStamp) {
             u.morphMeshPath = path;
+            u.morphMeshStamp = stamp;
             u.morphMeshNode.clear();
             if (!path.empty())
                 if (auto sk = load_skeleton(path); sk.ok() && *sk)
