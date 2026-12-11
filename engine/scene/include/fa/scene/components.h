@@ -1170,9 +1170,36 @@ struct Timeline {
 // One conversation playing in the scene, from a `*.dialogue` document (fa/scene/dialogue.h, docs/DIALOGUE.md). The document says what
 // is said; this component holds where the conversation is, so a saved game resumes it on the same line with the same variables.
 // Every field is plain data and is saved with the scene (`scene.save`): there is no pointer to a parsed document here, the runner
-// (104.2a) loads the document by `file` whenever it needs it.
+// (dialogue_runner.h) loads the document by `file` whenever it needs it.
 // DialogueRunner.state: where the conversation is.
 enum class DialogueRunState : std::int32_t { Idle, Line, Choices, Ended };
+struct DialogueDoc;  // a dialogue document (dialogue.h)
+
+// One option of the choice list shown now: the index of the choice in the document's list and whether it can be taken.
+struct DialogueListedChoice {
+    int choice = 0;
+    bool enabled = true;
+};
+
+// What the dialogue runner (dialogue_runner.h) keeps per DialogueRunner at run time. Never serialized. Copying it gives an EMPTY
+// state (a copy loads its document again and, when it was mid-conversation, shows its line again), moving it keeps the state.
+struct DialogueRuntime {
+    DialogueRuntime() = default;
+    DialogueRuntime(const DialogueRuntime&) {}
+    DialogueRuntime& operator=(const DialogueRuntime& o) {
+        if (this != &o) *this = DialogueRuntime();
+        return *this;
+    }
+    DialogueRuntime(DialogueRuntime&&) noexcept = default;
+    DialogueRuntime& operator=(DialogueRuntime&&) noexcept = default;
+
+    std::shared_ptr<const DialogueDoc> doc;  // the version of the document this conversation started (or resumed) with
+    std::string loadedFile;                  // the `file` the document was loaded for
+    bool seen = false;         // the system has looked at this runner (autostart applied, a resumed line shown)
+    bool listedValid = false;  // `listed` is the list of the choices shown now
+    std::vector<DialogueListedChoice> listed;
+};
+
 struct DialogueRunner {
     std::string file;       // project path of the *.dialogue; changing it ends the conversation that was running
     std::string startNode;  // node to begin at; "" = the document's `@start`, else the node "start", else the first one
@@ -1187,6 +1214,7 @@ struct DialogueRunner {
         Json::object();            // runtime: the values of the `@var` variables, by name; a game may set any of them
     Json visits = Json::object();  // runtime: how many times each node was entered, by node name (`visits("node")`)
     Json chosen = Json::array();  // runtime: the ids of the `[once]` choices already taken (they are not offered again)
+    DialogueRuntime rt;
 };
 
 // ------------------------------------------------------------------- 3D ---

@@ -9,8 +9,8 @@ This page is the format and the reference. The data model is `engine/scene/inclu
 (items, enemies, prices) is [DATA_TABLES.md](DATA_TABLES.md); both share the expression language of section 4.
 
 Parts of this page are marked **Not available yet**: they describe what a later part of the dialogue feature fills in
-(the runner, the commands, the editor panel). The format itself (sections 1 to 7 and 9) is fixed, and so is what section 8
-promises about the runner.
+(the checks as commands, the authoring commands, the editor panel). The format (sections 1 to 7 and 9) and the runner
+(section 8) are in the engine.
 
 ## 1. A first dialogue
 
@@ -300,21 +300,59 @@ Moving a line between nodes or files keeps its recording as long as its id and i
 
 ## 8. Playing a conversation
 
-**Not available yet** (the runner, its events, commands and script API arrive after the format). What is fixed:
+A `DialogueRunner` component on an entity plays one document. It moves only when the game calls it (a command or the
+script API): it reads no clock and no random numbers, so the same choices give the same lines and the same events on
+every machine. The player (not only the editor) has the commands below.
 
-- `dialogue.start` begins from scratch: the variables go back to their `@var` first values (those given to the command
-  replace them), the visit counts and the record of chosen `[once]` options are emptied, then the start node is entered.
-  `dialogue.resume` restores a saved state instead.
-- The component is `DialogueRunner` (every field is documented by `docs.components`): `file`, `startNode`, `autostart`, and the saved
-  state `state`, `node`, `lineId`, `cursor`, `variables`, `visits`, `chosen`. The scene file that holds it holds the
-  conversation's place, so a saved game resumes on the same line.
-- Game events, all with the `entity` of the runner: `dialogue.started`, `dialogue.node`, `dialogue.line` (`id`, `key`,
-  `speaker`, `text` already translated and filled in, `tags`, `node`, `voice`), `dialogue.choices` (the listed options,
-  each with `index`, `id`, `key`, `text`, `enabled`, `reason`, `tags`), `dialogue.chosen`, `dialogue.tag`,
-  `dialogue.call`, `dialogue.ended`.
-- Commands `dialogue.start`, `dialogue.advance`, `dialogue.choose`, `dialogue.stop`, `dialogue.state`, `dialogue.set`,
-  `dialogue.snapshot`, `dialogue.resume`; in scripts `fa.dialogue.*`.
-- Deterministic: a conversation reads no clock and no random numbers; the same choices give the same lines.
+- `dialogue.start {entity?, path?, node?, variables?}` begins from scratch: the variables go back to their `@var` first
+  values (those in `variables` replace them), the visit counts and the record of chosen `[once]` options are emptied,
+  then the start node is entered (`node`, else `DialogueRunner.startNode`, else `@start`, else the node `start`, else the
+  first) and the conversation runs to its first line or choice list. The file is read when it starts: an error is the
+  first problem of the file as `file:line:column: what, and how to fix it`, and a start that fails changes nothing.
+  Without `entity`, the only `DialogueRunner` of the scene (or the one with `path`) is used.
+- `dialogue.advance` moves on from the line shown. `dialogue.choose {index}` or `{id}` takes an option: `index` counts
+  the options of the list as shown (the hidden ones are not in it, the disabled ones are), `id` is the line id of the
+  option's text. An index out of range, an unknown id and a disabled option are errors that give the valid ones (a
+  disabled option gives its `else "reason"`). `dialogue.stop` ends it ("stopped").
+- `dialogue.state` returns `{id, file, state, node, lineId, variables, visits, chosen}` plus `line` while a line is shown
+  and `choices` while a list is; every command above returns this too. The list is evaluated again against the current
+  variables, so `dialogue.set {name, value}` (a declared variable, of its kind) changes what is listed.
+- `dialogue.snapshot` returns `{id, state}`; `dialogue.resume {state}` puts it back after checking it against the file (a
+  node, position or variable the file no longer has is an error and nothing changes).
+- The state lives in the reflected fields of the component (`state`, `node`, `lineId`, `cursor`, `variables`, `visits`,
+  `chosen`), so `scene.save` keeps a conversation on its line. A scene loaded in the middle of a conversation shows the
+  same line or list again with `resumed: true` in the event. The `cursor` is opaque and only fits the version of the
+  file it was written with; a position the file no longer has ends the conversation with an error. `autostart` begins
+  the conversation the first time the scene runs. Changing `file` while it runs ends it ("stopped").
+- A statement runs at once (`set`, `if`, `call`, `->`); a line or a list that lists at least one option stops the
+  runner. A list with nothing to show is logged and skipped. The end of a node without `->`, `end` and `-> end` finish
+  the conversation. More than 10000 statements without a line or a list (a loop of jumps) end it with an error: a
+  count, never a time.
+- Game events, all with the `entity` of the runner and the `file`, in order, sent when the call finishes (scripts hear
+  them in the next step), each with the data it carries:
+  - `dialogue.started`: `node`.
+  - `dialogue.node`: `node`, `visits`, `tags`.
+  - `dialogue.line`: `id`, `key`, `speaker` (translated), `speakerId`, `text` (already translated and with the
+    `{variables}` filled in), `tags` (an object; the `id` and `voice` tags are not in it), `node`, `voice` (the path of
+    the clip when the file exists, else empty).
+  - `dialogue.tag`: `name`, `value`, `lineId`; one per tag of the line.
+  - `dialogue.choices`: `node`, `choices` (each with `index`, `id`, `key`, `text`, `enabled`, `reason`, `tags`).
+  - `dialogue.chosen`: `index`, `id`, `text`.
+  - `dialogue.call`: `name`, `args`; the event of a `call` statement, the game reacts to it and the runner does not wait
+    for an answer.
+  - `dialogue.ended`: `reason` (`end`, `stopped` or `error`), `message` (for `error`).
+
+  When a conversation fails while it runs, only the event `dialogue.ended` with the reason `error` is sent and the
+  command returns the error.
+- A variable placed in a line (`{gold}`, `{quest.stage}`) is filled from the conversation's variables after the
+  translation is chosen.
+- Every line id and choice id shown (and the id of a disabled option's reason) is recorded in the play session as
+  `dialogueSeen` in `session.json`: an object `{"assets/dialogue/elder.dialogue": ["a1f3c9", ...]}` with the project path
+  (forward slashes) of each document and its ids, sorted and unique (the effective id, the same as the `id` of the
+  `dialogue.line` event; the id of a disabled option's reason is its choice's id plus `_why`). The key is left out when
+  nothing was shown. It is the data of the coverage check of a play. The voice clip is found
+  from the current language, then the default one (section 7); this needs `localization` in `factoria.json`.
+- In scripts: `fa.dialogue.*` (**Not available yet**).
 
 ## 9. Checks
 
@@ -324,7 +362,7 @@ unknown statement, a `->` to a node that does not exist, a variable used but not
 variable, a speaker not in `@speakers`, `visits("x")` of a missing node, a duplicate node name or id, a `set` of the wrong
 kind, an expression that does not parse. Warnings: a node nothing reaches from the start (`unreachable-node`), a node
 that ends without `end` or `->` (`dead-end`), a text with no id (`missing-id`), a choice list nothing can show.
-**Not available yet:** the commands `dialogue.check` and `project.validate` that run these.
+**Not available yet:** the commands that run these checks (dialogue.check and project.validate).
 
 ## 10. Commands and the editor panel
 

@@ -488,6 +488,14 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`compute.read_image`](commands/game.md#computeread_image): Reads pixels of a compute storage image back to the game (waits for the GPU). _Since 0.32.0._
 - [`compute.resize_image`](commands/game.md#computeresize_image-modifies-state): Gives a compute storage image another size (its pixels are lost, its texture id stays). _Since 0.32.0._
 - [`compute.write_buffer`](commands/game.md#computewrite_buffer-modifies-state): Overwrites elements of a compute storage buffer with values from the game. _Since 0.32.0._
+- [`dialogue.advance`](commands/game.md#dialogueadvance-modifies-state): Move a conversation on from the line it shows. _Not released yet._
+- [`dialogue.choose`](commands/game.md#dialoguechoose-modifies-state): Take an option of the choice list a conversation shows. _Not released yet._
+- [`dialogue.resume`](commands/game.md#dialogueresume-modifies-state): Put a saved conversation back where it was. _Not released yet._
+- [`dialogue.set`](commands/game.md#dialogueset-modifies-state): Set a variable of a conversation from the game. _Not released yet._
+- [`dialogue.snapshot`](commands/game.md#dialoguesnapshot): The state of a conversation as plain JSON, to keep in a save slot. _Not released yet._
+- [`dialogue.start`](commands/game.md#dialoguestart-modifies-state): Start a conversation (a *.dialogue document) from the beginning. _Not released yet._
+- [`dialogue.state`](commands/game.md#dialoguestate): What a conversation shows now: its line or choices, variables and visit counts. _Not released yet._
+- [`dialogue.stop`](commands/game.md#dialoguestop-modifies-state): End a conversation where it is. _Not released yet._
 - [`game.click`](commands/game.md#gameclick-modifies-state): Click the game like a player: move the mouse, press, release; scripts see pressed/released and UI widgets get the click. _Since 0.4.0._
 - [`game.input`](commands/game.md#gameinput-modifies-state): Inject input: press/release actions or keys, or set an action state, mouse position/buttons, gamepad buttons/sticks, touches.
 - [`game.logs`](commands/game.md#gamelogs): Read recent log lines (engine, scripts, assets...).

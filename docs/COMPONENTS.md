@@ -1410,7 +1410,7 @@ A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the
 
 Not released yet (on main after 0.54.0).
 
-A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands and the runner system arrive with the dialogue runtime; until then the component only stores these fields.
+A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -1419,7 +1419,7 @@ A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *
 | `autostart` | bool | `false` | True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`. |
 | `state` | enum: idle \| line \| choices \| ended | `"idle"` | Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands. |
 | `node` | string | `""` | Runtime: the node the conversation is in now; empty while idle. |
-| `lineId` | string | `""` | Runtime: the id of the line or choice list shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); empty when none. |
+| `lineId` | string | `""` | Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none. |
 | `cursor` | json | `[]` | Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. |
 | `variables` | json | `{}` | Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number \| text \| bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. |
 | `visits` | json | `{}` | Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. |
@@ -4587,6 +4587,128 @@ The rules are fa::crypto::ed25519_check's: S must be below the group order, R an
 | `file` | string | yes | The signed file. Path the command reads. |
 | `sig` | string | no | The signature file (default <file>.sig). Path the command reads. |
 | `publicKey` | string | yes | The signer's public key as 64 hex characters. |
+
+## game
+
+### `dialogue.advance` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Move a conversation on from the line it shows.
+
+Capabilities: read, state
+
+Continues the conversation of `entity` (the only DialogueRunner when not given) after the line it waits on: the next lines, choice lists, jumps and `set`/`call` statements run until the next line or choice list, or the end. An error when the runner shows a choice list (use dialogue.choose) or is not running (dialogue.start). Returns the state like dialogue.state. Example: dialogue.advance {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+### `dialogue.choose` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Take an option of the choice list a conversation shows.
+
+Capabilities: read, state
+
+Takes the option `index` (its position in the list of the last "dialogue.choices" event or dialogue.state, counting the disabled ones) or the option whose text has the line id `id`, then runs the conversation on to its next line, list or end. An index out of range, an unknown id and an option that is listed but disabled are errors that give the valid ones (a disabled option's reason is in the message). Give exactly one of `index` and `id`. Returns the state like dialogue.state. Example: dialogue.choose {"entity":"elder","index":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `index` | integer | no | Position of the option in the list shown (0 is the first listed one). |
+| `id` | string | no | The line id of the option's text (the `id` of an entry of "dialogue.choices"). |
+
+### `dialogue.resume` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Put a saved conversation back where it was.
+
+Capabilities: read, state
+
+Restores the DialogueRunner of `entity` from a `state` that dialogue.snapshot returned: file, variables, visit counts, `[once]` record and position. The document is read again and the snapshot is checked against it first (a node, a position or a variable the file no longer has is an error that changes nothing). A conversation that waited on a line or a choice list shows it again with the events "dialogue.line" / "dialogue.choices" (`resumed: true`). Returns the state like dialogue.state. Example: dialogue.resume {"state": {...}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `state` | object | yes | What dialogue.snapshot returned in `state`, unchanged. |
+
+### `dialogue.set` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Set a variable of a conversation from the game.
+
+Capabilities: read, state
+
+Sets the declared (`@var`) variable `name` of the DialogueRunner of `entity` to `value`, which must be of the variable's kind (number, text or bool): the conditions of the document read it as `$name` from the next statement on, and `dialogue.state` lists the choices again with it. dialogue.start resets the variables, so set them after it (or pass `variables` to it). A name the document does not declare is an error with "did you mean". Returns the state like dialogue.state. Example: dialogue.set {"name":"gold","value":12}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `name` | string | yes | The variable, without the `$`. |
+| `value` | any | yes | The new value: a number, a text or a bool, of the kind the document declares. |
+
+### `dialogue.snapshot`
+
+Not released yet (on main after 0.54.0).
+
+The state of a conversation as plain JSON, to keep in a save slot.
+
+Capabilities: read
+
+Returns {id, state} where `state` is {format, file, startNode, state, node, lineId, cursor, variables, visits, chosen}: exactly what the DialogueRunner component saves with the scene, for a game that keeps its saves itself (storage). dialogue.resume puts it back. Example: dialogue.snapshot {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+### `dialogue.start` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Start a conversation (a *.dialogue document) from the beginning.
+
+Capabilities: read, state
+
+Begins the conversation of the DialogueRunner of `entity` from scratch: its variables go back to their `@var` first values (those in `variables` replace them), the visit counts and the `[once]` record are emptied, the start node is entered (`node`, else DialogueRunner.startNode, else the document's `@start`) and the conversation runs to its first line or choice list. Events: "dialogue.started", "dialogue.node", "dialogue.line" or "dialogue.choices" (docs/DIALOGUE.md, "Playing a conversation"); they reach scripts in the next step. The file is read now: an error names file, line and column of its first problem. With only `path`, it starts on the runner entity that has that file (one is made when the scene has none). A start that fails changes nothing. Returns the state like dialogue.state. Example: dialogue.start {"entity":"elder","variables":{"gold":3}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the one with `path`, or the only DialogueRunner of the scene. |
+| `path` | string | no | Project path of the document, e.g. "assets/dialogue/elder.dialogue". Replaces DialogueRunner.file of `entity`; without `entity` it picks (or makes) the runner entity of that document. |
+| `node` | string | no | The node to begin at. Default: DialogueRunner.startNode, else the document's @start, else the node `start`, else the first one. |
+| `variables` | object | no | First values that replace the @var ones, {name: value}. Each must be declared in the document and be of its kind (number, text or bool). |
+
+### `dialogue.state`
+
+Not released yet (on main after 0.54.0).
+
+What a conversation shows now: its line or choices, variables and visit counts.
+
+Capabilities: read
+
+Returns {id, file, state, node, lineId, variables, visits, chosen} of the DialogueRunner of `entity` (the only one when not given), with `line` {id, key, speaker, speakerId, text, tags, node, voice} while state is "line" and `choices` [{index, id, key, text, enabled, reason, tags}] while it is "choices" (the list is evaluated again against the variables, so it follows a `dialogue.set`; dialogue.choose then means this list). `error` says why a saved position no longer fits the file. A game that was loaded mid-conversation draws its box from this. Example: dialogue.state {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+### `dialogue.stop` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+End a conversation where it is.
+
+Capabilities: read, state
+
+Ends the conversation of `entity` (the only DialogueRunner when not given) with the event "dialogue.ended" {reason: "stopped"}; its variables, visit counts and `[once]` record stay (dialogue.start resets them). Nothing happens when it is not running. Returns the state like dialogue.state. Example: dialogue.stop {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
 
 ## docs
 
@@ -24763,7 +24885,7 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
-   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands and the runner system arrive with the dialogue runtime; until then the component only stores these fields.
+   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
    * 
    * Category: UI
    * @since unreleased
@@ -24795,7 +24917,7 @@ declare module "factoria" {
      */
     node: string;
     /**
-     * Runtime: the id of the line or choice list shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); empty when none.
+     * Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none.
      * @since unreleased
      */
     lineId: string;

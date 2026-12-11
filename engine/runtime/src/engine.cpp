@@ -999,6 +999,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::Animation);
             update_timeline(world, float(fixedDt * scale), timelineHost);
         }
+        // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
+        // shows again the line a loaded scene was saved on, before the events are dispatched.
+        update_dialogue(world, dialogueHost);
         // Floating origin: the end of the fixed step is where the origin may move, after everything that moves things ran and
         // before the events are dispatched, so a script hears `originShifted` in the step that rebased.
         auto_rebase_origin();
@@ -1746,6 +1749,17 @@ void Engine::begin_load_trace() {
 LoadTrace::Owner Engine::load_trace_owner() const { return impl_->traceOwner; }
 
 std::vector<std::string> Engine::runtime_command_names() const { return impl_->runtimeCommandNames; }
+
+Json Engine::dialogue_seen(bool clear) {
+    Json out = Json::object();
+    for (const auto& [file, ids] : impl_->dialogueSeen) {  // std::map and std::set: sorted and unique
+        Json list = Json::array();
+        for (const std::string& id : ids) list.push_back(id);
+        out[file] = std::move(list);
+    }
+    if (clear) impl_->dialogueSeen.clear();
+    return out;
+}
 
 Json Engine::loading_report() const {
     if (!impl_->loadTrace) return Json();
