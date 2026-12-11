@@ -12,7 +12,7 @@
 //   degenerate             triangles with no area
 //   triangle_budget        more triangles than a platform's budget for one model (model_platform_budgets)
 //   draw_call_budget       more submeshes (draw calls) than a platform's budget
-//   morph_too_many         a glTF mesh with more morph targets than the renderer keeps (kMorphMaxTargetsHard)
+//   morph_too_many         a glTF mesh with more morph targets than the renderer keeps (kMorphMaxTargets, mesh_store.h)
 //   morph_over_budget      more morph targets, or morphed vertices (targets x vertices), than a platform's budget
 //   morph_no_normals       targets that move positions only: lighting does not follow the shape
 //   morph_editable_dropped the document's `mesh` nodes read their file as an editable mesh, which drops the targets

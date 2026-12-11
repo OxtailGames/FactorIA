@@ -210,11 +210,17 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
             if (std::find(morphSeen.begin(), morphSeen.end(), node.mesh) == morphSeen.end()) {
                 morphSeen.push_back(node.mesh);
                 MorphMeshInfo info;
-                info.name = node.mesh->name ? node.mesh->name : std::format("mesh {}", morphSeen.size() - 1);
+                info.name = node.mesh->name ? node.mesh->name
+                                            : std::format("mesh {}", static_cast<long long>(node.mesh - data->meshes));
+                info.source = path;
                 info.targets = int(std::min<cgltf_size>(node.mesh->primitives[0].targets_count, 1u << 20));
                 for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
                     const cgltf_primitive& mp = node.mesh->primitives[pi];
                     if (mp.targets_count == 0) continue;
+                    // The renderer takes the first primitive's count as the mesh's and drops the targets of a primitive with
+                    // another count (render/src/assets.cpp), so the summary leaves that primitive out too. cgltf_validate
+                    // already rejects such a file; this only keeps the two in step if that check ever goes.
+                    if (mp.targets_count != node.mesh->primitives[0].targets_count) continue;
                     for (cgltf_size ai = 0; ai < mp.attributes_count; ++ai)
                         if (mp.attributes[ai].type == cgltf_attribute_type_position && mp.attributes[ai].data)
                             info.vertices += mp.attributes[ai].data->count;

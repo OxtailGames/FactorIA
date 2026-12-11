@@ -122,14 +122,17 @@ public:
     int track_index(const std::string& bone, int channel,
                     const std::string& target = {}) const;  // -1 when the clip has no such track
     const ClipKey* key_at(const Key3D& key) const;          // nullptr when there is no such key
-    int key_count(const std::string& bone) const;
+    int key_count(const std::string& bone)
+        const;  // the bone's transform keys: the weights tracks sit on the mesh node and are counted per shape
 
     // ---- shapes (morph targets): the "Shapes" group of the bone list and the weights rows of the dopesheet.
     // The names of the model's targets as the scene's MorphWeights.names has them (the panel passes them from the picked entity); the clip's own weights
     // tracks add theirs, so a clip always lists what it animates.
     void set_shape_names(std::vector<std::string> names) { shapeNames_ = std::move(names); }
     std::vector<std::string> shape_names() const;  // the model's names, then the clip's other targets; no repeats
-    // The node that carries the mesh: where the clip's weights tracks sit, else the rig's first skinned mesh node ("" = unknown).
+    // The node that carries the mesh: where the clip's weights tracks sit, else `set_shape_node`'s (the mesh node of the picked entity's
+    // model that has morph targets), else the rig's first node with morph targets ("" = unknown: Key shape has no node to key on).
+    void set_shape_node(std::string node) { shapeNode_ = std::move(node); }
     std::string shape_node() const;
     bool shape_driven(const std::string& target) const;  // the open clip animates it
     float shape_value(const std::string& target,
@@ -196,6 +199,7 @@ private:
     void stat_file();
     SpringBones spring_;  // the settings and the particles of the simulation
     std::vector<std::string> shapeNames_;
+    std::string shapeNode_;                   // set_shape_node
     std::map<std::string, float> shapeHeld_;  // the preview values of the targets no clip drives
     Pose springPose_;
     bool springStarted_ = false;

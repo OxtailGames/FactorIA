@@ -41,6 +41,8 @@ struct Anim3DUi {
 
     // ---- what is picked
     std::string bone;  // the picked bone ("" = none)
+    std::string morphMeshPath,
+        morphMeshNode;  // the picked entity's model and its first mesh node with morph targets (read once per path)
     std::string
         shape;  // the picked morph target of the Shapes group ("" = none); picking a bone clears it and the other way round
     Key3DSet selection;

@@ -41,6 +41,10 @@ and the events are the ones of the 2D clips.
   that no clip has ever driven keeps the value the game set (it is not reset to 0 every frame), so a script can hold `blink` by hand
   while a clip animates `smile`. When the last clip that drove a target stops driving it (a cross-fade ended, another clip started
   without a fade, `animator.stop()`), the Animator writes 0, its rest value, once, and from the next step the game's value stays again.
+  A clip that does not loop (`loop: false`) holds its last key at its end: the Animator stops, the weights stay at that key, and
+  nothing is written or released afterwards, because the Animator writes only on a step that builds a pose (play, seek, a clip or
+  state change, the end of a fade, `animator.stop()`). Stop it with `animator.stop()` to release its targets to 0. If the game
+  removed the entity's `MorphWeights`, a release adds nothing back; only a clip that drives weights adds the component again.
   All meshes of the model share the entity's one `MorphWeights`: the same target name on two meshes is one weight. A non-finite
   weight is written as 0. The Animator's layers and masks are for 2D clips,
   so 3D clips have none. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into

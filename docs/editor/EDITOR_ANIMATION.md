@@ -216,16 +216,20 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   bone** hides the other rows. Bars under the ruler mark the contacts the clip declares.
 - **Shapes (morph targets).** When the model has morph targets (the `MorphWeights` of the selected entity or of its nearest parent) or the
   clip has `weights` tracks, a **Shapes** group at the top of the bone list shows each target by name, with its number of keys and its
-  weight at the playhead. While no track of the clip animates a target it is a slider (0 to 1, Ctrl+click to type a value outside that
-  range): a preview that reaches the pose the panel shows and is never saved. When the clip animates the target, the weight is shown
-  read-only and follows the playhead. Click a name to pick the shape; picking a bone or a shape unpicks the other. The dopesheet has one
+  weight at the playhead. The group is a collapsing header named after the mesh node; it starts open for up to 8 targets and folded
+  for more (a face has dozens). While no track of the clip animates a target it is a slider (0 to 1, Ctrl+click to type a value outside
+  that range): it sets that weight on the picked entity's `MorphWeights`, an undoable scene edit (one undo step per drag), so the scene
+  view shows the shape; nothing is written to the clip, and in Play mode the slider changes nothing in the scene. The panel's own
+  picture does not draw morph targets. When the clip animates the target, the weight is shown read-only and follows the playhead. Click a
+  name to pick the shape; picking a bone or a shape unpicks the other. The dopesheet has one
   row per `weights` track (`shape <target>`, in pink), under the other rows; its keys are picked, moved (`anim3d.move_keys` with
   `target`), eased and deleted like any other key, and a double click on its empty space keys the weight there. **Key shape** in the
   *Shape* section of the inspector keys the picked shape at the playhead with the weight it has now (`anim3d.set_keys`, `channel`
-  `weights`, `target`), which makes the track when the clip had none; the key's value is one slider in *Key*. The track sits under
-  the node that carries the mesh (the clip's existing weights tracks name it, else the rig's first skinned mesh node). The pose at the
-  playhead carries the weights (`Pose::weights`), so the viewport shows them once the renderer draws morph targets; the panel's
-  picture is redrawn when a weight changes either way.
+  `weights`, `target`), which makes the track when the clip had none; the key's value is one slider in *Key* (the key keeps its
+  interpolation when its value is edited). The track sits under the node that carries the mesh: the clip's existing weights tracks name
+  it, else the first mesh node with morph targets in the picked entity's model (its `MeshRenderer.mesh`), else the first such node of
+  the rig. When none is known, Key shape is disabled and its tooltip says why. A bone's key count in the list is its transform keys:
+  the weights keys are counted on the shape's row. The pose at the playhead carries the weights (`Pose::weights`).
 - **Inspector.** *Bone* shows the picked bone's current rotation and position; *Key* edits the picked key's numbers (committed when
   the field loses focus, `anim3d.set_keys`); *Clip* sets the duration, loop and ground speed (`anim3d.set_clip`); *Events* lists the clip's
   events: add one at the playhead, rename, move (also by dragging its marker in the lane), edit its data and its game feel actions as JSON (`feel`, an object or an array; a wrong one is shown in red and nothing is

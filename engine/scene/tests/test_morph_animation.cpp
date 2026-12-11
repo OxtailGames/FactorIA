@@ -154,6 +154,43 @@ TEST_CASE("morph weights: LINEAR, STEP and CUBICSPLINE channels are parsed and s
     CHECK(w(q, "blink") == doctest::Approx(1.0f));
 }
 
+TEST_CASE("morph weights: CUBICSPLINE tangents are scaled by the time between the keys") {
+    Json cub = new_anim("Cubic");
+    const std::vector<std::uint8_t> glb = face_glb({}, true, [&](Glb& g, std::vector<Json>& anims) {
+        // Keys at 0 and 2 s. Per key: in tangent, value, out tangent, each (smile, blink).
+        // Key 0: in (0,0) value (0,0) out (1,0). Key 1: in (0,1) value (0,0) out (0,0).
+        add_weights(g, cub, 1, "CUBICSPLINE", {0, 2}, {0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0});
+        anims = {cub};
+    });
+    const SkeletonAsset sk = parse(glb);
+    REQUIRE(sk.clips.size() == 1);
+    CHECK(sk.clips[0].duration == doctest::Approx(2.0f));
+    Pose p = rest_pose(sk);
+    // Hermite: p(s) = h10 * span * m0 + h11 * span * m1 with span 2 and s = t / 2. At s = 0.5: h10 = 0.125, h11 = -0.125.
+    sample_clip(sk, sk.clips[0], 1.0f, p);
+    CHECK(w(p, "smile") == doctest::Approx(0.25f));   // 0.125 * 2 * 1: an unscaled tangent would give 0.125
+    CHECK(w(p, "blink") == doctest::Approx(-0.25f));  // -0.125 * 2 * 1
+    // At s = 0.25: h10 = 0.140625, h11 = -0.046875.
+    sample_clip(sk, sk.clips[0], 0.5f, p);
+    CHECK(w(p, "smile") == doctest::Approx(0.28125f));
+    CHECK(w(p, "blink") == doctest::Approx(-0.09375f));
+    // The keys themselves give their values.
+    sample_clip(sk, sk.clips[0], 0.0f, p);
+    CHECK(w(p, "smile") == doctest::Approx(0.0f));
+    sample_clip(sk, sk.clips[0], 2.0f, p);
+    CHECK(w(p, "blink") == doctest::Approx(0.0f));
+}
+
+TEST_CASE("morph weights: a skeleton node says how many morph targets its mesh has") {
+    const SkeletonAsset sk = parse(face_glb({}));
+    REQUIRE(sk.nodes.size() == 2);
+    const int root = sk.find_node("Root"), face = sk.find_node("Face");
+    REQUIRE(root >= 0);
+    REQUIRE(face >= 0);
+    CHECK(sk.nodes[std::size_t(root)].morphTargets == 0);
+    CHECK(sk.nodes[std::size_t(face)].morphTargets == 2);
+}
+
 TEST_CASE("morph weights: unnamed targets are target<i>") {
     Json a = new_anim("Unnamed");
     const std::vector<std::uint8_t> glb = face_glb({}, false, [&](Glb& g, std::vector<Json>& anims) {
@@ -410,6 +447,44 @@ TEST_CASE("morph weights: a target that no clip drives any more goes to 0 once, 
         for (int i = 0; i < 70; ++i) update_animators(world, 1.0f / 60.0f);
         CHECK(smile(world, e) == doctest::Approx(0.5f));
         CHECK_FALSE(world.get<Animator>(e)->playing);
+    }
+    {  // the game removed MorphWeights: a release has nothing to write into and does not add the component back
+        World world;
+        const Entity e = fresh(world, "Face");
+        REQUIRE(world.get<MorphWeights>(e) != nullptr);
+        world.remove<MorphWeights>(e);
+        REQUIRE(animator_play(world, e, "None", 0.0f).ok());
+        update_animators(world, 0.1f);
+        CHECK(world.get<MorphWeights>(e) == nullptr);
+        REQUIRE(animator_stop(world, e).ok());
+        CHECK(world.get<MorphWeights>(e) == nullptr);
+        // A clip that drives weights again adds it back, as for any entity without one.
+        REQUIRE(animator_play(world, e, "Face", 0.0f).ok());
+        update_animators(world, 0.1f);
+        REQUIRE(world.get<MorphWeights>(e) != nullptr);
+        CHECK(smile(world, e) == doctest::Approx(1.0f));
+    }
+    {  // a clip that drives a released target again takes it back, and releases it again
+        World world;
+        const Entity e = fresh(world, "Face");
+        REQUIRE(animator_play(world, e, "None", 0.0f).ok());
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == 0.0f);  // released
+        morph_set_weight(*world.get<MorphWeights>(e), "smile", 0.7f);
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == doctest::Approx(0.7f));  // the game owns it
+        REQUIRE(animator_play(world, e, "Face", 0.0f).ok());
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == doctest::Approx(1.0f));  // the clip drives it again
+        morph_set_weight(*world.get<MorphWeights>(e), "smile", 0.3f);
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == doctest::Approx(1.0f));  // and overwrites the game's value every step
+        REQUIRE(animator_play(world, e, "None", 0.0f).ok());
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == 0.0f);  // released once more
+        morph_set_weight(*world.get<MorphWeights>(e), "smile", 0.4f);
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == doctest::Approx(0.4f));
     }
     fs::set_project_root(old);
     std::filesystem::remove_all(dir);

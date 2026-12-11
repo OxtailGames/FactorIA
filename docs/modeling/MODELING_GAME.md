@@ -24,7 +24,9 @@ derives the files from it again, so changing the tree changes the LODs and the c
 | `collider` | `shape`: `none`, `box`, `sphere`, `capsule` (stands on Y), `convex` (hull), `decomposed` (several convex pieces of a concave model). `maxVertices` (4..256, default 32) limits each hull; `decomposed` also takes `maxHulls` (default 8) and `resolution` (voxels, default 100000). `part` fits the collider to the submeshes of one named part only (a pine's `"trunk"`, so the canopy does not block; it works with `merge` too; an unknown name lists the parts); `radius` (sphere, capsule) and `height` (capsule, total metres) replace the fitted value. |
 | `platforms` | The budgets the report checks; default all of `desktop`, `mobile`, `web`. |
 
-Budgets per model on screen: desktop 100000 triangles and 16 draw calls (submeshes), mobile 20000 and 8, web 40000 and 10.
+Budgets per model on screen: desktop 100000 triangles and 16 draw calls (submeshes), mobile 20000 and 8, web 40000 and 10. A glTF
+mesh with morph targets (blend shapes) also has `morphTargets` (the most on one mesh: desktop 64, mobile 16, web 32) and
+`morphVertices` (targets x vertices over all its meshes: desktop 4000000, mobile 500000, web 1000000).
 `model.game_ready` with no setting measures and writes nothing: the triangles, vertices, error and switch distance of every
 LOD, for each platform whether the full mesh fits, which LOD is the first that does (`firstFittingLod`, -1 if none) and whether
 the submeshes fit, the collider (its volume against the model's: a `volumeRatio` far above 1 means things bump into empty
@@ -126,8 +128,12 @@ faults, `count`, `parts`, `bounds` and up to `samples` positions in model space.
 | `origin` | warning | The model is far from its own origin, so placing an entity puts it somewhere else. |
 | `triangle_budget` | warning | More triangles than a platform's budget for one model (information when a LOD of the document's `gameReady` fits). |
 | `draw_call_budget` | warning | More submeshes than a platform's budget. |
+| `morph_too_many` | warning | A mesh of a source .glb has more morph targets than the renderer keeps (64): if you use that .glb directly as a model, only the first 64 are blended. |
+| `morph_over_budget` | warning | The morph targets of the source .glb files (the most on one mesh, or targets x vertices in all) are over a platform's `morphTargets` or `morphVertices` budget (the `Budgets` paragraph above). |
+| `morph_no_normals` | info | The morph targets of a source .glb move positions only (no NORMAL deltas): if you use it directly as a model, the lighting stays that of the base shape. |
+| `morph_editable_dropped` | info | A `mesh` node of the document reads a .glb with morph targets: the editable mesh keeps the base shape only, so the targets are not in the checked mesh or the baked model. Use the .glb itself as the entity's model to blend them. |
 
-The budgets are the table of Game-ready models (`model.game_ready` reports the same numbers); `platforms` limits which are
+The budgets are the table of Game-ready models (`model.game_ready` reports the same numbers; `model.check {}` lists them with `morphTargets` and `morphVertices`); `platforms` limits which are
 checked (default all) and `ignore` lists codes not to report (an open surface that is meant to be open: `["open_edges"]`). The
 result also has `mesh` (the counts behind the findings, `closedVolume`, `height`) and `checked`. With no `path` or `document`,
 `model.check {}` returns the catalog of checks and budgets.

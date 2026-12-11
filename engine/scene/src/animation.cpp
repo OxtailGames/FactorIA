@@ -599,7 +599,14 @@ void write_morph_weights(World& w, Entity e, Animator& a) {
     std::vector<std::string>& written = a.rt.morphWritten;
     if ((weights.empty() && written.empty()) || !w.alive(e)) return;
     MorphWeights* m = w.get<MorphWeights>(e);
-    if (!m) m = &w.add<MorphWeights>(e);
+    if (!m) {
+        // The game removed the component: a release has nothing to write 0 into, and must not add the component back.
+        if (weights.empty()) {
+            written.clear();
+            return;
+        }
+        m = &w.add<MorphWeights>(e);
+    }
     // A target the last step wrote that no clip drives now (a cross-fade ended, the clip changed or stopped) goes back to its
     // rest value 0 once, then the game owns it again.
     for (const std::string& name : written)

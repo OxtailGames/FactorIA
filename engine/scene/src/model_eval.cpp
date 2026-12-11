@@ -198,7 +198,13 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
     eval.inputs.insert(fs::normalize(source));
     for (const std::string& w : read->warnings)
         eval.out.warnings.push_back(std::format("{}: {}: {}", n.pointer, source, w));
-    for (const MorphMeshInfo& m : read->morphs.meshes) eval.out.morphs.meshes.push_back(m);
+    // Several `mesh` nodes may read the same file: each of its meshes is summarised once, told apart by (source, name).
+    for (MorphMeshInfo m : read->morphs.meshes) {
+        m.source = fs::normalize(source);
+        const auto same = [&](const MorphMeshInfo& o) { return o.source == m.source && o.name == m.name; };
+        if (std::none_of(eval.out.morphs.meshes.begin(), eval.out.morphs.meshes.end(), same))
+            eval.out.morphs.meshes.push_back(std::move(m));
+    }
     const MeshData& d = read->data;
     if (d.triangle_count() > kModelMaxTriangles) {
         fail(eval, n,
