@@ -5585,6 +5585,14 @@
        "doc": "Reads a rectangle as a block {w, h, tiles} (row-major, row 0 first, flip bits kept) that stamp() takes. Cells outside the map read as -1 (tiles) or 0 (logic). Note a -1 in a block is left alone when stamped, so empty cells of a copy do not clear their target."
       },
       {
+       "sig": "applyRules(rect?: { col: number; row: number; w: number; h: number }): { id: string; region: { col: number; row: number; w: number; h: number }; changed: number; outputs: { target: string; id: string; changed: number; previous: { col: number; row: number; tile: number }[]; changes: { col: number; row: number; from: number; to: number }[]; changesTruncated: boolean }[] }",
+       "doc": "Dresses the map from its logic layer: evaluates Tilemap.rules over `rect` (clipped to the map; default the whole map) and rewrites every cell of it on each output layer (this Tilemap and the child or sibling Tilemaps the rules name as `target`); a cell no rule writes becomes empty. With `auto` rules the engine does this around every logic edit by itself (each fixed step, before physics), so call it to dress a map once or after changing the rules. Throws, writing nothing, when the rules do not parse, the tiles or logic are not width x height cells or a target is no child or sibling Tilemap. `outputs[i].previous` is the old tile of every changed cell: pass it to setTiles on the entity `outputs[i].id` to undo. Example: `map.tilemap.setLogic(3, 4, 2); map.tilemap.applyRules({ col: 0, row: 0, w: 8, h: 8 })`."
+      },
+      {
+       "sig": "checkRules(): { id: string; ok: boolean; errors: number; warnings: number; semantic: boolean; issues: { severity: \"error\" | \"warning\"; pointer: string; rule?: string; message: string; hint?: string }[] }",
+       "doc": "Checks Tilemap.rules without writing anything: the shape problems of the rules (unknown key or value name with did-you-mean, a pattern that is not N x N, ...) and, when they parse, what the map shows: a target that is no child or sibling Tilemap, a tile outside the tileset, a stamp anchor outside the stamp, a pattern that asks for a value no cell holds, a rule an earlier stop rule hides, a rule that matches no cell yet. `pointer` is relative to the component (\"/rules/rules/3/pattern/1\") and `rule` the rule's name; `semantic` is false when only the shape checks ran."
+      },
+      {
        "sig": "logicAt(col: number, row: number): number",
        "doc": "The logic value (0..65535) at column col, row row of the logic layer (Tilemap.logic); 0 when the map has no logic layer or the cell is outside the map."
       },
