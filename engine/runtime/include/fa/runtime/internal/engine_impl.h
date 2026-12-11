@@ -141,6 +141,8 @@ struct Engine::Impl {
     // The hot reload poll tells register_data_commands which *.table.json files changed on disk (project paths); it reads them again
     // and sends the game event "data.reloaded". Filled by register_data_commands.
     std::function<void(const std::vector<std::string>&)> dataFilesChanged;
+    std::uint64_t endedFrames =
+        0;  // end_of_frame calls so far (simulated or not): a command that looks at files at most once per frame
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     UiSystem ui;
@@ -445,6 +447,20 @@ void register_vfx_commands(Engine& engine,
 void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
+// What a look at a data table file decides (data_commands.cpp; public for tests). `last` is what the previous read saw. Gone: the
+// file is not there any more. A file with no time (`mtime` -1: an asset of an Android APK or a pack, which never changes) that was
+// read once is Unchanged, never looked at again. Otherwise a new time or size is Reread, and so is a file whose time is within two
+// seconds of now (either side: a clock that is ahead or behind) until its text was found equal once for that time, because file
+// times step ~15 ms on Windows and a second edit of the same size can keep the same time.
+struct DataFileStamp {
+    bool read = false;  // the file was read (well or not) at least once
+    std::int64_t mtime = -1, size = -1;
+    bool contentSeen = false;  // its text was compared with the held version for this time and size and was equal
+};
+enum class DataFileLook { Unchanged, Reread, Gone };
+DataFileLook data_file_look(bool present, std::int64_t mtime, std::int64_t size, std::int64_t nowNs,
+                            const DataFileStamp& last);
+
 void register_data_commands(
     Engine& engine,
     Engine::Impl&

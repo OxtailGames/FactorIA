@@ -1098,6 +1098,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
 }
 
 void Engine::Impl::end_of_frame(double dt, bool simulated) {
+    ++endedFrames;
     world.flush();
     apply_scene_change();
     watchTimer += dt;

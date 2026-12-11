@@ -3263,6 +3263,9 @@
   // data.get("items", "sword", "price"), data.tables(): the data tables of the project (*.table.json, docs/DATA_TABLES.md) through the
   // data.* commands. A row is a plain object {column: value} in column order, computed columns evaluated; every call reads the table as it
   // is now (a table edited on disk is read again, "data.reloaded" {table, path} says when), so a script keeps ids, not rows, across frames.
+  // rows(), find(), where(), column() and count send the whole table (or every match) through the command: in code that runs every frame
+  // keep the ids, or use query({ where, limit }) / get(id), which send only what they ask for. A packaged or Android game reads its
+  // tables from the pack or the APK, which never change: there is no reload there.
   const dataTableName = (fn, name) => {
     if (typeof name !== "string" || !name)
       throw new Error(`${fn}: table is the name of a data table such as "items" (assets/data/items.table.json), but got ${inspect(name)}`);
@@ -3293,7 +3296,7 @@
         rows() { return query({}); },
         get count() { return fa.call("data.list", { table }).count; },
         find(column, value) {
-          const rows = query({});
+          const rows = fa.call("data.query", { table, raw: true }).rows; // the file's text, like where and sort see it
           dataColumnCheck(table, "find(column, value)", rows, column);
           return rows.find((r) => dataSame(r[column], value)) ?? null;
         },

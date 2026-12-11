@@ -31,10 +31,25 @@ Json parse_schema(const char* text) {
     return r.value();
 }
 
+}  // namespace
+
+DataFileLook data_file_look(bool present, std::int64_t mtime, std::int64_t size, std::int64_t nowNs,
+                            const DataFileStamp& last) {
+    constexpr std::int64_t kSettleNs = 2'000'000'000LL;
+    if (!present) return DataFileLook::Gone;
+    if (!last.read) return DataFileLook::Reread;
+    if (mtime < 0) return DataFileLook::Unchanged;  // no time: an APK or pack asset, which never changes
+    if (mtime != last.mtime || size != last.size) return DataFileLook::Reread;
+    const std::int64_t away = nowNs > mtime ? nowNs - mtime : mtime - nowNs;
+    return away <= kSettleNs && !last.contentSeen ? DataFileLook::Reread : DataFileLook::Unchanged;
+}
+
+namespace {
+
 std::string stem_of(const std::string& path) {
     const std::size_t slash = path.find_last_of('/');
     std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
-    if (ends_with(file, kTableSuffix)) file.resize(file.size() - std::string_view(kTableSuffix).size());
+    if (ends_with(to_lower(file), kTableSuffix)) file.resize(file.size() - std::string_view(kTableSuffix).size());
     return file;
 }
 
@@ -59,12 +74,14 @@ std::string join(const std::vector<std::string>& v, const char* sep = ", ") {
 }
 
 struct Entry {
-    std::string path;                    // project path, "assets/data/items.table.json"
-    std::string stem;                    // "items"
+    std::string path;                     // project path, "assets/data/items.table.json"
+    std::string stem;                     // "items"
     std::shared_ptr<const TableDoc> doc;  // the last version that read cleanly (null: none yet)
-    std::string error;                   // why the last read failed ("" = it read)
-    std::vector<TableIssue> issues;      // every problem of the last failed read
-    std::int64_t mtime = -1, size = -1;  // of the last attempt, good or not: a broken file is not parsed (and logged) again until it changes
+    std::string error;                    // why the last read failed ("" = it read)
+    std::vector<TableIssue> issues;       // every problem of the last failed read
+    DataFileStamp
+        stamp;  // of the last attempt, good or not: a broken file is not parsed (and logged) again until it changes
+    std::uint64_t lookedAt = ~std::uint64_t(0);  // Impl::endedFrames of the last look at the file: one look per frame
     std::string name() const { return doc ? doc->name : stem; }
 };
 
@@ -72,6 +89,7 @@ struct DataTables {
     Engine::Impl* impl = nullptr;
     std::map<std::string, Entry> byPath;
     bool indexed = false;
+    std::uint64_t lastRescan = 0;  // Impl::endedFrames of the last listing of assets/
     TableSet set;
     bool setDirty = true;
 
@@ -98,16 +116,21 @@ struct DataTables {
         if (e.doc) FA_ERROR("data", "{}: the table keeps its last good version", e.path);
     }
 
-    // Reads the file if it changed since the last attempt. Returns true when the table has a new good version. A file written in the
-    // last two seconds is looked at even when its time and size are the same as before (file times step ~15 ms on Windows):
-    // load_table compares the content then.
-    bool refresh(Entry& e, bool sendEvent) {
+    // Reads the file if it changed since the last attempt (data_file_look decides). Returns true when the table has a new good version.
+    // Without `force` a file is looked at once per frame: a command called many times in a frame costs one look, and the hot reload poll
+    // (which passes `force`) covers edits while it is on. An entry whose file is gone is dropped by the caller (see `gone`).
+    bool refresh(Entry& e, bool sendEvent, bool force) {
+        if (!force && e.lookedAt == impl->endedFrames) return false;
+        e.lookedAt = impl->endedFrames;
         const std::int64_t mtime = fs::modified_time(e.path), size = fs::file_size(e.path);
         const std::int64_t nowNs = fs::file_time_ns(std::filesystem::file_time_type::clock::now());
-        const bool same = mtime == e.mtime && size == e.size;
-        if (same && nowNs - mtime > 2'000'000'000LL) return false;
-        e.mtime = mtime;
-        e.size = size;
+        const DataFileLook look = data_file_look(fs::exists(e.path), mtime, size, nowNs, e.stamp);
+        if (look != DataFileLook::Reread) return false;
+        const bool same = e.stamp.read && mtime == e.stamp.mtime && size == e.stamp.size;
+        if (!same) e.stamp.contentSeen = false;
+        e.stamp.read = true;
+        e.stamp.mtime = mtime;
+        e.stamp.size = size;
         // Without `issues` load_table keeps the cached document when the content is the same (with them it always parses again, and
         // the pointer would differ: an unchanged table would be announced). Only a failure asks again, for the list of problems.
         std::vector<TableIssue> issues;
@@ -119,25 +142,34 @@ struct DataTables {
             } else {
                 std::string error = again.error().message;
                 if (issues.empty() && !again.error().hint.empty()) error += " " + again.error().hint;
-                if (same && error == e.error) return false;  // the same failure, not said again
+                if (same && error == e.error) {
+                    e.stamp.contentSeen = true;  // the same failure, not said again
+                    return false;
+                }
                 e.error = std::move(error);
                 e.issues = std::move(issues);
                 log_failure(e);
                 return false;
             }
         }
-        if (e.doc == *r) return false;  // the content is the one already held
+        if (e.doc == *r) {  // the content is the one already held
+            if (same) e.stamp.contentSeen = true;
+            return false;
+        }
         const bool wasNew = e.doc == nullptr;
         e.doc = *r;
         e.error.clear();
         e.issues.clear();
+        e.stamp.contentSeen = false;
         setDirty = true;
         if (sendEvent && (indexed || !wasNew)) announce(e);
         return true;
     }
 
-    // The table files under assets/: new ones are added, the ones that are gone dropped.
-    void rescan(bool sendEvents) {
+    // The table files under assets/: new ones are added, the ones that are gone dropped. Without `force` at most once per frame.
+    void rescan(bool sendEvents, bool force = false) {
+        if (indexed && !force && lastRescan == impl->endedFrames) return;
+        lastRescan = impl->endedFrames;
         std::set<std::string> found;
         for (const std::string& f : fs::list("assets", true))
             if (ends_with(to_lower(f), kTableSuffix)) found.insert(f);
@@ -156,26 +188,27 @@ struct DataTables {
                 it->second.path = f;
                 it->second.stem = stem_of(f);
             }
-            refresh(it->second, sendEvents);
+            refresh(it->second, sendEvents, force);
         }
         indexed = true;
     }
 
-    // Before a command reads: the files that changed since the last look are read again.
-    void ensure_fresh() {
+    // Before a command reads table `name`: its files are looked at (once per frame each); one that is gone is dropped.
+    void ensure_fresh(const std::string& name) {
         if (!indexed) {
             rescan(false);
             return;
         }
         std::vector<std::string> gone;
-        for (auto& [path, e] : byPath) {
-            if (fs::modified_time(path) < 0) {
-                gone.push_back(path);
+        for (Entry* e : candidates(name)) {
+            if (!fs::exists(e->path)) {
+                gone.push_back(e->path);
                 continue;
             }
-            refresh(e, true);
+            refresh(*e, true, false);
         }
         for (const std::string& g : gone) {
+            FA_INFO("data", "Table file {} is gone", g);
             byPath.erase(g);
             setDirty = true;
         }
@@ -209,20 +242,20 @@ struct DataTables {
 
     // The table called `name`, or a CommandError that lists what exists.
     Entry& find(const std::string& command, const std::string& name) {
-        ensure_fresh();
+        ensure_fresh(name);
         std::vector<Entry*> c = candidates(name);
         if (c.empty()) {
-            rescan(true);  // a file added since the last look
+            rescan(true);  // a file added since the last look (assets/ is listed at most once per frame)
             c = candidates(name);
         }
         if (c.empty()) {
             const std::vector<std::string> all = names();
             const std::string sugg = did_you_mean(name, all);
             throw CommandError("not_found", std::format("{}: there is no table named '{}'", command, name),
-                               all.empty() ? "This project has no *.table.json file under assets/ (docs/DATA_TABLES.md "
-                                             "shows the format). data.list lists the tables."
-                                           : (sugg.empty() ? "" : sugg + " ") + "Tables of this project: " + join(all) +
-                                                 ".");
+                               all.empty()
+                                   ? "This project has no *.table.json file under assets/ (docs/DATA_TABLES.md "
+                                     "shows the format). data.list lists the tables."
+                                   : (sugg.empty() ? "" : sugg + " ") + "Tables of this project: " + join(all) + ".");
         }
         if (c.size() > 1)
             throw CommandError("invalid_argument",
@@ -246,7 +279,8 @@ struct DataTables {
                 text += (text.empty() ? "" : "\n") + table_issue_text(i);
             }
             if (text.empty()) text = e.error;
-            throw CommandError("failed", std::format("{}: table '{}' ({}) cannot be read:\n{}", command, name, e.path, text),
+            throw CommandError("failed",
+                               std::format("{}: table '{}' ({}) cannot be read:\n{}", command, name, e.path, text),
                                "Fix the file; the engine reads it again as soon as it changes.");
         }
         return *e.doc;
@@ -266,7 +300,8 @@ std::vector<std::string> column_names(const TableDoc& doc, bool includeLists = t
 }
 
 // The text of a `localized` cell in the language in use (docs/DATA_TABLES.md, section 6), when a string table has it.
-void localize_cell(const Engine::Impl& I, const TableDoc& doc, const TableRow& row, const TableColumn& col, Json& value) {
+void localize_cell(const Engine::Impl& I, const TableDoc& doc, const TableRow& row, const TableColumn& col,
+                   Json& value) {
     if (!I.i18n.enabled() || !col.localized) return;
     if (col.spec.type == TableColumnType::Text && value.is_string()) {
         if (auto t = I.i18n.translate(table_text_key(doc.name, row.id, col.name))) value = *t;
@@ -321,7 +356,8 @@ Result<Json> read_path(const TableDoc& doc, const TableRow& row, const std::vect
     if (id.empty())
         return make_error("the row column '" + c->name + "' of row '" + row.id + "' points nowhere (it is empty)",
                           "Give the cell a row id, or do not read through it.");
-    if (!target) return make_error("table '" + c->spec.table + "' (the `table` of column '" + c->name + "') is not loaded", "");
+    if (!target)
+        return make_error("table '" + c->spec.table + "' (the `table` of column '" + c->name + "') is not loaded", "");
     const TableRow* next = target->find_row(id);
     if (!next)
         return make_error("the row column '" + c->name + "' points to '" + id + "', which is not a row of table '" +
@@ -350,13 +386,15 @@ Expr compile_where(const TableDoc& doc, const std::string& text) {
                                            doc.name, segs[0]),
                                did_you_mean(segs[0], column_names(doc, false)));
         if (c->spec.type == TableColumnType::List)
-            throw CommandError("invalid_argument",
-                               std::format("data.query: `where` reads '{}', a list column, which an expression cannot read", var),
-                               "Use a column of one value, or filter the rows in the script.");
+            throw CommandError(
+                "invalid_argument",
+                std::format("data.query: `where` reads '{}', a list column, which an expression cannot read", var),
+                "Use a column of one value, or filter the rows in the script.");
         if (segs.size() > 1 && c->spec.type != TableColumnType::Row)
-            throw CommandError("invalid_argument",
-                               std::format("data.query: `where` reads '{}', but '{}' is not a row column", var, segs[0]),
-                               "Only a column of type row points to another table: weapon.damage.");
+            throw CommandError(
+                "invalid_argument",
+                std::format("data.query: `where` reads '{}', but '{}' is not a row column", var, segs[0]),
+                "Only a column of type row points to another table: weapon.damage.");
     }
     return *e;
 }
@@ -383,7 +421,8 @@ std::vector<SortKey> parse_sort(const TableDoc& doc, const Json& sort) {
     else if (sort.is_array())
         for (const Json& s : sort) {
             if (!s.is_string())
-                throw CommandError("invalid_argument", "data.query: every entry of `sort` is a column name, like \"price\" or \"-price\"",
+                throw CommandError("invalid_argument",
+                                   "data.query: every entry of `sort` is a column name, like \"price\" or \"-price\"",
                                    "Write sort as \"price\" or [\"-rarity\", \"name\"].");
             items.push_back(s.get<std::string>());
         }
@@ -413,20 +452,22 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.dataFilesChanged = [state](const std::vector<std::string>& changed) {
         if (!state->indexed) {
             // Nothing read a table yet: the files are read now, and each one that reads is announced.
-            state->rescan(false);
+            state->rescan(false, true);
             for (const std::string& p : changed) {
                 auto it = state->byPath.find(p);
                 if (it != state->byPath.end() && it->second.doc) state->announce(it->second);
             }
             return;
         }
-        state->rescan(true);
+        state->rescan(true, true);
     };
 
     I.commands.add(
         {"data.list", "List the data tables of the project, or the row ids of one.",
-         "Without `table`: every *.table.json under assets/ with its name, file, row count and columns (a table that cannot be read says "
-         "why). With `table`: its row ids in file order. Tables are named by their file (`items` for assets/data/items.table.json) or "
+         "Without `table`: every *.table.json under assets/ with its name, file, row count and columns (a table that "
+         "cannot be read says "
+         "why). With `table`: its row ids in file order. Tables are named by their file (`items` for "
+         "assets/data/items.table.json) or "
          "by the `name` inside it. Example: data.list {\"table\": \"items\"}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "table":{"type":"string","description":"A table's name. Without it: every table of the project."}}})"),
@@ -439,7 +480,7 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
                 for (const TableRow& r : doc.rows) ids.push_back(r.id);
                 return Json::object({{"table", doc.name}, {"ids", ids}, {"count", doc.rows.size()}});
             }
-            d.rescan(d.indexed);  // the discovery command also sees files added since the last look
+            d.rescan(d.indexed);  // the discovery command also sees files added since the last look (once per frame)
             Json list = Json::array();
             for (const auto& [path, e] : d.byPath) {
                 Json t = Json::object({{"name", e.name()}, {"path", path}});
@@ -459,10 +500,14 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
 
     I.commands.add(
         {"data.get", "Read one row of a data table, or one cell of it.",
-         "Returns {table, row: {column: value, ...}} with the computed columns evaluated, or with `column` {table, row, column, value}. "
-         "Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of the other table's row, a color as \"#rrggbb\". "
-         "Text of `localized` columns comes in the language in use unless `raw` is true. A row or column that does not exist is an error "
-         "with \"did you mean\" (with `orNull`, a missing row answers row null). Example: data.get {\"table\":\"items\",\"row\":\"sword\","
+         "Returns {table, row: {column: value, ...}} with the computed columns evaluated, or with `column` {table, "
+         "row, column, value}. "
+         "Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of the other table's row, "
+         "a color as \"#rrggbb\". "
+         "Text of `localized` columns comes in the language in use unless `raw` is true. A row or column that does not "
+         "exist is an error "
+         "with \"did you mean\" (with `orNull`, a missing row answers row null). Example: data.get "
+         "{\"table\":\"items\",\"row\":\"sword\","
          "\"column\":\"price\"}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["table","row"],"properties":{
                "table":{"type":"string","description":"The table's name (data.list lists them)."},
@@ -476,7 +521,8 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
             const TableDoc& doc = d.doc_of("data.get", a["table"].get<std::string>());
             const std::string id = a["row"].get<std::string>();
             const bool raw = a.value("raw", false);
-            if (a.value("orNull", false) && !doc.find_row(id)) return Json::object({{"table", doc.name}, {"row", nullptr}});
+            if (a.value("orNull", false) && !doc.find_row(id))
+                return Json::object({{"table", doc.name}, {"row", nullptr}});
             const TableRow& row = find_row("data.get", doc, id);
             if (a.contains("column")) {
                 const std::string name = a["column"].get<std::string>();
@@ -491,10 +537,14 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
 
     I.commands.add(
         {"data.query", "Find rows of a data table: filter by a condition, sort, limit.",
-         "Returns {table, rows: [row objects], count, matched}: the rows for which `where` is true (all without it), sorted by `sort`, "
-         "the first `limit` of them; `matched` counts before the limit. `where` is an expression over the columns (computed ones "
-         "too, `weapon.damage` through a row column): price > 50 and rarity != \"common\". `sort` is a column or a list, \"-price\" "
-         "for descending; the order of the file breaks ties. `where` and `sort` see the text of the file, not translations. "
+         "Returns {table, rows: [row objects], count, matched}: the rows for which `where` is true (all without it), "
+         "sorted by `sort`, "
+         "the first `limit` of them; `matched` counts before the limit. `where` is an expression over the columns "
+         "(computed ones "
+         "too, `weapon.damage` through a row column): price > 50 and rarity != \"common\". `sort` is a column or a "
+         "list, \"-price\" "
+         "for descending; the order of the file breaks ties. `where` and `sort` see the text of the file, not "
+         "translations. "
          "Example: data.query {\"table\":\"items\",\"where\":\"price > 50\",\"sort\":\"-price\",\"limit\":3}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["table"],"properties":{
                "table":{"type":"string","description":"The table's name (data.list lists them)."},
@@ -552,7 +602,8 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
                         if (!v) fail_value("data.query", v.error());
                         if (col.spec.type == TableColumnType::Enum && v->is_string()) {
                             // An enum sorts in the order its values are declared (common, rare, epic), not alphabetically.
-                            const auto at = std::find(col.spec.values.begin(), col.spec.values.end(), v->get<std::string>());
+                            const auto at =
+                                std::find(col.spec.values.begin(), col.spec.values.end(), v->get<std::string>());
                             k.push_back(int(at - col.spec.values.begin()));
                         } else {
                             k.push_back(std::move(*v));
@@ -573,7 +624,8 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
             std::size_t take = total;
             if (a.contains("limit")) take = std::min<std::size_t>(total, std::size_t(a["limit"].get<std::int64_t>()));
             Json rows = Json::array();
-            for (std::size_t i = 0; i < take; ++i) rows.push_back(row_json("data.query", I, doc, *matched[i], set, raw));
+            for (std::size_t i = 0; i < take; ++i)
+                rows.push_back(row_json("data.query", I, doc, *matched[i], set, raw));
             return Json::object({{"table", doc.name}, {"rows", rows}, {"count", take}, {"matched", total}});
         });
 

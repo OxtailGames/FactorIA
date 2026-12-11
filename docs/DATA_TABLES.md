@@ -144,7 +144,9 @@ referenced row's id: `data.table("loot").get(item.drops[0])` follows it. A `list
 `declare module "factoria" { interface DataTableRows { items: { id: string; name: string; price: number } } }` makes
 `data.table("items")` a `DataTable` of that row type. `get` answers `null` for a row that does not exist; a table, column or row that is named wrongly anywhere else
 throws with the names that exist and a "did you mean". Every call reads the table as it is now, so keep ids, not rows,
-across frames. The commands, for the same reads:
+across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through the command: in
+code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. `find` compares
+the text of the file (like `where` and `sort`), so a localized cell is matched in the default language. The commands, for the same reads:
 
 | Command | Arguments | Answer |
 |---|---|---|
@@ -168,8 +170,10 @@ While the game runs with hot reload on (`factoria run`, the editor's Play), a `*
 or goes away is read again within a quarter of a second, and the game event `data.reloaded` `{table, path}` goes to the
 scripts (`world.on("data.reloaded", (e) => ...)`), so a shop can redraw its list. A version with an error keeps the old
 rows, logs the problems (file, pointer, row, column) and sends no event; the fixed file is read as soon as it is saved.
-Without hot reload a command also reads the file again when its time or size changed, so a table edited under a running
-game is seen by the next call either way (it never changes in a shipped game).
+Without hot reload a command also reads the file again when its time or size changed (it looks at the file at most once per
+frame, and lists `assets/` for a new table at most once per frame), so a table edited under a running game is seen by a call
+in the next frame either way. A packaged game or an Android one reads its tables from the pack or the APK, which never
+change: there is no reload there and nothing is looked at again.
 
 ## 6. Localization
 

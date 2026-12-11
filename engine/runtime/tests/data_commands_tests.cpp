@@ -9,6 +9,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"  // data_file_look
 #include "fa/scene/table.h"
 
 using namespace fa;
@@ -22,7 +23,8 @@ const char* kProject = R"JSON({
   "localization": { "defaultLanguage": "en", "languages": ["en", "es"] }
 })JSON";
 
-const char* kScene = R"JSON({ "format": "factoria.scene/1", "entities": [ { "id": "cam", "components": { "Camera": {} } } ] })JSON";
+const char* kScene =
+    R"JSON({ "format": "factoria.scene/1", "entities": [ { "id": "cam", "components": { "Camera": {} } } ] })JSON";
 
 const char* kLoot = R"JSON({
   "format": 1, "name": "loot", "doc": "What enemies drop.",
@@ -61,7 +63,8 @@ struct Project {
         put("assets/data/loot.table.json", kLoot);
         put("assets/data/items.table.json", kItems);
         put("locales/en.json", R"({ "$name": "English" })");
-        put("locales/es.json", R"({ "$name": "Espanol", "data": { "items": { "sword": { "name": "Espada de hierro" } } } })");
+        put("locales/es.json",
+            R"({ "$name": "Espanol", "data": { "items": { "sword": { "name": "Espada de hierro" } } } })");
     }
     ~Project() {
         engine.shutdown();
@@ -86,7 +89,9 @@ struct Project {
         std::string err;
         REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);
     }
-    CommandResult run(const char* name, const std::string& args) { return engine.commands().call(name, Json::parse(args)); }
+    CommandResult run(const char* name, const std::string& args) {
+        return engine.commands().call(name, Json::parse(args));
+    }
     Json ok(const char* name, const std::string& args) {
         auto r = run(name, args);
         REQUIRE_MESSAGE(r.ok, name << " " << args << ": " << r.error.dump());
@@ -155,9 +160,10 @@ TEST_CASE("data.get: a row with computed columns, one cell, a reference followed
     CHECK(row["rarity"] == "common");  // the default of a missing cell
     CHECK(row["drop"] == "glass");
     CHECK(row["tags"] == Json::parse(R"(["weapon","metal"])"));
-    CHECK(row["sellPrice"] == 48);  // computed
+    CHECK(row["sellPrice"] == 48);     // computed
     CHECK(row["dropChance"] == 0.25);  // computed through a row column into another table
-    CHECK(p.ok("data.get", R"({"table":"items","row":"potion"})")["row"]["dropChance"] == 0.5);  // the other table's default
+    CHECK(p.ok("data.get", R"({"table":"items","row":"potion"})")["row"]["dropChance"] ==
+          0.5);  // the other table's default
 
     const Json cell = p.ok("data.get", R"({"table":"items","row":"sword","column":"sellPrice"})");
     CHECK(cell["value"] == 48);
@@ -198,9 +204,12 @@ TEST_CASE("data.query: where, sort and limit") {
     CHECK(ids(r) == "gem,sword");
     CHECK(r["count"] == 2);
     CHECK(r["matched"] == 4);
-    CHECK(ids(p.ok("data.query", R"({"table":"items","sort":["rarity","-price"]})")) == "sword,stick,potion,gem");  // common, rare, epic
-    CHECK(ids(p.ok("data.query", R"({"table":"items","where":"sellPrice >= 10"})")) == "sword,potion,gem");  // a computed column
-    CHECK(ids(p.ok("data.query", R"({"table":"items","where":"drop.chance < 0.3"})")) == "sword");  // through a row column
+    CHECK(ids(p.ok("data.query", R"({"table":"items","sort":["rarity","-price"]})")) ==
+          "sword,stick,potion,gem");  // common, rare, epic
+    CHECK(ids(p.ok("data.query", R"({"table":"items","where":"sellPrice >= 10"})")) ==
+          "sword,potion,gem");  // a computed column
+    CHECK(ids(p.ok("data.query", R"({"table":"items","where":"drop.chance < 0.3"})")) ==
+          "sword");  // through a row column
     CHECK(ids(p.ok("data.query", R"({"table":"items","where":"price > 1000"})")).empty());
     CHECK(p.ok("data.query", R"({"table":"items","limit":0})")["rows"].empty());
 }
@@ -229,7 +238,8 @@ TEST_CASE("data: localized text comes in the language in use, `raw` keeps the fi
     p.ok("i18n.set_language", R"({"language":"es"})");
     CHECK(p.ok("data.get", R"({"table":"items","row":"sword","column":"name"})")["value"] == "Espada de hierro");
     CHECK(p.ok("data.get", R"({"table":"items","row":"sword"})")["row"]["name"] == "Espada de hierro");
-    CHECK(p.ok("data.get", R"({"table":"items","row":"potion"})")["row"]["name"] == "Potion");  // no translation: the file's text
+    CHECK(p.ok("data.get", R"({"table":"items","row":"potion"})")["row"]["name"] ==
+          "Potion");  // no translation: the file's text
     CHECK(p.ok("data.get", R"({"table":"items","row":"sword","raw":true})")["row"]["name"] == "Iron sword");
     CHECK(p.ok("data.query", R"({"table":"items","limit":1})")["rows"][0]["name"] == "Espada de hierro");
 }
@@ -246,7 +256,8 @@ TEST_CASE("data: two files with the same table name are an error that names both
 
 TEST_CASE("data: a table that cannot be read says where and why; the others still work") {
     Project p;
-    p.put("assets/data/broken.table.json", R"({ "format": 1, "columns": [ { "name": "id", "type": "id" }, { "name": "n", "type": "int" } ],
+    p.put("assets/data/broken.table.json",
+          R"({ "format": 1, "columns": [ { "name": "id", "type": "id" }, { "name": "n", "type": "int" } ],
                                               "rows": [ { "id": "a", "n": "ten" } ] })");
     p.start();
     const std::string err = p.error("data.get", R"({"table":"broken","row":"a"})");
@@ -297,7 +308,8 @@ TEST_CASE("data: a table edited on disk is read again, sends data.reloaded, and 
     CHECK(p.js("reloaded.length") == 2);
 
     // A new table file is found by its name; a removed one goes away.
-    p.put("assets/data/extra.table.json", R"({ "format": 1, "columns": [ { "name": "id", "type": "id" } ], "rows": [ { "id": "x" } ] })");
+    p.put("assets/data/extra.table.json",
+          R"({ "format": 1, "columns": [ { "name": "id", "type": "id" } ], "rows": [ { "id": "x" } ] })");
     p.engine.step(60);
     CHECK(p.ok("data.list", R"({"table":"extra"})")["ids"] == Json::parse(R"(["x"])"));
     stdfs::remove(p.dir / "assets/data/extra.table.json");
@@ -308,18 +320,73 @@ TEST_CASE("data: a table edited on disk is read again, sends data.reloaded, and 
 TEST_CASE("data: without hot reload the commands still see an edit (the next call reads the file again)") {
     Project p;
     p.start(false);
+    p.js("globalThis.reloaded = []; world.on('data.reloaded', (d) => reloaded.push(d.table));");
     CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 500);
+    for (int i = 0; i < 5; ++i) {  // files that did not change are not read, logged or announced again
+        p.engine.step(1);
+        p.ok("data.get", R"({"table":"items","row":"gem"})");
+        p.ok("data.list", "{}");
+    }
+    CHECK(p.js("reloaded.length") == 0);
     Json items = Json::parse(kItems);
     items["rows"][2]["price"] = 42;
     p.rewrite("assets/data/items.table.json", items.dump(), 30);
+    p.engine.step(1);  // a file is looked at once per frame
     CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 42);
+    p.engine.step(1);  // the event reaches the script
+    p.ok("data.get", R"({"table":"items","row":"gem"})");
+    CHECK(p.js("reloaded.join()") == "items");
+}
+
+TEST_CASE("data: a file name in capitals is a table too, and find compares the file's text") {
+    Project p;
+    p.put(
+        "assets/data/Shop.TABLE.JSON",
+        R"({ "format": 1, "name": "shop", "columns": [ { "name": "id", "type": "id" } ], "rows": [ { "id": "x" } ] })");
+    p.start();
+    CHECK(p.ok("data.list", R"({"table":"Shop"})")["ids"] == Json::parse(R"(["x"])"));
+    p.ok("i18n.set_language", R"({"language":"es"})");
+    CHECK(p.js("data.table('items').get('sword').name") == "Espada de hierro");
+    CHECK(p.js("data.table('items').find('name', 'Iron sword').id") ==
+          "sword");  // the file's text, like where and sort
+}
+
+TEST_CASE("data: what a look at a table file decides (an APK asset has no time and never changes)") {
+    const std::int64_t s = 1'000'000'000LL, now = 1000 * s;
+    DataFileStamp last;
+    // Never read: read it. Not there: gone.
+    CHECK(data_file_look(true, 5 * s, 10, now, last) == DataFileLook::Reread);
+    CHECK(data_file_look(false, 5 * s, 10, now, last) == DataFileLook::Gone);
+    last.read = true;
+    last.mtime = 5 * s;
+    last.size = 10;
+    CHECK(data_file_look(true, 5 * s, 10, now, last) == DataFileLook::Unchanged);  // old and the same
+    CHECK(data_file_look(true, 6 * s, 10, now, last) == DataFileLook::Reread);     // a new time
+    CHECK(data_file_look(true, 5 * s, 11, now, last) == DataFileLook::Reread);     // a new size
+    CHECK(data_file_look(false, 5 * s, 10, now, last) == DataFileLook::Gone);
+    // Recent: compared by content until found equal once for that time.
+    last.mtime = now - s / 2;
+    CHECK(data_file_look(true, now - s / 2, 10, now, last) == DataFileLook::Reread);
+    last.contentSeen = true;
+    CHECK(data_file_look(true, now - s / 2, 10, now, last) == DataFileLook::Unchanged);
+    // A time in the future (a file from another machine) is not compared forever.
+    DataFileStamp future{true, now + 30 * s, 10, false};
+    CHECK(data_file_look(true, now + 30 * s, 10, now, future) == DataFileLook::Unchanged);
+    DataFileStamp nearFuture{true, now + s, 10, false};
+    CHECK(data_file_look(true, now + s, 10, now, nearFuture) == DataFileLook::Reread);
+    // No time (Android: fs::modified_time is -1 for every asset): present and read once = unchanged, however often it is asked.
+    DataFileStamp apk{true, -1, 10, false};
+    CHECK(data_file_look(true, -1, 10, now, apk) == DataFileLook::Unchanged);
+    CHECK(data_file_look(true, -1, -1, now, apk) == DataFileLook::Unchanged);
+    CHECK(data_file_look(true, -1, 10, now, DataFileStamp{}) == DataFileLook::Reread);  // the first read
+    CHECK(data_file_look(false, -1, -1, now, apk) == DataFileLook::Gone);  // a real disappearance still drops it
 }
 
 TEST_CASE("data script API: table handle, rows, query, find, column and the one-cell form") {
     Project p;
     p.start();
-    CHECK(p.js("const t = data.table('items'); [t.name, t.count, t.ids().join(), t.has('gem'), t.has('nope')].join('|')") ==
-          "items|4|sword,potion,gem,stick|true|false");
+    CHECK(p.js("const t = data.table('items'); [t.name, t.count, t.ids().join(), t.has('gem'), "
+               "t.has('nope')].join('|')") == "items|4|sword,potion,gem,stick|true|false");
     CHECK(p.js("data.table('items').get('sword').sellPrice") == 48);
     CHECK(p.js("data.table('items').get('nope')").is_null());
     CHECK(p.js("data.table('items').get('sword').tags.join()") == "weapon,metal");

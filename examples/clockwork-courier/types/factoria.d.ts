@@ -3802,7 +3802,7 @@ declare module "factoria" {
   }
 
   /**
-   * One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as "#rrggbb".
+   * One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through a command: in code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. A packaged or Android game reads its tables from the pack or the APK, which never change: there is no reload there. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as "#rrggbb".
    * @since unreleased
    */
   export interface DataTable<Row extends DataRow = DataRow> {
@@ -3812,7 +3812,7 @@ declare module "factoria" {
      */
     readonly name: string;
     /**
-     * How many rows the table has now.
+     * How many rows the table has now (reads the list of ids: keep it out of per-frame code on a big table).
      * @since unreleased
      */
     readonly count: number;
@@ -3832,12 +3832,12 @@ declare module "factoria" {
      */
     ids(): string[];
     /**
-     * Every row, in file order.
+     * Every row, in file order. Sends the whole table: for a big table in per-frame code use `query({ where, limit })`.
      * @since unreleased
      */
     rows(): Row[];
     /**
-     * The first row whose column equals the value (lists and other objects are compared by their content), or null. A column the table does not have throws with "did you mean".
+     * The first row whose column equals the value (lists and other objects are compared by their content; text of `localized` columns is compared as the file has it, in the default language, like `where` and `sort`), or null. Reads every row: for a big table in per-frame code use `query({ where, limit: 1 })`. A column the table does not have throws with "did you mean".
      * @since unreleased
      */
     find(column: string, value: any): Row | null;
