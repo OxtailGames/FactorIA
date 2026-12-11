@@ -252,6 +252,9 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`audio.edit`](commands/assets.md#audioedit-modifies-state): Add, change, remove or move one step of an audio document (or change its source, seed or output), then bake it. _Since 0.16.0._
 - [`audio.info`](commands/assets.md#audioinfo): Check an audio document and say what its chain renders to; with no arguments, list the step types and their fields. _Since 0.16.0._
 - [`audio.render`](commands/assets.md#audiorender-modifies-state): Render an audio document in memory: measurements, what each step did, and a waveform/spectrogram picture. Writes no sound. _Since 0.16.0._
+- [`dialogue.check`](commands/assets.md#dialoguecheck): Read dialogue files and list every problem, with file, line, column, code, message and fix. _Not released yet._
+- [`dialogue.fix_ids`](commands/assets.md#dialoguefix_ids-modifies-state): Write the line ids that a dialogue file does not have yet (`#id:...`). _Not released yet._
+- [`dialogue.restore`](commands/assets.md#dialoguerestore-modifies-state): Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits. _Not released yet._
 - [`image.bake`](commands/assets.md#imagebake-modifies-state): Draw a layered image document (*.image.json) into its PNG and return the picture. _Since 0.16.0._
 - [`image.clean_edges`](commands/assets.md#imageclean_edges-modifies-state): Remove the light or dark fringe along the edge of a cut-out sprite. _Since 0.47.0._
 - [`image.create`](commands/assets.md#imagecreate-modifies-state): Make a new layered image document (*.image.json) with a canvas size, a background and optional first layers, and bake its PNG. _Since 0.16.0._

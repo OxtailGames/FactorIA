@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -14,6 +15,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/scene/dialogue.h"
 #include "fa/script/module_path.h"
 #include "fa/tooling/project_trust.h"
 #include "js_scan.h"
@@ -398,6 +400,50 @@ struct Builder {
         }
     }
 
+    // A dialogue: the voice recordings of its lines (by the id, assets/voice/<language>/<stem>/<id>.<ext>, or by a `#voice:` path) and
+    // the scripts its `call`s name (scripts/<name>.js, when there is one).
+    void dialogue_file(const std::string& rel) {
+        const auto text = read_capped(rel, kDialogueMaxFileBytes, "2 MiB", "read");
+        if (!text) return;
+        const DialogueParse parse = parse_dialogue(*text, rel);
+        std::size_t perFile = 0;
+        const DialogueDoc& doc = parse.doc;
+        const std::vector<DialogueTextRef> refs = dialogue_texts(doc);
+        std::map<std::string, int> lineOf;  // id -> line
+        for (const DialogueTextRef& r : refs) lineOf.emplace(r.id, r.line);
+        if (!voiceIndexed) {
+            voiceIndexed = true;
+            for (const std::string& f : g.files)
+                if (starts_with(f, "assets/voice/")) voiceFiles.push_back(f);
+        }
+        for (const std::string& f : voiceFiles) {
+            const std::vector<std::string> parts = split(f, '/');
+            if (parts.size() != 5 || parts[3] != doc.stem) continue;
+            const std::size_t dot = parts[4].rfind('.');
+            if (dot == std::string::npos) continue;
+            const auto at = lineOf.find(parts[4].substr(0, dot));
+            if (at != lineOf.end()) reference(rel, f, "voice", "", at->second, false, true, perFile);
+        }
+        std::set<std::string> calls;
+        std::function<void(const std::vector<DialogueStmt>&)> walk = [&](const std::vector<DialogueStmt>& body) {
+            for (const DialogueStmt& s : body) {
+                if (s.kind == DialogueStmtKind::Line)
+                    for (const DialogueTag& t : s.text.tags)
+                        if (t.name == "voice" && t.value.find('/') != std::string::npos)
+                            reference(rel, t.value, "voice", "", s.text.line, false, true, perFile);
+                if (s.kind == DialogueStmtKind::Call && calls.insert(s.callName).second)
+                    for (const char* ext : {".js", ".ts"})
+                        if (reference(rel, "scripts/" + s.callName + ext, "call", "", s.line, false, false, perFile))
+                            break;
+                for (const DialogueChoice& c : s.choices) walk(c.body);
+                for (const DialogueBranch& b : s.branches) walk(b.body);
+            }
+        };
+        for (const DialogueNode& n : doc.nodes) walk(n.body);
+    }
+    bool voiceIndexed = false;
+    std::vector<std::string> voiceFiles;
+
     // A glTF: the files its buffers and images name (a `data:` uri holds the bytes itself).
     void gltf_file(const std::string& rel) {
         const auto text = read_capped(rel, kMaxJsonBytes, "32 MiB", "read");
@@ -597,7 +643,7 @@ bool plain_candidate(const std::string& path) {
     if (type != "other" && type != "script") return true;
     if (assets::kind_of(path) != assets::AssetKind::Other) return true;
     return ends_with(lower, ".timeline.json") || ends_with(lower, ".song.json") || ends_with(lower, ".vfx.json") ||
-           (starts_with(lower, "locales/") && ends_with(lower, ".json"));
+           ends_with(lower, kDialogueSuffix) || (starts_with(lower, "locales/") && ends_with(lower, ".json"));
 }
 
 Json edge_json(const GraphEdge& e, bool otherIsFrom) {
@@ -714,6 +760,8 @@ Result<ProjectGraph> build_project_graph(const std::string& projectDir, const st
             b.json_file(f);
         else if (ends_with(lower, ".js"))
             b.script_file(f);
+        else if (ends_with(lower, kDialogueSuffix))
+            b.dialogue_file(f);
         else if (ends_with(lower, ".gltf"))
             b.gltf_file(f);
         else if (ends_with(lower, ".obj"))
@@ -829,7 +877,8 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
     info.summary =
         "Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks.";
     info.description =
-        "Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, locale "
+        "Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, "
+        "dialogues, locale "
         "tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, "
         "each "
         "entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), "
@@ -847,14 +896,16 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "path "
         "(\"timeline\", \"song\", \"material\", \"string\"...); the files a .gltf names in its buffers and images "
         "(\"buffer\", "
-        "\"image\"), the `mtllib` of an .obj (\"mtllib\") and the `map_*` textures of an .mtl (\"map\"). Paths are "
+        "\"image\"), the voice recordings (\"voice\") and the scripts (\"call\") a .dialogue file uses, the `mtllib` "
+        "of an .obj (\"mtllib\") and the `map_*` textures of an .mtl (\"map\"). Paths are "
         "project-relative, compared case-sensitively; a "
         "reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on "
         "Windows and "
         "macOS and breaks on Linux). A reference to a file that is not there has `missing`.\n"
         "`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A "
         "candidate is an "
-        "asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song or locale "
+        "asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song, dialogue "
+        "or locale "
         "table "
         "outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a "
         "script "

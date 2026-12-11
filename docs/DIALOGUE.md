@@ -281,8 +281,10 @@ of a speaker is looked up as `speaker.<name>` (`speaker.elder`) and shown as the
 missing translation falls back along the language chain of LOCALIZATION.md, section 2, ending at the file's own text.
 The reason of a disabled choice uses `dialogue.<stem>.<id>_why`.
 
-The project check lists, per language, the ids a table lacks and the keys that no longer have a line. **Not available
-yet:** the commands that write the missing keys into the tables and the localization report for dialogues.
+`dialogue.check` and `project.validate` list, per language of `localization.languages` other than the default one, the ids
+a table lacks (`missing-translation`, a warning, at the line of the text) and, in every table, the keys
+`dialogue.<stem>.<id>` that no longer have a line (`unused-translation`, a warning, at the table). Only ids written in the
+file count, never the provisional ones. **Not available yet:** the commands that write the missing keys into the tables.
 
 ## 7. Voice
 
@@ -324,14 +326,35 @@ unknown statement, a `->` to a node that does not exist, a variable used but not
 variable, a speaker not in `@speakers`, `visits("x")` of a missing node, a duplicate node name or id, a `set` of the wrong
 kind, an expression that does not parse. Warnings: a node nothing reaches from the start (`unreachable-node`), a node
 that ends without `end` or `->` (`dead-end`), a text with no id (`missing-id`), a choice list nothing can show.
-**Not available yet:** the commands `dialogue.check` and `project.validate` that run these.
+
+Two things run these checks and give the same findings. `dialogue.check {path?}` checks one file, or every `.dialogue`
+under `assets/`, and returns `{ok, files, errors, warnings}` with `{file, line, column, code, message, hint}` for each
+issue. `project.validate` (`factoria validate`) runs them for the whole project; its message starts with `line L, column C:`.
+Besides the file's own issues the project check reports:
+
+| Code | Level | What |
+|---|---|---|
+| `stem-collision` | error | Two files with the same name (ignoring case), in any folders: they would share keys and voice paths. |
+| `missing-translation` | warning | A written id has no key `dialogue.<stem>.<id>` in the table of a language that is not the default. |
+| `unused-translation` | warning | A key `dialogue.<stem>.<id>` of a table whose file has no such id, or whose dialogue does not exist. |
+| `orphan-voice` | warning | A recording `assets/voice/<language>/<stem>/<id>.<ext>` of a line or dialogue that does not exist. |
+
+At most 100 of each kind are listed per table, then one more says how many were left out. `project.graph` shows a dialogue
+as using the voice files of its ids (and of its `#voice:` paths) and the scripts `scripts/<name>.js` that its `call`s name
+when such a file exists.
 
 ## 10. Commands and the editor panel
 
-**Not available yet.** The authoring commands (`dialogue.create`, `dialogue.add_node`, `dialogue.set_node`,
-`dialogue.remove_node`, `dialogue.rename_node`, `dialogue.fix_ids`, `dialogue.check`) and the editor panel (the text with
-errors under the line, the flow graph, a play button) are added after the runner. Until they exist a dialogue is a text
-file you edit with any editor.
+Available now: `dialogue.check` (section 9), `dialogue.fix_ids {path}` and `dialogue.restore {path, text}`.
+
+`dialogue.fix_ids` gives every spoken line and choice text without a written id its id (section 5) by appending
+` #id:<id>` to its line, and changes nothing else: comments, blank lines, line ends and spacing stay as they are, and an
+id already written never changes. It refuses a file with errors (nothing is written) and does nothing the second time.
+The result has `assigned`, the `ids` it wrote (`line`, `id`, `text`) and `undo`: a call of `dialogue.restore` that puts the
+whole previous text back, or deletes the file when `text` is null; the result of that call carries the redo.
+
+**Not available yet.** The commands that create a dialogue and add, change, remove and rename its nodes, and the editor panel (the text with errors under the line, the flow
+graph, a play button) are added after the runner. Until they exist a dialogue is a text file you edit with any editor.
 
 ## 11. Limits
 

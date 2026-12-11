@@ -442,6 +442,10 @@ void check_vfx_documents(const std::string& projectDir, std::vector<ValidationIs
 // error (file, JSON pointer, fix), so is a sound, music or font file it names that is not in the project; the parser's warnings are warnings.
 void check_timeline_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.dialogue under assets/: the parser's and the checker's errors and warnings (line, column, fix), two files with the
+// same name, and the line ids against the locale tables and assets/voice (the same code as the command dialogue.check; docs/DIALOGUE.md).
+void check_dialogue_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                              std::vector<ValidationIssue>& warnings);
 // project.validate: every *.song.json that does not parse is an error (file, JSON pointer, line and column inside note text, fix), so is an
 // instrument or drum-kit file it names that is missing or not a sound patch; the findings of the music checks that need no render (off-key
 // notes, clashes, mud, a track that never plays...) are warnings (docs/MUSIC.md).
