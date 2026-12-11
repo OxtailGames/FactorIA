@@ -22,7 +22,8 @@ struct Project {
     }
 };
 
-const ValidationIssue* find(const std::vector<ValidationIssue>& list, const std::string& file, const std::string& text) {
+const ValidationIssue* find(const std::vector<ValidationIssue>& list, const std::string& file,
+                            const std::string& text) {
     for (const auto& i : list)
         if (i.file == file && i.message.find(text) != std::string::npos) return &i;
     return nullptr;
@@ -54,7 +55,8 @@ TEST_CASE("validate: two dialogues with one name are an error; a line without an
 
 TEST_CASE("validate: translations and voice files that match no line are warnings") {
     Project p;
-    p.file("factoria.json", R"({"format":"factoria.project/1","name":"g","id":"com.example.g","mainScene":"scenes/main.scene.json",
+    p.file("factoria.json",
+           R"({"format":"factoria.project/1","name":"g","id":"com.example.g","mainScene":"scenes/main.scene.json",
         "localization":{"defaultLanguage":"en","languages":["en","es"]}})");
     p.file("assets/dialogue/elder.dialogue", "== start\nelder: Hi. #id:111111\nelder: Bye. #id:222222\nend\n");
     p.file("locales/en.json", R"({"dialogue":{"elder":{"111111":"Hi.","222222":"Bye."}}})");

@@ -25,13 +25,14 @@ struct Fake {
     explicit Fake(TestHost& host) : h(host) {
         const Json anyObject =
             Json::object({{"type", "object"}, {"properties", Json::object()}, {"additionalProperties", true}});
-        for (const char* name : {"dialogue.start", "dialogue.advance", "dialogue.choose", "dialogue.stop", "dialogue.state",
-                                 "dialogue.set", "dialogue.snapshot", "dialogue.resume"}) {
+        for (const char* name : {"dialogue.start", "dialogue.advance", "dialogue.choose", "dialogue.stop",
+                                 "dialogue.state", "dialogue.set", "dialogue.snapshot", "dialogue.resume"}) {
             const std::string n = name;
             h.cmds.add({n, "builtin", "", anyObject, false, "game"}, [this, n](const Json& a) {
                 calls.emplace_back(n, a);
                 Json r = Json::object({{"id", "elder"}, {"state", "line"}});
-                if (n == "dialogue.snapshot") r = Json::object({{"id", "elder"}, {"state", Json::object({{"format", "x"}})}});
+                if (n == "dialogue.snapshot")
+                    r = Json::object({{"id", "elder"}, {"state", Json::object({{"format", "x"}})}});
                 return r;
             });
             REQUIRE(h.cmds.declare_capabilities(n, capability_sets::changes_state()));
@@ -58,7 +59,9 @@ TEST_CASE("dialogue: each call is the command of its name with the arguments the
         globalThis.snap = d.snapshot();
         d.resume(snap, 'elder');)");
     REQUIRE(f.calls.size() == 10);
-    CHECK(f.calls[0].second == Json::parse(R"({"entity":"elder","path":"assets/dialogue/elder.dialogue","node":"who","variables":{"gold":3}})"));
+    CHECK(f.calls[0].second ==
+          Json::parse(
+              R"({"entity":"elder","path":"assets/dialogue/elder.dialogue","node":"who","variables":{"gold":3}})"));
     CHECK(f.calls[1].second == Json::parse(R"({"path":"a.dialogue"})"));
     CHECK(f.calls[2].second == Json::parse(R"({"entity":"elder"})"));
     CHECK(f.calls[3].second == Json::parse(R"({"index":2})"));
@@ -84,7 +87,8 @@ TEST_CASE("dialogue: bad arguments throw before any command runs") {
     CHECK(f.calls.empty());
 }
 
-TEST_CASE("dialogue.on: the game event dialogue.<name> reaches it, an unknown name suggests one, and the unsubscribe works") {
+TEST_CASE(
+    "dialogue.on: the game event dialogue.<name> reaches it, an unknown name suggests one, and the unsubscribe works") {
     TestHost h("dialogue_events");
     Fake f(h);
     REQUIRE(h.start());

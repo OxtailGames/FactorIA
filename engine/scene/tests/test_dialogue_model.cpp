@@ -13,7 +13,8 @@ TEST_CASE("dialogue: the DialogueRunner component is registered, documented, and
     const TypeInfo* t = TypeRegistry::global().find("DialogueRunner");
     REQUIRE(t != nullptr);
     CHECK_FALSE(t->doc.empty());
-    for (const char* f : {"file", "startNode", "autostart", "state", "node", "lineId", "cursor", "variables", "visits", "chosen"}) {
+    for (const char* f :
+         {"file", "startNode", "autostart", "state", "node", "lineId", "cursor", "variables", "visits", "chosen"}) {
         const FieldInfo* fi = t->field(f);
         REQUIRE_MESSAGE(fi != nullptr, f);
         CHECK_MESSAGE(!fi->doc.empty(), f);

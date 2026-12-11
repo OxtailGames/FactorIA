@@ -16,8 +16,9 @@ void check_dialogue_documents(const std::string& projectDir, std::vector<Validat
         if (i.line > 0) message = "line " + std::to_string(i.line) + ", column " + std::to_string(i.column) + ": ";
         message += i.message;
         (i.error ? errors : warnings)
-            .push_back({i.file, "", message,
-                        i.hint.empty() ? "Fix the dialogue (docs/DIALOGUE.md); dialogue.check lists every problem." : i.hint});
+            .push_back(
+                {i.file, "", message,
+                 i.hint.empty() ? "Fix the dialogue (docs/DIALOGUE.md); dialogue.check lists every problem." : i.hint});
     }
 }
 
