@@ -409,8 +409,11 @@ deletes the file when `text` is null (the undo of `dialogue.create`); the result
 | `dialogue.rename_node {path, from, to}` | Renames the header and every `-> from`, `visits("from")` and `@start from` of the file. Texts without a written id have provisional ids made of the node name: run `dialogue.fix_ids` first. |
 | `dialogue.cover {session?, path?}` | Read-only. Reads `dialogueSeen` of a play session (`{"<dialogue path>": ["<line id>", ...]}`, written by the runner during `play.auto` or Play; default: the newest session that has it) and gives, per dialogue file, the number of texts, how many were `seen`, the `percent`, the `unseen` texts (`id`, `key`, `kind`, `line`, `node`, `text`), the `unseenNodes` (nodes with texts of which none was shown; a node with no text cannot be told apart) and the `staleSeen` ids the file no longer has. A project whose sessions have no `dialogueSeen` gets an error that says to run the game first. |
 
-**Not available yet.** The editor panel (the text with errors under the line, the flow graph, a play button) is added
-after the runner. Until it exists a dialogue is a text file you edit with any editor.
+**The editor.** View > Dialogue opens a dialogue as text ([Dialogue panel](editor/EDITOR_PANELS.md#dialogue-panel)): syntax
+colours, a zigzag under every error and warning of `dialogue.check` with its fix on hover, the nodes and the issues in a side
+column, and Save, which writes the file with `dialogue.restore` and the ids of the texts with `dialogue.fix_ids` (keeping a
+byte-order mark and CRLF line ends). It is only the text: **Not available yet:** the flow graph and a play button. Any other
+editor works too: the file is plain text, and the panel reloads it when it changes on disk.
 
 ## 11. Limits
 

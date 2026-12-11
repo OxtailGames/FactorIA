@@ -194,6 +194,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "The *.timeline.json of the selected entity's Timeline: tracks of keys, cards, fades, sounds, music, "
              "events and "
              "commands on one ruler, a scrubbable playhead that poses the scene without changing it, and Check"));
+    view.push_back(
+        with(toggle("Dialogue", showDialogue_), "menu:dialogue",
+             "The *.dialogue files of the project as text with syntax colours, the errors and warnings under their "
+             "lines, the nodes and the list of issues; Save also writes the ids of the texts"));
     view.push_back(with(toggle("Image", showImage_), "menu:image",
                         "Paint and edit an image document (*.image.json): layers, brushes, selections, transform, "
                         "adjustments and effects; Save bakes the PNG"));

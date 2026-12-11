@@ -702,6 +702,7 @@ bool Editor::boot(const std::string& dirIn) {
     textures_.clear();
     imageSizes_.clear();
     timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
+    dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
     anim_ = AnimUi{};
     undo_.clear();
     redo_.clear();
@@ -1331,6 +1332,10 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
     if (name.rfind("timeline.", 0) == 0 && name != "timeline.play" && name != "timeline.seek" &&
         name != "timeline.stop" && name != "timeline.state")
         return false;  // timeline files only (create, set, add_*, set_*, remove_*, move_keys, restore, check): the Timeline panel keeps its own undo steps
+    if (name.rfind("dialogue.", 0) == 0 && name != "dialogue.start" && name != "dialogue.advance" &&
+        name != "dialogue.choose" && name != "dialogue.stop" && name != "dialogue.state" && name != "dialogue.set" &&
+        name != "dialogue.snapshot" && name != "dialogue.resume")
+        return false;  // dialogue files only (create, set_node, add_node, remove_node, rename_node, fix_ids, restore, check...): the Dialogue panel keeps its own undo steps
     if (name.rfind("image.", 0) == 0)
         return false;  // image documents are files; the Image panel keeps its own undo steps
     if (name.rfind("vector.", 0) == 0) return false;  // drawings are files; the Vector panel keeps its own undo steps
@@ -1811,6 +1816,7 @@ void Editor::step_history(bool forward) {
         {"$music", &Editor::music_apply_undo},        // music_panel.cpp
         {"$modeler", &Editor::modeler_apply_undo},    // modeler_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},  // timeline_panel.cpp
+        {"$dialogue", &Editor::dialogue_apply_undo},  // dialogue_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -1888,11 +1894,11 @@ void Editor::open_screenshots_folder() {
 // The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
 int Editor::panels_mask() const {
     const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,     showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,   showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,     showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,    showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_};
+        showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
+        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
+        showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
+        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showDialogue_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1901,11 +1907,11 @@ int Editor::panels_mask() const {
 
 void Editor::set_panels_mask(int mask) {
     bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,     &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,   &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,     &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,    &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_};
+        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
+        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
+        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
+        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showDialogue_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -1997,6 +2003,8 @@ void Editor::build_ui() {
                 music_save();
             else if (showModeler_ && modeler_.focused)
                 modeler_save();
+            else if (showDialogue_ && dialogue_.focused)
+                dialogue_save(dialogue_.writeIds);
             else
                 save_scene_now();
         }
@@ -2107,6 +2115,7 @@ void Editor::build_ui() {
             draw_timeline_panel();
         else if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running)
             timeline_close();  // the panel was closed: no preview, the entities go back to their rest values, no sound
+        if (showDialogue_) draw_dialogue_panel();
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();
