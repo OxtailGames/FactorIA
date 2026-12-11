@@ -728,17 +728,25 @@ bool Gpu::morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShade
 }
 
 // The morph variants keep the attribute locations of the programs they vary, so one vertex layout serves both (the pipelines below).
-static_assert(ATTR_mesh_shadow_morph_fa_position == ATTR_mesh_shadow_fa_position &&
-                  ATTR_mesh_shadow_morph_fa_inst_m0 == ATTR_mesh_shadow_fa_inst_m0 &&
-                  ATTR_mesh_shadow_skin_morph_fa_joints == ATTR_mesh_shadow_skin_fa_joints &&
-                  ATTR_mesh_shadow_skin_morph_fa_weights == ATTR_mesh_shadow_skin_fa_weights,
+static_assert(ATTR_mesh_shadow_morph_fa_position == ATTR_mesh_shadow_fa_position,
               "shadow_vs_morph has the attributes of shadow_vs");
-static_assert(ATTR_mesh_prepass_morph_fa_prev_r0 == ATTR_mesh_prepass_fa_prev_r0 &&
-                  ATTR_mesh_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_prepass_skin_fa_prev_r0 &&
-                  ATTR_mesh_prepass_skin_morph_fa_joints == ATTR_mesh_prepass_skin_fa_joints &&
-                  ATTR_mesh_prepass_morph_fa_inst_m0 == ATTR_mesh_prepass_fa_inst_m0 &&
-                  ATTR_mesh_debugview_morph_fa_prev_r0 == ATTR_mesh_debugview_fa_prev_r0 &&
-                  ATTR_mesh_debugview_skin_morph_fa_prev_r0 == ATTR_mesh_debugview_skin_fa_prev_r0,
+static_assert(ATTR_mesh_shadow_morph_fa_inst_m0 == ATTR_mesh_shadow_fa_inst_m0,
+              "shadow_vs_morph has the attributes of shadow_vs");
+static_assert(ATTR_mesh_shadow_skin_morph_fa_joints == ATTR_mesh_shadow_skin_fa_joints,
+              "shadow_vs_morph has the attributes of shadow_vs");
+static_assert(ATTR_mesh_shadow_skin_morph_fa_weights == ATTR_mesh_shadow_skin_fa_weights,
+              "shadow_vs_morph has the attributes of shadow_vs");
+static_assert(ATTR_mesh_prepass_morph_fa_prev_r0 == ATTR_mesh_prepass_fa_prev_r0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_prepass_skin_fa_prev_r0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_prepass_skin_morph_fa_joints == ATTR_mesh_prepass_skin_fa_joints,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_prepass_morph_fa_inst_m0 == ATTR_mesh_prepass_fa_inst_m0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_debugview_morph_fa_prev_r0 == ATTR_mesh_debugview_fa_prev_r0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_debugview_skin_morph_fa_prev_r0 == ATTR_mesh_debugview_skin_fa_prev_r0,
               "prepass_vs_morph has the attributes of prepass_vs");
 
 bool Gpu::shadow_morph_ready(bool skinned) {

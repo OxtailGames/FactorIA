@@ -38,7 +38,8 @@ struct MorphData;
 // The most morph targets one mesh may have in the renderer, whatever the quality preset says (QualityLimits::maxActiveMorphTargets
 // caps how many are blended per frame; a mesh with more targets than this keeps its first ones and says so).
 inline constexpr int kMorphMaxTargetsHard = 64;
-static_assert(kMorphMaxTargetsHard == fa::kMorphMaxTargets, "model.check (fa/scene/mesh_store.h) and the renderer agree");
+static_assert(kMorphMaxTargetsHard == fa::kMorphMaxTargets,
+              "model.check (fa/scene/mesh_store.h) and the renderer agree");
 // The vertex view of the delta image (fa_morph_tex) and the narrowest delta image.
 inline constexpr int kMorphView = 31;
 inline constexpr int kMorphMinWidth = 1024;

@@ -26,12 +26,17 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc) {
 }
 
 // The morph variants keep the attribute locations of the programs they vary, so the custom pipelines' vertex layout serves both.
-static_assert(ATTR_mesh_clip_mesh_morph_fa_inst_m0 == ATTR_mesh_clip_mesh_fa_inst_m0 &&
-                  ATTR_mesh_clip_mesh_skin_morph_fa_joints == ATTR_mesh_clip_mesh_skin_fa_joints &&
-                  ATTR_mesh_clip_shadow_morph_fa_texcoord0 == ATTR_mesh_clip_shadow_fa_texcoord0 &&
-                  ATTR_mesh_clip_shadow_skin_morph_fa_color == ATTR_mesh_clip_shadow_skin_fa_color &&
-                  ATTR_mesh_clip_prepass_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_fa_prev_r0 &&
-                  ATTR_mesh_clip_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_skin_fa_prev_r0,
+static_assert(ATTR_mesh_clip_mesh_morph_fa_inst_m0 == ATTR_mesh_clip_mesh_fa_inst_m0,
+              "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
+static_assert(ATTR_mesh_clip_mesh_skin_morph_fa_joints == ATTR_mesh_clip_mesh_skin_fa_joints,
+              "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
+static_assert(ATTR_mesh_clip_shadow_morph_fa_texcoord0 == ATTR_mesh_clip_shadow_fa_texcoord0,
+              "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
+static_assert(ATTR_mesh_clip_shadow_skin_morph_fa_color == ATTR_mesh_clip_shadow_skin_fa_color,
+              "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
+static_assert(ATTR_mesh_clip_prepass_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_fa_prev_r0,
+              "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
+static_assert(ATTR_mesh_clip_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_clip_prepass_skin_fa_prev_r0,
               "mesh_morph.glsl's vertex stages declare the attributes of the ones they vary");
 
 }  // namespace

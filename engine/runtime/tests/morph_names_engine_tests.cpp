@@ -87,7 +87,8 @@ struct Rig {
 
 }  // namespace
 
-TEST_CASE("MorphWeights.names: drawing the model never writes them, so a script reads the same with and without a renderer") {
+TEST_CASE(
+    "MorphWeights.names: drawing the model never writes them, so a script reads the same with and without a renderer") {
     Rig logic(false);
     REQUIRE(logic.e.renderer() == nullptr);
     logic.e.step(10);
