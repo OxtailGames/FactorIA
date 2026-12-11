@@ -592,8 +592,8 @@ struct Renderer::Impl {
         std::uint64_t frame = 0;
     };
     std::map<std::pair<std::uint64_t, std::uintptr_t>, PrevMorph> prevMorphs;
-    // One warning for the parts that blend morph targets but are drawn with a material of the tooling or from a mesh buffer: those have no
-    // morph variant and keep their base shape in every pass (renderer_draw.cpp, the main pass).
+    // One warning for the parts that blend morph targets but are drawn with a material of the tooling that has no morph variant (mode "full",
+    // a twin without the variants, a driver that rejected one): they keep their base shape in every pass (renderer_draw.cpp, the main pass).
     bool warnedMorphMaterial = false;
     // Tests (RendererTestAccess::force_no_velocity_target): behave as a GPU that cannot render to RG16F.
     bool noVelocityTarget = false;

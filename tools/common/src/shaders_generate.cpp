@@ -106,12 +106,12 @@ const std::vector<std::string>& template_file_names(const std::string& kind) {
     // and 2D shadow helpers, so a change to them changes the sprite hash.
     static const std::map<std::string, std::vector<std::string>> names = {
         {"mesh",
-         {"mesh_common.glsl", "light_data.glsl", "light_loop.glsl", "ltc.glsl", "shadow_common.glsl",
+         {"mesh_common.glsl", "mesh_morph.glsl", "light_data.glsl", "light_loop.glsl", "ltc.glsl", "shadow_common.glsl",
           "brdf_layers.glsl"}},
         // A mesh material in "full" mode: not a MaterialKind, a second template of the mesh kind (engine/render/CMakeLists.txt,
         // FA_TEMPLATE_FILES_MESH_FULL); the mesh template's files are in both lists, so a change to one makes both hashes change.
         {"mesh-full",
-         {"mesh_common.glsl", "light_data.glsl", "light_loop.glsl", "ltc.glsl", "shadow_common.glsl",
+         {"mesh_common.glsl", "mesh_morph.glsl", "light_data.glsl", "light_loop.glsl", "ltc.glsl", "shadow_common.glsl",
           "brdf_layers.glsl", "mesh_full_common.glsl"}},
         {"sprite", {"color_space.glsl", "light_cookie.glsl", "light_shadow.glsl", "quad_common.glsl"}},
         {"sky", {"color_space.glsl", "sky_common.glsl"}},
@@ -633,7 +633,7 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
     t.generated(post     ? "@end\n@include post_common.glsl\n"
                 : sky    ? "@end\n@include sky_common.glsl\n"
                 : sprite ? "@end\n@include quad_common.glsl\n"
-                         : "@end\n@include mesh_common.glsl\n");
+                         : "@end\n@include mesh_common.glsl\n@include mesh_morph.glsl\n");
 
     if (post) {
         g.programs = {"post"};
@@ -659,6 +659,22 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
         g.programs.push_back("prepass");
         g.programs.push_back("prepass_skin");
         t.generated("@program prepass prepass_vs prepass_fs\n@program prepass_skin prepass_vs_skin prepass_fs\n");
+        // The morph target variants (M108.1, mesh_morph.glsl) of the programs above, same fragment stages: a part with morph targets
+        // whose weights are not all 0 is drawn with them in every pass, vertex() included. The shadow ones only where the material has
+        // its own shadow program (the engine's own morph shadow program draws the others).
+        g.programs.push_back("mesh_morph");
+        g.programs.push_back("mesh_skin_morph");
+        t.generated("@program mesh_morph vs_morph fs\n@program mesh_skin_morph vs_skin_morph fs\n");
+        if (g.hasVertex || clip || !material.buffers.empty()) {
+            g.programs.push_back("shadow_morph");
+            g.programs.push_back("shadow_skin_morph");
+            t.generated("@program shadow_morph shadow_vs_morph shadow_fs\n"
+                        "@program shadow_skin_morph shadow_vs_skin_morph shadow_fs\n");
+        }
+        g.programs.push_back("prepass_morph");
+        g.programs.push_back("prepass_skin_morph");
+        t.generated("@program prepass_morph prepass_vs_morph prepass_fs\n"
+                    "@program prepass_skin_morph prepass_vs_skin_morph prepass_fs\n");
     }
     if (g.hasVertex && !sky && !post)
         g.defines.push_back("FA_HAS_VERTEX");  // a sky and a post pass have no vertex(): the precheck refuses one

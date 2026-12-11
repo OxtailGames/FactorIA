@@ -20,6 +20,8 @@
 #include "fa/scene/animation.h"
 
 #include "compute_internal.h"
+#include "morph.h"
+#include "render_internal.h"
 #include "render_features.h"
 #include "renderer_test_access.h"
 
@@ -651,4 +653,69 @@ TEST_CASE("mesh buffers: the pipelines of a buffers material lay out the mesh ve
     (void)gpu.mesh_pipeline(format, false, false, false, custom, render::MeshExtras{});
     CHECK(gpu.probed_layout().buffers[1].stride == 64);
     CHECK(gpu.probed_layout().attrs[5].bufferIndex == 1);
+}
+
+TEST_CASE("mesh buffers: a mesh with morph targets blends in the draws the buffers place (M108.1)") {
+    Scope s;
+    std::string why;
+    if (!s.compute().available(&why)) {
+        skip_without_compute("the morphed mesh is not drawn from the buffer", why);
+        return;
+    }
+    // A unit quad facing +Z whose target "up" moves the top corners up by 1: at weight 1 it covers twice the pixels.
+    render::PreparedMesh m;
+    render::PreparedPart part;
+    const float xy[4][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
+    for (const auto& c : xy) {
+        render::MeshVertex v{};
+        v.px = c[0];
+        v.py = c[1];
+        v.nz = 1.0f;
+        v.u = c[0] + 0.5f;
+        v.v = 0.5f - c[1];
+        v.tx = 1.0f;
+        part.verts.push_back(v);
+    }
+    part.idx = {0, 1, 2, 0, 2, 3};
+    part.material.bmin = {-0.5f, -0.5f, 0.0f};
+    part.material.bmax = {0.5f, 0.5f, 0.0f};
+    part.material.doubleSided = true;
+    part.material.hasUv = true;
+    auto d = std::make_shared<render::MorphData>();
+    d->names = {"up"};
+    d->targets = 1;
+    d->vertices = 4;
+    d->positions.assign(std::size_t(4 * 3), 0.0f);
+    d->positions[(2 * 3) + 1] = d->positions[(3 * 3) + 1] = 1.0f;
+    d->defaultWeights = {0.0f};
+    part.morph = d;
+    m.parts.push_back(std::move(part));
+    m.bmin = {-0.5f, -0.5f, 0.0f};
+    m.bmax = {0.5f, 0.5f, 0.0f};
+    REQUIRE(RendererTestAccess::adopt_mesh(s.g.renderer, "assets/morph_quad_buffers.gltf", m));
+    const int id = make_buffer(s.compute(), 8);
+    fill(s.compute(), id, 3);
+    ErrorLog log;
+    World w;
+    add_camera(w, {0, 0, 4});
+    const Entity e = add_instanced(w, kMesh, Json::object({{"points", id}}), 3);
+    w.get<MeshRenderer>(e)->mesh = "assets/morph_quad_buffers.gltf";
+    auto red_pixels = [&]() {
+        const Image img = s.g.render(w);
+        int n = 0;
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < img.width; ++x) n += is_red(img.pixel(x, y)) ? 1 : 0;
+        return n;
+    };
+    const int base = red_pixels();
+    REQUIRE(base > 100);
+    MorphWeights& mw = w.add<MorphWeights>(e);
+    mw.names = Json::array({"up"});
+    mw.weights.push_back(1.0f);
+    CHECK(double(red_pixels()) / base == doctest::Approx(2.0).epsilon(0.1));
+    CHECK(log.total() == 0);
+    int morphWarnings = 0;
+    for (const LogEntry& l : recent_logs(200, LogLevel::Warn))
+        if (l.message.find("morph") != std::string::npos) ++morphWarnings;
+    CHECK(morphWarnings == 0);
 }

@@ -143,12 +143,13 @@ Medium and High; 64, all of them, on Ultra). A weight that is not a number count
 a plain mesh costs; one that blends is drawn on its own (never instanced with others).
 
 Every pass draws the blended shape: the main pass and subsurface scattering, the shadows it casts, the depth prepass, the thin
-G-buffer, the debug views, and the parts whose glTF material has `alphaMode` `MASK` (cut-outs such as eyelashes). The motion vectors
+G-buffer, the debug views, the parts whose glTF material has `alphaMode` `MASK` (cut-outs such as eyelashes), and the parts drawn with a
+custom material (`MeshRenderer.material`, a tooling material; `vertex()` sees the blended shape) or placed by mesh buffers. The motion vectors
 (temporal antialiasing, motion blur, the upscalers) follow a weight change, from the weights of the frame before to the current
 ones, a weight going back to 0 included. What keeps the base shape:
 
-- A part drawn with a custom material (`MeshRenderer.material`, a tooling material) or placed by mesh buffers: the custom programs
-  have no morph variant. The log says so once per run, naming the mesh and the material.
+- A part drawn with a custom material of mode `"full"` (its own vertex stage has no morph variant). The log says so once per run,
+  naming the mesh and the material.
 - `model.bake_impostor` bakes the base shape (not the model's default weights), so the card drawn past `impostorDistance` shows it;
   the ray-traced scene (the acceleration structures of the hardware ray tracing path) holds the base shape too.
 

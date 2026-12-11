@@ -981,9 +981,22 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
             return made.error();
         }
     }
+    // The morph target variants of a mesh material's programs (M108.1, mesh_morph.glsl: "<program>_morph") are kept as twin text and
+    // made by Assets::morph_program on the first draw of a morphed mesh that needs one: a game without morph targets never compiles them
+    // (the mesh fragment stage is big). A twin without them has none: the parts keep their base shape (the draw says so once).
+    std::vector<std::pair<int, Json>> morphTwin;
+    for (int i = 0; kind == MaterialKind::Mesh && !full && i < int(names.size()); ++i) {
+        const std::string name = std::string(names[i]) + "_morph";
+        if (!programs[i].shader.id || programsJson == twin.end() || !programsJson->is_object() ||
+            !programsJson->contains(name))
+            continue;
+        morphTwin.emplace_back(morph_program_slot(i), std::move(programsJson->at(name)));
+    }
     for (MaterialProgram& old : m.programs)
         if (old.shader.id) gpu_.destroy_shader(old.shader);
     std::copy(std::begin(programs), std::end(programs), std::begin(m.programs));
+    m.morphTwin = std::move(morphTwin);
+    m.morphTried = 0;
     m.kind = kind;
     m.lighting = lighting;
     m.alphaMode = alphaMode;
@@ -1011,6 +1024,31 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
     m.images = std::move(images);
     std::copy(std::begin(workgroup), std::end(workgroup), std::begin(m.workgroup));
     return {};
+}
+
+const MaterialProgram* Assets::morph_program(MaterialAsset& m, int slot) {
+    if (slot < kProgMeshMorph || slot > kProgPrepassSkinMorph) return nullptr;
+    MaterialProgram& program = m.programs[slot];
+    if (program.shader.id) return &program;  // made before, or the engine's clip material (renderer_clip.cpp)
+    const unsigned bit = 1u << (slot - kProgMeshMorph);
+    auto it = std::find_if(m.morphTwin.begin(), m.morphTwin.end(), [&](const auto& e) { return e.first == slot; });
+    if (it == m.morphTwin.end() || (m.morphTried & bit) != 0 || !gpu_.has_device()) return nullptr;
+    m.morphTried |= bit;  // a driver that rejects it is told once, not asked every frame
+    std::vector<std::string> textureNames;
+    for (const MaterialTextureDef& t : m.textures) textureNames.push_back(t.name);
+    const std::string name = std::string(material_program_names(MaterialKind::Mesh)[slot - kProgMeshMorph]) + "_morph";
+    Result<MaterialProgram> made =
+        make_material_program(gpu_.device(), m.path + " " + name, it->second, nullptr, &textureNames);
+    it->second = Json();  // the twin text is not needed any more, made or not
+    if (!made.ok()) {
+        FA_WARN("render",
+                "the morph target program '{}' of material '{}' could not be made: the meshes with morph targets keep "
+                "their base shape where this program draws them ({})",
+                name, m.path, made.error().message);
+        return nullptr;
+    }
+    program = *made;
+    return &program;
 }
 
 void Assets::build_material(MaterialAsset& m) {

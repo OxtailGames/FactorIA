@@ -778,8 +778,10 @@ enum MaterialProgramId : int {
     // materials only, on first use; a material of the tooling has none (its twin has no such program), so the engine's gbuffer program draws it.
     kProgGbuffer,
     // The morph target variants (M108.1, morph.h) of the six programs above, in their order: made by the engine for its alphaMode "clip"
-    // material (renderer_clip.cpp, mesh_clip.glsl) only; a material of the tooling has none (its twin has no such program), so its parts are
-    // drawn in their base shape (one warning, Renderer::Impl::warnedMorphMaterial). morph_program_slot() names them.
+    // material (renderer_clip.cpp, mesh_clip.glsl), and for a material of the tooling from the "<program>_morph" programs of its twin
+    // (mesh_morph.glsl; Assets::morph_program makes them on first use; the shadow ones only where the material has shadow programs). A mode
+    // "full" material, or a twin without them, has none: its parts are drawn in their base shape (one warning,
+    // Renderer::Impl::warnedMorphMaterial). morph_program_slot() names them.
     kProgMeshMorph,
     kProgMeshSkinMorph,
     kProgShadowMorph,
@@ -913,6 +915,10 @@ struct MaterialAsset {
     std::vector<MaterialTextureDef> textures;  // in the order of the twin's "textures" (views 6+i, samplers 2+i)
     MaterialProgram programs
         [kMaxMaterialPrograms];  // by MaterialProgramId for a mesh material; a sprite one: quad, quad_plain; a sky one: sky; a post one: post
+    // The morph target variants of a mesh material (M108.1, kProgMeshMorph ..): the twin's programs by slot until Assets::morph_program
+    // makes the first draw's (the shader is not compiled before a morphed mesh needs it), and the slots it has tried (bit slot - kProgMeshMorph).
+    std::vector<std::pair<int, Json>> morphTwin;
+    unsigned morphTried = 0;
     bool ok = false;                         // false = drawn with the error material
     std::string error;                       // the last build error (kept while an older good build still draws)
     int generation = 0;                      // counts successful builds
@@ -1388,6 +1394,10 @@ public:
     // A custom material (a *.material.json), built on first use; never null. A material that failed to build has ok == false
     // (the failure is in report() and logged once) and is drawn with the error material.
     MaterialAsset* material(const std::string& path);
+    // The morph target variant (M108.1) in slot `slot` (kProgMeshMorph .. kProgPrepassSkinMorph) of a mesh material, made on first use;
+    // null when the material has none (a twin without them, mode "full") or the driver rejected it (said once). The clip material's
+    // are made with it (renderer_clip.cpp).
+    const MaterialProgram* morph_program(MaterialAsset& m, int slot);
     // The material a 2D item (Sprite.material and the other components with `material`) draws with, for the params in
     // `overrides` (the component's materialParams): the use shared by every item with the same values, or an error use
     // when the material did not build or is not of kind "sprite" (one warning). An empty path gives an empty ref. Call

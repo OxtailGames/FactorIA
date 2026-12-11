@@ -49,8 +49,12 @@ Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests 
   right after the current one and `fa_skin_info.z` points at it (-1 = the same weights), so the prepass's previous position is
   the current one moved by the difference of the two blends (`fa_morph_prev_shift`). An entity whose weights went back to 0 is
   drawn by the morph programs once more (`fill_prev_models` sets `SceneMesh::morph` from the history) with an empty current header.
-  Base shape with one warning (`warnedMorphMaterial`): a part with a custom (tooling) material, whose programs have no morph
-  variant, and a draw placed by mesh buffers. Base shape without one: `model.bake_impostor` (its CPU rasterizer reads the model's base positions, no
+  A custom (tooling) mesh material has the variants too: its twin lists `<program>_morph` (`shaders_generate.cpp`, the template includes
+  `mesh_morph.glsl`), `Assets::morph_program` makes the GPU shader of a slot on the first draw that needs it (the twin text waits in
+  `MaterialAsset::morphTwin`; a rejected one is told once and the part keeps its base shape in that pass), and the draw takes it from
+  `programs[morph_program_slot(slot)]` like the clip material's; the shadow variants exist where the material has its own shadow
+  programs, else the engine's morph shadow program casts it. A draw placed by mesh buffers blends too (the header is per entity and
+  part). Base shape with one warning (`warnedMorphMaterial`): a part whose material has no variant (mode "full", a program the driver rejected). Base shape without one: a lightmapped item, a terrain's or an impostor's own G-buffer program, `model.bake_impostor` (its CPU rasterizer reads the model's base positions, no
   weights; the card drawn past `impostorDistance`, `ImpostorRenderer::make_item`, blends nothing) and the ray-tracing scene. A
   blending entity drops its lightmap (`render_scene`, like a skinned one). The runtime fills an empty `MorphWeights.names` from `Renderer::mesh_morph_targets` once the model has loaded
   (`Engine::Impl::draw`, after the frame).

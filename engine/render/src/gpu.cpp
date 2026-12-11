@@ -775,7 +775,7 @@ gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool 
                                  gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c, bool morph) {
     lod = lod && !shader.id;  // a custom material has no variant: its alphaMode "clip" program dithers
     a2c = a2c && shader.id && !blended && format.samples > 1;
-    morph = morph && !shader.id;  // the engine's programs only (a custom material's morph variants are not made yet)
+    morph = morph && !shader.id;  // the engine's programs only (a material's morph variant comes as its own `shader`)
     PipelineKey key{0x200u | (blended ? 1u : 0u) | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (glass ? 8u : 0u) |
                         (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u) | (morph ? 0x40u : 0u),
                     shader.id};
