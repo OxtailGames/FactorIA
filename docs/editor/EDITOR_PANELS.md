@@ -312,7 +312,7 @@ checks that the playhead moves, fades the top layer in and out with the Intense 
 ## Dialogue panel
 
 View > Dialogue opens the Dialogue panel; double-clicking a `*.dialogue` in the Project panel opens that file in it. It edits ONE dialogue at a
-time as text (the format is [DIALOGUE.md](../DIALOGUE.md)); the flow graph and playing from a node come later. It docks next to Animation or the Console the
+time as text and as a flow graph, and plays it from any node (the format is [DIALOGUE.md](../DIALOGUE.md)). It docks next to Animation or the Console the
 first time.
 
 - **Text.** The file with the colours of its syntax (comments, `@` lines, node headers and names, speakers, `#tags`, `*` choices and their `[if ...]`
@@ -338,6 +338,29 @@ first time.
 - **The file changes on disk.** The panel looks at the file twice a second. With no unsaved edits it takes the new text; with edits it keeps them and
   shows "This file changed on disk while you were editing it" with **Reload from disk** (drops your edits) and **Keep mine** (your next Save writes over
   the file). A deleted file is noted and Save writes it again. Undoing a Save while the buffer has edits raises the same question.
+- **Views.** The toolbar's **Text | Graph | Split** buttons choose what the body shows: the text, the graph, or both side by side (the text on the
+  left, about 42%). The Nodes / Issues column only shows in Text and Graph when the panel is wider than about 560 pixels.
+- **Graph.** One box per node: its name (the start node has a START tag), the first lines of its text, how many lines and choices it has and a badge
+  with its errors and warnings (red or yellow). A link is drawn for every `-> target` jump, every choice's target and every divert, labelled with the
+  choice text or the condition it sits under; a link to a node that does not exist is red and ends in a "missing: name" stub. `-> end` is not a link. The
+  boxes are laid out in layers from the start node (a node nobody reaches goes after them). The layout is kept stable: a node keeps its cell while the text
+  changes (the key is the node name; renaming a node keeps its place), and the layout is only computed again when the parsed text changes, not every
+  frame. Wheel zooms, dragging the background pans, **Fit** shows everything, a box off screen is not drawn (500 nodes stay smooth).
+  A click on a box puts the text cursor on its node (in Graph the jump is made as soon as the text is drawn, in Split at once); selecting text in a node
+  outlines its box in gold. **Auto layout** (asks first) forgets every place you set.
+- **Places you set.** Dragging a box pins it where you drop it. Pinned places win over the automatic layout and are saved in a sidecar the panel
+  owns, `.factoria/dialogue-layout/<path of the file, / as __>.json` (for `assets/dialogue/elder.dialogue`: `assets__dialogue__elder.dialogue.json`,
+  format `factoria.dialogue.layout/1`, node name -> x, y). It is never written into the `.dialogue` text, `.factoria/` is not versioned, and a place of a
+  node that no longer exists is simply ignored. The box's context menu has **Reset its place**.
+- **Play from this node.** The context menu of a box (**Play from this node**) and the toolbar's **Play** (the node under the text cursor, or the start
+  node) open a preview pane at the bottom of the panel. It runs a dialogue runner on the CURRENT buffer, the unsaved edits included, on a private world: no
+  game has to run, and neither the scene, the play session nor the editor's undo stack is touched. The pane shows each line (speaker, text, tags) and the
+  choices as buttons (a disabled one shows its reason); **Continue**, a choice, **Restart** (from the same node, with the variables typed before), **Stop** and
+  **Close**. The variables table (typed: number, switch, text) lists every `@var` and the variables the run sets; editing one while the conversation runs
+  changes it at once (and marks it), editing one while it does not run is the value the next start begins with. The nodes the run visited are
+  outlined in green in the graph, the current one in orange and the links it took are thick and orange. The log keeps the last 400 entries. A runner
+  error (a condition that divides by zero, for example) ends the preview with its message, line and column and a **Go to line N** button that puts the
+  text cursor there. When the text changes after Play the pane says the run uses an older text; Restart plays the new one.
 
 Unsaved text is not lost silently: closing the editor asks (the "Unsaved changes" window names the dialogue and its Save and quit saves it, Discard
 and quit drops it), and so does a switch to another project or the welcome screen (Save and continue, Discard and continue, Cancel). Opening the
@@ -350,4 +373,4 @@ mark appears on that line and column after the typing stops, nothing is written 
 inserts four spaces, saves (the id is written, the bytes keep their mark and CRLF, one undo step that undo and redo reverse byte for byte), changes the
 file on disk (a clean buffer reloads; an edited one raises the question: Reload from disk takes the file's text, Keep mine keeps the edits),
 opens the open file again with edits (they stay), holds a project switch while the buffer has edits and cancels it, saves with Ctrl+S in the text (one undo step, the scene
-untouched), deletes the file (Save writes it again), saves a file that mixes LF and CRLF without an edit (one kind of line end afterwards), and makes a file with New.
+untouched), deletes the file (Save writes it again), saves a file that mixes LF and CRLF without an edit (one kind of line end afterwards), and makes a file with New. It also toggles Graph (a box per node, the start node marked, a link for the choice and the jump back), clicks a box (the text cursor goes to its node), drags a box (the place is saved in the sidecar and the text file is untouched), toggles Split (a click on a box puts the cursor in the text field), plays from the cursor's node, continues, chooses, changes a variable while it runs and before a Restart, stops, restarts and closes the preview, and plays a text whose condition divides by zero (the pane shows the line and **Go to line** moves the cursor).
