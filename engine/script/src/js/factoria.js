@@ -827,6 +827,15 @@
       if (!rect || typeof rect !== "object") throw new Error(`tilemap.copy(rect) expects {col, row, w, h}, got ${inspect(rect)}`);
       return fa.call("tilemap.copy", Object.assign({ id: N.idOf(this.$h), rect }, tileLayerOption(options))).block;
     }
+    // Rule layers (Tilemap.rules): the commands tilemap.apply_rules and tilemap.check_rules. applyRules(rect?) dresses the map from
+    // its logic layer (rect {col, row, w, h}, default the whole map) and returns {region, changed, outputs: [{target, id, changed,
+    // previous, changes, changesTruncated}]}; checkRules() returns {ok, errors, warnings, semantic, issues: [{severity, pointer, rule, message}]}.
+    applyRules(rect) {
+      if (rect !== undefined && (!rect || typeof rect !== "object"))
+        throw new Error(`tilemap.applyRules(rect?) expects {col, row, w, h} or nothing, got ${inspect(rect)}`);
+      return fa.call("tilemap.apply_rules", Object.assign({ id: N.idOf(this.$h) }, rect ? { rect } : {}));
+    }
+    checkRules() { return fa.call("tilemap.check_rules", { id: N.idOf(this.$h) }); }
     // The logic layer (Tilemap.logic): 0..65535, 0 = empty or no layer.
     logicAt(col, row) {
       if (typeof col !== "number" || typeof row !== "number") throw new Error(`tilemap.logicAt(col, row) expects two cell numbers, got ${inspect(col)}, ${inspect(row)}`);

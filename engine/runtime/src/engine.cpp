@@ -926,6 +926,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::ScriptsFixedUpdate);
             scripts.fixed_update(fdt);
         }
+        // Rule layers (Tilemap.rules): the logic cells the scripts just wrote are dressed now, so this step's physics (which reads the
+        // tiles when it starts) collides with the new tiles. A Tilemap without rules costs one test.
+        tileRules.update(world);
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
@@ -2209,6 +2212,7 @@ std::string Engine::load_scene_json_now(const Json& scene, std::string_view sour
                                                                 : (err.empty() ? "scene load failed" : err);
 }
 World& Engine::world() { return impl_->world; }
+int Engine::update_tile_rules() { return impl_->tileRules.update(impl_->world); }
 Input& Engine::input() { return impl_->input; }
 Audio& Engine::audio() { return impl_->audio; }
 Physics& Engine::physics() { return impl_->physics; }

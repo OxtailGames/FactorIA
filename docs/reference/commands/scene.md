@@ -509,6 +509,23 @@ Capabilities: read, state
 | `weight` | number | no | set: the new weight 0..1. add: the amount to add (may be negative). smooth: how far toward the neighbours' average, 0..1 (default 0.5). |
 | `mode` | string ["set","add","smooth"] | no | How the weight is applied. Default "set". |
 
+## `tilemap.apply_rules` (modifies state)
+
+Not released yet (on main after 0.55.0).
+
+Dress a Tilemap from its logic layer: evaluate Tilemap.rules over the whole map or a rectangle.
+
+Capabilities: read, state
+
+Evaluates the rules (Tilemap.rules, docs/ai-guide/AI_GUIDE_TILEMAPS.md "Rule layers") of the Tilemap on entity `id` over its logic layer (Tilemap.logic) and writes the tiles they choose into the output layers: the Tilemap itself (rules with no `target`) and the child or sibling Tilemap entities the rules name by `target`. Every cell of `rect` ({col, row, w, h}, clipped to the map; default the whole map) on each output layer is rewritten, so a cell no rule writes becomes empty (-1): hand-painted tiles on an output layer last only until the next evaluation around them. The result is deterministic: the same logic and rules give the same tiles on every run. With `auto` rules the engine does this by itself around every logic edit (each fixed step, before physics, and in the editor); call this to dress a map once, to re-dress it after changing the rules with auto off, or from a script. Refuses a Tilemap whose tiles or logic are not width x height cells, rules that do not parse (the message starts with the JSON pointer) and a `target` that is no child or sibling Tilemap (with did-you-mean); nothing is written then. Example: tilemap.apply_rules {"id":"map","rect":{"col":0,"row":0,"w":8,"h":8}}
+
+Changes the RUNNING world only (scene.save keeps it). Returns {id, region: {col, row, w, h}, changed, outputs: [{target, id, changed, previous: [{col, row, tile}], changes: [{col, row, from, to}] (the first 200), changesTruncated}]}: one output per layer the rules write, `previous` holds the OLD tile of every cell that changed in the shape tilemap.set_tiles takes as `cells`, so calling it with the layer's `id` restores that layer exactly. Script form: `entity.tilemap.applyRules(rect?)`.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id (or name) of the entity that has the Tilemap with the rules. |
+| `rect` | object | no | The cells to evaluate, clipped to the map. Default: the whole map. |
+
 ## `tilemap.cell_at`
 
 Since 0.3.0.
@@ -540,6 +557,54 @@ Returns {id, col, row, x, y} for the Tilemap on entity `id`: the world position 
 | `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
 | `col` | integer | yes | Tile column, 0 = leftmost. |
 | `row` | integer | yes | Tile row, 0 = TOP row. |
+
+## `tilemap.check_rules`
+
+Not released yet (on main after 0.55.0).
+
+Check the rules of a Tilemap: what is wrong in them and what they never do.
+
+Capabilities: read
+
+Reads Tilemap.rules of the entity `id` and lists every problem as {severity, pointer, rule, message, hint}: the shape problems parsing finds (an unknown key or value name with did-you-mean, a pattern that is not N x N, a weight count that does not match the tiles, ...), then, when the rules parse, what only the map shows: a `target` that is no child or sibling Tilemap (error, with did-you-mean), a tile outside the tileset (error), a stamp anchor outside the stamp (error), a pattern that asks for a value no cell of the logic layer holds (warning), a rule an earlier `stop` rule hides (warning) and a rule that matches no cell of the current map (warning, a hint: edit the logic and it may). `pointer` is relative to the component ("/rules/rules/3/pattern/1") and `rule` is the rule's name. Read only: it writes nothing. Returns {id, ok (no errors), errors, warnings, issues}; `semantic` is false when only the shape checks ran because the rules do not parse or the map's tiles or logic are not width x height cells (an issue says which). Script form: `entity.tilemap.checkRules()`. Example: tilemap.check_rules {"id":"map"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id (or name) of the entity that has the Tilemap with the rules. |
+
+## `tilemap.copy`
+
+Not released yet (on main after 0.55.0).
+
+Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere.
+
+Capabilities: read
+
+Returns {id, layer, block: {w, h, tiles}} for the cells of `rect` ({col, row, w, h}) of the Tilemap on entity `id`: `tiles` has w*h values, row 0 first, with the tile flip bits kept. Cells outside the map read as -1 (tiles) or 0 (logic). `layer` is "tiles" (default) or "logic". Read only. Note that a -1 in a block is left alone when stamped, so a copied empty cell does not clear its target. Script form: `entity.tilemap.copy(rect)`. Example: tilemap.copy {"id":"map","rect":{"col":0,"row":0,"w":3,"h":3}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
+| `layer` | string ["tiles","logic"] | no | "tiles" (default) or "logic". |
+| `rect` | object | yes | The rectangle to read. |
+
+## `tilemap.fill` (modifies state)
+
+Not released yet (on main after 0.55.0).
+
+Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value.
+
+Capabilities: read, state
+
+Sets cells of the Tilemap on entity `id` to `value`: either every cell of `rect` ({col, row, w, h}, clipped to the map; the cells outside are counted in `outside`) or, with `flood` ({col, row, diagonal?}), the region of cells that hold the same value as that start cell, connected by edges (or also by corners with `diagonal`). Give `rect` or `flood`, not both. `layer` is "tiles" (default; value = tileset index plus optional flip bits, -1 = empty) or "logic" (0..65535). A flood over 4,000,000 cells is refused and writes nothing. Returns {id, layer, changed, outside, previous}; `previous` is the list tilemap.set_tiles takes as `cells` to undo it. RUNNING world only. Script form: `entity.tilemap.fill(value, {rect})` / `fill(value, {flood})`. Example: tilemap.fill {"id":"map","value":3,"flood":{"col":4,"row":4}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
+| `layer` | string ["tiles","logic"] | no | "tiles" (default) or "logic". |
+| `value` | integer | yes | Tile index plus optional flip bits (-1 = empty), or the logic value 0..65535. |
+| `rect` | object | no | The rectangle to fill, clipped to the map. |
+| `flood` | object | no | Flood fill from this cell. |
 
 ## `tilemap.generate` (modifies state)
 
@@ -702,6 +767,43 @@ Writes tile `tile` (a tileset index plus optional flip flags, or -1 for empty) a
 | `col` | integer | yes | Tile column, 0 = leftmost. |
 | `row` | integer | yes | Tile row, 0 = TOP row. |
 | `tile` | integer | yes | Tileset index (plus optional flip flags, see Tilemap.tiles), or -1 to empty the cell. |
+
+## `tilemap.set_tiles` (modifies state)
+
+Not released yet (on main after 0.55.0).
+
+Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values.
+
+Capabilities: read, state
+
+Writes every {col, row, tile} of `cells` into the Tilemap on entity `id` (0-based, row 0 = TOP row) in the order given, in place, through the same write as tilemap.set_tile, so 2D physics, navigation and the tile rules see it. `layer` is "tiles" (default; `tile` is a tileset index plus optional flip bits, or -1 for empty) or "logic" (`tile` is the logic value 0..65535). Cells outside the map are skipped and counted in `outside`; a value that is not valid writes nothing. Returns {id, layer, changed, outside, previous}: `previous` lists {col, row, tile} with the OLD value of every cell that changed, so tilemap.set_tiles with `cells` = `previous` (same layer) restores them exactly. It changes the RUNNING world only (scene.save keeps it). Script form: `entity.tilemap.setTiles(cells)`. Example: tilemap.set_tiles {"id":"map","cells":[{"col":1,"row":2,"tile":5},{"col":2,"row":2,"tile":5}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
+| `layer` | string ["tiles","logic"] | no | What the cells hold: "tiles" (default) or "logic" (the logic layer, values 0..65535). |
+| `cells` | array | yes | The cells to write, in order. |
+
+## `tilemap.stamp` (modifies state)
+
+Not released yet (on main after 0.55.0).
+
+Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated.
+
+Capabilities: read, state
+
+Writes `block` ({w, h, tiles: [w*h values, row 0 first]}) with its top-left corner at (`col`, `row`) of the Tilemap on entity `id`. A -1 in the block leaves that cell as it is (as in a rule stamp). The block is first turned `rotate` degrees clockwise (0, 90, 180, 270) and then mirrored by `flipX` / `flipY`; on the tiles layer each tile's own flip bits are turned with it (a 90 degree turn is transpose + flip), so a rotated stamp looks like the same picture turned. The stamped block is h x w for 90 and 270. Cells outside the map are clipped and counted in `outside`. `layer` is "tiles" (default) or "logic" (the block then holds logic values 0..65535; only its layout is turned). Returns {id, layer, changed, outside, previous} like tilemap.set_tiles. tilemap.copy returns the `block` shape. RUNNING world only. Script form: `entity.tilemap.stamp(col, row, block, options)`. Example: tilemap.stamp {"id":"map","col":3,"row":2,"block":{"w":2,"h":1,"tiles":[7,8]},"rotate":90}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Id (or name) of the entity that has the Tilemap. |
+| `layer` | string ["tiles","logic"] | no | "tiles" (default) or "logic". |
+| `col` | integer | yes | Column of the block's top-left cell. |
+| `row` | integer | yes | Row of the block's top-left cell. |
+| `block` | object | yes | The block to write (the shape tilemap.copy returns). |
+| `flipX` | boolean | no | Mirror the block left-right after turning it. |
+| `flipY` | boolean | no | Mirror the block top-bottom after turning it. |
+| `rotate` | integer [0,90,180,270] | no | Clockwise turn of the block in degrees (default 0). |
 
 ## `tilemap.terrains`
 
