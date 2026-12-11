@@ -502,7 +502,9 @@ struct PreparedMesh {
 // `limits`: the project's importLimits for the pictures inside the model (fa/core/import_limits.h). `limitRefusal`, when
 // given, is set true when the model was refused by one of them (is_import_limit_error), false otherwise.
 bool decode_gltf(const std::string& path, const std::uint8_t* data, std::size_t size, PreparedMesh& out,
-                 std::string& error, const ImportLimits& limits = {}, bool* limitRefusal = nullptr);
+                 std::string& error, const ImportLimits& limits = {}, bool* limitRefusal = nullptr,
+                 bool readMorphs = true);
+// `readMorphs` false: the morph targets are not read (no allocation, no limit count; a caller that wants vertices and indices only).
 // A texture file's bytes -> a prepared texture (any thread). `ktx2Format`: ktx2_target_format() of the main thread. `srgbMips`: the
 // texture will be made as an sRGB image (a linear scene, Gpu::texture_format of the main thread): its mips average in linear light.
 Result<PreparedTexture> decode_texture_file(const std::string& key, const std::string& file, const std::uint8_t* data,

@@ -61,7 +61,7 @@ Result<Gathered> gather(const std::string& meshName) {
                                   bytes.error().hint);
             PreparedMesh prepared;
             std::string error;
-            if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error))
+            if (!decode_gltf(path, bytes->data(), bytes->size(), prepared, error, {}, nullptr, false))
                 return make_error(std::format("lightmap geometry of '{}': {}", meshName, error),
                                   "Fix the model (see the error above) or give the entity another mesh.");
             for (PreparedPart& p : prepared.parts) {

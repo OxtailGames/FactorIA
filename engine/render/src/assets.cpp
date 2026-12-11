@@ -559,6 +559,27 @@ std::shared_ptr<const MorphData> read_morphs(const cgltf_primitive& prim, std::s
     md->vertices = int(vertexCount);
     md->defaultWeights = defaults;
     const std::size_t per = vertexCount * 3;
+    // read_primitive normalises the transformed base normal and tangent; the deltas of those two are divided by the same length
+    // per vertex, so a blend stays consistent under a node scale (a missing base attribute is generated unit length: factor 1).
+    const cgltf_accessor *baseNrm = nullptr, *baseTng = nullptr;
+    for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
+        const cgltf_attribute& at = prim.attributes[a];
+        if (at.type == cgltf_attribute_type_normal && at.index == 0) baseNrm = at.data;
+        if (at.type == cgltf_attribute_type_tangent && at.index == 0 && at.data->type == cgltf_type_vec4)
+            baseTng = at.data;
+    }
+    auto inverse_length = [&](const cgltf_accessor* base, bool isNormal, std::size_t i) {
+        if (!base || i >= base->count) return 1.0f;
+        float v[4] = {0, 0, 0, 1};
+        if (isNormal) {
+            v[1] = 1;
+            gltf_read_vec3(base, i, v);
+        } else {
+            cgltf_accessor_read_float(base, i, v, 4);
+        }
+        const float len = length((isNormal ? normalMat : world).transform_dir({v[0], v[1], v[2]}));
+        return len > 1e-20f ? 1.0f / len : 1.0f;
+    };
     md->positions.assign(per * std::size_t(targets), 0.0f);
     std::vector<float> tmp(per);
     for (int t = 0; t < targets; ++t) {
@@ -584,7 +605,8 @@ std::shared_ptr<const MorphData> read_morphs(const cgltf_primitive& prim, std::s
             const Mat4& m = isNrm ? normalMat : world;
             float* out = dst.data() + per * std::size_t(t);
             for (std::size_t i = 0; i < vertexCount; ++i) {
-                const Vec3 d = m.transform_dir({tmp[i * 3], tmp[i * 3 + 1], tmp[i * 3 + 2]});
+                Vec3 d = m.transform_dir({tmp[i * 3], tmp[i * 3 + 1], tmp[i * 3 + 2]});
+                if (!isPos) d = d * inverse_length(isNrm ? baseNrm : baseTng, isNrm, i);
                 out[i * 3] = d.x;
                 out[i * 3 + 1] = d.y;
                 out[i * 3 + 2] = d.z;
@@ -597,7 +619,7 @@ std::shared_ptr<const MorphData> read_morphs(const cgltf_primitive& prim, std::s
 }  // namespace
 
 bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t size, PreparedMesh& out,
-                 std::string& error, const ImportLimits& limits, bool* limitRefusal) {
+                 std::string& error, const ImportLimits& limits, bool* limitRefusal, bool readMorphs) {
     if (limitRefusal) *limitRefusal = false;
     if (auto fit = gltf_check_limits(bytes, size, path, limits);
         !fit) {  // the counts the file declares, before cgltf reads them
@@ -668,7 +690,7 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
                 if (prim.attributes[a].type == cgltf_attribute_type_texcoord && prim.attributes[a].index == 0)
                     part.material.hasUv = true;
             }
-            if (prim.targets_count > 0) {
+            if (readMorphs && prim.targets_count > 0) {
                 const std::string what = std::format("{}: mesh '{}'", path, node.mesh->name ? node.mesh->name : "?");
                 // All primitives of a mesh share its target list (glTF), the first primitive's count is the mesh's.
                 const cgltf_size meshTargets = node.mesh->primitives[0].targets_count;

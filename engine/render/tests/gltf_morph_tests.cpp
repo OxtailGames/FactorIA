@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "fa/core/json.h"
+#include "fa/scene/gltf_mesh.h"
 #include "morph.h"
 #include "render_internal.h"
 
@@ -20,7 +21,8 @@ struct Glb {
     std::vector<std::uint8_t> bin;
     Json accessors = Json::array(), views = Json::array();
 
-    int add(const void* data, std::size_t bytes, int componentType, std::size_t count, const char* type, bool target = true) {
+    int add(const void* data, std::size_t bytes, int componentType, std::size_t count, const char* type,
+            bool target = true) {
         while (bin.size() % 4) bin.push_back(0);
         Json view = {{"buffer", 0}, {"byteOffset", bin.size()}, {"byteLength", bytes}};
         if (target) view["target"] = 34962;
@@ -108,20 +110,24 @@ TEST_CASE("morph import: names, default weights (the node overrides the mesh) an
     CHECK(m.morphNames == std::vector<std::string>{"smile", "blink"});
 }
 
-TEST_CASE("morph import: deltas follow the node transform (positions and tangents by its 3x3, normals by the normal matrix)") {
+namespace {
+// One triangle with base normal (0.6, 0, 0.8) and tangent (0.6, 0, 0.8, 1), a normal delta (0, 0, 1) and a tangent delta (1, 0, 0),
+// placed by a node of scale `s` (no rotation). The vertices are normalised after the transform, so the deltas must be divided by
+// the same length: the base is unit, and the delta is what the blend adds to the unit base.
+void check_scaled_deltas(const float s[3]) {
     Glb g;
-    const int pos = g.floats(kTri), nrm = g.floats(kBaseNormals);
+    const int pos = g.floats(kTri);
+    const std::vector<float> n = {0.6f, 0, 0.8f, 0.6f, 0, 0.8f, 0.6f, 0, 0.8f};
+    const std::vector<float> t = {0.6f, 0, 0.8f, 1, 0.6f, 0, 0.8f, 1, 0.6f, 0, 0.8f, 1};
+    const int nrm = g.floats(n), tng = g.floats(t, "VEC4", 4);
     const int dp = g.floats({1, 0, 0, 1, 0, 0, 1, 0, 0}), dn = g.floats({0, 0, 1, 0, 0, 1, 0, 0, 1});
     const int dt = g.floats({1, 0, 0, 1, 0, 0, 1, 0, 0});
-    Json prim = {{"attributes", {{"POSITION", pos}, {"NORMAL", nrm}}},
+    Json prim = {{"attributes", {{"POSITION", pos}, {"NORMAL", nrm}, {"TANGENT", tng}}},
                  {"targets", targets_json({Json{{"POSITION", dp}, {"NORMAL", dn}, {"TANGENT", dt}}})}};
-    // Scale (2, 1, 1), rotated 90 degrees about Y (quaternion 0, sin45, 0, cos45), translated: x maps to -z, z to x.
-    const double h = std::sqrt(0.5);
     Json doc = {{"scene", 0},
                 {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
                 {"nodes", Json::array({Json{{"mesh", 0},
-                                            {"scale", Json::array({2, 1, 1})},
-                                            {"rotation", Json::array({0, h, 0, h})},
+                                            {"scale", Json::array({s[0], s[1], s[2]})},
                                             {"translation", Json::array({10, 20, 30})}}})},
                 {"meshes", Json::array({Json{{"primitives", Json::array({prim})}}})}};
     fa::render::PreparedMesh m;
@@ -131,13 +137,68 @@ TEST_CASE("morph import: deltas follow the node transform (positions and tangent
     CHECK(md.hasNormals);
     CHECK(md.hasTangents);
     CHECK(md.names == std::vector<std::string>{"target0"});
-    // Position delta (1,0,0): scaled to (2,0,0) then rotated: x -> -z, so (0,0,-2); no translation.
-    CHECK(md.positions[0] == doctest::Approx(0.0f).epsilon(1e-4).scale(1.0));
-    CHECK(md.positions[2] == doctest::Approx(-2.0f).epsilon(1e-4));
-    // Normal delta (0,0,1) through the inverse transpose of S then R: z is not scaled, rotated z -> x: (1,0,0).
-    CHECK(md.normals[0] == doctest::Approx(1.0f).epsilon(1e-4));
-    CHECK(std::fabs(md.normals[2]) < 1e-4f);
-    CHECK(md.tangents[2] == doctest::Approx(-2.0f).epsilon(1e-4));
+    // Positions: the 3x3 of the node, no translation.
+    CHECK(md.positions[0] == doctest::Approx(s[0]).epsilon(1e-4));
+    // Normals: the normal matrix (1/s) then the length of the transformed base normal.
+    const float nx = 0.6f / s[0], nz = 0.8f / s[2];
+    const float nl = std::sqrt(nx * nx + nz * nz);
+    CHECK(md.normals[2] == doctest::Approx((1.0f / s[2]) / nl).epsilon(1e-4));
+    CHECK(std::fabs(md.normals[0]) < 1e-5f);
+    // The unit base plus the delta stays on the side of the real normal: the transformed base normal is nx/nl, nz/nl.
+    CHECK(m.parts[0].verts[0].nx == doctest::Approx(nx / nl).epsilon(1e-4));
+    // Tangents: the 3x3 of the node, then the length of the transformed base tangent.
+    const float tx = 0.6f * s[0], tz = 0.8f * s[2];
+    const float tl = std::sqrt(tx * tx + tz * tz);
+    CHECK(md.tangents[0] == doctest::Approx(s[0] / tl).epsilon(1e-4));
+    CHECK(m.parts[0].verts[0].tx == doctest::Approx(tx / tl).epsilon(1e-4));
+}
+}  // namespace
+
+TEST_CASE("morph import: normal and tangent deltas follow the node transform and its normalisation (uniform scale)") {
+    const float big[3] = {100, 100, 100}, small[3] = {0.01f, 0.01f, 0.01f};
+    check_scaled_deltas(big);
+    check_scaled_deltas(small);
+}
+
+TEST_CASE(
+    "morph import: normal and tangent deltas follow the node transform and its normalisation (non-uniform scale)") {
+    const float s[3] = {2, 1, 5};
+    check_scaled_deltas(s);
+}
+
+TEST_CASE("morph import: the editable-mesh path ignores the targets and says so") {
+    Glb g;
+    const int pos = g.floats(kTri);
+    const int d = g.floats({1, 0, 0, 1, 0, 0, 1, 0, 0});
+    Json prim = {{"attributes", {{"POSITION", pos}}}, {"targets", targets_json({Json{{"POSITION", d}}})}};
+    Json doc = {{"scene", 0},
+                {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
+                {"nodes", Json::array({Json{{"mesh", 0}}})},
+                {"meshes", Json::array({Json{{"primitives", Json::array({prim})}}})}};
+    auto r = read_gltf_mesh_bytes(g.build(doc), "assets/m.glb");
+    REQUIRE(r.ok());
+    bool said = false;
+    for (const auto& w : r->warnings) said = said || w.find("morph targets") != std::string::npos;
+    CHECK(said);
+}
+
+TEST_CASE("morph import: readMorphs false skips the targets (the lightmap geometry reads vertices only)") {
+    Glb g;
+    const int pos = g.floats(kTri);
+    const int d = g.floats({1, 0, 0, 1, 0, 0, 1, 0, 0});
+    Json prim = {{"attributes", {{"POSITION", pos}}}, {"targets", targets_json({Json{{"POSITION", d}}})}};
+    Json doc = {{"scene", 0},
+                {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
+                {"nodes", Json::array({Json{{"mesh", 0}}})},
+                {"meshes", Json::array({Json{{"primitives", Json::array({prim})}}})}};
+    const auto bytes = g.build(doc);
+    fa::render::PreparedMesh m;
+    std::string error;
+    REQUIRE_MESSAGE(fa::render::decode_gltf("assets/m.glb", bytes.data(), bytes.size(), m, error, {}, nullptr, false),
+                    error);
+    REQUIRE(m.parts.size() == 1);
+    CHECK_FALSE(m.parts[0].morph);
+    CHECK(m.morphNames.empty());
 }
 
 TEST_CASE("morph import: a sparse target is unpacked onto its zero base") {
@@ -151,9 +212,10 @@ TEST_CASE("morph import: a sparse target is unpacked onto its zero base") {
     Json sparse = {{"componentType", 5126},
                    {"count", 3},
                    {"type", "VEC3"},
-                   {"sparse", {{"count", 1},
-                               {"indices", {{"bufferView", g.accessors[idxView]["bufferView"]}, {"componentType", 5123}}},
-                               {"values", {{"bufferView", g.accessors[valView]["bufferView"]}}}}}};
+                   {"sparse",
+                    {{"count", 1},
+                     {"indices", {{"bufferView", g.accessors[idxView]["bufferView"]}, {"componentType", 5123}}},
+                     {"values", {{"bufferView", g.accessors[valView]["bufferView"]}}}}}};
     g.accessors.push_back(sparse);
     const int sp = int(g.accessors.size()) - 1;
     Json prim = {{"attributes", {{"POSITION", pos}}}, {"targets", targets_json({Json{{"POSITION", sp}}})}};
@@ -226,7 +288,8 @@ TEST_CASE("morph import: primitives that disagree on their target count are refu
     Glb g;
     const int pos = g.floats(kTri);
     const int d = g.floats({1, 0, 0, 1, 0, 0, 1, 0, 0});
-    Json a = {{"attributes", {{"POSITION", pos}}}, {"targets", targets_json({Json{{"POSITION", d}}, Json{{"POSITION", d}}})}};
+    Json a = {{"attributes", {{"POSITION", pos}}},
+              {"targets", targets_json({Json{{"POSITION", d}}, Json{{"POSITION", d}}})}};
     Json b = {{"attributes", {{"POSITION", pos}}}, {"targets", targets_json({Json{{"POSITION", d}}})}};
     Json doc = {{"scene", 0},
                 {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
