@@ -1023,6 +1023,11 @@ public:
     bool tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     bool tilemap_stroke_active() const;
+    // The tileset palette in the panel (tilemap_palette.cpp): the picture cut into tiles to click and drag on, the flips of the current
+    // pick and the terrain brushes; and for the logic layer the list of the named values.
+    void draw_tilemap_palette(const Tilemap& tm);
+    void draw_tilemap_logic_palette(const Tilemap& tm);
+    void tilemap_palette_use_brush();
     void tilemap_stroke_begin(Entity e, CellPos at);
     void tilemap_stroke_end();
     void tilemap_stroke_cancel();

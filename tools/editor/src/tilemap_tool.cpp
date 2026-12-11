@@ -589,13 +589,6 @@ void cell_screen(const ViewMap& map, const Tilemap& tm, const Mat4& m, int col, 
     for (int i = 0; i < 4; ++i) out[i] = map.to_screen(m.transform_point(Vec3{corners[i].x, corners[i].y, 0.0f}));
 }
 
-ImU32 logic_colour(int value, int alpha) {
-    const float hue = std::fmod(float(value) * 0.137f, 1.0f);
-    ImVec4 c;
-    ImGui::ColorConvertHSVtoRGB(hue, 0.6f, 0.95f, c.x, c.y, c.z);
-    return IM_COL32(int(c.x * 255), int(c.y * 255), int(c.z * 255), alpha);
-}
-
 }  // namespace
 
 void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
@@ -639,7 +632,7 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         cell_screen(map, *tm, m, c.col, c.row, q);
         if (!outlineOnly) {
             if (logic) {
-                dl->AddConvexPolyFilled(q, 4, v == 0 ? IM_COL32(255, 100, 100, 90) : logic_colour(v, 130));
+                dl->AddConvexPolyFilled(q, 4, v == 0 ? IM_COL32(255, 100, 100, 90) : ImU32(tilemap_logic_colour(v, 130)));
             } else if (v < 0) {
                 dl->AddConvexPolyFilled(q, 4, IM_COL32(255, 100, 100, 90));  // an eraser: the cells that will empty
             } else if (tex) {
@@ -898,73 +891,9 @@ void Editor::draw_tilemap_tool_panel() {
     // ---- the current tile or logic value
     ImGui::SeparatorText(logic ? "Logic value" : "Tile");
     if (logic) {
-        const std::vector<std::pair<int, std::string>> names = tilemap_logic_names(tm->rules);
-        const std::string current = tilemap_logic_name(tm->rules, t.logicValue);
-        ImGui::SetNextItemWidth(200);
-        const std::string shown = t.logicValue == 0 ? std::string("0 (empty)") : std::to_string(t.logicValue) + (current.empty() ? "" : " " + current);
-        if (ImGui::BeginCombo("value", shown.c_str())) {
-            if (ImGui::Selectable("0 (empty)", t.logicValue == 0)) t.logicValue = 0;
-            for (const auto& [v, name] : names)
-                if (ImGui::Selectable((std::to_string(v) + " " + name).c_str(), t.logicValue == v)) t.logicValue = v;
-            ImGui::EndCombo();
-        }
-        at_track("tilemap:logicvalue");
-        ImGui::SetItemTooltip("The names come from Tilemap.rules.values. 0 is empty.");
-        ImGui::SetNextItemWidth(120);
-        ImGui::InputInt("number", &t.logicValue);
-        t.logicValue = std::clamp(t.logicValue, 0, 65535);
-        at_track("tilemap:logicnumber");
+        draw_tilemap_logic_palette(*tm);
     } else {
-        const TextureEntry* tex = tm->tileset.empty() ? nullptr : texture_for(tm->tileset);
-        const int count = tex ? tileset_tile_count(*tm, tex->w, tex->h) : 0;
-        int index = tile_index(t.tile);
-        ImGui::SetNextItemWidth(120);
-        if (ImGui::InputInt("tile index", &index)) {
-            index = std::max(index, 0);
-            if (count > 0) index = std::min(index, count - 1);
-            t.tile = index | tile_flags(t.tile);
-        }
-        at_track("tilemap:tile");
-        ImGui::SetItemTooltip("Index of the tile in the tileset (0 = the first, row by row). The palette of the tileset comes "
-                              "with its own panel; until then the picker and this field choose the tile.");
-        if (count > 0) ImGui::TextDisabled("The tileset has %d tiles.", count);
-        bool fx = (t.tile & kTileFlipX) != 0, fy = (t.tile & kTileFlipY) != 0, tr = (t.tile & kTileTranspose) != 0;
-        auto flag = [&](const char* label, bool& v, int bit, const char* id) {
-            if (ImGui::Checkbox(label, &v)) t.tile = v ? (t.tile | bit) : (t.tile & ~bit);
-            at_track(id);
-        };
-        flag("flip X", fx, kTileFlipX, "tilemap:flipx");
-        ImGui::SameLine();
-        flag("flip Y", fy, kTileFlipY, "tilemap:flipy");
-        ImGui::SameLine();
-        flag("transpose", tr, kTileTranspose, "tilemap:transpose");
-        ImGui::SetItemTooltip("R, X and Y with the mouse over the viewport turn and mirror the current tile.");
-        // The tile as it will be drawn.
-        if (tex && tm->tileSize.x > 0 && tm->tileSize.y > 0) {
-            const int columns = tileset_columns(*tm, tex->w);
-            if (columns > 0 && tex->w > 0 && tex->h > 0) {
-                const float px = float(tm->margin) + float(index % columns) * (tm->tileSize.x + float(tm->spacing));
-                const float py = float(tm->margin) + float(index / columns) * (tm->tileSize.y + float(tm->spacing));
-                Vec2 uv[4];
-                tilemap_tile_quad_uv(t.tile, Vec2{px / float(tex->w), py / float(tex->h)},
-                                     Vec2{(px + tm->tileSize.x) / float(tex->w), (py + tm->tileSize.y) / float(tex->h)}, uv);
-                const float side = 56.0f;
-                const ImVec2 p0 = ImGui::GetCursorScreenPos();
-                ImGui::Dummy(ImVec2(side, side));
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                dl->AddRectFilled(p0, ImVec2(p0.x + side, p0.y + side), IM_COL32(40, 40, 46, 255));
-                dl->AddImageQuad(ImTextureRef(ImTextureID(ui::texture_from_view(tex->view, true))), p0,
-                                 ImVec2(p0.x + side, p0.y), ImVec2(p0.x + side, p0.y + side), ImVec2(p0.x, p0.y + side),
-                                 ImVec2(uv[0].x, uv[0].y), ImVec2(uv[1].x, uv[1].y), ImVec2(uv[2].x, uv[2].y),
-                                 ImVec2(uv[3].x, uv[3].y));
-                dl->AddRect(p0, ImVec2(p0.x + side, p0.y + side), IM_COL32(120, 120, 130, 255));
-                at_track("tilemap:preview");
-            }
-        } else if (!tm->tileset.empty()) {
-            ImGui::TextDisabled("The tileset image '%s' cannot be read.", tm->tileset.c_str());
-        } else {
-            ImGui::TextDisabled("This Tilemap has no tileset image yet (Tilemap.tileset).");
-        }
+        draw_tilemap_palette(*tm);  // the tileset picture to click on, the flips of the pick, the terrain brushes
     }
 
     // ---- the stamp
