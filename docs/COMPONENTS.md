@@ -4726,6 +4726,27 @@ Without `table`: every *.table.json under assets/ with its name, file, row count
 |---|---|---|---|
 | `table` | string | no | A table's name. Without it: every table of the project. |
 
+## data
+
+### `data.move_column` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Change the order of the columns.
+
+Capabilities: read, writeProject
+
+Moves the column `column` to the position `to` (0 is the first; the id column stays there, so it is 1 or more) or right after the column `after`: give one of them. Only the order of the schema changes (the columns of the editor, the CSV and the rows of `data.get`); a computed column must stay after the computed columns it reads. Result: {path, column, index, undo}. Example: data.move_column {"table":"items","column":"weight","after":"id"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The column to move. |
+| `to` | integer | no | Its new position, counted from 0; at least 1. |
+| `after` | string | no | The column it goes after. |
+
+## game
+
 ### `data.query`
 
 Not released yet (on main after 0.54.0).
