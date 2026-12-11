@@ -1458,8 +1458,8 @@ struct Animator {
     AnimatorRuntime rt;
 };
 
-// The weights of the morph targets (blend shapes) of the model on this entity (M108). `names` (a JSON array of strings) are the targets of the model, in model
-// order; `weights[i]` belongs to `names[i]`. The Animator writes it when a clip has weight tracks; a script or a game may set it.
+// The weights of the morph targets (blend shapes) of the model on this entity (M108). `names` (a JSON array of strings) are targets of the model by name, empty
+// = the model's own order (the engine never fills it); `weights[i]` belongs to `names[i]`. The Animator writes it when a clip has weight tracks; a script or a game may set it.
 struct MorphWeights {
     Json names = Json::array();  // array of strings
     ArrayF32 weights;

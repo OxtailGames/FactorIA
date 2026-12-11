@@ -416,7 +416,7 @@ struct MeshAsset {
     std::uint64_t geometryVersion = 0;
     std::vector<std::string> untraced;  // as TextureAsset::untraced (its parts' textures are reported after it)
     // The morph target names of the model (M108.1): the union of its parts' MorphData::names, first seen first; empty without targets.
-    // What MorphWeights.names is filled with (Renderer::mesh_morph_targets), and what its weights follow while the names are empty.
+    // What the weights of a MorphWeights whose names are empty follow (renderer_draw.cpp, upload_skin_palettes).
     Json morphNames = Json::array();
     std::unique_ptr<MeshLightmap>
         lightmap;  // built by Assets::lightmap_use for a mesh a manifest lists; dropped when the mesh reloads

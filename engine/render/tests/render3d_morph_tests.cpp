@@ -56,7 +56,7 @@ render::PreparedMesh morph_quad(std::vector<float> defaults, bool normals, bool 
     part.material.hasUv = true;
     if (skinned) {
         part.skinIndex = 0;
-            for (int i = 0; i < 4; ++i) part.skin.push_back(render::SkinVertex{{0, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
+        for (int i = 0; i < 4; ++i) part.skin.push_back(render::SkinVertex{{0, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}});
     }
     auto d = std::make_shared<render::MorphData>();
     d->names = {"up", "right", "far"};
@@ -66,8 +66,8 @@ render::PreparedMesh morph_quad(std::vector<float> defaults, bool normals, bool 
     d->hasTangents = tangents;
     d->positions.assign(std::size_t(3 * 4 * 3), 0.0f);
     const auto at = [](int target, int vertex, int c) { return std::size_t((target * 4 + vertex) * 3 + c); };
-    d->positions[at(0, 2, 1)] = d->positions[at(0, 3, 1)] = 1.0f;  // up
-    d->positions[at(1, 1, 0)] = d->positions[at(1, 2, 0)] = 1.0f;  // right
+    d->positions[at(0, 2, 1)] = d->positions[at(0, 3, 1)] = 1.0f;   // up
+    d->positions[at(1, 1, 0)] = d->positions[at(1, 2, 0)] = 1.0f;   // right
     for (int v = 0; v < 4; ++v) d->positions[at(2, v, 0)] = 10.0f;  // far
     if (normals) d->normals.assign(d->positions.size(), 0.0f);
     if (tangents) d->tangents.assign(d->positions.size(), 0.0f);
@@ -222,8 +222,6 @@ TEST_CASE("3D morph targets: weights 0, 1 and 0.5 blend the shape; an all-zero e
     CHECK(mesh->parts[0].morphTargets == 3);
     CHECK(mesh->parts[0].morphFlags == kMorphFlagNormals);
     CHECK(mesh->morphNames == Json::array({"up", "right", "far"}));
-    CHECK(g.renderer.mesh_morph_targets("assets/morph_quad.gltf") == Json::array({"up", "right", "far"}));
-    CHECK(g.renderer.mesh_morph_targets("assets/not_loaded.gltf") == Json::array());
 
     World w;
     morph_scene(w);
@@ -277,11 +275,9 @@ TEST_CASE("3D morph targets: MorphWeights by name in any order, the mesh's defau
     set_weights(w, q, Json::array(), {1.0f});
     CHECK(diff_images(byModelOrder, g.render(w), 1.0f / 255.0f).meanError < 1e-5);
     // NaN and infinity count as 0.
-    set_weights(w, q, Json::array({"right", "up"}),
-                {std::numeric_limits<float>::quiet_NaN(), 1.0f});
+    set_weights(w, q, Json::array({"right", "up"}), {std::numeric_limits<float>::quiet_NaN(), 1.0f});
     CHECK(diff_images(byModelOrder, g.render(w), 1.0f / 255.0f).meanError < 1e-5);
-    set_weights(w, q, Json::array({"right", "up", "far"}),
-                {0.0f, 1.0f, std::numeric_limits<float>::infinity()});
+    set_weights(w, q, Json::array({"right", "up", "far"}), {0.0f, 1.0f, std::numeric_limits<float>::infinity()});
     CHECK(diff_images(byModelOrder, g.render(w), 1.0f / 255.0f).meanError < 1e-5);
     // No MorphWeights: the mesh's own default weights (this quad's are up = 1).
     w.remove<MorphWeights>(q);
