@@ -349,14 +349,14 @@ first time.
   A click on a box puts the text cursor on its node (in Graph the jump is made as soon as the text is drawn, in Split at once); selecting text in a node
   outlines its box in gold. **Auto layout** (asks first) forgets every place you set.
 - **Places you set.** Dragging a box pins it where you drop it. Pinned places win over the automatic layout and are saved in a sidecar the panel
-  owns, `.factoria/dialogue-layout/<path of the file, / as __>.json` (for `assets/dialogue/elder.dialogue`: `assets__dialogue__elder.dialogue.json`,
-  format `factoria.dialogue.layout/1`, node name -> x, y). It is never written into the `.dialogue` text, `.factoria/` is not versioned, and a place of a
-  node that no longer exists is simply ignored. The box's context menu has **Reset its place**.
+  owns, `.factoria/dialogue-layout/<path of the file>.json` (`/` becomes `__`, `_` becomes `_u` and a character Windows refuses `_` and its two hex digits, so two paths never share a file; for `assets/dialogue/elder.dialogue`: `assets__dialogue__elder.dialogue.json`,
+  format `factoria.dialogue.layout/1`, node name -> x, y). It is never written into the `.dialogue` text, `.factoria/` is not versioned, and the place of a
+  node that does not exist now (commented out, renamed away) stays in the file, so it is back when the node is. A sidecar that is not valid is ignored with a note. The box's context menu has **Reset its place**.
 - **Play from this node.** The context menu of a box (**Play from this node**) and the toolbar's **Play** (the node under the text cursor, or the start
   node) open a preview pane at the bottom of the panel. It runs a dialogue runner on the CURRENT buffer, the unsaved edits included, on a private world: no
   game has to run, and neither the scene, the play session nor the editor's undo stack is touched. The pane shows each line (speaker, text, tags) and the
   choices as buttons (a disabled one shows its reason); **Continue**, a choice, **Restart** (from the same node, with the variables typed before), **Stop** and
-  **Close**. The variables table (typed: number, switch, text) lists every `@var` and the variables the run sets; editing one while the conversation runs
+  **Close**. The variables table (typed: number, switch, text) lists every variable declared with `@var` (the only ones a conversation can use: a `set` of an undeclared one is an error); editing one while the conversation runs
   changes it at once (and marks it), editing one while it does not run is the value the next start begins with. The nodes the run visited are
   outlined in green in the graph, the current one in orange and the links it took are thick and orange. The log keeps the last 400 entries. A runner
   error (a condition that divides by zero, for example) ends the preview with its message, line and column and a **Go to line N** button that puts the

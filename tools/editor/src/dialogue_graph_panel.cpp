@@ -22,12 +22,14 @@ namespace fa::editor {
 namespace {
 
 constexpr float kMinZoom = 0.15f, kMaxZoom = 2.5f;
-constexpr float kStubW = 150.0f, kStubH = 24.0f, kStubGap = 70.0f;  // the "missing" box of a link whose node does not exist
+constexpr float kStubW = 150.0f, kStubH = 24.0f,
+                kStubGap = 70.0f;  // the "missing" box of a link whose node does not exist
 
 float clampf(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
 
 struct Colors {
-    ImU32 box, title, border, text, textDim, link, linkLit, linkMissing, selected, visited, current, start, error, warning;
+    ImU32 box, title, border, text, textDim, link, linkLit, linkMissing, selected, visited, current, start, error,
+        warning;
 };
 
 Colors make_colors() {
@@ -68,15 +70,17 @@ void Editor::dialogue_graph_sync() {
     if (!m.is_open()) return;
     if (g.synced && g.syncedPath == m.path() && g.syncedRevision == m.parsed_revision()) return;
     const DialogueDoc& doc = m.doc();
-    if (!g.synced || g.syncedPath != m.path()) {  // a document the graph has not seen: its dragged places come from the sidecar
+    if (!g.synced ||
+        g.syncedPath != m.path()) {  // a document the graph has not seen: its dragged places come from the sidecar
         g.layout.clear();
         const std::string side = dialogue_layout_path(m.path());
         if (fs::exists(side)) {
             auto text = fs::read_text(side);
-            Json json = text.ok() ? Json::parse(*text, nullptr, false) : Json();
-            auto pins = json.is_discarded() ? Result<std::map<std::string, DialoguePoint>>(make_error(
-                                                  side + " is not valid JSON.", "Delete it: the boxes are laid out again."))
-                                            : dialogue_layout_from_json(json);
+            Json json = text.ok() ? parse_json_lenient(*text) : Json(Json::value_t::discarded);
+            auto pins = json.is_discarded()
+                            ? Result<std::map<std::string, DialoguePoint>>(
+                                  make_error(side + " is not valid JSON.", "Delete it: the boxes are laid out again."))
+                            : dialogue_layout_from_json(json);
             if (pins.ok())
                 g.layout.set_pins(*pins);
             else
@@ -139,8 +143,8 @@ void Editor::dialogue_play(const std::string& node) {
     u.previewSeen = ~std::uint64_t(0);
     u.preview->start(node);
     if (m.errors() > 0)
-        u.note = std::format("Playing a text with {} error{}: the preview plays what the parser understood.", m.errors(),
-                             m.errors() == 1 ? "" : "s");
+        u.note = std::format("Playing a text with {} error{}: the preview plays what the parser understood.",
+                             m.errors(), m.errors() == 1 ? "" : "s");
 }
 
 // ------------------------------------------------------------------------------------------------------------ graph --
@@ -153,13 +157,14 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
     const int n = std::min(lay.node_count(), int(nodes.size()));
     const bool playing = u.previewOpen && u.preview;
 
-    ImGui::BeginChild("##dlggraph", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginChild("##dlggraph", size, ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     // ---- the row above the canvas
     bool fitAll = ImGui::Button("Fit");
     at_track("dlg:graph:fit");
     ImGui::SetItemTooltip("Zoom to show every box");
     ImGui::SameLine();
-    const bool hasPins = !lay.pins().empty();
+    const bool hasPins = lay.has_pins();
     ImGui::BeginDisabled(!hasPins);
     if (ImGui::Button("Auto layout")) ImGui::OpenPopup("Reset the box places?");
     ImGui::EndDisabled();
@@ -167,8 +172,8 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
     ImGui::SetItemTooltip("Forget the places you dragged and lay every box out again (asks first)");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Reset the box places?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Forget the %d place%s you set by dragging and lay every box out again?", int(lay.pins().size()),
-                    lay.pins().size() == 1 ? "" : "s");
+        ImGui::Text("Forget the %d place%s you set by dragging and lay every box out again?", int(lay.pin_count()),
+                    lay.pin_count() == 1 ? "" : "s");
         if (ImGui::Button("Reset")) {
             lay.clear();
             lay.update(m.doc(), g.links);
@@ -231,8 +236,12 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
         g.viewSet = true;
         g.fitRequested = false;
     }
-    auto to_screen = [&](float wx, float wy) { return ImVec2(p0.x + g.panX + wx * g.zoom, p0.y + g.panY + wy * g.zoom); };
-    auto to_world = [&](ImVec2 s) { return DialoguePoint{(s.x - p0.x - g.panX) / g.zoom, (s.y - p0.y - g.panY) / g.zoom}; };
+    auto to_screen = [&](float wx, float wy) {
+        return ImVec2(p0.x + g.panX + wx * g.zoom, p0.y + g.panY + wy * g.zoom);
+    };
+    auto to_world = [&](ImVec2 s) {
+        return DialoguePoint{(s.x - p0.x - g.panX) / g.zoom, (s.y - p0.y - g.panY) / g.zoom};
+    };
 
     // zoom with the wheel around the mouse
     if (hovered && io.MouseWheel != 0.0f) {
@@ -298,7 +307,8 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
         if (l.from < 0 || l.from >= n) continue;
         const DialoguePoint a = lay.position(l.from);
         const int cnt = std::max(1, g.outCount[std::size_t(l.from)]);
-        const float yOff = clampf(bh * 0.5f + (float(g.linkOrdinal[li]) - float(cnt - 1) * 0.5f) * 9.0f, 14.0f, bh - 14.0f);
+        const float yOff =
+            clampf(bh * 0.5f + (float(g.linkOrdinal[li]) - float(cnt - 1) * 0.5f) * 9.0f, 14.0f, bh - 14.0f);
         float ex, ey;
         if (l.dangling) {
             ex = a.x + bw + kStubGap;
@@ -321,7 +331,8 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
         const ImU32 lc = l.dangling ? col.linkMissing : walked ? col.linkLit : col.link;
         dl->AddBezierCubic(s, c1, c2, e, lc, clampf((walked ? 3.0f : 1.6f) * g.zoom, 1.0f, 4.0f));
         const float as = clampf(7.0f * g.zoom, 4.0f, 12.0f);
-        dl->AddTriangleFilled(ImVec2(e.x, e.y), ImVec2(e.x - as, e.y - as * 0.5f), ImVec2(e.x - as, e.y + as * 0.5f), lc);
+        dl->AddTriangleFilled(ImVec2(e.x, e.y), ImVec2(e.x - as, e.y - as * 0.5f), ImVec2(e.x - as, e.y + as * 0.5f),
+                              lc);
         if (l.dangling) {  // the stub the link points at
             const ImVec2 sa = to_screen(ex, ey - kStubH * 0.5f), sb = to_screen(ex + kStubW, ey + kStubH * 0.5f);
             dl->AddRectFilled(sa, sb, IM_COL32(120, 30, 30, 90), 4.0f * g.zoom);
@@ -337,7 +348,8 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
             const std::string label = dialogue_clip(l.label, 26);
             const ImVec2 mid = bezier_mid(s, c1, c2, e);
             const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, 10000.0f, 0.0f, label.c_str());
-            dl->AddRectFilled(ImVec2(mid.x - 3.0f, mid.y - ts.y * 0.5f - 1.0f), ImVec2(mid.x + ts.x + 3.0f, mid.y + ts.y * 0.5f + 1.0f),
+            dl->AddRectFilled(ImVec2(mid.x - 3.0f, mid.y - ts.y * 0.5f - 1.0f),
+                              ImVec2(mid.x + ts.x + 3.0f, mid.y + ts.y * 0.5f + 1.0f),
                               ImGui::GetColorU32(ImGuiCol_ChildBg, 0.85f), 3.0f);
             add_text(dl, fs, ImVec2(mid.x, mid.y - ts.y * 0.5f), l.dangling ? col.linkMissing : col.textDim, label);
         }
@@ -390,8 +402,8 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
                     add_text(dl, fs, ImVec2(a.x + pad, y), col.textDim, line);
                     y += lineH;
                 }
-                std::string foot = std::format("{} line{}, {} choice{}", sum.lines, sum.lines == 1 ? "" : "s", sum.choices,
-                                               sum.choices == 1 ? "" : "s");
+                std::string foot = std::format("{} line{}, {} choice{}", sum.lines, sum.lines == 1 ? "" : "s",
+                                               sum.choices, sum.choices == 1 ? "" : "s");
                 if (sum.ends) foot += ", ends";
                 add_text(dl, fs * 0.9f, ImVec2(a.x + pad, b.y - lineH - pad * 0.4f), col.textDim, foot);
             }
@@ -400,7 +412,8 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
         if (isStart) {  // a short arrow into the start node
             const ImVec2 t(a.x, a.y + titleH * 0.5f);
             dl->AddLine(ImVec2(t.x - 22.0f * g.zoom, t.y), t, col.start, 2.0f);
-            dl->AddTriangleFilled(t, ImVec2(t.x - 7.0f * g.zoom, t.y - 4.0f * g.zoom), ImVec2(t.x - 7.0f * g.zoom, t.y + 4.0f * g.zoom), col.start);
+            dl->AddTriangleFilled(t, ImVec2(t.x - 7.0f * g.zoom, t.y - 4.0f * g.zoom),
+                                  ImVec2(t.x - 7.0f * g.zoom, t.y + 4.0f * g.zoom), col.start);
         }
         if (here)
             dl->AddRect(a, b, col.current, round, 0, 3.5f);
@@ -448,6 +461,7 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
 void Editor::draw_dialogue_preview(ImVec2 size) {
     DialogueUi& u = dialogue_;
     DialogueModel& m = u.model;
+    if (!u.preview) return;
     DialoguePreview& pv = *u.preview;
     ImGui::BeginChild("##dlgpreview", size, ImGuiChildFlags_Borders);
     // ---- the header: where it started, where it is, and the buttons that act on the whole conversation
@@ -480,7 +494,8 @@ void Editor::draw_dialogue_preview(ImVec2 size) {
         ImGui::SameLine();
         ImGui::TextDisabled("The text changed since this started: Restart plays the new text.");
     }
-    if (!pv.error().empty() && pv.transcript().empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", pv.error().c_str());
+    if (!pv.error().empty() && pv.transcript().empty())
+        ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", pv.error().c_str());
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float varsW = std::clamp(avail.x * 0.34f, 180.0f, 380.0f);
@@ -516,7 +531,8 @@ void Editor::draw_dialogue_preview(ImVec2 size) {
                         dialogue_jump(line, dialogue_error_column(e.text, m.line_view(line - 1)));
                     }
                     at_track("dlg:pv:goto");
-                    ImGui::SetItemTooltip("Put the text cursor on the line the runner names (the text may have changed since)");
+                    ImGui::SetItemTooltip(
+                        "Put the text cursor on the line the runner names (the text may have changed since)");
                     ImGui::PopID();
                 }
                 break;
@@ -551,7 +567,8 @@ void Editor::draw_dialogue_preview(ImVec2 size) {
     if (vars.empty()) {
         ImGui::TextDisabled("This dialogue declares no variables (@var name = value).");
     } else {
-        ImGui::TextDisabled(pv.running() ? "Variables (live: edits change them now)" : "Variables (first values of the next start)");
+        ImGui::TextDisabled(pv.running() ? "Variables (live: edits change them now)"
+                                         : "Variables (first values of the next start)");
         if (ImGui::BeginTable("##pvvartable", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.4f);
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.6f);
@@ -570,7 +587,8 @@ void Editor::draw_dialogue_preview(ImVec2 size) {
                 ImGui::TableNextColumn();
                 ImGui::PushID(v.name.c_str());
                 ImGui::SetNextItemWidth(-1.0f);
-                const ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
+                const ImGuiInputTextFlags flags =
+                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
                 if (v.kind == ExprValue::Kind::Number) {
                     double d = v.value.is_number() ? v.value.get<double>() : 0.0;
                     if (ImGui::InputDouble("##value", &d, 0.0, 0.0, "%.15g", flags)) pv.set_variable(v.name, d);
@@ -579,7 +597,8 @@ void Editor::draw_dialogue_preview(ImVec2 size) {
                     if (ImGui::Checkbox("##value", &b)) pv.set_variable(v.name, b);
                 } else {
                     std::string& buf = u.varEdit[v.name];
-                    if (ImGui::GetActiveID() != ImGui::GetID("##value")) buf = v.value.is_string() ? v.value.get<std::string>() : std::string();
+                    if (ImGui::GetActiveID() != ImGui::GetID("##value"))
+                        buf = v.value.is_string() ? v.value.get<std::string>() : std::string();
                     if (ImGui::InputText("##value", &buf, flags)) pv.set_variable(v.name, buf);
                 }
                 at_track("dlg:pv:var:" + v.name);
@@ -588,7 +607,8 @@ void Editor::draw_dialogue_preview(ImVec2 size) {
             ImGui::EndTable();
         }
     }
-    if (!pv.error().empty() && !pv.transcript().empty() && pv.transcript().back().kind != DialoguePreview::Entry::Kind::Error)
+    if (!pv.error().empty() && !pv.transcript().empty() &&
+        pv.transcript().back().kind != DialoguePreview::Entry::Kind::Error)
         ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", pv.error().c_str());
     ImGui::EndChild();
     ImGui::EndChild();

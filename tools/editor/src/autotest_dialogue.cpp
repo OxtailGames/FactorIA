@@ -67,6 +67,8 @@ void Editor::at_section_D3(AtScript& at) {
 
     step(2, [this, d, project_file, rel, sample] {
         stop();
+        std::error_code ec;  // a sidecar a run before this one left would put the boxes elsewhere
+        std::filesystem::remove_all(std::filesystem::path(project_file(".factoria/dialogue-layout")), ec);
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         write_file(project_file(rel), sample);

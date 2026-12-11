@@ -48,7 +48,7 @@ public:
     struct Var {
         std::string name;
         ExprValue::Kind kind = ExprValue::Kind::Number;
-        Json value;       // now (while playing) or at the start (before)
+        Json value;            // now (while playing) or at the start (before)
         bool changed = false;  // this step changed it
     };
 
@@ -66,8 +66,8 @@ public:
     // does not exist or the runner fails at once; a failing conversation ends and shows the error.
     bool start(const std::string& node);
     bool restart() { return start(startedAt_); }
-    bool advance();           // Continue: from a line to the next
-    bool choose(int index);   // an option of choices() by its index; a disabled one is refused with its reason
+    bool advance();          // Continue: from a line to the next
+    bool choose(int index);  // an option of choices() by its index; a disabled one is refused with its reason
     void stop();
     // Sets a variable: the first value of the next start when no conversation runs, else the value now. The value must be of the
     // variable's kind.
@@ -79,7 +79,9 @@ public:
     const std::string& node() const { return node_; }  // the node the conversation is in
     const std::string& started_at() const { return startedAt_; }
     const std::vector<Entry>& transcript() const { return transcript_; }
-    std::uint64_t pushed() const { return pushed_; }  // entries ever added (the transcript drops the oldest: its size does not tell)
+    std::uint64_t pushed() const {
+        return pushed_;
+    }  // entries ever added (the transcript drops the oldest: its size does not tell)
     // The line shown now (state Line), the options shown now (state Choices).
     const Entry* current_line() const { return state_ == State::Line ? &lastLine_ : nullptr; }
     const std::vector<Choice>& choices() const { return choices_; }
@@ -94,11 +96,10 @@ public:
     bool traversed(const std::string& from, const std::string& to) const { return edges_.count({from, to}) != 0; }
 
 private:
-    void ready();
-    void absorb();                                // takes the events of the last call
-    void refresh();                               // state, options and variables from the runner
+    void absorb();                                 // takes the events of the last call
+    void refresh();                                // state, options and variables from the runner
     bool finish_call(const Result<void>& result);  // the common end of start / advance / choose
-    void rebuild_variables();  // the table shows the first values of the next start
+    void rebuild_variables();                      // the table shows the first values of the next start
     void push(Entry e);
 
     std::unique_ptr<World> world_;

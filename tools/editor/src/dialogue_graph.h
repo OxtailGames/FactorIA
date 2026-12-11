@@ -43,10 +43,11 @@ std::vector<DialogueLink> dialogue_links(const DialogueDoc& doc);
 
 // ---------------------------------------------------------------------------------------------------------------------- boxes --
 struct DialogueNodeSummary {
-    std::vector<std::string> preview;  // the first spoken lines ("elder: Hello..."), else the first choices ("* Buy a map")
-    int lines = 0;                     // spoken lines, nested blocks included
-    int choices = 0;                   // options of every choice list
-    bool ends = false;                 // the node has `end` or `-> end`
+    std::vector<std::string>
+        preview;        // the first spoken lines ("elder: Hello..."), else the first choices ("* Buy a map")
+    int lines = 0;      // spoken lines, nested blocks included
+    int choices = 0;    // options of every choice list
+    bool ends = false;  // the node has `end` or `-> end`
 };
 constexpr int kDialoguePreviewLines = 3;
 DialogueNodeSummary dialogue_node_summary(const DialogueNode& node);
@@ -61,8 +62,9 @@ struct DialoguePoint {
 
 class DialogueLayout {
 public:
-    static constexpr float kBoxW = 230.0f, kBoxH = 118.0f;  // every box has this size, so culling and hit tests are arithmetic
-    static constexpr float kColW = 310.0f, kRowH = 150.0f;   // the grid of the automatic places
+    static constexpr float kBoxW = 230.0f,
+                           kBoxH = 118.0f;  // every box has this size, so culling and hit tests are arithmetic
+    static constexpr float kColW = 310.0f, kRowH = 150.0f;  // the grid of the automatic places
 
     // The positions the user chose (from the sidecar), by node key. They win over automatic places, also for nodes that are placed
     // already.
@@ -79,8 +81,11 @@ public:
     // The user dragged a box: it is pinned there (positions are whole numbers).
     void move(int node, DialoguePoint to);
     void unpin(int node);  // forgets the pin; the node gets an automatic place at the next update()
-    // The pins of the nodes that exist now (what the sidecar holds).
+    // Every pin, also those of nodes that do not exist now (a node commented out keeps its place for when it comes back): what the
+    // sidecar holds.
     std::map<std::string, DialoguePoint> pins() const;
+    bool has_pins() const { return !pins_.empty(); }
+    std::size_t pin_count() const { return pins_.size(); }
     // True once since the last call when a pin was added, moved or removed (the panel then writes the sidecar).
     bool take_pins_changed();
     // The box that contains the point (the last of them when boxes overlap), or -1.

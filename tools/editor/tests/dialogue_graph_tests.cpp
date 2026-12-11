@@ -104,7 +104,8 @@ TEST_CASE("dialogue graph: a node summary has the first lines, the counts and th
     CHECK(dialogue_clip("\xC3\xA9\xC3\xA9\xC3\xA9", 2) == "\xC3\xA9\xC3\xA9...");  // never cuts a character in two
 }
 
-TEST_CASE("dialogue graph: the layout puts layers from the start node and keeps places across an edit that adds a node") {
+TEST_CASE(
+    "dialogue graph: the layout puts layers from the start node and keeps places across an edit that adds a node") {
     DialogueDoc doc = parse(kDoc);
     DialogueLayout layout;
     layout.update(doc, dialogue_links(doc));
@@ -118,7 +119,8 @@ TEST_CASE("dialogue graph: the layout puts layers from the start node and keeps 
     // No two boxes share a place.
     for (int i = 0; i < 4; ++i)
         for (int j = i + 1; j < 4; ++j)
-            CHECK((before[std::size_t(i)].x != before[std::size_t(j)].x || before[std::size_t(i)].y != before[std::size_t(j)].y));
+            CHECK((before[std::size_t(i)].x != before[std::size_t(j)].x ||
+                   before[std::size_t(i)].y != before[std::size_t(j)].y));
 
     // Edit: a node is added at the end and another is inserted between: the old ones stay.
     std::string text = add_node(kDoc, "extra");
@@ -153,7 +155,8 @@ TEST_CASE("dialogue graph: a renamed node keeps its place and positions from the
     std::string text = kDoc;
     const std::size_t at = text.find("== shop");
     text.replace(at, 7, "== store");
-    for (std::size_t p = text.find("-> shop"); p != std::string::npos; p = text.find("-> shop")) text.replace(p, 7, "-> store");
+    for (std::size_t p = text.find("-> shop"); p != std::string::npos; p = text.find("-> shop"))
+        text.replace(p, 7, "-> store");
     doc = parse(text);
     layout.update(doc, dialogue_links(doc));
     int store = -1;
@@ -172,7 +175,8 @@ TEST_CASE("dialogue graph: a renamed node keeps its place and positions from the
     doc = parse(add_node(text, "extra"));
     layout.update(doc, dialogue_links(doc));
     CHECK(layout.position(0).x == 500.0f);
-    CHECK(layout.pins().size() == 1);  // the pin of a node that does not exist is not kept
+    CHECK(layout.pins().size() == 2);  // the pin of a node that does not exist now is kept: it comes back with the node
+    CHECK(layout.pin_count() == 2);
     // A fresh layout with the pins puts the node there from the start.
     DialogueLayout fresh;
     fresh.set_pins({{"who", DialoguePoint{-80, 300}}});
@@ -221,7 +225,8 @@ TEST_CASE("dialogue graph: 500 nodes lay out with no overlaps") {
 }
 
 TEST_CASE("dialogue graph: the sidecar round-trips, names its path and reports a wrong shape with a pointer") {
-    CHECK(dialogue_layout_path("assets/dialogue/elder.dialogue") == ".factoria/dialogue-layout/assets__dialogue__elder.dialogue.json");
+    CHECK(dialogue_layout_path("assets/dialogue/elder.dialogue") ==
+          ".factoria/dialogue-layout/assets__dialogue__elder.dialogue.json");
     const std::map<std::string, DialoguePoint> pins{{"greeting", {12.0f, -30.0f}}, {"shop", {400.0f, 150.0f}}};
     const Json json = dialogue_layout_to_json("assets/dialogue/elder.dialogue", pins);
     CHECK(json["format"] == kDialogueLayoutFormat);
@@ -245,6 +250,31 @@ TEST_CASE("dialogue graph: the sidecar round-trips, names its path and reports a
 
     CHECK_FALSE(dialogue_layout_from_json(Json::array()).ok());
     CHECK_FALSE(dialogue_layout_from_json(Json::object({{"format", "other/1"}})).ok());
+    // a wrong type anywhere is an error with a pointer, never an exception
+    for (const Json& wrong : {Json(5), Json(nullptr), Json(true), Json::array(), Json::object()}) {
+        auto r = dialogue_layout_from_json(Json::object({{"format", wrong}}));
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("/format") != std::string::npos);
+    }
+    CHECK_FALSE(dialogue_layout_from_json(Json::object({{"nodes", Json::object()}})).ok());
+    const Json fmt = kDialogueLayoutFormat;
+    CHECK_FALSE(dialogue_layout_from_json(Json::object({{"format", fmt}, {"nodes", 5}})).ok());
+    CHECK_FALSE(dialogue_layout_from_json(Json::object({{"format", fmt}, {"nodes", Json::object({{"a", 5}})}})).ok());
+    CHECK_FALSE(
+        dialogue_layout_from_json(
+            Json::object({{"format", fmt}, {"nodes", Json::object({{"a", Json::object({{"x", 1}, {"y", nullptr}})}})}}))
+            .ok());
+    CHECK(dialogue_layout_from_json(Json::object({{"format", fmt}, {"file", 7}}))
+              .ok());  // "file" is informative, never read
+
+    // two different paths never share a file, and the characters a Windows file name refuses are replaced
+    CHECK(dialogue_layout_path("a/b__c.dialogue") != dialogue_layout_path("a__b/c.dialogue"));
+    CHECK(dialogue_layout_path("a_/b.dialogue") != dialogue_layout_path("a/_b.dialogue"));
+    CHECK(dialogue_layout_path("a/b.dialogue") == ".factoria/dialogue-layout/a__b.dialogue.json");
+    CHECK(dialogue_layout_path("a/b_c.dialogue") == ".factoria/dialogue-layout/a__b_uc.dialogue.json");
+    const std::string odd =
+        dialogue_layout_path("x/a:b*c?d\"e<f>g|h.dialogue").substr(std::string(".factoria/dialogue-layout/").size());
+    CHECK(odd.find_first_of(":*?\"<>|/\\") == std::string::npos);
 }
 
 TEST_CASE("dialogue graph: the line and column of a runner error") {
@@ -253,6 +283,11 @@ TEST_CASE("dialogue graph: the line and column of a runner error") {
     CHECK(dialogue_error_line("no position here") == 0);
     CHECK(dialogue_error_column(message, "    if $gold / 0 > 1") == 8);
     CHECK(dialogue_error_column(message, "    something else") == 1);
+    // a column counts characters: a tab is one, a multibyte character is one, and a CRLF line end is not part of the line
+    CHECK(dialogue_error_column(message, "\tif $gold / 0 > 1") == 5);
+    CHECK(dialogue_error_column(message, "if \xC3\xA9\xC3\xA9 $gold / 0 > 1") == 7);
+    CHECK(dialogue_error_column(message, "    if $gold / 0 > 1\r") == 8);
+    CHECK(dialogue_error_column(message, "\t\xE2\x82\xAC if $gold / 0 > 1\r") == 7);
 }
 
 TEST_CASE("dialogue preview: start at a node with variables, choose, see lines and end") {
@@ -309,7 +344,8 @@ TEST_CASE("dialogue preview: start at a node with variables, choose, see lines a
     CHECK(pv.path().size() == 1);
 }
 
-TEST_CASE("dialogue preview: a disabled choice is refused with its reason, a variable set while running changes the list") {
+TEST_CASE(
+    "dialogue preview: a disabled choice is refused with its reason, a variable set while running changes the list") {
     const DialogueDoc doc = parse(kDoc);
     DialoguePreview pv;
     pv.load(doc, "assets/dialogue/elder.dialogue");
@@ -352,7 +388,8 @@ TEST_CASE("dialogue preview: a runner error ends the conversation and names the 
     CHECK(pv.error().find("nowhere") != std::string::npos);
 }
 
-TEST_CASE("dialogue preview: it plays the buffer it was given, not a file, and a new load keeps the values the user set") {
+TEST_CASE(
+    "dialogue preview: it plays the buffer it was given, not a file, and a new load keeps the values the user set") {
     DialoguePreview pv;
     pv.load(parse(kDoc), "assets/dialogue/elder.dialogue");
     REQUIRE(pv.set_variable("gold", 42));

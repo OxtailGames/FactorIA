@@ -15,7 +15,8 @@ using NodeIndex = std::unordered_map<std::string, int>;
 
 NodeIndex index_nodes(const DialogueDoc& doc) {
     NodeIndex index;
-    for (std::size_t i = 0; i < doc.nodes.size(); ++i) index.emplace(doc.nodes[i].name, int(i));  // the first of two equal names
+    for (std::size_t i = 0; i < doc.nodes.size(); ++i)
+        index.emplace(doc.nodes[i].name, int(i));  // the first of two equal names
     return index;
 }
 
@@ -46,8 +47,8 @@ void collect_links(const NodeIndex& index, int from, const std::vector<DialogueS
             case DialogueStmtKind::If:
                 for (std::size_t b = 0; b < s.branches.size(); ++b) {
                     const DialogueBranch& br = s.branches[b];
-                    const std::string text = br.isElse ? std::string("else")
-                                                       : std::string(b == 0 ? "if " : "elif ") + br.cond.source;
+                    const std::string text =
+                        br.isElse ? std::string("else") : std::string(b == 0 ? "if " : "elif ") + br.cond.source;
                     collect_links(index, from, br.body, DialogueLinkKind::Branch, text, out);
                 }
                 break;
@@ -56,7 +57,8 @@ void collect_links(const NodeIndex& index, int from, const std::vector<DialogueS
     }
 }
 
-void summarize(const std::vector<DialogueStmt>& block, DialogueNodeSummary& out, std::vector<std::string>& choiceTexts) {
+void summarize(const std::vector<DialogueStmt>& block, DialogueNodeSummary& out,
+               std::vector<std::string>& choiceTexts) {
     for (const DialogueStmt& s : block) {
         switch (s.kind) {
             case DialogueStmtKind::Line:
@@ -280,12 +282,7 @@ void DialogueLayout::unpin(int node) {
     pinsChanged_ = true;
 }
 
-std::map<std::string, DialoguePoint> DialogueLayout::pins() const {
-    std::map<std::string, DialoguePoint> out;
-    for (const std::string& key : keys_)
-        if (const auto it = pins_.find(key); it != pins_.end()) out[key] = it->second;
-    return out;
-}
+std::map<std::string, DialoguePoint> DialogueLayout::pins() const { return pins_; }
 
 bool DialogueLayout::take_pins_changed() {
     const bool changed = pinsChanged_;
@@ -325,11 +322,21 @@ void DialogueLayout::bounds(float* x0, float* y0, float* x1, float* y1) const {
 
 // ------------------------------------------------------------------------------------------------------------------ sidecar --
 std::string dialogue_layout_path(const std::string& dialoguePath) {
+    // Injective: every '_' of the path is "_u", a separator "__", and a character a file name may not hold on Windows (or a
+    // control character) "_" and two hex digits; so no two paths share a file.
     std::string name;
     for (char c : dialoguePath) {
+        const unsigned char u = static_cast<unsigned char>(c);
         if (c == '/' || c == '\\')
             name += "__";
-        else
+        else if (c == '_')
+            name += "_u";
+        else if (u < 0x20 || u == 0x7f || std::string_view(":*?\"<>|").find(c) != std::string_view::npos) {
+            static const char* hex = "0123456789abcdef";
+            name += '_';
+            name += hex[u >> 4];
+            name += hex[u & 15];
+        } else
             name += c;
     }
     return std::string(".factoria/dialogue-layout/") + name + ".json";
@@ -337,8 +344,7 @@ std::string dialogue_layout_path(const std::string& dialoguePath) {
 
 Json dialogue_layout_to_json(const std::string& dialoguePath, const std::map<std::string, DialoguePoint>& pins) {
     Json nodes = Json::object();
-    for (const auto& [name, p] : pins)
-        nodes[name] = Json::object({{"x", std::lround(p.x)}, {"y", std::lround(p.y)}});
+    for (const auto& [name, p] : pins) nodes[name] = Json::object({{"x", std::lround(p.x)}, {"y", std::lround(p.y)}});
     return Json::object({{"format", kDialogueLayoutFormat}, {"file", dialoguePath}, {"nodes", nodes}});
 }
 
@@ -346,7 +352,8 @@ Result<std::map<std::string, DialoguePoint>> dialogue_layout_from_json(const Jso
     if (!json.is_object())
         return make_error("the layout file is not a JSON object.",
                           "Delete it (.factoria/dialogue-layout/...): the panel lays the nodes out again.");
-    if (json.value("format", std::string()) != kDialogueLayoutFormat)
+    if (!json.contains("format") || !json["format"].is_string() ||
+        json["format"].get_ref<const std::string&>() != kDialogueLayoutFormat)
         return make_error("/format must be \"" + std::string(kDialogueLayoutFormat) + "\".",
                           "Delete the file: the panel lays the nodes out again and writes a new one.");
     std::map<std::string, DialoguePoint> out;

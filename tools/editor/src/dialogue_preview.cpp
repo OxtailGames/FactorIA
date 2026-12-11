@@ -16,7 +16,8 @@ std::string tags_text(const Json& tags) {
     for (auto it = tags.begin(); it != tags.end(); ++it) {
         if (!out.empty()) out += ' ';
         out += "#" + it.key();
-        if (it.value().is_string() && !it.value().get<std::string>().empty()) out += ":" + it.value().get<std::string>();
+        if (it.value().is_string() && !it.value().get<std::string>().empty())
+            out += ":" + it.value().get<std::string>();
     }
     return out;
 }
