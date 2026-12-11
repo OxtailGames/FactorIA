@@ -170,10 +170,16 @@ While the game runs with hot reload on (`factoria run`, the editor's Play), a `*
 or goes away is read again within a quarter of a second, and the game event `data.reloaded` `{table, path}` goes to the
 scripts (`world.on("data.reloaded", (e) => ...)`), so a shop can redraw its list. A version with an error keeps the old
 rows, logs the problems (file, pointer, row, column) and sends no event; the fixed file is read as soon as it is saved.
-Without hot reload a command also reads the file again when its time or size changed (it looks at the file at most once per
-frame, and lists `assets/` for a new table at most once per frame), so a table edited under a running game is seen by a call
-in the next frame either way. A packaged game or an Android one reads its tables from the pack or the APK, which never
-change: there is no reload there and nothing is looked at again.
+Without hot reload a command also reads the file again when its time or size changed. It looks at a table file when the
+frame is another one since the last look or when about 200 ms of real time passed (a cache guard, nothing of the simulation
+reads it), so a call many times in one frame costs one look, a table edited under a running game is seen by a call in the
+next frame, and an engine that does not tick (a headless `factoria call` or an MCP session with no `game_step`) still sees
+an edit within about 200 ms. Listing `assets/` for a new table follows the same rule. A command that reads a table also
+looks at the tables its `row` columns point to (the direct ones, not theirs in turn), because a computed column such as
+`drop.chance` reads them. Code that writes a table file itself calls `Engine::invalidate_data_tables()` afterwards: the next
+read looks at every table file again, with no wait. A packaged game or an Android one reads its tables from the pack or the
+APK, which never change: there is no reload there, and once a table was read the file system is not asked about it again
+(no time, size or existence check).
 
 ## 6. Localization
 

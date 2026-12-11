@@ -1757,6 +1757,8 @@ void Engine::begin_load_trace() {
 
 LoadTrace::Owner Engine::load_trace_owner() const { return impl_->traceOwner; }
 
+void Engine::invalidate_data_tables() { ++impl_->dataGeneration; }
+
 std::vector<std::string> Engine::runtime_command_names() const { return impl_->runtimeCommandNames; }
 
 Json Engine::loading_report() const {

@@ -8,6 +8,7 @@
 // (Impl::dataFilesChanged), which sends the game event "data.reloaded" {table, path}; a read that fails keeps the old table, logs the
 // problems with file and JSON pointer, and sends no event.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <map>
@@ -73,6 +74,26 @@ std::string join(const std::vector<std::string>& v, const char* sep = ", ") {
     return out;
 }
 
+std::int64_t steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+constexpr std::int64_t kLookEveryMs = 200;
+
+struct Look {
+    std::uint64_t frame = ~std::uint64_t(0), generation = ~std::uint64_t(0);
+    std::int64_t ms = 0;
+    // True when it is time to look (and notes it): another frame, kLookEveryMs of real time or another generation.
+    bool due(const Engine::Impl& impl) {
+        const std::int64_t now = steady_ms();
+        if (frame == impl.endedFrames && generation == impl.dataGeneration && now - ms < kLookEveryMs) return false;
+        frame = impl.endedFrames;
+        generation = impl.dataGeneration;
+        ms = now;
+        return true;
+    }
+};
+
 struct Entry {
     std::string path;                     // project path, "assets/data/items.table.json"
     std::string stem;                     // "items"
@@ -81,7 +102,10 @@ struct Entry {
     std::vector<TableIssue> issues;       // every problem of the last failed read
     DataFileStamp
         stamp;  // of the last attempt, good or not: a broken file is not parsed (and logged) again until it changes
-    std::uint64_t lookedAt = ~std::uint64_t(0);  // Impl::endedFrames of the last look at the file: one look per frame
+    // The last look at the file: a look happens when the frame is another, 200 ms passed (an engine that does not tick still sees an
+    // edit) or Impl::dataGeneration moved. A cache guard only: nothing of the simulation reads it.
+    Look look;
+    bool gone = false;  // the last look found the file missing: the caller drops the entry
     std::string name() const { return doc ? doc->name : stem; }
 };
 
@@ -89,7 +113,7 @@ struct DataTables {
     Engine::Impl* impl = nullptr;
     std::map<std::string, Entry> byPath;
     bool indexed = false;
-    std::uint64_t lastRescan = 0;  // Impl::endedFrames of the last listing of assets/
+    Look rescanLook;  // the last listing of assets/
     TableSet set;
     bool setDirty = true;
 
@@ -117,14 +141,21 @@ struct DataTables {
     }
 
     // Reads the file if it changed since the last attempt (data_file_look decides). Returns true when the table has a new good version.
-    // Without `force` a file is looked at once per frame: a command called many times in a frame costs one look, and the hot reload poll
-    // (which passes `force`) covers edits while it is on. An entry whose file is gone is dropped by the caller (see `gone`).
+    // Without `force` a file is looked at when it is due (see Look: another frame, 200 ms of real time or an invalidation): a command
+    // called many times in a frame costs one look, and the hot reload poll (which passes `force`) covers edits while it is on. An entry whose file is gone is dropped by the caller (see `gone`).
     bool refresh(Entry& e, bool sendEvent, bool force) {
-        if (!force && e.lookedAt == impl->endedFrames) return false;
-        e.lookedAt = impl->endedFrames;
-        const std::int64_t mtime = fs::modified_time(e.path), size = fs::file_size(e.path);
+        // A file with no time that was read once is an APK or pack asset: it never changes, and nothing asks the file system again.
+        if (e.stamp.read && e.stamp.mtime < 0) return false;
+        if (!(e.look.due(*impl) || force)) return false;
+        e.gone = false;
+        const Engine::Impl::DataFileProbe& probe = impl->dataProbe;
+        const std::int64_t mtime = probe.modified_time ? probe.modified_time(e.path) : fs::modified_time(e.path);
+        // Only a file with no time needs to be asked whether it is there (a real file with a time is); the size is one stat.
+        const bool present = mtime >= 0 || (probe.exists ? probe.exists(e.path) : fs::exists(e.path));
+        const std::int64_t size = !present ? -1 : (probe.file_size ? probe.file_size(e.path) : fs::file_size(e.path));
         const std::int64_t nowNs = fs::file_time_ns(std::filesystem::file_time_type::clock::now());
-        const DataFileLook look = data_file_look(fs::exists(e.path), mtime, size, nowNs, e.stamp);
+        const DataFileLook look = data_file_look(present, mtime, size, nowNs, e.stamp);
+        if (look == DataFileLook::Gone) e.gone = true;
         if (look != DataFileLook::Reread) return false;
         const bool same = e.stamp.read && mtime == e.stamp.mtime && size == e.stamp.size;
         if (!same) e.stamp.contentSeen = false;
@@ -166,10 +197,10 @@ struct DataTables {
         return true;
     }
 
-    // The table files under assets/: new ones are added, the ones that are gone dropped. Without `force` at most once per frame.
+    // The table files under assets/: new ones are added, the ones that are gone dropped. Without `force` when it is due (see Look).
     void rescan(bool sendEvents, bool force = false) {
-        if (indexed && !force && lastRescan == impl->endedFrames) return;
-        lastRescan = impl->endedFrames;
+        if (indexed && !(rescanLook.due(*impl) || force)) return;
+        if (!indexed || force) rescanLook.due(*impl);  // noted, so the next command in this frame does not list again
         std::set<std::string> found;
         for (const std::string& f : fs::list("assets", true))
             if (ends_with(to_lower(f), kTableSuffix)) found.insert(f);
@@ -193,24 +224,34 @@ struct DataTables {
         indexed = true;
     }
 
-    // Before a command reads table `name`: its files are looked at (once per frame each); one that is gone is dropped.
+    // Before a command reads table `name`: its files and the tables its `row` columns point to (the direct ones: a computed column
+    // reads them) are looked at, each when it is due (see Look); one that is gone is dropped.
     void ensure_fresh(const std::string& name) {
         if (!indexed) {
             rescan(false);
             return;
         }
-        std::vector<std::string> gone;
+        std::set<Entry*> look;
         for (Entry* e : candidates(name)) {
-            if (!fs::exists(e->path)) {
-                gone.push_back(e->path);
-                continue;
+            look.insert(e);
+            if (!e->doc) continue;
+            for (const TableColumn& c : e->doc->columns) {
+                const std::string& target = c.spec.type == TableColumnType::Row    ? c.spec.table
+                                            : c.spec.type == TableColumnType::List ? c.item.table
+                                                                                   : std::string();
+                if (!target.empty())
+                    for (Entry* other : candidates(target)) look.insert(other);
             }
-            refresh(*e, true, false);
         }
-        for (const std::string& g : gone) {
-            FA_INFO("data", "Table file {} is gone", g);
-            byPath.erase(g);
-            setDirty = true;
+        for (Entry* e : look) refresh(*e, true, false);
+        for (auto it = byPath.begin(); it != byPath.end();) {
+            if (it->second.gone) {
+                FA_INFO("data", "Table file {} is gone", it->first);
+                it = byPath.erase(it);
+                setDirty = true;
+            } else {
+                ++it;
+            }
         }
     }
 
@@ -245,7 +286,7 @@ struct DataTables {
         ensure_fresh(name);
         std::vector<Entry*> c = candidates(name);
         if (c.empty()) {
-            rescan(true);  // a file added since the last look (assets/ is listed at most once per frame)
+            rescan(true);  // a file added since the last look (assets/ is listed when due, see Look)
             c = candidates(name);
         }
         if (c.empty()) {
@@ -480,7 +521,8 @@ void register_data_commands(Engine& /*engine*/, Engine::Impl& I) {
                 for (const TableRow& r : doc.rows) ids.push_back(r.id);
                 return Json::object({{"table", doc.name}, {"ids", ids}, {"count", doc.rows.size()}});
             }
-            d.rescan(d.indexed);  // the discovery command also sees files added since the last look (once per frame)
+            d.rescan(
+                d.indexed);  // the discovery command also sees files added since the last look (when due, see Look)
             Json list = Json::array();
             for (const auto& [path, e] : d.byPath) {
                 Json t = Json::object({{"name", e.name()}, {"path", path}});

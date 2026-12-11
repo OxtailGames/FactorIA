@@ -520,6 +520,9 @@ public:
     std::vector<std::string> runtime_command_names() const;
 
     struct Impl;
+    // A table file (*.table.json) was written by something other than hot reload (a command that edits tables, an import): the next
+    // data.get / data.query / data.list looks at every table file again instead of waiting for the next frame or 200 ms.
+    void invalidate_data_tables();
     Impl& runtime_impl() { return *impl_; }  // internal (runners, commands)
 
 private:

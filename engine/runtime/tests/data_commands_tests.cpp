@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
@@ -336,6 +337,68 @@ TEST_CASE("data: without hot reload the commands still see an edit (the next cal
     p.engine.step(1);  // the event reaches the script
     p.ok("data.get", R"({"table":"items","row":"gem"})");
     CHECK(p.js("reloaded.join()") == "items");
+}
+
+TEST_CASE("data: an engine that never ticks sees an edit after 200 ms, and invalidate_data_tables shows it at once") {
+    Project p;
+    p.start(false);
+    CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 500);
+    Json items = Json::parse(kItems);
+    items["rows"][2]["price"] = 42;
+    p.rewrite("assets/data/items.table.json", items.dump(), 30);
+    p.engine.invalidate_data_tables();  // what the write commands do: no wait for the next frame or the 200 ms
+    CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 42);
+    items["rows"][2]["price"] = 43;
+    p.rewrite("assets/data/items.table.json", items.dump(), 60);
+    // No step, no invalidation: real time alone brings the next look (a cache guard; 300 ms against the 200 of the guard)
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 43);
+}
+
+TEST_CASE(
+    "data: a computed column reads the other table's new rows (the tables a row column names are looked at too)") {
+    Project p;
+    p.start(false);
+    CHECK(p.ok("data.get", R"({"table":"items","row":"potion","column":"dropChance"})")["value"] == 0.5);
+    Json loot = Json::parse(kLoot);
+    loot["rows"][1]["chance"] = 0.75;
+    p.rewrite("assets/data/loot.table.json", loot.dump(), 30);
+    p.engine.step(1);  // another frame: the files are due
+    CHECK(p.ok("data.get", R"({"table":"items","row":"potion","column":"dropChance"})")["value"] == 0.75);
+}
+
+TEST_CASE("data: a file with no time that was read once is never asked about again (an APK asset)") {
+    Project p;
+    p.start(false);
+    int calls = 0;
+    Engine::Impl::DataFileProbe& probe = p.engine.runtime_impl().dataProbe;
+    probe.modified_time = [&](const std::string&) -> std::int64_t {
+        ++calls;
+        return -1;
+    };
+    probe.file_size = [&](const std::string&) -> std::int64_t {
+        ++calls;
+        return 10;
+    };
+    probe.exists = [&](const std::string&) {
+        ++calls;
+        return true;
+    };
+    CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 500);  // the first reads
+    CHECK(p.ok("data.list", "{}")["tables"].size() == 2);
+    const int afterFirst = calls;
+    CHECK(afterFirst > 0);
+    Json items = Json::parse(kItems);
+    items["rows"][2]["price"] = 42;
+    p.rewrite("assets/data/items.table.json", items.dump(), 30);
+    for (int i = 0; i < 3; ++i) {
+        p.engine.step(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));  // every guard (frame, 200 ms) is due
+        CHECK(p.ok("data.get", R"({"table":"items","row":"gem","column":"price"})")["value"] == 500);
+        p.ok("data.query", R"({"table":"items"})");
+        p.ok("data.list", R"({"table":"items"})");
+    }
+    CHECK(calls == afterFirst);  // no time, no size, no exists: nothing of the file system
 }
 
 TEST_CASE("data: a file name in capitals is a table too, and find compares the file's text") {
