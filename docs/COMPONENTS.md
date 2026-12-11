@@ -4590,6 +4590,23 @@ The rules are fa::crypto::ed25519_check's: S must be below the group order, R an
 
 ## assets
 
+### `dialogue.add_node` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Add a node to a dialogue file, after another node or at the end.
+
+Capabilities: read, writeProject
+
+Inserts the node `node` (a new name) with a blank line between it and its neighbours; the rest of the file stays byte for byte. `text` is the body (or the whole node starting with `== <node>`; default: a body that just ends the conversation); `after` names the node it goes after (default: the end of the file). The new file is parsed and checked like dialogue.set_node: an error the file did not have refuses the write. Result: {path, node, line, endLine, undo}. Example: dialogue.add_node {"path":"assets/dialogue/elder.dialogue","node":"farewell","text":"elder: Goodbye.\n-> end"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | Name of the new node: letters, digits and `_`, starting with a letter or `_`; not `end`. |
+| `text` | string | no | The body of the node, or the whole node starting with `== <node>`. Default: `end`. |
+| `after` | string | no | An existing node: the new one goes right after it. Default: the end of the file. |
+
 ### `dialogue.check`
 
 Not released yet (on main after 0.54.0).
@@ -4603,6 +4620,37 @@ Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | Project path of one dialogue, e.g. "assets/dialogue/elder.dialogue". Without it every .dialogue under assets/ is checked. Path the command reads. |
+
+### `dialogue.cover`
+
+Not released yet (on main after 0.54.0).
+
+Which dialogue lines a play session showed and which it never did.
+
+Capabilities: read
+
+Reads the play session `session` (a folder name of play.sessions; default: the newest session that recorded dialogue) and its `dialogueSeen`: {"<dialogue path>": ["<line id>", ...]}, the ids the DialogueRunners showed during the run (play.auto or Play in the editor). Per dialogue file (`path`, or every one under assets/): total texts (spoken lines, choices and disabled reasons, with their ids as dialogue.list shows them), seen, percent, `unseen`: [{id, key, kind, line, node, text}], `unseenNodes` (nodes with texts none of which was shown; a node with no text is not listed, the session only records texts) and `staleSeen` (ids the session has that the file no longer has, not counted; the file changed since; choices and disabled reasons count as texts). Read-only. Example: dialogue.cover {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | Session folder name from play.sessions. Default: the newest session that has `dialogueSeen`. |
+| `path` | string | no | Project path of one dialogue. Default: every .dialogue under assets/. Path the command reads. |
+
+### `dialogue.create` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Create a new dialogue file with a start node (it refuses to overwrite one).
+
+Capabilities: read, writeProject
+
+Writes `path` (a new `.dialogue` file under assets/) with an optional `@speakers` line, an `@start` line when `start` is given, and one node (`start` by default) that just ends the conversation: fill it with dialogue.set_node. Refuses a file that already exists. Result: {path, start, speakers, undo}; `undo` is a dialogue.restore call that deletes the file. Example: dialogue.create {"path":"assets/dialogue/elder.dialogue","speakers":["elder","hero"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The new dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `speakers` | array | no | The names a line may use (written as `@speakers`). Omit to accept any speaker. |
+| `start` | string | no | Name of the first node. Default "start". |
 
 ### `dialogue.fix_ids` (modifies state)
 
@@ -4618,6 +4666,52 @@ Gives every spoken line and choice text without a written id its stable id (docs
 |---|---|---|---|
 | `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
+### `dialogue.list`
+
+Not released yet (on main after 0.54.0).
+
+List the nodes, texts, speakers and variables of a dialogue file.
+
+Capabilities: read
+
+Reads one `.dialogue` file. Result: {path, start (the node a conversation begins at), speakers, variables: [{name, initial, line}], nodes: [{name, line, endLine, tags: [{name, value}], targets (the nodes its `->` jump to, in order; `-> end` is not one), texts: [{id, key, kind (line, choice, reason), line, speaker, text, explicitId}]}], issues (counts of errors and warnings)}. `line`..`endLine` is the range dialogue.set_node replaces. A text with `explicitId` false shows its provisional id: run dialogue.fix_ids. Read-only. Example: dialogue.list {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project path of the dialogue, e.g. "assets/dialogue/elder.dialogue". Path the command reads. |
+
+### `dialogue.remove_node` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Remove a node (and the comments right above its header) from a dialogue file.
+
+Capabilities: read, writeProject
+
+Deletes the lines of the node and the comment lines right above its header; the rest of the file stays byte for byte. It refuses while a `->` of another node, a `visits("node")` or `@start` names the node, and `references` lists them (line and node): change them first, or pass `force` to remove it anyway (the `->` that point at it then show up as errors of dialogue.check). Result: {path, node, removed (lines), references, undo}. Example: dialogue.remove_node {"path":"assets/dialogue/elder.dialogue","node":"old"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | The node to remove. |
+| `force` | boolean | no | Remove it even when a `->`, `visits()` or `@start` names it. Default false. |
+
+### `dialogue.rename_node` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Rename a node and every `->`, `visits("...")` and `@start` that names it.
+
+Capabilities: read, writeProject
+
+Changes the name in the header `== from`, in every `-> from`, in every `visits("from")` of an expression and in `@start from`; the rest of the file stays byte for byte. Refuses a `to` that is not a node name, is `end` or is already a node. Texts without a written id have provisional ids that contain the node name: run dialogue.fix_ids first so their ids (and the translations and voice files named after them) do not change. Result: {path, from, to, changes, undo}. Example: dialogue.rename_node {"path":"assets/dialogue/elder.dialogue","from":"start","to":"greeting"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | string | yes | The node's current name. |
+| `to` | string | yes | The new name: letters, digits and `_`, starting with a letter or `_`; not `end`. |
+
 ### `dialogue.restore` (modifies state)
 
 Not released yet (on main after 0.54.0).
@@ -4632,6 +4726,22 @@ Every command that writes a dialogue returns `undo` = {command: "dialogue.restor
 |---|---|---|---|
 | `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `text` | any | yes | The whole text to write, or null to delete the file. |
+
+### `dialogue.set_node` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
+
+Capabilities: read, writeProject
+
+Replaces the lines `line`..`endLine` of the node (dialogue.list) with `text`: a text that starts with `== <node>` is the whole node; any other text is the body and the node's own header line (with its tags) is kept; the statements of a node start at column 1. Comments above the header, other nodes, blank lines and line ends (LF or CRLF) stay as they are. The new file is parsed and checked: when it has an error the file did not have, or when the text is not exactly one node, nothing is written and `errors` lists the issues. To rename a node use dialogue.rename_node. Result: {path, node, line, endLine, undo}; `undo` is a dialogue.restore call. Example: dialogue.set_node {"path":"assets/dialogue/elder.dialogue","node":"start","text":"elder: Hello.\n-> end"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | The node to replace. |
+| `text` | string | yes | The new body of the node, or the whole node starting with `== <node>`. |
 
 ## docs
 

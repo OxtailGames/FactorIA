@@ -252,9 +252,16 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`audio.edit`](commands/assets.md#audioedit-modifies-state): Add, change, remove or move one step of an audio document (or change its source, seed or output), then bake it. _Since 0.16.0._
 - [`audio.info`](commands/assets.md#audioinfo): Check an audio document and say what its chain renders to; with no arguments, list the step types and their fields. _Since 0.16.0._
 - [`audio.render`](commands/assets.md#audiorender-modifies-state): Render an audio document in memory: measurements, what each step did, and a waveform/spectrogram picture. Writes no sound. _Since 0.16.0._
+- [`dialogue.add_node`](commands/assets.md#dialogueadd_node-modifies-state): Add a node to a dialogue file, after another node or at the end. _Not released yet._
 - [`dialogue.check`](commands/assets.md#dialoguecheck): Read dialogue files and list every problem, with file, line, column, code, message and fix. _Not released yet._
+- [`dialogue.cover`](commands/assets.md#dialoguecover): Which dialogue lines a play session showed and which it never did. _Not released yet._
+- [`dialogue.create`](commands/assets.md#dialoguecreate-modifies-state): Create a new dialogue file with a start node (it refuses to overwrite one). _Not released yet._
 - [`dialogue.fix_ids`](commands/assets.md#dialoguefix_ids-modifies-state): Write the line ids that a dialogue file does not have yet (`#id:...`). _Not released yet._
+- [`dialogue.list`](commands/assets.md#dialoguelist): List the nodes, texts, speakers and variables of a dialogue file. _Not released yet._
+- [`dialogue.remove_node`](commands/assets.md#dialogueremove_node-modifies-state): Remove a node (and the comments right above its header) from a dialogue file. _Not released yet._
+- [`dialogue.rename_node`](commands/assets.md#dialoguerename_node-modifies-state): Rename a node and every `->`, `visits("...")` and `@start` that names it. _Not released yet._
 - [`dialogue.restore`](commands/assets.md#dialoguerestore-modifies-state): Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits. _Not released yet._
+- [`dialogue.set_node`](commands/assets.md#dialogueset_node-modifies-state): Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte. _Not released yet._
 - [`image.bake`](commands/assets.md#imagebake-modifies-state): Draw a layered image document (*.image.json) into its PNG and return the picture. _Since 0.16.0._
 - [`image.clean_edges`](commands/assets.md#imageclean_edges-modifies-state): Remove the light or dark fringe along the edge of a cut-out sprite. _Since 0.47.0._
 - [`image.create`](commands/assets.md#imagecreate-modifies-state): Make a new layered image document (*.image.json) with a canvas size, a background and optional first layers, and bake its PNG. _Since 0.16.0._
