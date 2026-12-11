@@ -368,10 +368,10 @@ A grid of tiles drawn from a tileset texture; tile index -1 is empty. Row 0 is t
 | `tiles` | arrayI32 | `[]` | Tile values: ONE flat array of width*height integers, row-major with row 0 at the TOP (set width and height); stored as an Int32Array in scripts (a COPY: read it, change it and assign it back, `const t = comp.tiles; t[3] = 5; comp.tiles = t`; for single cells use entity.tilemap.setTile). A scene or prefab file may also write an array of rows ([[0, 1], [2, 3]]): the loader flattens it and takes width and height from the rows, and the file is always saved flat. -1 = empty. A value is the tileset index, optionally plus flags that mirror or turn that tile when drawn: 268435456 flips it left-right (flipX), 536870912 top-bottom (flipY), 1073741824 mirrors it across the diagonal (transpose). The image is transposed first, then flipped in x, then in y; a 90 degree clockwise turn is transpose + flipX = 1342177280 + index, 180 is flipX + flipY = 805306368 + index, 90 counter-clockwise is transpose + flipY = 1610612736 + index. scene.place_ascii legends write these for you: {"tile": 3, "rotate": 90, "flipX": true}. |
 | `solidTiles` | json | `[]` | List of plain tile indices (no flip flags) that block movement; static colliders are generated for them. A flipped or rotated copy of a solid tile is still solid. Empty = nothing collides. |
 | `terrains` | json | `[]` | Autotile rules: an array of terrains that tilemap.paint_terrain (scripts: entity.tilemap.paintTerrain) paints, choosing for every cell the edge, corner or inside tile that fits the cells around it. A terrain is {"name": "grass", "mode": "blob47", "first": 0}. mode: "basic16" looks at the 4 neighbours (16 tiles, slot = N*1 + E*2 + S*4 + W*8) and "blob47" at the 8 (47 tiles; a diagonal counts only when both cells next to it are in the terrain; the slots are the 47 reduced masks N=1 NE=2 E=4 SE=8 S=16 SW=32 W=64 NW=128 in ascending order, `factoria call image.tileset.info` prints them). The tiles come as "first": the tileset index of slot 0, the rest follow; or "tiles": one entry per slot, each a tile index or an array of tile indices that are variations of that look (one is picked from the cell's column, row and the terrain's "seed", the same every time). A cell belongs to the terrain whose tiles contain its tile index, so two terrains cannot share a tile. Optional: "seed" (integer, default 0), "joins" (names of terrains whose cells count as neighbours, e.g. a path that meets the grass), "outside": "terrain" (the map edge counts as this terrain, so no border is drawn there; default "empty"). image.tileset.build writes the terrain of a tileset it bakes; tilemap.set_terrains sets them from a rules file. Empty = no rules. (since 0.16.0) |
-| `logic` | arrayI32 | `[]` | Logic layer: ONE flat array of width*height integers with the same size and row order as `tiles` (row-major, row 0 at the TOP), or an array of rows in a scene or prefab file (the loader flattens it; the file is saved flat). 0 = empty; 1..65535 = a meaning you choose (1 ground, 2 wall, 3 water...; `rules.values` can name them). It draws nothing and collides with nothing: it is the data the `rules` read to choose tiles. Empty array (the default) = no logic layer. Stored as an Int32Array in scripts (a COPY, like `tiles`). A value outside 0..65535 or an array of another size than `tiles` is reported when the scene loads. Single cells are written with the tilemap editing commands, which count the change. (not released yet, on main after 0.55.0) |
-| `rules` | json | `{}` | Rule layers (empty object = none): dress cells of tilemaps from the integers of `logic`. {"values": {"ground": 1, "wall": 2}, "seed": 0, "auto": true, "rules": [rule...]}. `values` names logic values (optional: patterns may use numbers); `seed` mixes with each rule's seed; `auto` true (the default) re-evaluates around logic edits at run time and in the editor. A rule is {"name": "wall top" (required, unique in this Tilemap), "target": "" (the NAME of the Tilemap entity the rule writes: "" = this one, else a sibling or a child of this entity), "pattern": ["* wall *", "* wall *", "* !wall *"] (N rows of N space-separated tokens, N odd, 1 to 7; the centre token is the cell being dressed; a token is a value name or number, "*" any, "!x" not x, "." empty (0), "!." not empty; cells outside the map read as empty), "tiles": [12, 13] (candidate tiles, flip bits allowed, one is picked per cell) with optional "weights": [3, 1] (same length) OR "stamp": {"w": 2, "h": 3, "tiles": [w*h tile values, -1 = leave the cell]} with "anchor": [x, y] (the cell of the stamp put on the matched cell, default [0, 0]), "chance": 1.0 (0..1, decided deterministically per seed, rule seed, column and row), "seed": 0, "mirrorX" / "mirrorY": false (also match the pattern mirrored; the written tile gets the flip bit), "offset": [0, 0] (write at the matched cell plus this many cells, -256..256), "every": [1, 1] with "everyOffset": [0, 0] (only cells where (col - ox) % ex == 0 and (row - oy) % ey == 0), "stop": true (the first matching rule wins for that cell; false = keep looking)}. Rules are tried in order for every cell. A Tilemap that any rule writes is an OUTPUT layer: evaluating a region rewrites every cell of it, and the cells no rule writes become empty (-1), so a hand edit of an output layer lasts until the next evaluation around it. At most 4096 rules. Problems are reported when the scene loads, with the JSON pointer of the entry. (not released yet, on main after 0.55.0) |
-| `tileAnimations` | json | `[]` | Animated tiles: [{"tile": 5, "frames": [{"tile": 5, "ms": 100}, {"tile": 6, "ms": 100}]}]. A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); the picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = no tile animates. The renderer compares this list with the one its table was built from every frame, so list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is skipped. (not released yet, on main after 0.55.0) |
-| `tileShapes` | json | `[]` | Collision shapes of single tiles: [{"tile": 7, "shapes": [{"rect": [x, y, w, h]}, {"polygon": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one entry per tile. Empty array (the default) = no custom shapes. Physics compares a hash of this list with the last one every fixed step to notice a change, so a very long list costs a little per step. Problems are reported when the scene loads. (not released yet, on main after 0.55.0) |
+| `logic` | arrayI32 | `[]` | Logic layer: ONE flat array of width*height integers with the same size and row order as `tiles` (row-major, row 0 at the TOP), or an array of rows in a scene or prefab file (the loader flattens it; the file is saved flat). 0 = empty; 1..65535 = a meaning you choose (1 ground, 2 wall, 3 water...; `rules.values` can name them). It draws nothing and collides with nothing: it is the data the `rules` read to choose tiles. Empty array (the default) = no logic layer. Stored as an Int32Array in scripts (a COPY, like `tiles`). A value outside 0..65535 or an array of another size than `tiles` is reported when the scene loads. Single cells are written with the tilemap editing commands, which count the change. (since 0.56.0) |
+| `rules` | json | `{}` | Rule layers (empty object = none): dress cells of tilemaps from the integers of `logic`. {"values": {"ground": 1, "wall": 2}, "seed": 0, "auto": true, "rules": [rule...]}. `values` names logic values (optional: patterns may use numbers); `seed` mixes with each rule's seed; `auto` true (the default) re-evaluates around logic edits at run time and in the editor. A rule is {"name": "wall top" (required, unique in this Tilemap), "target": "" (the NAME of the Tilemap entity the rule writes: "" = this one, else a sibling or a child of this entity), "pattern": ["* wall *", "* wall *", "* !wall *"] (N rows of N space-separated tokens, N odd, 1 to 7; the centre token is the cell being dressed; a token is a value name or number, "*" any, "!x" not x, "." empty (0), "!." not empty; cells outside the map read as empty), "tiles": [12, 13] (candidate tiles, flip bits allowed, one is picked per cell) with optional "weights": [3, 1] (same length) OR "stamp": {"w": 2, "h": 3, "tiles": [w*h tile values, -1 = leave the cell]} with "anchor": [x, y] (the cell of the stamp put on the matched cell, default [0, 0]), "chance": 1.0 (0..1, decided deterministically per seed, rule seed, column and row), "seed": 0, "mirrorX" / "mirrorY": false (also match the pattern mirrored; the written tile gets the flip bit), "offset": [0, 0] (write at the matched cell plus this many cells, -256..256), "every": [1, 1] with "everyOffset": [0, 0] (only cells where (col - ox) % ex == 0 and (row - oy) % ey == 0), "stop": true (the first matching rule wins for that cell; false = keep looking)}. Rules are tried in order for every cell. A Tilemap that any rule writes is an OUTPUT layer: evaluating a region rewrites every cell of it, and the cells no rule writes become empty (-1), so a hand edit of an output layer lasts until the next evaluation around it. At most 4096 rules. Problems are reported when the scene loads, with the JSON pointer of the entry. (since 0.56.0) |
+| `tileAnimations` | json | `[]` | Animated tiles: [{"tile": 5, "frames": [{"tile": 5, "ms": 100}, {"tile": 6, "ms": 100}]}]. A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); the picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = no tile animates. The renderer compares this list with the one its table was built from every frame, so list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is skipped. (since 0.56.0) |
+| `tileShapes` | json | `[]` | Collision shapes of single tiles: [{"tile": 7, "shapes": [{"rect": [x, y, w, h]}, {"polygon": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one entry per tile. Empty array (the default) = no custom shapes. Physics compares a hash of this list with the last one every fixed step to notice a change, so a very long list costs a little per step. Problems are reported when the scene loads. (since 0.56.0) |
 | `color` | color | `[1.0,1.0,1.0,1.0]` | Tint multiplied with the tileset. |
 | `layer` | int | `-10` | Draw order. Defaults below sprites (-10). |
 | `lit` | bool | `false` | true: the tiles are shaded by the Light2D entities and SceneSettings.ambientLight, like Sprite.lit. Default false. (since 0.2.0) |
@@ -10091,7 +10091,7 @@ Its position is the map's TOP-LEFT corner (+Y up, like Tilemap everywhere; an is
 
 ### `scene.import_map` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Import a Tiled (.tmx, .tmj) or LDtk (.ldtk) map into a scene file: Tilemap entities per layer, the objects as entities or prefab instances, collision and animation from the tilesets, LDtk auto-layer rules as Tilemap rules; importing an edited map again keeps what was changed in the engine.
 
@@ -11208,7 +11208,7 @@ Puts back the samples the newest sculpt, paint, holes or generate command change
 
 ### `tilemap.apply_rules` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Dress a Tilemap from its logic layer: evaluate Tilemap.rules over the whole map or a rectangle.
 
@@ -11257,7 +11257,7 @@ Returns {id, col, row, x, y} for the Tilemap on entity `id`: the world position 
 
 ### `tilemap.check_rules`
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Check the rules of a Tilemap: what is wrong in them and what they never do.
 
@@ -11271,7 +11271,7 @@ Reads Tilemap.rules of the entity `id` and lists every problem as {severity, poi
 
 ### `tilemap.copy`
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere.
 
@@ -11287,7 +11287,7 @@ Returns {id, layer, block: {w, h, tiles}} for the cells of `rect` ({col, row, w,
 
 ### `tilemap.fill` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value.
 
@@ -11467,7 +11467,7 @@ Writes tile `tile` (a tileset index plus optional flip flags, or -1 for empty) a
 
 ### `tilemap.set_tiles` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values.
 
@@ -11508,7 +11508,7 @@ Each chunk is an entity `<id>_<i>_<j>` with the same Tilemap fields (tileset, ti
 
 ### `tilemap.stamp` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated.
 
@@ -19203,42 +19203,42 @@ declare module "factoria" {
     terrainAt(col: number, row: number): string | null;
     /**
      * Writes a list of cells in one step (a brush stroke), in order, in place: the same write as setTile, so 2D physics, navigation and the tile rules see it. `tile` is a tileset index plus optional flip bits (-1 = empty), or on layer "logic" the logic value 0..65535. Cells outside the map are skipped and counted in `outside`; an invalid value throws and writes nothing. Returns `changed` (cells that got another value), `outside` and `previous` (the old value of each changed cell: pass it to setTiles again, with the same layer, to undo exactly). Example: `map.tilemap.setTiles([{ col: 1, row: 2, tile: 5 }, [2, 2, 5]])`.
-     * @since unreleased
+     * @since 0.56.0
      */
     setTiles(cells: ({ col: number; row: number; tile: number } | [number, number, number])[], options?: { layer?: "tiles" | "logic" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] };
     /**
      * Sets a rectangle (`region.rect`, clipped to the map) or the connected region around a cell (`region.flood`: every cell with the same value as the start cell, joined by edges, or by corners too with `diagonal`) to `value` (a tile index plus flip bits, -1 = empty; on layer "logic" 0..65535). Give one of rect and flood. A flood over 4,000,000 cells throws and writes nothing. Returns the same as setTiles. Example: `map.tilemap.fill(3, { flood: { col: 4, row: 4 } })`.
-     * @since unreleased
+     * @since 0.56.0
      */
     fill(value: number, region: { rect?: { col: number; row: number; w: number; h: number }; flood?: { col: number; row: number; diagonal?: boolean } }, options?: { layer?: "tiles" | "logic" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] };
     /**
      * Writes a block with its top-left corner at (col, row). A -1 in the block leaves that cell as it is. The block is turned `rotate` degrees clockwise, then mirrored by flipX / flipY; on the tiles layer each tile's own flip bits are turned with it, so the stamp looks like the same picture turned (a 90 degree turn swaps w and h). Cells outside the map are clipped and counted in `outside`. Returns the same as setTiles. Example: `map.tilemap.stamp(10, 4, map.tilemap.copy({ col: 0, row: 0, w: 3, h: 3 }), { flipX: true })`.
-     * @since unreleased
+     * @since 0.56.0
      */
     stamp(col: number, row: number, block: { w: number; h: number; tiles: number[] }, options?: { flipX?: boolean; flipY?: boolean; rotate?: 0 | 90 | 180 | 270; layer?: "tiles" | "logic" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] };
     /**
      * Reads a rectangle as a block {w, h, tiles} (row-major, row 0 first, flip bits kept) that stamp() takes. Cells outside the map read as -1 (tiles) or 0 (logic). Note a -1 in a block is left alone when stamped, so empty cells of a copy do not clear their target.
-     * @since unreleased
+     * @since 0.56.0
      */
     copy(rect: { col: number; row: number; w: number; h: number }, options?: { layer?: "tiles" | "logic" }): { w: number; h: number; tiles: number[] };
     /**
      * Dresses the map from its logic layer: evaluates Tilemap.rules over `rect` (clipped to the map; default the whole map) and rewrites every cell of it on each output layer (this Tilemap and the child or sibling Tilemaps the rules name as `target`); a cell no rule writes becomes empty. With `auto` rules the engine does this around every logic edit by itself (each fixed step, before physics), so call it to dress a map once or after changing the rules. Throws, writing nothing, when the rules do not parse, the tiles or logic are not width x height cells or a target is no child or sibling Tilemap. `outputs[i].previous` is the old tile of every changed cell: pass it to setTiles on the entity `outputs[i].id` to undo. Example: `map.tilemap.setLogic(3, 4, 2); map.tilemap.applyRules({ col: 0, row: 0, w: 8, h: 8 })`.
-     * @since unreleased
+     * @since 0.56.0
      */
     applyRules(rect?: { col: number; row: number; w: number; h: number }): { id: string; region: { col: number; row: number; w: number; h: number }; changed: number; outputs: { target: string; id: string; changed: number; previous: { col: number; row: number; tile: number }[]; changes: { col: number; row: number; from: number; to: number }[]; changesTruncated: boolean }[] };
     /**
      * Checks Tilemap.rules without writing anything: the shape problems of the rules (unknown key or value name with did-you-mean, a pattern that is not N x N, ...) and, when they parse, what the map shows: a target that is no child or sibling Tilemap, a tile outside the tileset, a stamp anchor outside the stamp, a pattern that asks for a value no cell holds, a rule an earlier stop rule hides, a rule that matches no cell yet. `pointer` is relative to the component ("/rules/rules/3/pattern/1") and `rule` the rule's name; `semantic` is false when only the shape checks ran.
-     * @since unreleased
+     * @since 0.56.0
      */
     checkRules(): { id: string; ok: boolean; errors: number; warnings: number; semantic: boolean; issues: { severity: "error" | "warning"; pointer: string; rule?: string; message: string; hint?: string }[] };
     /**
      * The logic value (0..65535) at column col, row row of the logic layer (Tilemap.logic); 0 when the map has no logic layer or the cell is outside the map.
-     * @since unreleased
+     * @since 0.56.0
      */
     logicAt(col: number, row: number): number;
     /**
      * Writes one logic value (0..65535; the first non-zero write creates the layer). Throws an Error naming the map size when the cell is outside the map or the value is not a whole number 0..65535. Counted like setTile, so the tile rules re-evaluate around it.
-     * @since unreleased
+     * @since 0.56.0
      */
     setLogic(col: number, row: number, value: number): void;
     /**
@@ -21070,23 +21070,23 @@ declare module "factoria" {
     terrains: any;
     /**
      * Logic layer: ONE flat array of width*height integers with the same size and row order as `tiles` (row-major, row 0 at the TOP), or an array of rows in a scene or prefab file (the loader flattens it; the file is saved flat). 0 = empty; 1..65535 = a meaning you choose (1 ground, 2 wall, 3 water...; `rules.values` can name them). It draws nothing and collides with nothing: it is the data the `rules` read to choose tiles. Empty array (the default) = no logic layer. Stored as an Int32Array in scripts (a COPY, like `tiles`). A value outside 0..65535 or an array of another size than `tiles` is reported when the scene loads. Single cells are written with the tilemap editing commands, which count the change. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
-     * @since unreleased
+     * @since 0.56.0
      */
     get logic(): Int32Array;
     set logic(value: Int32Array | readonly number[]);
     /**
      * Rule layers (empty object = none): dress cells of tilemaps from the integers of `logic`. {"values": {"ground": 1, "wall": 2}, "seed": 0, "auto": true, "rules": [rule...]}. `values` names logic values (optional: patterns may use numbers); `seed` mixes with each rule's seed; `auto` true (the default) re-evaluates around logic edits at run time and in the editor. A rule is {"name": "wall top" (required, unique in this Tilemap), "target": "" (the NAME of the Tilemap entity the rule writes: "" = this one, else a sibling or a child of this entity), "pattern": ["* wall *", "* wall *", "* !wall *"] (N rows of N space-separated tokens, N odd, 1 to 7; the centre token is the cell being dressed; a token is a value name or number, "*" any, "!x" not x, "." empty (0), "!." not empty; cells outside the map read as empty), "tiles": [12, 13] (candidate tiles, flip bits allowed, one is picked per cell) with optional "weights": [3, 1] (same length) OR "stamp": {"w": 2, "h": 3, "tiles": [w*h tile values, -1 = leave the cell]} with "anchor": [x, y] (the cell of the stamp put on the matched cell, default [0, 0]), "chance": 1.0 (0..1, decided deterministically per seed, rule seed, column and row), "seed": 0, "mirrorX" / "mirrorY": false (also match the pattern mirrored; the written tile gets the flip bit), "offset": [0, 0] (write at the matched cell plus this many cells, -256..256), "every": [1, 1] with "everyOffset": [0, 0] (only cells where (col - ox) % ex == 0 and (row - oy) % ey == 0), "stop": true (the first matching rule wins for that cell; false = keep looking)}. Rules are tried in order for every cell. A Tilemap that any rule writes is an OUTPUT layer: evaluating a region rewrites every cell of it, and the cells no rule writes become empty (-1), so a hand edit of an output layer lasts until the next evaluation around it. At most 4096 rules. Problems are reported when the scene loads, with the JSON pointer of the entry. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.56.0
      */
     rules: any;
     /**
      * Animated tiles: [{"tile": 5, "frames": [{"tile": 5, "ms": 100}, {"tile": 6, "ms": 100}]}]. A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); the picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = no tile animates. The renderer compares this list with the one its table was built from every frame, so list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is skipped. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.56.0
      */
     tileAnimations: any;
     /**
      * Collision shapes of single tiles: [{"tile": 7, "shapes": [{"rect": [x, y, w, h]}, {"polygon": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one entry per tile. Empty array (the default) = no custom shapes. Physics compares a hash of this list with the last one every fixed step to notice a change, so a very long list costs a little per step. Problems are reported when the scene loads. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.56.0
      */
     tileShapes: any;
     /**

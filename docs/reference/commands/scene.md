@@ -287,7 +287,7 @@ Its position is the map's TOP-LEFT corner (+Y up, like Tilemap everywhere; an is
 
 ## `scene.import_map` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Import a Tiled (.tmx, .tmj) or LDtk (.ldtk) map into a scene file: Tilemap entities per layer, the objects as entities or prefab instances, collision and animation from the tilesets, LDtk auto-layer rules as Tilemap rules; importing an edited map again keeps what was changed in the engine.
 
@@ -534,7 +534,7 @@ Capabilities: read, state
 
 ## `tilemap.apply_rules` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Dress a Tilemap from its logic layer: evaluate Tilemap.rules over the whole map or a rectangle.
 
@@ -583,7 +583,7 @@ Returns {id, col, row, x, y} for the Tilemap on entity `id`: the world position 
 
 ## `tilemap.check_rules`
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Check the rules of a Tilemap: what is wrong in them and what they never do.
 
@@ -597,7 +597,7 @@ Reads Tilemap.rules of the entity `id` and lists every problem as {severity, poi
 
 ## `tilemap.copy`
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Read a rectangle of a Tilemap as a block that tilemap.stamp can write elsewhere.
 
@@ -613,7 +613,7 @@ Returns {id, layer, block: {w, h, tiles}} for the cells of `rect` ({col, row, w,
 
 ## `tilemap.fill` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Fill a rectangle, or the connected region around a cell, of a Tilemap with a tile or logic value.
 
@@ -793,7 +793,7 @@ Writes tile `tile` (a tileset index plus optional flip flags, or -1 for empty) a
 
 ## `tilemap.set_tiles` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Write a list of cells of a Tilemap in one step (a brush stroke): tiles or logic values.
 
@@ -809,7 +809,7 @@ Writes every {col, row, tile} of `cells` (at most 1,048,576 of them) into the Ti
 
 ## `tilemap.stamp` (modifies state)
 
-Not released yet (on main after 0.55.0).
+Since 0.56.0.
 
 Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated.
 
