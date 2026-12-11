@@ -1,5 +1,5 @@
 // Data tables: a `*.table.json` file is a typed table of game data (items, enemies, recipes, loot, levels' tuning), the way a
-// designer keeps it in a spreadsheet, with a schema the engine checks. A script asks it `fa.data.table("items").get("sword")`;
+// designer keeps it in a spreadsheet, with a schema the engine checks. A script asks it `data.table("items").get("sword")`;
 // docs/DATA_TABLES.md is the format and the reference, this header is the data model and the entry points every part of M104 shares.
 //
 // The file is JSON with a `columns` schema and the `rows`. parse_table() turns it into a TableDoc and validates the whole document at
@@ -11,24 +11,27 @@
 // ---- What this header fixes, by name, so every package agrees ----
 // Implemented by 104.4a (engine/scene/src/table.cpp): parse_table, validate_table, load_table, clear_table_cache, table_cell,
 //   table_row_json, table_text_key, table_to_csv, table_from_csv, print_table.
-// Commands (names only; each package registers its own):
-//   runtime (engine/runtime; the player has them; the JS API fa.data.* calls them) - 104.4b:
-//     data.tables {}                                  -> every table of the project, with its columns and row count
-//     data.get {table, id, column?}                   -> one row (an object, computed columns included) or one cell
-//     data.rows {table, where?, sort?, limit?}        -> rows, filtered by an expr condition (`price > 10 and rarity == "rare"`)
-//     data.check {path?}                              -> every problem of one table or of all of them (also in project.validate)
+// Commands:
+//   runtime (engine/runtime/src/data_commands.cpp; the player has them; the JS API `data` calls them) - 104.4b, read-only:
+//     data.list {table?}                              -> every table of the project (name, path, doc, rows, columns), or the ids of one
+//     data.get {table, row, column?, raw?, orNull?}   -> one row (an object, computed columns included) or one cell
+//     data.query {table, where?, sort?, limit?, raw?} -> rows, filtered by an expr condition (`price > 10 and rarity == "rare"`)
+//   Not available yet (104.4c): data.check {path?}, the project.validate hook.
 //   authoring (tools/authoring; they write project files) - 104.4c:
 //     data.create   data.add_column   data.set_column   data.remove_column   data.rename_column
 //     data.add_row   data.set_cell   data.remove_row   data.move_row   data.import_csv   data.export_csv   data.restore
-// Script API (104.2b / 104.4b): `fa.data.table("items")` returns a handle with
+// Event: "data.reloaded" {table, path} when hot reload read a table again (a version with an error keeps the old rows, no event).
+// Script API (104.4b): `import { data } from "factoria"`; `data.table("items")` returns a handle with
 //     .get(id) -> row object | null        .has(id)        .ids()        .rows()        .count
-//     .find(column, value) -> first row | null              .where(exprText) -> rows        .column(name) -> every value, in row order
-//   and `fa.data.get("items", "sword", "price")` for one cell. Rows come back as plain objects {column: value}, a `row` column
-//   holds the referenced row's id (`fa.data.table("loot").get(row.drops)` follows it), a list column is an array.
+//     .find(column, value) -> first row | null      .where(exprText) -> rows      .query({where, sort, limit}) -> rows
+//     .column(name) -> every value, in row order
+//   and `data.get("items", "sword", "price")` for one cell, `data.tables()` for the list. Rows come back as plain objects
+//   {column: value}, a `row` column holds the referenced row's id (`data.table("loot").get(row.drops)` follows it), a list
+//   column is an array.
 // Localization: a column with `"localized": true` is read through the locale: the key is table_text_key(table, id, column)
 //   = "data.<table>.<id>.<column>" (docs/DATA_TABLES.md, "Localization").
-// Project hooks (104.4b): project.validate checks every *.table.json; project.graph kind "data" (which tables a table points to);
-//   `*.table.json` files live anywhere under assets/ (assets/data/ by convention).
+// Project hooks (not available yet, 104.4c): project.validate checks every *.table.json; project.graph kind "data" (which tables a table
+//   points to). `*.table.json` files live anywhere under assets/ (assets/data/ by convention).
 #pragma once
 
 #include <cstdint>

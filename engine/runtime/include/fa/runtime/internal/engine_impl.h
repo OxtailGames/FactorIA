@@ -138,6 +138,9 @@ struct Engine::Impl {
     Audio audio;
     TimelineHost
         timelineHost;  // what timelines play sounds, music and animations with and call commands with (filled by register_timeline_commands)
+    // The hot reload poll tells register_data_commands which *.table.json files changed on disk (project paths); it reads them again
+    // and sends the game event "data.reloaded". Filled by register_data_commands.
+    std::function<void(const std::vector<std::string>&)> dataFilesChanged;
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     UiSystem ui;
@@ -442,6 +445,10 @@ void register_vfx_commands(Engine& engine,
 void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
+void register_data_commands(
+    Engine& engine,
+    Engine::Impl&
+        impl);  // data_commands.cpp: data.list, data.get, data.query (the tables of docs/DATA_TABLES.md); fills dataFilesChanged
 void register_feel_commands(
     Engine& engine,
     Engine::Impl&

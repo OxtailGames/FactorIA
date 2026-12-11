@@ -4588,6 +4588,58 @@ The rules are fa::crypto::ed25519_check's: S must be below the group order, R an
 | `sig` | string | no | The signature file (default <file>.sig). Path the command reads. |
 | `publicKey` | string | yes | The signer's public key as 64 hex characters. |
 
+## game
+
+### `data.get`
+
+Not released yet (on main after 0.54.0).
+
+Read one row of a data table, or one cell of it.
+
+Capabilities: read
+
+Returns {table, row: {column: value, ...}} with the computed columns evaluated, or with `column` {table, row, column, value}. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of the other table's row, a color as "#rrggbb". Text of `localized` columns comes in the language in use unless `raw` is true. A row or column that does not exist is an error with "did you mean" (with `orNull`, a missing row answers row null). Example: data.get {"table":"items","row":"sword","column":"price"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `row` | string | yes | The row's id (the first column). |
+| `column` | string | no | One column: the answer is that cell's value instead of the whole row. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+| `orNull` | boolean | no | True: a row that does not exist answers row null instead of an error. Default false. |
+
+### `data.list`
+
+Not released yet (on main after 0.54.0).
+
+List the data tables of the project, or the row ids of one.
+
+Capabilities: read
+
+Without `table`: every *.table.json under assets/ with its name, file, row count and columns (a table that cannot be read says why). With `table`: its row ids in file order. Tables are named by their file (`items` for assets/data/items.table.json) or by the `name` inside it. Example: data.list {"table": "items"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | no | A table's name. Without it: every table of the project. |
+
+### `data.query`
+
+Not released yet (on main after 0.54.0).
+
+Find rows of a data table: filter by a condition, sort, limit.
+
+Capabilities: read
+
+Returns {table, rows: [row objects], count, matched}: the rows for which `where` is true (all without it), sorted by `sort`, the first `limit` of them; `matched` counts before the limit. `where` is an expression over the columns (computed ones too, `weapon.damage` through a row column): price > 50 and rarity != "common". `sort` is a column or a list, "-price" for descending; the order of the file breaks ties. `where` and `sort` see the text of the file, not translations. Example: data.query {"table":"items","where":"price > 50","sort":"-price","limit":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `where` | string | no | A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4. Default: every row. |
+| `sort` | any | no | A column name, or a list of them; a leading - sorts descending. An enum column sorts in the order its values are declared. |
+| `limit` | integer | no | At most this many rows. Default: all. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+
 ## docs
 
 ### `docs.commands`
@@ -16871,6 +16923,157 @@ declare module "factoria" {
   }
 
   /**
+   * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
+   * @since unreleased
+   */
+  export type DataRow = { [column: string]: any };
+
+  /**
+   * The row type of every data table of the project, by table name: `data.table("items")` returns rows of DataTableRows["items"]. Empty here: a game that wants named fields adds them in a .d.ts of its own, `declare module "factoria" { interface DataTableRows { items: { id: string; price: number } } }`; without an entry a row is DataRow.
+   * @since unreleased
+   */
+  export interface DataTableRows {
+  }
+
+  /**
+   * What DataTable.query takes.
+   * @since unreleased
+   */
+  export interface DataQueryOptions {
+    /**
+     * A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4: `price > 50 and rarity != "common"`. A column of a `row` column's table is `weapon.damage`. Default: every row.
+     * @since unreleased
+     */
+    where?: string;
+    /**
+     * A column name, or a list of them; a leading - sorts descending ("-price"). The order of the file breaks ties.
+     * @since unreleased
+     */
+    sort?: string | string[];
+    /**
+     * At most this many rows.
+     * @since unreleased
+     */
+    limit?: number;
+  }
+
+  /**
+   * One table of the project as data.tables() lists it.
+   * @since unreleased
+   */
+  export interface DataTableInfo {
+    /**
+     * The table's name, the argument of data.table().
+     * @since unreleased
+     */
+    name: string;
+    /**
+     * The project path of the *.table.json file.
+     * @since unreleased
+     */
+    path: string;
+    /**
+     * What the table holds (its `doc`).
+     * @since unreleased
+     */
+    doc?: string;
+    /**
+     * How many rows it has. Missing when the file cannot be read.
+     * @since unreleased
+     */
+    rows?: number;
+    /**
+     * The columns in order, with their types (id, text, int, number, bool, enum, color, asset, row, list, computed).
+     * @since unreleased
+     */
+    columns?: { name: string; type: string }[];
+    /**
+     * Why the file could not be read (the last good version is still served when there was one).
+     * @since unreleased
+     */
+    error?: string;
+  }
+
+  /**
+   * One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as "#rrggbb".
+   * @since unreleased
+   */
+  export interface DataTable<Row extends DataRow = DataRow> {
+    /**
+     * The table's name.
+     * @since unreleased
+     */
+    readonly name: string;
+    /**
+     * How many rows the table has now.
+     * @since unreleased
+     */
+    readonly count: number;
+    /**
+     * The row with that id, or null. Text of `localized` columns is in the current language (i18n.language), as far as the string tables have it.
+     * @since unreleased
+     */
+    get(id: string): Row | null;
+    /**
+     * Whether a row has that id.
+     * @since unreleased
+     */
+    has(id: string): boolean;
+    /**
+     * Every row id, in file order.
+     * @since unreleased
+     */
+    ids(): string[];
+    /**
+     * Every row, in file order.
+     * @since unreleased
+     */
+    rows(): Row[];
+    /**
+     * The first row whose column equals the value (lists and other objects are compared by their content), or null. A column the table does not have throws with "did you mean".
+     * @since unreleased
+     */
+    find(column: string, value: any): Row | null;
+    /**
+     * The rows for which the condition is true: `items.where("price > 50 and rarity != 'common'")`. A column that does not exist throws with "did you mean"; a condition that cannot be read for a row (a division by zero, a row column that points nowhere) throws naming the row.
+     * @since unreleased
+     */
+    where(expr: string): Row[];
+    /**
+     * Rows filtered by `where`, sorted by `sort` and cut to `limit`: `items.query({ where: "price > 50", sort: "-price", limit: 3 })`.
+     * @since unreleased
+     */
+    query(options?: DataQueryOptions): Row[];
+    /**
+     * Every value of one column, in row order. A column the table does not have throws with "did you mean".
+     * @since unreleased
+     */
+    column<C extends keyof Row & string>(name: C): Row[C][];
+  }
+
+  /**
+   * The data tables of the project (*.table.json under assets/, docs/DATA_TABLES.md): typed rows read by name. The same as the data.get, data.query and data.list commands. When a table is edited on disk the game reads it again and sends the game event "data.reloaded" {table, path}; a version with an error keeps the old rows and logs the problem.
+   * @since unreleased
+   */
+  export interface DataAPI {
+    /**
+     * A handle on the table called `name` (its file's name, `items` for assets/data/items.table.json, or the `name` inside it). Throws, listing the tables with "did you mean", when there is none, and names both files when two tables have that name.
+     * @since unreleased
+     */
+    table<K extends string>(name: K): DataTable<K extends keyof DataTableRows ? DataTableRows[K] : DataRow>;
+    /**
+     * One row (an object), or with `column` one cell: `data.get("items", "sword", "price")`. Throws with "did you mean" for a table, row or column that does not exist; DataTable.get answers null for a missing row instead.
+     * @since unreleased
+     */
+    get(table: string, row: string, column?: string): any;
+    /**
+     * Every table of the project with its file, row count and columns, in the order of the files.
+     * @since unreleased
+     */
+    tables(): DataTableInfo[];
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -18742,6 +18945,12 @@ declare module "factoria" {
    * @since 0.52.0
    */
   export const timeline: TimelineAPI;
+
+  /**
+   * The data tables of the project (*.table.json): typed rows read by name, with queries.
+   * @since unreleased
+   */
+  export const data: DataAPI;
 
   /**
    * Game UI events and focus, text measurement.

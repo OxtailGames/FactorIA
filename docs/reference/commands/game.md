@@ -190,6 +190,56 @@ At most 1048576 elements in one call. Errors: `unavailable` without compute (see
 | `first` | integer | no | Index of the first element to overwrite. Default 0. |
 | `elements` | array | yes | {field: value} objects, one per element. |
 
+## `data.get`
+
+Not released yet (on main after 0.54.0).
+
+Read one row of a data table, or one cell of it.
+
+Capabilities: read
+
+Returns {table, row: {column: value, ...}} with the computed columns evaluated, or with `column` {table, row, column, value}. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of the other table's row, a color as "#rrggbb". Text of `localized` columns comes in the language in use unless `raw` is true. A row or column that does not exist is an error with "did you mean" (with `orNull`, a missing row answers row null). Example: data.get {"table":"items","row":"sword","column":"price"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `row` | string | yes | The row's id (the first column). |
+| `column` | string | no | One column: the answer is that cell's value instead of the whole row. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+| `orNull` | boolean | no | True: a row that does not exist answers row null instead of an error. Default false. |
+
+## `data.list`
+
+Not released yet (on main after 0.54.0).
+
+List the data tables of the project, or the row ids of one.
+
+Capabilities: read
+
+Without `table`: every *.table.json under assets/ with its name, file, row count and columns (a table that cannot be read says why). With `table`: its row ids in file order. Tables are named by their file (`items` for assets/data/items.table.json) or by the `name` inside it. Example: data.list {"table": "items"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | no | A table's name. Without it: every table of the project. |
+
+## `data.query`
+
+Not released yet (on main after 0.54.0).
+
+Find rows of a data table: filter by a condition, sort, limit.
+
+Capabilities: read
+
+Returns {table, rows: [row objects], count, matched}: the rows for which `where` is true (all without it), sorted by `sort`, the first `limit` of them; `matched` counts before the limit. `where` is an expression over the columns (computed ones too, `weapon.damage` through a row column): price > 50 and rarity != "common". `sort` is a column or a list, "-price" for descending; the order of the file breaks ties. `where` and `sort` see the text of the file, not translations. Example: data.query {"table":"items","where":"price > 50","sort":"-price","limit":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `where` | string | no | A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4. Default: every row. |
+| `sort` | any | no | A column name, or a list of them; a leading - sorts descending. An enum column sorts in the order its values are declared. |
+| `limit` | integer | no | At most this many rows. Default: all. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+
 ## `game.click` (modifies state)
 
 Since 0.4.0.
