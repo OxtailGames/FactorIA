@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.54](chang
 
 ## Unreleased
 
-- **Morph targets (M108).** The `MorphWeights` component (`names`, `weights`) holds the blend shape weights of a 3D model. The per-platform budgets (`morphTargets`, `morphVertices`) and the preset knob `maxActiveMorphTargets` exist; glTF weight channels and the `weights` channel of 3D clip files (`factoria.anim3d/1`) animate them by target name (a target no clip drives keeps the game's value); the glTF import, the drawing and the checks follow.
+- **Morph targets (M108).** The `MorphWeights` component (`names`, `weights`) holds the blend shape weights of a 3D model. The per-platform budgets (`morphTargets`, `morphVertices`) and the preset knob `maxActiveMorphTargets` exist; glTF weight channels and the `weights` channel of 3D clip files (`factoria.anim3d/1`) animate them by target name (a target no clip has driven keeps the game's value; one a clip stops driving is set to 0 once, then released); the glTF import, the drawing and the checks follow.
 
 ## 0.55.0
 

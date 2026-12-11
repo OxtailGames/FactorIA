@@ -6,7 +6,7 @@
 
 #include <array>
 #include <cstdint>
-#include <map>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -87,7 +87,25 @@ struct Pose {
     std::vector<Vec3> translation;
     std::vector<Quat> rotation;
     std::vector<Vec3> scale;
-    std::map<std::string, float> weights;
+    // Sorted by target name, so the order never depends on how the poses were made; a vector, so a pose without weights allocates nothing.
+    std::vector<std::pair<std::string, float>> weights;
+
+    // The weight of `name`, or nullptr when no sampled clip drives it.
+    const float* find_weight(std::string_view name) const {
+        auto it =
+            std::lower_bound(weights.begin(), weights.end(), name,
+                             [](const std::pair<std::string, float>& w, std::string_view n) { return w.first < n; });
+        return it != weights.end() && it->first == name ? &it->second : nullptr;
+    }
+    void set_weight(std::string_view name, float value) {
+        auto it =
+            std::lower_bound(weights.begin(), weights.end(), name,
+                             [](const std::pair<std::string, float>& w, std::string_view n) { return w.first < n; });
+        if (it != weights.end() && it->first == name)
+            it->second = value;
+        else
+            weights.insert(it, {std::string(name), value});
+    }
 };
 
 // JOINTS_0 / WEIGHTS_0 of one triangle primitive of a skinned mesh node. `node` and `primitive` (index in the mesh's

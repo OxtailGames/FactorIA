@@ -36,9 +36,12 @@ Pose blend_poses(const Pose& a, const Pose& b, float weight);
 // update does it with the clip's pose (kept in rt.pose); update_ik3d does it again with the IK-adjusted copy.
 void animator_apply_pose(Animator& animator, const Pose& pose);
 // Writes the morph weights of the Animator's current pose (rt.pose.weights) into the MorphWeights of entity `e` by name, adding the
-// component the first time there is one to write. Targets no playing clip animates are not touched: they keep the value the game set.
-// The animation system calls it after every pose it builds.
-void write_morph_weights(World& world, Entity e, const Animator& animator);
+// component the first time there is one to write. The rule: a target some playing clip drives is written every step the pose is built;
+// a target the Animator wrote at its last step that no clip drives now (a cross-fade ended, another clip started without a fade, the
+// Animator stopped) is written once with 0, its rest value, and then released: from the next step on the game's value stays. A target no
+// clip ever drove is never touched. All meshes of the model share the entity's one MorphWeights: the same target name on two meshes is
+// one weight. A non-finite weight is written as 0. The animation system calls it after every pose it builds.
+void write_morph_weights(World& world, Entity e, Animator& animator);
 // World (model-space) matrix of every node.
 std::vector<Mat4> pose_globals(const SkeletonAsset& skeleton, const Pose& pose);
 // jointGlobal * inverseBind for each joint of `skin`; empty when the file has no such skin.

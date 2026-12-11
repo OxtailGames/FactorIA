@@ -108,7 +108,7 @@
         "target": {
           "type": "string",
           "minLength": 1,
-          "description": "weights only (required there, not allowed on other channels): the morph target this track drives, as MorphWeights.names names it. One track per target. The Animator writes the weight into the entity's MorphWeights by name; a target no playing clip drives keeps the value the game set."
+          "description": "weights only (required there, not allowed on other channels): the morph target this track drives, as MorphWeights.names names it. One track per target. The Animator writes the weight into the entity's MorphWeights by name; a target no clip has driven keeps the value the game set; one a clip stops driving is written 0 once and then released. Bezier weight keys take one number for `in` and `out`."
         },
         "keys": {
           "type": "array",
@@ -189,7 +189,7 @@
           ]
         },
         "in": {
-          "description": "bezier: slope arriving at this key, per second; a number or [x, y, z]. Missing tangents are made smooth from the neighbouring keys.",
+          "description": "bezier: slope arriving at this key, per second; a number or [x, y, z] (a weights track takes one number). Missing tangents are made smooth from the neighbouring keys.",
           "anyOf": [
             {
               "type": "number"

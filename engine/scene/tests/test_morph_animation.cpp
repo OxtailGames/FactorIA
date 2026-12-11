@@ -109,8 +109,8 @@ SkeletonAsset parse(const std::vector<std::uint8_t>& glb) {
 }
 
 float w(const Pose& p, const char* name) {
-    auto it = p.weights.find(name);
-    return it == p.weights.end() ? -99.0f : it->second;
+    const float* v = p.find_weight(name);
+    return v ? *v : -99.0f;
 }
 
 }  // namespace
@@ -170,10 +170,10 @@ TEST_CASE("morph weights: blend_poses blends driven targets and fades a target o
     SkeletonAsset sk;
     sk.nodes.resize(1);
     Pose a = rest_pose(sk), b = rest_pose(sk);
-    a.weights["smile"] = 1.0f;
-    a.weights["blink"] = 1.0f;
-    b.weights["smile"] = 0.0f;
-    b.weights["jaw"] = 1.0f;
+    a.set_weight("smile", 1.0f);
+    a.set_weight("blink", 1.0f);
+    b.set_weight("smile", 0.0f);
+    b.set_weight("jaw", 1.0f);
     const Pose r = blend_poses(a, b, 0.25f);
     CHECK(w(r, "smile") == doctest::Approx(0.75f));
     CHECK(w(r, "blink") == doctest::Approx(0.75f));  // only a: fades out
@@ -227,7 +227,7 @@ TEST_CASE(
         CHECK(mid > 0.05f);
         CHECK(mid < 0.95f);
         // A script that puts NaN in the animator's weights cannot poison the component: a non-finite weight is written as 0.
-        a.rt.pose.weights["smile"] = std::nanf("");
+        a.rt.pose.set_weight("smile", std::nanf(""));
         write_morph_weights(world, e, a);
         CHECK(morph_weight(*world.get<MorphWeights>(e), "smile") == 0.0f);
     }
@@ -349,4 +349,97 @@ TEST_CASE("anim3d_from_gltf: weight channels become one weights track per target
     CHECK(made->clip.tracks[1].target == "blink");
     CHECK(made->clip.tracks[0].keys[1].value[0] == doctest::Approx(1.0f));
     CHECK(made->clip.tracks[1].keys[1].value[0] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("morph weights: a target that no clip drives any more goes to 0 once, then the game owns it") {
+    Json face = new_anim("Face"), none = new_anim("None"), once = new_anim("Once");
+    const std::vector<std::uint8_t> glb = face_glb({}, true, [&](Glb& g, std::vector<Json>& anims) {
+        add_rotation(g, face, 0);
+        add_weights(g, face, 1, "LINEAR", {0, 1}, {1, 1, 1, 1});  // smile 1, blink 1
+        add_rotation(g, none, 0);
+        add_rotation(g, once, 0);
+        add_weights(g, once, 1, "LINEAR", {0, 0.5f}, {0.5f, 0, 0.5f, 0});
+        anims = {face, none, once};
+    });
+    const std::filesystem::path dir = fa::fs::make_temp_dir_until_exit("fa_morph_release_test").value();
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path old = fs::project_root();
+    fs::set_project_root(dir);
+    ensure_builtin_components();
+    REQUIRE(fs::write_bytes("face.glb", glb.data(), glb.size()).ok());
+    auto smile = [](World& world, Entity e) { return morph_weight(*world.get<MorphWeights>(e), "smile"); };
+    auto fresh = [&](World& world, const char* clip) {
+        Entity e = world.create("hero", "hero");
+        world.add<MeshRenderer>(e).mesh = "face.glb";
+        world.add<Animator>(e).clip = clip;
+        update_animators(world, 0.0f);
+        return e;
+    };
+    {  // a cross-fade to a clip that does not drive smile: 0 once it ends, and then the game's value stays
+        World world;
+        const Entity e = fresh(world, "Face");
+        CHECK(smile(world, e) == doctest::Approx(1.0f));
+        REQUIRE(animator_play(world, e, "None", 0.2f).ok());
+        for (int i = 0; i < 30; ++i) update_animators(world, 1.0f / 60.0f);
+        CHECK(smile(world, e) == 0.0f);
+        morph_set_weight(*world.get<MorphWeights>(e), "smile", 0.7f);
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == doctest::Approx(0.7f));
+    }
+    {  // another clip with no fade
+        World world;
+        const Entity e = fresh(world, "Face");
+        REQUIRE(animator_play(world, e, "None", 0.0f).ok());
+        update_animators(world, 0.1f);
+        CHECK(smile(world, e) == 0.0f);
+    }
+    {  // stop
+        World world;
+        const Entity e = fresh(world, "Face");
+        REQUIRE(animator_stop(world, e).ok());
+        CHECK(smile(world, e) == 0.0f);
+    }
+    {  // a clip that does not loop holds its last key
+        World world;
+        Entity e = world.create("hero", "hero");
+        world.add<MeshRenderer>(e).mesh = "face.glb";
+        Animator& an = world.add<Animator>(e);
+        an.clip = "Once";
+        an.loop = false;
+        update_animators(world, 0.0f);
+        for (int i = 0; i < 70; ++i) update_animators(world, 1.0f / 60.0f);
+        CHECK(smile(world, e) == doctest::Approx(0.5f));
+        CHECK_FALSE(world.get<Animator>(e)->playing);
+    }
+    fs::set_project_root(old);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE(
+    "anim3d: a weights track passes the rig check on any node of the model and names the nodes when it is wrong") {
+    Json a = new_anim("Talk");
+    const std::vector<std::uint8_t> glb = face_glb({}, true, [&](Glb& g, std::vector<Json>& anims) {
+        add_weights(g, a, 1, "LINEAR", {0, 1}, {0, 1, 1, 0});
+        anims = {a};
+    });
+    const SkeletonAsset sk = parse(glb);
+    Rig3D rig;
+    rig.skeleton = &sk;
+    Anim3DClip clip;
+    clip.duration = 1.0f;
+    Anim3DTrack t;
+    t.bone = "Face";
+    t.channel = Anim3DChannel::Weights;
+    t.target = "smile";
+    ClipKey k0, k1;
+    k1.t = 1.0f;
+    k1.value = {1, 0, 0, 0};
+    t.keys = {k0, k1};
+    clip.tracks.push_back(t);
+    CHECK(check_anim3d_rig(clip, rig).empty());
+    clip.tracks[0].bone = "Fce";
+    const auto issues = check_anim3d_rig(clip, rig);
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].pointer == "/tracks/0/bone");
+    CHECK(issues[0].hint.find("Face") != std::string::npos);
 }

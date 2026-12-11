@@ -100,7 +100,8 @@ Json anim3d_pose_command(const std::string& projectDir, const Json& a) {
     std::vector<NamedPoseKey> keys;
     if (pose == "rest") {  // the rest value of every channel the clip animates
         for (const Anim3DTrack& t : clip->tracks) {
-            if (rig.rig.find(t.bone) < 0 || t.channel == Anim3DChannel::Scale) continue;
+            if (rig.rig.find(t.bone) < 0 || t.channel == Anim3DChannel::Scale || t.channel == Anim3DChannel::Weights)
+                continue;
             NamedPoseKey k;
             k.bone = t.bone;
             k.channel = t.channel;

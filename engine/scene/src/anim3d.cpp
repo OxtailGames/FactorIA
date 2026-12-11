@@ -645,7 +645,7 @@ void apply_value(const Anim3DClip& clip, const Anim3DTrack& tr, const std::array
         case Anim3DChannel::Scale:
             pose.scale[n] = Vec3{rest.scale.x * v[0], rest.scale.y * v[1], rest.scale.z * v[2]};
             break;
-        case Anim3DChannel::Weights: pose.weights[tr.target] = v[0]; break;
+        case Anim3DChannel::Weights: pose.set_weight(tr.target, v[0]); break;
     }
 }
 }  // namespace
@@ -724,7 +724,7 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
                 }
                 ch.values.insert(ch.values.end(), {q.x, q.y, q.z, q.w});
             } else if (ch.path == AnimPath::Weights) {
-                ch.values.push_back(scratch.weights[tr.target]);
+                ch.values.push_back(*scratch.find_weight(tr.target));
             } else {
                 const Vec3 v = ch.path == AnimPath::Translation ? scratch.translation[n] : scratch.scale[n];
                 ch.values.insert(ch.values.end(), {v.x, v.y, v.z});
@@ -738,7 +738,20 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
 std::vector<ClipIssue> check_anim3d_rig(const Anim3DClip& clip, const Rig3D& rig) {
     std::vector<ClipIssue> out;
     const std::vector<std::string> names = rig.bone_names();
-    for (std::size_t i = 0; i < clip.tracks.size(); ++i)
+    for (std::size_t i = 0; i < clip.tracks.size(); ++i) {
+        if (clip.tracks[i].channel == Anim3DChannel::Weights) {
+            // A weights track sits on the node that carries the mesh, which is usually not a skin bone: any node of the model will do.
+            if (rig.skeleton && rig.skeleton->find_node(clip.tracks[i].bone) >= 0) continue;
+            std::vector<std::string> nodes;
+            if (rig.skeleton)
+                for (const SkelNode& n : rig.skeleton->nodes) nodes.push_back(n.name);
+            out.push_back({"/tracks/" + std::to_string(i) + "/bone",
+                           "this model has no node '" + clip.tracks[i].bone + "' for the morph weights of '" +
+                               clip.tracks[i].target + "'",
+                           did_you_mean(clip.tracks[i].bone, nodes) +
+                               " A weights track names the glTF node that carries the mesh (not a bone)."});
+            continue;
+        }
         if (rig.find(clip.tracks[i].bone) < 0)
             out.push_back({"/tracks/" + std::to_string(i) + "/bone",
                            "this model has no bone '" + clip.tracks[i].bone + "'" +
@@ -746,6 +759,7 @@ std::vector<ClipIssue> check_anim3d_rig(const Anim3DClip& clip, const Rig3D& rig
                            (names.empty() ? std::string("The model has no skin. ")
                                           : did_you_mean(clip.tracks[i].bone, names) + " ") +
                                "A clip made for another skeleton is carried over with anim3d.retarget."});
+    }
     for (std::size_t i = 0; i < clip.contacts.size(); ++i)
         if (rig.find(clip.contacts[i].bone) < 0)
             out.push_back({"/contacts/" + std::to_string(i) + "/bone",

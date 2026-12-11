@@ -110,26 +110,28 @@ void sample_channel(const AnimChannel& c, float time, float* out) {
     }
 }
 
-// The `width` weights of a Weights channel at `time`: lerp per target (Linear), the key's values (Step), Hermite per target
-// (CubicSpline), the way a bone channel is sampled.
-void sample_weights(const AnimChannel& c, float time, std::vector<float>& out) {
+// The `width` weights of a Weights channel at `time` into out[0..width): lerp per target (Linear), the key's values (Step),
+// Hermite per target (CubicSpline), the way a bone channel is sampled. `scratch` holds the working arrays (reused by the caller).
+void sample_weights(const AnimChannel& c, float time, std::vector<float>& scratch, float* out) {
     const std::size_t width = std::size_t(c.width);
-    out.assign(width, 0.0f);
+    scratch.resize(4 * width);
+    float* a = scratch.data();
+    float* b = a + width;
+    float* m0 = b + width;
+    float* m1 = m0 + width;
     const Key k = find_key(c.times, time);
-    std::vector<float> a(width), b(width);
-    value_at(c, width, k.i0, a.data());
+    value_at(c, width, k.i0, a);
     if (k.i0 == k.i1 || c.interp == AnimInterp::Step) {
-        out = a;
+        for (std::size_t j = 0; j < width; ++j) out[j] = a[j];
         return;
     }
-    value_at(c, width, k.i1, b.data());
+    value_at(c, width, k.i1, b);
     if (c.interp == AnimInterp::Linear) {
         for (std::size_t j = 0; j < width; ++j) out[j] = a[j] + (b[j] - a[j]) * k.t;
         return;
     }
-    std::vector<float> m0(width), m1(width);
-    tangent_at(c, width, k.i0, true, m0.data());
-    tangent_at(c, width, k.i1, false, m1.data());
+    tangent_at(c, width, k.i0, true, m0);
+    tangent_at(c, width, k.i1, false, m1);
     const float t = k.t, t2 = t * t, t3 = t2 * t;
     const float h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
     for (std::size_t j = 0; j < width; ++j)
@@ -143,14 +145,15 @@ void sample_clip(const SkeletonAsset& sk, const AnimClip& clip, float time, Pose
     for (const AnimChannel& c : clip.channels) {
         if (c.node < 0 || std::size_t(c.node) >= sk.nodes.size() || c.times.empty()) continue;
         if (c.path == AnimPath::Weights) {
-            // A morph target weight: written by name; a later channel of the clip naming the same target wins.
-            if (c.width <= 0 ||
-                c.values.size() < std::size_t(c.width) * c.times.size() * (c.interp == AnimInterp::CubicSpline ? 3 : 1))
+            // A morph target weight, written by target name; a later channel of the clip naming the same target wins.
+            const std::size_t width = std::size_t(std::max(c.width, 0));
+            if (width == 0 || c.targetNames.size() < width ||
+                c.values.size() < width * c.times.size() * (c.interp == AnimInterp::CubicSpline ? 3 : 1))
                 continue;
-            std::vector<float> w;
-            sample_weights(c, time, w);
-            for (std::size_t j = 0; j < w.size(); ++j)
-                pose.weights[j < c.targetNames.size() ? c.targetNames[j] : std::format("target{}", j)] = w[j];
+            thread_local std::vector<float> scratch, sampled;
+            sampled.resize(width);
+            sample_weights(c, time, scratch, sampled.data());
+            for (std::size_t j = 0; j < width; ++j) pose.set_weight(c.targetNames[j], sampled[j]);
             continue;
         }
         float v[4];
@@ -175,12 +178,12 @@ Pose blend_poses(const Pose& a, const Pose& b, float w) {
     // Morph weights: a target both poses drive is blended; one only a drives (or only b) counts as 0 on the other side, so it
     // fades out (in) with the cross-fade. A target neither drives is not in the result.
     for (const auto& [name, bv] : b.weights) {
-        const auto it = a.weights.find(name);
-        const float av = it == a.weights.end() ? 0.0f : it->second;
-        r.weights[name] = av + (bv - av) * w;
+        const float* ap = a.find_weight(name);
+        const float av = ap ? *ap : 0.0f;
+        r.set_weight(name, av + (bv - av) * w);
     }
     for (auto& [name, av] : r.weights)
-        if (!b.weights.count(name)) av = av * (1.0f - w);
+        if (!b.find_weight(name)) av = av * (1.0f - w);
     return r;
 }
 
@@ -591,12 +594,23 @@ void build_palette(Animator& a) {
 
 }  // namespace
 
-void write_morph_weights(World& w, Entity e, const Animator& a) {
-    const std::map<std::string, float>& weights = a.rt.pose.weights;
-    if (weights.empty() || !w.alive(e)) return;
+void write_morph_weights(World& w, Entity e, Animator& a) {
+    const std::vector<std::pair<std::string, float>>& weights = a.rt.pose.weights;
+    std::vector<std::string>& written = a.rt.morphWritten;
+    if ((weights.empty() && written.empty()) || !w.alive(e)) return;
     MorphWeights* m = w.get<MorphWeights>(e);
     if (!m) m = &w.add<MorphWeights>(e);
+    // A target the last step wrote that no clip drives now (a cross-fade ended, the clip changed or stopped) goes back to its
+    // rest value 0 once, then the game owns it again.
+    for (const std::string& name : written)
+        if (!a.rt.pose.find_weight(name)) morph_set_weight(*m, name, 0.0f);
     for (const auto& [name, value] : weights) morph_set_weight(*m, name, std::isfinite(value) ? value : 0.0f);
+    bool same = written.size() == weights.size();
+    for (std::size_t i = 0; same && i < weights.size(); ++i) same = written[i] == weights[i].first;
+    if (!same) {
+        written.clear();
+        for (const auto& wt : weights) written.push_back(wt.first);
+    }
 }
 
 void animator_apply_pose(Animator& a, const Pose& pose) {

@@ -37,8 +37,12 @@ and the events are the ones of the 2D clips.
   channel: each target is named by the mesh's `extras.targetNames` (`target0`, `target1`... when unnamed). The Animator writes the
   sampled weights into the entity's `MorphWeights` by target name, in the order of the Animators, adding the component the first
   time a playing clip has weight tracks. A cross-fade blends a target both clips drive; a target only one of them drives fades from
-  or to 0. **A target no playing clip drives keeps the value the game set** (it is not reset to 0 every frame), so a script can hold
-  `blink` by hand while a clip animates `smile`; a non-finite weight is written as 0. The Animator's layers and masks are for 2D clips,
+  or to 0. **The rule for a target nobody drives:** while a playing clip drives a target, the Animator writes it every step. A target
+  that no clip has ever driven keeps the value the game set (it is not reset to 0 every frame), so a script can hold `blink` by hand
+  while a clip animates `smile`. When the last clip that drove a target stops driving it (a cross-fade ended, another clip started
+  without a fade, `animator.stop()`), the Animator writes 0, its rest value, once, and from the next step the game's value stays again.
+  All meshes of the model share the entity's one `MorphWeights`: the same target name on two meshes is one weight. A non-finite
+  weight is written as 0. The Animator's layers and masks are for 2D clips,
   so 3D clips have none. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into
   `weights` tracks (CUBICSPLINE keeps the key values, linear); `anim3d.retarget` and the cleaning keep the `weights` tracks as they are.
 - **`contacts`** say when a bone rests on the ground (`from`/`to` in seconds; `from > to` wraps through the end of a looping clip).

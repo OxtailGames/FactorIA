@@ -9,6 +9,7 @@
 #include "fa/core/json.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_clean.h"
+#include "fa/scene/anim3d_retarget.h"
 #include "fa/scene/anim3d_gen.h"
 #include "fa/scene/ik3d.h"
 #include "fa/scene/model_doc.h"
@@ -716,4 +717,37 @@ TEST_CASE("anim3d_clean: foot_skate measures at the clip's own key times, so a s
     REQUIRE(s.feet.size() == 1);
     CHECK(s.feet[0].known);
     CHECK(s.feet[0].worstSlide > 0.9f);
+}
+
+TEST_CASE("clean and retarget keep a weights track on a node that is not a bone, and the rig check accepts it") {
+    const Baked& p = *person();
+    int node = -1;
+    for (int n = 0; n < int(p.sk->nodes.size()); ++n)
+        if (!p.rig.is_bone(n)) node = n;
+    REQUIRE(node >= 0);
+    Anim3DClip clip = generate(p, "idle");
+    Anim3DTrack t;
+    t.bone = p.sk->nodes[std::size_t(node)].name;
+    t.channel = Anim3DChannel::Weights;
+    t.target = "smile";
+    ClipKey k0, k1;
+    k1.t = clip.duration;
+    k1.value = {1, 0, 0, 0};
+    t.keys = {k0, k1};
+    clip.tracks.push_back(t);
+    for (const ClipIssue& i : check_anim3d_rig(clip, p.rig)) CHECK_MESSAGE(false, i.pointer, ": ", i.message);
+    auto cleaned = clean_anim3d(clip, p.rig, CleanOptions{});
+    INFO((cleaned.ok() ? std::string() : cleaned.error().to_string()));
+    REQUIRE(cleaned.ok());
+    int kept = 0;
+    for (const Anim3DTrack& o : cleaned->clip.tracks)
+        if (o.channel == Anim3DChannel::Weights && o.target == "smile" && o.keys.size() == 2) ++kept;
+    CHECK(kept == 1);
+    auto moved = retarget_anim3d(clip, p.rig, p.rig);
+    INFO((moved.ok() ? std::string() : moved.error().to_string()));
+    REQUIRE(moved.ok());
+    kept = 0;
+    for (const Anim3DTrack& o : moved->clip.tracks)
+        if (o.channel == Anim3DChannel::Weights && o.target == "smile") ++kept;
+    CHECK(kept == 1);
 }
