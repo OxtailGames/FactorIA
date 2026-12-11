@@ -137,15 +137,14 @@ data.tables();                               // [{ name, path, doc, rows, column
 
 Rows are plain objects `{column: value}` in column order, computed columns already evaluated. A `row` column holds the
 referenced row's id: `data.table("loot").get(item.drops[0])` follows it. A `list` column is an array, a `color` a text like
-`"#ff3344"`. In the typings a row is `DataRow` (an object with any column); a game that wants named fields adds them in a
-`.d.ts` of its own, outside the generated `types/factoria.d.ts`:
-`declare module "factoria" { interface DataTableRows { items: { id: string; name: string; price: number } } }` makes
-`data.table("items")` a `DataTable` of that row type. You rarely write that: `factoria api --dts --project .` (and `factoria validate --fix-types`,
-and a new project) already appends a `DataTableRows` entry for every table of the project to `types/factoria.d.ts`: a column is
+`"#ff3344"`. In the typings a row is `DataRow` (an object with any column) until the project has the table: you write no types yourself.
+`factoria api --dts --project .` (and `factoria validate --fix-types`,
+and a new project) appends a `DataTableRows` entry for every table of the project to `types/factoria.d.ts`: a column is
 `string`, `number`, `boolean`, the union of an enum's values (`"common" | "rare"`) or an array for a list, and a computed column has its
 result type; the table's and the columns' `doc` become JSDoc. Tables are sorted by name; a file that does not parse, or a second
 table with a name that is taken, is left out with a `// skipped:` comment. Regenerate after a table's columns change. Declaring the same
-table again in a `.d.ts` of your own is an error (two types for one name), so edit the table instead. `get` answers `null` for a row that does not exist; a table, column or row that is named wrongly anywhere else
+table again in a `.d.ts` of your own (`declare module "factoria" { interface DataTableRows { items: ... } }`, what a game had to write before) is an error
+(TS2717, two types for one name): delete that declaration. `get` answers `null` for a row that does not exist; a table, column or row that is named wrongly anywhere else
 throws with the names that exist and a "did you mean". Every call reads the table as it is now, so keep ids, not rows,
 across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through the command: in
 code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. `find` compares

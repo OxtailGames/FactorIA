@@ -62,7 +62,9 @@ std::string column_type(const TableColumn& c) {
             return element.find(' ') == std::string::npos ? element + "[]" : "(" + element + ")[]";
         }
         case TableColumnType::Computed:
-            return c.resultType == TableColumnType::Bool ? "boolean" : c.resultType == TableColumnType::Text ? "string" : "number";
+            return c.resultType == TableColumnType::Bool   ? "boolean"
+                   : c.resultType == TableColumnType::Text ? "string"
+                                                           : "number";
         default: return scalar_type(c.spec);
     }
 }
@@ -78,18 +80,21 @@ std::string table_typings_text(const std::vector<TableFile>& files) {
     std::vector<std::string> skipped;
     for (const TableFile* f : order) {
         if (!f->doc) {
-            skipped.push_back("// skipped: " + comment_text(f->path) + " does not parse (`factoria validate` or `data.check` lists the problems).");
+            skipped.push_back("// skipped: " + comment_text(f->path) +
+                              " does not parse (`factoria validate` or `data.check` lists the problems).");
             continue;
         }
         auto [it, fresh] = byName.emplace(f->doc->name, f);
         if (!fresh)
-            skipped.push_back("// skipped: " + comment_text(f->path) + " has the table name '" + comment_text(f->doc->name) +
-                              "' that " + comment_text(it->second->path) + " already has.");
+            skipped.push_back("// skipped: " + comment_text(f->path) + " has the table name '" +
+                              comment_text(f->doc->name) + "' that " + comment_text(it->second->path) +
+                              " already has.");
     }
-    std::string out =
-        "\n// The data tables of this project (assets/**/*.table.json): `data.table(\"name\")` returns rows of these types.\n"
-        "// Regenerate with `factoria api --dts --project .` (or `factoria validate --fix-types`) after a table's columns "
-        "change.\n";
+    std::string out = "\n// The data tables of this project (assets/**/*.table.json): `data.table(\"name\")` returns "
+                      "rows of these types.\n"
+                      "// Regenerate with `factoria api --dts --project .` (or `factoria validate --fix-types`) after "
+                      "a table's columns "
+                      "change.\n";
     if (!byName.empty()) {
         out += "declare module \"factoria\" {\n  export interface DataTableRows {\n";
         for (const auto& [name, file] : byName) {

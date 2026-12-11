@@ -50,9 +50,10 @@ public:
     bool ready() const { return state_ && state_->done.load(); }
     std::shared_ptr<TableUsedByScan> state() const { return state_; }
     void cancel();
-    // Cancels a scan in flight and waits (up to kCloseWaitMs) until its thread has stopped reading files. A table edit calls it
-    // first: on Windows a file another thread has open cannot be replaced, so the write would fail while the scan ran.
-    void stop();
+    // Cancels a scan in flight and waits (up to kCloseWaitMs, and only while its thread is still running) until it has stopped
+    // reading files. A table edit calls it first: on Windows a file another thread has open cannot be replaced, so the write
+    // would fail while the scan ran. False when the thread was still reading after the wait.
+    bool stop();
 
 private:
     std::shared_ptr<TableUsedByScan> state_;
@@ -143,6 +144,8 @@ struct TableUi {
     std::string usedByFor;  // the file the lines are about
     bool usedByOk = false;
     bool usedByAsked = false;
+    double usedByHoldUntil =
+        0;  // editor time before which the tab does not scan again: a burst of edits never waits for a scan
 };
 
 }  // namespace fa::editor

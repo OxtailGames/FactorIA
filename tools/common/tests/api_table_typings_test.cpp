@@ -47,8 +47,8 @@ const char* kLoot = R"({"format":1,"columns":[{"name":"id","type":"id"}],"rows":
 }  // namespace
 
 TEST_CASE("table typings: a typed row per table, sorted by name, columns in file order") {
-    const std::string text = table_typings_text({table_file("assets/b/loot.table.json", kLoot),
-                                                 table_file("assets/a/items.table.json", kItems)});
+    const std::string text = table_typings_text(
+        {table_file("assets/b/loot.table.json", kLoot), table_file("assets/a/items.table.json", kItems)});
     CHECK(text.find("declare module \"factoria\" {\n  export interface DataTableRows {\n") != std::string::npos);
     const std::size_t items = text.find("    items: {\n");
     const std::size_t loot = text.find("    loot: {\n");
@@ -71,20 +71,22 @@ TEST_CASE("table typings: a typed row per table, sorted by name, columns in file
                                       table_file("assets/b/loot.table.json", kLoot)}));
 }
 
-TEST_CASE("table typings: a table that does not parse and a second table with a taken name are skipped with a comment") {
-    const std::string text = table_typings_text({table_file("assets/bad.table.json", R"({"format":1,"columns":[]})"),
-                                                 table_file("assets/a/loot.table.json", kLoot),
-                                                 table_file("assets/z/other.table.json",
-                                                            R"({"format":1,"name":"loot","columns":[{"name":"id","type":"id"}],"rows":[]})")});
+TEST_CASE(
+    "table typings: a table that does not parse and a second table with a taken name are skipped with a comment") {
+    const std::string text = table_typings_text(
+        {table_file("assets/bad.table.json", R"({"format":1,"columns":[]})"),
+         table_file("assets/a/loot.table.json", kLoot),
+         table_file("assets/z/other.table.json",
+                    R"({"format":1,"name":"loot","columns":[{"name":"id","type":"id"}],"rows":[]})")});
     CHECK(text.find("// skipped: assets/bad.table.json does not parse") != std::string::npos);
-    CHECK(text.find("// skipped: assets/z/other.table.json has the table name 'loot' that assets/a/loot.table.json already has.") !=
-          std::string::npos);
+    CHECK(text.find("// skipped: assets/z/other.table.json has the table name 'loot' that assets/a/loot.table.json "
+                    "already has.") != std::string::npos);
     CHECK(text.find("    loot: {\n") != std::string::npos);
     CHECK(text.find("bad: {") == std::string::npos);
     CHECK(table_typings_text({}).empty());
     // only skipped files: no empty module declaration
-    CHECK(table_typings_text({table_file("assets/bad.table.json", R"({"format":1,"columns":[]})")}).find("declare module") ==
-          std::string::npos);
+    CHECK(table_typings_text({table_file("assets/bad.table.json", R"({"format":1,"columns":[]})")})
+              .find("declare module") == std::string::npos);
 }
 
 TEST_CASE("table typings: export_typescript of a project appends them; a project with no table gets the plain text") {

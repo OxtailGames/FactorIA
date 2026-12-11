@@ -55,13 +55,15 @@ void TableUsedByHandle::cancel() {
     state_.reset();
 }
 
-void TableUsedByHandle::stop() {
-    if (!state_) return;
+bool TableUsedByHandle::stop() {
+    if (!state_) return true;
     state_->cancel.store(true);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCloseWaitMs);
     while (!state_->done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    const bool ended = state_->done.load(std::memory_order_acquire);
     state_.reset();  // a scan that outlasted the wait ends by itself: the thread holds its own share of the state
+    return ended;
 }
 
 TableUsedByHandle::~TableUsedByHandle() { stop(); }
@@ -259,7 +261,9 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
     if (play_ != PlayState::Edit) return fail("Stop the game to edit data tables.");
     if (!engine_->commands().has(command))
         return fail(command + " is not available in this build of the engine, so this edit cannot be made here.");
-    stop_used_by_scan();
+    if (!stop_used_by_scan())
+        return fail("The Used by scan is still reading the project's files, so the edit was not written. Try it again "
+                    "in a moment.");
     const CommandResult r = engine_->commands().call(command, args);
     u.forceCommand.clear();
     u.forceArgs = Json();
@@ -304,11 +308,14 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
 
 // The Used by scan reads the project's files from its own thread; a write that replaces one of them while it is open fails on
 // Windows. So an edit first ends the scan; the tab asks for a new one once the table is read again.
-void Editor::stop_used_by_scan() {
+// False when the scan was still reading after the wait: the edit is refused then, never written under an open file. The tab scans
+// again only 0.5 s after the last edit and never while edits are queued, so a burst of edits does not wait for a scan each time.
+bool Editor::stop_used_by_scan() {
     TableUi& u = table_;
-    if (!u.usedBy.running()) return;
-    u.usedBy.stop();
+    u.usedByHoldUntil = time_ + 0.5;
+    if (!u.usedBy.running()) return true;
     u.usedByAsked = false;
+    return u.usedBy.stop();
 }
 
 void Editor::table_queue(const std::string& key, const std::string& command, const Json& args,
@@ -319,6 +326,8 @@ void Editor::table_queue(const std::string& key, const std::string& command, con
 // One queued edit per frame, run after the frame drew everything that points into the document.
 void Editor::table_run_pending() {
     TableUi& u = table_;
+    if (!showTable_)
+        u.pending.clear();  // the panel was closed (its X, the menu) in this frame: nothing queued runs when it reopens
     if (u.pending.empty()) return;
     TablePending p = std::move(u.pending.front());
     u.pending.erase(u.pending.begin());
@@ -363,7 +372,12 @@ void Editor::table_validate_edit_state() {
 
 void Editor::table_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$table"];
-    stop_used_by_scan();
+    if (!stop_used_by_scan()) {
+        notify("Could not " + std::string(forward ? "redo" : "undo") +
+                   " the table edit: the Used by scan is still reading the project's files. Try again in a moment.",
+               2);
+        return;
+    }
     const CommandResult r = engine_->commands().call("data.restore", args);
     if (!r.ok) {
         notify("Could not " + std::string(forward ? "redo" : "undo") +
@@ -1331,7 +1345,8 @@ void Editor::draw_table_side() {
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem(usedLabel.c_str())) {
-        if (!u.usedByAsked || u.usedByFor != u.path) table_start_used_by();
+        if ((!u.usedByAsked || u.usedByFor != u.path) && u.pending.empty() && time_ >= u.usedByHoldUntil)
+            table_start_used_by();
         if (ImGui::Button("Refresh")) table_start_used_by();
         at_track("tbl:usedby:refresh");
         ImGui::SetItemTooltip("Scans the project again (the same graph as project.graph {path}).");

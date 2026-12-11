@@ -17459,7 +17459,7 @@ declare module "factoria" {
   export type DataRow = { [column: string]: any };
 
   /**
-   * The row type of every data table of the project, by table name: `data.table("items")` returns rows of DataTableRows["items"]. Empty here: a game that wants named fields adds them in a .d.ts of its own, `declare module "factoria" { interface DataTableRows { items: { id: string; price: number } } }`; without an entry a row is DataRow.
+   * The row type of every data table of the project, by table name: `data.table("items")` returns rows of DataTableRows["items"]. Empty here: `factoria api --dts --project .` (also `factoria validate --fix-types` and a new project) writes one typed entry per table of the project into the game's types/factoria.d.ts, sorted by name, so a game declares nothing itself; a hand-written `declare module "factoria" { interface DataTableRows { items: ... } }` for a table the project has is a redeclaration error (TS2717): remove it. A table that does not parse is skipped there with a comment; without an entry a row is DataRow.
    * @since unreleased
    */
   export interface DataTableRows {

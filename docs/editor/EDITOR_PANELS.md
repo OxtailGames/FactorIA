@@ -367,8 +367,9 @@ queued behind it for the same table are dropped (they were made for the state th
 ends with "N edit(s) not applied."; a queued edit is also dropped when the panel is closed or collapsed, no project is open or the
 game plays before it runs. An edit in progress (a cell, the list popup) follows its row and column by name when the file is read
 again and rows move; it is dropped only when the row or the column is gone. An edit first ends a Used by scan that is still reading
-the project (Windows cannot replace a file that is open), and the list is marked stale after an edit and scanned again when you look
-at it.
+the project (Windows cannot replace a file that is open; if the scan has not stopped after 0.3 s the edit is refused with a message,
+never written), and the list is marked stale after an edit and scanned again when you look at it, but not while edits are queued
+and not until half a second after the last one, so a burst of edits never waits for a scan.
 
 While the game plays the panel shows a note instead of the grid and edits nothing: stop the game to edit.
 

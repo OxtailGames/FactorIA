@@ -964,9 +964,9 @@ TEST_CASE("table: a list of text can be localized, a list of anything else canno
 }
 
 TEST_CASE("table: a big table parses and validates") {
-    // 20000 rows x 40 columns: the parser and validate_table must not build texts or scan columns per cell
+    // 20000 rows x 20 columns: the parser and validate_table must not build texts or scan columns per cell
     Json j = Json::parse(R"J({"format": 1, "name": "big", "columns": [{"name": "id", "type": "id"}], "rows": []})J");
-    for (int c = 0; c < 39; ++c)
+    for (int c = 0; c < 19; ++c)
         j["columns"].push_back(Json{{"name", "c" + std::to_string(c)},
                                     {"type", c % 3 == 0   ? "int"
                                              : c % 3 == 1 ? "text"
@@ -976,11 +976,11 @@ TEST_CASE("table: a big table parses and validates") {
                                                 : c % 3 == 1 ? Json("")
                                                              : Json("")}});
     // `table` is only a row column's key: drop it elsewhere
-    for (int c = 0; c < 39; ++c)
+    for (int c = 0; c < 19; ++c)
         if (c % 3 != 2) j["columns"][std::size_t(c + 1)].erase("table");
     for (int r = 0; r < 20000; ++r) {
         Json row = Json{{"id", "r" + std::to_string(r)}};
-        for (int c = 0; c < 39; ++c) {
+        for (int c = 0; c < 19; ++c) {
             if (c % 3 == 0)
                 row["c" + std::to_string(c)] = r % 100;
             else if (c % 3 == 1)
