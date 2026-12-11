@@ -91,7 +91,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [CameraView](components/ui.md#cameraview): A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. _Since 0.3.0._
 - [Captions](components/ui.md#captions): The subtitles of the game (docs/TEXT.md, "Captions"): draws the lines that `audio.play(path, { caption })` and `ui.caption(text, seconds)` put on the caption list, the newest `maxLines` of them, at the bottom of this entity's rectangle on a background that hugs the text. _Since 0.2.0._
 - [Chart](components/ui.md#chart): A bar or line chart (docs/MENUS.md, "Charts"): draws `values` as bars or lines inside this entity's rectangle, scaled to the axis, in one batch by the UI layer, with a baseline rule, the axis maximum and minimum written in the current language's number format, and optional vertical `marks`. _Since 0.3.0._
-- [DialogueRunner](components/ui.md#dialoguerunner): A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. _Not released yet._
+- [DialogueRunner](components/ui.md#dialoguerunner): A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. _Since 0.57.0._
 - [Interactable](components/ui.md#interactable): Makes this entity, whatever it is made of (sprites, shapes, text, children), a widget that joins the same focus, navigation and events as Button, Toggle and Slider: hover, press, click, focus, the arrow keys / d-pad (spatial navigation), ui_next / ui_previous (Tab), ui_submit / ui_cancel, Panel.modal scopes, game.click, ui.widgetAt and the ui.* commands find it by id. _Since 0.4.0._
 - [InteractableVisual](components/ui.md#interactablevisual): Makes this entity follow the state of an Interactable with no script. _Since 0.4.0._
 - [Panel](components/ui.md#panel): Container widget: a background rectangle (solid or 9-slice) whose children are laid out in a row, a column or a grid. _Since 0.1.6._
@@ -252,16 +252,16 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`audio.edit`](commands/assets.md#audioedit-modifies-state): Add, change, remove or move one step of an audio document (or change its source, seed or output), then bake it. _Since 0.16.0._
 - [`audio.info`](commands/assets.md#audioinfo): Check an audio document and say what its chain renders to; with no arguments, list the step types and their fields. _Since 0.16.0._
 - [`audio.render`](commands/assets.md#audiorender-modifies-state): Render an audio document in memory: measurements, what each step did, and a waveform/spectrogram picture. Writes no sound. _Since 0.16.0._
-- [`dialogue.add_node`](commands/assets.md#dialogueadd_node-modifies-state): Add a node to a dialogue file, after another node or at the end. _Not released yet._
-- [`dialogue.check`](commands/assets.md#dialoguecheck): Read dialogue files and list every problem, with file, line, column, code, message and fix. _Not released yet._
-- [`dialogue.cover`](commands/assets.md#dialoguecover): Which dialogue lines a play session showed and which it never did. _Not released yet._
-- [`dialogue.create`](commands/assets.md#dialoguecreate-modifies-state): Create a new dialogue file with a start node (it refuses to overwrite one). _Not released yet._
-- [`dialogue.fix_ids`](commands/assets.md#dialoguefix_ids-modifies-state): Write the line ids that a dialogue file does not have yet (`#id:...`). _Not released yet._
-- [`dialogue.list`](commands/assets.md#dialoguelist): List the nodes, texts, speakers and variables of a dialogue file. _Not released yet._
-- [`dialogue.remove_node`](commands/assets.md#dialogueremove_node-modifies-state): Remove a node (and the comments right above its header) from a dialogue file. _Not released yet._
-- [`dialogue.rename_node`](commands/assets.md#dialoguerename_node-modifies-state): Rename a node and every `->`, `visits("...")` and `@start` that names it. _Not released yet._
-- [`dialogue.restore`](commands/assets.md#dialoguerestore-modifies-state): Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits. _Not released yet._
-- [`dialogue.set_node`](commands/assets.md#dialogueset_node-modifies-state): Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte. _Not released yet._
+- [`dialogue.add_node`](commands/assets.md#dialogueadd_node-modifies-state): Add a node to a dialogue file, after another node or at the end. _Since 0.57.0._
+- [`dialogue.check`](commands/assets.md#dialoguecheck): Read dialogue files and list every problem, with file, line, column, code, message and fix. _Since 0.57.0._
+- [`dialogue.cover`](commands/assets.md#dialoguecover): Which dialogue lines a play session showed and which it never did. _Since 0.57.0._
+- [`dialogue.create`](commands/assets.md#dialoguecreate-modifies-state): Create a new dialogue file with a start node (it refuses to overwrite one). _Since 0.57.0._
+- [`dialogue.fix_ids`](commands/assets.md#dialoguefix_ids-modifies-state): Write the line ids that a dialogue file does not have yet (`#id:...`). _Since 0.57.0._
+- [`dialogue.list`](commands/assets.md#dialoguelist): List the nodes, texts, speakers and variables of a dialogue file. _Since 0.57.0._
+- [`dialogue.remove_node`](commands/assets.md#dialogueremove_node-modifies-state): Remove a node (and the comments right above its header) from a dialogue file. _Since 0.57.0._
+- [`dialogue.rename_node`](commands/assets.md#dialoguerename_node-modifies-state): Rename a node and every `->`, `visits("...")` and `@start` that names it. _Since 0.57.0._
+- [`dialogue.restore`](commands/assets.md#dialoguerestore-modifies-state): Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits. _Since 0.57.0._
+- [`dialogue.set_node`](commands/assets.md#dialogueset_node-modifies-state): Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte. _Since 0.57.0._
 - [`image.bake`](commands/assets.md#imagebake-modifies-state): Draw a layered image document (*.image.json) into its PNG and return the picture. _Since 0.16.0._
 - [`image.clean_edges`](commands/assets.md#imageclean_edges-modifies-state): Remove the light or dark fringe along the edge of a cut-out sprite. _Since 0.47.0._
 - [`image.create`](commands/assets.md#imagecreate-modifies-state): Make a new layered image document (*.image.json) with a canvas size, a background and optional first layers, and bake its PNG. _Since 0.16.0._
@@ -432,20 +432,20 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 
 ### [data](commands/data.md)
 
-- [`data.add`](commands/data.md#dataadd-modifies-state): Add one or more rows to a table. _Not released yet._
-- [`data.add_column`](commands/data.md#dataadd_column-modifies-state): Add a column to a table; the rows that exist take its default. _Not released yet._
-- [`data.check`](commands/data.md#datacheck): Read the tables and list every problem, with file, JSON pointer, row, column, code, message and fix. _Not released yet._
-- [`data.create`](commands/data.md#datacreate-modifies-state): Make a data table file (*.table.json) with its columns and, optionally, its rows. _Not released yet._
-- [`data.export_csv`](commands/data.md#dataexport_csv-modifies-state): Write a table as a CSV file a spreadsheet opens. _Not released yet._
-- [`data.import_csv`](commands/data.md#dataimport_csv-modifies-state): Fill a table from a CSV file (a spreadsheet export), replacing or merging its rows. _Not released yet._
-- [`data.move_column`](commands/data.md#datamove_column-modifies-state): Change the order of the columns. _Not released yet._
-- [`data.remove`](commands/data.md#dataremove-modifies-state): Remove rows from a table; refused while other tables refer to them, unless forced. _Not released yet._
-- [`data.remove_column`](commands/data.md#dataremove_column-modifies-state): Remove a column and its cells; refused while a computed column reads it, unless forced. _Not released yet._
-- [`data.rename_column`](commands/data.md#datarename_column-modifies-state): Rename a column and everything that reads it: rows, expressions and translations. _Not released yet._
-- [`data.rename_row`](commands/data.md#datarename_row-modifies-state): Change a row's id and every reference to it in the project's tables. _Not released yet._
-- [`data.restore`](commands/data.md#datarestore-modifies-state): Put table and CSV files back to whole texts, or delete them: the undo and redo of the data.* edits. _Not released yet._
-- [`data.set`](commands/data.md#dataset-modifies-state): Set cells of a table: one cell, or a batch of them. _Not released yet._
-- [`data.set_column`](commands/data.md#dataset_column-modifies-state): Change a column's settings: type, range, enum values, default, doc, unique, localized... _Not released yet._
+- [`data.add`](commands/data.md#dataadd-modifies-state): Add one or more rows to a table. _Since 0.57.0._
+- [`data.add_column`](commands/data.md#dataadd_column-modifies-state): Add a column to a table; the rows that exist take its default. _Since 0.57.0._
+- [`data.check`](commands/data.md#datacheck): Read the tables and list every problem, with file, JSON pointer, row, column, code, message and fix. _Since 0.57.0._
+- [`data.create`](commands/data.md#datacreate-modifies-state): Make a data table file (*.table.json) with its columns and, optionally, its rows. _Since 0.57.0._
+- [`data.export_csv`](commands/data.md#dataexport_csv-modifies-state): Write a table as a CSV file a spreadsheet opens. _Since 0.57.0._
+- [`data.import_csv`](commands/data.md#dataimport_csv-modifies-state): Fill a table from a CSV file (a spreadsheet export), replacing or merging its rows. _Since 0.57.0._
+- [`data.move_column`](commands/data.md#datamove_column-modifies-state): Change the order of the columns. _Since 0.57.0._
+- [`data.remove`](commands/data.md#dataremove-modifies-state): Remove rows from a table; refused while other tables refer to them, unless forced. _Since 0.57.0._
+- [`data.remove_column`](commands/data.md#dataremove_column-modifies-state): Remove a column and its cells; refused while a computed column reads it, unless forced. _Since 0.57.0._
+- [`data.rename_column`](commands/data.md#datarename_column-modifies-state): Rename a column and everything that reads it: rows, expressions and translations. _Since 0.57.0._
+- [`data.rename_row`](commands/data.md#datarename_row-modifies-state): Change a row's id and every reference to it in the project's tables. _Since 0.57.0._
+- [`data.restore`](commands/data.md#datarestore-modifies-state): Put table and CSV files back to whole texts, or delete them: the undo and redo of the data.* edits. _Since 0.57.0._
+- [`data.set`](commands/data.md#dataset-modifies-state): Set cells of a table: one cell, or a batch of them. _Since 0.57.0._
+- [`data.set_column`](commands/data.md#dataset_column-modifies-state): Change a column's settings: type, range, enum values, default, doc, unique, localized... _Since 0.57.0._
 
 ### [docs](commands/docs.md)
 
@@ -515,17 +515,17 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`compute.read_image`](commands/game.md#computeread_image): Reads pixels of a compute storage image back to the game (waits for the GPU). _Since 0.32.0._
 - [`compute.resize_image`](commands/game.md#computeresize_image-modifies-state): Gives a compute storage image another size (its pixels are lost, its texture id stays). _Since 0.32.0._
 - [`compute.write_buffer`](commands/game.md#computewrite_buffer-modifies-state): Overwrites elements of a compute storage buffer with values from the game. _Since 0.32.0._
-- [`data.get`](commands/game.md#dataget): Read one row of a data table, or one cell of it. _Not released yet._
-- [`data.list`](commands/game.md#datalist): List the data tables of the project, or the row ids of one. _Not released yet._
-- [`data.query`](commands/game.md#dataquery): Find rows of a data table: filter by a condition, sort, limit. _Not released yet._
-- [`dialogue.advance`](commands/game.md#dialogueadvance-modifies-state): Move a conversation on from the line it shows. _Not released yet._
-- [`dialogue.choose`](commands/game.md#dialoguechoose-modifies-state): Take an option of the choice list a conversation shows. _Not released yet._
-- [`dialogue.resume`](commands/game.md#dialogueresume-modifies-state): Put a saved conversation back where it was. _Not released yet._
-- [`dialogue.set`](commands/game.md#dialogueset-modifies-state): Set a variable of a conversation from the game. _Not released yet._
-- [`dialogue.snapshot`](commands/game.md#dialoguesnapshot): The state of a conversation as plain JSON, to keep in a save slot. _Not released yet._
-- [`dialogue.start`](commands/game.md#dialoguestart-modifies-state): Start a conversation (a *.dialogue document) from the beginning. _Not released yet._
-- [`dialogue.state`](commands/game.md#dialoguestate): What a conversation shows now: its line or choices, variables and visit counts. _Not released yet._
-- [`dialogue.stop`](commands/game.md#dialoguestop-modifies-state): End a conversation where it is. _Not released yet._
+- [`data.get`](commands/game.md#dataget): Read one row of a data table, or one cell of it. _Since 0.57.0._
+- [`data.list`](commands/game.md#datalist): List the data tables of the project, or the row ids of one. _Since 0.57.0._
+- [`data.query`](commands/game.md#dataquery): Find rows of a data table: filter by a condition, sort, limit. _Since 0.57.0._
+- [`dialogue.advance`](commands/game.md#dialogueadvance-modifies-state): Move a conversation on from the line it shows. _Since 0.57.0._
+- [`dialogue.choose`](commands/game.md#dialoguechoose-modifies-state): Take an option of the choice list a conversation shows. _Since 0.57.0._
+- [`dialogue.resume`](commands/game.md#dialogueresume-modifies-state): Put a saved conversation back where it was. _Since 0.57.0._
+- [`dialogue.set`](commands/game.md#dialogueset-modifies-state): Set a variable of a conversation from the game. _Since 0.57.0._
+- [`dialogue.snapshot`](commands/game.md#dialoguesnapshot): The state of a conversation as plain JSON, to keep in a save slot. _Since 0.57.0._
+- [`dialogue.start`](commands/game.md#dialoguestart-modifies-state): Start a conversation (a *.dialogue document) from the beginning. _Since 0.57.0._
+- [`dialogue.state`](commands/game.md#dialoguestate): What a conversation shows now: its line or choices, variables and visit counts. _Since 0.57.0._
+- [`dialogue.stop`](commands/game.md#dialoguestop-modifies-state): End a conversation where it is. _Since 0.57.0._
 - [`game.click`](commands/game.md#gameclick-modifies-state): Click the game like a player: move the mouse, press, release; scripts see pressed/released and UI widgets get the click. _Since 0.4.0._
 - [`game.input`](commands/game.md#gameinput-modifies-state): Inject input: press/release actions or keys, or set an action state, mouse position/buttons, gamepad buttons/sticks, touches.
 - [`game.logs`](commands/game.md#gamelogs): Read recent log lines (engine, scripts, assets...).

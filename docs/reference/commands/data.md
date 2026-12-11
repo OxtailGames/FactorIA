@@ -4,7 +4,7 @@
 
 ## `data.add` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Add one or more rows to a table.
 
@@ -21,7 +21,7 @@ Adds the row object `row` (or the list `rows`): {column: value}, the id column i
 
 ## `data.add_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Add a column to a table; the rows that exist take its default.
 
@@ -37,7 +37,7 @@ Adds `column` (an object {name, type, ...settings} as in docs/DATA_TABLES.md, se
 
 ## `data.check`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Read the tables and list every problem, with file, JSON pointer, row, column, code, message and fix.
 
@@ -51,7 +51,7 @@ Checks one table (`table`: file name or path) or, without it, every *.table.json
 
 ## `data.create` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Make a data table file (*.table.json) with its columns and, optionally, its rows.
 
@@ -70,7 +70,7 @@ Writes `path` (under assets/, ending in .table.json) in the format of docs/DATA_
 
 ## `data.export_csv` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Write a table as a CSV file a spreadsheet opens.
 
@@ -86,7 +86,7 @@ Writes `file` (a .csv path inside the project): the first row holds the column n
 
 ## `data.import_csv` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Fill a table from a CSV file (a spreadsheet export), replacing or merging its rows.
 
@@ -102,7 +102,7 @@ Reads `file` (CSV: the first row holds column names; quotes, line breaks in cell
 
 ## `data.move_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Change the order of the columns.
 
@@ -119,7 +119,7 @@ Moves the column `column` to the position `to` (0 is the first; the id column st
 
 ## `data.remove` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Remove rows from a table; refused while other tables refer to them, unless forced.
 
@@ -136,7 +136,7 @@ Removes the row `row` (or the list `rows`) by id. A row that a `row` cell of ano
 
 ## `data.remove_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Remove a column and its cells; refused while a computed column reads it, unless forced.
 
@@ -152,7 +152,7 @@ Removes the column `column` from the schema and its cell from every row. A compu
 
 ## `data.rename_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Rename a column and everything that reads it: rows, expressions and translations.
 
@@ -168,7 +168,7 @@ Renames the column `column` to `to`: the schema, the cell of every row, the comp
 
 ## `data.rename_row` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Change a row's id and every reference to it in the project's tables.
 
@@ -184,7 +184,7 @@ Renames the row `row` to `to`: its id cell, and every `row` cell (also inside li
 
 ## `data.restore` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Put table and CSV files back to whole texts, or delete them: the undo and redo of the data.* edits.
 
@@ -198,7 +198,7 @@ Every command that writes a table or a CSV returns `undo` = {command: "data.rest
 
 ## `data.set` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Set cells of a table: one cell, or a batch of them.
 
@@ -216,7 +216,7 @@ Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [
 
 ## `data.set_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Change a column's settings: type, range, enum values, default, doc, unique, localized...
 

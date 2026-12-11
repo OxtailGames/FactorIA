@@ -1157,7 +1157,7 @@ Applies the chain of the document (`path`, or an inline `document`) and returns 
 
 ## `dialogue.add_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Add a node to a dialogue file, after another node or at the end.
 
@@ -1174,7 +1174,7 @@ Inserts the node `node` (a new name) with a blank line between it and its neighb
 
 ## `dialogue.check`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Read dialogue files and list every problem, with file, line, column, code, message and fix.
 
@@ -1188,7 +1188,7 @@ Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under
 
 ## `dialogue.cover`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Which dialogue lines a play session showed and which it never did.
 
@@ -1203,7 +1203,7 @@ Reads the play session `session` (a folder name of play.sessions; default: the n
 
 ## `dialogue.create` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Create a new dialogue file with a start node (it refuses to overwrite one).
 
@@ -1219,7 +1219,7 @@ Writes `path` (a new `.dialogue` file under assets/) with an optional `@speakers
 
 ## `dialogue.fix_ids` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Write the line ids that a dialogue file does not have yet (`#id:...`).
 
@@ -1233,7 +1233,7 @@ Gives every spoken line and choice text without a written id its stable id (docs
 
 ## `dialogue.list`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 List the nodes, texts, speakers and variables of a dialogue file.
 
@@ -1247,7 +1247,7 @@ Reads one `.dialogue` file. Result: {path, start (the node a conversation begins
 
 ## `dialogue.remove_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Remove a node (and the comments right above its header) from a dialogue file.
 
@@ -1263,7 +1263,7 @@ Deletes the lines of the node and the comment lines right above its header; the 
 
 ## `dialogue.rename_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Rename a node and every `->`, `visits("...")` and `@start` that names it.
 
@@ -1279,7 +1279,7 @@ Changes the name in the header `== from`, in every `-> from`, in every `visits("
 
 ## `dialogue.restore` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits.
 
@@ -1294,7 +1294,7 @@ Every command that writes a dialogue returns `undo` = {command: "dialogue.restor
 
 ## `dialogue.set_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
 

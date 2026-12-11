@@ -1416,7 +1416,7 @@ A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the
 
 ### DialogueRunner
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
 
@@ -4600,7 +4600,7 @@ The rules are fa::crypto::ed25519_check's: S must be below the group order, R an
 
 ### `data.add` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Add one or more rows to a table.
 
@@ -4617,7 +4617,7 @@ Adds the row object `row` (or the list `rows`): {column: value}, the id column i
 
 ### `data.add_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Add a column to a table; the rows that exist take its default.
 
@@ -4633,7 +4633,7 @@ Adds `column` (an object {name, type, ...settings} as in docs/DATA_TABLES.md, se
 
 ### `data.check`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Read the tables and list every problem, with file, JSON pointer, row, column, code, message and fix.
 
@@ -4647,7 +4647,7 @@ Checks one table (`table`: file name or path) or, without it, every *.table.json
 
 ### `data.create` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Make a data table file (*.table.json) with its columns and, optionally, its rows.
 
@@ -4666,7 +4666,7 @@ Writes `path` (under assets/, ending in .table.json) in the format of docs/DATA_
 
 ### `data.export_csv` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Write a table as a CSV file a spreadsheet opens.
 
@@ -4684,7 +4684,7 @@ Writes `file` (a .csv path inside the project): the first row holds the column n
 
 ### `data.get`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Read one row of a data table, or one cell of it.
 
@@ -4704,7 +4704,7 @@ Returns {table, row: {column: value, ...}} with the computed columns evaluated, 
 
 ### `data.import_csv` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Fill a table from a CSV file (a spreadsheet export), replacing or merging its rows.
 
@@ -4722,7 +4722,7 @@ Reads `file` (CSV: the first row holds column names; quotes, line breaks in cell
 
 ### `data.list`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 List the data tables of the project, or the row ids of one.
 
@@ -4738,7 +4738,7 @@ Without `table`: every *.table.json under assets/ with its name, file, row count
 
 ### `data.move_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Change the order of the columns.
 
@@ -4757,7 +4757,7 @@ Moves the column `column` to the position `to` (0 is the first; the id column st
 
 ### `data.query`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Find rows of a data table: filter by a condition, sort, limit.
 
@@ -4777,7 +4777,7 @@ Returns {table, rows: [row objects], count, matched}: the rows for which `where`
 
 ### `data.remove` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Remove rows from a table; refused while other tables refer to them, unless forced.
 
@@ -4794,7 +4794,7 @@ Removes the row `row` (or the list `rows`) by id. A row that a `row` cell of ano
 
 ### `data.remove_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Remove a column and its cells; refused while a computed column reads it, unless forced.
 
@@ -4810,7 +4810,7 @@ Removes the column `column` from the schema and its cell from every row. A compu
 
 ### `data.rename_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Rename a column and everything that reads it: rows, expressions and translations.
 
@@ -4826,7 +4826,7 @@ Renames the column `column` to `to`: the schema, the cell of every row, the comp
 
 ### `data.rename_row` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Change a row's id and every reference to it in the project's tables.
 
@@ -4842,7 +4842,7 @@ Renames the row `row` to `to`: its id cell, and every `row` cell (also inside li
 
 ### `data.restore` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Put table and CSV files back to whole texts, or delete them: the undo and redo of the data.* edits.
 
@@ -4856,7 +4856,7 @@ Every command that writes a table or a CSV returns `undo` = {command: "data.rest
 
 ### `data.set` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Set cells of a table: one cell, or a batch of them.
 
@@ -4874,7 +4874,7 @@ Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [
 
 ### `data.set_column` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Change a column's settings: type, range, enum values, default, doc, unique, localized...
 
@@ -4893,7 +4893,7 @@ Capabilities: read, writeProject
 
 ### `dialogue.add_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Add a node to a dialogue file, after another node or at the end.
 
@@ -4912,7 +4912,7 @@ Inserts the node `node` (a new name) with a blank line between it and its neighb
 
 ### `dialogue.advance` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Move a conversation on from the line it shows.
 
@@ -4928,7 +4928,7 @@ Continues the conversation of `entity` (the only DialogueRunner when not given) 
 
 ### `dialogue.check`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Read dialogue files and list every problem, with file, line, column, code, message and fix.
 
@@ -4944,7 +4944,7 @@ Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under
 
 ### `dialogue.choose` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Take an option of the choice list a conversation shows.
 
@@ -4962,7 +4962,7 @@ Takes the option `index` (its position in the list of the last "dialogue.choices
 
 ### `dialogue.cover`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Which dialogue lines a play session showed and which it never did.
 
@@ -4977,7 +4977,7 @@ Reads the play session `session` (a folder name of play.sessions; default: the n
 
 ### `dialogue.create` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Create a new dialogue file with a start node (it refuses to overwrite one).
 
@@ -4993,7 +4993,7 @@ Writes `path` (a new `.dialogue` file under assets/) with an optional `@speakers
 
 ### `dialogue.fix_ids` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Write the line ids that a dialogue file does not have yet (`#id:...`).
 
@@ -5007,7 +5007,7 @@ Gives every spoken line and choice text without a written id its stable id (docs
 
 ### `dialogue.list`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 List the nodes, texts, speakers and variables of a dialogue file.
 
@@ -5021,7 +5021,7 @@ Reads one `.dialogue` file. Result: {path, start (the node a conversation begins
 
 ### `dialogue.remove_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Remove a node (and the comments right above its header) from a dialogue file.
 
@@ -5037,7 +5037,7 @@ Deletes the lines of the node and the comment lines right above its header; the 
 
 ### `dialogue.rename_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Rename a node and every `->`, `visits("...")` and `@start` that names it.
 
@@ -5053,7 +5053,7 @@ Changes the name in the header `== from`, in every `-> from`, in every `visits("
 
 ### `dialogue.restore` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits.
 
@@ -5070,7 +5070,7 @@ Every command that writes a dialogue returns `undo` = {command: "dialogue.restor
 
 ### `dialogue.resume` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Put a saved conversation back where it was.
 
@@ -5085,7 +5085,7 @@ Restores the DialogueRunner of `entity` from a `state` that dialogue.snapshot re
 
 ### `dialogue.set` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Set a variable of a conversation from the game.
 
@@ -5103,7 +5103,7 @@ Sets the declared (`@var`) variable `name` of the DialogueRunner of `entity` to 
 
 ### `dialogue.set_node` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
 
@@ -5121,7 +5121,7 @@ Replaces the lines `line`..`endLine` of the node (dialogue.list) with `text`: a 
 
 ### `dialogue.snapshot`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 The state of a conversation as plain JSON, to keep in a save slot.
 
@@ -5135,7 +5135,7 @@ Returns {id, state} where `state` is {format, file, startNode, state, node, line
 
 ### `dialogue.start` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Start a conversation (a *.dialogue document) from the beginning.
 
@@ -5152,7 +5152,7 @@ Begins the conversation of the DialogueRunner of `entity` from scratch: its vari
 
 ### `dialogue.state`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 What a conversation shows now: its line or choices, variables and visit counts.
 
@@ -5166,7 +5166,7 @@ Returns {id, file, state, node, lineId, variables, visits, chosen} of the Dialog
 
 ### `dialogue.stop` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 End a conversation where it is.
 
@@ -17654,260 +17654,260 @@ declare module "factoria" {
 
   /**
    * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
-   * @since unreleased
+   * @since 0.57.0
    */
   export type DataRow = { [column: string]: any };
 
   /**
    * The row type of every data table of the project, by table name: `data.table("items")` returns rows of DataTableRows["items"]. Empty here: `factoria api --dts --project .` (also `factoria validate --fix-types` and a new project) writes one typed entry per table of the project into the game's types/factoria.d.ts, sorted by name, so a game declares nothing itself; a hand-written `declare module "factoria" { interface DataTableRows { items: ... } }` for a table the project has is a redeclaration error (TS2717): remove it. A table that does not parse is skipped there with a comment; without an entry a row is DataRow.
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DataTableRows {
   }
 
   /**
    * What DataTable.query takes.
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DataQueryOptions {
     /**
      * A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4: `price > 50 and rarity != "common"`. A column of a `row` column's table is `weapon.damage`. Default: every row.
-     * @since unreleased
+     * @since 0.57.0
      */
     where?: string;
     /**
      * A column name, or a list of them; a leading - sorts descending ("-price"). The order of the file breaks ties.
-     * @since unreleased
+     * @since 0.57.0
      */
     sort?: string | string[];
     /**
      * At most this many rows.
-     * @since unreleased
+     * @since 0.57.0
      */
     limit?: number;
   }
 
   /**
    * One table of the project as data.tables() lists it.
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DataTableInfo {
     /**
      * The table's name, the argument of data.table().
-     * @since unreleased
+     * @since 0.57.0
      */
     name: string;
     /**
      * The project path of the *.table.json file.
-     * @since unreleased
+     * @since 0.57.0
      */
     path: string;
     /**
      * What the table holds (its `doc`).
-     * @since unreleased
+     * @since 0.57.0
      */
     doc?: string;
     /**
      * How many rows it has. Missing when the file cannot be read.
-     * @since unreleased
+     * @since 0.57.0
      */
     rows?: number;
     /**
      * The columns in order, with their types (id, text, int, number, bool, enum, color, asset, row, list, computed).
-     * @since unreleased
+     * @since 0.57.0
      */
     columns?: { name: string; type: string }[];
     /**
      * Why the file could not be read (the last good version is still served when there was one).
-     * @since unreleased
+     * @since 0.57.0
      */
     error?: string;
   }
 
   /**
    * One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through a command: in code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. A packaged or Android game reads its tables from the pack or the APK, which never change: there is no reload there. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as "#rrggbb".
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DataTable<Row extends DataRow = DataRow> {
     /**
      * The table's name.
-     * @since unreleased
+     * @since 0.57.0
      */
     readonly name: string;
     /**
      * How many rows the table has now (reads the list of ids: keep it out of per-frame code on a big table).
-     * @since unreleased
+     * @since 0.57.0
      */
     readonly count: number;
     /**
      * The row with that id, or null. Text of `localized` columns is in the current language (i18n.language), as far as the string tables have it.
-     * @since unreleased
+     * @since 0.57.0
      */
     get(id: string): Row | null;
     /**
      * Whether a row has that id.
-     * @since unreleased
+     * @since 0.57.0
      */
     has(id: string): boolean;
     /**
      * Every row id, in file order.
-     * @since unreleased
+     * @since 0.57.0
      */
     ids(): string[];
     /**
      * Every row, in file order. Sends the whole table: for a big table in per-frame code use `query({ where, limit })`.
-     * @since unreleased
+     * @since 0.57.0
      */
     rows(): Row[];
     /**
      * The first row whose column equals the value (lists and other objects are compared by their content; text of `localized` columns is compared as the file has it, in the default language, like `where` and `sort`), or null. Reads every row: for a big table in per-frame code use `query({ where, limit: 1 })`. A column the table does not have throws with "did you mean".
-     * @since unreleased
+     * @since 0.57.0
      */
     find(column: string, value: any): Row | null;
     /**
      * The rows for which the condition is true: `items.where("price > 50 and rarity != 'common'")`. A column that does not exist throws with "did you mean"; a condition that cannot be read for a row (a division by zero, a row column that points nowhere) throws naming the row.
-     * @since unreleased
+     * @since 0.57.0
      */
     where(expr: string): Row[];
     /**
      * Rows filtered by `where`, sorted by `sort` and cut to `limit`: `items.query({ where: "price > 50", sort: "-price", limit: 3 })`.
-     * @since unreleased
+     * @since 0.57.0
      */
     query(options?: DataQueryOptions): Row[];
     /**
      * Every value of one column, in row order. A column the table does not have throws with "did you mean".
-     * @since unreleased
+     * @since 0.57.0
      */
     column<C extends keyof Row & string>(name: C): Row[C][];
   }
 
   /**
    * The data tables of the project (*.table.json under assets/, docs/DATA_TABLES.md): typed rows read by name. The same as the data.get, data.query and data.list commands. When a table is edited on disk the game reads it again and sends the game event "data.reloaded" {table, path}; a version with an error keeps the old rows and logs the problem.
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DataAPI {
     /**
      * A handle on the table called `name` (its file's name, `items` for assets/data/items.table.json, or the `name` inside it). Throws, listing the tables with "did you mean", when there is none, and names both files when two tables have that name.
-     * @since unreleased
+     * @since 0.57.0
      */
     table<K extends string>(name: K): DataTable<K extends keyof DataTableRows ? DataTableRows[K] : DataRow>;
     /**
      * One row (an object), or with `column` one cell: `data.get("items", "sword", "price")`. Throws with "did you mean" for a table, row or column that does not exist; DataTable.get answers null for a missing row instead.
-     * @since unreleased
+     * @since 0.57.0
      */
     get(table: string, row: string, column?: string): any;
     /**
      * Every table of the project with its file, row count and columns, in the order of the files.
-     * @since unreleased
+     * @since 0.57.0
      */
     tables(): DataTableInfo[];
   }
 
   /**
    * What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, "Playing a conversation").
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DialogueState {
     /**
      * The entity's id.
-     * @since unreleased
+     * @since 0.57.0
      */
     id: string;
     /**
      * The document the runner plays.
-     * @since unreleased
+     * @since 0.57.0
      */
     file: string;
     /**
      * What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended).
-     * @since unreleased
+     * @since 0.57.0
      */
     state: "idle" | "line" | "choices" | "ended";
     /**
      * The node it is in.
-     * @since unreleased
+     * @since 0.57.0
      */
     node: string;
     /**
      * The id of the line it shows.
-     * @since unreleased
+     * @since 0.57.0
      */
     lineId: string;
     /**
      * The line shown while state is "line": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist.
-     * @since unreleased
+     * @since 0.57.0
      */
     line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string };
     /**
      * The options shown while state is "choices", the disabled ones too (`reason` says why). Evaluated again against the variables on every call.
-     * @since unreleased
+     * @since 0.57.0
      */
     choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[];
     /**
      * The conversation's variables.
-     * @since unreleased
+     * @since 0.57.0
      */
     variables: Record<string, number | string | boolean>;
     /**
      * How many times each node was entered.
-     * @since unreleased
+     * @since 0.57.0
      */
     visits: Record<string, number>;
     /**
      * The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand.
-     * @since unreleased
+     * @since 0.57.0
      */
     chosen: unknown;
   }
 
   /**
    * Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events ("started", "node", "line", "tag", "choices", "chosen", "call", "ended") are the game events "dialogue.<name>" of world.on; they reach scripts in the step after the call.
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DialogueAPI {
     /**
      * Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file }).
-     * @since unreleased
+     * @since 0.57.0
      */
     start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState;
     /**
      * Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs.
-     * @since unreleased
+     * @since 0.57.0
      */
     advance(entity?: Entity | string): DialogueState;
     /**
      * Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason.
-     * @since unreleased
+     * @since 0.57.0
      */
     choose(choice: number | string, entity?: Entity | string): DialogueState;
     /**
      * Ends the conversation where it is, with the event "ended" {reason: "stopped"}. Its variables stay.
-     * @since unreleased
+     * @since 0.57.0
      */
     stop(entity?: Entity | string): DialogueState;
     /**
      * What the conversation shows now. A game loaded mid-conversation draws its box from this.
-     * @since unreleased
+     * @since 0.57.0
      */
     state(entity?: Entity | string): DialogueState;
     /**
      * Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`.
-     * @since unreleased
+     * @since 0.57.0
      */
     set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState;
     /**
      * The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene).
-     * @since unreleased
+     * @since 0.57.0
      */
     snapshot(entity?: Entity | string): object;
     /**
      * Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`).
-     * @since unreleased
+     * @since 0.57.0
      */
     resume(state: object, entity?: Entity | string): DialogueState;
     /**
      * Listens to the game event "dialogue.<name>" (the data is in docs/DIALOGUE.md, "Playing a conversation": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion.
-     * @since unreleased
+     * @since 0.57.0
      */
     on(name: "started" | "node" | "line" | "tag" | "choices" | "chosen" | "call" | "ended", fn: (data: any, source?: Entity | null) => void): () => void;
   }
@@ -19793,13 +19793,13 @@ declare module "factoria" {
 
   /**
    * The data tables of the project (*.table.json): typed rows read by name, with queries.
-   * @since unreleased
+   * @since 0.57.0
    */
   export const data: DataAPI;
 
   /**
    * Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner.
-   * @since unreleased
+   * @since 0.57.0
    */
   export const dialogue: DialogueAPI;
 
@@ -25887,57 +25887,57 @@ declare module "factoria" {
    * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
    * 
    * Category: UI
-   * @since unreleased
+   * @since 0.57.0
    */
   export interface DialogueRunnerComponent {
     /**
      * Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. (asset path: dialogue)
-     * @since unreleased
+     * @since 0.57.0
      */
     file: string;
     /**
      * Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes.
-     * @since unreleased
+     * @since 0.57.0
      */
     startNode: string;
     /**
      * True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`.
-     * @since unreleased
+     * @since 0.57.0
      */
     autostart: boolean;
     /**
      * Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands.
-     * @since unreleased
+     * @since 0.57.0
      */
     state: "idle" | "line" | "choices" | "ended";
     /**
      * Runtime: the node the conversation is in now; empty while idle.
-     * @since unreleased
+     * @since 0.57.0
      */
     node: string;
     /**
      * Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none.
-     * @since unreleased
+     * @since 0.57.0
      */
     lineId: string;
     /**
      * Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.57.0
      */
     cursor: any;
     /**
      * Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number | text | bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.57.0
      */
     variables: any;
     /**
      * Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.57.0
      */
     visits: any;
     /**
      * Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.57.0
      */
     chosen: any;
   }

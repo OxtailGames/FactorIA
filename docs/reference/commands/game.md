@@ -192,7 +192,7 @@ At most 1048576 elements in one call. Errors: `unavailable` without compute (see
 
 ## `data.get`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Read one row of a data table, or one cell of it.
 
@@ -210,7 +210,7 @@ Returns {table, row: {column: value, ...}} with the computed columns evaluated, 
 
 ## `data.list`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 List the data tables of the project, or the row ids of one.
 
@@ -224,7 +224,7 @@ Without `table`: every *.table.json under assets/ with its name, file, row count
 
 ## `data.query`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Find rows of a data table: filter by a condition, sort, limit.
 
@@ -242,7 +242,7 @@ Returns {table, rows: [row objects], count, matched}: the rows for which `where`
 
 ## `dialogue.advance` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Move a conversation on from the line it shows.
 
@@ -256,7 +256,7 @@ Continues the conversation of `entity` (the only DialogueRunner when not given) 
 
 ## `dialogue.choose` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Take an option of the choice list a conversation shows.
 
@@ -272,7 +272,7 @@ Takes the option `index` (its position in the list of the last "dialogue.choices
 
 ## `dialogue.resume` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Put a saved conversation back where it was.
 
@@ -287,7 +287,7 @@ Restores the DialogueRunner of `entity` from a `state` that dialogue.snapshot re
 
 ## `dialogue.set` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Set a variable of a conversation from the game.
 
@@ -303,7 +303,7 @@ Sets the declared (`@var`) variable `name` of the DialogueRunner of `entity` to 
 
 ## `dialogue.snapshot`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 The state of a conversation as plain JSON, to keep in a save slot.
 
@@ -317,7 +317,7 @@ Returns {id, state} where `state` is {format, file, startNode, state, node, line
 
 ## `dialogue.start` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 Start a conversation (a *.dialogue document) from the beginning.
 
@@ -334,7 +334,7 @@ Begins the conversation of the DialogueRunner of `entity` from scratch: its vari
 
 ## `dialogue.state`
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 What a conversation shows now: its line or choices, variables and visit counts.
 
@@ -348,7 +348,7 @@ Returns {id, file, state, node, lineId, variables, visits, chosen} of the Dialog
 
 ## `dialogue.stop` (modifies state)
 
-Not released yet (on main after 0.54.0).
+Since 0.57.0.
 
 End a conversation where it is.
 
