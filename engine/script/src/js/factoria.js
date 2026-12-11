@@ -3259,6 +3259,77 @@
     },
   };
 
+  // data.table("items").get("sword") / rows() / query({ where, sort, limit }) / find(column, value) / column(name) / ids() / has(id) / count,
+  // data.get("items", "sword", "price"), data.tables(): the data tables of the project (*.table.json, docs/DATA_TABLES.md) through the
+  // data.* commands. A row is a plain object {column: value} in column order, computed columns evaluated; every call reads the table as it
+  // is now (a table edited on disk is read again, "data.reloaded" {table, path} says when), so a script keeps ids, not rows, across frames.
+  // rows(), find(), where(), column() and count send the whole table (or every match) through the command: in code that runs every frame
+  // keep the ids, or use query({ where, limit }) / get(id), which send only what they ask for. A packaged or Android game reads its
+  // tables from the pack or the APK, which never change: there is no reload there.
+  const dataTableName = (fn, name) => {
+    if (typeof name !== "string" || !name)
+      throw new Error(`${fn}: table is the name of a data table such as "items" (assets/data/items.table.json), but got ${inspect(name)}`);
+    return name;
+  };
+  const dataColumnCheck = (table, fn, rows, column) => {
+    if (typeof column !== "string" || !column)
+      throw new Error(`data.table("${table}").${fn}: column is the name of a column such as "price", but got ${inspect(column)}`);
+    if (rows.length && !Object.prototype.hasOwnProperty.call(rows[0], column)) {
+      const near = didYouMean(column, Object.keys(rows[0]));
+      throw new Error(`data.table("${table}").${fn}: the table has no column "${column}"${near ? ` (did you mean "${near}"?)` : ` (columns: ${Object.keys(rows[0]).join(", ")})`}`);
+    }
+  };
+  const dataSame = (a, b) => (a !== null && typeof a === "object") || (b !== null && typeof b === "object") ? JSON.stringify(a) === JSON.stringify(b) : a === b;
+  const data = {
+    table(name) {
+      dataTableName("data.table(name)", name);
+      const table = fa.call("data.list", { table: name }).table; // throws, listing the tables, when there is none
+      const query = (args) => fa.call("data.query", { table, ...args }).rows;
+      return Object.freeze({
+        name: table,
+        get(id) {
+          if (typeof id !== "string") throw new Error(`data.table("${table}").get(id): id is a row's id such as "sword", but got ${inspect(id)}`);
+          return fa.call("data.get", { table, row: id, orNull: true }).row;
+        },
+        has(id) { return typeof id === "string" && fa.call("data.get", { table, row: id, orNull: true }).row !== null; },
+        ids() { return fa.call("data.list", { table }).ids; },
+        rows() { return query({}); },
+        get count() { return fa.call("data.list", { table }).count; },
+        find(column, value) {
+          const rows = fa.call("data.query", { table, raw: true }).rows; // the file's text, like where and sort see it
+          dataColumnCheck(table, "find(column, value)", rows, column);
+          return rows.find((r) => dataSame(r[column], value)) ?? null;
+        },
+        where(expr) {
+          if (typeof expr !== "string") throw new Error(`data.table("${table}").where(expr): expr is a condition over the columns such as "price > 50 and rarity != 'common'", but got ${inspect(expr)}`);
+          return query({ where: expr });
+        },
+        query(options = {}) {
+          if (!isObj(options) || Array.isArray(options))
+            throw new Error(`data.table("${table}").query(options): options is an object like { where: "price > 50", sort: "-price", limit: 3 }, but got ${inspect(options)}`);
+          const args = {};
+          if (options.where !== undefined) args.where = options.where;
+          if (options.sort !== undefined) args.sort = options.sort;
+          if (options.limit !== undefined) args.limit = options.limit;
+          return query(args);
+        },
+        column(column) {
+          const rows = query({});
+          dataColumnCheck(table, "column(name)", rows, column);
+          return rows.map((r) => r[column]);
+        },
+      });
+    },
+    get(table, row, column) {
+      dataTableName("data.get(table, row, column)", table);
+      if (typeof row !== "string") throw new Error(`data.get(table, row, column): row is a row's id such as "sword", but got ${inspect(row)}`);
+      if (column === undefined) return fa.call("data.get", { table, row }).row;
+      if (typeof column !== "string") throw new Error(`data.get(table, row, column): column is a column's name such as "price", but got ${inspect(column)}`);
+      return fa.call("data.get", { table, row, column }).value;
+    },
+    tables() { return fa.call("data.list").tables; },
+  };
+
   // plugins.<plugin>.<function>(...args): the functions of the game's native plugins (factoria.json "plugins",
   // docs/EXTENDING.md). A plugin not built for this platform is undefined; one that failed to load throws why on use.
   const plugins = {};
@@ -4894,7 +4965,7 @@
 
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
-    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
+    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.

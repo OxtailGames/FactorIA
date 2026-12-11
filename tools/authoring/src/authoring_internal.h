@@ -29,7 +29,7 @@ void register_timeline_authoring_commands(
 void register_dialogue_commands(
     Engine& engine,
     Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.check, dialogue.fix_ids, dialogue.restore
-void register_data_commands(
+void register_data_authoring_commands(
     Engine& engine,
     Engine::Impl&
         impl);  // data_commands.cpp: data.create, data.set, data.add, data.remove, data.rename_row, data.import_csv, ...

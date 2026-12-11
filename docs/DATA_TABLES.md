@@ -3,13 +3,13 @@
 A data table, `*.table.json`, is a spreadsheet the engine understands: items, enemies, recipes, loot, price lists, level
 tuning. Each column has a type, so a `price` that is not a number, a `rarity` that is not one of the listed values or a
 `drops` that points at a loot row that does not exist is an error with the row and column, found without running the
-game. A script reads it with `fa.data.table("items").get("sword")`.
+game. A script reads it with `data.table("items").get("sword")`.
 
 This page is the format and the reference. The data model is `engine/scene/include/fa/scene/table.h`. Conditions and
 computed columns use the expression language of [DIALOGUE.md](DIALOGUE.md), section 4.
 
-Parts of this page are marked **Not available yet**: they say what a later part of the feature fills in (reading from
-scripts, the editor panel). The file format, sections 1 to 6, is fixed.
+Parts of this page are marked **Not available yet**: they say what a later part of the feature fills in (the editor
+panel). The file format, sections 1 to 6, is fixed.
 
 ## 1. A first table
 
@@ -47,8 +47,8 @@ scripts, the editor panel). The file format, sections 1 to 6, is fixed.
 | Key | Meaning |
 |---|---|
 | `format` | `1`. Required: a file written by a newer engine is an error that says so. |
-| `name` | The table's name, the first argument of `fa.data.table("name")`. Default: the file's name without `.table.json`. Letters, digits, `_`; unique in the project. |
-| `doc` | What the table holds. Shown by the editor and listed by `data.tables`. |
+| `name` | The table's name, the first argument of `data.table("name")`. Default: the file's name without `.table.json`. Letters, digits, `_`; unique in the project. |
+| `doc` | What the table holds. Shown by the editor and listed by `data.list`. |
 | `columns` | The schema: 1 to 64 columns (section 3). The first column is the `id` column. |
 | `rows` | The data: up to 20000 rows, each an object of column name to value (section 4). |
 
@@ -113,12 +113,16 @@ A row is an object of column name to value. It must have the `id`. Keys that are
 mean"); a computed column cannot be written. Missing cells take the default (section 3). Row ids are unique in the
 table (an error names both rows). The order of the rows is kept and is the order of `ids()` and `rows()`.
 
-## 5. Reading a table from a script
+## 5. Reading a table in the game
 
-**Not available yet** (tables are read at run time by a later part of the feature). The shape is fixed:
+A script reads a table with the `data` API of `"factoria"`, and everything else (the CLI, MCP, the editor console) with the
+commands `data.list`, `data.get` and `data.query`, which the script API calls. The player has them: a shipped game reads
+its tables the same way. They only read; tables are written with the authoring commands (section 9).
 
-```text
-const items = fa.data.table("items");        // a handle; an error that lists the tables when the name is wrong
+```js
+import { data } from "factoria";
+
+const items = data.table("items");          // a handle; throws, listing the tables, when the name is wrong
 items.get("sword");                          // { id: "sword", name: "Iron sword", price: 120, sellPrice: 48, ... } or null
 items.has("sword");                          // true
 items.ids();                                 // ["sword", "potion"]
@@ -126,13 +130,56 @@ items.rows();                                // every row, in file order
 items.count;                                 // 2
 items.find("rarity", "rare");                // the first row whose column equals the value, or null
 items.where("price > 50 and rarity != 'common'");  // rows matching an expression over the columns
+items.query({ where: "price > 50", sort: "-price", limit: 3 });  // filter, sort (a column, a list; "-" = descending), cut
 items.column("price");                       // every value of one column, in row order
-fa.data.get("items", "sword", "price");      // one cell: 120
+data.get("items", "sword", "price");         // one cell: 120 (without the column: the row)
+data.tables();                               // [{ name, path, doc, rows, columns: [{ name, type }] }, ...]
 ```
 
 Rows are plain objects `{column: value}` in column order, computed columns already evaluated. A `row` column holds the
-referenced row's id: `fa.data.table("loot").get(item.drops[0])` follows it. A `list` column is an array, a `color` a
-text like `"#ff3344"`. `data.check` and `data.export_csv` read a table from the command line (section 9).
+referenced row's id: `data.table("loot").get(item.drops[0])` follows it. A `list` column is an array, a `color` a text like
+`"#ff3344"`. In the typings a row is `DataRow` (an object with any column); a game that wants named fields adds them in a
+`.d.ts` of its own, outside the generated `types/factoria.d.ts`:
+`declare module "factoria" { interface DataTableRows { items: { id: string; name: string; price: number } } }` makes
+`data.table("items")` a `DataTable` of that row type. `get` answers `null` for a row that does not exist; a table, column or row that is named wrongly anywhere else
+throws with the names that exist and a "did you mean". Every call reads the table as it is now, so keep ids, not rows,
+across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through the command: in
+code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. `find` compares
+the text of the file (like `where` and `sort`), so a localized cell is matched in the default language. The commands, for the same reads:
+
+| Command | Arguments | Answer |
+|---|---|---|
+| `data.list` | `table?` | without `table`: `{tables: [{name, path, doc, rows, columns}], count}` (a table that cannot be read has an `error` instead of rows); with it: `{table, ids, count}` |
+| `data.get` | `table`, `row`, `column?`, `raw?`, `orNull?` | `{table, row: {...}}`, or with `column` `{table, row, column, value}` |
+| `data.query` | `table`, `where?`, `sort?`, `limit?`, `raw?` | `{table, rows: [...], count, matched}`: `matched` counts the rows before `limit` |
+
+The tables are named by their file: `items` is `assets/**/items.table.json` (anywhere under `assets/`), or by the `name` inside
+the file. Two files with the same name are an error that names both paths. `where` is an expression over the row's columns
+(the language of [DIALOGUE.md](DIALOGUE.md), section 4): computed columns and `weapon.damage` through a `row` column
+work, a list column does not. A column name that is wrong in `where` or `sort` is an error with "did you mean" before any
+row is read. `sort` orders numbers by value, text alphabetically (of the file's text, not a translation) and an `enum` column
+in the order its values are declared; several columns break ties in the order given, and rows that tie keep the file's order.
+
+A table that does not read (a bad cell, a wrong `format`) answers every command with its file, JSON pointer, row and
+column, and the game log has the same lines.
+
+### Hot reload
+
+While the game runs with hot reload on (`factoria run`, the editor's Play), a `*.table.json` that changes on disk, appears
+or goes away is read again within a quarter of a second, and the game event `data.reloaded` `{table, path}` goes to the
+scripts (`world.on("data.reloaded", (e) => ...)`), so a shop can redraw its list. A version with an error keeps the old
+rows, logs the problems (file, pointer, row, column) and sends no event; the fixed file is read as soon as it is saved.
+Without hot reload a command also reads the file again when its time or size changed. It looks at a table file when the
+frame is another one since the last look or when about 200 ms of real time passed (a cache guard, nothing of the simulation
+reads it), so a call many times in one frame costs one look, a table edited under a running game is seen by a call in the
+next frame, and an engine that does not tick (a headless `factoria call` or an MCP session with no `game_step`) still sees
+an edit within about 200 ms. Listing `assets/` for a new table follows the same rule. A command that reads a table also
+looks at the tables its `row` columns point to (the direct ones, not theirs in turn), because a computed column such as
+`drop.chance` reads them. Code that writes a table file itself calls `Engine::invalidate_data_tables()` afterwards: the next
+read looks at every table file again, with no wait. A packaged game reads its tables from the pack or the APK, which never
+change: there is no reload there. On Android, once a table was read the file system is not asked about it again (no time,
+size or existence check); in a desktop pack those checks are lookups in the pack's index, with no file access.
+`data.check` and `data.export_csv` read a table from the command line (section 9).
 
 ## 6. Localization
 
@@ -144,7 +191,8 @@ data.<table>.<id>.<column>        e.g. data.items.sword.name
 ```
 
 so `locales/es.json` holds `{"data": {"items": {"sword": {"name": "Espada de hierro"}}}}`. A script that reads the cell
-gets the current language's text, with the language fallback of LOCALIZATION.md, section 2. A list of text uses the key
+gets the current language's text, with the language fallback of LOCALIZATION.md, section 2 (`data.get` and `data.query`
+take `raw: true` to read the text of the file instead; `where` and `sort` always see the text of the file). A list of text uses the key
 `data.<table>.<id>.<column>.<n>` with `n` from 1. **Not available yet:** the project check that lists missing keys.
 
 ## 7. CSV import and export
@@ -192,7 +240,8 @@ checked:
 
 ## 9. Commands and the editor panel
 
-These commands write project files, so a game's player does not have them (the editor, the CLI and the MCP server do). `table` is the
+The reading commands `data.list`, `data.get` and `data.query` are described in section 5. These commands write
+project files, so a game's player does not have them (the editor, the CLI and the MCP server do). `table` is the
 table's file name without `.table.json` (`"items"`, found under `assets/`) or its project path; two files with one name are an error
 that names both. Every writing command works like this:
 

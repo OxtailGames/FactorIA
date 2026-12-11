@@ -226,6 +226,10 @@ Use `throw new ToolError(...)` when the failure is a single fact and the hint ca
 
 ### A.6 Validating the cross references of your data tables
 
+Tables with a schema (`*.table.json`, [DATA_TABLES.md](DATA_TABLES.md)) are checked by the engine itself when they are read, and
+a tool or a script reads them with `data.table("items")` or the commands `data.list`, `data.get` and `data.query`, so
+prefer them for new data. What follows is for plain JSON files that have no schema.
+
 A game's `data/*.json` tables name each other (a recipe names goods, a ship names a port). A typo there is found at play
 time by the game's own code, unless a project tool checks it. `didYouMean(word, choices)` from `"factoria"` returns the
 closest choice (or `""`), so the tool can say what was meant. Report every problem in one result (A.5), with the file, the

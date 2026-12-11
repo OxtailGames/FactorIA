@@ -27,7 +27,7 @@ void register_authoring_commands(Engine& engine) {
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...
     register_dialogue_commands(engine, impl);  // dialogue.check, dialogue.fix_ids, dialogue.restore
-    register_data_commands(engine,
+    register_data_authoring_commands(engine,
                            impl);  // data.create, data.set, data.add, data.remove, data.import_csv, data.check, ...
     // effects, meshes
     register_vfx_review_commands(engine, impl);  // vfx.check, vfx.budget, vfx.filmstrip
