@@ -433,14 +433,19 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 ### [data](commands/data.md)
 
 - [`data.add`](commands/data.md#dataadd-modifies-state): Add one or more rows to a table. _Not released yet._
+- [`data.add_column`](commands/data.md#dataadd_column-modifies-state): Add a column to a table; the rows that exist take its default. _Not released yet._
 - [`data.check`](commands/data.md#datacheck): Read the tables and list every problem, with file, JSON pointer, row, column, code, message and fix. _Not released yet._
 - [`data.create`](commands/data.md#datacreate-modifies-state): Make a data table file (*.table.json) with its columns and, optionally, its rows. _Not released yet._
 - [`data.export_csv`](commands/data.md#dataexport_csv-modifies-state): Write a table as a CSV file a spreadsheet opens. _Not released yet._
 - [`data.import_csv`](commands/data.md#dataimport_csv-modifies-state): Fill a table from a CSV file (a spreadsheet export), replacing or merging its rows. _Not released yet._
+- [`data.move_column`](commands/data.md#datamove_column-modifies-state): Change the order of the columns. _Not released yet._
 - [`data.remove`](commands/data.md#dataremove-modifies-state): Remove rows from a table; refused while other tables refer to them, unless forced. _Not released yet._
+- [`data.remove_column`](commands/data.md#dataremove_column-modifies-state): Remove a column and its cells; refused while a computed column reads it, unless forced. _Not released yet._
+- [`data.rename_column`](commands/data.md#datarename_column-modifies-state): Rename a column and everything that reads it: rows, expressions and translations. _Not released yet._
 - [`data.rename_row`](commands/data.md#datarename_row-modifies-state): Change a row's id and every reference to it in the project's tables. _Not released yet._
 - [`data.restore`](commands/data.md#datarestore-modifies-state): Put table and CSV files back to whole texts, or delete them: the undo and redo of the data.* edits. _Not released yet._
 - [`data.set`](commands/data.md#dataset-modifies-state): Set cells of a table: one cell, or a batch of them. _Not released yet._
+- [`data.set_column`](commands/data.md#dataset_column-modifies-state): Change a column's settings: type, range, enum values, default, doc, unique, localized... _Not released yet._
 
 ### [docs](commands/docs.md)
 

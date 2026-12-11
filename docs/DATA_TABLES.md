@@ -193,7 +193,13 @@ data.<table>.<id>.<column>        e.g. data.items.sword.name
 so `locales/es.json` holds `{"data": {"items": {"sword": {"name": "Espada de hierro"}}}}`. A script that reads the cell
 gets the current language's text, with the language fallback of LOCALIZATION.md, section 2 (`data.get` and `data.query`
 take `raw: true` to read the text of the file instead; `where` and `sort` always see the text of the file). A list of text uses the key
-`data.<table>.<id>.<column>.<n>` with `n` from 1. **Not available yet:** the project check that lists missing keys.
+`data.<table>.<id>.<column>.<n>` with `n` from 1. `data.check` lists a localized cell with no key in a language of the project
+(section 8), and `data.rename_row` and `data.rename_column` move the keys of the cells they rename (section 9).
+
+A language file may write a key flat (`"data.items.sword.name": "..."`), nested, or half and half: the commands read the names
+the way the engine flattens them, and a moved key is written again in the form it had, in the same place of the file. A rewritten
+language file keeps its byte-order mark and its line ends (CRLF stays CRLF). A command that writes refuses, before it writes
+anything, when a file of its `undo` would be over the 8 MiB or the 100 files `data.restore` takes.
 
 ## 7. CSV import and export
 
@@ -236,7 +242,10 @@ checked:
 - `project.graph` shows a table as kind `table`: the assets and prefabs its cells name are what it uses, and so are the tables its
   `row` columns point at.
 
-**Not available yet:** the check that lists missing localization keys.
+In a project with `localization.languages` (LOCALIZATION.md), `data.check` adds the warning `missing-localization` for a cell of a
+`localized` column that has text and no key `data.<table>.<id>.<column>` in `locales/<tag>.json`, once per cell and language other
+than the default one (the file's text is the default language's). It lists the first 100 and a last warning counts the rest; the
+result's `missingLocalization` is the total. A language file that cannot be read or is not valid JSON is a warning `locale-unreadable` (its translations were not checked).
 
 ## 9. Commands and the editor panel
 
@@ -259,11 +268,18 @@ that names both. Every writing command works like this:
 | `data.create {path, columns, rows?, name?, doc?, overwrite?}` | Makes a table under `assets/`. Refuses an existing file unless `overwrite`, and a file name or a `name` another table has. |
 | `data.set {table, row, column, value}` or `{table, cells: [{row, column, value}]}` | Sets one cell or a batch (up to 5000, all or none). `value: null` clears the cell: it takes the default again. A computed column cannot be written. |
 | `data.add {table, row \| rows, after?}` | Adds rows (objects) at the end or after the row `after`. Missing cells take the defaults. |
-| `data.remove {table, row \| rows, force?}` | Removes rows by id. Refused while a `row` cell of another table, or of a row that stays, points at one of them: the error lists the cells (in the error's `data`: `references`, `count`). `force` removes them anyway; the result lists the `dangling` cells and `data.check` reports them. |
-| `data.rename_row {table, row, to}` | Renames a row and rewrites every reference to it (`row` cells and list cells, in every table, the same one too) in one all-or-nothing write of all the files. Localization keys (`data.<table>.<id>.<column>`) and scripts that name the id are not changed. |
+| `data.remove {table, row \| rows, force?}` | Removes rows by id; the result lists the translation keys the rows leave behind as `orphanKeys` (`{key, languages}`). Refused while a `row` cell of another table, or of a row that stays, points at one of them: the error lists the cells (in the error's `data`: `references`, `count`). `force` removes them anyway; the result lists the `dangling` cells and `data.check` reports them. |
+| `data.rename_row {table, row, to}` | Renames a row and rewrites every reference to it (`row` cells and list cells, in every table, the same one too) in one all-or-nothing write of all the files. The localization keys `data.<table>.<id>.<column>` of its localized cells move in every `locales/<tag>.json` of the project in the same write (a file that already has the new key refuses the rename); scripts that name the id are not changed. |
+| `data.add_column {table, column: {name, type, ...}, after?}` | Adds a column; every row takes its default. A `required` column with no default is refused, listing the rows; a computed column's expression is checked against the table. |
+| `data.set_column {table, column, spec, convert?}` | Changes settings of a column (`spec`: type, min, max, values, default, doc, unique, localized...; null removes one; a new `type` keeps only name, doc, required, unique and localized). Refused while a cell does not fit: the error's `data.cells` lists `{row, pointer, column, why}`. `convert: true` first converts what converts without loss (number to text, int to number, a whole number to int, text to enum when listed) and still refuses the rest. The id column keeps its type. |
+| `data.rename_column {table, column, to}` | Renames a column in the schema, in every row, in the expressions of this table that name it, in the expressions of other tables that reach it through a `row` column (`weapon.damage`) and, for a localized column, in the keys of every language file: one all-or-nothing write. The id column can be renamed. |
+| `data.remove_column {table, column, force?}` | Removes a column and its cells. Refused while a computed column reads it (the error's `data.uses` lists them). `force` removes it anyway when only other tables read it and returns them in `broken` (`data.check` reports them); a computed column of the same table always refuses. The id column cannot be removed. Its translations stay: `orphanKeys`. |
+| `data.move_column {table, column, to \| after}` | Changes the order of the columns only (`to`: a position from 1; the id column stays first). |
 | `data.import_csv {table, file, mode}` / `data.export_csv {table, file, includeComputed?}` | Section 7. |
 | `data.check {table?}` | Section 8. Read-only. |
-| `data.restore {files}` | Writes whole texts back (or deletes a file with `text: null`): `*.table.json` and `*.csv` files only. All or none. |
+| `data.restore {files}` | Writes whole texts back (or deletes a file with `text: null`): `*.table.json`, `*.csv` and the `locales/<tag>.json` of the project's languages only. All or none. |
+
+Every write (and `data.restore`) makes the running engine read the tables again at once, so `data.get` and `data.query` in the same session see the new values with no frame in between.
 
 ```text
 data.create {"path":"assets/data/items.table.json","columns":[{"name":"id","type":"id"},{"name":"price","type":"int","min":0}]}
@@ -272,8 +288,7 @@ data.set {"table":"items","row":"sword","column":"price","value":150}
 data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
 ```
 
-**Not available yet:** commands that change the schema of an existing table (add, rename or remove a column; edit the `columns` of
-the file to do it) and the editor's table panel (a grid with a column per field, errors under the cell, filters).
+**Not available yet:** the editor's table panel (a grid with a column per field, errors under the cell, filters).
 
 ## 10. Limits
 
