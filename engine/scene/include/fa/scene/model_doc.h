@@ -231,6 +231,8 @@ struct ModelBuild {
     std::vector<ModelPartInfo> parts;
     ModelMeshStats stats;  // vertices, triangles, bounds, welded surface checks (closed, volume...)
     std::vector<std::string> warnings;
+    MorphSummary
+        morphs;  // the morph targets of the `mesh` nodes' source files (`data` keeps none: model.check reports them)
     std::vector<ModelSelectionReport>
         edits;  // one per edit node (extrude_faces...), in evaluation order: what its selection matched
     std::vector<std::string> inputs;  // project files the evaluation read (fonts, material textures), sorted

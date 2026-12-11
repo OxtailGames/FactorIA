@@ -259,6 +259,8 @@ TEST_CASE("model.check: with no document it lists the checks and the platform bu
     for (const char* code : {"inside_out", "open_edges", "scale", "triangle_budget"})
         CHECK(std::find(codes.begin(), codes.end(), code) != codes.end());
     CHECK(r["platformBudgets"].size() == 3);
+    CHECK(r["platformBudgets"][0].contains("morphTargets"));
+    CHECK(r["platformBudgets"][0].contains("morphVertices"));
     CHECK(r["referenceFigure"]["height"] == 1.8);
 }
 

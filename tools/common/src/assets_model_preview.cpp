@@ -207,8 +207,12 @@ Json check_catalog() {
         kinds.push_back(obj({{"code", k.code}, {"severity", k.severity}, {"doc", k.doc}}));
     Json budgets = Json::array();
     for (const ModelPlatformBudget& b : model_platform_budgets())
-        budgets.push_back(
-            obj({{"platform", b.platform}, {"triangles", b.triangles}, {"submeshes", b.submeshes}, {"doc", b.doc}}));
+        budgets.push_back(obj({{"platform", b.platform},
+                               {"triangles", b.triangles},
+                               {"submeshes", b.submeshes},
+                               {"morphTargets", b.morphTargets},
+                               {"morphVertices", b.morphVertices},
+                               {"doc", b.doc}}));
     return obj(
         {{"checks", kinds},
          {"platformBudgets", budgets},
@@ -240,6 +244,7 @@ Json model_check_command(const std::string& projectDir, const Json& a) {
         std::size_t(number_arg("model.check", a, "samples", 6, 0, 50, "Sample positions listed per finding."));
     Subject s = load_subject("model.check", projectDir, a, true);
     o.lodTriangles = s.lodTriangles;
+    o.morphs = s.build.morphs;
     const ModelCheckReport r = check_model_mesh(s.mesh, o);
 
     Json findings = Json::array();
@@ -589,7 +594,10 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
             "authored in the wrong unit), `origin` (the model is far from its origin), `triangle_budget` and "
             "`draw_call_budget` (more triangles or submeshes than a platform's budget for one model; the "
             "same table model.game_ready reports, and a LOD of the document's gameReady that fits makes the "
-            "triangle finding information). Example: "
+            "triangle finding information), and for a `mesh` node whose glTF has morph targets (the editable "
+            "mesh drops them): `morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or "
+            "morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and "
+            "`morph_editable_dropped` (information). Example: "
             "{\"path\":\"assets/models/"
             "door.model.json\",\"expectedHeight\":2.1,\"platforms\":[\"mobile\"]}" FA_COMMAND_DETAILS
             "Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), "

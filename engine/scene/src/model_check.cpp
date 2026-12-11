@@ -89,6 +89,8 @@ std::string where(const ModelFinding& f) {
 
 int severity_rank(const std::string& s) { return s == "error" ? 0 : s == "warning" ? 1 : 2; }
 
+constexpr int kMorphKeptTargets = 64;  // render/src/morph.h kMorphMaxTargetsHard (scene cannot include render)
+
 }  // namespace
 
 const std::vector<ModelCheckKind>& model_check_kinds() {
@@ -110,7 +112,15 @@ const std::vector<ModelCheckKind>& model_check_kinds() {
         {"origin", "warning", "The model sits far from its own origin: placing an entity puts it somewhere else."},
         {"triangle_budget", "warning",
          "More triangles than a platform's budget for one model (info when an LOD fits)."},
-        {"draw_call_budget", "warning", "More submeshes (draw calls) than a platform's budget."}};
+        {"draw_call_budget", "warning", "More submeshes (draw calls) than a platform's budget."},
+        {"morph_too_many", "warning",
+         "A glTF mesh has more morph targets than the renderer keeps (64): the extra ones are dropped."},
+        {"morph_over_budget", "warning",
+         "More morph targets, or morphed vertices (targets x vertices), than a platform's budget."},
+        {"morph_no_normals", "info",
+         "Morph targets that move positions but not normals: the lighting does not follow the shape."},
+        {"morph_editable_dropped", "info",
+         "The document's `mesh` node reads a file with morph targets as an editable mesh: the baked model has none."}};
     return v;
 }
 
@@ -435,6 +445,52 @@ ModelCheckReport check_model_mesh(const MeshData& mesh, const ModelCheckOptions&
         }
     }
 
+    // Morph targets of the source files (not budgets): listed in the order of the files' meshes.
+    {
+        std::string many, noNormals, dropped;
+        for (const MorphMeshInfo& m : options.morphs.meshes) {
+            const std::string q = std::format("{}'{}'", dropped.empty() ? "" : ", ", m.name);
+            dropped += q;
+            if (m.targets > kMorphKeptTargets)
+                many += std::format("{}'{}' has {}", many.empty() ? "" : ", ", m.name, m.targets);
+            if (!m.hasNormals) noNormals += std::format("{}'{}'", noNormals.empty() ? "" : ", ", m.name);
+        }
+        if (!many.empty()) {
+            ModelFinding f;
+            f.code = "morph_too_many";
+            f.severity = "warning";
+            f.message = std::format("{} morph targets: more than the {} the renderer keeps, so the extra ones are "
+                                    "dropped and only the first {} are blended.",
+                                    many, kMorphKeptTargets, kMorphKeptTargets);
+            f.hint = "Remove the shape keys the game never uses in the modelling tool, or split the mesh so each "
+                     "part has fewer targets, then export again.";
+            push(f);
+        }
+        if (!noNormals.empty()) {
+            ModelFinding f;
+            f.code = "morph_no_normals";
+            f.severity = "info";
+            f.message = std::format("The morph targets of {} move positions only (no NORMAL deltas): the lighting "
+                                    "stays that of the base shape while it deforms.",
+                                    noNormals);
+            f.hint = "Export the shape keys with normals (Blender's glTF exporter: Data > Shape Keys > Normals), "
+                     "or accept flat-looking lighting on the morphed area.";
+            push(f);
+        }
+        if (!dropped.empty()) {
+            ModelFinding f;
+            f.code = "morph_editable_dropped";
+            f.severity = "info";
+            f.message = std::format("The document's `mesh` node reads {} as an editable mesh, which keeps the base "
+                                    "shape only: the morph targets are not in the mesh checked here or in the baked "
+                                    "model.",
+                                    dropped);
+            f.hint = "For a model that blends targets, use the .glb itself as the entity's model (the renderer "
+                     "imports its targets) instead of a `mesh` node of a model document.";
+            push(f);
+        }
+    }
+
     // Budgets.
     {
         std::vector<std::string> names = options.platforms;
@@ -475,6 +531,33 @@ ModelCheckReport check_model_mesh(const MeshData& mesh, const ModelCheckOptions&
                                         b.platform, b.submeshes);
                 f.hint = "Set \"gameReady\": {\"merge\": true} to join the submeshes that share a material, or give "
                          "fewer parts distinct materials.";
+                push(f);
+            }
+            // Morph targets: the glTF meshes' own count and the sum of targets x vertices.
+            int maxTargets = 0;
+            std::size_t morphVertices = 0;
+            std::string over;
+            for (const MorphMeshInfo& m : options.morphs.meshes) {
+                const int kept = std::min(m.targets, kMorphKeptTargets);
+                maxTargets = std::max(maxTargets, kept);
+                morphVertices += std::size_t(kept) * m.vertices;
+                if (std::size_t(kept) > b.morphTargets || std::size_t(kept) * m.vertices > b.morphVertices)
+                    over += std::format("{}'{}' ({} targets x {} vertices)", over.empty() ? "" : ", ", m.name, kept,
+                                        m.vertices);
+            }
+            if (std::size_t(maxTargets) > b.morphTargets || morphVertices > b.morphVertices) {
+                ModelFinding f;
+                f.code = "morph_over_budget";
+                f.severity = "warning";
+                f.platform = b.platform;
+                f.message = std::format(
+                    "Morph targets over the {} budget of {} targets and {} morphed vertices (targets x vertices): "
+                    "most targets on one mesh {}, {} morphed vertices in all{}.",
+                    b.platform, b.morphTargets, b.morphVertices, maxTargets, morphVertices,
+                    over.empty() ? "" : "; over by " + over);
+                f.hint = "Delete the shape keys the game never blends (keep the few that carry expressions), or split "
+                         "the face from the body so only the face is morphed; at run time the quality preset also "
+                         "limits the active targets (QualityLimits.maxActiveMorphTargets).";
                 push(f);
             }
         }

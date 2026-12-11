@@ -12,6 +12,10 @@
 //   degenerate             triangles with no area
 //   triangle_budget        more triangles than a platform's budget for one model (model_platform_budgets)
 //   draw_call_budget       more submeshes (draw calls) than a platform's budget
+//   morph_too_many         a glTF mesh with more morph targets than the renderer keeps (kMorphMaxTargetsHard)
+//   morph_over_budget      more morph targets, or morphed vertices (targets x vertices), than a platform's budget
+//   morph_no_normals       targets that move positions only: lighting does not follow the shape
+//   morph_editable_dropped the document's `mesh` nodes read their file as an editable mesh, which drops the targets
 #pragma once
 
 #include <cstddef>
@@ -33,6 +37,7 @@ struct ModelCheckOptions {
     double tolerance = 0.25;          // fraction of expectedHeight the height may differ by
     std::size_t maxSamples = 6;       // sample positions listed per finding
     std::vector<std::string> ignore;  // finding codes not to report (an open surface that is meant to be open)
+    MorphSummary morphs;  // the morph targets of the source glTF files (ModelBuild::morphs); MeshData keeps none
 };
 
 struct ModelFinding {
