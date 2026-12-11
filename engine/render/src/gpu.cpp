@@ -717,6 +717,12 @@ bool Gpu::morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShade
     if (!slot.id) {
         builtin_shader(slot, desc, label);
         if (prog && shader_valid(slot)) *prog = program_slots(slot, gpu::generated_shader_desc(*device_, desc));
+        if (!shader_valid(slot))
+            FA_WARN("render",
+                    "The morph target variant '{}' did not build on this GPU (the error above): the meshes it would "
+                    "blend are still drawn, in their base shape, in that pass. Hint: update the graphics driver; "
+                    "report the error if it persists.",
+                    label);
     }
     return shader_valid(slot);
 }

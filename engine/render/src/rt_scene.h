@@ -97,7 +97,8 @@ public:
     static constexpr std::uint64_t kSkinScratchBytes = 64ull << 20;
     // The memory of the morph delta buffers (the position deltas of the targets a part holds, 12 bytes per target and vertex, one buffer per
     // part of a mesh asset that was traced morphed): 256 MiB. A part whose buffer would go past it is traced without its morph blend, with one
-    // warning (a deterministic count: the buffers are made in BLAS id order).
+    // warning (a deterministic count: a morph-only part makes its buffer in collect, in item order; a part with joints in
+    // plan_skin, in BLAS id order).
     static constexpr std::uint64_t kMaxMorphBytes = 256ull << 20;
     // The frames a part's delta buffer lives with no morphed instance asking for it (the weights went back to 0, the entity left): then it is
     // released and its memory leaves morphBytes (a deterministic frame count, not time).

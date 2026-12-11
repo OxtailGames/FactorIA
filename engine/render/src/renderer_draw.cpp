@@ -2792,9 +2792,10 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
             FA_WARN(
                 "render",
                 "Too many skinned and morphed meshes in one camera's frame: the morph targets of the ones past what "
-                "the palette image holds ({} texels, shared with the joint palettes; a morph header takes 1 + count / "
-                "2 "
-                "of them) are not blended (drawn in their base shape). Hint: draw fewer of them per camera, or lower "
+                "the palette image holds ({} texels, shared with the joint palettes; a morph header takes 1 + "
+                "ceil(count "
+                "/ 2) of them) are not blended (drawn in their base shape). Hint: draw fewer of them per camera, or "
+                "lower "
                 "QualityLimits.maxActiveMorphTargets.",
                 maxTexels);
         else
@@ -2812,7 +2813,7 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
             "headers of this frame but not those of the frame before for every morphed mesh: the ones past it are "
             "blended, but their morph motion is missing from the motion vectors (temporal AA, motion blur). Hint: "
             "draw fewer skinned and morphed meshes per camera, or lower QualityLimits.maxActiveMorphTargets (a "
-            "header takes 1 + count / 2 texels).",
+            "header takes 1 + ceil(count / 2) texels).",
             maxTexels);
     }
     if (clipped && !warnedSkinPalette) {

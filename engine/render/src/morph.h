@@ -17,9 +17,11 @@
 //     passes). A vertex shader calls one of them on the model-space attributes before anything else (before the skin matrix).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
