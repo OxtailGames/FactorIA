@@ -198,6 +198,7 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
     eval.inputs.insert(fs::normalize(source));
     for (const std::string& w : read->warnings)
         eval.out.warnings.push_back(std::format("{}: {}: {}", n.pointer, source, w));
+    for (const MorphMeshInfo& m : read->morphs.meshes) eval.out.morphs.meshes.push_back(m);
     const MeshData& d = read->data;
     if (d.triangle_count() > kModelMaxTriangles) {
         fail(eval, n,

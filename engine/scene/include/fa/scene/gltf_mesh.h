@@ -35,6 +35,7 @@ struct GltfMesh {
     std::vector<GltfEmbeddedImage> embedded;
     std::vector<std::string> warnings;
     std::size_t meshNodes = 0;  // nodes that carried a mesh
+    MorphSummary morphs;        // the morph targets the file has (data keeps none of them)
 };
 
 // `path` is project-relative (or absolute) and ends in .glb or .gltf. Errors name the file and say what is wrong. A file over `limits` (the

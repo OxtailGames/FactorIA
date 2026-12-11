@@ -67,6 +67,20 @@ struct MeshInput {
     bool hasIndices = false;             // `indices` was given (an empty list is then an error, not "absent")
 };
 
+// What a glTF file's morph targets look like, for model.check: the editable mesh keeps only the base shape, so the targets are
+// summarised here (read_gltf_mesh fills it; it is not part of MeshData and never saved).
+struct MorphMeshInfo {
+    std::string name;          // the glTF mesh's name ("mesh N" when it has none)
+    int targets = 0;           // morph targets in the file
+    std::size_t vertices = 0;  // vertices of the primitives that have targets, summed
+    bool hasNormals = false;   // some target moves normals
+    bool hasTangents = false;  // some target moves tangents
+};
+struct MorphSummary {
+    std::vector<MorphMeshInfo> meshes;  // each glTF mesh with targets once
+    bool empty() const { return meshes.empty(); }
+};
+
 // A validated mesh: every array complete and consistent.
 struct MeshData {
     std::vector<float> positions;
