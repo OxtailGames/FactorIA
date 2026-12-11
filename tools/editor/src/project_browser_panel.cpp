@@ -355,7 +355,7 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
         ImGui::EndDragDropSource();
     }
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && f.type == "scene") {
-        if (has_unsaved_work())
+        if (has_unsaved_scene())
             pendingScene_ = f.path;  // the "Unsaved changes" dialog asks first
         else
             open_scene(f.path);
@@ -379,6 +379,8 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size) {
         open_timeline_document(f.path);
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".table.json"))
         open_table_document(f.path);
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(to_lower(f.path), ".dialogue"))
+        open_dialogue_document(f.path);
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".model.json"))
         open_model_document(f.path);
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".anim.json") &&

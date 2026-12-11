@@ -362,3 +362,46 @@ adds and removes a row with the buttons, removes a row another table points at (
 other table follows, undo restores both files), picks a row id from the combo of a `row` cell, runs the column commands when they
 are registered (the section logs that it skipped them otherwise), reads Used by, and opens a table of 4000 rows to check that only
 the rows on screen are drawn. It is in the second shard.
+
+## Dialogue panel
+
+View > Dialogue opens the Dialogue panel; double-clicking a `*.dialogue` in the Project panel opens that file in it. It edits ONE dialogue at a
+time as text (the format is [DIALOGUE.md](../DIALOGUE.md)); the flow graph and playing from a node come later. It docks next to Animation or the Console the
+first time.
+
+- **Text.** The file with the colours of its syntax (comments, `@` lines, node headers and names, speakers, `#tags`, `*` choices and their `[if ...]`
+  conditions, `-> target`, `if` / `elif` / `else` / `set` / `call` / `end`, `$variables`, `{placeholders}`, texts and numbers in expressions, escapes) and a
+  gutter with the line numbers. Typing changes an in-memory buffer; nothing is written until Save. Tab inserts four spaces (a tab character is an error
+  in a `.dialogue`). The text field's own undo (Ctrl+Z while typing) undoes typing. The colours follow the line they are on, so they are right even when the
+  file does not parse.
+- **Problems.** A few frames after you stop typing the buffer is parsed and checked again (the issues of `dialogue.check`: the parser's and the checker's,
+  errors and warnings). Each one has a zigzag under its range and a round mark in the gutter (red for an error, yellow for a warning); hover the zigzag
+  or the mark for the message and the fix. The status line counts them. Until the new parse arrives the marks are those of the last one and the status
+  line says "checking...".
+- **Side column** (when the panel is wider than about 560 pixels). **Nodes** lists the nodes of the file in order: a click puts the cursor on the
+  header line; a node with an error is red, and the node the cursor is in is highlighted. **Issues (N)** lists every issue with its line and column; a
+  click puts the cursor on it.
+- **Toolbar.** The file (a menu of the project's `*.dialogue`; changing it while the buffer has edits asks Save, Discard or Cancel), **New** (name and
+  speakers: `dialogue.create` makes `assets/dialogue/<name>.dialogue` with a start node that ends the conversation and opens it), **Save** (Ctrl+S while
+  the text has the keyboard), **Reload** (reads the file again; asks first when there are edits), **Fix ids** (`dialogue.fix_ids`: writes ` #id:...` on
+  every text that has none; it saves first, and is off while the file has errors) and **Write ids on save**.
+- **Saving.** Save runs `dialogue.restore` with the whole text, then, when Write ids on save is on and the file has no errors, `dialogue.fix_ids`: the
+  same calls the Console, the AI and MCP make. A byte-order mark and CRLF line ends the file had are written back exactly (a file that mixes LF and CRLF
+  is written with the first kind, even when you did not edit it, and the panel says so). Save and Fix ids are ONE step of the editor's own undo stack (Edit > Undo, a `$dialogue`
+  step that puts the whole file back); a typed edit is not a step of that stack until it is saved.
+- **The file changes on disk.** The panel looks at the file twice a second. With no unsaved edits it takes the new text; with edits it keeps them and
+  shows "This file changed on disk while you were editing it" with **Reload from disk** (drops your edits) and **Keep mine** (your next Save writes over
+  the file). A deleted file is noted and Save writes it again. Undoing a Save while the buffer has edits raises the same question.
+
+Unsaved text is not lost silently: closing the editor asks (the "Unsaved changes" window names the dialogue and its Save and quit saves it, Discard
+and quit drops it), and so does a switch to another project or the welcome screen (Save and continue, Discard and continue, Cancel). Opening the
+file that is already open with edits keeps the edits. Ctrl+S (File > Save Scene, which on a Mac is Cmd+S) saves the dialogue while the panel has the
+keyboard and the scene otherwise.
+
+**Autotest.** Section D3 of `fa_editor_autotest` writes a `.dialogue` with a byte-order mark and CRLF line ends and one text without an id, opens it in the
+panel (nodes in the outline, no errors), clicks the node name of a line (the cursor lands on that line and column), types a letter in front of it (the error
+mark appears on that line and column after the typing stops, nothing is written and no undo step is added), takes it back with Backspace, checks that Tab
+inserts four spaces, saves (the id is written, the bytes keep their mark and CRLF, one undo step that undo and redo reverse byte for byte), changes the
+file on disk (a clean buffer reloads; an edited one raises the question: Reload from disk takes the file's text, Keep mine keeps the edits),
+opens the open file again with edits (they stay), holds a project switch while the buffer has edits and cancels it, saves with Ctrl+S in the text (one undo step, the scene
+untouched), deletes the file (Save writes it again), saves a file that mixes LF and CRLF without an edit (one kind of line end afterwards), and makes a file with New.

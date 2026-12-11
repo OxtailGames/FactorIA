@@ -62,7 +62,7 @@ if(FA_BUILD_TESTS)
             # in one window, and FA_EDITOR_AUTOTEST_SECTIONS=K,M only those (docs/EDITOR.md).
             set(editor_autotest_entries
                 "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,L4,T3,F3"
-                "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8,T5"
+                "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8,D3,T5"
                 "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5"
                 "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2"
                 "5:D2,F2,I2,J2,K3,L3,N3,M6,O3,Q2,R2,R3,T2,S3,U2,M7")

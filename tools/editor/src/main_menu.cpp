@@ -46,14 +46,14 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         },
         !recentProjects_.empty()));
     file.push_back(menu::separator());
-    Item save = menu::action("Save Scene", [this] { save_scene_now(); }, editing);
+    Item save = menu::action("Save Scene", [this] { save_focused_document(); }, editing);
     save.shortcut = "Ctrl+S";
     save.yieldsToText = true;
     file.push_back(std::move(save));
     file.push_back(menu::action(
         "Reload Scene",
         [this] {
-            if (has_unsaved_work())
+            if (has_unsaved_scene())
                 showReloadConfirm_ = true;
             else
                 reload_scene_from_disk();
@@ -67,7 +67,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
             for (const auto& f : fs::list("", true))
                 if (f.size() > 11 && f.ends_with(".scene.json") && f[0] != '.') {
                     Item i = menu::action(f, [this, f] {
-                        if (has_unsaved_work())
+                        if (has_unsaved_scene())
                             pendingScene_ = f;
                         else
                             open_scene(f);
@@ -198,6 +198,9 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         with(toggle("Table", showTable_), "menu:table",
              "A data table (*.table.json): one row per item, one typed column per field, errors at the cell, "
              "sort, filter, bulk edit, CSV import and export, and the files that use the table"));
+        with(toggle("Dialogue", showDialogue_), "menu:dialogue",
+             "The *.dialogue files of the project as text with syntax colours, the errors and warnings under their "
+             "lines, the nodes and the list of issues; Save also writes the ids of the texts"));
     view.push_back(with(toggle("Image", showImage_), "menu:image",
                         "Paint and edit an image document (*.image.json): layers, brushes, selections, transform, "
                         "adjustments and effects; Save bakes the PNG"));
