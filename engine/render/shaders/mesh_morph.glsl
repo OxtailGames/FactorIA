@@ -3,10 +3,10 @@
 // model-space attributes blended with the draw's morph targets first (fa_morph_common). A draw of a part with morph targets whose entity has
 // a weight other than 0 is drawn with them; the others keep the plain programs.
 //
-// Included after mesh_common.glsl by mesh.glsl (the engine's programs) and mesh_clip.glsl (its alphaMode "clip" programs) only, never by the
-// template of a material: sokol-shdc compiles every vertex stage of the files a shader includes, so these would be built into every program
-// that includes the template (impostor, terrain, every custom material). No @program: tools/shaders/compile_shaders.sh compiles it through
-// the files that include it.
+// Included after mesh_common.glsl by mesh.glsl (the engine's programs), mesh_clip.glsl (its alphaMode "clip" programs) and the template of a
+// custom mesh material (tools/common/src/shaders_generate.cpp: its twin gets "<program>_morph" programs, M108.1), never by the impostor or the
+// terrain shaders: sokol-shdc compiles every vertex stage of the files a shader includes, so these would be built into every program that
+// includes the template. No @program: the files that include it name the programs (tools/shaders/compile_shaders.sh compiles the engine's).
 
 // The position offset of the morph header at texel `h` of the palette image (the layout of fa_morph_common; -1 = none, a count of 0 = none),
 // for the motion vectors: the prepass programs place the vertex as it was the frame before with the header of the previous weights,

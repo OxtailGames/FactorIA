@@ -310,7 +310,8 @@ struct GeneratedShader {
     std::string
         stateKey;  // twin fields that the top file does not hold (a full material's passes): part of the cache key
     // post: "post". Sprite: "quad", "quad_plain". Sky: "sky". Compute: "compute". Mesh: "mesh", "mesh_skin", with
-    // vertex() or "clip" "shadow", "shadow_skin", and "prepass", "prepass_skin".
+    // vertex() or "clip" "shadow", "shadow_skin", and "prepass", "prepass_skin", then their morph target variants
+    // (M108.1): "mesh_morph", "mesh_skin_morph", ["shadow_morph", "shadow_skin_morph"], "prepass_morph", "prepass_skin_morph".
     std::vector<std::string> programs;
     // For --defines: FA_MATERIAL (sprite), FA_HAS_VERTEX, FA_ALPHA_CLIP, FA_CUSTOM_LIGHT, FA_HAS_AMBIENT (mesh),
     // FA_INST_1..3 (the vec4 of per-instance data), FA_CH_UV1, FA_CH_COLOR1 (declared vertexAttributes).

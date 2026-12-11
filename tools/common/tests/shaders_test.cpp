@@ -404,7 +404,8 @@ TEST_CASE(
     CHECK(g.hasSurface);
     CHECK_FALSE(g.hasVertex);
     CHECK(g.defines.empty());
-    CHECK(g.programs == std::vector<std::string>{"mesh", "mesh_skin", "prepass", "prepass_skin"});
+    CHECK(g.programs == std::vector<std::string>{"mesh", "mesh_skin", "prepass", "prepass_skin", "mesh_morph",
+                                                 "mesh_skin_morph", "prepass_morph", "prepass_skin_morph"});
     // alphabetical block: pulse (padded to a vec4) then tint
     const std::size_t pulse = g.top.find("float pulse; float fa_pad0; float fa_pad1; float fa_pad2;");
     const std::size_t tint = g.top.find("vec4 tint;");
@@ -441,8 +442,14 @@ TEST_CASE("generator: vertex() and alphaMode clip add the shadow programs; comme
     const GeneratedShader g = generate_material_shader(wave, kWaveSnippet);
     CHECK(g.hasVertex);
     CHECK(g.hasSurface);
-    CHECK(g.programs ==
-          std::vector<std::string>{"mesh", "mesh_skin", "shadow", "shadow_skin", "prepass", "prepass_skin"});
+    CHECK(g.programs == std::vector<std::string>{"mesh", "mesh_skin", "shadow", "shadow_skin", "prepass",
+                                                 "prepass_skin", "mesh_morph", "mesh_skin_morph", "shadow_morph",
+                                                 "shadow_skin_morph", "prepass_morph", "prepass_skin_morph"});
+    // The morph target variants (M108.1) are linked from the same fragment stages and the morph vertex stages of mesh_morph.glsl.
+    CHECK(g.top.find("@program shadow_skin_morph shadow_vs_skin_morph shadow_fs") != std::string::npos);
+    CHECK(g.top.find("@program prepass_morph prepass_vs_morph prepass_fs") != std::string::npos);
+    CHECK(g.top.find("@program mesh_morph vs_morph fs") != std::string::npos);
+    CHECK(g.top.find("@include mesh_morph.glsl") != std::string::npos);
     CHECK(g.defines == std::vector<std::string>{"FA_HAS_VERTEX", "FA_ALPHA_CLIP"});
     CHECK(g.top.find("@program shadow_skin shadow_vs_skin shadow_fs") != std::string::npos);
     CHECK(g.top.find("#ifdef GL_VERTEX_SHADER\nvoid vertex(") != std::string::npos);
@@ -455,11 +462,12 @@ TEST_CASE("generator: vertex() and alphaMode clip add the shadow programs; comme
                                         "inout Surface s) {} */\nvoid helper() {}\n");
     CHECK_FALSE(c.hasVertex);
     CHECK_FALSE(c.hasSurface);
-    CHECK(c.programs == std::vector<std::string>{"mesh", "mesh_skin", "prepass", "prepass_skin"});
+    CHECK(c.programs == std::vector<std::string>{"mesh", "mesh_skin", "prepass", "prepass_skin", "mesh_morph",
+                                                 "mesh_skin_morph", "prepass_morph", "prepass_skin_morph"});
     // clip alone is enough for the shadow programs
     const GeneratedShader clipOnly =
         generate_material_shader(wave, "void surface(in SurfaceInput i, inout Surface s) {}\n");
-    CHECK(clipOnly.programs.size() == 6);
+    CHECK(clipOnly.programs.size() == 12);
     CHECK(clipOnly.defines == std::vector<std::string>{"FA_ALPHA_CLIP"});
     // CRLF snippets keep their line numbers
     const GeneratedShader crlf =
@@ -503,7 +511,8 @@ TEST_CASE(
     CHECK(g.hasAmbient);
     CHECK_FALSE(g.hasVertex);
     CHECK(g.defines == std::vector<std::string>{"FA_CUSTOM_LIGHT", "FA_HAS_AMBIENT"});
-    CHECK(g.programs == std::vector<std::string>{"mesh", "mesh_skin", "prepass", "prepass_skin"});
+    CHECK(g.programs == std::vector<std::string>{"mesh", "mesh_skin", "prepass", "prepass_skin", "mesh_morph",
+                                                 "mesh_skin_morph", "prepass_morph", "prepass_skin_morph"});
     CHECK(g.top.find("#ifdef GL_FRAGMENT_SHADER\nvec3 light(in SurfaceInput i") != std::string::npos);
     CHECK(g.top.find("#ifdef GL_FRAGMENT_SHADER\nvec3 ambient(in SurfaceInput i") != std::string::npos);
     // the fragment stage reads the ramp at view 6 / sampler 2, the vertex stage at view 10 / sampler 6 under its own name
@@ -2526,14 +2535,15 @@ TEST_CASE("shader.compile and material.info: arguments, results and teaching err
     CHECK(info.result["params"][1]["default"] == Json::parse("[0.2,0.6,1.0,1.0]"));
     CHECK(info.result["textures"][0]["name"] == "glow");
     CHECK(info.result["textures"][0]["doc"] == "Glow mask (rgb).");
-    CHECK(info.result["programs"] == Json::parse(R"(["mesh","mesh_skin","prepass","prepass_skin"])"));
+    CHECK(info.result["programs"] == Json::parse(R"(["mesh","mesh_skin","prepass","prepass_skin","mesh_morph",
+        "mesh_skin_morph","prepass_morph","prepass_skin_morph"])"));
     CHECK(info.result["compile"]["state"] == "not_compiled");
     CHECK(info.result["compile"]["dialect"] == "glsl430");
     CHECK(info.result["compile"]["toolFound"] == true);
     auto wave =
         registry.call("material.info", Json::parse(R"({"material":"materials/wave"})"));  // the suffix may be left out
     REQUIRE(wave.ok);
-    CHECK(wave.result["programs"].size() == 6);
+    CHECK(wave.result["programs"].size() == 12);
     CHECK(wave.result["params"][0]["implicit"] == true);
 
     // compile for two platforms; the dialects come back in the table's order
@@ -2699,9 +2709,17 @@ TEST_CASE("real sokol-shdc: the fixture material compiles to every dialect and t
         REQUIRE(gem->twins.count(slang) == 1);
         const Json& twin = gem->twins.at(slang);
         CHECK(twin["slang"] == slang);
-        CHECK(twin["programs"].size() == 4);
+        CHECK(twin["programs"].size() == 8);
         CHECK(twin["programs"].contains("mesh"));
         CHECK(twin["programs"].contains("mesh_skin"));
+        // M108.1: the morph target variants are in the twin, with the same attributes as their base programs
+        for (const char* base : {"mesh", "mesh_skin", "prepass", "prepass_skin"}) {
+            const std::string morph = std::string(base) + "_morph";
+            REQUIRE(twin["programs"].contains(morph));
+            CHECK_FALSE(twin["programs"][morph]["vs"].get<std::string>().empty());
+            CHECK(twin["programs"][morph]["reflection"]["attrs"].size() ==
+                  twin["programs"][base]["reflection"]["attrs"].size());
+        }
         CHECK_FALSE(twin["programs"]["mesh"]["vs"].get<std::string>().empty());
         CHECK_FALSE(twin["programs"]["mesh"]["fs"].get<std::string>().empty());
         // position, normal, uv, tangent, vertex color and the four instance-matrix rows
@@ -2725,7 +2743,8 @@ TEST_CASE("real sokol-shdc: the fixture material compiles to every dialect and t
     REQUIRE(wave->ok);
     for (const auto& [slang, twin] : wave->twins) {
         CAPTURE(slang);
-        CHECK(twin["programs"].size() == 6);
+        CHECK(twin["programs"].size() == 12);
+        CHECK(twin["programs"].contains("shadow_skin_morph"));
         CHECK(twin["programs"].contains("shadow"));
         CHECK(twin["programs"].contains("shadow_skin"));
         // vertex() reads amp: the vertex stage has its own block, at binding 4
@@ -3203,7 +3222,7 @@ TEST_CASE(
         CHECK(twin["vertexAttributes"] == Json::parse(R"(["color1","uv1"])"));
         REQUIRE(twin["instanced"].size() == 4);
         CHECK(twin["instanced"][2] == Json::parse(R"({"name":"c","vec4":2,"offset":0,"components":3})"));
-        CHECK(twin["programs"].size() == 6);
+        CHECK(twin["programs"].size() == 12);
         // the nine attributes of the mesh, three instance vec4, uv1 and color1; the skinned program adds joints and weights
         CHECK(twin["programs"]["mesh"]["reflection"]["attrs"].size() == 14);
         CHECK(twin["programs"]["mesh_skin"]["reflection"]["attrs"].size() == 16);
@@ -3220,7 +3239,7 @@ TEST_CASE(
     for (const auto& [slang, twin] : s->twins) {
         CAPTURE(slang);
         CHECK_FALSE(twin.contains("vertexAttributes"));
-        CHECK(twin["programs"].size() == 4);
+        CHECK(twin["programs"].size() == 8);
         CHECK(twin["programs"]["mesh"]["reflection"]["attrs"].size() == 12);
     }
 }

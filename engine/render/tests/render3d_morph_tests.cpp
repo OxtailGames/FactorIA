@@ -635,29 +635,177 @@ TEST_CASE("3D morph targets: the thin G-buffer and the overdraw debug view hold 
     }
 }
 
-TEST_CASE("3D morph targets: a custom material keeps the base shape and says so once") {
+namespace {
+
+// The pixels of `img` that differ from `bg` (a picture of the same view without the mesh).
+int area_over(const Image& img, const Image& bg) {
+    int n = 0;
+    for (std::size_t i = 0; i + 3 < img.rgba.size(); i += 4) {
+        const int d = std::abs(int(img.rgba[i]) - int(bg.rgba[i])) +
+                      std::abs(int(img.rgba[i + 1]) - int(bg.rgba[i + 1])) +
+                      std::abs(int(img.rgba[i + 2]) - int(bg.rgba[i + 2]));
+        if (d > 3 * 20) ++n;
+    }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("3D morph targets: a custom material blends in the main pass and the depth prepass, skinned or not") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     MaterialScope scope;
-    Own o(g, true);
-    REQUIRE_MESSAGE(o.ok, o.error);
+    ensure_quads(g);
+    for (const char* mesh : {"assets/morph_quad.gltf", "assets/morph_quad_skin.gltf"}) {
+        for (const char* material : {"materials/glow.material.json", "materials/wave.material.json"}) {
+            CAPTURE(mesh);
+            CAPTURE(material);
+            World empty;
+            morph_scene(empty);
+            const Image bg = g.render(empty);
+            World w;
+            morph_scene(w);
+            const Entity q = add_test_quad(w, mesh);
+            w.get<MeshRenderer>(q)->material = material;
+            clear_recent_logs();
+            const int base = area_over(g.render(w), bg);
+            REQUIRE(base > 200);
+            set_weights(w, q, Json::array({"up"}), {1.0f});
+            const int up = area_over(g.render(w), bg);
+            CHECK(double(up) / base == doctest::Approx(2.0).epsilon(0.08));
+            // The depth prepass (and its motion vectors) of the same frame draw the blended shape too.
+            Own o(g, true);
+            REQUIRE_MESSAGE(o.ok, o.error);
+            World w2;
+            morph_scene(w2);
+            const Entity q2 = add_test_quad(w2, mesh);
+            w2.get<MeshRenderer>(q2)->material = material;
+            o.frame(w2);
+            const int baseCover = covered(o, 0);
+            REQUIRE(baseCover > 200);
+            set_weights(w2, q2, Json::array({"up"}), {1.0f});
+            o.frame(w2);
+            o.frame(w2);
+            CHECK(double(covered(o, 0)) / baseCover == doctest::Approx(2.0).epsilon(0.08));
+            int warnings = 0;
+            for (const LogEntry& e : recent_logs(200, LogLevel::Warn))
+                if (e.message.find("morph") != std::string::npos) ++warnings;
+            CHECK(warnings == 0);
+            CHECK(error_count() == 0);
+        }
+    }
+}
+
+TEST_CASE("3D morph targets: a custom material's motion vectors hold a weight change") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    for (const char* mesh : {"assets/morph_quad.gltf", "assets/morph_quad_skin.gltf"}) {
+        CAPTURE(mesh);
+        Own o(g, true);
+        REQUIRE_MESSAGE(o.ok, o.error);
+        World w;
+        const Entity cam = add_camera(w, {0, 0, 6}, {0, 0, 0});
+        const Entity q = add_test_quad(w, mesh);
+        w.get<MeshRenderer>(q)->material = "materials/glow.material.json";
+        clear_recent_logs();
+        o.frame(w);
+        REQUIRE(covered(o, 0) > 200);
+        Mat4 vp;
+        REQUIRE(RendererTestAccess::prev_view_proj(o.r, cam, vp));
+        // "far" at 0.05 moves every corner 0.5 m to the right: the quad's pixels hold uvPrev - uvCurr of that translation.
+        const Vec3 d{0.5f, 0.0f, 0.0f};
+        const Vec2 want{uv_of(vp, {0, 0, 0}).x - uv_of(vp, d).x, uv_of(vp, {0, 0, 0}).y - uv_of(vp, d).y};
+        REQUIRE(std::fabs(want.x) > 0.02f);
+        set_weights(w, q, Json::array({"far"}), {0.05f});
+        o.frame(w);
+        int x = 0, y = 0;
+        pixel_of(vp, d, x, y);
+        const Probe p = read_probe(o, 0);
+        REQUIRE_FALSE(p.moved_none(x, y));
+        CHECK(p.at(x, y)[0] == doctest::Approx(want.x).epsilon(0.0).scale(1.0).epsilon(0.002));
+        CHECK(std::fabs(p.at(x, y)[1] - want.y) < 2.0e-3f);
+        // The same weight again: no motion.
+        o.frame(w);
+        const Probe still = read_probe(o, 0);
+        REQUIRE_FALSE(still.moved_none(x, y));
+        CHECK(std::fabs(still.at(x, y)[0]) < 5.0e-4f);
+        CHECK(error_count() == 0);
+    }
+}
+
+TEST_CASE(
+    "3D morph targets: a custom material's shadow is the blended shape, with its own shadow program or the engine's") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    ensure_quads(g);
+    // glow has no shadow program of its own (the engine's morph shadow program casts it); wave has one (vertex()).
+    for (const char* material : {"materials/glow.material.json", "materials/wave.material.json"}) {
+        for (const char* mesh : {"assets/morph_quad.gltf", "assets/morph_quad_skin.gltf"}) {
+            CAPTURE(material);
+            CAPTURE(mesh);
+            World w;
+            add_camera(w, {0, 8, 0.01f}, {0, 0, 0});
+            Entity floor = make(w, "floor", {0, -0.1f, 0});
+            w.get<Transform>(floor)->scale = {20, 0.2f, 20};
+            auto& fm = w.add<MeshRenderer>(floor);
+            fm.mesh = "cube";
+            fm.color = Color::white();
+            Entity sun = make(w, "sun", {0, 5, 0});
+            w.get<Transform>(sun)->rotation = {-50, 0, 0};
+            w.add<Light>(sun).type = LightType::Directional;
+            w.get<Light>(sun)->intensity = 1.0f;
+            Entity q = add_test_quad(w, mesh, {0, 2, 0});
+            w.get<Transform>(q)->rotation = {-90, 0, 0};
+            w.get<MeshRenderer>(q)->material = material;
+            auto shadow_area = [&]() {
+                w.get<Light>(sun)->castShadows = false;
+                const Image lit = g.render(w);
+                w.get<Light>(sun)->castShadows = true;
+                const Image shaded = g.render(w);
+                int n = 0;
+                for (std::size_t i = 0; i + 3 < lit.rgba.size(); i += 4) {
+                    const int a = lit.rgba[i] + lit.rgba[i + 1] + lit.rgba[i + 2];
+                    const int b = shaded.rgba[i] + shaded.rgba[i + 1] + shaded.rgba[i + 2];
+                    if (a - b > 3 * 30) ++n;
+                }
+                return n;
+            };
+            clear_recent_logs();
+            const int base = shadow_area();
+            REQUIRE(base > 100);
+            set_weights(w, q, Json::array({"right"}), {1.0f});  // twice as wide
+            const int right = shadow_area();
+            CHECK(error_count() == 0);
+            CHECK(double(right) / base == doctest::Approx(2.0).epsilon(0.15));
+        }
+    }
+}
+
+TEST_CASE("3D morph targets: a mode full material has no morph variant: the base shape, one warning") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    ensure_quads(g);
+    World empty;
+    morph_scene(empty);
+    const Image bg = g.render(empty);
     World w;
-    add_camera(w, {0, 0, 6}, {0, 0, 0});
+    morph_scene(w);
     const Entity q = add_test_quad(w, "assets/morph_quad.gltf");
-    w.get<MeshRenderer>(q)->material = "materials/glow.material.json";
+    w.get<MeshRenderer>(q)->material = "materials/full_flat.material.json";
     clear_recent_logs();
-    o.frame(w);
-    const int base = covered(o, 0);
+    const int base = area_over(g.render(w), bg);
     REQUIRE(base > 200);
     set_weights(w, q, Json::array({"up"}), {1.0f});
-    o.frame(w);
-    o.frame(w);
-    CHECK(double(covered(o, 0)) / base == doctest::Approx(1.0).epsilon(0.05));  // the base shape, in the prepass too
+    g.render(w);
+    CHECK(double(area_over(g.render(w), bg)) / base == doctest::Approx(1.0).epsilon(0.05));
     int warnings = 0;
     for (const LogEntry& e : recent_logs(200, LogLevel::Warn))
         if (e.message.find("no morph target variant") != std::string::npos) {
             ++warnings;
-            CHECK(e.message.find("materials/glow.material.json") != std::string::npos);
+            CHECK(e.message.find("materials/full_flat.material.json") != std::string::npos);
         }
     CHECK(warnings == 1);
     CHECK(error_count() == 0);

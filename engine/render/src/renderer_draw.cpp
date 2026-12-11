@@ -643,20 +643,18 @@ void apply_use_params(gpu::CommandList& list, const MaterialProgram& prog, const
 bool declares(const MaterialProgram* prog, int ub) { return !prog || prog->has_ub(ub); }
 
 // Morph targets in a pass (M108.1): the texel of the header part `part` of `mi` blends by (DrawContext::morph_base), or -1 for its base shape:
-// a lightmapped item (render_scene drops the lightmap of a morphed entity, so only a frame's leftovers), a draw placed by mesh buffers
-// (`buffers`) and a material of the tooling (pd.mat that is not the clip material) have no morph variant; the main pass warns once.
-int part_morph_base(const Renderer::Impl::DrawContext& ctx, const MeshItem& mi, const SubMesh& part,
-                    const Renderer::Impl::PartDraw& pd, bool buffers) {
-    if (buffers || mi.lm.mesh || (pd.mat && !pd.clip)) return -1;
+// a lightmapped item (render_scene drops the lightmap of a morphed entity, so only a frame's leftovers). The caller still needs the program
+// of the pass: the engine's morph variant (Gpu::*_morph_ready) or the material's (material_morph_program).
+int part_morph_base(const Renderer::Impl::DrawContext& ctx, const MeshItem& mi, const SubMesh& part) {
+    if (mi.lm.mesh) return -1;
     return ctx.morph_base(mi, part);
 }
 
-// The clip material's morph variant of its program `slot` (kProgMesh .. kProgPrepassSkin) for a part it draws, null when the part is not
-// drawn with the clip material or the variant was not built (renderer_clip.cpp: the part keeps its base shape).
-const MaterialProgram* clip_morph_program(const Renderer::Impl::PartDraw& pd, int slot) {
-    if (!pd.mat || !pd.clip) return nullptr;
-    const MaterialProgram& p = pd.mat->programs[morph_program_slot(slot)];
-    return p.shader.id ? &p : nullptr;
+// The morph variant of the material's program `slot` (kProgMesh .. kProgPrepassSkin) for a part drawn with a material (the engine's clip
+// material or one of the tooling), made on first use; null when the part has no material or the material has none (mode "full", a twin from
+// before the variants, a driver that rejected it): the part keeps its base shape in that pass.
+const MaterialProgram* material_morph_program(Assets& assets, const Renderer::Impl::PartDraw& pd, int slot) {
+    return pd.mat ? assets.morph_program(*pd.mat, morph_program_slot(slot)) : nullptr;
 }
 
 }  // namespace
@@ -4283,10 +4281,11 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                     if (prog && !prog->shader.id) prog = nullptr;
                     if (mbu.active && !prog)
                         continue;  // the engine's shadow program cannot place what the buffers place
-                    // Morph targets (M108.1): the shadow of the shape the main pass draws (the engine's or the clip material's variant).
-                    int morphBase = part_morph_base(ctx, rep, p, pd, mbu.active);
+                    // Morph targets (M108.1): the shadow of the shape the main pass draws: the material's own shadow program's variant, or
+                    // the engine's (a material without a shadow program of its own is cast by the engine's).
+                    int morphBase = part_morph_base(ctx, rep, p);
                     if (morphBase >= 0) {
-                        const MaterialProgram* mp = prog ? clip_morph_program(pd, slot) : nullptr;
+                        const MaterialProgram* mp = prog ? material_morph_program(*assets, pd, slot) : nullptr;
                         if (mp)
                             prog = mp;
                         else if (prog || !gpu.shadow_morph_ready(skinned))
@@ -4687,9 +4686,9 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             if (custom && !custom->shader.id) custom = nullptr;  // a twin made before the prepass: the engine's program
             // Morph targets (M108.1): the depth and normals of the shape the main pass draws; with motion vectors, the previous position
             // also blends the weights of the frame before (fa_skin_info.z, mesh_morph.glsl fa_morph_prev_shift).
-            int morphBase = part_morph_base(ctx, mi, part, pd0, mbu.active);
+            int morphBase = part_morph_base(ctx, mi, part);
             if (morphBase >= 0) {
-                const MaterialProgram* mp = custom ? clip_morph_program(pd0, slot) : nullptr;
+                const MaterialProgram* mp = custom ? material_morph_program(*assets, pd0, slot) : nullptr;
                 if (mp)
                     custom = mp;
                 else if (custom || !gpu.prepass_morph_ready(skinned, mi.lodFade != 0.0f))
@@ -4802,9 +4801,9 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             if (custom && !custom->shader.id) custom = nullptr;
             if (own && !custom) continue;
             if (mbu.active) continue;  // the engine's program cannot place what the buffers place
-            // Morph targets (M108.1): the engine's program has a variant (a clip part is drawn with it too); a material's own G-buffer
-            // program has none (part_morph_base).
-            int morphBase = custom ? -1 : part_morph_base(ctx, mi, part, pd0, false);
+            // Morph targets (M108.1): the engine's program has a variant (a part of a material is drawn with it too); a terrain's or an
+            // impostor's own G-buffer program has none.
+            int morphBase = custom ? -1 : part_morph_base(ctx, mi, part);
             if (morphBase >= 0 && !gpu.gbuffer_morph_ready(skinned)) morphBase = -1;
             const bool morphed = morphBase >= 0;
             const MaterialProgram* prog = custom ? custom : &gpu.gbuffer_program(skinned, morphed);
@@ -4918,8 +4917,8 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
             for (const SubMesh& part : mi.mesh->parts) {
                 const bool skinned = mi.anim && part.skinVb.id;
                 const PartDraw pd0 = part_draw(ctx, mi, part);
-                // Morph targets (M108.1): the shape the main pass draws (a part of a material of the tooling keeps its base shape there).
-                int morphBase = part_morph_base(ctx, mi, part, pd0, false);
+                // Morph targets (M108.1): the shape the main pass draws.
+                int morphBase = part_morph_base(ctx, mi, part);
                 if (morphBase >= 0 && !gpu.debug_view_morph_ready(skinned)) morphBase = -1;
                 const bool morphed = morphBase >= 0;
                 const MaterialProgram* prog = &gpu.debug_view_program(skinned, morphed);
@@ -5774,25 +5773,30 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     const bool skinned = mi.anim && part.skinVb.id;
                     const PartDraw pd = part_draw(ctx, mi, part);
                     // Morph targets (M108.1): a part with a header in the palette image is drawn with the morph variant of the engine's
-                    // program, or of the clip material's for a part with alphaMode "clip" (glTF MASK). A material of the tooling and a draw
-                    // placed by mesh buffers have no variant: the part keeps its base shape in every pass (one warning).
-                    int morphBase = part_morph_base(ctx, mi, part, pd, mbu.active);
-                    const MaterialProgram* clipMorph = nullptr;
+                    // program, or of its material's (the clip material for alphaMode "clip", glTF MASK; a material of the tooling, mesh
+                    // buffers included). A material without the variant (mode "full", a twin without it) keeps the base shape.
+                    int morphBase = part_morph_base(ctx, mi, part);
+                    const MaterialProgram* matMorph = nullptr;
                     if (morphBase >= 0) {
-                        if (pd.clip) clipMorph = clip_morph_program(pd, skinned ? kProgMeshSkin : kProgMesh);
-                        if (pd.clip ? !clipMorph : !gpu.morph_ready(skinned, mi.lodFade != 0.0f)) morphBase = -1;
-                    } else if (!warnedMorphMaterial && !mi.lm.mesh && ((pd.mat && !pd.clip) || mbu.active) &&
-                               ctx.morph_base(mi, part) >= 0) {
-                        warnedMorphMaterial = true;
-                        FA_WARN(
-                            "render",
-                            "Mesh '{}' blends morph targets (MorphWeights), but {} has no morph target variant, so "
-                            "the part keeps its base shape in every pass. Hint: draw the parts that morph with the "
-                            "mesh's own glTF materials (alphaMode \"clip\" included), not with a MeshRenderer.material "
-                            "or mesh buffers.",
-                            mi.mr->mesh,
-                            mbu.active ? std::string("a draw placed by mesh buffers")
-                                       : "the material '" + pd.mat->path + "'");
+                        if (pd.mat) matMorph = material_morph_program(*assets, pd, skinned ? kProgMeshSkin : kProgMesh);
+                        if (pd.mat ? !matMorph : !gpu.morph_ready(skinned, mi.lodFade != 0.0f)) {
+                            morphBase = -1;
+                            if (pd.mat && !pd.clip && !warnedMorphMaterial) {
+                                warnedMorphMaterial = true;
+                                FA_WARN("render",
+                                        "Mesh '{}' blends morph targets (MorphWeights), but the material '{}' has no "
+                                        "morph target "
+                                        "variant, so the part keeps its base shape in every pass. Hint: {}",
+                                        mi.mr->mesh, pd.mat->path,
+                                        pd.mat->full
+                                            ? "a material in mode \"full\" has none; use a snippet material, or the "
+                                              "mesh's own glTF "
+                                              "materials"
+                                            : "make the shader again (factoria call shader.compile) so it has the "
+                                              "morph programs, "
+                                              "or see the log lines above if the graphics driver rejected one");
+                            }
+                        }
                     }
                     const bool morphed = morphBase >= 0;
                     if (pd.error && mi.material && mi.material->ok &&
@@ -5812,9 +5816,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     mesh_fa_skin_t palette{};
                     mesh_fa_mesh_fs_params_t fragmentParams{};
                     for (int pass = 0; pass < passCount; ++pass) {
-                        const MaterialProgram* prog = clipMorph ? clipMorph
-                                                      : pd.mat  ? &pd.mat->programs[pass_program_slot(pass, skinned)]
-                                                                : nullptr;
+                        const MaterialProgram* prog = matMorph ? matMorph
+                                                      : pd.mat ? &pd.mat->programs[pass_program_slot(pass, skinned)]
+                                                               : nullptr;
                         if (pd.mat && pd.mat->full)
                             cl.set_pipeline(
                                 gpu.full_pipeline(pd.mat->passes[pass], skinned, prog->shader, pd.mat->extras()));
