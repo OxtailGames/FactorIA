@@ -66,7 +66,8 @@ TEST_CASE("csv: the delimiter is found in the first line outside quotes") {
 TEST_CASE("csv: blank rows are dropped unless asked to keep them; empty cells stay") {
     auto r = parse_csv("a,b\n\n,\n\"\"\nc,d\n");
     REQUIRE(r.ok());
-    CHECK(cells_of(*r) == Rows{{"a", "b"}, {"", ""}, {"c", "d"}});
+    // A row of one quoted empty text ("") is a row, not a blank line: that is how format_csv writes it.
+    CHECK(cells_of(*r) == Rows{{"a", "b"}, {"", ""}, {""}, {"c", "d"}});
     CsvOptions keep;
     keep.skipBlankRows = false;
     auto k = parse_csv("a\n\nb\n", keep);
@@ -86,7 +87,7 @@ TEST_CASE("csv: a quote that never closes is an error at its opening quote, with
     CHECK(issue.message.find("never ends") != std::string::npos);
     CHECK(r.error().message.find("line 2, column 3") != std::string::npos);
     // The column counts characters, not bytes.
-    parse_csv("\xC3\xA9\xC3\xA9,\"x", {}, &issue);
+    CHECK_FALSE(parse_csv("\xC3\xA9\xC3\xA9,\"x", {}, &issue).ok());
     CHECK(issue.column == 4);
 }
 
@@ -132,4 +133,35 @@ TEST_CASE("csv: format_csv starts with a byte order mark and round-trips through
     bare.lineEnd = "\n";
     bare.delimiter = ';';
     CHECK(format_csv(Rows{{"a", "b;c"}}, bare) == "a;\"b;c\"\n");
+}
+
+TEST_CASE("csv: a row of one empty cell is written as \"\" and reads back as that row, not as a blank line") {
+    const Rows rows{{"key"}, {""}, {"x"}};
+    const std::string text = format_csv(rows);
+    CHECK(text.find("\"\"\r\n") != std::string::npos);
+    auto back = parse_csv(text);
+    REQUIRE(back.ok());
+    CHECK(cells_of(*back) == rows);
+    // An unquoted empty line is still blank.
+    auto blank = parse_csv("a\r\n\r\nb\r\n");
+    REQUIRE(blank.ok());
+    CHECK(blank->rows.size() == 2);
+}
+
+TEST_CASE("csv: a very long line is read in linear time, with the right column in an error") {
+    const std::string cell(4 * 1024 * 1024, 'x');
+    auto ok = parse_csv(cell + "," + cell + "\n");
+    REQUIRE(ok.ok());
+    REQUIRE(ok->rows.size() == 1);
+    CHECK(ok->rows[0].cells.size() == 2);
+    CsvIssue issue;
+    CsvOptions strict;
+    strict.strict = true;
+    auto bad = parse_csv(cell + "a\"b", strict, &issue);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(issue.line == 1);
+    CHECK(issue.column == int(cell.size()) + 2);
+    auto open = parse_csv(cell + ",\"never closed", {}, &issue);
+    REQUIRE_FALSE(open.ok());
+    CHECK(issue.column == int(cell.size()) + 2);
 }
