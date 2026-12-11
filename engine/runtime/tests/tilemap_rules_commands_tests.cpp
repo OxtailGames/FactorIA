@@ -62,6 +62,10 @@ struct Session {
         c.projectDir = dir.generic_string();
         c.headless = true;
         c.hotReload = false;
+        // The rules are data: no GPU. Several Sessions are alive in one case, and two headless engines with a graphics device
+        // each abort on Mesa llvmpipe (sokol's one context, a GL error at the next buffer).
+        c.graphics = false;
+        c.audioDevice = false;
         std::string err;
         REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);
     }

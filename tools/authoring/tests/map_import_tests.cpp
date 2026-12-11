@@ -106,6 +106,10 @@ struct Session {
         cfg.projectDir = project.dir.generic_string();
         cfg.headless = true;
         cfg.hotReload = false;
+        // The import writes files and reads the scene back: no GPU. Several Sessions are alive in one case, and two headless
+        // engines with a graphics device each abort on Mesa llvmpipe (sokol's one context, a GL error at the next buffer).
+        cfg.graphics = false;
+        cfg.audioDevice = false;
         std::string err;
         REQUIRE_MESSAGE(engine.init(cfg, nullptr, &err), err);
     }
