@@ -17,14 +17,25 @@ namespace stdfs = std::filesystem;
 // ------------------------------------------------------------------------------------------------------------------ keys --
 long long key3d_ms(double seconds) { return std::llround(seconds * 1000.0); }
 
-const char* channel3d_name(int channel) { return channel == 1 ? "translation" : channel == 2 ? "scale" : "rotation"; }
-const char* channel3d_short(int channel) { return channel == 1 ? "pos" : channel == 2 ? "scl" : "rot"; }
+const char* channel3d_name(int channel) {
+    return channel == 1 ? "translation" : channel == 2 ? "scale" : channel == kChannelWeights ? "weights" : "rotation";
+}
+const char* channel3d_short(int channel) {
+    return channel == 1 ? "pos" : channel == 2 ? "scl" : channel == kChannelWeights ? "shape" : "rot";
+}
+
+std::string track3d_id(const std::string& bone, int channel, const std::string& target) {
+    return bone + ":" + std::to_string(channel) + (channel == kChannelWeights ? ":" + target : std::string());
+}
 
 Json key3d_refs(const Key3DSet& keys) {
     Json out = Json::array();
-    for (const Key3D& k : keys)
-        out.push_back(
-            Json::object({{"bone", k.bone}, {"channel", channel3d_name(k.channel)}, {"t", double(k.ms) / 1000.0}}));
+    for (const Key3D& k : keys) {
+        Json ref =
+            Json::object({{"bone", k.bone}, {"channel", channel3d_name(k.channel)}, {"t", double(k.ms) / 1000.0}});
+        if (k.channel == kChannelWeights) ref["target"] = k.target;
+        out.push_back(ref);
+    }
     return out;
 }
 
@@ -76,7 +87,23 @@ std::string error_text(const Json& error) {
     return s.empty() ? error.dump() : s;
 }
 
-int channel_of(Anim3DChannel c) { return c == Anim3DChannel::Translation ? 1 : c == Anim3DChannel::Scale ? 2 : 0; }
+int channel_of(Anim3DChannel c) {
+    switch (c) {
+        case Anim3DChannel::Translation: return 1;
+        case Anim3DChannel::Scale: return 2;
+        case Anim3DChannel::Weights: return kChannelWeights;
+        default: return 0;
+    }
+}
+
+// The only place the editor writes Pose::weights (the container of the engine's pose), so a change of it touches one function.
+// `overwrite` false leaves a target the pose already has.
+void pose_set_weight(Pose& pose, const std::string& target, float value, bool overwrite) {
+    if (overwrite)
+        pose.weights[target] = value;
+    else
+        pose.weights.emplace(target, value);
+}
 
 }  // namespace
 
@@ -193,9 +220,21 @@ bool Anim3DModel::poll() {
 }
 
 Pose Anim3DModel::pose_at(double t) const {
-    if (!rig_) return Pose{};
-    Pose pose = rig_->rig.rest;
-    if (clip_) sample_anim3d(*clip_, binding_, *rig_->skeleton, float(t), pose);
+    Pose pose;
+    if (rig_) {
+        pose = rig_->rig.rest;
+        if (clip_) sample_anim3d(*clip_, binding_, *rig_->skeleton, float(t), pose);
+    }
+    // The morph weights: the clip's (the same numbers sample_anim3d writes; also with no rig or a node the rig lacks), and the slider values of the targets it does not drive. The viewport
+    // writes them into the preview the way the Animator writes MorphWeights.
+    if (clip_)
+        for (const Anim3DTrack& tr : clip_->tracks)
+            if (tr.channel == Anim3DChannel::Weights && !tr.keys.empty())
+                pose_set_weight(pose, tr.target,
+                                sample_anim3d_track(tr, false, float(std::clamp(t, 0.0, double(clip_->duration))))[0],
+                                true);
+    for (const auto& [target, value] : shapeHeld_)
+        pose_set_weight(pose, target, value, false);  // keeps what the clip wrote
     return pose;
 }
 
@@ -207,15 +246,18 @@ std::string Anim3DModel::bone_name(int node) const {
     return rig_ && node >= 0 && node < rig_->rig.node_count() ? rig_->rig.node(node).name : std::string();
 }
 
-int Anim3DModel::track_index(const std::string& bone, int channel) const {
+int Anim3DModel::track_index(const std::string& bone, int channel, const std::string& target) const {
     if (!clip_) return -1;
-    for (std::size_t i = 0; i < clip_->tracks.size(); ++i)
-        if (clip_->tracks[i].bone == bone && channel_of(clip_->tracks[i].channel) == channel) return int(i);
+    for (std::size_t i = 0; i < clip_->tracks.size(); ++i) {
+        const Anim3DTrack& t = clip_->tracks[i];
+        if (t.bone == bone && channel_of(t.channel) == channel && (channel != kChannelWeights || t.target == target))
+            return int(i);
+    }
     return -1;
 }
 
 const ClipKey* Anim3DModel::key_at(const Key3D& key) const {
-    const int i = track_index(key.bone, key.channel);
+    const int i = track_index(key.bone, key.channel, key.target);
     if (i < 0) return nullptr;
     for (const ClipKey& k : clip_->tracks[std::size_t(i)].keys)
         if (key3d_ms(k.t) == key.ms) return &k;
@@ -242,6 +284,61 @@ std::vector<Anim3DBoneRow> Anim3DModel::rows() const {
             if (rig.is_bone(p)) ++r.depth;
         r.keys = key_count(r.name);
         out.push_back(r);
+    }
+    return out;
+}
+
+// -------------------------------------------------------------------------------------------------------------- shapes --
+std::vector<std::string> Anim3DModel::shape_names() const {
+    std::vector<std::string> out;
+    auto add = [&](const std::string& n) {
+        if (!n.empty() && std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+    };
+    for (const std::string& n : shapeNames_) add(n);
+    if (clip_)
+        for (const Anim3DTrack& t : clip_->tracks)
+            if (t.channel == Anim3DChannel::Weights) add(t.target);
+    return out;
+}
+
+std::string Anim3DModel::shape_node() const {
+    if (clip_)
+        for (const Anim3DTrack& t : clip_->tracks)
+            if (t.channel == Anim3DChannel::Weights) return t.bone;
+    if (rig_ && rig_->skeleton)
+        for (const SkinVertices& sv : rig_->skeleton->skinVertices)
+            if (sv.node >= 0 && std::size_t(sv.node) < rig_->skeleton->nodes.size())
+                return rig_->skeleton->nodes[std::size_t(sv.node)].name;
+    return {};
+}
+
+bool Anim3DModel::shape_driven(const std::string& target) const {
+    if (clip_)
+        for (const Anim3DTrack& t : clip_->tracks)
+            if (t.channel == Anim3DChannel::Weights && t.target == target && !t.keys.empty()) return true;
+    return false;
+}
+
+float Anim3DModel::shape_value(const std::string& target, double t) const {
+    if (clip_)
+        for (const Anim3DTrack& tr : clip_->tracks)
+            if (tr.channel == Anim3DChannel::Weights && tr.target == target && !tr.keys.empty())
+                return sample_anim3d_track(tr, false, float(std::clamp(t, 0.0, double(clip_->duration))))[0];
+    const auto it = shapeHeld_.find(target);
+    return it == shapeHeld_.end() ? 0.0f : it->second;
+}
+
+std::vector<Anim3DShapeRow> Anim3DModel::shapes(double t) const {
+    std::vector<Anim3DShapeRow> out;
+    for (const std::string& n : shape_names()) {
+        Anim3DShapeRow r;
+        r.target = n;
+        r.driven = shape_driven(n);
+        r.value = shape_value(n, t);
+        if (clip_)
+            for (const Anim3DTrack& tr : clip_->tracks)
+                if (tr.channel == Anim3DChannel::Weights && tr.target == n) r.keys += int(tr.keys.size());
+        out.push_back(std::move(r));
     }
     return out;
 }
@@ -399,19 +496,31 @@ Anim3DEdit Anim3DModel::set_interp(const Key3DSet& keys, const std::string& inte
 }
 
 Anim3DEdit Anim3DModel::set_key(const std::string& bone, int channel, double t, const std::array<float, 4>& value,
-                                const std::string& interp) {
+                                const std::string& interp, const std::string& target) {
+    const bool weights = channel == kChannelWeights;
     const bool quat = channel == 0 && clip_ && clip_->quat;
     Json v = Json::array();
     for (int i = 0; i < (quat ? 4 : 3); ++i)
         v.push_back(double(std::round(value[std::size_t(i)] * 10000.0f)) / 10000.0);
-    Json key = Json::object({{"t", t}, {"value", v}});
+    // a weights key holds one bare number
+    Json key =
+        Json::object({{"t", t}, {"value", weights ? Json(double(std::round(value[0] * 10000.0f)) / 10000.0) : v}});
     if (!interp.empty()) key["interp"] = interp;
-    return run("anim3d.set_keys",
-               Json::object({{"bone", bone}, {"channel", channel3d_name(channel)}, {"keys", Json::array({key})}}));
+    Json args = Json::object({{"bone", bone}, {"channel", channel3d_name(channel)}, {"keys", Json::array({key})}});
+    if (weights) args["target"] = target;
+    return run("anim3d.set_keys", args);
 }
 
-Anim3DEdit Anim3DModel::key_sampled(const std::string& bone, int channel, double t) {
+Anim3DEdit Anim3DModel::key_sampled(const std::string& bone, int channel, double t, const std::string& target) {
     Anim3DEdit none;
+    if (channel == kChannelWeights) {  // a morph weight needs no rig
+        if (!clip_) {
+            none.ok = false;
+            none.error = "No 3D clip is open.";
+            return none;
+        }
+        return set_key(bone, channel, t, {shape_value(target, t), 0, 0, 0}, {}, target);
+    }
     if (!clip_ || !rig_) {
         none.ok = false;
         none.error = "Pose a rig with the clip first.";

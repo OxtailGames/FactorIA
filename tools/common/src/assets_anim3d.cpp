@@ -118,12 +118,15 @@ Json anim3d_info_command(const std::string& projectDir, const Json& a) {
     const std::string rel = clip_path_arg("anim3d.info", a, "path");
     const auto clip = read_clip(projectDir, rel);
     Json tracks = Json::array();
-    for (const Anim3DTrack& t : clip->tracks)
-        tracks.push_back(obj({{"bone", t.bone},
-                              {"channel", anim3d_channel_name(t.channel)},
-                              {"keys", t.keys.size()},
-                              {"first", round_to(t.keys.front().t, 4)},
-                              {"last", round_to(t.keys.back().t, 4)}}));
+    for (const Anim3DTrack& t : clip->tracks) {
+        Json entry = obj({{"bone", t.bone},
+                          {"channel", anim3d_channel_name(t.channel)},
+                          {"keys", t.keys.size()},
+                          {"first", round_to(t.keys.front().t, 4)},
+                          {"last", round_to(t.keys.back().t, 4)}});
+        if (t.channel == Anim3DChannel::Weights) entry["target"] = t.target;
+        tracks.push_back(entry);
+    }
     Json events = Json::array();
     for (const ClipEvent& e : clip->events) {
         Json ev = obj({{"t", round_to(e.t, 4)}, {"name", e.name}});
@@ -160,23 +163,49 @@ Json anim3d_info_command(const std::string& projectDir, const Json& a) {
 
 Anim3DChannel channel_arg(const char* command, const Json& a) {
     if (!a.contains("channel") || a["channel"].is_null()) return Anim3DChannel::Rotation;
-    const std::vector<std::string> names = {"rotation", "translation", "scale"};
+    const std::vector<std::string> names = {"rotation", "translation", "scale", "weights"};
     if (!a["channel"].is_string() ||
         std::find(names.begin(), names.end(), a["channel"].get<std::string>()) == names.end())
         fail("invalid_argument",
              std::string(command) + ": `channel` is " + describe_json_value(a["channel"]) +
-                 ", not one of rotation, translation, scale.",
+                 ", not one of rotation, translation, scale, weights.",
              a["channel"].is_string()
                  ? did_you_mean(a["channel"].get<std::string>(), names)
-                 : "rotation turns the bone, translation moves it (normally the root), scale multiplies its size.");
+                 : "rotation turns the bone, translation moves it (normally the root), scale multiplies its size, "
+                   "weights drives one morph target of a mesh node (give `target`).");
     const std::string c = a["channel"].get<std::string>();
     return c == "rotation"      ? Anim3DChannel::Rotation
            : c == "translation" ? Anim3DChannel::Translation
-                                : Anim3DChannel::Scale;
+           : c == "scale"       ? Anim3DChannel::Scale
+                                : Anim3DChannel::Weights;
+}
+
+// The morph target a `weights` track drives ("" for the other channels). `required`: a weights track needs it; without it (remove_track) the
+// whole channel of the node is meant.
+std::string target_arg(const char* command, const Json& a, Anim3DChannel channel, bool required) {
+    const bool given = a.contains("target") && !a["target"].is_null();
+    if (channel != Anim3DChannel::Weights) {
+        if (given)
+            fail("invalid_argument",
+                 std::string(command) + ": `target` only applies to the weights channel, not " +
+                     anim3d_channel_name(channel) + ".",
+                 "Remove `target`, or set \"channel\": \"weights\".");
+        return "";
+    }
+    if (!given || !a["target"].is_string() || a["target"].get<std::string>().empty()) {
+        if (!required && !given) return "";
+        fail(
+            "invalid_argument",
+            std::string(command) + ": `target` is " + (given ? describe_json_value(a["target"]) : "missing") +
+                ", a weights track needs the name of one morph target.",
+            "Name the target of the model as MorphWeights.names does, e.g. \"target\":\"smile\" (one track per target, "
+            "`bone` is the node that carries the mesh).");
+    }
+    return a["target"].get<std::string>();
 }
 
 Json anim3d_set_keys_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("anim3d.set_keys", a, "", {"path", "bone", "channel", "keys", "duration", "rig"});
+    check_arg_keys("anim3d.set_keys", a, "", {"path", "bone", "channel", "target", "keys", "duration", "rig"});
     const std::string rel = clip_path_arg("anim3d.set_keys", a, "path");
     if (!a.contains("bone") || !a["bone"].is_string() || a["bone"].get<std::string>().empty())
         fail("invalid_argument",
@@ -185,15 +214,17 @@ Json anim3d_set_keys_command(const std::string& projectDir, const Json& a) {
              "bones.");
     const std::string bone = a["bone"].get<std::string>();
     const Anim3DChannel channel = channel_arg("anim3d.set_keys", a);
+    const std::string target = target_arg("anim3d.set_keys", a, channel, true);
     if (!a.contains("keys") || !a["keys"].is_array() || a["keys"].empty())
         fail(
             "invalid_argument", "anim3d.set_keys: give `keys`, a list of {t, value, interp} (value is [x, y, z]).",
             "Example: \"keys\":[{\"t\":0,\"value\":[0,0,0]},{\"t\":0.5,\"value\":[20,0,0],\"interp\":\"quadInOut\"}].");
     Json doc = read_clip_json(projectDir, rel);
     const Json before = doc;
+    // a weights track names the node that carries the mesh, which is not a bone of the rig
     if (a.contains("rig") && !a["rig"].is_null()) {
         const RigHold rig = rig_from_args("anim3d.set_keys", projectDir, a);
-        if (rig.rig.find(bone) < 0)
+        if (channel != Anim3DChannel::Weights && rig.rig.find(bone) < 0)
             fail("invalid_argument", "anim3d.set_keys: the rig " + rig.path + " has no bone '" + bone + "'.",
                  did_you_mean(bone, rig.rig.bone_names()) + " Bones: " + join(rig.rig.bone_names(), ", ") + ".");
     }
@@ -201,10 +232,11 @@ Json anim3d_set_keys_command(const std::string& projectDir, const Json& a) {
         doc["duration"] =
             number_arg("anim3d.set_keys", a, "duration", 1.0, 0.0, 3600.0, "The length of the clip in seconds.");
     if (!doc.contains("tracks") || !doc["tracks"].is_array()) doc["tracks"] = Json::array();
-    int index = find_track_json(doc, bone, channel);
+    int index = find_track_json(doc, bone, channel, target);
     if (index < 0) {
-        doc["tracks"].push_back(
-            obj({{"bone", bone}, {"channel", anim3d_channel_name(channel)}, {"keys", Json::array()}}));
+        Json track = obj({{"bone", bone}, {"channel", anim3d_channel_name(channel)}, {"keys", Json::array()}});
+        if (channel == Anim3DChannel::Weights) track["target"] = target;
+        doc["tracks"].push_back(track);
         index = int(doc["tracks"].size()) - 1;
     }
     Json& keys = doc["tracks"][std::size_t(index)]["keys"];
@@ -241,7 +273,7 @@ Json anim3d_set_keys_command(const std::string& projectDir, const Json& a) {
                   {"duration", round_to(clip->duration, 4)},
                   {"undo", undo_restore(rel, before, prevProv)}});
     for (const Anim3DTrack& t : clip->tracks)
-        if (t.bone == bone && t.channel == channel) r["keys"] = t.keys.size();
+        if (t.bone == bone && t.channel == channel && t.target == target) r["keys"] = t.keys.size();
     r["nextSteps"] = Json::array(
         {"anim3d.preview {\"path\":\"" + rel +
          "\",\"rig\":...} draws the clip as a filmstrip; keys at the same time as an existing one replace it."});
@@ -249,7 +281,7 @@ Json anim3d_set_keys_command(const std::string& projectDir, const Json& a) {
 }
 
 Json anim3d_remove_track_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("anim3d.remove_track", a, "", {"path", "bone", "channel"});
+    check_arg_keys("anim3d.remove_track", a, "", {"path", "bone", "channel", "target"});
     const std::string rel = clip_path_arg("anim3d.remove_track", a, "path");
     if (!a.contains("bone") || !a["bone"].is_string() || a["bone"].get<std::string>().empty())
         fail("invalid_argument", "anim3d.remove_track: give `bone`, the bone whose track to remove.",
@@ -257,6 +289,11 @@ Json anim3d_remove_track_command(const std::string& projectDir, const Json& a) {
     const std::string bone = a["bone"].get<std::string>();
     const bool oneChannel = a.contains("channel") && !a["channel"].is_null();
     const Anim3DChannel channel = oneChannel ? channel_arg("anim3d.remove_track", a) : Anim3DChannel::Rotation;
+    // `target` narrows a weights channel to one morph target; without it every weights track of the node goes
+    const std::string target = oneChannel ? target_arg("anim3d.remove_track", a, channel, false) : std::string();
+    if (!oneChannel && a.contains("target") && !a["target"].is_null())
+        fail("invalid_argument", "anim3d.remove_track: `target` needs `channel`: \"weights\".",
+             "Example: {\"bone\":\"face\",\"channel\":\"weights\",\"target\":\"smile\"}.");
     Json doc = read_clip_json(projectDir, rel);
     const Json before = doc;
     Json kept = Json::array();
@@ -268,7 +305,8 @@ Json anim3d_remove_track_command(const std::string& projectDir, const Json& a) {
                 t.contains("channel") && t["channel"].is_string() ? t["channel"].get<std::string>() : "rotation";
             const std::string b = t.contains("bone") && t["bone"].is_string() ? t["bone"].get<std::string>() : "";
             existing.push_back(b);
-            if (b == bone && (!oneChannel || c == anim3d_channel_name(channel)))
+            const bool sameTarget = target.empty() || (t.contains("target") && t["target"] == target);
+            if (b == bone && (!oneChannel || (c == anim3d_channel_name(channel) && sameTarget)))
                 removed.push_back(c);
             else
                 kept.push_back(t);
@@ -279,7 +317,10 @@ Json anim3d_remove_track_command(const std::string& projectDir, const Json& a) {
         existing.erase(std::unique(existing.begin(), existing.end()), existing.end());
         fail("not_found",
              "anim3d.remove_track: '" + rel + "' has no track for '" + bone + "'" +
-                 (oneChannel ? std::string(" (") + anim3d_channel_name(channel) + ")" : std::string()) + ".",
+                 (oneChannel ? std::string(" (") + anim3d_channel_name(channel) +
+                                   (target.empty() ? std::string() : " " + target) + ")"
+                             : std::string()) +
+                 ".",
              existing.empty() ? "The clip has no tracks."
                               : did_you_mean(bone, existing) + " Bones with a track: " + join(existing, ", ") + ".");
     }
@@ -318,24 +359,28 @@ std::string interp_arg(const char* command, const Json& a, const char* key, bool
 struct KeyRef {
     std::string bone;
     Anim3DChannel channel = Anim3DChannel::Rotation;
+    std::string target;  // a weights key: the morph target of its track
     double t = 0;
 };
 
 std::vector<KeyRef> key_refs_arg(const char* command, const Json& a) {
     if (!a.contains("keys") || !a["keys"].is_array() || a["keys"].empty())
-        fail("invalid_argument", std::string(command) + ": give `keys`, the keys to change as [{bone, channel?, t}].",
+        fail("invalid_argument",
+             std::string(command) + ": give `keys`, the keys to change as [{bone, channel?, target?, t}].",
              "Example: \"keys\":[{\"bone\":\"thigh_l\",\"t\":0.5}]. anim3d.info {path} lists the tracks; channel "
-             "defaults to rotation.");
+             "defaults to rotation; a weights key also names its morph `target`.");
     std::vector<KeyRef> out;
     for (std::size_t i = 0; i < a["keys"].size(); ++i) {
         const Json& k = a["keys"][i];
         if (!k.is_object() || !k.contains("bone") || !k["bone"].is_string() || !k.contains("t") || !k["t"].is_number())
             fail("invalid_argument",
-                 std::format("{}: keys/{} must be {{bone, channel?, t}}, got {}.", command, i, describe_json_value(k)),
+                 std::format("{}: keys/{} must be {{bone, channel?, target?, t}}, got {}.", command, i,
+                             describe_json_value(k)),
                  "Example: {\"bone\":\"thigh_l\",\"channel\":\"rotation\",\"t\":0.5}.");
         KeyRef r;
         r.bone = k["bone"].get<std::string>();
         r.channel = channel_arg(command, k);
+        r.target = target_arg(command, k, r.channel, true);
         r.t = k["t"].get<double>();
         out.push_back(r);
     }
@@ -344,7 +389,8 @@ std::vector<KeyRef> key_refs_arg(const char* command, const Json& a) {
 
 // (track index, key index) of a referenced key of `doc`, or a not_found that lists the times the track has.
 std::pair<int, int> locate_key(const char* command, const Json& doc, const KeyRef& r, const std::string& rel) {
-    const int ti = find_track_json(doc, r.bone, r.channel);
+    const int ti = find_track_json(doc, r.bone, r.channel, r.target);
+    const std::string what = std::string(anim3d_channel_name(r.channel)) + (r.target.empty() ? "" : " " + r.target);
     if (ti < 0) {
         std::vector<std::string> bones;
         if (doc.contains("tracks") && doc["tracks"].is_array())
@@ -352,9 +398,7 @@ std::pair<int, int> locate_key(const char* command, const Json& doc, const KeyRe
                 if (t.contains("bone") && t["bone"].is_string()) bones.push_back(t["bone"].get<std::string>());
         std::sort(bones.begin(), bones.end());
         bones.erase(std::unique(bones.begin(), bones.end()), bones.end());
-        fail("not_found",
-             std::string(command) + ": '" + rel + "' has no " + anim3d_channel_name(r.channel) + " track for '" +
-                 r.bone + "'.",
+        fail("not_found", std::string(command) + ": '" + rel + "' has no " + what + " track for '" + r.bone + "'.",
              bones.empty() ? "The clip has no tracks."
                            : did_you_mean(r.bone, bones) + " Bones with a track: " + join(bones, ", ") + ".");
     }
@@ -364,9 +408,7 @@ std::pair<int, int> locate_key(const char* command, const Json& doc, const KeyRe
         if (std::fabs(keys[k]["t"].get<double>() - r.t) < 1e-3) return {ti, int(k)};
         times += (times.empty() ? "" : ", ") + std::format("{:g}", keys[k]["t"].get<double>());
     }
-    fail("not_found",
-         std::format("{}: the {} track of '{}' has no key at t={}.", command, anim3d_channel_name(r.channel), r.bone,
-                     r.t),
+    fail("not_found", std::format("{}: the {} track of '{}' has no key at t={}.", command, what, r.bone, r.t),
          "Its keys are at: " + times + ".");
 }
 
@@ -1223,9 +1265,16 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
     const Json pathProp = path_property("write", "The 3D clip file, project-relative, ending in .anim.json.");
     const Json pathReadProp = path_property(
         "read", "The 3D clip file, project-relative, ending in .anim.json.");  // commands that only read it
-    const Json channelProp = Json::object({{"type", "string"},
-                                           {"enum", Json::array({"rotation", "translation", "scale"})},
-                                           {"description", "Which channel of the bone (default rotation)."}});
+    const Json channelProp = Json::object(
+        {{"type", "string"},
+         {"enum", Json::array({"rotation", "translation", "scale", "weights"})},
+         {"description", "Which channel of the bone (default rotation). weights drives one morph target (blend shape) "
+                         "of the mesh node `bone`: it needs `target`, and each key's value is one number."}});
+    const Json targetProp = Json::object(
+        {{"type", "string"},
+         {"description", "weights channel only: the morph target the track drives, as MorphWeights.names spells it "
+                         "(\"smile\"). One track per target; remove_track without it removes every weights track "
+                         "of the node."}});
     {
         CommandInfo info;
         info.name = "anim3d.generators";
@@ -1305,9 +1354,12 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.set_keys";
         info.category = "anim";
         info.readOnly = false;  // it writes the clip and its record in assets.json
-        info.summary = "Add or replace keys of one bone's track in a 3D clip (rotation as euler degrees or quaternion, "
-                       "translation, scale); a key at the time of an existing one replaces it.";
-        info.description = "Edits one track (`bone` + `channel`, made when it does not exist): each key is {t, value, "
+        info.summary =
+            "Add or replace keys of one bone's track in a 3D clip (rotation as euler degrees or quaternion, "
+            "translation, scale, or the weight of a morph target); a key at the time of an existing one replaces it.";
+        info.description = "Edits one track (`bone` + `channel`, made when it does not exist; a `weights` track is "
+                           "`bone` = the node that carries the mesh + `target` = the morph target, each key's `value` "
+                           "one number such as 0.8): each key is {t, value, "
                            "interp, in, out} as in the file (schemas/anim3d.schema.json). `value` is [x, y, z] "
                            "(rotation: pitch, yaw, roll degrees; translation: an offset from the "
                            "rest position in the parent's frame, model units; scale: a multiplier) or [x, y, z, w] for "
@@ -1329,10 +1381,13 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                    {"bone",
                     str_prop("Canonical bone name: role[_index][_side], e.g. \"spine_1\", \"thigh_l\", \"root\".")},
                    {"channel", channelProp},
-                   {"keys", Json::object({{"type", "array"},
-                                          {"items", Json::object({{"type", "object"}})},
-                                          {"description", "[{t, value, interp?, in?, out?}]: seconds from the start "
-                                                          "and the value (3 numbers, or 4 for a quaternion)."}})},
+                   {"target", targetProp},
+                   {"keys",
+                    Json::object({{"type", "array"},
+                                  {"items", Json::object({{"type", "object"}})},
+                                  {"description",
+                                   "[{t, value, interp?, in?, out?}]: seconds from the start "
+                                   "and the value (3 numbers, 4 for a quaternion, one number for a weights track)."}})},
                    {"duration", num_prop("Set the clip's length in seconds (it must reach the last key).", 0, 3600)},
                    {"rig", rigProp}})}});
         info.description += kUndoNote;
@@ -1345,7 +1400,9 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.remove_track";
         info.category = "anim";
         info.readOnly = false;  // it writes the clip and its record in assets.json
-        info.summary = "Remove the tracks of one bone from a 3D clip (all its channels, or the one in `channel`).";
+        info.summary =
+            "Remove the tracks of one bone from a 3D clip (all its channels, or the one in `channel`; a weights "
+            "track by `target`).";
         info.description = "The clip is checked with the loader's rules and written in canonical form. A bone with no "
                            "track is an error that lists the bones that have one. Example: "
                            "{\"path\":\"anim/hero_walk.anim.json\",\"bone\":\"hand_l\"}";
@@ -1354,7 +1411,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                                          {"required", Json::array({"path", "bone"})},
                                          {"properties", obj({{"path", pathProp},
                                                              {"bone", str_prop("The bone whose track to remove.")},
-                                                             {"channel", channelProp}})}});
+                                                             {"channel", channelProp},
+                                                             {"target", targetProp}})}});
         info.description += kUndoNote;
         registry.add(info, [projectDir](const Json& args) {
             return anim3d_remove_track_command(projectDir, args.is_null() ? Json::object() : args);
@@ -1538,9 +1596,10 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                       {"items", obj({{"type", "object"},
                                      {"properties", obj({{"bone", str_prop("Canonical bone name.")},
                                                          {"channel", channelProp},
+                                                         {"target", targetProp},
                                                          {"t", num_prop("The key's time in seconds.", 0, 3600)}})},
                                      {"required", Json::array({"bone", "t"})}})},
-                      {"description", "The keys, each {bone, channel (default rotation), t}."}});
+                      {"description", "The keys, each {bone, channel (default rotation), target (weights keys), t}."}});
     const Json feelProp = Json::object(
         {{"type", Json::array({"object", "array", "null"})},
          {"description",
@@ -1589,7 +1648,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.summary = "Move keys of a 3D clip in time by dt seconds (a dopesheet drag); a moved key replaces the key "
                        "it lands on.";
         info.description =
-            "`keys` selects keys as [{bone, channel?, t}]; each moves to t + dt (rounded to 0.1 ms). A key may not "
+            "`keys` selects keys as [{bone, channel?, target?, t}] (`target` for a weights key); each moves to t + dt "
+            "(rounded to 0.1 ms). A key may not "
             "leave the clip: before 0 is an error, past the duration is an error unless `extendDuration`. Two moved "
             "keys of one track landing on the same time is an error; "
             "a moved key replaces an unselected key at its new time. Bezier keys get smooth tangents again. Result: "
@@ -1615,7 +1675,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.readOnly = false;  // it writes the clip and its record in assets.json
         info.summary = "Delete keys of a 3D clip by bone, channel and time; a track left with no key goes away.";
         info.description =
-            "`keys` selects keys as [{bone, channel?, t}] (anim3d.info lists the tracks; a time within 1 ms matches). "
+            "`keys` selects keys as [{bone, channel?, target?, t}] (anim3d.info lists the tracks; a time within 1 ms "
+            "matches). "
             "Result: the clip summary plus {removed, tracksRemoved, undo}. "
             "Example: {\"path\":\"anim/hero_walk.anim.json\",\"keys\":[{\"bone\":\"thigh_l\",\"t\":0.5}]}" +
             kUndoNote;
@@ -1635,7 +1696,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.summary = "Set how selected keys of a 3D clip reach the next key: linear, step, bezier or an easing (the "
                        "M42 curves).";
         info.description =
-            "`keys` selects keys as [{bone, channel?, t}]; `interp` is linear, step, bezier (smooth tangents through "
+            "`keys` selects keys as [{bone, channel?, target?, t}]; `interp` is linear, step, bezier (smooth tangents "
+            "through "
             "the neighbours) or an easing name (quadIn, quadOut, quadInOut, backOut, elasticOut... as tween()). "
             "A quaternion clip takes linear, step or an easing. Result: the clip summary plus {changed, interp, undo}. "
             "Example: "

@@ -1534,3 +1534,106 @@ TEST_CASE(
     p.ok("assets.regenerate", {{"path", "anim/giant_walk.anim.json"}});
     CHECK(read_all(p.file("anim/giant_walk.anim.json")) == first);
 }
+
+TEST_CASE(
+    "anim3d edit commands address a weights track by node and target: set, move, ease, remove keys and the track, "
+    "each with an undo") {
+    RigProject p;
+    const std::string rel = "anim/shapes.anim.json";
+    p.ok("anim3d.create", {{"path", rel}, {"duration", 1.0}, {"rig", kHero}});
+    auto weights_keys = [&](const std::string& target) {
+        const Json clip = p.clip(rel);
+        for (const Json& t : clip["tracks"])
+            if (t.value("channel", "") == "weights" && t.value("target", "") == target) return t["keys"];
+        return Json::array();
+    };
+    // a weights track needs `target`; the other channels refuse it
+    CHECK(contains(p.error_text("anim3d.set_keys", {{"path", rel},
+                                                    {"bone", "face"},
+                                                    {"channel", "weights"},
+                                                    {"keys", Json::array({{{"t", 0.0}, {"value", 0.5}}})}}),
+                   "needs the name of one morph target"));
+    CHECK(contains(p.error_text("anim3d.set_keys", {{"path", rel},
+                                                    {"bone", "thigh_l"},
+                                                    {"target", "smile"},
+                                                    {"keys", Json::array({{{"t", 0.0}, {"value", {0, 0, 0}}}})}}),
+                   "only applies to the weights channel"));
+    // the node that carries the mesh is not a bone of the rig: `rig` does not check it for a weights track
+    const Json made = p.ok(
+        "anim3d.set_keys",
+        {{"path", rel},
+         {"bone", "face"},
+         {"channel", "weights"},
+         {"target", "smile"},
+         {"rig", kHero},
+         {"keys",
+          Json::array({{{"t", 0.0}, {"value", 0.0}}, {{"t", 0.5}, {"value", 1.0}}, {{"t", 1.0}, {"value", 0.25}}})}});
+    CHECK(made["added"] == 3);
+    CHECK(made["keys"] == 3);
+    CHECK(made["undo"]["command"] == "anim3d.restore");
+    p.ok("anim3d.set_keys", {{"path", rel},
+                             {"bone", "face"},
+                             {"channel", "weights"},
+                             {"target", "blink"},
+                             {"keys", Json::array({{{"t", 0.2}, {"value", 1.0}}})}});
+    // two targets of one node are two tracks, told apart by `target`
+    CHECK(weights_keys("smile").size() == 3);
+    CHECK(weights_keys("blink").size() == 1);
+    CHECK(weights_keys("smile")[1]["value"].get<double>() == doctest::Approx(1.0));
+    const Json info = p.ok("anim3d.info", {{"path", rel}});
+    int shown = 0;
+    for (const Json& t : info["trackList"])
+        if (t["channel"] == "weights") {
+            ++shown;
+            CHECK(t.contains("target"));
+        }
+    CHECK(shown == 2);
+
+    // move: only the key of the named target moves
+    const Json moved =
+        p.ok("anim3d.move_keys",
+             {{"path", rel},
+              {"keys", Json::array({{{"bone", "face"}, {"channel", "weights"}, {"target", "smile"}, {"t", 0.5}}})},
+              {"dt", 0.25}});
+    CHECK(moved["moved"] == 1);
+    CHECK(weights_keys("smile")[1]["t"].get<double>() == doctest::Approx(0.75));
+    CHECK(weights_keys("blink")[0]["t"].get<double>() == doctest::Approx(0.2));
+    CHECK(contains(
+        p.error_text(
+            "anim3d.move_keys",
+            {{"path", rel},
+             {"keys", Json::array({{{"bone", "face"}, {"channel", "weights"}, {"target", "smile"}, {"t", 0.2}}})},
+             {"dt", 0.1}}),
+        "no key at t=0.2"));
+    CHECK(contains(p.error_text("anim3d.move_keys",
+                                {{"path", rel},
+                                 {"keys", Json::array({{{"bone", "face"}, {"channel", "weights"}, {"t", 0.5}}})},
+                                 {"dt", 0.1}}),
+                   "needs the name of one morph target"));
+    // ease and remove
+    p.ok("anim3d.set_interp",
+         {{"path", rel},
+          {"keys", Json::array({{{"bone", "face"}, {"channel", "weights"}, {"target", "blink"}, {"t", 0.2}}})},
+          {"interp", "step"}});
+    CHECK(weights_keys("blink")[0]["interp"] == "step");
+    const Json removed =
+        p.ok("anim3d.remove_keys",
+             {{"path", rel},
+              {"keys", Json::array({{{"bone", "face"}, {"channel", "weights"}, {"target", "blink"}, {"t", 0.2}}})}});
+    CHECK(removed["tracksRemoved"] == 1);  // a track with no key goes away
+    CHECK(weights_keys("blink").empty());
+    CHECK(weights_keys("smile").size() == 3);
+    // an undo puts the whole document back
+    const Json undone = removed["undo"];
+    p.ok(undone["command"].get<std::string>(), undone["args"]);
+    CHECK(weights_keys("blink").size() == 1);
+    // remove_track: one target, then (no target) every weights track of the node
+    p.ok("anim3d.remove_track", {{"path", rel}, {"bone", "face"}, {"channel", "weights"}, {"target", "blink"}});
+    CHECK(weights_keys("blink").empty());
+    CHECK(weights_keys("smile").size() == 3);
+    CHECK(contains(p.error_text("anim3d.remove_track", {{"path", rel}, {"bone", "face"}, {"target", "smile"}}),
+                   "`target` needs `channel`"));
+    p.ok("anim3d.remove_track", {{"path", rel}, {"bone", "face"}, {"channel", "weights"}});
+    CHECK(weights_keys("smile").empty());
+    CHECK(p.clip(rel)["tracks"].size() == 0);
+}
