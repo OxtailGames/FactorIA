@@ -16,7 +16,7 @@ factoria call scene.import_map '{"file":"maps/level1.tmj","scene":"scenes/level1
 Arguments: `file` (the map), `scene` (the scene file to write; created when missing), `level` (LDtk: the level name or iid; a
 project with several levels needs it), `into` (id and name of the parent entity; default: the map's name), `mapping` (what
 objects become), `rootDir` (the folder the map's tilesets and templates may live under; default the whole project),
-`force` (re-import only) and `dryRun`. The result lists every entity (`entities`: id, key, action), the `warnings`
+`force` (re-import only; an entry that matches no layer name or entity id is reported in `warnings`) and `dryRun`. The result lists every entity (`entities`: id, key, action), the `warnings`
 (each with the map file and the place in it), `kept`, `removed`, `deletedInEngine`, `untranslatedRules`, `checkIssues`,
 `unplacedProperties` and `notes`.
 
@@ -93,6 +93,8 @@ field by field:
 | is as the import wrote it, and the map did not change it | nothing |
 | is as the import wrote it, and the map changed it | updated |
 | was changed in the engine | kept, listed in `kept` (also when the map changed it too) |
+| is in a component the map brings now (a parallax, a collider) and the entity does not have it | the component is added |
+| is in a component you added in the engine, which the import never wrote | kept, listed in `kept` |
 | of an entity you deleted in the engine | the entity stays deleted, listed in `deletedInEngine` |
 | of an entity you added in the engine | untouched |
 | of an entity that left the map, unchanged | the entity is removed (`removed`) |

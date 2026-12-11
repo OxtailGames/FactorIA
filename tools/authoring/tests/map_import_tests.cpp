@@ -43,21 +43,24 @@ std::string tiled_map(const std::string& data = "[1,2,0,0, 0,0,3,4, 2,2,2,2]", c
                       const std::string& orientation = "orthogonal", const std::string& image = "../assets/tiles.png",
                       const std::string& opacity = "0.5") {
     const std::string objs = objects.empty()
-        ? R"({"id":1,"name":"c1","type":"Coin","x":64,"y":32,"width":16,"height":16,
+                                 ? R"({"id":1,"name":"c1","type":"Coin","x":64,"y":32,"width":16,"height":16,
               "properties":[{"name":"layer","type":"int","value":9},{"name":"zzz","type":"string","value":"q"}]},
              {"id":2,"name":"w","type":"Wall","x":0,"y":96,"width":128,"height":8},
              {"id":3,"name":"dbg","type":"Debug","x":1,"y":1,"point":true},
              {"id":4,"name":"spawn","type":"Spawn","x":48,"y":48,"point":true})"
-        : objects;
+                                 : objects;
     return R"({"type":"map","orientation":")" + orientation +
            R"(","width":4,"height":3,"tilewidth":32,"tileheight":32,"infinite":false,
  "staggeraxis":"y","staggerindex":"odd",
- "tilesets":[{"firstgid":1,"name":"tiles","image":")" + image + R"(","imagewidth":128,"imageheight":32,"tilewidth":32,"tileheight":32,
+ "tilesets":[{"firstgid":1,"name":"tiles","image":")" +
+           image + R"(","imagewidth":128,"imageheight":32,"tilewidth":32,"tileheight":32,
    "tilecount":4,"columns":4,
    "tiles":[{"id":1,"objectgroup":{"type":"objectgroup","objects":[{"id":1,"x":0,"y":0,"width":32,"height":32}]}},
             {"id":2,"animation":[{"tileid":2,"duration":100},{"tileid":3,"duration":200}]}]}],
- "layers":[{"id":1,"name":"Ground","type":"tilelayer","width":4,"height":3,"opacity":)" + opacity + R"(,"data":)" + data + R"(},
-           {"id":2,"name":"Things","type":"objectgroup","objects":[)" + objs + R"(]}]})";
+ "layers":[{"id":1,"name":"Ground","type":"tilelayer","width":4,"height":3,"opacity":)" +
+           opacity + R"(,"data":)" + data + R"(},
+           {"id":2,"name":"Things","type":"objectgroup","objects":[)" +
+           objs + R"(]}]})";
 }
 
 struct TempProject {
@@ -216,7 +219,7 @@ TEST_CASE("import_map: a Tiled map becomes a new scene") {
     REQUIRE(coin != nullptr);
     CHECK(coin->value("prefab", std::string()) == "prefabs/coin.prefab.json");
     CHECK((*coin)["components"]["Shape2D"]["layer"] == 9);
-    CHECK((*coin)["components"]["Transform"]["position"][0] == 72);  // 64 + 16/2
+    CHECK((*coin)["components"]["Transform"]["position"][0] == 72);   // 64 + 16/2
     CHECK((*coin)["components"]["Transform"]["position"][1] == -40);  // y points up
     Json* wall = scene_entity(scene, "level1_things_w_2");
     REQUIRE(wall != nullptr);
@@ -298,16 +301,15 @@ TEST_CASE("import_map: re-import matrix") {
     scene["entities"][0]["children"].push_back(Json{{"id", "mine"}, {"name", "Mine"}, {"components", Json::object()}});
     s.project.write("scenes/level1.scene.json", scene.dump(2));
 
-    write_tiled(s.project,
-                tiled_map("[1,2,0,0, 0,0,3,4, 2,2,2,2]",
-                          R"({"id":1,"name":"c1","type":"Coin","x":64,"y":32,"width":16,"height":16},
+    write_tiled(s.project, tiled_map("[1,2,0,0, 0,0,3,4, 2,2,2,2]",
+                                     R"({"id":1,"name":"c1","type":"Coin","x":64,"y":32,"width":16,"height":16},
                               {"id":2,"name":"w","type":"Wall","x":8,"y":96,"width":128,"height":8},
                               {"id":4,"name":"spawn","type":"Spawn","x":60,"y":60,"point":true})",
-                          "orthogonal", "../assets/tiles.png", "0.25"));
+                                     "orthogonal", "../assets/tiles.png", "0.25"));
     auto r = s.import(Json{{"mapping", mapping}});
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(has_entity(r.result, "level1_things_w_2", "updated"));  // changed in the map only
-    CHECK(any_contains(r.result["kept"], "level1_ground"));          // changed in both: the engine's value stays
+    CHECK(any_contains(r.result["kept"], "level1_ground"));       // changed in both: the engine's value stays
     CHECK(any_contains(r.result["kept"], "Tilemap.color"));
     CHECK(any_contains(r.result["kept"], "level1_things_spawn_4"));
     CHECK(r.result["deletedInEngine"].size() == 1);
@@ -321,7 +323,9 @@ TEST_CASE("import_map: re-import matrix") {
     CHECK(scene_entity(after, "mine") != nullptr);
 
     // force: the map's version wins and the deleted entity comes back.
-    auto forced = s.import(Json{{"mapping", mapping}, {"force", Json::array({"level1_ground", "level1_things_spawn_4", "level1_things_c1_1"})}});
+    auto forced =
+        s.import(Json{{"mapping", mapping},
+                      {"force", Json::array({"level1_ground", "level1_things_spawn_4", "level1_things_c1_1"})}});
     REQUIRE_MESSAGE(forced.ok, error_text(forced));
     CHECK_MESSAGE(forced.result["kept"].empty(), forced.result["kept"].dump());
     CHECK(forced.result["deletedInEngine"].empty());
@@ -351,12 +355,12 @@ TEST_CASE("import_map: objects that left the map are removed only when unchanged
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(any_contains(r.result["kept"], "grid"));
     CHECK(any_contains(r.result["kept"], "force"));
-    CHECK(any_contains(r.result["removed"], "level1_things_c1_1"));    // untouched: removed
+    CHECK(any_contains(r.result["removed"], "level1_things_c1_1"));  // untouched: removed
     CHECK_FALSE(any_contains(r.result["removed"], "level1_things_spawn_4"));
-    CHECK(any_contains(r.result["kept"], "level1_things_spawn_4"));    // moved in the engine: kept
+    CHECK(any_contains(r.result["kept"], "level1_things_spawn_4"));  // moved in the engine: kept
     World w;
     load_scene(w, s.project, "scenes/level1.scene.json");
-    CHECK(grid_of(w, "level1_ground")[2] == 3);                        // the painted grid stayed as it was
+    CHECK(grid_of(w, "level1_ground")[2] == 3);  // the painted grid stayed as it was
     CHECK(w.find_by_id("level1_things_c1_1").is_null());
     CHECK(!w.find_by_id("level1_things_spawn_4").is_null());
 
@@ -457,12 +461,16 @@ TEST_CASE("import_map: an LDtk level gives logic, rules and untranslated rules")
     auto noLevel = s.call("scene.import_map", Json{{"file", "maps/a.ldtk"}, {"scene", "scenes/a.scene.json"}});
     CHECK_FALSE(noLevel.ok);
     CHECK(contains(error_text(noLevel), "Level_1"));
-    auto typo = s.call("scene.import_map", Json{{"file", "maps/a.ldtk"}, {"scene", "scenes/a.scene.json"}, {"level", "Level_00"}});
+    auto typo = s.call("scene.import_map",
+                       Json{{"file", "maps/a.ldtk"}, {"scene", "scenes/a.scene.json"}, {"level", "Level_00"}});
     CHECK_FALSE(typo.ok);
     CHECK(contains(error_text(typo), "Level_0"));
 
-    auto r = s.call("scene.import_map", Json{{"file", "maps/a.ldtk"}, {"scene", "scenes/a.scene.json"}, {"level", "Level_0"},
-                                              {"mapping", Json::parse(R"({"Player":{"prefab":"prefabs/coin.prefab.json"}})")}});
+    auto r = s.call("scene.import_map",
+                    Json{{"file", "maps/a.ldtk"},
+                         {"scene", "scenes/a.scene.json"},
+                         {"level", "Level_0"},
+                         {"mapping", Json::parse(R"({"Player":{"prefab":"prefabs/coin.prefab.json"}})")}});
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(r.result["root"] == "level_0");
     World w;
@@ -496,10 +504,14 @@ TEST_CASE("import_map: an LDtk level gives logic, rules and untranslated rules")
 
 TEST_CASE("import_map: several tilesets, flips and an isometric map") {
     Session s("multi");
-    const std::string ts = R"("image":"../assets/tiles.png","imagewidth":128,"imageheight":32,"tilewidth":32,"tileheight":32,"tilecount":4,"columns":4)";
+    const std::string ts =
+        R"("image":"../assets/tiles.png","imagewidth":128,"imageheight":32,"tilewidth":32,"tileheight":32,"tilecount":4,"columns":4)";
     // 2147483649 = tile 0 flipped horizontally; gid 5 is the first tile of the second tileset
-    s.project.write("maps/level1.tmj", R"({"type":"map","orientation":"isometric","width":2,"height":2,"tilewidth":32,"tileheight":16,"infinite":false,
- "tilesets":[{"firstgid":1,"name":"a",)" + ts + R"(},{"firstgid":5,"name":"b",)" + ts + R"(}],
+    s.project.write(
+        "maps/level1.tmj",
+        R"({"type":"map","orientation":"isometric","width":2,"height":2,"tilewidth":32,"tileheight":16,"infinite":false,
+ "tilesets":[{"firstgid":1,"name":"a",)" +
+            ts + R"(},{"firstgid":5,"name":"b",)" + ts + R"(}],
  "layers":[{"id":1,"name":"Ground","type":"tilelayer","width":2,"height":2,"data":[1,5,2147483649,0],"parallaxx":0.25,"parallaxy":0.25}]})");
     auto r = s.import(Json::object());
     REQUIRE_MESSAGE(r.ok, error_text(r));
@@ -518,4 +530,65 @@ TEST_CASE("import_map: several tilesets, flips and an isometric map") {
     CHECK((*a)["components"]["Transform"]["position"][0] == 32);  // height * tileWidth / 2
     CHECK((*a)["components"]["Parallax"]["factor"] == Json::array({0.25, 0.25}));
     CHECK((*a)["name"] == "Ground (a)");
+}
+
+namespace {
+// The same map with the ground layer parallax-scrolled.
+std::string parallax_map() {
+    std::string m = tiled_map();
+    const std::string key = R"("type":"tilelayer",)";
+    m.replace(m.find(key), key.size(), key + R"("parallaxx":0.25,"parallaxy":0.25,)");
+    return m;
+}
+}  // namespace
+
+TEST_CASE("import_map: a component the map brings after the first import arrives; one added in the engine is kept") {
+    Session s("newcomp");
+    write_tiled(s.project);
+    auto first = s.import(Json::object());
+    REQUIRE_MESSAGE(first.ok, error_text(first));
+
+    // The map now gives the ground a parallax and the mapping asks for a collider on walls.
+    write_tiled(s.project, parallax_map());
+    const Json mapping = Json::parse(R"({"Wall":{"collider":true}})");
+    auto second = s.import(Json{{"mapping", mapping}});
+    REQUIRE_MESSAGE(second.ok, error_text(second));
+    CHECK_MESSAGE(second.result["kept"].empty(), second.result["kept"].dump());
+    {
+        Json scene = s.project.json("scenes/level1.scene.json");
+        Json* ground = scene_entity(scene, "level1_ground");
+        REQUIRE(ground != nullptr);
+        CHECK((*ground)["components"]["Parallax"]["factor"] == Json::array({0.25, 0.25}));
+        Json* wall = scene_entity(scene, "level1_things_w_2");
+        REQUIRE(wall != nullptr);
+        CHECK((*wall)["components"].contains("Collider2D"));
+    }
+    // and the third import has nothing to do
+    auto third = s.import(Json{{"mapping", mapping}});
+    REQUIRE_MESSAGE(third.ok, error_text(third));
+    CHECK(third.result["counts"]["updated"] == 0);
+    CHECK(third.result["counts"]["kept"] == 0);
+
+    // A component the user added by hand, with the map bringing the same one later: the user's stays.
+    Session t("usercomp");
+    write_tiled(t.project);
+    REQUIRE(t.import(Json::object()).ok);
+    Json scene = t.project.json("scenes/level1.scene.json");
+    (*scene_entity(scene, "level1_ground"))["components"]["Parallax"] = Json{{"factor", Json::array({0.9, 0.9})}};
+    t.project.write("scenes/level1.scene.json", scene.dump(2));
+    write_tiled(t.project, parallax_map());
+    auto kept = t.import(Json::object());
+    REQUIRE_MESSAGE(kept.ok, error_text(kept));
+    CHECK(any_contains(kept.result["kept"], "added in the engine"));
+    Json after = t.project.json("scenes/level1.scene.json");
+    CHECK((*scene_entity(after, "level1_ground"))["components"]["Parallax"]["factor"] == Json::array({0.9, 0.9}));
+}
+
+TEST_CASE("import_map: a force entry that matches nothing warns with a suggestion") {
+    Session s("forcetypo");
+    write_tiled(s.project);
+    auto r = s.import(Json{{"force", Json::array({"level1_gorund"})}});
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(any_contains(r.result["warnings"], "level1_gorund"));
+    CHECK(any_contains(r.result["warnings"], "level1_ground"));
 }

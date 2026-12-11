@@ -50,7 +50,8 @@ constexpr int kEllipsePoints = 16;
 constexpr const char* kLockFormat = "factoria.import-lock/1";
 constexpr const char* kEntityPseudo = "$entity";  // name, tags and active of an entity, in the hash tables
 
-[[noreturn]] void fail(const char* code, const std::string& message, const std::string& hint = {}, Json data = nullptr) {
+[[noreturn]] void fail(const char* code, const std::string& message, const std::string& hint = {},
+                       Json data = nullptr) {
     throw CommandError(code, message, hint, std::move(data));
 }
 
@@ -185,7 +186,8 @@ std::string path_arg(const std::string& raw, const char* key, bool forWrite, boo
         path = fs::project_spelling(judged.value());
     } else {
         if (fs::is_absolute(raw))
-            fail("invalid_argument", "'" + k + "' of scene.import_map must be project-relative, but '" + raw + "' is absolute",
+            fail("invalid_argument",
+                 "'" + k + "' of scene.import_map must be project-relative, but '" + raw + "' is absolute",
                  "Use the path inside the project, e.g. \"" + k + "\": \"" + example + "\".");
         auto norm = fs::normalize_checked(raw);
         if (!norm.ok()) fail("invalid_argument", "'" + k + "': " + norm.error().message, norm.error().hint);
@@ -207,15 +209,18 @@ std::vector<std::string> project_files(const char* suffix) {
 std::map<std::string, ObjMapping> parse_mapping(const Json& m) {
     std::map<std::string, ObjMapping> out;
     if (!m.is_object())
-        fail("invalid_argument", "'mapping' must be an object {\"<type, class or name>\": {...}}, got " + describe_json_value(m),
-             "Example: {\"Coin\": {\"prefab\": \"prefabs/coin.prefab.json\"}, \"Spawn\": {\"components\": {\"Tag\": {}}}, "
+        fail("invalid_argument",
+             "'mapping' must be an object {\"<type, class or name>\": {...}}, got " + describe_json_value(m),
+             "Example: {\"Coin\": {\"prefab\": \"prefabs/coin.prefab.json\"}, \"Spawn\": {\"components\": {\"Tag\": "
+             "{}}}, "
              "\"Debug\": {\"skip\": true}}.");
     static const std::vector<std::string> keys = {"prefab", "components", "skip", "collider"};
     for (auto it = m.begin(); it != m.end(); ++it) {
         const std::string at = "/mapping/" + escape_pointer(it.key());
         const Json& v = it.value();
         if (!v.is_object())
-            fail("invalid_argument", at + ": must be an object like {\"prefab\": \"prefabs/x.prefab.json\"}, got " + describe_json_value(v),
+            fail("invalid_argument",
+                 at + ": must be an object like {\"prefab\": \"prefabs/x.prefab.json\"}, got " + describe_json_value(v),
                  "Use \"prefab\", \"components\", \"skip\" or \"collider\".");
         ObjMapping om;
         om.key = it.key();
@@ -229,11 +234,13 @@ std::map<std::string, ObjMapping> parse_mapping(const Json& m) {
                 (f.key() == "skip" ? om.skip : om.collider) = f.value().get<bool>();
             } else if (f.key() == "prefab") {
                 if (!f.value().is_string() || f.value().get<std::string>().empty())
-                    fail("invalid_argument", fat + ": must be a prefab file path, got " + describe_json_value(f.value()),
+                    fail("invalid_argument",
+                         fat + ": must be a prefab file path, got " + describe_json_value(f.value()),
                          "Example: \"prefabs/coin.prefab.json\".");
                 auto norm = fs::normalize_checked(f.value().get<std::string>());
                 if (!norm.ok() || fs::is_absolute(f.value().get<std::string>()))
-                    fail("invalid_argument", fat + ": '" + f.value().get<std::string>() + "' is not a project-relative path",
+                    fail("invalid_argument",
+                         fat + ": '" + f.value().get<std::string>() + "' is not a project-relative path",
                          "Use the prefab's path inside the project.");
                 om.prefab = norm.value();
                 if (!fs::exists(om.prefab))
@@ -241,7 +248,8 @@ std::map<std::string, ObjMapping> parse_mapping(const Json& m) {
                          did_you_mean(om.prefab, project_files(".prefab.json")) + " Nothing was written.");
             } else {  // components
                 if (!f.value().is_object())
-                    fail("invalid_argument", fat + ": must be an object {\"<Component>\": {fields}}, got " + describe_json_value(f.value()));
+                    fail("invalid_argument", fat + ": must be an object {\"<Component>\": {fields}}, got " +
+                                                 describe_json_value(f.value()));
                 for (auto c = f.value().begin(); c != f.value().end(); ++c) {
                     const std::string cat = fat + "/" + escape_pointer(c.key());
                     if (!TypeRegistry::global().find(c.key()))
@@ -250,7 +258,8 @@ std::map<std::string, ObjMapping> parse_mapping(const Json& m) {
                                  ? "scene.list_components lists them."
                                  : "Did you mean '" + TypeRegistry::global().suggest(c.key()) + "'?");
                     if (!c.value().is_object())
-                        fail("invalid_argument", cat + ": must be an object of fields, got " + describe_json_value(c.value()));
+                        fail("invalid_argument",
+                             cat + ": must be an object of fields, got " + describe_json_value(c.value()));
                 }
                 om.components = f.value();
             }
@@ -276,8 +285,10 @@ Args parse_args(const Json& a) {
     if (const Json* ri = find_key(a, "rootDir"); ri && ri->is_string() && !ri->get<std::string>().empty()) {
         auto norm = fs::normalize_checked(ri->get<std::string>());
         if (!norm.ok() || fs::is_absolute(ri->get<std::string>()))
-            fail("invalid_argument", "'rootDir' must be a project-relative folder, got '" + ri->get<std::string>() + "'",
-                 "It is the folder the map's tilesets and templates may live under; leave it out for the whole project.");
+            fail("invalid_argument",
+                 "'rootDir' must be a project-relative folder, got '" + ri->get<std::string>() + "'",
+                 "It is the folder the map's tilesets and templates may live under; leave it out for the whole "
+                 "project.");
         r.rootDir = norm.value();
         if (!r.rootDir.empty() && !fs::is_directory(r.rootDir))
             fail("not_found", "'rootDir' '" + r.rootDir + "' is not a folder of the project");
@@ -285,7 +296,8 @@ Args parse_args(const Json& a) {
     if (const Json* m = find_key(a, "mapping")) r.mapping = parse_mapping(*m);
     if (const Json* f = find_key(a, "force")) {
         if (!f->is_array())
-            fail("invalid_argument", "'force' must be an array of layer names, entity ids or \"*\", got " + describe_json_value(*f));
+            fail("invalid_argument",
+                 "'force' must be an array of layer names, entity ids or \"*\", got " + describe_json_value(*f));
         for (const Json& x : *f) {
             if (!x.is_string())
                 fail("invalid_argument", "'force' entries must be strings, got " + describe_json_value(x));
@@ -341,7 +353,8 @@ struct Builder {
     std::map<std::string, std::vector<std::string>> prefabComponents;  // prefab path -> root component names
     std::size_t unplacedCount = 0;
 
-    Builder(const MapModel& model, const Args& args, Report& r, const World& s, const std::map<std::string, std::string>& ids)
+    Builder(const MapModel& model, const Args& args, Report& r, const World& s,
+            const std::map<std::string, std::string>& ids)
         : m(model), a(args), rep(r), scene(s), lockIds(ids) {
         for (const auto& kv : lockIds) takenIds.insert(kv.second);
     }
@@ -366,7 +379,9 @@ struct Builder {
         return plan.size() - 1;
     }
 
-    std::string layer_key(const MapLayer& L) const { return "layer:" + (L.id > 0 || m.format == "ldtk" ? std::to_string(L.id) : L.name); }
+    std::string layer_key(const MapLayer& L) const {
+        return "layer:" + (L.id > 0 || m.format == "ldtk" ? std::to_string(L.id) : L.name);
+    }
 
     // Where a layer's origin lies in the Tilemap entity's space: the map's top-left corner, +Y up (an isometric map's top corner).
     void layer_origin(const MapLayer& L, bool forTiles, double& x, double& y) const {
@@ -387,13 +402,13 @@ struct Builder {
         const MapTileset& ts = m.tilesets[std::size_t(index)];
         TilesetExtras& ex = it->second;
         std::size_t skippedShapes = 0, clippedAnims = 0;
-        const auto near = [](double a_, double b_) { return std::fabs(a_ - b_) < 0.01; };
+        const auto close_to = [](double a_, double b_) { return std::fabs(a_ - b_) < 0.01; };
         for (const maps::MapTile& t : ts.tiles) {
             if (t.id < 0) continue;
             if (!t.collision.empty()) {
-                if (t.collision.size() == 1 && t.collision[0].kind == maps::ShapeKind::Rectangle && near(t.collision[0].x, 0) &&
-                    near(t.collision[0].y, 0) && near(t.collision[0].width, ts.tileWidth) &&
-                    near(t.collision[0].height, ts.tileHeight)) {
+                if (t.collision.size() == 1 && t.collision[0].kind == maps::ShapeKind::Rectangle &&
+                    close_to(t.collision[0].x, 0) && close_to(t.collision[0].y, 0) &&
+                    close_to(t.collision[0].width, ts.tileWidth) && close_to(t.collision[0].height, ts.tileHeight)) {
                     ex.solid.push_back(t.id);
                 } else {
                     Json parts = Json::array();
@@ -403,7 +418,8 @@ struct Builder {
                             continue;
                         }
                         if (s.kind == maps::ShapeKind::Rectangle && s.width > 0 && s.height > 0) {
-                            parts.push_back(Json::object({{"rect", Json::array({r4(s.x), r4(s.y), r4(s.width), r4(s.height)})}}));
+                            parts.push_back(
+                                Json::object({{"rect", Json::array({r4(s.x), r4(s.y), r4(s.width), r4(s.height)})}}));
                         } else if (s.kind == maps::ShapeKind::Polygon && s.points.size() >= 3 &&
                                    s.points.size() <= std::size_t(kMaxPolygonPoints)) {
                             Json pts = Json::array();
@@ -480,8 +496,8 @@ struct Builder {
         }
         bool haveLogic = !L.intGrid.empty() && L.kind == LayerKind::IntGrid;
         if (haveLogic && L.intGrid.size() != cellsN) {
-            rep.warn("Layer '" + L.name + "': its IntGrid data has " + std::to_string(L.intGrid.size()) + " cells, not " +
-                     std::to_string(cellsN) + "; the IntGrid was not imported.");
+            rep.warn("Layer '" + L.name + "': its IntGrid data has " + std::to_string(L.intGrid.size()) +
+                     " cells, not " + std::to_string(cellsN) + "; the IntGrid was not imported.");
             haveLogic = false;
         }
         // Which tilesets the cells use (in tileset order).
@@ -499,7 +515,8 @@ struct Builder {
             }
         }
         if (unowned)
-            rep.warn("Layer '" + L.name + "': " + std::to_string(unowned) + " cell(s) hold a tile id that no tileset of the map owns; they were left empty.");
+            rep.warn("Layer '" + L.name + "': " + std::to_string(unowned) +
+                     " cell(s) hold a tile id that no tileset of the map owns; they were left empty.");
         std::vector<int> groups(usedSet.begin(), usedSet.end());
         if (groups.empty()) {
             int fallback = -1;
@@ -510,8 +527,9 @@ struct Builder {
         const std::uint64_t need = cellsN * groups.size();
         if (cells + need > kMaxImportCells)
             fail("invalid_argument",
-                 "The map needs " + std::to_string(cells + need) + " tile cells (layer '" + L.name + "' brings " + std::to_string(need) +
-                     "), more than the " + std::to_string(kMaxImportCells) + " one import writes",
+                 "The map needs " + std::to_string(cells + need) + " tile cells (layer '" + L.name + "' brings " +
+                     std::to_string(need) + "), more than the " + std::to_string(kMaxImportCells) +
+                     " one import writes",
                  "Import a smaller level, or split the map in the editor that made it. Nothing was written.");
         cells += need;
 
@@ -537,12 +555,15 @@ struct Builder {
                     v = 0;
                     clamped = true;
                 }
-            if (clamped) rep.warn("Layer '" + L.name + "': IntGrid values outside 0 to " + std::to_string(kMaxLogicValue) + " were set to 0.");
+            if (clamped)
+                rep.warn("Layer '" + L.name + "': IntGrid values outside 0 to " + std::to_string(kMaxLogicValue) +
+                         " were set to 0.");
         }
 
         double ox = 0, oy = 0;
         layer_origin(L, true, ox, oy);
-        Json groupReport = Json::object({{"layer", L.name}, {"kind", L.kind == LayerKind::IntGrid ? "intGrid" : "tiles"}, {"cells", cellsN}});
+        Json groupReport = Json::object(
+            {{"layer", L.name}, {"kind", L.kind == LayerKind::IntGrid ? "intGrid" : "tiles"}, {"cells", cellsN}});
         Json entityIds = Json::array();
         bool first = true;
         for (int g : groups) {
@@ -553,20 +574,24 @@ struct Builder {
                     if (!t.imagePath.empty()) collection = true;
                 if (collection) {
                     rep.warn("Tileset '" + ts->name + "' of layer '" + L.name +
-                             "' is a collection of separate pictures, which a Tilemap cannot draw; its cells were not imported. "
+                             "' is a collection of separate pictures, which a Tilemap cannot draw; its cells were not "
+                             "imported. "
                              "Pack the pictures into one tileset image in the map editor.");
                     continue;
                 }
                 Json w = Json::array();
                 for (const maps::MapWarning& mw : m.warnings) w.push_back(mw.to_string());
                 fail("invalid_argument",
-                     "Tileset '" + ts->name + "' of layer '" + L.name + "' has no usable image: its path points outside the project or names no file",
-                     "Copy the image into the project (for example assets/" + ts->name + ".png), point the tileset at that copy in the "
-                     "map editor, save and import again. Nothing was written.",
+                     "Tileset '" + ts->name + "' of layer '" + L.name +
+                         "' has no usable image: its path points outside the project or names no file",
+                     "Copy the image into the project (for example assets/" + ts->name +
+                         ".png), point the tileset at that copy in the "
+                         "map editor, save and import again. Nothing was written.",
                      w);
             }
             if (ts && !fs::exists(ts->imagePath))
-                rep.warn("Tileset '" + ts->name + "': the image '" + ts->imagePath + "' is not in the project yet, so the layer draws nothing until it is.");
+                rep.warn("Tileset '" + ts->name + "': the image '" + ts->imagePath +
+                         "' is not in the project yet, so the layer draws nothing until it is.");
             PlanEntity p;
             p.key = lkey + (ts ? "/" + ts->name : std::string());
             p.parentKey = rootKey;
@@ -584,7 +609,8 @@ struct Builder {
             p.tiles = std::move(grids[g]);
             if (first) p.logic = std::move(logic);
             Json tm = Json::object();
-            const double cw = L.cellWidth > 0 ? L.cellWidth : m.tileWidth, ch = L.cellHeight > 0 ? L.cellHeight : m.tileHeight;
+            const double cw = L.cellWidth > 0 ? L.cellWidth : m.tileWidth,
+                         ch = L.cellHeight > 0 ? L.cellHeight : m.tileHeight;
             if (ts) {
                 tm["tileset"] = ts->imagePath;
                 tm["tileSize"] = vec2(ts->tileWidth, ts->tileHeight);
@@ -592,11 +618,11 @@ struct Builder {
                 if (ts->margin > 0) tm["margin"] = ts->margin;
                 if (ts->spacing > 0) tm["spacing"] = ts->spacing;
                 if (ts->tileWidth != int(cw) || ts->tileHeight != int(ch))
-                    rep.warn("Layer '" + L.name + "': its cells are " + std::to_string(int(cw)) + "x" + std::to_string(int(ch)) +
-                             " but tileset '" + ts->name + "' has " + std::to_string(ts->tileWidth) + "x" + std::to_string(ts->tileHeight) +
+                    rep.warn("Layer '" + L.name + "': its cells are " + std::to_string(int(cw)) + "x" +
+                             std::to_string(int(ch)) + " but tileset '" + ts->name + "' has " +
+                             std::to_string(ts->tileWidth) + "x" + std::to_string(ts->tileHeight) +
                              " tiles; the Tilemap uses the tileset's size, so the tiles are drawn at that size.");
-                if (ts->imageWidth > 0 && ts->imageHeight > 0 && ts->columns > 0)
-                    p.tileCount = ts->tileCount;
+                if (ts->imageWidth > 0 && ts->imageHeight > 0 && ts->columns > 0) p.tileCount = ts->tileCount;
                 const TilesetExtras& ex = tileset_extras(g);
                 if (!ex.solid.empty()) tm["solidTiles"] = ex.solid;
                 if (!ex.shapes.empty()) tm["tileShapes"] = ex.shapes;
@@ -611,13 +637,15 @@ struct Builder {
             }
             tm["layer"] = -10 + tilemapOrder++;
             Color c{1, 1, 1, 1};
-            if (!L.tint.empty() && !parse_color(L.tint, c)) rep.warn("Layer '" + L.name + "': the tint '" + L.tint + "' is not a color and was ignored.");
+            if (!L.tint.empty() && !parse_color(L.tint, c))
+                rep.warn("Layer '" + L.name + "': the tint '" + L.tint + "' is not a color and was ignored.");
             c.a *= std::clamp(L.opacity, 0.0f, 1.0f);
             if (c.r != 1 || c.g != 1 || c.b != 1 || c.a != 1) tm["color"] = to_json(c);
             Json comps = Json::object();
             comps["Transform"] = Json::object({{"position", vec3(ox, oy, 0)}});
             comps["Tilemap"] = tm;
-            if (L.parallaxX != 1 || L.parallaxY != 1) comps["Parallax"] = Json::object({{"factor", vec2(L.parallaxX, L.parallaxY)}});
+            if (L.parallaxX != 1 || L.parallaxY != 1)
+                comps["Parallax"] = Json::object({{"factor", vec2(L.parallaxX, L.parallaxY)}});
             p.json = Json::object({{"id", p.id}, {"name", p.name}});
             if (!L.visible) p.json["active"] = false;
             p.json["components"] = comps;
@@ -629,9 +657,11 @@ struct Builder {
         groupReport["entities"] = entityIds;
         if (groups.size() > 1) {
             std::string names;
-            for (int g : groups) names += (names.empty() ? "" : ", ") + (g >= 0 ? m.tilesets[std::size_t(g)].name : std::string("?"));
+            for (int g : groups)
+                names += (names.empty() ? "" : ", ") + (g >= 0 ? m.tilesets[std::size_t(g)].name : std::string("?"));
             rep.note("Layer '" + L.name + "' uses " + std::to_string(groups.size()) + " tilesets (" + names +
-                     "), so it became " + std::to_string(groups.size()) + " Tilemap entities, one per tileset, drawn in the same order.");
+                     "), so it became " + std::to_string(groups.size()) +
+                     " Tilemap entities, one per tileset, drawn in the same order.");
             groupReport["tilesets"] = std::int64_t(groups.size());
         }
         layerReports.push_back(groupReport);
@@ -660,7 +690,9 @@ struct Builder {
             if (s.kind == LayerKind::IntGrid && s.name == srcName) src = &s;
         auto skipAll = [&](const std::string& why) {
             for (const maps::MapAutoRuleGroup& g : L.ruleGroups)
-                for (const MapAutoRule& r : g.rules) rep.untranslated.add(Json::object({{"layer", L.name}, {"group", g.name}, {"rule", r.uid}, {"reason", why}}));
+                for (const MapAutoRule& r : g.rules)
+                    rep.untranslated.add(
+                        Json::object({{"layer", L.name}, {"group", g.name}, {"rule", r.uid}, {"reason", why}}));
         };
         auto srcIt = src ? tilemapOfLayer.find(src->name) : tilemapOfLayer.end();
         if (!src || srcIt == tilemapOfLayer.end()) {
@@ -695,19 +727,23 @@ struct Builder {
                 std::string why;
                 Json out = Json::object();
                 if (!g.active || !r.active)
-                    why = "the " + std::string(g.active ? "rule" : "group") + " is switched off in LDtk, so it did not run";
+                    why = "the " + std::string(g.active ? "rule" : "group") +
+                          " is switched off in LDtk, so it did not run";
                 else
                     translate_rule(r, names, out, why);
-                std::string rname = (target.empty() ? std::string() : L.name + ": ") + g.name + " #" + std::to_string(r.uid);
+                std::string rname =
+                    (target.empty() ? std::string() : L.name + ": ") + g.name + " #" + std::to_string(r.uid);
                 if (why.empty()) {
                     if (set.rules.size() >= std::size_t(kMaxTileRules)) {
-                        why = "the Tilemap already holds " + std::to_string(kMaxTileRules) + " rules, the most it takes";
+                        why =
+                            "the Tilemap already holds " + std::to_string(kMaxTileRules) + " rules, the most it takes";
                     } else {
                         std::string unique = rname;
                         for (int n = 2; !set.names.insert(unique).second; ++n) unique = rname + " " + std::to_string(n);
                         out["name"] = unique;
                         if (!target.empty()) out["target"] = target;
-                        auto checked = parse_tile_rules(Json::object({{"values", valuesJson}, {"rules", Json::array({out})}}));
+                        auto checked =
+                            parse_tile_rules(Json::object({{"values", valuesJson}, {"rules", Json::array({out})}}));
                         if (!checked.ok()) {
                             set.names.erase(unique);
                             why = checked.error().message;
@@ -717,36 +753,59 @@ struct Builder {
                     }
                 }
                 if (!why.empty())
-                    rep.untranslated.add(Json::object({{"layer", L.name}, {"group", g.name}, {"rule", r.uid}, {"reason", why}}));
+                    rep.untranslated.add(
+                        Json::object({{"layer", L.name}, {"group", g.name}, {"rule", r.uid}, {"reason", why}}));
             }
         }
     }
 
-    static void translate_rule(const MapAutoRule& r, const std::map<int, std::string>& names, Json& out, std::string& why) {
+    static void translate_rule(const MapAutoRule& r, const std::map<int, std::string>& names, Json& out,
+                               std::string& why) {
         if (r.tileMode == "Stamp") {
             why = "it places a multi-tile stamp, and the import has only the list of tile ids, not the stamp's size";
             return;
         }
-        if (r.checker != "None") { why = "its checker pattern (" + r.checker + ") has no equivalent"; return; }
-        if (r.perlinActive) { why = "it uses Perlin noise, which rules do not have"; return; }
+        if (r.checker != "None") {
+            why = "its checker pattern (" + r.checker + ") has no equivalent";
+            return;
+        }
+        if (r.perlinActive) {
+            why = "it uses Perlin noise, which rules do not have";
+            return;
+        }
         if (r.tileRandomXMin != 0 || r.tileRandomXMax != 0 || r.tileRandomYMin != 0 || r.tileRandomYMax != 0) {
             why = "it moves tiles by a random offset, which rules do not have";
             return;
         }
-        if (r.tileXOffset != 0 || r.tileYOffset != 0) { why = "it offsets the tile inside the cell, which rules do not have"; return; }
+        if (r.tileXOffset != 0 || r.tileYOffset != 0) {
+            why = "it offsets the tile inside the cell, which rules do not have";
+            return;
+        }
         if (r.hasOutOfBoundsValue && r.outOfBoundsValue != 0) {
-            why = "it treats the cells outside the layer as value " + std::to_string(r.outOfBoundsValue) + " (rules read them as empty)";
+            why = "it treats the cells outside the layer as value " + std::to_string(r.outOfBoundsValue) +
+                  " (rules read them as empty)";
             return;
         }
-        if (r.size < 1 || r.size > kMaxPatternSize || r.size % 2 == 0 || r.pattern.size() != std::size_t(r.size) * std::size_t(r.size)) {
-            why = "its pattern is " + std::to_string(r.size) + " wide (rules take an odd size from 1 to " + std::to_string(kMaxPatternSize) + ")";
+        if (r.size < 1 || r.size > kMaxPatternSize || r.size % 2 == 0 ||
+            r.pattern.size() != std::size_t(r.size) * std::size_t(r.size)) {
+            why = "its pattern is " + std::to_string(r.size) + " wide (rules take an odd size from 1 to " +
+                  std::to_string(kMaxPatternSize) + ")";
             return;
         }
-        if (r.tileRects.empty()) { why = "it has no tiles"; return; }
+        if (r.tileRects.empty()) {
+            why = "it has no tiles";
+            return;
+        }
         Json tiles = Json::array();
         for (const std::vector<int>& rect : r.tileRects) {
-            if (rect.size() != 1) { why = "it places a multi-tile stamp, which the import cannot size"; return; }
-            if (rect[0] < 0) { why = "it names a negative tile id"; return; }
+            if (rect.size() != 1) {
+                why = "it places a multi-tile stamp, which the import cannot size";
+                return;
+            }
+            if (rect[0] < 0) {
+                why = "it names a negative tile id";
+                return;
+            }
             tiles.push_back(rect[0]);
         }
         const auto token = [&](int v) -> std::string {
@@ -770,7 +829,8 @@ struct Builder {
                 else if (v < 0 && -v <= kMaxLogicValue)
                     t = "!" + token(-v);
                 else {
-                    why = "its pattern holds the value " + std::to_string(v) + ", outside 1 to " + std::to_string(kMaxLogicValue);
+                    why = "its pattern holds the value " + std::to_string(v) + ", outside 1 to " +
+                          std::to_string(kMaxLogicValue);
                     return;
                 }
                 row += (x ? " " : "") + t;
@@ -785,9 +845,11 @@ struct Builder {
         if (r.flipY) out["mirrorY"] = true;
         if (!r.breakOnMatch) out["stop"] = false;
         if (r.xModulo != 1 || r.yModulo != 1)
-            out["every"] = Json::array({std::clamp(r.xModulo, 1, kMaxRuleEvery), std::clamp(r.yModulo, 1, kMaxRuleEvery)});
+            out["every"] =
+                Json::array({std::clamp(r.xModulo, 1, kMaxRuleEvery), std::clamp(r.yModulo, 1, kMaxRuleEvery)});
         if (r.xOffset != 0 || r.yOffset != 0)
-            out["everyOffset"] = Json::array({std::clamp(r.xOffset, -kMaxRuleEvery, kMaxRuleEvery), std::clamp(r.yOffset, -kMaxRuleEvery, kMaxRuleEvery)});
+            out["everyOffset"] = Json::array({std::clamp(r.xOffset, -kMaxRuleEvery, kMaxRuleEvery),
+                                              std::clamp(r.yOffset, -kMaxRuleEvery, kMaxRuleEvery)});
     }
 
     void finish_rules() {
@@ -838,8 +900,7 @@ struct Builder {
                 dx = o.width / 2.0;
                 dy = -o.height / 2.0;
                 break;
-            default:
-                break;
+            default: break;
         }
         x = o.x + dx * cs - dy * sn;
         y = o.y + dx * sn + dy * cs;
@@ -849,7 +910,8 @@ struct Builder {
     // `components` for "collider": true. Returns the sentence to warn with, or "".
     std::string add_collider(const MapObject& o, Json& comps) const {
         if (comps.contains("Collider2D")) return std::string();
-        if (m.orientation == Orientation::Isometric) return "its collider was not added: colliders of isometric maps are not converted";
+        if (m.orientation == Orientation::Isometric)
+            return "its collider was not added: colliders of isometric maps are not converted";
         double w = o.width, h = o.height, offX = 0, offY = 0;
         std::string note;
         bool circle = false;
@@ -869,7 +931,8 @@ struct Builder {
             h = y1 - y0;
             offX = (x0 + x1) / 2.0;
             offY = -(y0 + y1) / 2.0;
-            note = "its collider is the bounding box of the " + std::string(o.kind == MapObject::Kind::Polygon ? "polygon" : "polyline");
+            note = "its collider is the bounding box of the " +
+                   std::string(o.kind == MapObject::Kind::Polygon ? "polygon" : "polyline");
         } else if (o.kind == MapObject::Kind::Point) {
             return "its collider was not added: a point has no size";
         }
@@ -921,17 +984,24 @@ struct Builder {
         std::vector<std::string> fieldNames;
         for (const TypeInfo* t : candidates)
             for (const FieldInfo& f : t->fields)
-                if (f.serialized && !f.readOnly && f.kind != FieldKind::Entity) fieldNames.push_back(t->name + "." + f.name);
-        auto unplaced = [&](const std::string& name, const Json& value, const std::string& why, const std::string& hint) {
+                if (f.serialized && !f.readOnly && f.kind != FieldKind::Entity)
+                    fieldNames.push_back(t->name + "." + f.name);
+        auto unplaced = [&](const std::string& name, const Json& value, const std::string& why,
+                            const std::string& hint) {
             ++unplacedCount;
             Json j = Json::object({{"entity", entityId}, {"property", name}, {"value", value}, {"reason", why}});
             if (!hint.empty()) j["hint"] = hint;
             rep.unplaced.add(std::move(j));
         };
-        if (!o.text.empty()) unplaced("text", o.text, "text objects have no Text component made for them", "Map the object to a prefab with a Text component and set it there.");
+        if (!o.text.empty())
+            unplaced("text", o.text, "text objects have no Text component made for them",
+                     "Map the object to a prefab with a Text component and set it there.");
         for (const MapProperty& p : o.properties) {
-            if (p.type == maps::PropertyType::Object || p.type == maps::PropertyType::Class || p.type == maps::PropertyType::Array) {
-                unplaced(p.name, p.value, std::string("a ") + maps::property_type_name(p.type) + " property has no field type to go to", "");
+            if (p.type == maps::PropertyType::Object || p.type == maps::PropertyType::Class ||
+                p.type == maps::PropertyType::Array) {
+                unplaced(p.name, p.value,
+                         std::string("a ") + maps::property_type_name(p.type) + " property has no field type to go to",
+                         "");
                 continue;
             }
             const std::string want = norm_name(p.name);
@@ -939,25 +1009,32 @@ struct Builder {
             const FieldInfo* hit = nullptr;
             for (const TypeInfo* t : candidates) {
                 for (const FieldInfo& f : t->fields)
-                    if (f.serialized && !f.readOnly && f.kind != FieldKind::Entity && !hit && norm_name(f.name) == want) {
+                    if (f.serialized && !f.readOnly && f.kind != FieldKind::Entity && !hit &&
+                        norm_name(f.name) == want) {
                         hit = &f;
                         hitType = t;
                     }
                 if (hit) break;
             }
             if (!hit) {
-                unplaced(p.name, p.value, candidates.empty() ? "the object has no mapped component to hold it" : "no field of " + std::to_string(candidates.size()) + " mapped component(s) is named like it",
-                         candidates.empty() ? std::string("Give the object's type a mapping with \"prefab\" or \"components\" whose fields are named like the property.")
+                unplaced(p.name, p.value,
+                         candidates.empty() ? "the object has no mapped component to hold it"
+                                            : "no field of " + std::to_string(candidates.size()) +
+                                                  " mapped component(s) is named like it",
+                         candidates.empty() ? std::string("Give the object's type a mapping with \"prefab\" or "
+                                                          "\"components\" whose fields are named like the property.")
                                             : did_you_mean(p.name, fieldNames));
                 continue;
             }
             DefaultObject probe(*hitType);
             auto set = field_from_json(*hit, probe.get(), p.value);
             if (!set.ok()) {
-                unplaced(p.name, p.value, "the value does not fit " + hitType->name + "." + hit->name + ": " + set.error().message, "");
+                unplaced(p.name, p.value,
+                         "the value does not fit " + hitType->name + "." + hit->name + ": " + set.error().message, "");
                 continue;
             }
-            if (!comps.contains(hitType->name) || !comps[hitType->name].is_object()) comps[hitType->name] = Json::object();
+            if (!comps.contains(hitType->name) || !comps[hitType->name].is_object())
+                comps[hitType->name] = Json::object();
             comps[hitType->name][hit->name] = p.value;
         }
     }
@@ -991,14 +1068,18 @@ struct Builder {
                 continue;
             }
             const std::string what = o.name.empty() ? (o.type.empty() ? "object" : o.type) : o.name;
-            const std::string objKey = !o.iid.empty() ? o.iid : (o.id > 0 ? std::to_string(o.id) : "#" + std::to_string(index));
+            const std::string objKey =
+                !o.iid.empty() ? o.iid : (o.id > 0 ? std::to_string(o.id) : "#" + std::to_string(index));
             PlanEntity p;
             p.key = "object:" + lkey + ":" + objKey;
             p.parentKey = lkey;
             p.parentId = groupId;
             p.layerName = L.name;
             p.name = o.name.empty() ? (o.type.empty() ? "object" : o.type) : o.name;
-            p.id = pick_id(p.key, groupId + "_" + slug(what, "object") + (o.id > 0 ? "_" + std::to_string(o.id) : "_" + std::to_string(index)), groupId, false);
+            p.id = pick_id(p.key,
+                           groupId + "_" + slug(what, "object") +
+                               (o.id > 0 ? "_" + std::to_string(o.id) : "_" + std::to_string(index)),
+                           groupId, false);
             double x = 0, y = 0, rz = 0;
             object_pose(o, x, y, rz);
             Json comps = om ? om->components : Json::object();
@@ -1008,8 +1089,11 @@ struct Builder {
                 if (!note.empty()) rep.warn("Object '" + p.name + "' (" + L.name + "): " + note + ".");
             }
             if (o.kind == MapObject::Kind::Tile)
-                rep.warn("Object '" + p.name + "' (" + L.name + ") is a tile object: its picture was not imported; give its type a prefab in `mapping` to draw it.");
-            Json tr = comps.contains("Transform") && comps["Transform"].is_object() ? comps["Transform"] : Json::object();
+                rep.warn("Object '" + p.name + "' (" + L.name +
+                         ") is a tile object: its picture was not imported; give its type a prefab in `mapping` to "
+                         "draw it.");
+            Json tr =
+                comps.contains("Transform") && comps["Transform"].is_object() ? comps["Transform"] : Json::object();
             tr["position"] = vec3(x, -y, 0);
             if (rz != 0) tr["rotation"] = vec3(0, 0, rz);
             comps["Transform"] = tr;
@@ -1033,7 +1117,10 @@ struct Builder {
             ++made;
         }
         importedObjects += made;
-        layerReports.push_back(Json::object({{"layer", L.name}, {"kind", "objects"}, {"objects", made}, {"entities", Json::array({plan[groupIdx].id})}}));
+        layerReports.push_back(Json::object({{"layer", L.name},
+                                             {"kind", "objects"},
+                                             {"objects", made},
+                                             {"entities", Json::array({plan[groupIdx].id})}}));
     }
 
     void build(const std::string& rootName) {
@@ -1050,14 +1137,11 @@ struct Builder {
             ++order;
             switch (L.kind) {
                 case LayerKind::Image:
-                    rep.warn("Layer '" + L.name + "' is an image layer: images are not imported (add a Sprite with the picture by hand).");
+                    rep.warn("Layer '" + L.name +
+                             "' is an image layer: images are not imported (add a Sprite with the picture by hand).");
                     break;
-                case LayerKind::Objects:
-                    add_object_layer(L, "root");
-                    break;
-                default:
-                    add_tile_layer(L, order, "root");
-                    break;
+                case LayerKind::Objects: add_object_layer(L, "root"); break;
+                default: add_tile_layer(L, order, "root"); break;
             }
         }
         for (const MapLayer& L : m.layers)
@@ -1077,8 +1161,8 @@ struct EntityHashes {
 
 std::string grid_hash(const Tilemap& tm) {
     Sha256 s;
-    s.update("grid/" + std::to_string(tm.width) + "x" + std::to_string(tm.height) + "/" + std::to_string(tm.tiles.size()) + "/" +
-             std::to_string(tm.logic.size()) + "/");
+    s.update("grid/" + std::to_string(tm.width) + "x" + std::to_string(tm.height) + "/" +
+             std::to_string(tm.tiles.size()) + "/" + std::to_string(tm.logic.size()) + "/");
     if (tm.tiles.size()) s.update(tm.tiles.cdata(), tm.tiles.size() * sizeof(std::int32_t));
     if (tm.logic.size()) s.update(tm.logic.cdata(), tm.logic.size() * sizeof(std::int32_t));
     return s.finish_hex().substr(0, 16);
@@ -1175,7 +1259,10 @@ void run_checks(World& w2, const std::vector<PlanEntity>& plan, const std::vecto
         Tilemap* tm = w2.get<Tilemap>(ents[i]);
         if (!tm) continue;
         auto add = [&](const TilemapIssue& is) {
-            Json j = Json::object({{"entity", plan[i].id}, {"severity", is.error ? "error" : "warning"}, {"pointer", "/components/Tilemap" + is.pointer}, {"message", is.message}});
+            Json j = Json::object({{"entity", plan[i].id},
+                                   {"severity", is.error ? "error" : "warning"},
+                                   {"pointer", "/components/Tilemap" + is.pointer},
+                                   {"message", is.message}});
             if (!is.hint.empty()) j["hint"] = is.hint;
             rep.issues.add(std::move(j));
         };
@@ -1183,14 +1270,16 @@ void run_checks(World& w2, const std::vector<PlanEntity>& plan, const std::vecto
         if (tm->rules.is_object() && !tm->rules.empty()) {
             auto parsed = parse_tile_rules(tm->rules);
             if (!parsed.ok()) {
-                rep.issues.add(Json::object({{"entity", plan[i].id}, {"severity", "error"}, {"message", parsed.error().message}}));
+                rep.issues.add(
+                    Json::object({{"entity", plan[i].id}, {"severity", "error"}, {"message", parsed.error().message}}));
                 continue;
             }
             std::vector<TileRuleTarget> targets;
             targets.push_back({"", tm, plan[i].tileCount});
             for (std::size_t j = 0; j < plan.size(); ++j) {
                 if (j == i || !plan[j].isTilemap) continue;
-                if (Tilemap* other = w2.get<Tilemap>(ents[j])) targets.push_back({plan[j].name, other, plan[j].tileCount});
+                if (Tilemap* other = w2.get<Tilemap>(ents[j]))
+                    targets.push_back({plan[j].name, other, plan[j].tileCount});
             }
             for (const TilemapIssue& is : check_tile_rules(*tm, parsed.value(), targets)) add(is);
         }
@@ -1205,13 +1294,16 @@ Json read_lock(const std::string& path) {
     auto r = load_json_file(path);
     if (!r.ok())
         fail("invalid_argument", "The import record '" + path + "' cannot be read: " + r.error().message,
-             "It is written by scene.import_map. Fix the JSON, or delete the file: the next import then finds no record, keeps "
+             "It is written by scene.import_map. Fix the JSON, or delete the file: the next import then finds no "
+             "record, keeps "
              "every difference it meets and tells you. Nothing was written.");
     const Json& lock = r.value();
     const Json* fmt = find_key(lock, "format");
     const Json* maps = find_key(lock, "maps");
     if (!fmt || !fmt->is_string() || fmt->get<std::string>() != kLockFormat || !maps || !maps->is_object())
-        fail("invalid_argument", "'" + path + "' is not an import record of this version (expected \"format\": \"" + std::string(kLockFormat) + "\" and a \"maps\" object)",
+        fail("invalid_argument",
+             "'" + path + "' is not an import record of this version (expected \"format\": \"" +
+                 std::string(kLockFormat) + "\" and a \"maps\" object)",
              "Delete the file to start without a record. Nothing was written.");
     return lock;
 }
@@ -1220,6 +1312,15 @@ bool forced(const Args& a, const PlanEntity& p) {
     for (const std::string& f : a.force)
         if (f == "*" || f == p.id || f == p.name || f == p.layerName || f == p.key) return true;
     return false;
+}
+
+// Paths compare like the file system does: Windows ignores case ("Maps/Level1.tmj" is "maps/level1.tmj").
+bool same_path(const std::string& a, const std::string& b) {
+#ifdef _WIN32
+    return to_lower(a) == to_lower(b);
+#else
+    return a == b;
+#endif
 }
 
 std::string describe_field(const std::string& comp, const std::string& field) {
@@ -1241,9 +1342,11 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
         ro.levels.clear();
         read = maps::read_map_file(args.file, ro);
     }
-    if (!read.ok()) fail("invalid_argument", "Cannot read the map '" + args.file + "': " + read.error().message, read.error().hint);
+    if (!read.ok())
+        fail("invalid_argument", "Cannot read the map '" + args.file + "': " + read.error().message, read.error().hint);
     std::vector<maps::MapModel>& models = read.value();
-    if (models.empty()) fail("invalid_argument", "'" + args.file + "' holds no level", "An LDtk project needs at least one level.");
+    if (models.empty())
+        fail("invalid_argument", "'" + args.file + "' holds no level", "An LDtk project needs at least one level.");
     const maps::MapModel* chosen = nullptr;
     if (!args.level.empty()) {
         for (const maps::MapModel& m : models)
@@ -1255,20 +1358,28 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
         if (!chosen) {
             std::vector<std::string> names;
             for (const maps::MapModel& m : models) names.push_back(m.name);
-            fail("not_found", "'" + args.file + "' has no level '" + args.level + "'. " + did_you_mean(args.level, names), "Pass the level's name (identifier) as \"level\".");
+            fail("not_found",
+                 "'" + args.file + "' has no level '" + args.level + "'. " + did_you_mean(args.level, names),
+                 "Pass the level's name (identifier) as \"level\".");
         }
     } else if (models.size() == 1) {
         chosen = &models[0];
     } else {
         std::string list;
         for (std::size_t i = 0; i < models.size() && i < 20; ++i) list += (i ? ", " : "") + models[i].name;
-        fail("invalid_argument", "'" + args.file + "' has " + std::to_string(models.size()) + " levels (" + list + (models.size() > 20 ? ", ..." : "") + ") and none was chosen",
-             "Pass \"level\": \"<name>\" to import one of them (run again with another level and `into` for the others).");
+        fail("invalid_argument",
+             "'" + args.file + "' has " + std::to_string(models.size()) + " levels (" + list +
+                 (models.size() > 20 ? ", ..." : "") + ") and none was chosen",
+             "Pass \"level\": \"<name>\" to import one of them (run again with another level and `into` for the "
+             "others).");
     }
     const maps::MapModel& model = *chosen;
     if (model.orientation == Orientation::Staggered || model.orientation == Orientation::Hexagonal)
-        fail("unsupported", "'" + args.file + "' is a " + maps::orientation_name(model.orientation) + " map, and the engine draws only orthogonal and isometric Tilemaps",
-             "In Tiled, re-save it as orthogonal or isometric (Map > Map Properties > Orientation) and import again. Nothing was written.");
+        fail("unsupported",
+             "'" + args.file + "' is a " + maps::orientation_name(model.orientation) +
+                 " map, and the engine draws only orthogonal and isometric Tilemaps",
+             "In Tiled, re-save it as orthogonal or isometric (Map > Map Properties > Orientation) and import again. "
+             "Nothing was written.");
     for (const maps::MapWarning& w : model.warnings) rep.warn(w.to_string());
 
     // 2. The scene file and the record of the earlier import.
@@ -1282,7 +1393,8 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
             for (const LoadMessage& m : report.messages)
                 if (m.severity == LoadMessage::Severity::Error && ++shown <= 5) detail += "\n  " + m.to_string();
             fail("invalid_argument",
-                 "Cannot edit '" + args.scene + "': it has " + std::to_string(report.error_count()) + " load error(s), and writing it back would drop what failed to load:" + detail,
+                 "Cannot edit '" + args.scene + "': it has " + std::to_string(report.error_count()) +
+                     " load error(s), and writing it back would drop what failed to load:" + detail,
                  "Fix the file first (project.validate lists every problem). Nothing was written.");
         }
         for (const LoadMessage& m : report.messages) rep.warn(m.to_string());
@@ -1300,12 +1412,16 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
     const Json* lockEntities = lockMap ? find_key(*lockMap, "entities") : nullptr;
     if (lockMap) {
         const std::string oldFile = string_of(*lockMap, "file"), oldLevel = string_of(*lockMap, "level");
-        if (oldFile != args.file || oldLevel != (model.format == "ldtk" ? model.name : std::string()))
-            fail("invalid_argument",
-                 "The entity '" + rootCandidate + "' of '" + args.scene + "' was imported from '" + oldFile + "'" +
-                     (oldLevel.empty() ? std::string() : " (level '" + oldLevel + "')") + ", not from '" + args.file + "'" +
-                     (model.format == "ldtk" ? " (level '" + model.name + "')" : std::string()),
-                 "Pass \"into\": \"<another name>\" to import this map beside it, or import the file it came from. Nothing was written.");
+        if (!same_path(oldFile, args.file) || oldLevel != (model.format == "ldtk" ? model.name : std::string()))
+            fail(
+                "invalid_argument",
+                "The entity '" + rootCandidate + "' of '" + args.scene + "' was imported from '" + oldFile + "'" +
+                    (oldLevel.empty() ? std::string() : " (level '" + oldLevel + "')") + ", not from '" + args.file +
+                    "'" + (model.format == "ldtk" ? " (level '" + model.name + "')" : std::string()),
+                "Pass \"into\": \"<another name>\" to import this map beside it, or import the file it came from (if "
+                "the map file was only moved or renamed, edit the \"file\" field of '" +
+                    (ends_with(args.scene, ".scene.json") ? args.scene.substr(0, args.scene.size() - 11) : args.scene) +
+                    ".import.json'). Nothing was written.");
         if (lockEntities && lockEntities->is_object())
             for (auto it = lockEntities->begin(); it != lockEntities->end(); ++it) {
                 const std::string id = string_of(it.value(), "id");
@@ -1330,11 +1446,30 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
     }
     run_checks(w2, plan, ents2, rep);
 
+    // A `force` entry that names nothing is a typo: say so, with the names it could have been.
+    for (const std::string& f : args.force) {
+        if (f == "*") continue;
+        bool matched = false;
+        for (const PlanEntity& p : plan)
+            if (f == p.id || f == p.name || f == p.layerName || f == p.key) matched = true;
+        if (matched) continue;
+        std::vector<std::string> names;
+        for (const PlanEntity& p : plan) {
+            names.push_back(p.id);
+            if (!p.layerName.empty() && std::find(names.begin(), names.end(), p.layerName) == names.end())
+                names.push_back(p.layerName);
+        }
+        rep.warn("'force' entry '" + f + "' matches no layer name or entity id of this map, so it did nothing. " +
+                 did_you_mean(f, names));
+    }
+
     // 4. Merge the plan into the scene.
     std::size_t created = 0, updated = 0, unchanged = 0, keptEntities = 0, recreated = 0;
     Json newEntities = Json::object();
     std::set<std::string> planKeys;
-    auto lockEntry = [&](const std::string& key) -> const Json* { return lockEntities ? find_key(*lockEntities, key.c_str()) : nullptr; };
+    auto lockEntry = [&](const std::string& key) -> const Json* {
+        return lockEntities ? find_key(*lockEntities, key.c_str()) : nullptr;
+    };
     for (std::size_t i = 0; i < plan.size(); ++i) {
         const PlanEntity& p = plan[i];
         planKeys.insert(p.key);
@@ -1347,7 +1482,11 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
         };
         if (!p.parentKey.empty() && parentE.is_null()) {
             if (L) newEntities[p.key] = *L;
-            rep.deleted.add(Json::object({{"id", p.id}, {"key", p.key}, {"reason", "its parent '" + plan[indexOfKey[p.parentKey]].id + "' is not in the scene (deleted in the engine); not created again"}}));
+            rep.deleted.add(
+                Json::object({{"id", p.id},
+                              {"key", p.key},
+                              {"reason", "its parent '" + plan[indexOfKey[p.parentKey]].id +
+                                             "' is not in the scene (deleted in the engine); not created again"}}));
             listEntity("skipped");
             continue;
         }
@@ -1359,7 +1498,12 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
         }
         if (e.is_null() && L && !force) {
             newEntities[p.key] = *L;
-            rep.deleted.add(Json::object({{"id", p.id}, {"key", p.key}, {"reason", "the entity was deleted in the engine since the import, so it stays deleted"}, {"hint", "Pass \"force\": [\"" + (p.layerName.empty() ? p.id : p.layerName) + "\"] to create it again."}}));
+            rep.deleted.add(
+                Json::object({{"id", p.id},
+                              {"key", p.key},
+                              {"reason", "the entity was deleted in the engine since the import, so it stays deleted"},
+                              {"hint", "Pass \"force\": [\"" + (p.layerName.empty() ? p.id : p.layerName) +
+                                           "\"] to create it again."}}));
             listEntity("deletedInEngine");
             continue;
         }
@@ -1367,7 +1511,13 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
             if (!force) {
                 newEntities[p.key] = *L;
                 ++keptEntities;
-                rep.kept.add(Json::object({{"entity", p.id}, {"key", p.key}, {"reason", "the mapping now uses prefab '" + p.prefab + "' but the entity was imported from '" + string_of(*L, "prefab") + "'"}, {"hint", "Delete the entity and import again, or pass \"force\": [\"" + p.id + "\"] to replace it."}}));
+                rep.kept.add(Json::object(
+                    {{"entity", p.id},
+                     {"key", p.key},
+                     {"reason", "the mapping now uses prefab '" + p.prefab + "' but the entity was imported from '" +
+                                    string_of(*L, "prefab") + "'"},
+                     {"hint",
+                      "Delete the entity and import again, or pass \"force\": [\"" + p.id + "\"] to replace it."}}));
                 listEntity("kept");
                 continue;
             }
@@ -1395,7 +1545,8 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
             newEntities[p.key] = entry;
             ++unchanged;
             listEntity("adopted");
-            rep.note("The scene already had an entity '" + p.id + "'; it is used as the root of the map and left as it is.");
+            rep.note("The scene already had an entity '" + p.id +
+                     "'; it is used as the root of the map and left as it is.");
             continue;
         }
         if (L && L->contains("adopted")) {
@@ -1425,20 +1576,32 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
                 const std::string* oldH = nullptr;
                 if (oc != oldHashes.end())
                     if (auto of = oc->second.find(field); of != oc->second.end()) oldH = &of->second;
+                // A component the plan brings and the entity does not have, that the import never wrote (a layer got parallax, the
+                // mapping now asks for a collider): it is new, not a change in the engine, so it arrives.
+                bool newComponent = false;
+                if (L && oc == oldHashes.end() && comp != kEntityPseudo)
+                    if (const TypeInfo* ct = TypeRegistry::global().find(comp))
+                        newComponent = scene.get(e, *ct) == nullptr;
                 if (curH == newH) {
                     record[comp][field] = newH;
-                } else if (force || (oldH && curH == *oldH)) {
+                } else if (force || newComponent || (oldH && curH == *oldH)) {
                     toApply[comp].push_back(field);
                     record[comp][field] = newH;
                 } else {
                     anyKept = true;
                     if (oldH) record[comp][field] = *oldH;
                     const bool grid = field == "grid";
-                    std::string reason = oldH ? "changed in the engine since the import" : "the entity already existed and has no import record";
-                    Json item = Json::object({{"entity", p.id}, {"key", p.key}, {"field", describe_field(comp, field)}, {"reason", reason}});
+                    std::string reason =
+                        oldH ? "changed in the engine since the import"
+                             : (L ? "the component was added in the engine after the import (the import never wrote it)"
+                                  : "the entity already existed and has no import record");
+                    Json item = Json::object(
+                        {{"entity", p.id}, {"key", p.key}, {"field", describe_field(comp, field)}, {"reason", reason}});
                     if (grid)
-                        item["hint"] = "The whole tile grid is one field: the map's version was not applied. Pass \"force\": [\"" +
-                                       (p.layerName.empty() ? p.id : p.layerName) + "\"] to replace the engine's version with the map's.";
+                        item["hint"] =
+                            "The whole tile grid is one field: the map's version was not applied. Pass \"force\": [\"" +
+                            (p.layerName.empty() ? p.id : p.layerName) +
+                            "\"] to replace the engine's version with the map's.";
                     else
                         item["hint"] = "Pass \"force\": [\"" + p.id + "\"] to overwrite it with the map's value.";
                     rep.kept.add(std::move(item));
@@ -1466,7 +1629,8 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
                     patch[f] = newHashes[i].values[comp][f];
             }
             if (auto r = patch_component(scene, e, *t, patch); !r.ok())
-                fail("failed", "Updating " + comp + " of '" + p.id + "' failed: " + r.error().message, r.error().hint + " Nothing was written.");
+                fail("failed", "Updating " + comp + " of '" + p.id + "' failed: " + r.error().message,
+                     r.error().hint + " Nothing was written.");
             if (grid) apply_grid(scene, e, p);
         }
         Json fields = Json::object();
@@ -1503,7 +1667,8 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
             if (const Json* f = find_key(L, "fields"); f && f->is_object())
                 for (auto c = f->begin(); c != f->end(); ++c)
                     if (c.value().is_object())
-                        for (auto fi = c.value().begin(); fi != c.value().end(); ++fi) shape[c.key()][fi.key()] = std::string();
+                        for (auto fi = c.value().begin(); fi != c.value().end(); ++fi)
+                            shape[c.key()][fi.key()] = std::string();
             const FieldMap cur = current_hashes(scene, e, shape);
             bool same = true;
             std::string what;
@@ -1511,7 +1676,8 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
                 for (auto c = f->begin(); c != f->end() && same; ++c)
                     if (c.value().is_object())
                         for (auto fi = c.value().begin(); fi != c.value().end(); ++fi)
-                            if (!fi.value().is_string() || cur.at(c.key()).at(fi.key()) != fi.value().get<std::string>()) {
+                            if (!fi.value().is_string() ||
+                                cur.at(c.key()).at(fi.key()) != fi.value().get<std::string>()) {
                                 same = false;
                                 what = describe_field(c.key(), fi.key());
                                 break;
@@ -1520,13 +1686,19 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
             if (same && !hasChildren) {
                 scene.destroy_immediate(e);
                 ++removed;
-                rep.removed.add(Json::object({{"id", id}, {"key", key}, {"reason", "it is no longer in the map and was not changed since the import"}}));
+                rep.removed.add(
+                    Json::object({{"id", id},
+                                  {"key", key},
+                                  {"reason", "it is no longer in the map and was not changed since the import"}}));
             } else {
                 ++dropped;
-                rep.kept.add(Json::object({{"entity", id}, {"key", key},
-                                           {"reason", same ? "it is no longer in the map, but it has children that were added in the engine"
-                                                           : "it is no longer in the map, but " + what + " was changed in the engine"},
-                                           {"hint", "It is yours now: the import no longer touches it. Delete it by hand when you do not need it."}}));
+                rep.kept.add(Json::object(
+                    {{"entity", id},
+                     {"key", key},
+                     {"reason", same ? "it is no longer in the map, but it has children that were added in the engine"
+                                     : "it is no longer in the map, but " + what + " was changed in the engine"},
+                     {"hint", "It is yours now: the import no longer touches it. Delete it by hand when you do not "
+                              "need it."}}));
             }
         }
     }
@@ -1534,24 +1706,33 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
     // 5. Write the scene and the record.
     Json out = Json::object();
     const std::string rootId = plan.empty() ? std::string() : plan[0].id;
-    Json newMap = Json::object({{"file", args.file}, {"level", model.format == "ldtk" ? model.name : std::string()}, {"entities", newEntities}});
+    Json newMap = Json::object({{"file", args.file},
+                                {"level", model.format == "ldtk" ? model.name : std::string()},
+                                {"entities", newEntities}});
     Json newLock = lock;
     newLock["maps"][rootId] = newMap;
     if (!ends_with(args.scene, ".scene.json"))
-        rep.warn("'" + args.scene + "' does not end in .scene.json, so project.info, validate and the editor will not list it as a scene.");
+        rep.warn(
+            "'" + args.scene +
+            "' does not end in .scene.json, so project.info, validate and the editor will not list it as a scene.");
     if (newScene)
-        rep.note("'" + args.scene + "' did not exist, so it starts as an empty scene (default settings, no camera, no scripts); pass an existing scene as `scene` to import into it.");
+        rep.note("'" + args.scene +
+                 "' did not exist, so it starts as an empty scene (default settings, no camera, no scripts); pass an "
+                 "existing scene as `scene` to import into it.");
     if (!args.dryRun) {
         SaveSceneOptions so;
         so.prefabs = PrefabSave::Keep;
         Json sceneJson = save_scene(scene, so);
         if (auto r = save_scene_json_file(args.scene, sceneJson); !r.ok())
-            fail("failed", "The map was imported but writing '" + args.scene + "' failed: " + r.error().message, r.error().hint);
+            fail("failed", "The map was imported but writing '" + args.scene + "' failed: " + r.error().message,
+                 r.error().hint);
         const std::string text = dump_json(newLock);
         if (auto r = fs::write_bytes(args.lockPath, text.data(), text.size()); !r.ok())
             fail("failed",
-                 "The scene '" + args.scene + "' was written, but its import record '" + args.lockPath + "' could not be: " + r.error().message,
-                 "Free the file and import again: without the record the next import keeps every field that differs from the map and lists it.");
+                 "The scene '" + args.scene + "' was written, but its import record '" + args.lockPath +
+                     "' could not be: " + r.error().message,
+                 "Free the file and import again: without the record the next import keeps every field that differs "
+                 "from the map and lists it.");
         out["saved"] = args.scene;
     }
     out["dryRun"] = args.dryRun;
@@ -1559,15 +1740,30 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
     out["scene"] = args.scene;
     out["lock"] = args.lockPath;
     out["root"] = rootId;
-    out["map"] = Json::object({{"format", model.format}, {"name", model.name}, {"orientation", maps::orientation_name(model.orientation)},
-                               {"width", model.width}, {"height", model.height}, {"tileWidth", model.tileWidth}, {"tileHeight", model.tileHeight}});
+    out["map"] = Json::object({{"format", model.format},
+                               {"name", model.name},
+                               {"orientation", maps::orientation_name(model.orientation)},
+                               {"width", model.width},
+                               {"height", model.height},
+                               {"tileWidth", model.tileWidth},
+                               {"tileHeight", model.tileHeight}});
     std::size_t layersWritten = 0;
     for (const PlanEntity& p : plan) layersWritten += p.isTilemap ? 1 : 0;
-    out["counts"] = Json::object({{"entities", plan.size()}, {"tilemaps", layersWritten}, {"objects", b.importedObjects}, {"created", created},
-                                  {"updated", updated}, {"unchanged", unchanged}, {"kept", rep.kept.total}, {"keptEntities", keptEntities},
-                                  {"removed", removed}, {"recreated", recreated}, {"deletedInEngine", rep.deleted.total},
-                                  {"skippedObjects", b.skippedObjects}, {"unplacedProperties", b.unplacedCount},
-                                  {"untranslatedRules", rep.untranslated.total}, {"tileCells", b.cells}});
+    out["counts"] = Json::object({{"entities", plan.size()},
+                                  {"tilemaps", layersWritten},
+                                  {"objects", b.importedObjects},
+                                  {"created", created},
+                                  {"updated", updated},
+                                  {"unchanged", unchanged},
+                                  {"kept", rep.kept.total},
+                                  {"keptEntities", keptEntities},
+                                  {"removed", removed},
+                                  {"recreated", recreated},
+                                  {"deletedInEngine", rep.deleted.total},
+                                  {"skippedObjects", b.skippedObjects},
+                                  {"unplacedProperties", b.unplacedCount},
+                                  {"untranslatedRules", rep.untranslated.total},
+                                  {"tileCells", b.cells}});
     out["layers"] = b.layerReports;
     out["entities"] = rep.entities.items;
     if (rep.entities.total > rep.entities.items.size()) out["entitiesShown"] = rep.entities.items.size();
@@ -1594,43 +1790,74 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
 void register_map_import_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
         {"scene.import_map",
-         "Import a Tiled (.tmx, .tmj) or LDtk (.ldtk) map into a scene file: Tilemap entities per layer, the objects as entities "
-         "or prefab instances, collision and animation from the tilesets, LDtk auto-layer rules as Tilemap rules; importing an "
+         "Import a Tiled (.tmx, .tmj) or LDtk (.ldtk) map into a scene file: Tilemap entities per layer, the objects "
+         "as entities "
+         "or prefab instances, collision and animation from the tilesets, LDtk auto-layer rules as Tilemap rules; "
+         "importing an "
          "edited map again keeps what was changed in the engine.",
-         "Reads `file` and writes the scene file `scene` (created when missing; the running world is not touched, so it is safe from "
-         "a one-shot `factoria call`): a parent entity, one Tilemap child per tile, IntGrid or auto layer and tileset, one group "
-         "entity per object layer and one entity per object. Staggered and hexagonal maps are refused. Re-importing keeps what "
+         "Reads `file` and writes the scene file `scene` (created when missing; the running world is not touched, so "
+         "it is safe from "
+         "a one-shot `factoria call`): a parent entity, one Tilemap child per tile, IntGrid or auto layer and tileset, "
+         "one group "
+         "entity per object layer and one entity per object. Staggered and hexagonal maps are refused. Re-importing "
+         "keeps what "
          "changed in the engine (`<scene>.import.json`, `kept`, `force`); `dryRun` writes nothing. "
          "Details: docs/assets/ASSETS_IMPORT_MAPS.md, \"What becomes what\". " FA_COMMAND_DETAILS
-         "Tilemaps get the tileset image (it must be inside the project), tileSize, columns, margin, spacing, the tiles with "
-         "their flips, the tileset's animations (tileAnimations) and collision (whole-cell rectangles go to solidTiles, other "
-         "shapes to tileShapes), opacity and tint as color, the layer offset as the entity's position, parallax as a Parallax "
-         "component; Tilemap.layer counts up from -10, and a layer that uses several tilesets becomes one Tilemap per tileset. "
-         "An LDtk IntGrid becomes the `logic` layer with `rules.values` from the value names, and the auto-layer rules become "
-         "`rules` (pattern, tiles, chance, flips, stop, every, everyOffset); LDtk's own computed tiles are kept in `tiles`. A "
+         "Tilemaps get the tileset image (it must be inside the project), tileSize, columns, margin, spacing, the "
+         "tiles with "
+         "their flips, the tileset's animations (tileAnimations) and collision (whole-cell rectangles go to "
+         "solidTiles, other "
+         "shapes to tileShapes), opacity and tint as color, the layer offset as the entity's position, parallax as a "
+         "Parallax "
+         "component; Tilemap.layer counts up from -10, and a layer that uses several tilesets becomes one Tilemap per "
+         "tileset. "
+         "An LDtk IntGrid becomes the `logic` layer with `rules.values` from the value names, and the auto-layer rules "
+         "become "
+         "`rules` (pattern, tiles, chance, flips, stop, every, everyOffset); LDtk's own computed tiles are kept in "
+         "`tiles`. A "
          "rule that cannot be translated is listed in `untranslatedRules` with the reason; the rules are then checked "
          "(check_tile_rules) and the issues returned in `checkIssues`. "
-"`mapping` says what each object becomes: {\"<type, name or *>\": {\"prefab\"?: \"prefabs/x.prefab.json\", "
-         "\"components\"?: {\"Component\": {fields}}, \"collider\"?: true, \"skip\"?: true}}. The key is tried against the "
-         "object's type (Tiled class, LDtk entity), then its name, then \"*\". With a prefab the object is written as a prefab "
-         "reference (\"components\" are the overrides); without a mapping an object is a plain entity with a Transform, the "
-         "type as a tag and no collider. \"collider\": true adds a static RigidBody2D and a Collider2D from the object's "
-         "shape (rectangle: box, circle-shaped ellipse: circle, anything else: its bounding box, with a warning). Custom "
-         "properties go to fields of the mapped components (and of the prefab's components) whose name matches, ignoring case, "
-         "spaces and underscores; the others are listed in `unplacedProperties` with a did-you-mean (there is no generic "
-         "key/value component). Object positions: Tiled's y axis points down, the engine's up, so y is negated; the entity stands at the "
-         "centre of a rectangle or ellipse. An LDtk project with several levels needs `level`. RE-IMPORT: `<scene>.import.json` "
-         "next to the scene remembers, per imported entity and field, a hash of what the import wrote. Importing again updates a "
-         "field that is still as the import wrote it, keeps a field changed in the engine and lists it in `kept` (a tile grid is "
-         "one field: a hand-painted layer is kept whole, with the hint to pass `force`), leaves an entity deleted in the engine "
-         "deleted (`deletedInEngine`), never touches entities added in the engine, and removes an entity that left the map only if "
-         "nothing changed on it (`removed`, else `kept`). `force` is a list of layer names, entity ids or \"*\": what it matches is "
-         "overwritten with the map's version (and recreated when deleted). `dryRun` does everything but write, so its `kept`, "
-         "`removed` and `entities` are exactly what the real call would report. Returns {saved?, dryRun, file, scene, lock, root, map, counts, layers, "
-         "entities:[{id,key,name,action}], kept, removed, deletedInEngine, untranslatedRules, checkIssues, unplacedProperties, "
-         "warnings (each with the map file and place), notes?}; a list longer than its cap has a `<name>Total`. Limits: 4 Mi tile "
-         "cells per import, 200 listed items per list. Example: scene.import_map {\"file\":\"maps/level1.tmj\",\"scene\":\"scenes/level1.scene.json\","
-         "\"mapping\":{\"Coin\":{\"prefab\":\"prefabs/coin.prefab.json\"},\"Wall\":{\"components\":{},\"collider\":true},\"Debug\":{\"skip\":true}}}",
+         "`mapping` says what each object becomes: {\"<type, name or *>\": {\"prefab\"?: \"prefabs/x.prefab.json\", "
+         "\"components\"?: {\"Component\": {fields}}, \"collider\"?: true, \"skip\"?: true}}. The key is tried against "
+         "the "
+         "object's type (Tiled class, LDtk entity), then its name, then \"*\". With a prefab the object is written as "
+         "a prefab "
+         "reference (\"components\" are the overrides); without a mapping an object is a plain entity with a "
+         "Transform, the "
+         "type as a tag and no collider. \"collider\": true adds a static RigidBody2D and a Collider2D from the "
+         "object's "
+         "shape (rectangle: box, circle-shaped ellipse: circle, anything else: its bounding box, with a warning). "
+         "Custom "
+         "properties go to fields of the mapped components (and of the prefab's components) whose name matches, "
+         "ignoring case, "
+         "spaces and underscores; the others are listed in `unplacedProperties` with a did-you-mean (there is no "
+         "generic "
+         "key/value component). Object positions: Tiled's y axis points down, the engine's up, so y is negated; the "
+         "entity stands at the "
+         "centre of a rectangle or ellipse. An LDtk project with several levels needs `level`. RE-IMPORT: "
+         "`<scene>.import.json` "
+         "next to the scene remembers, per imported entity and field, a hash of what the import wrote. Importing again "
+         "updates a "
+         "field that is still as the import wrote it, keeps a field changed in the engine and lists it in `kept` (a "
+         "tile grid is "
+         "one field: a hand-painted layer is kept whole, with the hint to pass `force`), leaves an entity deleted in "
+         "the engine "
+         "deleted (`deletedInEngine`), never touches entities added in the engine, and removes an entity that left the "
+         "map only if "
+         "nothing changed on it (`removed`, else `kept`). `force` is a list of layer names, entity ids or \"*\": what "
+         "it matches is "
+         "overwritten with the map's version (and recreated when deleted). `dryRun` does everything but write, so its "
+         "`kept`, "
+         "`removed` and `entities` are exactly what the real call would report. Returns {saved?, dryRun, file, scene, "
+         "lock, root, map, counts, layers, "
+         "entities:[{id,key,name,action}], kept, removed, deletedInEngine, untranslatedRules, checkIssues, "
+         "unplacedProperties, "
+         "warnings (each with the map file and place), notes?}; a list longer than its cap has a `<name>Total`. "
+         "Limits: 4 Mi tile "
+         "cells per import, 200 listed items per list. Example: scene.import_map "
+         "{\"file\":\"maps/level1.tmj\",\"scene\":\"scenes/level1.scene.json\","
+         "\"mapping\":{\"Coin\":{\"prefab\":\"prefabs/"
+         "coin.prefab.json\"},\"Wall\":{\"components\":{},\"collider\":true},\"Debug\":{\"skip\":true}}}",
          parse_schema(R"json({"type":"object","required":["file","scene"],"properties":{
                "file":{"type":"string","x-fa-path":"read","description":"Project-relative map file: .tmx or .tmj (Tiled, with its .tsx/.tsj/.tx files) or .ldtk (LDtk, with external levels)."},
                "scene":{"type":"string","x-fa-path":"write","description":"Project-relative scene file to write; created when it does not exist. Its import record is <scene without .scene.json>.import.json."},
@@ -1643,11 +1870,12 @@ void register_map_import_commands(Engine& /*engine*/, Engine::Impl& I) {
          false, "scene"},
         [&I](const Json& a) { return import_map(I, a); });
 
-    declare_command_capabilities(I.commands, {
-                                                 // A dry run writes nothing, so it asks for no writeProject; a real call asks for it itself
-                                                 // (resolve_caller_project_path).
-                                                 {"scene.import_map", capability_sets::changes_state()},
-                                             });
+    declare_command_capabilities(
+        I.commands, {
+                        // A dry run writes nothing, so it asks for no writeProject; a real call asks for it itself
+                        // (resolve_caller_project_path).
+                        {"scene.import_map", capability_sets::changes_state()},
+                    });
 }
 
 }  // namespace fa
