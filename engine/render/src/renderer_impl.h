@@ -13,7 +13,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <set>
 #include <unordered_set>
@@ -581,6 +583,18 @@ struct Renderer::Impl {
     std::vector<float> morphWeights;
     render::MorphActive morphActive;
     bool warnedMorph = false;
+    // The motion of a weight change (M108.1): the targets and weights each part of a visible opaque entity blended (count 0: none) in the
+    // last frame it was drawn (`cur`) and the one before (`prev`), by (entity bits, part address); same rules and life as prevModels, kept
+    // only for the cameras that ask for motion vectors (upload_skin_palettes writes it; fill_prev_models sweeps it and draws an entity that
+    // blended in the frame before with the morph programs, so a weight going back to 0 moves too).
+    struct PrevMorph {
+        render::MorphActive prev, cur;
+        std::uint64_t frame = 0;
+    };
+    std::map<std::pair<std::uint64_t, std::uintptr_t>, PrevMorph> prevMorphs;
+    // One warning for the parts that blend morph targets but are drawn with a material of the tooling or from a mesh buffer: those have no
+    // morph variant and keep their base shape in every pass (renderer_draw.cpp, the main pass).
+    bool warnedMorphMaterial = false;
     // Tests (RendererTestAccess::force_no_velocity_target): behave as a GPU that cannot render to RG16F.
     bool noVelocityTarget = false;
     // Tests (RendererTestAccess::force_no_palette_sampling / set_palette_row_cap): behave as a GPU that cannot sample RGBA32F in the vertex stage,

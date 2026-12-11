@@ -18,6 +18,9 @@ void surface(in SurfaceInput i, inout Surface s) {}
 @end
 
 @include mesh_common.glsl
+// The morph target vertex stages (M108.1, mesh_morph.glsl), compiled with FA_ALPHA_CLIP too: a cut-out part of a face (lashes, brows)
+// follows its morph targets in every pass.
+@include mesh_morph.glsl
 
 @program mesh vs fs
 @program mesh_skin vs_skin fs
@@ -25,3 +28,9 @@ void surface(in SurfaceInput i, inout Surface s) {}
 @program shadow_skin shadow_vs_skin shadow_fs
 @program prepass prepass_vs prepass_fs
 @program prepass_skin prepass_vs_skin prepass_fs
+@program mesh_morph vs_morph fs
+@program mesh_skin_morph vs_skin_morph fs
+@program shadow_morph shadow_vs_morph shadow_fs
+@program shadow_skin_morph shadow_vs_skin_morph shadow_fs
+@program prepass_morph prepass_vs_morph prepass_fs
+@program prepass_skin_morph prepass_vs_skin_morph prepass_fs
