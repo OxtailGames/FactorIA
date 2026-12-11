@@ -3,6 +3,7 @@
 #include "fa/scene/table.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -11,7 +12,6 @@
 #include <map>
 #include <mutex>
 #include <set>
-#include <unordered_set>
 
 #include "fa/core/csv.h"
 #include "fa/core/fs.h"
@@ -34,7 +34,8 @@ constexpr TypeRow kTypes[] = {
 
 constexpr std::size_t kMaxIssues = 1000;  // a file of nothing but mistakes does not build a million messages
 constexpr int kMaxEvalRows = 2000;        // rows one cell read may visit through `a.b` names (a work count, not a time)
-constexpr int kMaxEvalDepth = 24;         // how deep computed columns of other tables may call each other
+constexpr double kMaxSafeInt = 9007199254740992.0;  // 2^53: an `int` is exact as a double (expressions read it as one)
+constexpr int kMaxEvalDepth = 16;                   // how deep computed columns of other tables may call each other
 
 const std::vector<std::string>& asset_types() {
     static const std::vector<std::string> v = {"texture", "audio",  "mesh",     "scene", "prefab", "material",
@@ -144,6 +145,14 @@ bool is_project_path(const std::string& p) {
     }
 }
 
+// True for a JSON integer whose size is beyond 2^53 (checked on the integer: as a double 2^53 + 1 would round to 2^53).
+bool int_beyond_safe(const Json& v) {
+    if (v.is_number_unsigned()) return v.get<unsigned long long>() > 9007199254740992ULL;
+    if (v.is_number_integer())
+        return v.get<long long>() < -9007199254740992LL || v.get<long long>() > 9007199254740992LL;
+    return false;
+}
+
 struct Bad {
     std::string code = "bad-value";
     std::string message;
@@ -191,6 +200,12 @@ bool convert_scalar(const TableValueSpec& s, const Json& v, Json& out, Bad& bad)
                                   : "Write a JSON number: 2.5, not \"2.5\".");
             const double d = v.get<double>();
             if (!std::isfinite(d)) return fail("the number is not finite", "Use a finite number.");
+            if (isInt && int_beyond_safe(v))
+                return fail(
+                    describe_json_value(v) + " is beyond what an int holds exactly",
+                    "An int column holds whole numbers from -9007199254740992 to 9007199254740992 (2^53, "
+                    "what expressions and scripts read exactly); use a number column or a text for larger ones.",
+                    "out-of-range");
             if (s.min && d < *s.min)
                 return fail(num_text(d) + " is below the minimum " + num_text(*s.min),
                             "Use a value from " + (s.min ? num_text(*s.min) : "") +
@@ -416,6 +431,15 @@ bool read_settings(Parser& p, const Json& obj, const std::string& ptr, TableValu
                       std::string("`") + key + "` must be " + (whole ? "a whole number" : "a number") + ", got " +
                           describe_json_value(*it),
                       std::string("Write \"") + key + "\": 0.");
+                ok = false;
+                continue;
+            }
+            if (whole && int_beyond_safe(*it)) {
+                p.err("bad-setting", ptr + "/" + key,
+                      std::string("`") + key + "` " + describe_json_value(*it) + " is beyond what an int holds exactly",
+                      std::string(
+                          "An int holds whole numbers from -9007199254740992 to 9007199254740992 (2^53); leave `") +
+                          key + "` out for no limit.");
                 ok = false;
                 continue;
             }
@@ -851,9 +875,13 @@ int TableDoc::column_index(std::string_view column) const {
     return -1;
 }
 int TableDoc::row_index(std::string_view id) const {
-    if (rowIds.size() == rows.size()) {
+    if (!rowIds.empty()) {
+        // `rowIds` is a hint: a hit counts only when that row really has the id (the rows may have been renamed, moved or
+        // replaced since parse_table), and every other case falls through to the scan.
         auto it = rowIds.find(std::string(id));
-        return it == rowIds.end() ? -1 : it->second;
+        if (it != rowIds.end() && it->second >= 0 && std::size_t(it->second) < rows.size() &&
+            rows[std::size_t(it->second)].id == id)
+            return it->second;
     }
     for (std::size_t i = 0; i < rows.size(); ++i)
         if (rows[i].id == id) return int(i);
@@ -917,7 +945,7 @@ Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::strin
               "the file has format " + describe_json_value(*it) +
                   ", written by a newer engine than this one (it reads format 1)",
               "Update FactorIA, or write the table in format 1.");
-    } else if (!it->is_number_integer() || it->get<int>() != kTableFormat) {
+    } else if (!it->is_number_integer() || it->get<double>() != double(kTableFormat)) {
         p.err("bad-format", "/format", "format is " + describe_json_value(*it) + ", expected 1",
               "Write \"format\": 1.");
     }
@@ -1084,7 +1112,8 @@ Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::strin
             const Json& cell = doc->rows[r].cells[c];
             if (cell.is_null()) continue;
             if (cell.is_string() && cell.get_ref<const std::string&>().empty() && c != 0) continue;
-            const std::string key = cell.dump();
+            // numbers compare as numbers (1 and 1.0 are the same value), everything else as its JSON text
+            const std::string key = cell.is_number() ? "n" + double_text(cell.get<double>()) : cell.dump();
             auto [pos, inserted] = first.emplace(key, r);
             if (inserted) continue;
             const TableRow& row = doc->rows[r];
@@ -1268,9 +1297,17 @@ Result<Json> table_row_json(const TableDoc& doc, const TableRow& row, const Tabl
 std::vector<TableIssue> validate_table(const TableDoc& doc, const TableSet& others,
                                        const std::function<bool(const std::string&)>& asset_exists) {
     std::vector<TableIssue> out;
+    bool capped = false;
     auto add = [&](const char* code, std::string pointer, std::string message, std::string hint, std::string row = {},
                    std::string column = {}) {
-        if (out.size() >= kMaxIssues) return;
+        if (out.size() >= kMaxIssues) {
+            if (!capped) {
+                capped = true;
+                out.push_back({doc.file, "", "", "", "too-many", "more than 1000 problems: the rest is not listed",
+                               "Fix these first and check again."});
+            }
+            return;
+        }
         out.push_back({doc.file, std::move(pointer), std::move(row), std::move(column), code, std::move(message),
                        std::move(hint)});
     };
@@ -1431,7 +1468,8 @@ Json value_spec_json(const TableValueSpec& s, bool isElement, const TableColumn*
 std::string print_table(const TableDoc& doc) {
     Json out = Json::object();
     out["format"] = kTableFormat;
-    out["name"] = doc.name;
+    if (!doc.name.empty())
+        out["name"] = doc.name;  // a table with no name prints without one: `name: ""` would not parse
     if (!doc.doc.empty()) out["doc"] = doc.doc;
     Json cols = Json::array();
     for (const TableColumn& c : doc.columns) {
@@ -1477,12 +1515,17 @@ namespace {
 std::string scalar_csv(const Json& v) {
     if (v.is_string()) return v.get<std::string>();
     if (v.is_boolean()) return v.get<bool>() ? "true" : "false";
+    if (v.is_number_unsigned()) return std::to_string(v.get<unsigned long long>());
     if (v.is_number_integer()) return std::to_string(v.get<long long>());
     if (v.is_number()) return double_text(v.get<double>());
     return "";
 }
 
+// A list of exactly one empty text would print as an empty cell, which reads back as `[]`: it is written `\e`.
+constexpr const char* kCsvOneEmptyElement = "\\e";
+
 std::string list_csv(const Json& list) {
+    if (list.size() == 1 && scalar_csv(list[0]).empty()) return kCsvOneEmptyElement;
     std::string out;
     bool first = true;
     for (const Json& e : list) {
@@ -1502,8 +1545,13 @@ bool csv_scalar(const TableValueSpec& spec, const std::string& text, Json& out, 
     switch (spec.type) {
         case TableColumnType::Int: {
             std::size_t i = text[0] == '-' ? 1 : 0;
-            bool digits = text.size() > i && text.size() - i <= 18;
+            bool digits = text.size() > i;
             for (std::size_t k = i; k < text.size(); ++k) digits = digits && text[k] >= '0' && text[k] <= '9';
+            if (digits && text.size() - i > 18) {
+                bad = {"out-of-range", "\"" + text + "\" is beyond what an int holds exactly",
+                       "An int holds whole numbers from -9007199254740992 to 9007199254740992 (2^53).", ""};
+                return false;
+            }
             if (!digits) {
                 bad = {"bad-value", "expected a whole number, got \"" + text + "\"",
                        "Write digits only, like 10 or -3.", ""};
@@ -1521,7 +1569,8 @@ bool csv_scalar(const TableValueSpec& spec, const std::string& text, Json& out, 
                        "Write a number like 2.5 (a point, no thousands separator).", ""};
                 return false;
             }
-            v = d;
+            // a whole number is stored as an integer, as JSON and `compute` do: 3 stays 3, never 3.0
+            v = d == std::floor(d) && std::fabs(d) <= kMaxSafeInt ? Json(static_cast<long long>(d)) : Json(d);
             break;
         }
         case TableColumnType::Bool: {
@@ -1604,8 +1653,7 @@ Result<std::vector<TableRow>> table_from_csv(const TableDoc& schema, std::string
     for (std::size_t k = 0; k < head.cells.size(); ++k) {
         const std::string& h = head.cells[k];
         const int idx = schema.column_index(h);
-        const std::string at =
-            name + ": line " + std::to_string(head.line) + ", column " + std::to_string(k + 1) + ": ";
+        const std::string at = name + ": line " + std::to_string(head.line) + ", field " + std::to_string(k + 1) + ": ";
         if (idx < 0)
             return make_error(at + "'" + h + "' is not a column of table '" + schema.name + "'",
                               did_you_mean(h, storedNames));
@@ -1642,18 +1690,25 @@ Result<std::vector<TableRow>> table_from_csv(const TableDoc& schema, std::string
         for (std::size_t k = 0; k < line.cells.size(); ++k) {
             const TableColumn& col = schema.columns[std::size_t(map[k])];
             const std::string& text = line.cells[k];
-            const std::string at = std::format("{}: line {}, column {} ('{}'): ", name, line.line, k + 1, col.name);
+            const std::string at = std::format("{}: line {}, field {} ('{}'): ", name, line.line, k + 1, col.name);
             Bad bad;
             Json v;
-            if (text.empty() && col.spec.type != TableColumnType::Text && col.spec.type != TableColumnType::Id) {
+            if (text.empty() && col.spec.type != TableColumnType::Text && col.spec.type != TableColumnType::Id &&
+                col.spec.type != TableColumnType::List) {  // an empty list cell is `[]`, below
                 if (col.required) return make_error(at + "a value is required and the cell is empty", "Fill the cell.");
+                if (col.spec.type == TableColumnType::Row || col.spec.type == TableColumnType::Asset) {
+                    row.cells[std::size_t(map[k])] = "";  // "" is a value of these (none), not a missing cell
+                    continue;
+                }
                 continue;  // takes the default below
             }
             bool ok = true;
             if (col.spec.type == TableColumnType::List) {
                 Json list = Json::array();
                 if (!text.empty()) {
-                    for (const std::string& part : split_csv_list(text)) {
+                    const std::vector<std::string> parts =
+                        text == kCsvOneEmptyElement ? std::vector<std::string>{""} : split_csv_list(text);
+                    for (const std::string& part : parts) {
                         Json e;
                         if (!csv_scalar(col.item, part, e, bad)) {
                             ok = false;

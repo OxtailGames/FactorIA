@@ -65,7 +65,7 @@ unique in the table (case-sensitive). Every column may have `doc` (what it means
 |---|---|---|
 | `id` | Text: the row's name. Exactly one column, the first. Unique. Letters, digits, `_` and `-` (no `.`: it separates the parts of a localization key, so `a` + column `name` can never collide with an id `a.name`). | none |
 | `text` | Any text, up to 4000 bytes. | `localized` (true: read through the locale, section 6) |
-| `int` | A whole number (a JSON number with no fraction). | `min`, `max` |
+| `int` | A whole number (a JSON number with no fraction) from -9007199254740992 to 9007199254740992 (2^53: expressions and scripts read numbers as doubles, so beyond it a value would change). `min`, `max` and `default` obey the same limit. | `min`, `max` |
 | `number` | A finite number. | `min`, `max` |
 | `bool` | `true` or `false`. | |
 | `enum` | One of `values` (1 to 64 texts), stored as that text. | `values` |
@@ -151,9 +151,9 @@ gets the current language's text, with the language fallback of LOCALIZATION.md,
 
 Designers keep tables in a spreadsheet. A table converts to and from CSV (`engine/core/include/fa/core/csv.h`: quotes,
 embedded line breaks, CRLF, a byte-order mark, with the line and column of a mistake): the first row holds the column
-names, then one row per table row. A list cell is its elements joined by `|` (inside a text element a `|` is written `\|` and a backslash `\\`, so `a\|b` is the one element `a|b`); a bool is `true` or `false`; a color its `#hex`. An empty cell of a text or id column is the empty text; an empty cell of any other kind is a missing cell (its default, or an error when the column is `required`), and an empty list cell is `[]`. A schema column that the CSV lacks takes its default (an error for the id column and for a `required` column). Computed columns are left out of an export and cannot be in an
+names, then one row per table row. A list cell is its elements joined by `|` (inside a text element a `|` is written `\|` and a backslash `\\`, so `a\|b` is the one element `a|b`); a bool is `true` or `false`; a color its `#hex`. An empty cell of a text, id, `row` or `asset` column is the empty text (an error when a `row` or `asset` column is `required`), so an explicit `""` survives a column whose default is not empty; an empty cell of a `list` column is `[]`, and a list of exactly one empty text is written `\e`; an empty cell of any other kind is a missing cell (its default, or an error when the column is `required`). A whole number in a `number` column is stored as an integer (`3`, not `3.0`). A schema column that the CSV lacks takes its default (an error for the id column and for a `required` column). Computed columns are left out of an export and cannot be in an
 import. The schema (the file's `columns`) decides every type: a CSV with a column the schema lacks is an error with
-"did you mean", and so is a cell that does not fit its column, with the CSV line and column. **Not available yet:** the
+"did you mean", and so is a cell that does not fit its column, with the CSV line and the field number. **Not available yet:** the
 commands `data.import_csv` and `data.export_csv`.
 
 ## 8. Checks
@@ -161,7 +161,7 @@ commands `data.import_csv` and `data.export_csv`.
 Reading a table lists every problem at once, with the file, the JSON pointer, the row id and column, what is wrong and
 how to fix it: the shape of the document and the `format`, column names and types, every cell against its column,
 duplicate ids, missing required cells, list length, computed expressions (the column inside the expression, unknown
-columns with "did you mean", cycles, a result of the wrong kind). The check that needs other tables (a `row` cell whose
+columns with "did you mean", cycles between the columns of one table, a result of the wrong kind). A loop through computed columns of different tables cannot be seen from one file: it is reported when a cell is read, as an error that names the table, row and column. The check that needs other tables (a `row` cell whose
 row is not there, a `row` column that names a missing table, an `asset` that does not exist) runs when the project is
 checked. **Not available yet:** `data.check` and `project.validate`.
 
@@ -175,4 +175,4 @@ added after the reading side. Until they exist a table is a JSON file you edit w
 ## 10. Limits
 
 8 MiB per file, 64 columns, 20000 rows, 256 entries per list, 4000 bytes per text, 64 enum values, 8 levels of `row`
-navigation in an expression. A table over a limit is an error that names the limit; the limits count things, never time.
+navigation in an expression, and 2000 rows and 16 tables deep for one read of a computed cell that follows `row` columns (a loop between tables ends in an error). A table over a limit is an error that names the limit; the limits count things, never time.

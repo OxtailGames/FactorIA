@@ -600,7 +600,7 @@ TEST_CASE("table: CSV export, import and the errors of a cell") {
     // errors name the line and the column; a column the CSV lacks takes its default
     auto bad = table_from_csv(*doc, "id,name,price\nx,A,5\ny,B,abc\n", "items.csv");
     REQUIRE_FALSE(bad.ok());
-    CHECK(bad.error().message.find("items.csv: line 3, column 3 ('price'): expected a whole number, got \"abc\"") !=
+    CHECK(bad.error().message.find("items.csv: line 3, field 3 ('price'): expected a whole number, got \"abc\"") !=
           std::string::npos);
     auto range = table_from_csv(*doc, "id,name,price\nx,A,99999\n");
     REQUIRE_FALSE(range.ok());
@@ -714,4 +714,234 @@ TEST_CASE("table: load_table reads a file once and again after it changes") {
     REQUIRE_FALSE(missing.ok());
     CHECK(missing.error().message.find("cannot read the table") != std::string::npos);
     CHECK(missing.error().hint.find("table.json") != std::string::npos);
+}
+
+TEST_CASE("table: row_index and find_row stay right when rows change after parsing") {
+    TableDoc d = *must_parse(items_json());
+    REQUIRE(d.rows.size() == 2);
+    CHECK(d.find_row("sword") == &d.rows[0]);
+    CHECK(d.find_row("potion") == &d.rows[1]);
+    d.rows[0].id = "blade";  // a rename keeps the row count: the map still says "sword"
+    CHECK(d.find_row("sword") == nullptr);
+    CHECK(d.row_index("blade") == 0);
+    std::swap(d.rows[0], d.rows[1]);  // a reorder keeps it too
+    CHECK(d.row_index("potion") == 0);
+    CHECK(d.row_index("blade") == 1);
+    CHECK(d.find_row("blade") == &d.rows[1]);
+    d.rows.erase(d.rows.begin());  // remove one, add another: the same count again
+    TableRow added = d.rows[0];
+    added.id = "sword";
+    d.rows.push_back(added);
+    CHECK(d.row_index("sword") == 1);
+    CHECK(d.row_index("potion") == -1);
+    CHECK(d.row_index("blade") == 0);
+    d.rows.pop_back();  // an entry that points past the end
+    CHECK(d.row_index("sword") == -1);
+}
+
+TEST_CASE("table: an int beyond 2^53 is refused with a message that says the limit") {
+    const Json col = Json::parse(R"J({"name": "n", "type": "int"})J");
+    CHECK(with_row(col, Json::parse(R"J({"id": "a", "n": 9007199254740992})J")).is_object());
+    must_parse(with_row(col, Json::parse(R"J({"id": "a", "n": 9007199254740992})J")));
+    must_parse(with_row(col, Json::parse(R"J({"id": "a", "n": -9007199254740992})J")));
+    for (const char* big : {"9007199254740993", "-9007199254740993", "18446744073709551615", "9223372036854775807"}) {
+        const Json row = Json::parse(std::string(R"J({"id": "a", "n": )J") + big + "}");
+        fails_at(with_row(col, row), "/rows/0/n", "beyond what an int holds exactly", "2^53");
+    }
+    // min, max and default
+    fails_at(with_column(Json::parse(R"J({"name": "n", "type": "int", "min": 18446744073709551615})J")),
+             "/columns/1/min", "beyond what an int holds exactly");
+    fails_at(with_column(Json::parse(R"J({"name": "n", "type": "int", "max": -9223372036854775807})J")),
+             "/columns/1/max", "beyond what an int holds exactly");
+    fails_at(with_column(Json::parse(R"J({"name": "n", "type": "int", "default": 9007199254740993})J")),
+             "/columns/1/default", "beyond what an int holds exactly");
+    must_parse(with_column(
+        Json::parse(R"J({"name": "n", "type": "int", "min": -9007199254740992, "max": 9007199254740992})J")));
+    // a number column holds it as a double, and the CSV prints the digits (no wrap to a negative number)
+    auto numDoc = must_parse(with_row(Json::parse(R"J({"name": "w", "type": "number"})J"),
+                                      Json::parse(R"J({"id": "a", "w": 18446744073709551615})J")));
+    CHECK(table_to_csv(*numDoc).find("18446744073709551615") != std::string::npos);
+    // CSV text of an int
+    auto intDoc = must_parse(with_column(col));
+    for (const char* big : {"9007199254740993", "-9007199254740993", "1234567890123456789012"}) {
+        auto r = table_from_csv(*intDoc, std::string("id,n\na,") + big + "\n");
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("beyond what an int holds exactly") != std::string::npos);
+    }
+    auto edge = table_from_csv(*intDoc, "id,n\na,9007199254740992\nb,-9007199254740992\n");
+    REQUIRE(edge.ok());
+    CHECK((*edge)[0].cells[1] == 9007199254740992LL);
+    CHECK(table_to_csv(*must_parse(with_row(col, Json::parse(R"J({"id": "a", "n": -9007199254740992})J"))))
+              .find("-9007199254740992") != std::string::npos);
+}
+
+namespace {
+// Tables c0..c<hops>: c<i> has a `next` row column to c<i+1> and a computed `v` that reads `next.v` through `parens` pairs of
+// parentheses; the last one stores v = 1. Reading c0.v follows `hops` rows.
+TableSet chain_of(int hops, int parens, std::vector<std::shared_ptr<const TableDoc>>& keep) {
+    for (int i = 0; i <= hops; ++i) {
+        Json t = Json::object();
+        t["format"] = 1;
+        t["name"] = "c" + std::to_string(i);
+        Json cols = Json::array();
+        cols.push_back(Json::parse(R"J({"name": "id", "type": "id"})J"));
+        if (i < hops) {
+            cols.push_back(Json::parse("{\"name\": \"next\", \"type\": \"row\", \"table\": \"c" +
+                                       std::to_string(i + 1) + "\", \"default\": \"r\"}"));
+            Json v = Json::object();
+            v["name"] = "v";
+            v["type"] = "computed";
+            v["result"] = "number";
+            v["expr"] =
+                std::string(std::size_t(parens), '(') + "next.v" + std::string(std::size_t(parens), ')') + " + 1";
+            cols.push_back(v);
+        } else {
+            cols.push_back(Json::parse(R"J({"name": "v", "type": "int", "default": 1})J"));
+        }
+        t["columns"] = cols;
+        t["rows"] = Json::parse(R"J([{"id": "r"}])J");
+        keep.push_back(must_parse(t, ("assets/data/c" + std::to_string(i) + ".table.json").c_str()));
+    }
+    TableSet set;
+    for (auto& d : keep) set.tables.push_back(d);
+    return set;
+}
+}  // namespace
+
+TEST_CASE("table: a read follows at most 16 tables, also with a long expression at every hop") {
+    {
+        std::vector<std::shared_ptr<const TableDoc>> keep;
+        const TableSet set =
+            chain_of(16, 30, keep);  // 16 hops, the most that is allowed, each with 30 nested parentheses
+        auto v = table_cell(*keep[0], keep[0]->rows[0], "v", set);
+        REQUIRE_MESSAGE(v.ok(), (v.ok() ? "" : v.error().message));
+        CHECK(*v == 17);
+    }
+    {
+        std::vector<std::shared_ptr<const TableDoc>> keep;
+        const TableSet set = chain_of(17, 30, keep);  // one hop more
+        auto v = table_cell(*keep[0], keep[0]->rows[0], "v", set);
+        REQUIRE_FALSE(v.ok());
+        CHECK(v.error().message.find("follows too many rows") != std::string::npos);
+    }
+    {  // a loop between two tables ends in the same error, not in a stack overflow
+        Json a = Json::parse(R"J({"format": 1, "name": "ping", "columns": [{"name": "id", "type": "id"},
+            {"name": "o", "type": "row", "table": "pong", "default": "r"},
+            {"name": "v", "type": "computed", "result": "number", "expr": "o.v + 1"}], "rows": [{"id": "r"}]})J");
+        Json b = Json::parse(R"J({"format": 1, "name": "pong", "columns": [{"name": "id", "type": "id"},
+            {"name": "o", "type": "row", "table": "ping", "default": "r"},
+            {"name": "v", "type": "computed", "result": "number", "expr": "o.v + 1"}], "rows": [{"id": "r"}]})J");
+        auto ping = must_parse(a, "assets/data/ping.table.json");
+        auto pong = must_parse(b, "assets/data/pong.table.json");
+        auto v = table_cell(*ping, ping->rows[0], "v", set_of({ping, pong}));
+        REQUIRE_FALSE(v.ok());
+        CHECK(v.error().message.find("follows too many rows") != std::string::npos);
+    }
+}
+
+TEST_CASE("table: one read visits at most 2000 rows") {
+    auto build = [](int columns) {
+        Json t = Json::object();
+        t["format"] = 1;
+        t["name"] = "sum";
+        Json cols = Json::array();
+        cols.push_back(Json::parse(R"J({"name": "id", "type": "id"})J"));
+        cols.push_back(Json::parse(R"J({"name": "a", "type": "row", "table": "one", "default": "r"})J"));
+        std::string total;
+        for (int c = 0; c < columns; ++c) {  // every column reads `a.v` 50 times: columns * 50 visits
+            std::string expr;
+            for (int k = 0; k < 50; ++k) expr += (k ? " + a.v" : "a.v");
+            Json col = Json::object();
+            col["name"] = "c" + std::to_string(c);
+            col["type"] = "computed";
+            col["result"] = "number";
+            col["expr"] = expr;
+            cols.push_back(col);
+            total += (c ? " + c" : "c") + std::to_string(c);
+        }
+        Json sum = Json::object();
+        sum["name"] = "total";
+        sum["type"] = "computed";
+        sum["result"] = "number";
+        sum["expr"] = total;
+        cols.push_back(sum);
+        t["columns"] = cols;
+        t["rows"] = Json::parse(R"J([{"id": "r"}])J");
+        return t;
+    };
+    auto one = must_parse(Json::parse(R"J({"format": 1, "name": "one", "columns": [{"name": "id", "type": "id"},
+        {"name": "v", "type": "int", "default": 1}], "rows": [{"id": "r"}]})J"),
+                          "assets/data/one.table.json");
+    auto under = must_parse(build(30), "assets/data/sum.table.json");  // 1500 visits
+    auto ok = table_cell(*under, under->rows[0], "total", set_of({one}));
+    REQUIRE_MESSAGE(ok.ok(), (ok.ok() ? "" : ok.error().message));
+    CHECK(*ok == 1500);
+    auto over = must_parse(build(50), "assets/data/sum.table.json");  // 2500 visits
+    auto bad = table_cell(*over, over->rows[0], "total", set_of({one}));
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("follows too many rows") != std::string::npos);
+}
+
+TEST_CASE("table: CSV round trips of empty and whole values") {
+    // [""] and [] are two different lists
+    Json j = with_column(Json::parse(R"J({"name": "l", "type": "list", "of": {"type": "text"}, "default": ["x"]})J"));
+    j["rows"] = Json::parse(R"J([{"id": "one", "l": [""]}, {"id": "none", "l": []}, {"id": "dflt"},
+                                 {"id": "mix", "l": ["", "a", ""]}, {"id": "bs", "l": ["\\e"]}])J");
+    auto doc = must_parse(j);
+    const std::string csv = table_to_csv(*doc);
+    auto back = table_from_csv(*doc, csv);
+    REQUIRE_MESSAGE(back.ok(), (back.ok() ? "" : back.error().message));
+    for (std::size_t r = 0; r < doc->rows.size(); ++r) CHECK_MESSAGE((*back)[r].cells[1] == doc->rows[r].cells[1], r);
+    CHECK((*back)[0].cells[1] == Json::parse(R"J([""])J"));
+    CHECK((*back)[1].cells[1] == Json::array());
+    // an explicit "" in a row or asset cell survives a column whose default is not empty
+    Json k = Json::parse(R"J({"format": 1, "name": "t", "columns": [{"name": "id", "type": "id"},
+        {"name": "icon", "type": "asset", "default": "assets/a.png"}, {"name": "w", "type": "number"}],
+        "rows": [{"id": "a", "icon": ""}, {"id": "b"}, {"id": "c", "icon": "assets/b.png", "w": 3}]})J");
+    auto kd = must_parse(k);
+    auto kb = table_from_csv(*kd, table_to_csv(*kd));
+    REQUIRE(kb.ok());
+    CHECK((*kb)[0].cells[1] == "");
+    CHECK((*kb)[1].cells[1] == "assets/a.png");
+    CHECK((*kb)[2].cells[1] == "assets/b.png");
+    // a whole number of a number column comes back as an integer, so printing it does not write 3.0
+    auto whole = table_from_csv(*kd, "id,w\na,3\nb,2.5\n");
+    REQUIRE(whole.ok());
+    CHECK((*whole)[0].cells[2].is_number_integer());
+    CHECK((*whole)[1].cells[2] == 2.5);
+    TableDoc imported = *kd;
+    imported.rows = *whole;
+    const std::string printed = print_table(imported);
+    CHECK(printed.find("\"w\": 3\n") != std::string::npos);
+    CHECK(printed.find("3.0") == std::string::npos);
+}
+
+TEST_CASE("table: print, unique numbers, format range and the issue cap") {
+    // a table with no name prints without one and reads back
+    auto doc = must_parse(items_json());
+    TableDoc nameless = *doc;
+    nameless.name.clear();
+    auto json = parse_json(print_table(nameless), "x.json");
+    REQUIRE(json.ok());
+    CHECK_FALSE(json->contains("name"));
+    CHECK(must_parse(*json, "assets/data/stuff.table.json")->name == "stuff");
+    // 1 and 1.0 are the same number for `unique`
+    Json u = with_column(Json::parse(R"J({"name": "n", "type": "number", "unique": true})J"));
+    u["rows"] = Json::parse(R"J([{"id": "a", "n": 1}, {"id": "b", "n": 1.0}])J");
+    fails_at(u, "/rows/1/n", "is also the value of row 'a'");
+    // a format that only looks like 1 once truncated is not 1
+    Json f = items_json();
+    f["format"] = -4294967295LL;
+    fails_at(f, "/format", "expected 1");
+    f["format"] = 4294967297LL;
+    CHECK_FALSE(issues_of(f).empty());
+    // validate_table stops at 1000 problems and says so, like parse_table
+    Json many = Json::parse(R"J({"format": 1, "name": "m", "columns": [{"name": "id", "type": "id"},
+        {"name": "p", "type": "row", "table": "m", "default": ""}], "rows": []})J");
+    for (int i = 0; i < 1200; ++i) many["rows"].push_back(Json{{"id", "r" + std::to_string(i)}, {"p", "nope"}});
+    auto md = must_parse(many);
+    const auto issues = validate_table(*md, set_of({md}));
+    REQUIRE(issues.size() == 1001);
+    CHECK(issues.back().code == "too-many");
+    CHECK(issues[999].code == "unknown-row");
 }

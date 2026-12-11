@@ -132,12 +132,14 @@ struct TableDoc {
     std::vector<TableColumn> columns;
     std::vector<TableRow> rows;
     std::int64_t mtime = 0;  // when it was loaded from a file (load_table); 0 otherwise
-    // id -> index into `rows`, filled by parse_table. row_index uses it while it holds one entry per row and scans otherwise (a
-    // document built by hand, or `rows` changed after parsing).
+    // id -> index into `rows`, filled by parse_table. row_index tries it first and trusts a hit only when that row really has the
+    // id; a miss or a stale entry (rows renamed, moved, added or removed after parsing, or a document built by hand) falls back
+    // to a scan, so the answer is always right and the map only makes the usual lookup fast.
     std::unordered_map<std::string, int> rowIds;
 
     int column_index(std::string_view column) const;  // -1 when there is none
-    int row_index(std::string_view id) const;         // -1 when there is none (a hash lookup, not a scan)
+    int row_index(
+        std::string_view id) const;  // -1 when there is none (a hash lookup when `rowIds` is current, else a scan)
     const TableColumn* find_column(std::string_view column) const;
     const TableRow* find_row(std::string_view id) const;
 };
@@ -159,8 +161,8 @@ Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::strin
                                                     std::vector<TableIssue>* issues = nullptr);
 
 // The problems that need the other tables: a `row` cell whose id is not in its table (with "did you mean"), a `row` column that
-// names a table that does not exist, a `row` cycle deeper than kTableMaxRefDepth, a computed column whose `a.b` names are not columns of
-// the table `a` points to. `asset_exists` (optional) is asked about every `asset` cell; false is a warning-free error "asset not found".
+// names a table that does not exist, a computed column whose `a.b` names are not columns of the table `a` points to. A loop
+// through computed columns of different tables is not found here: it is reported when a cell is read (table_cell). `asset_exists` (optional) is asked about every `asset` cell; false is a warning-free error "asset not found".
 std::vector<TableIssue> validate_table(const TableDoc& doc, const TableSet& others,
                                        const std::function<bool(const std::string&)>& asset_exists = {});
 
@@ -181,9 +183,9 @@ std::string print_table(const TableDoc& doc);
 std::string table_text_key(std::string_view table, std::string_view id, std::string_view column, int element = 0);
 
 // CSV (fa/core/csv.h): the header row holds the column names, one row per table row, a list cell is its elements joined by `|`
-// (a `|` in a text element is written `\|`), a bool `true`/`false`, a color its #hex. table_to_csv leaves computed columns out unless
+// (a `|` in a text element is written `\|` and a backslash `\\`; a list of one empty text is `\e`, an empty cell is `[]`), a bool `true`/`false`, a color its #hex. table_to_csv leaves computed columns out unless
 // asked; table_from_csv returns the `rows` of a table for the given schema, with an error for the first bad cell (CSV line and
-// column in the message). The columns of the schema decide the types; extra CSV columns are an error with "did you mean".
+// field number in the message). The columns of the schema decide the types; extra CSV columns are an error with "did you mean".
 std::string table_to_csv(const TableDoc& doc, bool includeComputed = false, char delimiter = ',');
 Result<std::vector<TableRow>> table_from_csv(const TableDoc& schema, std::string_view csv, std::string_view file = {});
 
