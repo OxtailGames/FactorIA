@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <span>
 #include <string>
@@ -333,7 +334,18 @@ const char* texture_format_name(
 // CPU side of the morph targets of one glTF primitive (M108.1): deltas against the base shape, target-major. Shared by the
 // PreparedPart and the SubMesh it becomes. The SubMesh's copy keeps the deltas empty once the part is on the GPU (Assets::trim_morph),
 // except `positions` while the ray tracing scene needs them (a mesh loaded with Assets::set_accel_input(true)).
+// The name mappings morph_weight_sum resolved for this part, by morph_names_key: entities of one mesh share them, and the culling jobs read them
+// in parallel (hence the lock; the copy of a MorphData starts with none).
+struct MorphSumCache {
+    mutable std::mutex mutex;
+    mutable std::vector<std::pair<std::uint64_t, std::shared_ptr<const std::vector<int>>>> maps;
+    MorphSumCache() = default;
+    MorphSumCache(const MorphSumCache&) {}
+    MorphSumCache& operator=(const MorphSumCache&) { return *this; }
+};
+
 struct MorphData {
+    MorphSumCache sumCache;
     std::vector<std::string> names;  // one per target, in the mesh's order
     int targets = 0;
     int vertices = 0;

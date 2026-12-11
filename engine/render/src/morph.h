@@ -96,7 +96,7 @@ void morph_pack_header(const MorphActive& a, int vertices, int width, int flags,
 // True when the part may blend something: a weight other than 0 among the first `targets` targets' resolved weights (the same names rule
 // as morph_pick_part; no component = the part's defaults; a weight that is not finite counts as 0). `sum` = the sum of those |weights|, a
 // bound of what the part is blended by: its box grows by sum * MorphImage::maxDelta on every side. Two targets with one name each count
-// their weight. Touches no shared state (the culling runs it in parallel jobs).
+// their weight. The name mappings are cached in `md` (MorphSumCache, under its own lock): the culling runs this in parallel jobs.
 bool morph_weight_sum(const MorphWeights* w, const Json& meshNames, const MorphData& md, int targets, float& sum);
 
 // The name maps of the entities are cached per (entity, part) and stamped with the frame that used them (`stamp`). Above `cap` entries this
