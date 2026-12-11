@@ -18,6 +18,7 @@
 #include <regex>
 #include <set>
 
+#include "assets_internal.h"
 #include "export_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/json.h"
@@ -992,6 +993,16 @@ Result<Plan> make_plan(const ExportOptions& options, bool forExport = false) {
                                           forExport ? 0 : options.scriptCheckMaxAgeMs);
         !r.ok())
         return r.error();
+    // Data tables (docs/DATA_TABLES.md, "Checks"): a game that ships a table with a bad cell, a row that points at nothing or a
+    // missing asset fails here, with the same errors as `factoria validate`. Not on the editor's plans (they repeat every few seconds).
+    if (forExport) {
+        std::vector<ValidationIssue> tableErrors, tableWarnings;
+        assets_detail::check_table_documents(generic(p.dir), tableErrors, tableWarnings);
+        if (!tableErrors.empty())
+            return err("export: the data tables have " + std::to_string(tableErrors.size()) +
+                           " error(s), the first: " + tableErrors[0].to_string(),
+                       "Run `factoria validate` (or data.check) to list them all, fix them, and export again.");
+    }
     // A release export puts the storage secret into the player slot, which holds a limited length: say it before any work.
     if (options.release && (p.settings.protect.encrypt_for(true) || p.settings.protect.sign_for(true)))
         if (auto secret = project_storage_secret(fs::path_to_utf8(p.dir)); !secret.ok())

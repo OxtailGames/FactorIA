@@ -430,6 +430,18 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`crypto.sign_file`](commands/crypto.md#cryptosign_file-modifies-state): Sign a file with an Ed25519 private key; writes the detached signature file <file>.sig. _Since 0.40.0._
 - [`crypto.verify_file`](commands/crypto.md#cryptoverify_file): Check a file against its detached signature file and a public key. _Since 0.40.0._
 
+### [data](commands/data.md)
+
+- [`data.add`](commands/data.md#dataadd-modifies-state): Add one or more rows to a table. _Not released yet._
+- [`data.check`](commands/data.md#datacheck): Read the tables and list every problem, with file, JSON pointer, row, column, code, message and fix. _Not released yet._
+- [`data.create`](commands/data.md#datacreate-modifies-state): Make a data table file (*.table.json) with its columns and, optionally, its rows. _Not released yet._
+- [`data.export_csv`](commands/data.md#dataexport_csv-modifies-state): Write a table as a CSV file a spreadsheet opens. _Not released yet._
+- [`data.import_csv`](commands/data.md#dataimport_csv-modifies-state): Fill a table from a CSV file (a spreadsheet export), replacing or merging its rows. _Not released yet._
+- [`data.remove`](commands/data.md#dataremove-modifies-state): Remove rows from a table; refused while other tables refer to them, unless forced. _Not released yet._
+- [`data.rename_row`](commands/data.md#datarename_row-modifies-state): Change a row's id and every reference to it in the project's tables. _Not released yet._
+- [`data.restore`](commands/data.md#datarestore-modifies-state): Put table and CSV files back to whole texts, or delete them: the undo and redo of the data.* edits. _Not released yet._
+- [`data.set`](commands/data.md#dataset-modifies-state): Set cells of a table: one cell, or a batch of them. _Not released yet._
+
 ### [docs](commands/docs.md)
 
 - [`docs.commands`](commands/docs.md#docscommands): Reference of the available commands (tools) with arguments: a list of names, or one command in full.

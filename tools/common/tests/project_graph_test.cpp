@@ -396,3 +396,45 @@ TEST_CASE("project.graph: a dialogue uses the voice files of its lines and the s
     REQUIRE(r.ok);
     CHECK(has(r.result["unused"], "assets/dialogue/elder.dialogue"));  // nothing names the dialogue yet
 }
+
+TEST_CASE("project.graph: a data table uses the assets its cells name and the tables its row columns point at") {
+    testing::TempDir tmp;
+    put(tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    put(tmp, "assets/data/loot.table.json",
+        R"({"format":1,"columns":[{"name":"id","type":"id"}],"rows":[{"id":"glass"}]})");
+    put(tmp, "assets/data/items.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},
+        {"name":"icon","type":"asset","assetType":"texture"},
+        {"name":"drops","type":"list","of":{"type":"row","table":"loot"}},
+        {"name":"kind","type":"row","table":"nowhere","default":""}],
+        "rows":[{"id":"sword","icon":"assets/icons/sword.png","drops":["glass"]}]})");
+    put(tmp, "assets/icons/sword.png", "x");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+    auto r = call(registry, R"({"path":"assets/data/items.table.json"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["uses"], "assets/icons/sword.png", "table"));
+    CHECK(has_path(r.result["uses"], "assets/data/loot.table.json", "table"));
+    r = call(registry, R"({"path":"assets/data/loot.table.json"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["usedBy"], "assets/data/items.table.json", "table"));
+    r = call(registry, R"({"path":"assets/icons/sword.png"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["usedBy"], "assets/data/items.table.json", "table"));
+    r = call(registry, R"({"unused":true})");
+    REQUIRE(r.ok);
+    CHECK(has(r.result["unused"], "assets/data/items.table.json"));  // nothing names the table yet
+}
+
+TEST_CASE("project.graph: a row column names its table by the `name` field, not the file name") {
+    testing::TempDir tmp;
+    put(tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
+    put(tmp, "assets/data/l.table.json",
+        R"({"format":1,"name":"loot","columns":[{"name":"id","type":"id"}],"rows":[]})");
+    put(tmp, "assets/data/i.table.json", R"({"format":1,"columns":[{"name":"id","type":"id"},
+        {"name":"drop","type":"row","table":"loot","default":""}],"rows":[]})");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+    auto r = call(registry, R"({"path":"assets/data/i.table.json"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["uses"], "assets/data/l.table.json", "table"));
+}

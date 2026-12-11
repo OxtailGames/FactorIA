@@ -446,6 +446,11 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
 // same name, and the line ids against the locale tables and assets/voice (the same code as the command dialogue.check; docs/DIALOGUE.md).
 void check_dialogue_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.table.json under assets/: the parser's errors (JSON pointer, row, column, fix), a `row` cell whose row is not in its
+// table, an `asset` cell whose file is missing or of another kind, two files or two tables with one name (the same code as the command
+// data.check; docs/DATA_TABLES.md, "Checks").
+void check_table_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                           std::vector<ValidationIssue>& warnings);
 // project.validate: every *.song.json that does not parse is an error (file, JSON pointer, line and column inside note text, fix), so is an
 // instrument or drum-kit file it names that is missing or not a sound patch; the findings of the music checks that need no render (off-key
 // notes, clashes, mud, a track that never plays...) are warnings (docs/MUSIC.md).
