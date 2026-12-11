@@ -1772,9 +1772,13 @@ static void register_core_and_2d(TypeRegistry& r) {
                "Collision shapes of single tiles: [{\"tile\": 7, \"shapes\": [{\"rect\": [x, y, w, h]}, "
                "{\"polygon\": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT "
                "of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with "
-               "its shapes instead of the whole cell; `solidTiles` keeps meaning the whole cell. A rect has w > 0 and "
-               "h > 0; a polygon has 3 to 64 points. At most one entry per "
-               "tile. Empty array (the default) = no custom shapes. Problems are reported when the scene loads.")
+               "its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning "
+               "the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave "
+               "polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a "
+               "warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` "
+               "as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one "
+               "entry per tile. Empty array (the default) = no custom shapes. Problems are reported when the scene "
+               "loads.")
         .field("color", &Tilemap::color, "Tint multiplied with the tileset.")
         .field("layer", &Tilemap::layer, "Draw order. Defaults below sprites (-10).")
         .field("lit", &Tilemap::lit,
