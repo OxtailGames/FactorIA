@@ -1,4 +1,5 @@
 // Renderer: present() and the captures of the finished frame.
+#include "fa/core/features.h"
 #include "renderer_impl.h"
 
 #include "gpu/sokol_context.h"
@@ -89,8 +90,9 @@ void Renderer::present(const GfxSwapchain& swapchain, int fbW, int fbH, ScaleMod
                 im.resizeFailed = false;
                 im.presentFailed = false;
                 // A new swapchain object, whatever its size: what a provider holds of the old one (views, sizes) is out of date.
-                im.framegen.set_swapchain(render::FrameGenSwapchain{device.backend(), sd.width, sd.height, sd.vsync},
-                                          true);
+                if (feature_on(player_features(), Feature::Upscalers))
+                    im.framegen.set_swapchain(
+                        render::FrameGenSwapchain{device.backend(), sd.width, sd.height, sd.vsync}, true);
                 FA_INFO("render", "Renderer::present: the window's swapchain was made again ({}x{})", sd.width,
                         sd.height);
             }
@@ -112,7 +114,8 @@ void Renderer::present(const GfxSwapchain& swapchain, int fbW, int fbH, ScaleMod
             im.resizeFailed = false;
             im.swapW = fbW;
             im.swapH = fbH;
-            im.framegen.set_swapchain(render::FrameGenSwapchain{device.backend(), fbW, fbH, im.windowDesc.vsync});
+            if (feature_on(player_features(), Feature::Upscalers))
+                im.framegen.set_swapchain(render::FrameGenSwapchain{device.backend(), fbW, fbH, im.windowDesc.vsync});
         }
     }
     // The frame's work is done and what follows only waits: the acquire blocks on the display (D3D12 waits for the swapchain's frame-latency

@@ -389,7 +389,7 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   budget entries of its own (`linux-x64-vulkan`, `android-<abi>-vulkan`), measured next to the OpenGL player's in the same
   jobs (artifact `player-size-<key>`); their `maxBytes` stay `null` until a CI measurement sets the baseline.
 - **Where.** `scripts/player-size.sh measure --platform <key>` after the build: `ci.yml` jobs `Linux (Steam Runtime sniper)`
-  (`linux-x64`, the build that ships), `macOS` (`macos-arm64`), `Windows` (`windows-x64`, shard 1), `Web` (`web-wasm`) and
+  (`linux-x64`, the build that ships), `macOS` (`macos-arm64`), `Windows` (`windows-x64`, shard 1), `Web` (`web-wasm`), `Web small player` (`web-playable-wasm`) and
   `Android` (`android-arm64-v8a`; this job builds Release since a Debug size is meaningless), and `release.yml`: the Android
   ABIs, `ios-arm64`, `web-wasm` and the three packages (`macos-universal` among them). iOS is measured by `release.yml` only:
   `ci.yml` builds a Debug simulator app. In `ci.yml` the step is the last of its job, after the tests, and runs also when a
@@ -406,12 +406,67 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   its per-library numbers are of one slice (about half of the file): use them to see what grew, not to add up. Where there
   is no map the numbers are the sizes of archives, which are larger than what the linker keeps of them: for the web player
   (its linker's map is not read) the archives the player links (`player/player_libs-<config>.txt`, also written by the
-  option), and for iOS the measured archives themselves. A map the script cannot read (an unknown format, a binary file)
+  option), and for iOS the measured archives themselves. The small web player (`web-playable-wasm`, below) is the exception
+  among the web entries: its entry names the map (`"map"`), wasm-ld writes it in the lld format, and it counts what the
+  linker placed before wasm-opt shrinks the code (the code in the file is about 0.7 of it), so its table shows shares, not bytes of the file. Merged string
+  literals, which wasm-ld gives to no file, are listed as `(linker)`. A map the script cannot read (an unknown format, a binary file)
   never fails the step: the report's `note` says why, the numbers fall back to the archive list or to none, and only the
   comparison with `maxBytes` can fail. The report says which source it used.
   Input sections that belong to no file (lld's `<internal>` and `lto.tmp` with LTO) are counted under `(lto)`, so the table
   still adds up to the map's total. The artifact is uploaded when the size step ran, also when it failed; when the build
   failed the step is skipped and there is no report (the build's log says why).
+- **The biggest objects and functions.** `scripts/player-size.sh measure ... --top N` adds to the report the N biggest objects
+  (`libfa_render.a(embedded_fonts.cpp.o)`) and the N biggest functions and data sections of a wasm-ld map (the demangled name,
+  its library, the bytes before wasm-opt): what to cut first. Only a map in wasm-ld's format has them; the `Web small player`
+  job asks for 40. For sizes after wasm-opt, relink with `-DCMAKE_EXE_LINKER_FLAGS=--profiling-funcs` (the wasm keeps its
+  name section; about 5 MB larger) and read the function sizes of its code section.
+- **The small web player (`web-playable`).** The preset inherits `web-release` and builds for size: `-Oz` in the compile flags of
+  every library (the link line carries it too, so emcc runs wasm-opt with `-Oz`), and `FA_WEB_SIZE=ON`, which runs Closure
+  Compiler on the JS glue (`player/CMakeLists.txt`). Closure renames every property it cannot see used from outside, so the
+  names the page and the engine's JS share (`Module.faFatal`, `mod.FS.writeFile`, `window.faText`, the `Module._fa_web_*`
+  exports) are declared in `platforms/web/closure_externs.js`: a name the page starts to use needs a line there, or the player
+  fails in the browser with "x is not a function" (`scripts/web-playable-smoke.sh` finds it). The same goes for the JavaScript inside
+  `EM_JS`: **a key of an object that crosses between C++ and JavaScript through JSON, or that another program reads (the
+  secret store's request and answer, `FactoriaAudio`, a message to the audio worklet), is written quoted** (`req["names"]`,
+  `{ "ok": true }`), or declared in the externs, because Closure renames an unquoted key and the other side still looks for the
+  old name. The same for a property of a browser object that Closure does not know (`act["effects"]` of a gamepad's
+  vibration actuator). To see what a link renamed, pass `EMCC_CLOSURE_ARGS=--property_renaming_report=<file>`. The smoke
+  seals a save with a rollback counter, which needs the secret store of the browser (`smoke secret: ok 8`). No threads, the same floating-point flags as
+  every player (`-ffp-contract=off`, `-fmath-errno`, no fast-math), the same `-fwasm-exceptions`, `FORCE_FILESYSTEM` and idbfs.
+  It also sets `FA_PLAYER_PROFILE=playable` (`cmake/FactoriaFeatures.cmake`), which defines `FA_FEATURES_FIXED` for every target so the
+  code behind a feature the profile lacks can be dropped (docs/design/ARCHITECTURE_CORE.md, "Feature profiles").
+  Besides the data a web player never uses, it drops the code of the features the profile leaves out (no 3D, ray tracing,
+  upscalers, 3D physics, compute and custom shaders, KTX2, complex text, generative audio, MP3, video, development commands or
+  platform services: `FeatureSet::playable()`), which took the wasm from 11,949,426 B to 8,201,871 B (-31%; 3,279,216 B gzipped
+  with `gzip -9`). **Every web build** (`web-release` too) leaves out the
+  ray tracing kernels (about 190 KB of SPIR-V and MSL: `rt_kernels.h` is empty under `__EMSCRIPTEN__`, a ray traced effect
+  answers "ray tracing is not available on this platform"). **`FA_WEB_SIZE=ON`** also embeds a cut-down DejaVu Sans (Latin,
+  Latin-1, Latin Extended-A and common punctuation, 47 KB instead of 760 KB; `engine/render/assets/fonts/web/README.txt` says
+  how it was made, `font_subset_tests.cpp` what it covers; a game that shows Greek, Cyrillic or another script names a font of
+  its own) and leaves out `api.json` (460 KB, read only by the typings, the API manifest and the checks of the tools: the
+  `api.scripting` command of such a player answers with no modules and an `unavailable` note). PressStart2P stays whole (its
+  license reserves the font name). What is left of the data, for the later cuts: the script prelude `factoria.js` (417 KB, needed),
+  libc++'s float printing tables (105 KB), the LTC tables of the area lights (98 KB), the basisu transcoder tables (about
+  150 KB) and the GLES3 shader blobs of the 3D programs (mesh, impostor, terrain, mesh_clip: about 140 KB). The `Web small player` job of `ci.yml` builds it, exports
+  a 2D template game as a playable ad with it (`scripts/web-playable-smoke.sh`; a `web` export refuses the small player, and the
+  determinism probe of `web-smoke.sh` needs 3D physics, which the small player lacks, so the `-Oz` build's hashes are not
+  compared) and opens the page in headless Chrome until 60 frames are rendered, a script of the game has run and its
+  `playable.end()` has shown the end card, and measures it against `web-playable-wasm` (baseline 8,201,871 B, maximum +10%: 9,022,059 B; the `web-wasm` and desktop budgets did
+  not move with it). `-Oz` code can run slower than `-O3` code (not measured).
+  **The same profile on a desktop.** `cmake --preset linux-playable` (macOS and Windows: the same cache variables on their
+  Release presets, `-DFA_PLAYER_PROFILE=playable`) builds every target of the repository with `FA_FEATURES_FIXED` set, so the
+  engine's own tests run against what the small player registers. The `linux-playable` job of `ci.yml` builds it with GCC and
+  runs `ctest --preset linux-playable` (the tests labelled `playable`; docs/design/BUILDING_TESTS.md, "The playable tree"). A system that
+  assumes a 3D component exists (`World::type_of<T>()` of a type the profile did not register) stops there, not in a player.
+  **Where it lives.** The player's wasm carries `FA-PLAYER-PROFILE:playable;` next to its build fingerprint (`build_profile()` /
+  `find_build_profile(bytes)` of `fa/core/build_info.h`; a full build writes `full`, a player from before the marker has none and
+  counts as full), so `factoria export` tells the two apart whatever the folder is called: platform `playable` takes the small player
+  from `<factoria dir>/web-playable/`, `build/web-playable/player/` of the checkout or `<home>/players/<version>/web-playable/` and
+  falls back to the full one with a warning; a `web` export never takes it (docs/exporting/EXPORTING_PLAYABLE.md, "Which player the
+  page carries"). `factoria setup webplayer --platforms playable` builds the preset into `build/web-playable/player/`. The release
+  package carries it as `FactorIA/web-playable/` (`factoria_player.js` and `.wasm`) next to `FactorIA/web/`: the `web-player` job of
+  `release.yml` builds it (it stages `web/` and `web-playable/` and checks the profile marker of each wasm) and the package job downloads it. The local script `build/build-release-local.sh` (untracked) must also
+  build `--preset web-playable` and copy `build/web-playable/player/factoria_player.{js,wasm}` to `$STAGE/web-playable/`.
 - **When a budget fails.** The step prints the platform, the file, the size and the budget, the libraries that grew most
   against `baselineLibraries`, and what to do. If the player should not have grown, find what the change pulled in. If the
   growth is intended, take `player-size-<platform>.json` from the run's artifacts and run

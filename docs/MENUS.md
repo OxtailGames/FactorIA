@@ -107,6 +107,39 @@ Adding a part to a game that already has the main menu changes `scenes/menu.scen
   level, the actions the options let the player rebind. These are the steps below; the command does not guess them.
 - **Check.** `tests/recipe.test.js` ships with the `main-menu` part: it opens the menu itself and drives it with a
   gamepad, so it passes whatever `mainScene` is. Run `factoria validate` and `factoria test`.
+- **The lock.** The command also writes `menu-kit.lock.json` at the project root: the engine version, the kit's
+  `version` when it has one, the parts added so far and, per file, the SHA-256 of the text it wrote (line endings
+  ignored). It sits in the project root, not in `.factoria/`, so it is committed with the game and the record survives a
+  clone. A run that records nothing new leaves it as it is.
+
+## Update a copy when the kit changes
+
+The kit gets better with each engine version, and a game's copy does not change by itself. `project.upgrade_check`
+(section `menuKit`, counted in `summary.kit`) says where each file of your copy stands; it never writes. It compares
+three things after the same transform the copy went through (kit markers, pruned entities, scene layout): the game's
+file, the hash in `menu-kit.lock.json` and the kit's current file.
+A scene or prefab that was saved in another layout (an editor, `scene.format`) with the same data counts as unchanged: only its data is compared.
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `unchanged` | the game's file is what the kit has now | nothing |
+| `game_changed` | only the game edited it | nothing; the kit has no news for this file |
+| `kit_changed` | the kit changed it, the game did not | `project.add_menu_kit {"parts":["<part>"],"overwrite":true}` takes the new file; it replaces every differing file of that part, so commit your own edits first |
+| `both_changed` | both changed it | merge by hand: read the kit's file with `docs.read {"name":"menu-kit/<file>"}` and copy what you want into yours; the status stays `both_changed` until the file equals the kit's |
+| `not_added` | the lock has it and the game does not | `project.add_menu_kit {"parts":["<part>"]}` copies it again |
+
+A copy made before the lock existed has no record, so nobody can tell who changed a file: each file is `identical` to the
+kit's current one or `differs`, and `differs` counts in `summary.kit`. Deleting a part's files by hand (the shop's scripts, say) also reads as `identical` for the main menu, whether or not the scene still holds the part's block: the scene is compared with and without it, and without a lock nobody can tell which of the two the game did. The parts are guessed from the files the game has
+(a part counts when one of its own files exists, plus the parts it needs), so a copy made with `{"parts":["main-menu"]}`
+is compared with the pruned files it got. Run `project.add_menu_kit` with the same `parts` you copied: it records the
+files that are identical (a file the game has changed is kept and gets no record, so it shows as `game_changed`).
+Without a lock, `project.add_menu_kit` (without `overwrite`) does not record a file that differs from the kit's, so it
+stays unrecorded: to bring it under the lock, restore the kit's file first or re-copy with `overwrite: true`. A part
+that leaves no file of its own (`textSpeed`) or whose files you deleted is tried with and without, so it does not make
+the files it prunes look different.
+`project.add_menu_kit` refuses to run when `menu-kit.lock.json` exists but is not a lock (not JSON, or another `format`):
+fix or delete it. A part added later can change how a file is pruned, which shows as `kit_changed` too.
+Texts in `locales/*.json` are not tracked: the kit only adds keys the game lacks and never replaces one.
 
 ## Steps
 

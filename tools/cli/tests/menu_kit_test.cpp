@@ -12,8 +12,10 @@
 #include <vector>
 
 #include "common.h"  // tools/cli/src: Session, run_project_tests
+#include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
+#include "fa/scene/serialize.h"  // dump_scene_json: the layout the kit writes scenes and prefabs in
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
 #include "fa/tooling/scaffold.h"
@@ -524,6 +526,140 @@ TEST_CASE("project.add_menu_kit: a file the game edited stays unless overwrite i
           "Built with love");  // still the game's
 }
 
+namespace {
+std::string status_of(const fa::Json& st, const std::string& file) {
+    for (const fa::Json& f : st["files"])
+        if (f.value("file", "") == file) return f.value("status", "");
+    return "(absent)";
+}
+std::string edit_of(const fa::Json& st, const std::string& file) {
+    for (const fa::Json& f : st["files"])
+        if (f.value("file", "") == file) return f.value("edit", "");
+    return "";
+}
+std::string sha_of(const std::string& text) {
+    return fa::crypto::hex_encode(fa::crypto::sha256(fa::crypto::as_bytes(text)));
+}
+}  // namespace
+
+TEST_CASE("project.add_menu_kit: the lock records what it wrote and menu_kit_status says who changed each file") {
+    const std::string dir = new_game("status");
+    const fa::Json r = add(dir, {"credits"});
+    CHECK(r.value("manifest", "") == "menu-kit.lock.json");
+    const stdfs::path lockPath = stdfs::path(dir) / "menu-kit.lock.json";
+    fa::Json lock = read_json(lockPath);
+    CHECK(lock["format"] == "factoria.menu-kit/1");
+    CHECK(lock["files"].contains("scripts/ui/credits.js"));
+    CHECK(lock["files"]["scripts/ui/credits.js"] ==
+          sha_of(read_text(stdfs::path(dir) / "scripts" / "ui" / "credits.js")));
+    CHECK(lock["parts"].is_array());
+
+    const std::string file = "scripts/ui/credits.js";
+    const stdfs::path script = stdfs::path(dir) / "scripts" / "ui" / "credits.js";
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(st["manifest"] == true);
+    CHECK(status_of(st, file) == "unchanged");
+    CHECK(st["attention"] == 0);
+
+    // A second run changes nothing, not even the lock.
+    const std::string lockText = read_text(lockPath);
+    add(dir, {"credits"});
+    CHECK(read_text(lockPath) == lockText);
+
+    // The game's file has CRLF endings (a Windows checkout): still unchanged. Then it edits the file: game_changed.
+    const std::string kit = read_text(script);
+    std::string crlf;
+    for (const char c : kit) {
+        if (c == '\n') crlf += '\r';
+        crlf += c;
+    }
+    write_text(script, crlf);
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "unchanged");
+    write_text(script, crlf + "// mine\r\n");
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "game_changed");
+    CHECK(fa::menu_kit_status(dir)["attention"] == 0);
+
+    // The kit "changed": the lock remembers an older text and the game still has it.
+    lock["files"][file] = sha_of("an older kit text\n");
+    write_text(script, "an older kit text\r\n");
+    write_text(lockPath, lock.dump(2));
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "kit_changed");
+    CHECK(st["attention"] == 1);
+    CHECK_FALSE(edit_of(st, file).empty());
+
+    // overwrite takes the kit's file and updates the lock: unchanged again.
+    {
+        const fa::Json o = add(dir, {"credits"}, true);
+        CHECK(has(o["overwritten"], file));
+        CHECK(status_of(fa::menu_kit_status(dir), file) == "unchanged");
+        CHECK(read_json(lockPath)["files"][file] == sha_of(read_text(script)));
+        lock["files"][file] = sha_of("an older kit text\n");
+        write_text(lockPath, lock.dump(2));
+    }
+
+    // Both changed.
+    write_text(script, "the game's own text\n");
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "both_changed");
+    CHECK(edit_of(st, file).find("merge by hand") != std::string::npos);
+
+    // The game already took the kit's text: unchanged. Deleted: not_added.
+    write_text(script, kit);
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "unchanged");
+    stdfs::remove(script);
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "not_added");
+}
+
+TEST_CASE("project.add_menu_kit: a lock that is not a lock is never replaced") {
+    const std::string dir = new_game("badlock");
+    const stdfs::path lockPath = stdfs::path(dir) / "menu-kit.lock.json";
+    for (const char* text : {"{not json", "{\"format\":\"other/1\",\"files\":{}}"}) {
+        write_text(lockPath, text);
+        fa::MenuKitOptions o;
+        o.projectDir = dir;
+        o.parts = {"credits"};
+        auto r = fa::add_menu_kit(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("menu-kit.lock.json") != std::string::npos);
+        CHECK_FALSE(r.error().hint.empty());
+        CHECK(read_text(lockPath) == text);
+        CHECK_FALSE(stdfs::exists(stdfs::path(dir) / "scripts" / "ui" / "credits.js"));
+    }
+}
+
+TEST_CASE("menu_kit_status: a copy without a lock says identical or differs, and why it cannot tell more") {
+    const std::string dir = new_game("nolock");
+    add(dir, {"credits"});
+    stdfs::remove(stdfs::path(dir) / "menu-kit.lock.json");
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(st["manifest"] == false);
+    CHECK(status_of(st, "scripts/ui/credits.js") == "identical");
+    CHECK(st["note"].get<std::string>().find("cannot tell") != std::string::npos);
+    CHECK(st["attention"] == 0);
+    const stdfs::path script = stdfs::path(dir) / "scripts" / "ui" / "credits.js";
+    write_text(script, read_text(script) + "// mine\n");
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, "scripts/ui/credits.js") == "differs");
+    CHECK(st["attention"] == 1);
+    // A game that never copied the kit has nothing to report, and no note.
+    const fa::Json none = fa::menu_kit_status(new_game("nokit"));
+    CHECK(none["files"].empty());
+    CHECK_FALSE(none.contains("note"));
+}
+
+TEST_CASE("menu_kit_status: a lockless copy made with a subset of parts is compared with that subset") {
+    const std::string dir = new_game("subset");
+    add(dir, {"main-menu"});  // the main menu without the shop, age gate and analytics question (pruned files)
+    stdfs::remove(stdfs::path(dir) / "menu-kit.lock.json");
+    const fa::Json st = fa::menu_kit_status(dir);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "scenes/menu.scene.json") == "identical");
+    CHECK(status_of(st, "scripts/main_menu.js") == "identical");
+    for (const fa::Json& f : st["files"]) CHECK(f.value("status", "") == "identical");
+}
+
 TEST_CASE("project.add_menu_kit: an unknown part says which parts exist; the command is registered with documented "
           "arguments") {
     const std::string dir = new_game("unknown");
@@ -653,4 +789,95 @@ TEST_CASE("the kit's display screen modes are the engine's") {
         CHECK(js[i] ==
               "text");  // the one mode a later package of the engine adds: the page offers it when its row says yes
     }
+}
+
+TEST_CASE("menu_kit_status: a lockless copy of every part, and one with parts that leave no file, is identical") {
+    // Every part (textSpeed has no file of its own: only the options prefab shows it).
+    const std::string all = new_game("allparts");
+    add(all);
+    stdfs::remove(stdfs::path(all) / "menu-kit.lock.json");
+    fa::Json st = fa::menu_kit_status(all);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "prefabs/ui/options.prefab.json") == "identical");
+
+    // main-menu with textSpeed.
+    const std::string sub = new_game("subset2");
+    add(sub, {"main-menu", "textSpeed"});
+    stdfs::remove(stdfs::path(sub) / "menu-kit.lock.json");
+    st = fa::menu_kit_status(sub);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "prefabs/ui/options.prefab.json") == "identical");
+
+    // Every part, then the shop's files and the lock are deleted: the main menu still reads as identical.
+    const std::string noShop = new_game("noshop");
+    add(noShop);
+    stdfs::remove(stdfs::path(noShop) / "menu-kit.lock.json");
+    fa::Json kit = read_json(stdfs::path(FA_REPO_ROOT) / "templates" / "menus" / "kit.json");
+    for (const fa::Json& part : kit["parts"])
+        if (part.value("name", "") == "shop")
+            for (const fa::Json& f : part["files"]) stdfs::remove(stdfs::path(noShop) / f.get<std::string>());
+    st = fa::menu_kit_status(noShop);
+    CAPTURE(st.dump(2));
+    CHECK(st["attention"] == 0);
+    CHECK(status_of(st, "scenes/menu.scene.json") == "identical");
+    CHECK(status_of(st, "scripts/main_menu.js") == "identical");
+    for (const fa::Json& f : st["files"]) CHECK(f.value("status", "") != "differs");
+}
+
+TEST_CASE(
+    "menu_kit_status: a scene saved in another layout is not a change of the game, with or without the kit's change") {
+    const std::string dir = new_game("layout");
+    add(dir, {"credits", "pause"});
+    const std::string file = "prefabs/ui/pause.prefab.json";
+    const stdfs::path prefab = stdfs::path(dir) / file;
+    const stdfs::path lockPath = stdfs::path(dir) / "menu-kit.lock.json";
+    const fa::Json kitDoc = read_json(prefab);
+    // The same data, written the way an editor or another tool lays it out.
+    write_text(prefab, kitDoc.dump(1));
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "unchanged");
+
+    // The kit "changed" since: the lock recorded an older document, which the game still has (in its own layout).
+    fa::Json older = kitDoc;
+    older["menuKitOlder"] = 1;
+    fa::Json lock = read_json(lockPath);
+    lock["files"][file] = sha_of(fa::dump_scene_json(older));
+    write_text(lockPath, lock.dump(2));
+    write_text(prefab, older.dump(1));
+    st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "kit_changed");
+    CHECK(st["attention"] == 1);
+
+    // The game then changed the data too: both changed, whatever the layout.
+    older["menuKitMine"] = 2;
+    write_text(prefab, older.dump(1));
+    CHECK(status_of(fa::menu_kit_status(dir), file) == "both_changed");
+}
+
+TEST_CASE("menu_kit_status: without a lock an edit of a prefab shows differs, and a part deleted by hand shows "
+          "identical") {
+    const std::string dir = new_game("nolockedit");
+    add(dir);
+    stdfs::remove(stdfs::path(dir) / "menu-kit.lock.json");
+    const std::string file = "prefabs/ui/options.prefab.json";
+    const stdfs::path prefab = stdfs::path(dir) / file;
+    fa::Json doc = read_json(prefab);
+    doc["menuKitEdit"] = 1;
+    write_text(prefab, fa::dump_scene_json(doc));
+    fa::Json st = fa::menu_kit_status(dir);
+    CHECK(status_of(st, file) == "differs");
+    CHECK(st["attention"] == 1);
+
+    // A part whose files the game deleted by hand (the shop's scripts): the main menu is compared with and without the part's
+    // block, so it reads as identical whether the scene still holds the block or not; without a lock nobody can tell which.
+    const std::string noShop = new_game("nolockshop");
+    add(noShop);
+    stdfs::remove(stdfs::path(noShop) / "menu-kit.lock.json");
+    for (const char* f : {"scripts/ui/shop.js", "scripts/store_events.js"}) stdfs::remove(stdfs::path(noShop) / f);
+    st = fa::menu_kit_status(noShop);
+    CAPTURE(st.dump(2));
+    CHECK(status_of(st, "scenes/menu.scene.json") == "identical");
+    CHECK(status_of(st, "scripts/main_menu.js") == "identical");
 }

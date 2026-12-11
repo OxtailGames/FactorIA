@@ -3046,6 +3046,23 @@ declare module "factoria" {
   }
 
   /**
+   * Playable ads (`factoria export --platform playable`): tell the ad page the game is over, or ask it to open the store. A no-op everywhere else; tests read the calls with game.playableEvents().
+   * @since 0.55.0
+   */
+  export interface PlayableAPI {
+    /**
+     * The game is over, for an ad: result is "won" (the default) or "lost". In the page `factoria export --platform playable` writes it shows the end card (the game's name, its icon and an Install button) and keeps the game's last picture behind it; in every other player (desktop, phones, a plain web page) and in headless runs it does nothing but leave a record that a test reads with game.playableEvents(). Throws for any other result. Example: playable.end("won") when the last enemy falls.
+     * @since 0.55.0
+     */
+    end(result?: "won" | "lost"): void;
+    /**
+     * Asks the ad page to open the store, as its Install button does. Ad networks forbid a store opening nobody asked for, so the page honours it only when it is called within one second of a touch that is not the first one of the ad (call it from the handler of a button the player pressed); otherwise it ignores it and logs a console warning. A game script runs in the page's frame loop, which is not the player's own action (a browser may block a new tab opened there), so the page queues the request and opens the store when that touch ends (pointer up, click or key up); a touch that ends more than a second after the call drops it. Does nothing outside the page of `factoria export --platform playable`; a test reads the request with game.playableEvents().
+     * @since 0.55.0
+     */
+    install(): void;
+  }
+
+  /**
    * The clipboard. A game with a window reads and writes the system clipboard on Windows, macOS, Linux and the web; headless runs and tests have an in-memory one (it starts empty in every test); phones and tablets have none yet: window.supports("clipboard") is false there and read() rejects with code "unsupported". A focused TextField already pastes with Ctrl+V (Cmd+V) and copies with Ctrl+C (Cmd+C), without any script.
    * @since 0.3.0
    */
@@ -5549,6 +5566,12 @@ declare module "factoria" {
   export const clipboard: ClipboardAPI;
 
   /**
+   * Playable ads: playable.end(result) and playable.install().
+   * @since 0.55.0
+   */
+  export const playable: PlayableAPI;
+
+  /**
    * Textures made at run time: a picture of the game for a save slot (captureTexture, textureFromPNG).
    * @since 0.3.0
    */
@@ -7530,7 +7553,7 @@ declare module "factoria" {
      */
     keyArgs: any;
     /**
-     * Project-relative path of a .ttf font. Empty uses the built-in font, DejaVu Sans (Latin, Greek, Cyrillic, Hebrew, Arabic). Other built-in fonts, by name: "builtin:pixel" (Press Start 2P, retro), "builtin:serif" (Crimson Text, a book serif with real bold, italic and bold italic), "builtin:hand" (Kalam, handwriting, with bold), "builtin:blackletter" (UnifrakturMaguntia, for titles) and "builtin:display" (IM Fell English, old print, with italic); the four after the pixel font have no Greek, Cyrillic, Hebrew or Arabic (those fall back to DejaVu Sans) and an export ships just the ones a project names (docs/TEXT.md, "Built-in fonts"). Characters the font has no glyph for draw as nothing and log one warning per font: Chinese, Japanese and Korean need a .ttf that covers them (e.g. Noto Sans SC, JP or KR). Keep this empty and list the extra fonts in factoria.json (localization.fallbackFonts, localization.languageFonts) to cover every Text of the game (docs/TEXT.md). (asset path: font)
+     * Project-relative path of a .ttf font. Empty uses the built-in font, DejaVu Sans (Latin, Greek, Cyrillic, Hebrew, Arabic; the small web player of a playable ad has a Latin-only copy, so name a font of your own there for the other scripts). Other built-in fonts, by name: "builtin:pixel" (Press Start 2P, retro), "builtin:serif" (Crimson Text, a book serif with real bold, italic and bold italic), "builtin:hand" (Kalam, handwriting, with bold), "builtin:blackletter" (UnifrakturMaguntia, for titles) and "builtin:display" (IM Fell English, old print, with italic); the four after the pixel font have no Greek, Cyrillic, Hebrew or Arabic (those fall back to DejaVu Sans) and an export ships just the ones a project names (docs/TEXT.md, "Built-in fonts"). Characters the font has no glyph for draw as nothing and log one warning per font: Chinese, Japanese and Korean need a .ttf that covers them (e.g. Noto Sans SC, JP or KR). Keep this empty and list the extra fonts in factoria.json (localization.fallbackFonts, localization.languageFonts) to cover every Text of the game (docs/TEXT.md). (asset path: font)
      */
     font: string;
     /**
@@ -8730,12 +8753,12 @@ declare module "factoria" {
   /**
    * Plays animation clips: the skeletal clips of a skinned glTF model (the model of the MeshRenderer on the same entity, or `model`), or, when there is no glTF model, the keyframed 2D clips of `clips` (*.anim.json files that animate fields of this entity and its children: position, rotation.z, color.a, Sprite.region...). One clip at a time with cross-fades, clip events, an optional small state machine (`params`, `states`, `transitions`) and, for 2D clips, `layers`. It runs in the fixed step, so headless runs and replays match. Scripts: entity.animator.play("Run", 0.2), .set("speed", 3), .stop(); events reach world.on(name, ...).
    * 
-   * Category: 3D
+   * Category: 2D
    * @since 0.2.0
    */
   export interface AnimatorComponent {
     /**
-     * Project-relative .gltf/.glb path with the skin and the clips. Empty = the `mesh` of the MeshRenderer on the same entity (usual case: leave it empty).
+     * Project-relative .gltf/.glb path with the skin and the clips. Empty = the `mesh` of the MeshRenderer on the same entity (usual case: leave it empty). A glTF model needs the 3D player: the 'playable' profile (the small web player of an ad) has no skeletons and says so; its 2D clips (`clips`) play.
      * @since 0.2.0
      */
     model: string;
@@ -14084,6 +14107,11 @@ declare module "factoria:test" {
      * @since 0.2.0
      */
     vibrations(): number[];
+    /**
+     * What playable.end() and playable.install() asked for since the test started, oldest first (cleared before each test): { kind: "end", result } or { kind: "install" }.
+     * @since 0.55.0
+     */
+    playableEvents(): Array<{ kind: "end"; result: "won" | "lost" } | { kind: "install" }>;
     /**
      * Drives gamepad 0..3 (default 0); a bad index throws. Actions bound to Gamepad* names react like they do to a real pad.
      */

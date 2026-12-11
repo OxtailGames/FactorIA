@@ -22,6 +22,8 @@ std::string entity_prefab_path(const Json& entity);
 
 // Calls `visit(pointer, entity)` for `entity` and every descendant ("children"), parents first. `pointer` starts as given.
 using EntityVisitor = std::function<void(const std::string& pointer, const Json& entity)>;
-void for_each_entity(const Json& entity, const std::string& pointer, const EntityVisitor& visit);
+// Nesting deeper than `maxDepth` is not visited and sets *tooDeep (when given).
+void for_each_entity(const Json& entity, const std::string& pointer, const EntityVisitor& visit, int maxDepth = 64,
+                     bool* tooDeep = nullptr);
 
 }  // namespace fa::tooling_detail

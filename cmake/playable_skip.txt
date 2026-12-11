@@ -1,0 +1,473 @@
+# What the playable tree does not run (docs/design/BUILDING_TESTS.md, "The playable tree"). A tree built with
+# FA_PLAYER_PROFILE=playable registers no 3D meshes, lights, ray tracing, 3D physics, terrain, video, generative audio or
+# development commands (docs/design/ARCHITECTURE_CORE.md, "Feature profiles"), so a test case that builds those, or checks
+# the text of an error that now names the profile, cannot pass in it. cmake/doctest_main.cpp reads this file when
+# FA_FEATURES_FIXED is defined and excludes:
+#   file: name.cpp        every case written in that file (any folder; the case-insensitive file name)
+#   case: exact name      one test case, by its full name
+# A line "# ..." is a comment. The cases a full tree runs are never skipped there. When a test of the playable tree fails
+# because the case needs a feature of the full player, add it here under its module with the reason; when the case should
+# pass in the small player, fix the engine instead.
+#
+# The Animator is in every profile (its keyframed 2D clips are what 2D games use); only its glTF skeleton needs Feature::Mesh3D.
+# The cases of test_animation.cpp and the other skeleton cases below build a glTF rig, so they stay here.
+
+# ---- engine core (engine/core/tests)
+# test_video.cpp: the playable profile has no MPEG video playback
+file: test_video.cpp
+
+# ---- engine scene (engine/scene/tests)
+# components_world_m75_tests.cpp: 7 of 8 cases
+case: m75 world: every new field and component is reflected with a doc string
+case: m75 world: an old scene loads unchanged and saves without any of the new keys
+case: m75 world: a scene with every new component saves, loads again and keeps the values
+case: m75 world: enum names suggest the right one and numbers are range-checked
+case: m75 world: contradictions between fields are errors with a pointer, a name and a fix
+case: m75 world: settings that do nothing are warnings, not errors
+case: m75 world: screenSize entries of lods are checked against 0..1
+# test_anim3d.cpp: 3 of 17 cases
+case: ik3d: foot placement lowers the pelvis for a lower foot and lifts a foot onto a step
+case: ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity
+case: anim3d: the Animator plays a 3D clip file on a skinned rig, with events, looping and a changed file
+# test_animation.cpp: 13 of 18 cases
+case: skeleton: a missing file and a missing clip teach
+case: animator: plays a clip in the fixed step and writes the palette
+case: animator: cross-fade blends the outgoing and incoming clip
+case: animator: setting `clip` switches with the fade field
+case: animator: clip events fire exactly once per loop, in the step that passes them
+case: animator: event data names the clip and the entity
+case: animator: a non-looping clip stops on its last pose and sends anim.finished once
+case: animator: a seek does not fire the events it jumps over
+case: state machine: parameters drive transitions, with onEnter events, triggers and onFinish
+case: state machine: errors name the declared parameters
+case: animator: two identical runs give identical palettes and events
+case: animator: many animators give the same palettes and events with the pool stopped, inline and 1, 2, 8 workers
+case: animator: scene JSON round trip keeps the configuration and drops the runtime data
+# test_decal.cpp: 2 of 4 cases
+case: decal: the component is reflected and every field says what it does
+case: decal: a scene with decals saves, loads again and keeps the values; defaults are not written
+# test_feel.cpp: 1 of 19 cases
+case: knockback: the default speed is 6 m/s, which is 6 times pixelsPerMeter in 2D and 6 units for a 3D entity
+# test_floating_origin.cpp: 2 of 12 cases
+case: floating origin: the world points components hold move with a rebase
+case: floating origin: an additive load places what it loads at its absolute position
+# test_gltf_check.cpp: 1 of 16 cases
+case: gltf limits: an Animator resolves its skeleton again when the limits change, in both directions
+# test_heightfield3d_scene.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_heightfield3d_scene.cpp
+# test_lighting_fields.cpp: 6 of 7 cases
+case: lighting fields: every new field is reflected and its doc says what it does and which package brings it
+case: lighting fields: an old scene loads unchanged and saves without any of the new keys
+case: lighting fields: a scene with every new field saves, loads again and keeps the values
+case: lighting fields: a wrong value is refused with the field, the range and a way out
+case: lighting fields: a scene with a bad value reports where, and loads nothing of that entity's field
+case: physical sky fields: reflected with a doc, a clear mid-day default that is never saved, ranges and enum errors
+# test_material_fields.cpp: 1 of 3 cases
+case: material fields: empty by default, documented on every non-mesh renderer
+# test_mesh_emissive.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_mesh_emissive.cpp
+# test_retro3d_fields.cpp: 4 of 6 cases
+case: retro3d fields: every field is reflected, serialised and documented
+case: retro3d fields: an old scene loads unchanged and saves without any of the new keys
+case: retro3d fields: a scene with every field saves, loads again and keeps the values
+case: retro3d fields: a value out of range or a wrong name is a teaching error and changes nothing
+# test_rigid_animation.cpp: 1 of 4 cases
+case: skins: every mesh keeps its own skin and the Animator writes one palette per skin
+# test_serialize.cpp: 1 of 27 cases
+case: scene: errors carry pointers and suggestions, loading continues
+# test_spring_bones.cpp: 15 of 18 cases
+case: spring bones: both components are registered, every field has a doc string
+case: spring bones: defaults, ranges and adding one to an entity
+case: spring bones: a chain with no stiffness sags to hang under gravity and then sleeps
+case: spring bones: an Animator copies its solved pose only for an entity with SpringBones
+case: spring bones: a reset Animator runtime never repeats an old pose serial, so asleep springs wake
+case: spring bones: a still clip keeps the palette moving until the chain has settled
+case: spring bones: moving the entity swings the chain and it settles back
+case: spring bones: a teleport puts the chain on the animated pose instead of whipping it
+case: spring bones: stiffness 1 follows the animated pose exactly, and so does a disabled component
+case: spring bones: a collider sphere keeps the chain out
+case: spring bones: the same inputs give the same bits
+case: spring bones: the mirrored strands of one chain are two strands that sag on their own
+case: spring bones: chains name chains or bones, with teaching issues for the rest
+case: spring bones: changing a parameter keeps the swinging chain (a slider dragged in the editor)
+case: spring bones: deactivating the entity gives the animated pose back
+# test_terrain.cpp: 5 of 25 cases
+case: terrain_sample: through the transform of the entity, with the normal of the surface
+case: encode_terrain_heightmap and save_terrain_files: the files hold the planes and read back the same
+case: terrain_local_sample, terrain_sample and terrain_height_at: no ground in a hole
+case: terrain_layer_weights: through the transform of the entity, nothing outside the terrain
+case: TerrainStore: the heightmap is read with no lock held, and reload() replaces it only when the file changed and nothing is unsaved
+# test_timeline.cpp: 3 of 38 cases
+case: timeline: a document with every track kind parses, items sorted, markers sorted
+case: timeline: errors name the file, the JSON pointer, and say how to fix it
+case: timeline: the missing files are named with their pointer
+# test_video_limits.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_video_limits.cpp
+# test_world.cpp: 1 of 28 cases
+case: world: components_of is in registration order
+# world_index_tests.cpp: 1 of 11 cases
+case: streamed cells: a reference to an entity of another cell is a warning and stays empty; the main scene is reachable
+
+# ---- engine physics (engine/physics/tests)
+# test_determinism.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_determinism.cpp
+# test_floating_origin.cpp: 5 of 9 cases
+case: floating origin 3d: a body falling, colliding and resting across rebases behaves like one without
+case: floating origin 3d: a sleeping body stays asleep across a rebase and wakes when something lands on it
+case: floating origin 3d: a character controller keeps standing and walking across a rebase
+case: floating origin 3d: a baked navigation mesh moves with the world, is not baked again and gives the same paths
+case: floating origin 3d: a hinge pinned to a world point keeps holding and swinging across rebases
+# test_heightfield3d.cpp: 19 of 21 cases
+case: heightfield3d: a grid that cannot be used is reported with the fix and has no collider
+case: heightfield3d: boxes, spheres and capsules rest on a flat field and fall asleep on it
+case: heightfield3d: boxes, spheres and capsules rest on a gentle slope held by friction and fall asleep
+case: heightfield3d: a ball rolls down a slope and follows the surface
+case: heightfield3d: nothing bumps at the seams between triangles
+case: heightfield3d: a body falls through a hole and is held next to it
+case: heightfield3d: raycast, raycast_all, overlap_sphere and shape_cast see the field
+case: heightfield3d: a turned field turns its surface with it
+case: heightfield3d: a character walks up a slope and stays on the ground
+case: heightfield3d: an edit wakes only the sleeping bodies near it and the rest keeps sleeping
+case: heightfield3d: one cell of a field of a million samples is edited well under a millisecond
+case: heightfield3d: terrain raised under resting bodies by more than their height puts them on top
+case: heightfield3d: a body under solid ground is pushed up within a depth; under a hole or deeper it falls on
+case: heightfield3d: a small fast body that crosses the surface in one step stops on it
+case: heightfield3d: a field under a moving parent follows it, and so does a scaled one
+case: heightfield3d: Transform.scale stretches the field and its surface, not only its size
+case: heightfield3d: rows and columns changed at runtime rebuild the field and wake the bodies on it
+case: heightfield3d: two readers of the arrays see every edit, whoever reads between them
+case: heightfield3d: the same replay with no pool and with 1, 2 and 8 job threads
+# test_joints3d.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_joints3d.cpp
+# test_manifold3d.cpp: 1 of 9 cases
+case: manifold3d: boxes resting on a slab keep lying flat over many steps
+# test_nav.cpp: 19 of 20 cases
+case: nav: bake reports cells, walkable cells and regions
+case: nav: the path goes around the wall
+case: nav: the path climbs the ramp to the platform
+case: nav: a step higher than stepHeight is never climbed
+case: nav: off-mesh start and goal teach where the nearest walkable point is
+case: nav: a radius bigger than the baked agent is an error that says how to fix it
+case: nav: no NavMesh3D in the scene is an error that says what to add
+case: nav: two bakes of the same level are identical
+case: nav: a moving obstacle blocks the cells it covers and frees them when it leaves
+case: nav: a link joins two islands and a one-way link refuses the way back
+case: nav: a two-way link works both ways, and cost makes a path prefer walking
+case: nav: a path crosses a walkable plank bridge
+case: nav: planks that are not navWalkable leave the gap open
+case: nav: a moving platform joins the path when it docks and is disconnected when it is away
+case: nav: the same path twice gives the same bits, with walkable bodies and links
+case: nav: re-marking a moved body gives the cells a fresh bake would
+case: nav: find_paths gives the answers of single queries, in request order, with any job thread count
+case: nav: find_paths with job threads queues jobs, and fewer than kNavBatchMinQueries queue none
+case: nav: find_paths reports a query that cannot be answered with its index, before searching
+# test_physics.cpp: 54 of 92 cases
+case: 3d: sphere falls onto a box ground and rests
+case: 3d: restitution bounces, trigger events, queries
+case: 3d: box vs box stacking and kinematic push
+case: 3d: an entity pending destroy leaves physics at once: no push on a replacement, no query hits
+case: 3d: determinism
+case: 3d: raycast from inside the caster, ignore option, triggers
+case: 3d: kinematic platform carries a rider; friction is relative to the platform
+case: 3d: angularVelocity integrates into Transform.rotation
+case: 3d: rolling sphere spins to match its motion; rollWithMotion=false with lockRotation does not
+case: 3d: is_grounded and is_touching3d
+case: 3d: writing Transform.position moves a resting (sleeping) body and drops grounded
+case: 3d: a box rotated 45 degrees about Y blocks a sphere at its rotated edge, not at the AABB corner
+case: 3d: a sphere hitting a rotated face bounces along the face normal
+case: 3d: raycast against a rotated box hits the rotated face with its normal
+case: 3d: oriented box vs box: resting on a rotated slab, pushed out along a shared face, stopped by a rotated wall
+case: 3d: the collider offset turns with the entity; a dynamic body with an offset is not displaced
+case: 3d: debug_shapes and debug_state report the box rotation
+case: 3d: a spinning kinematic box turns its collider with the entity
+case: 3d: continuous collision: a 60 m/s sphere never passes a 0.2 m wall in 900 trials
+case: 3d: continuous collision also stops a fast thin dynamic box, and leaves slow bodies alone
+case: 3d: a rolling sphere keeps rolling (rolling resistance); a sliding one stops within a second
+case: 3d: shape_cast3d sweeps spheres and boxes against boxes, a rotated box and a sphere
+case: 3d: determinism with rotated boxes and fast bodies
+case: 3d: shape_cast3d from a body resting on the ground hits the ground going down, not up or sideways
+case: 3d rotation: a box with its centre past a ledge edge tips over and falls off
+case: 3d rotation: a box dropped at a 20 degree tilt settles face down, comes to rest and stays still
+case: 3d rotation: a stack of three boxes stays standing for 10 seconds
+case: 3d rotation: a tall stack of centred boxes stays up
+case: 3d rotation: a sphere hitting a resting box off-centre spins it; with lockRotation it does not
+case: 3d rotation: lockRotation keeps a box upright over a ledge, angularDamping slows a spin
+case: 3d rotation: a box under a rotated parent settles on a face, in world space
+case: 3d rotation: a box slides down a 30 degree ramp flat on it (friction acts at the contact points)
+case: 3d rotation: a thrown, spinning box tumbles and ends at rest on a face
+case: 3d rotation: a pile of boxes and spheres dropped into a bin settles; nothing escapes or explodes
+case: 3d rotation: gameplay writing Transform.rotation re-orients a rotating box
+case: 3d rotation: tipping scene is deterministic
+case: 3d continuous collision: two spheres at 60 m/s head-on never pass through each other (400 trials)
+case: 3d continuous collision: a kinematic wall at 40 m/s pushes a resting sphere and never ends up behind it
+case: 3d continuous collision: a 60 m/s sphere hitting a 45 degree ramp keeps sliding along it in the same step
+case: 3d sphere: without rollWithMotion a sphere on a 30 degree slope rolls without slipping; locked it slides
+case: 3d sphere: an off-centre hit spins both rigid spheres and conserves angular momentum; arcade spheres stay unspun
+case: 3d sleep: a stack of 5 boxes falls asleep together, stays put and sends no events
+case: 3d sleep: a moving sphere wakes the pile it hits, which then settles and sleeps again
+case: 3d sleep: writing Transform.position, Transform.rotation or velocity, or applying an impulse or force, wakes the pile
+case: 3d sleep: a static collider teleported or created into a sleeping pile wakes it; so does removing its floor
+case: 3d settling: a slow body alone on the ground keeps its motion (a puck, a ball rolling down a gentle slope)
+case: 3d sleep: a box asleep on a platform that is destroyed, disabled or moved away follows its support
+case: 3d sleep: a rider on a moving kinematic platform never sleeps; once the platform stops it does
+case: 3d sleep: a changed scene gravity wakes sleeping bodies; sleeping is deterministic
+case: 3d gyro: a box tumbling in zero gravity precesses and conserves energy and angular momentum
+case: 3d ccd: a long thin box flying and spinning fast never swings through a thin wall
+case: 3d ccd: a sphere bouncing between close walls survives more impacts than one sub-step can resolve
+case: 3d rigid: a cube standing on one edge rests on a two-point contact line, so it topples about that edge only
+case: 3d rigid: boxes have no rolling resistance of their own; angularDamping is the drag
+# test_physics3d_alloc.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_physics3d_alloc.cpp
+# test_physics3d_asleep.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_physics3d_asleep.cpp
+# test_physics3d_integration.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_physics3d_integration.cpp
+# test_physics3d_scale.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_physics3d_scale.cpp
+# test_physics3d_shapes.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_physics3d_shapes.cpp
+# test_physics_jobs.cpp: 2 of 6 cases
+case: physics jobs 3D: a big yard gives the same hash inline and with 1, 2 and 8 job threads
+case: physics jobs 3D: a small yard (below the thresholds) gives the same hash and queues nothing
+# test_playable_physics.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_playable_physics.cpp
+# test_queries3d_tree.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_queries3d_tree.cpp
+# test_raycast_all.cpp: 4 of 5 cases
+case: raycast3d_all: every hit in distance order, capped by maxHits
+case: Collider3D.enabled: a disabled collider is let through by every query and back
+case: Collider3D.enabled: a disabled floor lets a body fall through
+case: Collider3D.enabled: a disabled collider stays out of the NavMesh bake
+# test_terrain_collider.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_terrain_collider.cpp
+
+# ---- engine audio (engine/audio/tests)
+# test_audio_doc.cpp: 1 of 20 cases
+case: audio doc: sources can be a synth patch or another document; a document that uses itself is refused
+# test_music.cpp: 38 of 55 cases play a song, and a song is generative audio: the load answers 'is not in this player' at once
+# and the case waits for `ready`, a wait of up to 60 s each (the 17 left need no song file: the transport on a fake source, the stream chunks)
+case: music player: the component starts the song, fills its runtime fields and sends the events
+case: music player: at full intensity the mixer output is the render of the song
+case: music player: intensity brings the layers in, a quantized section jump lands on the bar
+case: music player: a clip stinger starts on the bar line and ducks the music
+case: music player: a clip stinger has a higher priority than the default, so a full mixer replaces a sound for it
+case: music player: crossfading to another song keeps playing and reports the new one
+case: music player: a player of the next scene with the same song takes over without a restart
+case: music player: music_play with a start second begins that far into the song, even when it plays already
+case: music player: a song edited on disk is fetched again and the player crossfades to it in the section that sounds
+case: music player: a song that is not playing is read again from disk on the next play after a reload
+case: music player: an `auto` player plays the stems when the song has them; a live player stays live whatever the device
+case: music: a live render brings a `loudness: style` master to the style guide's music level
+case: music cache: past its budget it forgets the songs played longest ago that nothing plays
+case: music player: with a device thread the song loads on a job and the transport's commands mix without allocating
+case: music player: volume, loop, intensity and bus dropped while the device stalls are sent again
+case: music player: a player that lost its entity gets its last settings again after a stall
+case: music player: a queued crossfade shows as pendingSong / pendingSection / pendingAt until it starts, and the call says its frame
+case: music player: goToSection and setIntensity say the frame they land on; the applied intensity follows at that frame
+case: music player: crossfadeTo without a section starts the other song at its beginning, not at the component's startSection
+case: music player: a crossfade queued by the previous scene is dropped when the next scene's player takes the transport over
+case: music player: a crossfade that had started when the scene changed is adopted with its target song
+case: music player: crossfadeTo while the song still loads has no frame yet, and pendingSong says what waits
+case: music player: a song that fails to load is an error of the player, not a pending change
+case: music player: a player of the next scene that wants the target of a crossfade not started yet is not adopted
+case: music player: two intensity changes for the same boundary leave one, the last
+case: music player: crossfadeTo a song the transport refuses is an error that says why, and the player stops
+case: music cache: stats count the decoded stems of every cached song, exactly, and a song let go stops counting
+case: music player: streamed stems play the same as whole-decoded ones, section jumps and loops land on the same frames
+case: music player: import.music.stream decides which stems stream, `auto` from 20 seconds on, and the memory of each way
+case: music player: a player that asks for live renders the song live, with stem files there and whatever the device
+case: music player: a streamed song whose chunks are not decoded plays silence, is counted, and comes back when the service catches up
+case: music player: with a device thread a streamed song mixes without allocating, through jumps, a stinger and a crossfade
+case: music player: the callback, the game and the music service thread share a streamed song while it jumps
+case: music player: a jump with no quantize while the music service holds the stem lands on decoded chunks
+case: music player: the music keeps its window with no call of the game for longer than the look-ahead
+case: music player: a song the cache let go of while it plays keeps counting its underruns and its bytes
+case: music player: the music service thread follows the playhead while the game goes on, and shutdown joins it
+case: music player: auto plays live a song that changed after music.render, with the length unchanged
+# test_song_mixer.cpp: 2 of 24 cases
+case: soundfont: a track plays a preset from a project file at the calibrated level, in every form of the instrument
+case: soundfont: mistakes say which file, which track and how to fix them
+# test_streaming.cpp: 1 of 8 cases
+case: audio streaming: a streamed mp3 plays to its end like the same mp3 decoded whole
+
+# ---- engine script (engine/script/tests)
+# test_animation_script.cpp: 2 of 8 cases
+case: entity.animator: play, parameters, events and a state machine from scripts
+# test_mesh_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_mesh_script.cpp
+# test_music_script.cpp: 5 of 6 cases
+case: entity.music: the song starts, its beats and sections reach the script on the mixer's frames
+case: entity.music: the same project gives the same frames on every run
+case: entity.music: intensity, sections, stingers and stop
+case: entity.music: a call that cannot be made teaches
+case: entity.music: events of a player that is gone do not reach the next scene's script
+# test_nav_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_nav_script.cpp
+# test_playable_natives.cpp: 2 of 3 cases
+case: script natives by feature: the playable profile throws the teaching error, the 2D natives work
+case: script natives by feature: the full profile keeps the real natives
+# test_script.cpp: 15 of 103 cases
+case: tests: fresh modules, empty memory storage and session per test file; real save untouched
+case: tests: game.setStorageText drives the damaged-save path
+case: storage: setAsync encrypts (and compresses) off the frame; the secret never shows in game.project
+case: storage: setAsync writes the file off the frame and resolves
+case: particles, ui.measureText and raycast options without a renderer
+case: ui.textScale: every test file starts at 1, and the game's value comes back after the run
+case: physics.shapeCast sweeps a 2D shape, honours the raycast options and teaches on bad shapes
+case: physics.moveCharacter walks a CharacterController3D, reads its fields and teaches when it is missing
+case: game.loadJson, touch input and default host without scene JSON support
+case: audio.play at a position is attenuated and panned by the listener
+case: tests: game.audioLog and toContainPlayed assert which sounds played
+case: audio script API: persist, setVoiceVolume, musicLayers and setLayer
+case: audio script API: bus effects and snapshots
+case: gamepad: game.on(gamepadConnected / gamepadDisconnected) reports slot, id, name and type
+case: gamepad: game.gamepad drives bound actions, input.gamepad reads pads, errors teach
+# test_trusted_code.cpp: 1 of 30 cases
+case: project trust: mesh.save and ui.speak are refused to the code of an untrusted tool, written and said for a trusted one
+# test_video_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: test_video_script.cpp
+
+# ---- engine runtime (engine/runtime/tests)
+# apple_backend_tests.cpp: 2 of 3 cases
+case: apple backend: the plugin registers the backend 'apple' with Game Center, StoreKit and iCloud
+case: apple backend: every request is answered once and in time, and each refusal says what to set up
+# audio_occlusion_tests.cpp: 6 of 7 cases
+case: audio occlusion probe: a 3D collider between the listener and the source blocks, beside it does not
+case: audio occlusion probe: the mask picks the layers that block
+case: audio occlusion probe: triggers, the source and the listener (and their children) never block
+case: audio occlusion probe: a disabled collider and a removed one let the sound through
+case: audio occlusion probe: a foreign collider around the listener lets the sound out, around the source it blocks
+case: audio occlusion probe: a listener with many colliders in its hierarchy does not hide a wall behind them
+# background_load_tests.cpp: 2 of 17 cases
+case: background load: scene.preload in a script, then scene.load reads nothing; the files go at the second load
+case: background load: one engine's cancel keeps the files another engine read ahead
+# camera_tags_pointer_tests.cpp: 1 of 4 cases
+case: camera tags pointer: the page camera's mask decides what the mesh passes the pointer to
+# click_render_target_tests.cpp: 7 of 8 cases
+case: game.click {position} over a mesh that shows a page reports the widget it reached and how
+case: game.click names the widget a click removes in the frame the button went down
+case: game.click {id} of a widget that only a page shows goes through the mesh
+case: game.click {id} finds a free place of the widget when a mesh in front covers part of it
+case: game.click {id} says why a widget on a page cannot be clicked
+case: render.pick names the widget through the mesh and says via
+case: game.click by id from a JavaScript test reaches a widget a page shows
+# command_capabilities_tests.cpp: 5 of 6 cases
+case: capabilities: every command of the runtime declares them, and readOnly agrees
+case: capabilities: the editor's Play gets the same set as the player
+case: capabilities: the path of game.screenshot needs writeProject and stays inside the project
+case: capabilities: every command that writes a caller's path confines it (M92.2b2)
+# command_features_tests.cpp: 1 of 3 cases
+case: command features: every name of the table is a command of the full engine, and the table has no duplicates
+# compute_commands_tests.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: compute_commands_tests.cpp
+# drag_tests.cpp: the playable profile has no development commands
+file: drag_tests.cpp
+# floating_origin_tests.cpp: 7 of 8 cases
+case: floating origin engine: the camera past the threshold rebases once, the script hears one originShifted
+case: floating origin engine: a running tween of a root's position keeps its way across a rebase
+case: floating origin engine: a rebase by command between two steps never lets a tween write the old position
+case: floating origin engine: world.origin, world.rebase and world.absolute_position
+case: floating origin engine: world.rebase fails with a hint when the project does not enable it
+case: floating origin engine: two identical runs rebase identically
+case: floating origin engine: the running scene saves its origin and loads it back
+# input_recorder_tests.cpp: 1 of 13 cases
+case: input.record: start, stop returns the replay, path writes it, stop without start teaches
+# jobs_engine_tests.cpp: 1 of 9 cases
+case: jobs engine: a physics-heavy scene gives the same state hash for hundreds of frames, inline and on 1, 3 and 8 threads
+# music_commands_tests.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: music_commands_tests.cpp
+# pack_tests.cpp: 1 of 5 cases
+case: pack: an Engine runs the game from a mounted pack for some frames
+# platform_backend_tests.cpp: 9 of 12 cases
+case: platform backend choice: an Engine without a store plugin
+case: ownership gate in the engine: a nonce for the backend only with a validator and outside the replay child
+case: platform plugin: a backend answers later from its frame callback and emits events
+case: platform plugin: rejections, other threads, bad answers and late answers
+case: platform plugin: two backend plugins need platform.backend to choose
+case: platform plugin: add_backend refuses what it cannot use, and says why
+case: platform plugin: a version 1 plugin keeps working next to the new API
+case: platform plugin: an ads plugin gets ads.*, the store plugin the rest, and the age reaches it
+case: platform plugin: development runs keep the fake even when the game has an ads plugin
+# play_auto_tests.cpp: 6 of 28 cases
+case: play.auto: the hook plays and ends the run, and the session is a play session
+case: play.report: an automatic session lists its marks and phases, and phase and mark are not combined
+case: play.auto: a project folder with accents gives UTF-8 paths that exist and a result that dumps
+case: play.auto: pictures per phase and at the end, the cap of 40, and play.report {phase} shows one (needs a graphics device)
+case: play.auto closeUps: a crop of every character on screen, in the same order and place every run
+case: play.auto closeUps: a 3D character in front of a perspective camera gets a crop, one behind it none
+# play_session_tests.cpp: 1 of 3 cases
+case: play.sessions and play.report read the session folders
+# plugins_tests.cpp: 10 of 13 cases
+case: plugins: a TextField a gamepad focuses is offered to the plugin's keyboard, and submit_text fills it
+case: plugins: a plugin's functions and commands reach scripts and the command registry
+case: plugins: read_project_json reads a JSON pointer of the running game's factoria.json, bounded and read only
+case: plugins: request_quit ends an exported game before it starts, and is only logged anywhere else
+case: plugins: a plugin that asks to quit outside its entry point is refused
+case: plugins: a project that is not trusted opens none of its plugins and says how to trust it
+case: plugins: a library the trust check did not read is not opened
+case: plugins: a plugin built against ABI version 5 keeps working on this host
+case: plugins: after a plugin ended an exported game the plugins after it are not initialised
+case: plugins: a headless run of a game a plugin ended exits with the plugin's code
+# postprocess_commands_tests.cpp: 1 of 15 cases
+case: render.material_cost teaches its errors and answers with the renderer's own report
+# preload_tests.cpp: 1 of 2 cases
+case: preload: scene.load of a preloaded scene reads no file
+# render_target_pointer_tests.cpp: 5 of 6 cases
+case: render target pointer: a flat quad gives hover, click and slider drag by its UV
+case: render target pointer: a curved, stretched cylinder gives the same by its UV
+case: render target pointer: a procedural quad gives hover, click and slider drag by its UV
+case: render target pointer: a procedural page that is bent and moved by mesh.update is hit where it is now
+case: render target pointer: a procedural mesh shows the target through a submesh material, and a destroyed mesh is reported
+# rich_text_tests.cpp: 1 of 2 cases
+case: rich text: a JavaScript test measures a Button label with an icon run and checks the markup
+# runtime_tests.cpp: 9 of 45 cases
+case: engine: built-in commands (scene editing, state filters, screenshot)
+case: engine: physics.raycast takes mask, ignore and ignoreTriggers like physics.shape_cast, in 2D and 3D
+case: engine: screenshot scale draws the same frame natively larger
+case: engine: the PostProcess colour filter is part of the frame, game.screenshot simulate only changes the saved file
+case: engine: scene.reload re-imports edited scripts, clears script errors and re-reads factoria.json input actions
+case: engine: Animator advances in the fixed step, sends clip events to scripts and honours game.paused
+case: engine: render scale, device fields and render stats of a fixture scene in a script test
+case: render.captureTexture: pixels of the screenshot, a PNG round trip through storage, and a Sprite that draws it
+case: engine: project.test and project tools follow EngineConfig::projectTrusted
+# settle_tests.cpp: the playable profile has no development commands
+file: settle_tests.cpp
+# shot_tests.cpp: 8 of 13 cases
+case: game.screenshot: region and zoom give round(w * zoom) x round(h * zoom), sharp up to 4x and blocky above
+case: game.screenshot: without path the picture is temporary, with path it is kept, and an old one is pruned at init
+case: game.screenshot: a filmstrip steps the game and lays the captures out in a labelled grid
+case: render.inspect: a luminance profile along a line lists the hard steps
+case: render.gi_grid: empty without a RealtimeGI, lists a grid with its probes and says no renderer
+case: render.probes: empty without probes, lists a ReflectionProbe with its tile, and says no renderer
+case: render.probe_refresh: an on-demand probe captures again when asked, and the errors say what to do
+case: render.pick: lists what draws a pixel, topmost first
+# timeline_commands_tests.cpp: 2 of 15 cases
+case: timeline: a play from and a seek into a song music item start the song at that position
+case: timeline: a song that is missing when the music item starts is tried again by the next step, not given up
+# tooltip_tests.cpp: 2 of 3 cases
+case: tooltips: JavaScript tests for the delay, placement, showTooltip, functions and touch
+case: ui.check_layout reports a tooltip that cannot fit the screen
+# ui_tests.cpp: 6 of 20 cases
+case: ui.mirrorRtl: on by default, factoria.json and ui.set_mirror_rtl turn it off, a script reads and sets it, a test file starts from it
+case: project: ui.scale is the interface scale a run starts with, it validates, and a test file starts from it
+case: ui: a menu is driven by gamepad taps from a JavaScript test
+case: Interactable: a world-space menu of plain entities is played with the pointer, the keyboard and game.click
+case: on-screen gamepad: a JavaScript test plays the pad actions with two fingers
+case: ui.force_touch shows the touch controls on a desktop, survives a key press, and game.findByTag is in factoria:test
+# upscaler_commands_tests.cpp: 8 of 26 cases
+case: rayReconstruction: only a project that starts in dlss or auto asks for the plugin, and one that asked in another mode is told
+case: rayReconstruction: the project's key, the command, the script and render.supports agree
+case: render.upscaler: a quality below native draws the game smaller with the upscale stage on, temporal says so, native undoes it
+case: graphics.preset: applies a preset, reports what changed, and reads with no arguments
+case: graphics.detect: a valid preset, the GPU, a bounded benchmark, and nothing changed
+case: game.graphics: a script reads, sets and detects, and a wrong name throws with a hint
+case: render.upscaler spatial changes the size drawn and the effective mode; pixel perfect keeps stretch
+case: render.upscaler: a vendor mode with no SDK usable reports the mode asked and draws as the next best; render.supports says why
+# video_player_tests.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
+file: video_player_tests.cpp
+# world_capture_tests.cpp: 1 of 4 cases
+case: render.captureTexture({ entity | rect, scale }) from a script
+# world_m75_tests.cpp: 1 of 3 cases
+case: world.* streaming commands: registered, documented, and built (not stubs)
+# world_streaming_tests.cpp: the playable profile has no terrain, foliage and big-world streaming
+file: world_streaming_tests.cpp

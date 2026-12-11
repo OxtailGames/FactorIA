@@ -59,6 +59,11 @@ not an error: the check passes with status `no_baseline`, and its result carries
 under `runners`. `{"requireBaseline":true}` makes it fail instead (error `perf_no_baseline`, with the same entry), so a CI
 job cannot pass without checking anything; the engine's own CI does this.
 
+The `_perf` tests of the playable tree (`ctest -L playable`, the Linux job `linux-playable` that builds the small player's
+profile; docs/design/BUILDING_TESTS.md, "The playable tree", repository only, not in the binary) run on the same `linux-gcc-llvmpipe` runner id as the full
+tree, so they compare against the full tree's baselines with the same exact counters (`drawCalls`, `entities`, ...): a 2D
+game must draw the same in the small player, and a counter that differs there is a bug of the profile, not a baseline to refresh.
+
 ## Budget file
 
 ```json

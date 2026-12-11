@@ -89,6 +89,34 @@ std::vector<std::string> TypeRegistry::names() const {
 
 std::string TypeRegistry::suggest(std::string_view unknownName) const { return closest_match(unknownName, names()); }
 
+void TypeRegistry::mark_unavailable(std::string_view name, Feature feature) {
+    if (name.empty() || find(name)) return;
+    for (const Unavailable& u : unavailable_)
+        if (u.name == name) return;
+    unavailable_.push_back({std::string(name), feature});
+}
+
+bool TypeRegistry::unmark_unavailable(std::string_view name) {
+    for (auto it = unavailable_.begin(); it != unavailable_.end(); ++it)
+        if (it->name == name) {
+            unavailable_.erase(it);
+            return true;
+        }
+    return false;
+}
+
+std::optional<TypeRegistry::Unavailable> TypeRegistry::find_unavailable(std::string_view name) const {
+    for (const Unavailable& u : unavailable_)
+        if (u.name == name) return u;
+    for (const Unavailable& u : unavailable_)
+        if (iequals(u.name, name)) return u;
+    return std::nullopt;
+}
+
+void TypeRegistry::mark_all_unavailable(Feature feature, std::initializer_list<std::string_view> names) {
+    for (std::string_view n : names) mark_unavailable(n, feature);
+}
+
 Json TypeRegistry::describe_all() const {
     Json arr = Json::array();
     for (const auto& t : types_) arr.push_back(type_describe(*t));

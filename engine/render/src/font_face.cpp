@@ -116,7 +116,10 @@ std::unique_ptr<FontFace> load_font_face(const std::string& keyIn) {
                          font);  // the load trace's read and parse time (fa/core/load_trace.h); free without one
     auto init_builtin = [&](const char* name) {
         for (const auto& file : fa_render_fonts::files()) {
-            if (file.path == name) {
+            // The path is relative to assets/fonts: "web/DejaVuSans.ttf" is the cut-down copy of the web player built for size.
+            const std::string_view path = file.path;
+            const std::size_t slash = path.rfind('/');
+            if (path.substr(slash == std::string_view::npos ? 0 : slash + 1) == name) {
                 f->data = reinterpret_cast<const unsigned char*>(file.data.data());
                 f->size = file.data.size();
                 return true;

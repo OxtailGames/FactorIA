@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "compute_internal.h"
@@ -553,6 +554,14 @@ void Compute::detach() {
 
 bool Compute::available(std::string* why) const {
     State& s = *s_;
+    // ComputeShaders (M89): the slim player attaches no compute state (Renderer::init), so say why instead of "not running".
+    if (!feature_on(player_features(), Feature::ComputeShaders)) {
+        if (why)
+            *why = feature_unavailable_error("compute.*", Feature::ComputeShaders,
+                                             "the compute calls and the materials with \"buffers\"")
+                       .to_string();
+        return false;
+    }
     if (!s.gpu || !s.assets || !s.gpu->has_device()) {
         if (why) *why = "compute: the renderer is not running (no graphics: graphics=false, or before init)";
         return false;

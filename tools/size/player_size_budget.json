@@ -399,28 +399,78 @@
           "strip": "none"
         }
       ],
-      "maxBytes": 23475318,
-      "baselineBytes": 21341198,
-      "note": "No link map (wasm-ld's is not asked for): the per-library numbers are the sizes of the archives the player links (player/player_libs-Release.txt, written with FA_PLAYER_LINK_MAP=ON).",
+      "maxBytes": 23329403,
+      "baselineBytes": 21208548,
+      "note": "No `map` is named for this entry: the per-library numbers are the sizes of the archives the player links (player/player_libs-Release.txt, written with FA_PLAYER_LINK_MAP=ON). The link now also writes wasm-ld's map (web-playable reads it).",
       "baselineLibraries": {
-        "fa_render": 28210796,
-        "fa_scene": 28049234,
-        "fa_runtime": 11927810,
-        "fa_core": 7864192,
-        "fa_audio": 6737682,
-        "fa_script": 5296038,
-        "fa_platform": 3307740,
-        "fa_physics": 2842760,
+        "fa_scene": 29539124,
+        "fa_render": 26766538,
+        "fa_runtime": 12493916,
+        "fa_core": 8180520,
+        "fa_audio": 6921632,
+        "fa_script": 5337398,
+        "fa_platform": 3307986,
+        "fa_physics": 2842892,
         "fa_services": 2672548,
-        "fa_ui": 1484332,
+        "fa_ui": 1486630,
         "fa_ext_basisu_transcoder": 1458368,
         "fa_ext_quickjs": 1305872,
         "fa_ext_manifold": 1302330,
         "fa_ext_harfbuzz": 967924,
         "fa_ext_box2d": 483812,
-        "fa_ext_xatlas": 286568,
+        "fa_ext_xatlas": 286586,
         "fa_ext_meshoptimizer": 206644,
         "fa_ext_sheenbidi": 114796
+      }
+    },
+    "web-playable-wasm": {
+      "description": "factoria_player.js + factoria_player.wasm of the small web player for playable ads: preset web-playable (Emscripten, -Oz and wasm-opt -Oz, Closure on the glue), uncompressed, built with the profile fixed to 'playable' (FA_PLAYER_PROFILE=playable, core/features.h: no 3D, ray tracing, upscalers, 3D physics, compute or custom shaders, KTX2, complex text, generative audio, MP3, video, dev commands or platform services) and without the data a web player never uses (ray tracing kernels, a Latin-only font, api.json). What a game loses by it: docs/exporting/EXPORTING_PLAYABLE.md. Measured by ci.yml (job web-playable).",
+      "kind": "binary",
+      "preset": "web-playable",
+      "files": [
+        {
+          "path": "player/factoria_player.js",
+          "strip": "none"
+        },
+        {
+          "path": "player/factoria_player.wasm",
+          "strip": "none"
+        }
+      ],
+      "map": "player/factoria_player.map",
+      "maxBytes": 9022059,
+      "note": "The per-library numbers are wasm-ld's map: what the linker placed, before wasm-opt shrinks the code (about 1.4x the code in the file), so they show shares, not bytes of the file.",
+      "baselineBytes": 8201871,
+      "baselineLibraries": {
+        "fa_render": 2050997,
+        "fa_scene": 1610748,
+        "fa_runtime": 1182563,
+        "fa_script": 1089461,
+        "(linker)": 863488,
+        "fa_core": 787105,
+        "fa_ext_quickjs": 541460,
+        "fa_audio": 391281,
+        "fa_platform": 388342,
+        "fa_services": 359613,
+        "fa_ext_harfbuzz": 348754,
+        "c++-legacyexcept": 304576,
+        "fa_physics": 150580,
+        "fa_ext_box2d": 148191,
+        "fa_ui": 143104,
+        "fa_ext_xatlas": 99376,
+        "c": 72588,
+        "fa_ext_sheenbidi": 28254,
+        "(objects)": 19701,
+        "dlmalloc": 10959,
+        "c++abi-legacyexcept": 10934,
+        "clang_rt.builtins-legacysjlj": 9128,
+        "fa_ext_meshoptimizer": 6208,
+        "c_optz": 3183,
+        "fa_ext_basisu_transcoder": 1526,
+        "unwind-legacyexcept": 93,
+        "GL-webgl2-getprocaddr": 60,
+        "noexit": 5,
+        "stubs": 5
       }
     }
   }

@@ -32,6 +32,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "linux-playable",
+      "displayName": "Linux x64, Release, profile fixed to the small player of playable ads (FA_PLAYER_PROFILE=playable) with the tests that run in it (ctest -L playable); no editor",
+      "inherits": "linux-release",
+      "cacheVariables": { "FA_PLAYER_PROFILE": "playable", "FA_BUILD_EDITOR": "OFF" }
+    },
+    {
       "name": "linux-sniper",
       "displayName": "Linux x64, Release, static libstdc++ (built inside the Steam Runtime sniper SDK by scripts/build-sniper.sh)",
       "inherits": "linux-release",
@@ -189,12 +195,24 @@
       "displayName": "Web (WebAssembly, WebGL2), Emscripten, Release; needs EMSDK (the emsdk folder, activated)",
       "inherits": "web-debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "web-playable",
+      "displayName": "Web (WebAssembly, WebGL2), Emscripten, Release built for size (-Oz, wasm-opt -Oz): the small player of playable ads; needs EMSDK",
+      "inherits": "web-release",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-Oz -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELEASE": "-Oz -DNDEBUG",
+        "FA_WEB_SIZE": "ON",
+        "FA_PLAYER_PROFILE": "playable"
+      }
     }
   ],
 
   "buildPresets": [
     { "name": "linux-debug",        "configurePreset": "linux-debug",        "configuration": "Debug" },
     { "name": "linux-release",      "configurePreset": "linux-release",      "configuration": "Release" },
+    { "name": "linux-playable",     "configurePreset": "linux-playable",     "configuration": "Release" },
     { "name": "linux-sniper",       "configurePreset": "linux-sniper",       "configuration": "Release" },
     { "name": "linux-asan",         "configurePreset": "linux-asan",         "configuration": "Debug" },
     { "name": "linux-tsan",         "configurePreset": "linux-tsan",         "configuration": "Debug" },
@@ -209,12 +227,14 @@
     { "name": "android-arm64",      "configurePreset": "android-arm64" },
     { "name": "android-x86_64",     "configurePreset": "android-x86_64" },
     { "name": "web-debug",          "configurePreset": "web-debug" },
-    { "name": "web-release",        "configurePreset": "web-release" }
+    { "name": "web-release",        "configurePreset": "web-release" },
+    { "name": "web-playable",       "configurePreset": "web-playable" }
   ],
 
   "testPresets": [
     { "name": "linux-debug",         "configurePreset": "linux-debug",         "configuration": "Debug",   "output": { "outputOnFailure": true } },
     { "name": "linux-release",       "configurePreset": "linux-release",       "configuration": "Release", "output": { "outputOnFailure": true } },
+    { "name": "linux-playable",     "configurePreset": "linux-playable",      "configuration": "Release", "output": { "outputOnFailure": true }, "filter": { "include": { "label": "playable" } } },
     { "name": "linux-asan",          "configurePreset": "linux-asan",          "configuration": "Debug",   "output": { "outputOnFailure": true } },
     { "name": "linux-tsan",          "configurePreset": "linux-tsan",          "configuration": "Debug",   "output": { "outputOnFailure": true } },
     { "name": "macos-debug",         "configurePreset": "macos-debug",         "configuration": "Debug",   "output": { "outputOnFailure": true } },

@@ -5,7 +5,7 @@ if(POLICY CMP0141)
 endif()
 
 project(FactorIA
-    VERSION 0.54.0
+    VERSION 0.55.0
     DESCRIPTION "AI-native 2D/3D game engine"
     LANGUAGES C CXX)
 
@@ -68,6 +68,10 @@ option(FA_WARNINGS_AS_ERRORS "Treat engine warnings as errors"              OFF)
 # The CI jobs that measure the player (scripts/player-size.sh, docs/design/BUILDING_RELEASE.md "Player size budgets") turn it on: the player's
 # link writes a map next to it and the list of the archives it links, so the report says what each library adds.
 option(FA_PLAYER_LINK_MAP "Write the player's link map and the list of archives it links (player size report)" OFF)
+# The web player built for size (preset web-playable): wasm-opt for size comes from the -Oz of the preset; this option adds what
+# the preset's compile flags cannot: Closure on the JS glue (player/CMakeLists.txt) and the data a size-minded web player does without
+# (the font cut down to Latin in engine/render/CMakeLists.txt, no api.json in engine/script/CMakeLists.txt). Only read by a web build.
+option(FA_WEB_SIZE "Web player: Closure on the JS glue, a Latin-only font, no script API description (preset web-playable)" OFF)
 # ctest runs every test with the "Windows file rules" emulation of fa::fs (docs/design/BUILDING_TESTS.md, "Windows file rules in tests"):
 # macOS and Linux then find the file bugs that only Windows had (a replace of a file another thread has open, a file time
 # that moves in 15.6 ms steps). OFF registers the tests without it; one run: `FA_FS_WINDOWS_RULES=0 ctest ...`.
@@ -154,6 +158,10 @@ endforeach()
 # Before the first add_subdirectory: the flags reach every target, external/ included.
 include(FactoriaSanitize)
 
+# ---- feature profile (FA_PLAYER_PROFILE; docs/design/ARCHITECTURE_CORE.md, "Feature profiles") ----------------------------------
+# Also before the first add_subdirectory: a playable tree defines FA_FEATURES_FIXED for every target, so no module is built with another profile.
+include(FactoriaFeatures)
+
 # ---- third party ------------------------------------------------------------
 find_package(Threads REQUIRED)
 add_subdirectory(external)
@@ -237,4 +245,13 @@ if(FA_BUILD_TESTS)
                 "-DGEN=${CMAKE_GENERATOR}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
                 -P ${FA_ROOT}/cmake/tests/check_not_linked_test.cmake)
     set_tests_properties(cmake_check_not_linked PROPERTIES TIMEOUT 120 LABELS "size")
+endif()
+
+# The tests that run in a tree built with FA_PLAYER_PROFILE=playable (preset linux-playable, `ctest -L playable`; the CI job
+# linux-playable): the module suites that do not need a window or a GPU, with the cases of cmake/playable_skip.txt left out by
+# cmake/doctest_main.cpp, and the example games that need no 3D or 3D physics. A test that opens a window, needs a
+# graphics API (render, render_*), the editor or the full set of tools (tooling_*, cli_*) is not here: the full tree runs it.
+# docs/design/BUILDING_TESTS.md, "The playable tree".
+if(FA_BUILD_TESTS AND FA_PLAYER_PROFILE STREQUAL "playable")
+    include(PlayableTests)
 endif()

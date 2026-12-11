@@ -9,13 +9,16 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
+#include <span>
 #include <sstream>
 
 #include "fa/audio/audio.h"
 #include "fa/audio/sfx.h"
 #include "fa/core/crypto.h"
 #include "fa/core/deprecation.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/js_capability_scan.h"
@@ -49,6 +52,7 @@
 #include "fa/scene/autotile.h"
 #include "fa/scene/tilemap.h"
 #include "fa/ui/ui.h"
+#include "fa/script/native_features.h"
 #include "debugger_internal.h"
 #include "script_internal.h"
 
@@ -194,6 +198,14 @@ const TypeInfo* find_type(JSContext* ctx, const std::string& name, JSValue* exc)
                     "warning shows once)");
     }
     if (!t) {
+        // A component the player's profile left out (a RigidBody3D in the small player) exists in the full player: say that it is
+        // not in this one, with the same words as the scene loader, and do not suggest a similar name.
+        if (const auto gone = reg.find_unavailable(name)) {
+            *exc = throw_err(ctx, feature_unavailable_error(gone->name, gone->feature,
+                                                            "the script call that names the component '" + name + "'")
+                                      .to_string());
+            return nullptr;
+        }
         const std::string sug = reg.suggest(name);
         // The closest names by edit distance (case-insensitive), nearest first, so a wrong guess still shows where to look.
         std::vector<std::pair<std::size_t, std::string>> ranked;
@@ -1730,7 +1742,7 @@ NATIVE(isTouching) {  // (entity, x, y, z, tolerance)
     Vec3 d{static_cast<float>(arg_num(ctx, argc, argv, 1)), static_cast<float>(arg_num(ctx, argc, argv, 2)),
            static_cast<float>(arg_num(ctx, argc, argv, 3))};
     Physics& ph = I->host->physics();
-    if (W.get<RigidBody3D>(e) || W.get<Collider3D>(e))
+    if (feature_on(player_features(), Feature::Physics3D) && (W.get<RigidBody3D>(e) || W.get<Collider3D>(e)))
         return JS_NewBool(ctx, ph.is_touching3d(W, e, d, static_cast<float>(arg_num(ctx, argc, argv, 4, 0.05))));
     return JS_NewBool(ctx, ph.is_touching2d(W, e, {d.x, d.y}, static_cast<float>(arg_num(ctx, argc, argv, 4, 2.0))));
 }
@@ -2767,7 +2779,12 @@ NATIVE(hasComp) {
     SETUP;
     ENTITY(e, 0);
     JSValue exc = JS_UNDEFINED;
-    const TypeInfo* t = find_type(ctx, arg_str(ctx, argc, argv, 1), &exc);
+    const std::string name = arg_str(ctx, argc, argv, 1);
+    // A component the player's profile left out (RigidBody3D in the small player): no entity has it, so the answer is false.
+    // Not a mistake of the script: entity.isTouching() asks for the 3D bodies of every entity, and a game may check for them too.
+    if (const TypeRegistry& reg = TypeRegistry::global(); !reg.find(name) && reg.find_unavailable(name))
+        return JS_FALSE;
+    const TypeInfo* t = find_type(ctx, name, &exc);
     if (!t) return exc;
     return JS_NewBool(ctx, W.get(e, *t) != nullptr);
 }
@@ -3708,6 +3725,18 @@ NATIVE(inVibrate) {  // (seconds)
     return JS_UNDEFINED;
 }
 
+NATIVE(playableEnd) {  // (won)
+    SETUP;
+    I->host->input().request_playable_end(JS_ToBool(ctx, argv[0]) != 0);
+    return JS_UNDEFINED;
+}
+
+NATIVE(playableInstall) {
+    SETUP;
+    I->host->input().request_playable_install();
+    return JS_UNDEFINED;
+}
+
 NATIVE(inRumble) {  // (pad, low, high, seconds)
     SETUP;
     auto r = make_rumble_request("input.rumble", arg_num(ctx, argc, argv, 0, -1), arg_num(ctx, argc, argv, 1, 0),
@@ -3880,6 +3909,18 @@ NATIVE(testRumbleState) {  // (pad): what the motors do now
     if (!pad_index(ctx, argc, argv, 0, i, exc)) return exc;
     const RumbleState st = I->host->input().rumble_state(i);
     return I->from_json(Json::object({{"low", st.low}, {"high", st.high}, {"seconds", st.remaining}}));
+}
+
+NATIVE(testPlayableEvents) {
+    SETUP;
+    Json list = Json::array();
+    for (const Input::PlayableEvent& e : I->host->input().playable_events()) {
+        if (e.kind == Input::PlayableEventKind::Install)
+            list.push_back(Json::object({{"kind", "install"}}));
+        else
+            list.push_back(Json::object({{"kind", "end"}, {"result", e.won ? "won" : "lost"}}));
+    }
+    return I->from_json(list);
 }
 
 NATIVE(testVibrations) {
@@ -4712,7 +4753,8 @@ NATIVE(physicsApply) {  // (kind 0 impulse|1 force|2 velocity, entity, x, y, z)
         ph.set_velocity(W, e, v);
         // keep the mirrored component field in sync so the next physics step does not overwrite it
         if (auto* rb = W.get<RigidBody2D>(e)) rb->velocity = {v.x, v.y};
-        if (auto* rb3 = W.get<RigidBody3D>(e)) rb3->velocity = v;
+        if (feature_on(player_features(), Feature::Physics3D))
+            if (auto* rb3 = W.get<RigidBody3D>(e)) rb3->velocity = v;
     }
     return JS_UNDEFINED;
 }
@@ -6539,6 +6581,8 @@ const Reg kRegs[] = {
     R(windowSet, 3),
     R(testText, 1),
     R(inVibrate, 1),
+    R(playableEnd, 1),
+    R(playableInstall, 0),
     R(inRumble, 4),
     R(inStopRumble, 1),
     R(inPadCanRumble, 1),
@@ -6558,6 +6602,7 @@ const Reg kRegs[] = {
     R(clipboardReset, 0),
     R(testSystemLanguages, 1),
     R(testVibrations, 0),
+    R(testPlayableEvents, 0),
     R(testRumbles, 0),
     R(testRumbleState, 1),
     R(inKeyEvent, 2),
@@ -6591,12 +6636,7 @@ const Reg kRegs[] = {
     R(audioSnapshots, 0),
     R(audioFxReset, 0),
     R(raycast2d, 7),
-    R(raycast3d, 10),
     R(raycast2dAll, 8),
-    R(raycast3dAll, 11),
-    R(navFindPath, 1),
-    R(navFindPaths, 1),
-    R(navBake, 1),
     R(navFindTilePath, 1),
     R(navFindTilePaths, 1),
     R(navGridPaths, 3),
@@ -6612,7 +6652,6 @@ const Reg kRegs[] = {
     R(navFlowPath, 3),
     R(tileVersion, 1),
     R(shapeCast2d, 8),
-    R(shapeCast3d, 10),
     R(isTouching, 5),
     R(particlesBurst, 2),
     R(animCall, 4),
@@ -6668,15 +6707,7 @@ const Reg kRegs[] = {
     R(uiAim, 1),
     R(overlapCircle, 4),
     R(overlapBox, 5),
-    R(overlapSphere, 5),
     R(physicsApply, 5),
-    R(moveCharacter, 4),
-    R(meshCreate, 2),
-    R(meshUpdate, 3),
-    R(meshDestroy, 1),
-    R(meshInfo, 1),
-    R(meshList, 0),
-    R(meshSave, 2),
     R(cameraMain, 0),
     R(cameraAll, 0),
     R(cameraAt, 2),
@@ -6771,7 +6802,47 @@ const Reg kRegs[] = {
 };
 #undef R
 
+// The natives of a feature a profile can leave out. One macro per feature, one row per native: X(native, argc, api, Feature).
+// The real function of a row is named only by the array of its group below, and that array only by install_natives() under
+// feature_on(): in a build that fixes a profile without the feature the array, the n_<native> functions and everything only they
+// reach are dropped by the linker (a table of function pointers would keep them all alive), and the row still gives the stub its
+// name. A new native of a feature: add its row here, never to kRegs.
+#define FA_NATIVES_PHYSICS3D(X)                                                                                        \
+    X(raycast3d, 10, "physics.raycast3d()", Physics3D)                                                                 \
+    X(raycast3dAll, 11, "physics.raycast3dAll()", Physics3D)                                                           \
+    X(shapeCast3d, 10, "physics.shapeCast() with 3D vectors", Physics3D)                                               \
+    X(overlapSphere, 5, "physics.overlapSphere()", Physics3D)                                                          \
+    X(moveCharacter, 4, "physics.moveCharacter()", Physics3D)                                                          \
+    X(navFindPath, 1, "nav.findPath()", Physics3D)                                                                     \
+    X(navFindPaths, 1, "nav.findPaths()", Physics3D)                                                                   \
+    X(navBake, 1, "nav.bake()", Physics3D)
+#define FA_NATIVES_MESH3D(X)                                                                                           \
+    X(meshCreate, 2, "mesh.create()", Mesh3D)                                                                          \
+    X(meshUpdate, 3, "mesh.update()", Mesh3D)                                                                          \
+    X(meshDestroy, 1, "mesh.destroy()", Mesh3D)                                                                        \
+    X(meshInfo, 1, "mesh.info()", Mesh3D)                                                                              \
+    X(meshList, 0, "mesh.list()", Mesh3D)                                                                              \
+    X(meshSave, 2, "mesh.save()", Mesh3D)
+
+#define FA_NATIVE_REG(n, a, api, f) {#n, n_##n, a},
+const Reg kPhysics3dRegs[] = {FA_NATIVES_PHYSICS3D(FA_NATIVE_REG)};
+const Reg kMesh3dRegs[] = {FA_NATIVES_MESH3D(FA_NATIVE_REG)};
+#undef FA_NATIVE_REG
+
+#define FA_NATIVE_ROW(n, a, api, f) {#n, Feature::f, api},
+const ScriptNativeFeature kFeatureNatives[] = {FA_NATIVES_PHYSICS3D(FA_NATIVE_ROW) FA_NATIVES_MESH3D(FA_NATIVE_ROW)};
+#undef FA_NATIVE_ROW
+
+// What a native a profile left out does: it throws the teaching error. `magic` is the row of kFeatureNatives.
+JSValue n_feature_unavailable(JSContext* ctx, JSValueConst, int, JSValueConst*, int magic, JSValueConst*) {
+    const ScriptNativeFeature& row = kFeatureNatives[static_cast<std::size_t>(magic)];
+    const std::string api(row.api);
+    return throw_long(ctx, feature_unavailable_error(api, row.feature, "the call to " + api).to_string());
+}
+
 }  // namespace
+
+std::span<const ScriptNativeFeature> script_native_features() { return kFeatureNatives; }
 
 void Impl::install_natives(JSValue N) {
     JSRuntime* jsRuntime = JS_GetRuntime(ctx);
@@ -6782,6 +6853,18 @@ void Impl::install_natives(JSValue N) {
         JS_NewClass(jsRuntime, g_navHandleClass, &def);
     }
     for (const Reg& r : kRegs) JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    // The natives of a feature: the real ones when the profile has it, else one stub per name that throws the teaching error.
+    if (feature_on(player_features(), Feature::Physics3D))
+        for (const Reg& r : kPhysics3dRegs)
+            JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    if (feature_on(player_features(), Feature::Mesh3D))
+        for (const Reg& r : kMesh3dRegs) JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    for (std::size_t i = 0; i < std::size(kFeatureNatives); ++i) {
+        const ScriptNativeFeature& row = kFeatureNatives[i];
+        if (feature_on(player_features(), row.feature)) continue;
+        JSValue stub = JS_NewCFunctionData(ctx, n_feature_unavailable, 0, static_cast<int>(i), 0, nullptr);
+        JS_SetPropertyStr(ctx, N, std::string(row.native).c_str(), stub);
+    }
 }
 
 }  // namespace fa

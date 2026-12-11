@@ -50,6 +50,10 @@ Result<Gathered> gather(const std::string& meshName) {
                     "Only MeshRenderer.mesh values that are primitives (cube, sphere, plane, cylinder, capsule, cone, "
                     "quad) or "
                     "model files have lightmap UVs; a mesh made by a script (\"mesh:N\") does not.");
+            // Without Mesh3D the player has no glTF decoder (and draws no mesh to light).
+            if (!feature_on(player_features(), Feature::Mesh3D))
+                return feature_unavailable_error("Lightmap geometry of '" + meshName + "'", Feature::Mesh3D,
+                                                 "the model from the lightmapped meshes");
             const std::string path = fs::normalize(meshName);
             auto bytes = fs::read_bytes(path);
             if (!bytes)

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "dr_mp3.h"
 #include "dr_wav.h"
 #include "qoa.h"
@@ -344,9 +345,16 @@ std::unique_ptr<Decoder> open_decoder(const std::uint8_t* data, std::size_t size
                 "remove the metadata, e.g. `ffmpeg -i in.ogg -map_metadata -1 -c:a copy out.ogg`";
         else
             *error = "is not a valid OGG Vorbis file";
-    } else if (ext == ".mp3")
+    } else if (ext == ".mp3") {
+        if (!feature_on(player_features(), Feature::Mp3)) {
+            // The caller puts the clip's name before this text: the shared wording (features.h) without its own name.
+            const Error e =
+                feature_unavailable_error("", Feature::Mp3, "the .mp3 file (or convert it to .ogg or .wav)");
+            *error = e.message.substr(1) + " (hint: " + e.hint + ")";
+            return nullptr;
+        }
         d = opened<Mp3Decoder>(data, size, "is not a valid MP3 file", error);
-    else if (ext == ".qoa")
+    } else if (ext == ".qoa")
         d = opened<QoaDecoder>(data, size, "is not a valid QOA file", error);
     else {
         *error =

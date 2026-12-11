@@ -16,6 +16,7 @@
 #include "fa/tooling/project_keys.h"
 #include "fa/tooling/project_trust.h"
 #include "fa/tooling/play_auto.h"
+#include "fa/tooling/play_tune.h"
 #include "fa/tooling/play_best_window.h"
 #include "fa/tooling/play_to_test.h"
 #include "fa/tooling/agent_cost.h"
@@ -54,9 +55,11 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_crypto_commands(registry, scratchProject ? std::string() : projectDir);  // no project: the current folder
     register_ci_workflow_commands(registry, projectDir);
     register_menu_kit_commands(registry, projectDir);
+    register_upgrade_commands(registry, projectDir);
     register_graphics_settings_commands(registry, projectDir);
     register_perf_commands(registry, projectDir);
     register_play_auto_commands(registry, projectDir);
+    register_play_tune_commands(registry, projectDir);
     register_play_to_test_commands(registry, projectDir);
     register_play_best_window_commands(registry, projectDir);
     register_video_check_commands(registry, projectDir);

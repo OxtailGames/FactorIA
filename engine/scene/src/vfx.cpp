@@ -265,7 +265,12 @@ void parse_part(Parser& p, const Json& j, std::size_t index, VfxDoc& doc, std::s
                     part.light = *it;
                     if (part.light3d) {
                         Light scratch;
-                        if (auto r = object_patch_from_json(type_of_component<Light>(), &scratch, *it); !r)
+                        ensure_builtin_components();
+                        if (World::type_of_or_null<Light>() == nullptr)
+                            p.err(ptr + "/is3D",
+                                  "a 3D light needs the 3D feature, and this player's profile left it out",
+                                  "Remove \"is3D\" to make a Light2D, or build the player with the full profile.");
+                        else if (auto r = object_patch_from_json(type_of_component<Light>(), &scratch, *it); !r)
                             p.err(ptr + "/light", r.error().message, r.error().hint);
                     } else {
                         Light2D scratch;
@@ -769,7 +774,10 @@ void start_part(World& w, Entity e, Vfx& v, std::size_t index, const VfxHost& ho
         case VfxPartKind::Light: {
             Entity c = child();
             float base = 1.0f;
-            if (part.light3d) {
+            if (part.light3d && World::type_of_or_null<Light>() == nullptr) {
+                // The parser refused this document in a profile without 3D; a cached one just plays no light.
+                base = 0.0f;
+            } else if (part.light3d) {
                 auto& l = w.add<Light>(c);
                 l.type = LightType::Point;
                 (void)object_patch_from_json(type_of_component<Light>(), &l, part.light);

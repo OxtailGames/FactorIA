@@ -192,10 +192,11 @@ struct World {
     int sdkmanagerExit = 0;                        // the exit code of the package install
     std::string sdkmanagerOutput;                  // its stderr when it fails
     bool jdkBundle = true;                         // the JDK archive has Contents/Home (macOS) inside
-    bool unpackWeb = true;      // every package carries web/ (false: a release older than the web export)
-    bool unpackIosLibs = true;  // the macOS package carries mobile/ios (false: a broken release)
-    bool pinnedListed = true;   // Google's listing still has cmdline-tools;22.0 (false: only `latest`)
-    std::string sourceRoot;     // the checkout `setup webplayer` builds in (a temporary folder; "" = none)
+    bool unpackWeb = true;           // every package carries web/ (false: a release older than the web export)
+    bool unpackWebPlayable = false;  // the package also carries web-playable/ (the small player of playable ads)
+    bool unpackIosLibs = true;       // the macOS package carries mobile/ios (false: a broken release)
+    bool pinnedListed = true;        // Google's listing still has cmdline-tools;22.0 (false: only `latest`)
+    std::string sourceRoot;          // the checkout `setup webplayer` builds in (a temporary folder; "" = none)
     std::function<Result<ProcessResult>(const ProcessOptions&)>
         onOther;  // programs the world does not know (bash, emsdk)
     std::string jdkContent = std::string(400, 'J');
@@ -413,6 +414,10 @@ struct World {
             if (unpackWeb) {  // every package carries the web player
                 put(d / "FactorIA" / "web" / "factoria_player.js", "glue of " + name);
                 put(d / "FactorIA" / "web" / "factoria_player.wasm", "wasm of " + name);
+            }
+            if (unpackWeb && unpackWebPlayable) {
+                put(d / "FactorIA" / "web-playable" / "factoria_player.js", "small glue of " + name);
+                put(d / "FactorIA" / "web-playable" / "factoria_player.wasm", "small wasm of " + name);
             }
             if (name.find("macos") != std::string::npos && unpackIosLibs)
                 for (const char* sdk : {"iphoneos", "iphonesimulator"})
@@ -1241,6 +1246,65 @@ TEST_CASE("setup players: web comes from this machine's own package, only when a
     REQUIRE_MESSAGE(r2.ok, r2.error.message);
     CHECK(steps_of(r2.report) == "player-windows=installed web=installed");
     CHECK(w2.requested.size() == 2);  // the release, and one package for both
+}
+
+TEST_CASE(
+    "setup players: web brings web-playable/ along when the package has it, and drops a stale one when it has not") {
+    World w;
+    w.serve_release();
+    w.unpackWebPlayable = true;
+    SetupContext c = w.ctx("linux", "x64");
+    SetupInstallOptions o;
+    o.component = "players";
+    o.platforms = {"web"};
+    const SetupResult r = setup_install(o, c);
+    REQUIRE_MESSAGE(r.ok, r.error.message);
+    const stdfs::path small = w.h() / "players" / "0.1.3" / "web-playable";
+    CHECK(testing::read_all(small / "factoria_player.js") == "small glue of FactorIA-linux-x64.tar.gz");
+    CHECK(installed_player(c, "web-playable") == (small / "factoria_player.js").string());
+    CHECK(installed_player(c, "web") == (w.h() / "players" / "0.1.3" / "web" / "factoria_player.js").string());
+    bool listed = false;
+    for (const auto& [name, path] : r.report.paths)
+        listed = listed || (name == "web-playable" && path == small.string());
+    CHECK(listed);
+
+    // A forced install from a package without it removes the old folder: it would be of another build.
+    w.unpackWebPlayable = false;
+    o.force = true;
+    const SetupResult again = setup_install(o, c);
+    REQUIRE_MESSAGE(again.ok, again.error.message);
+    CHECK(installed_player(c, "web-playable").empty());
+    CHECK_FALSE(is_there(small));
+    CHECK_FALSE(installed_player(c, "web").empty());
+
+    // That install found no small player in its release: the next `--platforms web` is complete and downloads nothing...
+    o.force = false;
+    const std::size_t requested = w.requested.size();
+    CHECK(steps_of(setup_install(o, c).report) == "web=skipped");
+    CHECK(w.requested.size() == requested);
+    // ...but a web/ with neither web-playable/ nor that marker (installed by a factoria that did not know the small player) is
+    // not complete: the package is fetched again and brings it.
+    stdfs::remove(w.h() / "players" / "0.1.3" / "web" / ".no-web-playable");
+    w.unpackWebPlayable = true;
+    const SetupResult upgraded = setup_install(o, c);
+    REQUIRE_MESSAGE(upgraded.ok, upgraded.error.message);
+    CHECK(steps_of(upgraded.report) == "web=installed");
+    CHECK_FALSE(installed_player(c, "web-playable").empty());
+}
+
+TEST_CASE("setup players: playable is not a player to download, and the error says where the small player comes from") {
+    World w;
+    w.serve_release();
+    SetupContext c = w.ctx("linux", "x64");
+    SetupInstallOptions o;
+    o.component = "players";
+    o.platforms = {"playable"};
+    const SetupResult r = setup_install(o, c);
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.code == "invalid_argument");
+    CHECK(r.error.hint.find("--platforms web") != std::string::npos);
+    CHECK(r.error.hint.find("setup webplayer --platforms playable") != std::string::npos);
+    CHECK(w.requested.empty());
 }
 
 TEST_CASE("setup players: a package without web/ says the release is broken or too old") {
@@ -2397,9 +2461,9 @@ stdfs::path make_emsdk(const stdfs::path& dir, const std::string& version) {
     return dir;
 }
 
-// What the `web-release` build leaves behind: the player of `fingerprint`.
-void build_player(const World& w, const std::string& fingerprint) {
-    const stdfs::path dir = stdfs::path(w.sourceRoot) / "build" / "web-release" / "player";
+// What the `web-release` build (or `preset`) leaves behind: the player of `fingerprint`.
+void build_player(const World& w, const std::string& fingerprint, const std::string& preset = "web-release") {
+    const stdfs::path dir = stdfs::path(w.sourceRoot) / "build" / preset / "player";
     put(dir / "factoria_player.js", "glue");
     put(dir / "factoria_player.wasm", "wasm FA-BUILD-FINGERPRINT:" + fingerprint + ";");
 }
@@ -2485,6 +2549,67 @@ TEST_CASE("setup webplayer: a player of another commit is built again; an SDK of
     REQUIRE(r.report.warnings.size() == 1);
     CHECK(r.report.warnings[0].find("5.0.0") != std::string::npos);
     CHECK(r.report.warnings[0].find("6.0.10") != std::string::npos);
+}
+
+TEST_CASE(
+    "setup webplayer: the platform picks the preset, playable builds web-playable into build/web-playable/player") {
+    World w;
+    make_checkout(w);
+    make_emsdk(w.tmp.path / "user" / "emsdk", "6.0.10");  // ~/emsdk
+    SetupContext c = w.ctx();
+    std::vector<std::string> presets;
+    w.onOther = [&](const ProcessOptions& o) -> Result<ProcessResult> {
+        REQUIRE(o.argv.size() == 3);
+        const std::string preset =
+            o.argv[2].find("--preset web-playable") != std::string::npos ? "web-playable" : "web-release";
+        CHECK(o.argv[2].find("--build --preset " + preset) != std::string::npos);
+        presets.push_back(preset);
+        build_player(w, build_fingerprint(), preset);
+        ProcessResult r;
+        r.exitCode = 0;
+        return r;
+    };
+    SetupInstallOptions o;
+    o.component = "webplayer";
+
+    SUBCASE("playable alone leaves the full player alone") {
+        o.platforms = {"playable"};
+        const SetupResult r = setup_install(o, c);
+        REQUIRE_MESSAGE(r.ok, r.error.message);
+        CHECK(presets == std::vector<std::string>{"web-playable"});
+        CHECK(steps_of(r.report) == "emsdk=skipped web-playable-player=installed");
+        const stdfs::path dir = stdfs::path(w.sourceRoot) / "build" / "web-playable" / "player";
+        REQUIRE(r.report.paths.size() == 2);
+        CHECK(r.report.paths[0] == std::make_pair(std::string("playable-player"), dir.string()));
+        CHECK(is_there(dir / "factoria_player.wasm"));
+        CHECK_FALSE(is_there(stdfs::path(w.sourceRoot) / "build" / "web-release"));
+        CHECK(r.report.nextSteps[0].find("--platform playable") != std::string::npos);
+        // The status of the full player is unchanged (missing), and names the small one that is there.
+        const SetupComponent st = setup_status(c, "webplayer").components[0];
+        CHECK(st.state == "missing");
+        CHECK(!st.paths.empty());
+        // Built from this commit: not built again.
+        presets.clear();
+        const SetupResult again = setup_install(o, c);
+        REQUIRE_MESSAGE(again.ok, again.error.message);
+        CHECK(steps_of(again.report) == "web-playable-player=skipped");
+        CHECK(presets.empty());
+    }
+    SUBCASE("web and playable build both, one after the other") {
+        o.platforms = {"web", "playable", "WEB"};
+        const SetupResult r = setup_install(o, c);
+        REQUIRE_MESSAGE(r.ok, r.error.message);
+        CHECK(presets == std::vector<std::string>{"web-release", "web-playable"});
+        CHECK(steps_of(r.report) == "emsdk=skipped web-player=installed web-playable-player=installed");
+    }
+    SUBCASE("an unknown platform is refused before anything runs") {
+        o.platforms = {"playble"};
+        const SetupResult r = setup_install(o, c);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.code == "invalid_argument");
+        CHECK(r.error.hint.find("playable") != std::string::npos);
+        CHECK(presets.empty());
+    }
 }
 
 TEST_CASE("setup webplayer: without an SDK it fetches the pinned Emscripten into the checkout's .cache") {

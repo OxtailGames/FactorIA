@@ -303,7 +303,7 @@ void FontSet::warn_missing_glyphs(FontFace* f, const std::string& text, const st
                    "License): put its .ttf in assets/fonts/ and " +
                    project +
                    ". The built-in fonts cover Latin, Greek, Cyrillic, "
-                   "Hebrew and Arabic.";
+                   "Hebrew and Arabic (the small web player of a playable ad: Latin only).";
         else if (std::any_of(missing.begin(), missing.end(), is_emoji))
             hint = "Colour emoji fonts are not supported (only TrueType outlines): draw emoji as sprites.";
         else

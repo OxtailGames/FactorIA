@@ -6,6 +6,7 @@
 #include <cstring>
 #include <format>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "local_shadows.h"
@@ -276,7 +277,9 @@ std::vector<std::uint16_t> assemble_light_atlas(const LightAtlasLayout& layout,
                                                 const std::map<LightAtlasKey, std::vector<std::uint16_t>>& tiles) {
     const int width = kLightAtlasWidth;
     std::vector<std::uint16_t> atlas(std::size_t(width) * std::size_t(layout.height) * 4, 0);
-    bake_ltc_tables(atlas, width);
+    // The LTC tables (98 KB of data) are the area lights' shading: 3D lights only, which the slim player has none of (M89).
+    if (feature_on(player_features(), Feature::Mesh3D) && feature_on(player_features(), Feature::Lighting3D))
+        bake_ltc_tables(atlas, width);
     for (const auto& [key, rect] : layout.entries) {
         auto it = tiles.find(key);
         const std::vector<std::uint16_t> white =

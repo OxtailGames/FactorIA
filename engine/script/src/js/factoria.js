@@ -1697,6 +1697,18 @@
       N.clipboardSet(text);
     },
   };
+  // Playable ads: the page that wraps the game as an ad (`factoria export --platform playable`) shows its end card and opens the
+  // store; everywhere else (desktop, phones, a plain web page, tests) these calls only leave a record (game.playableEvents()).
+  const playableApi = {
+    // end(result): the game is over ("won" by default, or "lost"): the ad page shows its end card.
+    end(result = "won") {
+      if (result !== "won" && result !== "lost")
+        throw new Error(`playable.end(result) expects "won" or "lost", e.g. playable.end("won"), but got ${inspect(result)}`);
+      N.playableEnd(result === "won");
+    },
+    // install(): asks the ad page to open the store, as the Install button does.
+    install() { N.playableInstall(); },
+  };
   function clipboardUnsupported(label) {
     const e = new Error(`${label} failed: this platform has no clipboard for games (hint: check window.supports("clipboard") first)`);
     e.code = "unsupported";
@@ -4895,7 +4907,7 @@
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
     vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
-    window: windowApi, clipboard: clipboardApi, render, mesh, tween, ease, cancelTweens, bt,
+    window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.
   // `session` is the game's own bag of values (session.lives = 3): any key may be read before it is written.
@@ -5721,6 +5733,9 @@
     rumbleState(pad = 0) { return N.testRumbleState(pad); },
     // The pulses input.vibrate() asked for since the test started (cleared before each test), in seconds, oldest first.
     vibrations() { return N.testVibrations(); },
+    // What playable.end() and playable.install() asked for since the test started (cleared before each test), oldest first:
+    // { kind: "end", result: "won" | "lost" } or { kind: "install" }.
+    playableEvents() { return N.testPlayableEvents(); },
     mouseMove(p) { const a = posArg(p, "game.mouseMove"); N.inMouseMove(a[0], a[1]); },
     // Holds a mouse button ("left", "right" or "middle") until mouseUp: input.mouse.down(button) follows.
     mouseDown(button = "left") { N.inMouseEvent(button, true); },

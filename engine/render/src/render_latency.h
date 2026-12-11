@@ -102,8 +102,9 @@ public:
     static constexpr int kWindow = 120;
 
     // The device the controller serves (null = none, every call below does nothing), the probe environment, and whether the engine's own pacing
-    // may run (a window that is presented to: not a headless run, not the editor).
-    void attach(gpu::Device* device, const VendorEnv& env, bool pacing);
+    // may run (a window that is presented to: not a headless run, not the editor). `vendorSdks` false (a player without the Upscalers feature)
+    // keeps only the engine's own pacing: no vendor provider is probed or started, each answers "not in this player".
+    void attach(gpu::Device* device, const VendorEnv& env, bool pacing, bool vendorSdks = true);
     // Stops the provider that runs and forgets the device.
     void detach();
     bool attached() const { return device_ != nullptr; }
@@ -164,6 +165,7 @@ private:
     gpu::Device* device_ = nullptr;
     VendorEnv env_{};
     bool pacingAllowed_ = false;
+    bool vendorSdks_ = true;  // false: the player has no low-latency SDK, only the engine's own pacing
     LatencySettings settings_{};
     LatencyDriver driver_ = LatencyDriver::None;
     LatencyDriver required_ = LatencyDriver::None;

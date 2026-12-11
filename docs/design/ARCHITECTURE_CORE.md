@@ -132,7 +132,139 @@ not load the tooling, an exported game, has an empty table and pays one atomic l
   the current version is that far, with "remove the API and this entry"; it also fails for an entry that names something
   that no longer exists (remove the entry), whose `use` does not exist or is deprecated itself, or without a `use` and a
   `note`. The removal and the deleted entry go in the same commit, with a line in CHANGELOG.md.
+- Recording a break for `project.upgrade_check` (`tools/common/src/upgrade_check.cpp`): the check lists what the game uses that
+  is in the `"deprecated"` table (`removedIn` is the version two minors after `since`: once the version it checks against
+  reaches it, the edit is `removed`, not `deprecated`) and what `api_since.json` says was added after the game's version. So
+  to make a break visible to it, deprecate first (entry with `since`, `use`, `note`) and keep the entry until the API goes.
+  When a field is removed, add its row to `removed_field_hint` in `engine/core/src/deprecation.cpp` in the same commit: the entry
+  is deleted with the field, and that row is what keeps naming it ("Camera.bloom was removed ..."). A removed component, command or
+  script export has no record after its entry is deleted: say it in CHANGELOG.md. A rename that skips the deprecation is
+  invisible to the check.
 
+
+## Feature profiles (fa_core, M89)
+A player can leave out the big parts of the engine a game does not use: the small web player of a playable ad (preset
+`web-playable`) has no 3D, ray tracing, vendor upscalers, 3D physics, generative audio and so on. `fa/core/features.h` is the
+one definition of that, shared by the player, the CLI's export checks and the tests, so a warning cannot disagree with the player.
+
+- **`enum class Feature`** lists the parts (`Mesh3D`, `Lighting3D`, `Terrain`, `RayTracing`, `Upscalers`, `Physics3D`, `PostFx3D`,
+  `ComputeShaders`, `CustomShaders`, `KTX2`, `ComplexText`, `GenerativeAudio`, `Soundfont`, `Mp3`, `Video`, `DevCommands`,
+  `PlatformServices`). `FeatureSet` is a bit set: `full()`, `playable()` (today none of them: a 2D renderer, 2D physics, WAV and
+  OGG, scripts and UI stay), `none()`, `has/with/without`, `FeatureSet::name(f)` and `FeatureSet::doc(f)` (a noun phrase, one
+  line, that fits "the 'playable' profile has no <doc>"), and `FeatureSet::parse("full,-RayTracing")` (names in any case, `-name`
+  removes, `full`/`playable`/`none` replace the set; an error names the bad word with a "did you mean").
+- **`fa::player_features()`** is what engine code asks. With `-DFA_PLAYER_PROFILE=playable` (CMake, `cmake/FactoriaFeatures.cmake`;
+  the `web-playable` preset sets it) every target of the tree is compiled with `FA_FEATURES_FIXED=<mask>`: `player_features()` is
+  then `constexpr` and `has()` a compile-time constant. In the default `full` profile nothing is defined and it is a run-time value
+  (full until a test or tool calls `set_player_features()`, which returns false in a fixed build). A playable tree never mixes
+  modules built with another profile; the same unit tests run in a `FA_PLAYER_PROFILE=playable` tree on any platform. A
+  test file may define `FA_FEATURES_FIXED` itself to check the constexpr path (`test_features_fixed.cpp`).
+- **Guard at the dispatch point, not inside the feature.** The compiler can only drop what a constant condition skips, and
+  wasm-ld then drops the functions nothing reaches:
+
+  ```cpp
+  if (player_features().has(Feature::Terrain)) draw_terrain(frame);   // the call site decides; draw_terrain stays plain
+  ```
+
+  Guard where the engine chooses to use the feature (the component registration, a command group, a render pass the planner
+  schedules, a script API), never in `draw_terrain`: a guard inside leaves the function and everything it calls in the binary.
+  Do not put `#if` inside component structs: the C++ type stays in the header, only its registration and system go.
+- **Components a profile lacks.** `TypeRegistry::mark_unavailable(name, feature)` (or `mark_all_unavailable(feature, {names})`)
+  records a name, never a doc, in the `unavailable` table next to the registered types; `find_unavailable(name)` reads it (exact
+  spelling, then any case). Call it from the `else` of the registration block, so the full and the small player register from the
+  same code:
+
+  ```cpp
+  if (player_features().has(Feature::Terrain)) { r.add<Terrain3D>("Terrain", ...); r.add<Foliage>("Foliage", ...); }
+  else r.mark_all_unavailable(Feature::Terrain, {"Terrain", "Foliage"});
+  ```
+
+  The scene and prefab loader then answers a component of that name with "`Terrain` is not in this player: the 'playable'
+  profile has no <doc>" and the hint "Export with the full web player (platform web) or remove it from `<file>#<pointer>`", with
+  no "did you mean" (a similar name would be a component of the full player). An unmarked unknown name keeps "Unknown component".
+  The built-in components are guarded (M89): `register_builtin_components(r, fs)`, `register_world_components(r, fs)` and
+  `register_spring_bones_components(r, fs)` take the profile (default `player_features()`), register each block under
+  `feature_on(fs, F)` and record the names of a block left out. The registration function of `components.cpp` is cut into
+  static functions at the boundaries of the blocks (`register_meshes_and_lights`, `register_lighting3d`, `register_physics3d`...)
+  so each guard is one call the compiler can drop, and the bodies keep their order and layout.
+- **The name -> Feature table of the components.** `component_features()` (`fa/scene/component_features.h`) is a static
+  `{name, Feature}` list of every built-in component that belongs to a feature (Mesh3D: MeshRenderer, Light, Decal, IK3D,
+  LodGroup, Occluder, OcclusionArea, OcclusionPortal, SpringBones; Lighting3D: ReflectionProbe, LightProbeGroup, RealtimeGI;
+  Terrain: Terrain, Foliage, ScatterRule, StreamedWorld, StreamingAnchor; Physics3D: RigidBody3D, Collider3D, Heightfield3D,
+  Joint3D, CharacterController3D, NavMesh3D, NavLink3D; Video: Video), with the names exactly as `r.add` spells them (the
+  `Terrain3D` struct is "Terrain"; the Animator is not in it: its keyframed 2D clips are in every profile and only its glTF
+  skeleton path is guarded by Mesh3D, in `resolve_skeleton` and `update_animators`). It does not depend on what is registered, so the export check of the CLI, which registers every
+  feature, reads it to say which components of a project the playable player lacks. The `else` of a guarded block calls
+  `mark_feature_components_unavailable(r, F)`, which marks the names of the table, so the registration and the table cannot
+  differ. The CLI's export check (`tools/common/src/export_playable_features.cpp`) reads this table, `command_features()` and
+  `script_native_features()` without registering or loading anything, so a name that is in a table but not registered (or the
+  other way round) is the one way the export check and the player disagree: the tests below keep each table equal to the
+  registration. **A new component of a feature:** put its `r.add` inside the block of that feature and its name in the table (the
+  scene tests fail when a name of the table is not registered, and `fa_test_scene_playable` when a name is registered or left out
+  of the unavailable table in the playable profile; `components: under the full profile every built-in component type is
+  registered` (`engine/scene/tests/test_builtin_registered.cpp`) lists every built-in C++ type, so add the new one to it). Components of no feature (2D, UI, Camera, MusicPlayer, PostProcess,
+  SceneSettings, SpringBones2D) are not in it. `fa_test_scene_playable` (ctest `scene_playable`) registers the built-ins with
+  `FeatureSet::playable()` in its own process (the type slots are process-global, so one process registers once) and loads a
+  scene with the teaching error and a 2D scene.
+- **`feature_on(fs, f)`** is `fs.has(f)` in a normal tree and, in a playable tree, the build's own profile with `fs` ignored: its
+  answer does not depend on `fs`, so an optimising compiler folds the guard to a constant even when the set is a parameter of a
+  function it does not inline into its caller (an unoptimised build keeps the branch; `register_builtin_components(r, fs)` guards
+  each block with `feature_on(fs, F)`). Where there is no parameter, use
+  `player_features().has(F)`. A flag that is only known at run time (`if (ctx.rtLocal.want)`) does not fold: the guard must be
+  on the branch that contains the call (`if (player_features().has(F) && want)`).
+- **Commands a profile lacks.** `CommandRegistry::mark_unavailable(name, feature)` (or `mark_all_unavailable`) is the twin of the
+  component table: a name, or a prefix that ends in `.` (`"wfc."`) for a group, recorded in the `else` of the block that
+  registers the commands; `find_unavailable(name)` reads it (an exact record first, then the longest prefix; the call and the record
+  are both compared with `_` read as `.`, the spelling MCP uses, so a record `scene.set_component` is found as `scene_set_component`
+  too) and says nothing for a name that is registered. `mark_unavailable` is a registration-time call, made once by the thread that
+  registers, before commands run. Calling such a name answers code `feature_unavailable` with
+  "`wfc.generate` is not in this player: the 'playable' profile has no <doc>" and a hint that depends on the feature: for most,
+  "Export with the full web player (platform web) or remove <removeFrom>"; for `DevCommands` (no export has them, the full web
+  player included) "This is a development command: it runs in the editor, `factoria call` and MCP, and no exported game has it.
+  Remove the call to `wfc.generate`." There is no "did you mean" of near names. The wording is one function,
+  `feature_unavailable_error(name, feature, removeFrom)` (features.h), shared with the scene loader.
+- **A World without the type.** A component type the profile did not register has no pool: `World::get<T>()` answers null,
+  `has<T>()` false, `remove<T>()` does nothing, `count<T>()` is 0, `entities_with<T>()` is empty and `each<T, ...>()` visits
+  nothing, in Debug and Release, so a system that a missed guard lets run does nothing instead of crashing (the guard is for the
+  size of the player, not for its safety). `World::type_of_or_null<T>()` is the lookup they share (null for such a type). Only
+  `add<T>()` / `set<T>()` of one stops, with a message that says to guard the call: a component cannot be made without its
+  type. `World::type_of<T>()` (a reference) still stops for an unregistered type: use it only for a type every player registers
+  or after the feature check. The registered types pay the same one read of their type slot as before, plus a branch, which
+  takes the place of the assertion those accessors had in Debug. The price is that a built-in component that a full player forgot
+  to register is now as silent as one a profile left out, so `components: under the full profile every built-in component type is
+  registered` (`engine/scene/tests/test_builtin_registered.cpp`) checks the full profile registers every built-in type.
+- **Where a new command's feature goes.** `engine/runtime/include/fa/runtime/command_features.h` holds the one static table
+  (`command_features()`: a command name, or a prefix that ends in `.`, and its `Feature`; `command_feature_of(name, out)` looks one
+  up), read by `register_builtin_commands` and by the export check of a game against the playable player (the CLI has every command
+  registered, so it cannot learn this from registration). A command that needs a feature gets a row there and its registration is
+  guarded where the group or the command is added: `if (feature_on(fs, Feature::X)) register_x_commands(engine, I);`. At the start
+  of `register_builtin_commands` every row whose feature the profile lacks is marked unavailable, so a call answers
+  `feature_unavailable` and a `declare_command_capabilities` row for a command that is left out is skipped without an error. A
+  command with a 2D and a 3D form (`physics.raycast`, `physics.shape_cast`) stays; the test `command features:` in
+  `engine/runtime/tests/command_features_tests.cpp` checks that every row names a command that exists and that a playable-like
+  profile (`set_player_features`) leaves the rows out and keeps the rest. The per-frame systems of a cut feature (`update_ik3d`,
+  `update_spring_bones`, `update_videos`, the world streamer, `auto_rebase_origin`, native plugins, the validator gates) are guarded
+  in `Engine::run_frame` and `Engine::init` with `player_features().has(F)`. `scene.set_component` and the other commands that take a
+  component name answer `feature_unavailable` for a component the scene table marks unavailable.
+- **The three static tables and who reads them.** A cut feature is named in three places that do not depend on what is registered,
+  so a process that registers everything (the CLI) can still say what the small player lacks: `component_features()`
+  (`fa/scene/component_features.h`, name -> Feature of a component, plus `component_unavailable_error`, the one wording of the
+  error the scene loader and the export share), `command_features()` / `command_feature_of()`
+  (`fa/runtime/command_features.h`, a command or a `.` prefix -> Feature) and `script_native_features()`
+  (`fa/script/native_features.h`, a script native -> Feature and the call as a game writes it). The player reads them to guard
+  registration and to stub the natives; `factoria export --platform playable` reads them in
+  `tools/common/src/export_playable_features.cpp` (called from `make_plan` after the project loads): the `components` keys of the
+  scenes and prefabs that ship (entities, children, prefab overrides: `<file>#/entities/N/components/NAME`), the literal
+  `fa.call("name")` and the native calls of the shipped scripts (`<file>:line:col`), and `world.floatingOrigin.enabled` (a
+  warning; the player lists it as a startup problem, `Engine::init`). It builds no second `TypeRegistry` and loads no `World`.
+  What it cannot see from a name (a field of a component that is in the player but needs a 3D feature) is listed in
+  docs/exporting/EXPORTING_PLAYABLE.md, "What the export checks". The table of a new component, command or native is therefore
+  also the export check of it: a test per table keeps each one equal to the registration.
+- **Adding a Feature.** Append it to the enum (the order is the bit), raise `kFeatureCount`, add its line to `kFeatureTable` in
+  `features.cpp` (name = the enumerator, doc = a noun phrase) and decide whether `playable()` carries it (if so, change
+  `FA_FEATURES_PLAYABLE_MASK` in `cmake/FactoriaFeatures.cmake` with it: the test "the profile of this build" fails in a playable
+  tree when the two differ). Tests: `engine/core/tests/test_features.cpp`, `test_features_fixed.cpp`; the loader error is in
+  `engine/scene/tests/test_serialize.cpp`.
 
 ## Noise and erosion (fa_core, M75.5)
 `fa/core/noise.h` and `fa/core/erosion.h` are the one shared, deterministic, pure-CPU implementation of procedural

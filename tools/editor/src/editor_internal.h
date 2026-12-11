@@ -37,6 +37,7 @@
 #include "fa/ai/review.h"
 #include "fa/ai/skills.h"
 #include "fa/ai/session.h"
+#include "project_wall.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
@@ -221,7 +222,11 @@ public:
     void load_recent_projects();  // once, when the editor starts: recentProjects_ = the ones that exist
     void remember_recent_project(const std::string& dir);  // opened: first in the file, merged with what it holds
     void forget_recent_project(const std::string& dir);    // deleted from disk: out of the file
-    bool boot(const std::string& dir);                     // immediate (tears down and rebuilds graphics)
+    // The cover picture of the "My games" wall (project_wall.h): the game's frame, 320 x 180, in <project>/.factoria/cover.png.
+    // `always` false: skipped when one was written within the last minute (a save). Does nothing without a renderer, in the
+    // autotest (unless a section turns it on: atCoverOn_) and for a flat (blank) frame.
+    void write_project_cover(bool always);
+    bool boot(const std::string& dir);  // immediate (tears down and rebuilds graphics)
     bool has_project() const { return engine_ != nullptr; }
     World& world() { return engine_->world(); }
     // The project's importLimits (factoria.json), for the panels that decode a project picture; the defaults with no project.
@@ -1733,7 +1738,25 @@ public:
     std::vector<std::string> recentProjects_;
     std::vector<std::string> detectedProjects_;
     bool dlgScanned_ = false;
-    std::string dlgDelete_;  // project waiting for the "Delete project?" confirmation
+    // "My games" wall: the tiles, each tile's picture (loaded lazily, at most two a frame), the project whose Play button was
+    // clicked (started once it is open), the tab the next frame selects (0 My games, 1 Projects, -1 none).
+    struct WallTile {
+        bool resolved = false;  // the picture was looked for (a tile that is not on screen is not)
+        CoverPick pick;
+        TextureEntry tex;
+    };
+    std::vector<WallEntry> wall_;
+    bool wallStale_ = true;
+    std::map<std::string, std::int64_t> recentTimes_;  // when each recent project was opened (recent_projects.h)
+    std::unordered_map<std::string, WallTile> wallTiles_;
+    std::string playAfterOpen_;
+    int playAfterOpenFrames_ = 0;
+    int dlgSelectTab_ = -1;
+    double coverWrittenAt_ = -1e9;  // time_ of the last cover written
+    bool coverPending_ =
+        false;  // a save asked for a cover: it is written at the start of the next frame, outside the UI build
+    bool atCoverOn_ = false;  // autotest: a section that tests the cover turns the writing on
+    std::string dlgDelete_;   // project waiting for the "Delete project?" confirmation
     // The Examples tab (examples_browser.h, dialogs.cpp): the list and the create run on worker threads
     ExamplesBrowser examples_;
     std::string dlgExampleSel_;      // the example picked in the list
@@ -1746,6 +1769,12 @@ public:
     void draw_examples_tab();
     void poll_examples_tab();   // every frame the window is up: takes a finished create in (opens the project)
     void close_examples_tab();  // the window is closed: cancels the jobs, forgets the list
+    // The "My games" tab (dialogs.cpp, project_wall.h).
+    void draw_wall_tab();
+    void rebuild_wall();           // wall_ from the recent list, the folder scan and the times
+    void wall_release_textures();  // the tiles' pictures: before ui::shutdown, and when the window closes
+    void wall_forget_tile(const std::string& dir);  // a new cover was written: the tile loads it again
+    void poll_play_after_open();                    // every frame: starts Play once the clicked project is open
 
     // Hierarchy / Inspector
     bool showHierarchy_ = true, showInspector_ = true;
@@ -2228,6 +2257,7 @@ public:
     void at_section_R4(AtScript& at);
     void at_section_P4(AtScript& at);  // autotest_editing.cpp
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
+    void at_section_X3(AtScript& at);  // autotest_wall.cpp: the My games tab
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp

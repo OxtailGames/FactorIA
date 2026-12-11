@@ -380,6 +380,12 @@ TEST_CASE("publish.steam: a missing account, depot, export or platform name is a
     e = f.fails(o);
     CHECK(has(e.message, "'android' cannot be uploaded to steam"));
     CHECK(has(e.hint, "desktop exports"));
+    for (const char* other : {"web", "playable", "playable-ad"}) {  // not a desktop folder either
+        o.platforms = {other};
+        e = f.fails(o);
+        CHECK(has(e.message, std::string("'") + other + "' cannot be uploaded to steam"));
+        CHECK(has(e.hint, "desktop exports"));
+    }
 
     o.platforms = {"linux"};
     stdfs::remove_all(f.dir + "/build/export/space-dodge-linux");

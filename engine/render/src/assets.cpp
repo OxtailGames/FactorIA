@@ -9,6 +9,7 @@
 #include <cgltf.h>
 
 #include "fa/core/asset_manifest.h"
+#include "fa/core/features.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/fs.h"
 #include "fa/core/image_float.h"
@@ -1268,6 +1269,10 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
     p.key = key;
     p.file = file;
     if (fs::extension(file) == kTextureTwinExtension) {
+        // KTX2 is a feature of the player (M89): the slim one has no Basis transcoder, so a .ktx2 is refused with the way out.
+        if (!feature_on(player_features(), Feature::KTX2))
+            return feature_unavailable_error(file, Feature::KTX2,
+                                             "the .ktx2 file from the project and use a PNG or WebP picture instead");
         auto tex = transcode_ktx2_as(data, size, ktx2Format, limits, key);
         if (!tex) return tex.error();
         p.ktx2 = true;
@@ -1286,6 +1291,9 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
     if (p.key.empty() || textures_.count(p.key)) return 0;  // loaded on first use meanwhile: that one stays
     auto t = std::make_unique<TextureAsset>();
     t->path = p.key;
+    // decode_texture_file makes no transcoded texture in a player without KTX2; this keeps the upload out of that player's binary.
+    const bool ktx2 = feature_on(player_features(), Feature::KTX2) && p.ktx2;
+    if (p.ktx2 && !ktx2) return 0;
     if (!p.ktx2) {
         // The colour space was asked when the load was requested; a linear scene may have rendered since (the format of
         // the GPU image follows it): the chain is made again, on this thread, when the two differ.
@@ -1295,7 +1303,7 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
             p.srgbMips = srgb;
         }
     }
-    const bool ok = p.ktx2 ? upload_transcoded(*t, p.transcoded) : (upload_rgba(*t, p.image, p.chain), true);
+    const bool ok = ktx2 ? upload_transcoded(*t, p.transcoded) : (upload_rgba(*t, p.image, p.chain), true);
     if (!ok) return 0;  // the GPU rejected the compressed format: the load on first use falls back to RGBA8
     t->untraced = std::move(files);
     const std::uint64_t bytes = t->bytes;
@@ -1595,7 +1603,15 @@ TextureAsset* Assets::load_texture(const std::string& path) {
                          path);  // the load trace's read and decode time (fa/core/load_trace.h); free without one
     // An export replaces a texture by its compressed twin (path + ".ktx2"): the twin is loaded in place of the original.
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
-    if (fs::exists(twin)) {
+    const bool ktx2On = feature_on(player_features(), Feature::KTX2);
+    if (!ktx2On && fs::extension(path) == kTextureTwinExtension) {
+        // The slim player has no Basis transcoder (M89): a .ktx2 is an error that names the way out. A PNG whose twin exists is read as
+        // the PNG (the twin is ignored).
+        const Error e = feature_unavailable_error(
+            path, Feature::KTX2, "the .ktx2 file from the project and use a PNG or WebP picture instead");
+        return failed(std::format("texture '{}' could not be loaded: {}", path, e.message), e.hint);
+    }
+    if (ktx2On && fs::exists(twin)) {
         std::string error, hint;
         bool limitRefusal = false;
         auto bytes = fs::read_bytes(twin);
@@ -1727,6 +1743,19 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
                      "");
         m.placeholder = true;
         m.parts = placeholderMesh_->parts;  // shared GPU handles
+        m.bmin = placeholderMesh_->bmin;
+        m.bmax = placeholderMesh_->bmax;
+        meshSources_.erase(name);
+        return &m;
+    }
+    if (!feature_on(player_features(), Feature::Mesh3D)) {
+        // The slim player has no glTF loader (M89): a model is one reported failure, drawn as the placeholder (which nothing draws
+        // there: the 3D pipeline is not in that player either).
+        const Error e =
+            feature_unavailable_error(name, Feature::Mesh3D, "the model (a MeshRenderer or LodGroup that names it)");
+        note_failure("mesh", name, e.message, e.hint);
+        m.placeholder = true;
+        m.parts = placeholderMesh_->parts;
         m.bmin = placeholderMesh_->bmin;
         m.bmax = placeholderMesh_->bmax;
         meshSources_.erase(name);

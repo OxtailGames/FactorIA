@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
 #include <set>
@@ -142,6 +143,101 @@ void add_file_filters(doctest::Context& context, int argc, char** argv) {
     // --fa-files that names no file with a test case runs nothing (no filter at all would run everything).
     if (hasOnly && !anyOnly) context.addFilter("source-file", "fa:no source file has these names");
 }
+
+#ifdef FA_FEATURES_FIXED
+// A tree built with FA_PLAYER_PROFILE=playable (the slim player of a playable ad) registers no 3D, ray tracing, 3D physics and
+// the rest of the features it leaves out, so a test case that builds those components cannot run in it (World::add stops
+// with a message, or the case dereferences a type that is not there). cmake/playable_skip.txt, next to this file, lists
+// those test files ("file: name.cpp") and cases ("case: exact test name") with the reason, and the playable tree skips them
+// (docs/design/BUILDING_TESTS.md, "The playable tree"). A line "# ..." is a comment. A tree with every feature skips nothing.
+bool add_playable_skips(doctest::Context& context) {
+    // The tests run with the repository root as the working directory (add_test); __FILE__ is relative to the build directory
+    // under some generators, so it is only the fallback for a program started by hand from another folder.
+    std::ifstream in("cmake/playable_skip.txt");
+    std::string path = "cmake/playable_skip.txt";
+    if (!in) {
+        path = __FILE__;
+        const std::size_t slash = path.find_last_of("/\\");
+        path = (slash == std::string::npos ? std::string() : path.substr(0, slash + 1)) + "playable_skip.txt";
+        in.open(path);
+    }
+    if (!in) {
+        // A tree that skipped nothing would run every case the profile cannot, and its failures would look like engine bugs.
+        std::fprintf(stderr,
+                     "fa: error: cmake/playable_skip.txt cannot be read (run the test from the repository root); a playable "
+                     "tree needs it to leave out the cases the small player cannot run\n");
+        return false;
+    }
+    struct Entry {
+        bool isFile;
+        std::string value;
+        std::string dir;  // the test folder of the section the line is in ("engine/scene/tests"), empty before the first one
+    };
+    std::vector<Entry> entries;
+    std::set<std::string> files;
+    std::string cases, line, dir;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        if (line[0] == '#') {
+            // "# ---- engine scene (engine/scene/tests)": the folder after it is where the entries below are written.
+            const std::size_t open = line.rfind('('), close = line.rfind(')');
+            if (line.compare(0, 6, "# ----") == 0 && open != std::string::npos && close != std::string::npos && open < close)
+                dir = line.substr(open + 1, close - open - 1);
+            continue;
+        }
+        const std::size_t colon = line.find(": ");
+        if (colon == std::string::npos) continue;
+        const std::string kind = line.substr(0, colon), value = line.substr(colon + 2);
+        if (kind == "file") {
+            files.insert(lower_ascii(value));
+            entries.push_back({true, lower_ascii(value), dir});
+        } else if (kind == "case") {
+            if (!cases.empty()) cases += ',';
+            for (char c : value) {
+                if (c == ',' || c == '\\') cases += '\\';
+                cases += c;
+            }
+            entries.push_back({false, value, dir});
+        }
+    }
+    if (!cases.empty()) context.addFilter("test-case-exclude", cases.c_str());
+    std::set<std::string> seen, matchedFiles, matchedCases, ownedDirs;
+    for (const auto& tc : doctest::detail::getRegisteredTests()) {
+        const std::string file = tc.m_file.c_str();
+        matchedCases.insert(tc.m_name);
+        std::string slashes = file;
+        for (char& c : slashes)
+            if (c == '\\') c = '/';
+        const std::size_t sl = slashes.find_last_of('/');
+        const std::string base = lower_ascii(sl == std::string::npos ? slashes : slashes.substr(sl + 1));
+        // A binary owns a section's folder when one of its cases is written directly in it (a program under tests/programs/ is
+        // another binary of the same module and does not).
+        for (const Entry& e : entries) {
+            if (e.dir.empty()) continue;
+            const std::size_t at = slashes.rfind("/" + e.dir + "/");
+            if (at != std::string::npos && at + e.dir.size() + 2 == sl + 1) ownedDirs.insert(e.dir);
+        }
+        if (files.count(base)) matchedFiles.insert(base);
+        if (!seen.insert(file).second) continue;
+        if (files.count(base))
+            context.addFilter("source-file-exclude", filter_of(file).c_str());
+    }
+    // A line of a folder this binary has cases in that matches none of them is stale (the case was renamed, removed, or now
+    // passes in the small player): said once, so the list does not outlive the test it was written for.
+    std::string stale;
+    for (const Entry& e : entries) {
+        if (e.dir.empty() || !ownedDirs.count(e.dir)) continue;
+        if (e.isFile ? matchedFiles.count(e.value) == 0 : matchedCases.count(e.value) == 0)
+            stale += std::string("  ") + (e.isFile ? "file: " : "case: ") + e.value + "\n";
+    }
+    if (!stale.empty())
+        std::fprintf(stderr,
+                     "fa: cmake/playable_skip.txt has lines that match no test of this program (remove them, or fix the name):\n%s",
+                     stale.c_str());
+    return true;
+}
+#endif
 
 void set_env(const char* name, const std::filesystem::path& value) {
 #ifdef _WIN32
@@ -468,6 +564,9 @@ int main(int argc, char** argv) {
 #endif
     doctest::Context context(argc, argv);
     add_file_filters(context, argc, argv);
+#ifdef FA_FEATURES_FIXED
+    if (!add_playable_skips(context)) return 2;
+#endif
     int result = context.run();
     trustFile.remove();
 #ifdef FA_TEST_HAS_SECRET_STORE

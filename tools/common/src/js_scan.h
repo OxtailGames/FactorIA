@@ -55,7 +55,8 @@ struct LiteralCall {
 // Every command a script calls by a string literal ('...' or "..."), each name once, at its first call, in source order.
 // A call inside a comment or a string is not found; neither is one whose name is not a plain literal (`fa.call(name)`,
 // a template string, a concatenation).
-std::vector<LiteralCall> literal_calls(const std::string& text);
+// With `all`, every call is returned (a name may repeat), not only the first of each.
+std::vector<LiteralCall> literal_calls(const std::string& text, bool all = false);
 
 // A literal `fa.call("project.<name>"` in a script.
 struct ProjectCall {

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "fa/core/build_info.h"
+#include "fa/core/features.h"
 
 using namespace fa;
 
@@ -32,4 +33,19 @@ TEST_CASE("build info: this program carries its engine version, and find_build_v
     CHECK(find_build_version("FA-ENGINE-VERSION:1.2.3").empty());  // cut
     CHECK(find_build_version("FA-ENGINE-VERSION:;").empty());
     (void)build_fingerprint();  // keeps both markers in the program
+}
+
+TEST_CASE("build info: the profile of this program is in its bytes, and find_build_profile reads another build's") {
+    const std::string mine = build_profile();
+    CHECK(mine == (kFeaturesFixed ? "playable" : "full"));  // a playable tree fixes the features of every target
+    const std::string bytes = std::string("junk\0", 5) + "FA-PLAYER-PROFILE:" + mine + ";" + " tail";
+    CHECK(find_build_profile(bytes) == mine);
+    CHECK(find_build_profile("xx FA-PLAYER-PROFILE:playable; yy") == "playable");
+    CHECK(find_build_profile("FA-BUILD-FINGERPRINT:0123456789ab; FA-PLAYER-PROFILE:full;") == "full");
+    CHECK(find_build_profile("a program of before the marker").empty());  // callers count it as full
+    CHECK(find_build_profile("FA-PLAYER-PROFILE:playable").empty());      // cut
+    CHECK(find_build_profile("FA-PLAYER-PROFILE:;").empty());
+    CHECK(find_build_profile("FA-PLAYER-PROFILE:pla FA-PLAYER-PROFILE:full;") ==
+          "full");              // a cut one before a whole one
+    (void)build_fingerprint();  // keeps the markers in the program
 }

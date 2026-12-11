@@ -534,6 +534,18 @@ public:
     const std::vector<float>& vibrations() const { return vibrations_; }
     void clear_vibrations() { vibrations_.clear(); }
 
+    // -------- playable ads (the scripts' playable.end() and playable.install(); a web page that wraps the game as an ad plays
+    // them, see PlayableEvent; every other player and every headless run only keeps the log, so they are harmless there)
+    enum class PlayableEventKind { End, Install };
+    struct PlayableEvent {
+        PlayableEventKind kind = PlayableEventKind::End;
+        bool won = true;  // End: how the game ended (playable.end("won") / playable.end("lost"))
+    };
+    void request_playable_end(bool won);
+    void request_playable_install();
+    const std::vector<PlayableEvent>& playable_events() const { return playableEvents_; }
+    void clear_playable_events() { playableEvents_.clear(); }
+
     // -------- pad rumble (see RumbleRequest above)
     // Asks the motors of pad `r.pad`; an out-of-range pad is ignored. The request is logged (rumble_requests(), oldest first,
     // at most 256: a window clears the log after copying the motors to the hardware) whether or not the pad exists or can
@@ -890,6 +902,7 @@ private:
     bool mouseVisible_ = true, mouseLocked_ = false, keyboardShown_ = false, platformKeyboard_ = false;
     bool pasteFromEvents_ = false;  // paste comes from on_paste() only, not from the V key
     std::vector<float> vibrations_;
+    std::vector<PlayableEvent> playableEvents_;
     std::vector<RumbleRequest> rumbleLog_;
     Json projectActions_;                             // what the last set_actions() was given (reset_bindings)
     std::map<std::string, KeyScheme> schemes_;        // the built-in schemes and the project's

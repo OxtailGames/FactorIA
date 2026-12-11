@@ -4,6 +4,12 @@ fa_add_module(script
 
 # JavaScript preludes + API description are baked into the binary.
 file(GLOB FA_SCRIPT_JS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/js/*.js ${CMAKE_CURRENT_SOURCE_DIR}/src/js/*.json)
+# The web player built for size (FA_WEB_SIZE, preset web-playable) leaves out api.json (460 KB): it only feeds the typings, the API
+# manifest and the checks of the tooling (factoria api, the editor, the MCP server), none of which runs in a web player. Its
+# api.scripting command then answers with an empty list of modules and says why (script_api.cpp, api_manifest()).
+if(FA_WEB_SIZE AND EMSCRIPTEN)
+    list(FILTER FA_SCRIPT_JS EXCLUDE REGEX "/api\\.json$")
+endif()
 fa_embed_files(fa_script fa::script_js fa_script_js BASE ${CMAKE_CURRENT_SOURCE_DIR}/src/js FILES ${FA_SCRIPT_JS})
 
 fa_add_tests(script)

@@ -10,6 +10,7 @@
 #include "render_upscale_dlss.h"
 #include "render_upscale_xess.h"
 #include "streamline_runtime.h"
+#include "fa/core/features.h"
 #include "fa/scene/jitter.h"
 #include "gpu/sokol_context.h"
 
@@ -125,9 +126,13 @@ void DebugDraw::clear() {
 // renderer draws, and on the thread that owns the GPU context (update and the frame run on it); a game without the effect never compiles them.
 int Renderer::Impl::jitter_phases(const CameraInfo& ci, bool mainFrameCamera) {
     // M76-P4: the temporal upscaler jitters the frame's one camera by the sequence render() chose for the upscale ratio, whatever its stack.
-    if (temporalPhases > 0 && mainFrameCamera) return std::min(temporalPhases, kJitterPhasesMax);
+    // M89: without Upscalers no frame is planned for it (temporalPhases stays 0); without PostFx3D no temporal antialiasing resolves a
+    // jitter, so a sprite is never moved by half a pixel for nothing and the TAA programs are not compiled.
+    if (feature_on(player_features(), Feature::Upscalers) && temporalPhases > 0 && mainFrameCamera)
+        return std::min(temporalPhases, kJitterPhasesMax);
     if (jitterForce > 0) return std::clamp(jitterForce, 1, kJitterPhasesMax);
-    const bool on = mainFrameCamera && ci.postStack && ci.postStack->has(PostEffect::TemporalAA) &&
+    const bool on = feature_on(player_features(), Feature::PostFx3D) && mainFrameCamera && ci.postStack &&
+                    ci.postStack->has(PostEffect::TemporalAA) &&
                     ((post_drawn_mask() >> int(PostEffect::TemporalAA)) & 1u) != 0 && gpu.has_device() &&
                     taa.ready(gpu.device()) && !taa.unavailable();
     return on ? kJitterPhasesDefault : 0;
@@ -439,9 +444,11 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
                     impl->waterFx.warm(impl->gpu, pass_into(impl->gameTarget, "warm").format);
             });
         }
+        // The mesh programs only where the player has 3D meshes (M89: the slim "playable" player never makes them).
+        const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
-        world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
-        if (meshes) {
+        if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
+        if (mesh3d && meshes) {
             const bool shadows = gpu->shadows_supported();
             // The skinned programs (the mesh fragment shader again, ~100 KB of GLSL) only where a mesh can be drawn
             // skinned: an entity with an Animator. One added later makes them on its first draw.
@@ -605,19 +612,21 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
             init.environment.defaults = gpu::environment_defaults_of(env);
             // NVIDIA Streamline (DLSS) takes part in making a Direct3D 12 or Vulkan device: its hook must be registered before the device
             // exists. It does nothing where the GPU is not NVIDIA or the library is not installed (Windows only).
-            if (backend == gpu::Backend::D3d12 || backend == gpu::Backend::Vulkan) {
+            // Upscalers (M89): the vendor SDKs, frame generation and low latency take part in making a device only where the player has them.
+            const bool upscalers = feature_on(player_features(), Feature::Upscalers);
+            if (upscalers && (backend == gpu::Backend::D3d12 || backend == gpu::Backend::Vulkan)) {
                 // Streamline loads only the plugins slInit is told of: Ray Reconstruction's (sl.dlss_d) is asked when the project uses it.
                 streamline_ask_upscaler_features(streamline_runtime(), desc.rayReconstruction,
                                                  desc.rayReconstructionNeedsMode);
                 register_streamline_runtime();
             }
             // XeSS asks a Vulkan device for the extensions and features it runs on (nothing where it is not installed).
-            if (backend == gpu::Backend::Vulkan) render::register_xess_device_hook();
+            if (upscalers && backend == gpu::Backend::Vulkan) render::register_xess_device_hook();
             // Anti-Lag 2 asks a Vulkan device for its extension (Windows; render_latency_antilag2.h).
-            render::register_latency_device_hooks();
+            if (upscalers) render::register_latency_device_hooks();
             // Frame generation makes (or wraps) the window's swapchain: its providers' hooks go to THIS device only (M78; not registered for the
             // process, so a renderer that did not ask for frame generation makes a device none of them sees).
-            if (desc.frameGeneration && !desc.headless &&
+            if (upscalers && desc.frameGeneration && !desc.headless &&
                 (backend == gpu::Backend::D3d12 || backend == gpu::Backend::Vulkan))
                 for (auto& hook : render::framegen_device_hooks(desc.frameGenerationMode))
                     init.hooks.push_back(std::move(hook));
@@ -664,23 +673,33 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
         }
     }
     im.assets = std::make_unique<Assets>(im.gpu);
-    compute_->attach(&im.gpu, im.assets.get());
-    im.compute = compute_.get();
+    // ComputeShaders (M89): without it the renderer holds no compute state; a material with "buffers" is refused with the teaching
+    // message of resolve_mesh_buffers (no compute support).
+    if (feature_on(player_features(), Feature::ComputeShaders)) {
+        compute_->attach(&im.gpu, im.assets.get());
+        im.compute = compute_.get();
+    }
     im.assets->set_shader_compiler(shaderCompiler_);
     Impl* impl = &im;
     im.assets->set_target_resolver([impl](const std::string& name) { return impl->resolve_target(name); });
-    im.assets->set_mesh_release_hook(
-        [impl](const MeshAsset* mesh) { impl->rtScene.forget(mesh); });  // its BLASes go with its buffers
+    im.assets->set_mesh_release_hook([impl](const MeshAsset* mesh) {
+        if (feature_on(player_features(), Feature::RayTracing))
+            impl->rtScene.forget(mesh);  // its BLASes go with its buffers
+    });
     // A mesh with a clip part: the clip programs are compiled with its upload (the first clip part only; ClipMaterial::get is idempotent).
-    im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
+    // Without Mesh3D no mesh is ever drawn, so the hook is not set and the clip programs are not reachable from the player.
+    if (feature_on(player_features(), Feature::Mesh3D))
+        im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
     im.fonts = std::make_unique<Fonts>(im.gpu, *im.assets);
     im.fonts->set_fallback_fonts(fallbackFonts_);
     im.fonts->set_rich_style(richStyle_);
     im.textScale = textScale_;
     im.uiScale = uiScale_;
     im.create_targets(desc.designWidth, desc.designHeight);
-    im.latency.attach(&im.gpu.device(), render::vendor_env_of(im.gpu.device()), !desc.headless);
-    {
+    // The engine's own pacing is part of every player; only the vendor SDKs behind it need Upscalers.
+    im.latency.attach(&im.gpu.device(), render::vendor_env_of(im.gpu.device()), !desc.headless,
+                      feature_on(player_features(), Feature::Upscalers));
+    if (feature_on(player_features(), Feature::Upscalers)) {
         render::FrameGenSwapchain fs;
         fs.backend = im.gpu.device().backend();
         fs.width = std::max(0, desc.nativeWindow.width);
@@ -700,7 +719,8 @@ void Renderer::shutdown() {
     Impl& im = *impl_;
     im.unwatch_world();
     if (im.initialized) {
-        compute_->detach();  // its storage buffers and views, while the context is open
+        if (feature_on(player_features(), Feature::ComputeShaders))
+            compute_->detach();  // its storage buffers and views, while the context is open
         // Work recorded since the last frame (a dispatch, the clearing pass of a new storage image) that no frame ever
         // submitted: Metal waits for the completion of every frame it began at sg_shutdown, so an uncommitted one would
         // wait forever. Precondition: no pass is open (shutdown is never called between begin_frame and the frame's
@@ -717,24 +737,30 @@ void Renderer::shutdown() {
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
-        im.rtEffects.release(
-            im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
-        im.rtGi.release(im.gpu);  // its band image and kernel (the pass reads the scene's records buffer too)
-        im.rtDenoiser.release();
-        im.rtScene
-            .release();  // its BLASes, TLAS and buffers, while the device is open and before the assets that its BLASes read
-        im.rt_release_skin_shader();
+        if (feature_on(player_features(), Feature::RayTracing)) {
+            im.rtEffects.release(
+                im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
+            im.rtGi.release(im.gpu);  // its band image and kernel (the pass reads the scene's records buffer too)
+            im.rtDenoiser.release();
+            im.rtScene
+                .release();  // its BLASes, TLAS and buffers, while the device is open and before the assets that its BLASes read
+            im.rt_release_skin_shader();
+        }
         im.physSky.release();
         im.hdriSky.release();
         im.sceneFx.release();
         im.taa.release();
         im.spatial.release();
-        im.mfxPrep.release();
-        im.rrPrep.release();
-        im.framegen.detach();     // the frame-generation SDK's context goes before the device and its swapchain do
-        im.latency.detach();      // the low-latency SDK's context goes before the device does
-        if (im.gpu.has_device())  // the vendor SDKs' contexts go before the device does (the GPU is idle first, inside)
-            for (int i = 0; i < render::kVendorUpscalerCount; ++i) render::vendor_provider(i).release(im.gpu.device());
+        im.latency.detach();  // the low-latency SDK's context goes before the device does
+        if (feature_on(player_features(), Feature::Upscalers)) {
+            im.mfxPrep.release();
+            im.rrPrep.release();
+            im.framegen.detach();  // the frame-generation SDK's context goes before the device and its swapchain do
+            if (im.gpu
+                    .has_device())  // the vendor SDKs' contexts go before the device does (the GPU is idle first, inside)
+                for (int i = 0; i < render::kVendorUpscalerCount; ++i)
+                    render::vendor_provider(i).release(im.gpu.device());
+        }
         im.gi2d.release();
         im.fogFx.release();
         im.volFx.release();
@@ -943,9 +969,11 @@ int Renderer::target_height() const { return impl_ ? impl_->targetH : 0; }
 void Renderer::begin_frame() {
     if (!initialized()) return;
     impl_->inFrame = true;
-    impl_
-        ->hiz_submit();  // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it
-    impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
+    // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it (Terrain: the
+    // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
+    if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
+    if (feature_on(player_features(), Feature::RayTracing))
+        impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
     impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
 }
@@ -1092,9 +1120,12 @@ bool Renderer::supports(std::string_view feature) const {
     if (index < 0) return false;
     render::FeatureEnv env = render::feature_env_from_device(impl_->gpu.device());
     render::set_hdr_env(env, app_hdr_output().display);
-    impl_->set_vendor_env(env);
-    impl_->set_latency_env(env);
-    impl_->set_framegen_env(env);
+    if (feature_on(player_features(),
+                   Feature::Upscalers)) {  // without it no vendor SDK, low-latency SDK or frame generation answers
+        impl_->set_vendor_env(env);
+        impl_->set_latency_env(env);
+        impl_->set_framegen_env(env);
+    }
     return render::feature_supported(env, index);
 }
 std::vector<std::string> Renderer::feature_names() { return fa::render::feature_names(); }
@@ -1102,9 +1133,12 @@ Json Renderer::supports_report() const {
     if (!initialized()) return Json::object();
     render::FeatureEnv env = render::feature_env_from_device(impl_->gpu.device());
     render::set_hdr_env(env, app_hdr_output().display);
-    impl_->set_vendor_env(env);
-    impl_->set_latency_env(env);
-    impl_->set_framegen_env(env);
+    if (feature_on(player_features(),
+                   Feature::Upscalers)) {  // without it no vendor SDK, low-latency SDK or frame generation answers
+        impl_->set_vendor_env(env);
+        impl_->set_latency_env(env);
+        impl_->set_framegen_env(env);
+    }
     return render::feature_report(env, backend_name());
 }
 
@@ -2064,7 +2098,8 @@ void Renderer::Impl::render(World& world, float dt) {
     vendorFrameImpl = render::UpscaleImpl::Stretch;
     outStorage = false;
     int wantedPhases = 0;
-    if (upscale_active()) {
+    // Upscalers (M89): the whole block is about temporal, MetalFX and vendor frames; the spatial upscaler needs none of it.
+    if (feature_on(player_features(), Feature::Upscalers) && upscale_active()) {
         render::UpscalerCaps oneCamera = upscaler_caps();
         oneCamera.multiCamera = false;
         const render::UpscalerMode oneCameraMode = render::effective_upscaler_mode(upscaler, oneCamera);
@@ -2094,7 +2129,8 @@ void Renderer::Impl::render(World& world, float dt) {
     const bool oneFullCamera = lastCams.size() == 1 && lastCams.front().fullViewport();
     // The history of the output size is made before the cameras are jittered: a budget or a GPU that refuses it decides this frame (no jitter,
     // the spatial upscaler), not the frame after a jittered picture that nothing resolves.
-    if (wantedPhases > 0 && oneFullCamera && !taa.reserve_upscale(gpu.device(), targetW, targetH, postSerial)) {
+    if (feature_on(player_features(), Feature::Upscalers) && wantedPhases > 0 && oneFullCamera &&
+        !taa.reserve_upscale(gpu.device(), targetW, targetH, postSerial)) {
         wantedPhases = 0;
         mfxFrame = false;
         vendorFrameImpl = render::UpscaleImpl::Stretch;
@@ -2112,19 +2148,30 @@ void Renderer::Impl::render(World& world, float dt) {
     }
     // Frame generation (M78, render_framegen.h): this frame's inputs and its place in the base frame rate. The engine clock of the latency seam
     // (a test's fake) is the one the rate is measured with; mode off is one branch.
-    framegen.set_inputs(upscale_active(), temporalFrame);
-    framegen.begin_frame(render::latency_clock().now_ms());
-    sync_framegen_latency();  // a provider that started or stopped this frame changes which low-latency SDK has to run
+    if (feature_on(player_features(), Feature::Upscalers)) {
+        framegen.set_inputs(upscale_active(), temporalFrame);
+        framegen.begin_frame(render::latency_clock().now_ms());
+        sync_framegen_latency();  // a provider that started or stopped this frame changes which low-latency SDK has to run
+    }
     refresh_logic_cameras(world);
     occlusionPrev = std::move(
         occlusionShown);  // the debug view of the occlusion draws the frame before's boxes (gather_meshes fills this one)
     occlusionShown = {};
-    occlusion_overlay();
-    hiz_begin_frame(world);      // the mode, and the pictures of a world that is gone
+    // Occlusion, areas and the depth pyramid are the Terrain feature: the slim player runs none of them.
+    const bool bigWorld = feature_on(player_features(), Feature::Terrain);
+    if (bigWorld) occlusion_overlay();
+    if (bigWorld) {
+        hiz_begin_frame(world);  // the mode, and the pictures of a world that is gone
+    } else {
+        // Terrain turned off while running (a test switching the profile): hiz_submit no longer runs, so the cameras' pictures and
+        // their copies in flight go as they do when the mode is switched off, and nothing reports a pyramid that is not made.
+        hizOn = false;
+        hizCams.clear();
+    }
     portalGather.valid = false;  // the rooms and doors are gathered again by the first camera of this frame
     hizPrev = std::move(hizShown);
     hizShown = {};
-    hiz_overlay();
+    if (bigWorld) hiz_overlay();
     assets->set_drawing(true);
     set_target_self({});
     collect_targets(
@@ -2290,10 +2337,18 @@ void Renderer::Impl::render(World& world, float dt) {
     // into the world stay good), before any job. The MeshRenderers that show a render target (texture, normalMap or a texture
     // parameter of the material) are listed from it: who shows what is known from the meshes in view of each camera, below.
     // The scene lists the targets of a mesh only when some camera renders into one.
-    probes_build_volumes(
-        world);  // the boxes the meshes pick their reflection probes from (the probes captured in earlier frames)
-    renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes);
-    probes_note_picks();
+    // Reflection probes and the realtime GI are the Lighting3D feature: the slim player never builds or captures them.
+    const bool lighting3d = feature_on(player_features(), Feature::Lighting3D);
+    if (lighting3d)
+        probes_build_volumes(
+            world);  // the boxes the meshes pick their reflection probes from (the probes captured in earlier frames)
+    else
+        probeVolumes.clear();
+    // Without Mesh3D no mesh is ever drawn, so the scene of meshes is not built: it would load the mesh and texture assets of
+    // every MeshRenderer of the world for nothing (its list stays empty).
+    if (feature_on(player_features(), Feature::Mesh3D))
+        renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes);
+    if (lighting3d) probes_note_picks();
     struct MeshRef {
         Entity e;
         const MeshAsset* mesh = nullptr;
@@ -2492,11 +2547,12 @@ void Renderer::Impl::render(World& world, float dt) {
         for (const ViewRequest& rq : frames[i].views) plan.shows.push_back(rq.key);
         plan_job(world, frames[i], plan);
     }
-    probes_plan(
-        world);  // after the cameras: a probe's faces do not take the sky's bake pass from the picture being drawn
+    if (lighting3d)
+        probes_plan(
+            world);  // after the cameras: a probe's faces do not take the sky's bake pass from the picture being drawn
     run_frame_graph();
-    rt_gi_pixel_finish();
-    probes_finish();  // before release_unused_views(): the faces' images are read here
+    if (feature_on(player_features(), Feature::RayTracing)) rt_gi_pixel_finish();
+    if (lighting3d) probes_finish();  // before release_unused_views(): the faces' images are read here
     update_editor_copy();
     graphFromCapture = false;
     passTimesPending = true;  // stats() and the frame graph report build them from the graph when asked for
@@ -2518,14 +2574,16 @@ void Renderer::set_native_window(const void* window) {
     if (!window) {
         // The window is going: its swapchain goes now, while the window still exists (the device waits for its images). The frame generation
         // provider is told first, so it lets go of what it holds of the swapchain (and generation is off) before the swapchain is destroyed.
-        im.framegen.set_swapchain(render::FrameGenSwapchain{im.gpu.device().backend(), 0, 0, im.windowDesc.vsync});
+        if (feature_on(player_features(), Feature::Upscalers))
+            im.framegen.set_swapchain(render::FrameGenSwapchain{im.gpu.device().backend(), 0, 0, im.windowDesc.vsync});
         im.gpu.device().destroy_swapchain();
         im.windowDesc.nativeWindow = nullptr;
         FA_INFO("render", "Renderer: the window went; its swapchain is destroyed until the next one");
         return;
     }
     if (window != im.windowDesc.nativeWindow) {
-        im.framegen.set_swapchain(render::FrameGenSwapchain{im.gpu.device().backend(), 0, 0, im.windowDesc.vsync});
+        if (feature_on(player_features(), Feature::Upscalers))
+            im.framegen.set_swapchain(render::FrameGenSwapchain{im.gpu.device().backend(), 0, 0, im.windowDesc.vsync});
         im.gpu.device().destroy_swapchain();  // none on a new window yet
     }
     im.windowDesc.nativeWindow = window;
@@ -2605,7 +2663,10 @@ bool Renderer::background_cached(std::string_view pathIn, BackgroundKind kind) c
             const assets::PackedTexture packed = assets::packed_texture(path);
             return impl_->assets->has_texture(packed.atlas.empty() ? path : packed.atlas);
         }
-        case BackgroundKind::Model: return impl_->assets->has_mesh(path);
+        case BackgroundKind::Model:
+            // Without Mesh3D no mesh is ever drawn (load_mesh answers the placeholder): a preload has nothing to prepare, so it
+            // does not decode the file, make a mesh nobody draws or keep the glTF decoder in the player.
+            return !feature_on(player_features(), Feature::Mesh3D) || impl_->assets->has_mesh(path);
         case BackgroundKind::Font: return impl_->fonts->has_face(path);
         case BackgroundKind::None: return true;
     }
@@ -2622,13 +2683,15 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             // The colour space the texture will be made for (asked here, on the calling thread, not in the worker).
             const bool srgbMips =
                 impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
-            w.read = [path]() -> Result<IoFile> {
+            const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
+            w.read = [path, useKtx2 = ktx2]() -> Result<IoFile> {
                 // As Assets::load_texture: an export packed it into an atlas (read the atlas), or made a KTX2 twin.
                 const assets::PackedTexture packed = assets::packed_texture(path);
                 const std::string key = packed.atlas.empty() ? path : packed.atlas;
                 const std::string twin =
                     fs::extension(key) == kTextureTwinExtension ? key : key + kTextureTwinExtension;
-                return background_read(fs::exists(twin) ? twin : key);
+                // Without KTX2 the player has no twin decoder: the key itself is read (a PNG with a twin is no failure).
+                return background_read(useKtx2 && fs::exists(twin) ? twin : key);
             };
             w.decode = [path, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
                 const assets::PackedTexture packed = assets::packed_texture(path);
@@ -2644,6 +2707,14 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             break;
         }
         case BackgroundKind::Model:
+            // background_cached says "nothing to do" without Mesh3D, so the loader never asks; a caller that does is told why.
+            if (!feature_on(player_features(), Feature::Mesh3D)) {
+                w.read = [path]() -> Result<IoFile> {
+                    return feature_unavailable_error("Preloading the model '" + path + "'", Feature::Mesh3D,
+                                                     "the model from the preload list");
+                };
+                break;
+            }
             w.read = [path] { return background_read(path); };
             w.decode = [path, limits = impl_->assets->import_limits()](IoFile& f) {
                 AssetLoadScope trace("mesh",

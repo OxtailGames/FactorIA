@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "render_internal.h"
 
@@ -131,18 +132,22 @@ struct Sources {
                 error = img.error().message;
                 if (is_import_limit_error(img.error())) error += " " + img.error().hint;
             }
-        } else if (auto twin = fs::read_bytes(r.path + kTextureTwinExtension); twin) {
-            // An export replaces the picture by its GPU twin: read the twin as RGBA8.
-            auto tex = transcode_ktx2_as(twin->data(), twin->size(), gpu::PixelFormat::Rgba8, limits, r.path);
-            if (tex && !tex->levels.empty() && tex->width > 0 && tex->height > 0 &&
-                tex->levels[0].size() == std::size_t(tex->width) * std::size_t(tex->height) * 4 &&
-                std::uint64_t(tex->width) * std::uint64_t(tex->height) <= kMaxLayerPackPixels) {
-                image->width = tex->width;
-                image->height = tex->height;
-                image->rgba = std::move(tex->levels[0]);
+        } else if (feature_on(player_features(), Feature::KTX2)) {  // the slim player has no KTX2 twins (M89)
+            if (auto twin = fs::read_bytes(r.path + kTextureTwinExtension); twin) {
+                // An export replaces the picture by its GPU twin: read the twin as RGBA8.
+                auto tex = transcode_ktx2_as(twin->data(), twin->size(), gpu::PixelFormat::Rgba8, limits, r.path);
+                if (tex && !tex->levels.empty() && tex->width > 0 && tex->height > 0 &&
+                    tex->levels[0].size() == std::size_t(tex->width) * std::size_t(tex->height) * 4 &&
+                    std::uint64_t(tex->width) * std::uint64_t(tex->height) <= kMaxLayerPackPixels) {
+                    image->width = tex->width;
+                    image->height = tex->height;
+                    image->rgba = std::move(tex->levels[0]);
+                } else {
+                    error = tex ? "its GPU twin cannot be read as RGBA8 here" : tex.error().message;
+                    if (!tex && is_import_limit_error(tex.error())) error += " " + tex.error().hint;
+                }
             } else {
-                error = tex ? "its GPU twin cannot be read as RGBA8 here" : tex.error().message;
-                if (!tex && is_import_limit_error(tex.error())) error += " " + tex.error().hint;
+                error = bytes.error().message;
             }
         } else {
             error = bytes.error().message;

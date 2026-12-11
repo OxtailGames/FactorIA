@@ -247,19 +247,23 @@ checkbox of the Export window's Web row) writes ONE page instead of the folder a
 ```
 build/export/
   my-game-web/
-    my-game.html               the page: the player's JavaScript, the wasm, the icon and game.pak, all inside (base64)
+    my-game.html               the page: the player's JavaScript, the wasm (deflated), the icon and game.pak, all inside (base64)
     FACTORIA_NOTICES.txt       the licenses of the engine; the same text is inside the page too
     .factoria-export           marker (see Replacing an earlier export)
 ```
 
 Double click `my-game.html` (or drag it onto a browser, or mail it): it runs offline from `file://`, with no server. The
-report's `artifact` is that file (`format` is `html`); there is no zip. Base64 makes every byte a third bigger, so the page is
-about 1.4 times the size of the folder, and the browser decodes it before the first frame. It is meant for a small game, a
+report's `artifact` is that file (`format` is `html`); there is no zip. The page holds the data as base64, which makes a
+byte a third bigger, but the wasm (most of the player) is deflated first (`data-encoding="deflate-raw"` on its block, the best
+miniz setting; a wasm that deflate cannot shrink stays plain), so the page is roughly the size of the folder, not 1.4 times it.
+The browser unpacks it with `DecompressionStream` before the first frame; an old WebView that has none uses a small inflate
+written into the page (`faInflate` in platforms/web/shell.html, tested in Node by platforms/web/inflate.test.mjs). The pack is
+already compressed per entry and the player's JavaScript is small, so those two stay plain base64. It is meant for a small game, a
 jam entry, a demo to send to someone.
 
 - **Size limit.** The export refuses a page over `singleFileMaxMb` (`--single-file-max-mb`; default 64, from 1 to 256 MB of
-  1048576 bytes; a fraction such as 1.5 is rounded to the nearest byte, below 1 is refused; 256 MB is about the biggest text a browser's JavaScript can hold). The size is worked out from the sizes of the player files and the pack before the page is built (64-bit
-  math), so a game that is too big fails at once, with the size, the limit and how to fix it: make the game smaller
+  1048576 bytes; a fraction such as 1.5 is rounded to the nearest byte, below 1 is refused; 256 MB is about the biggest text a browser's JavaScript can hold). The size is worked out before the page is built (64-bit math) from the pack, the player's JavaScript and the wasm as the page will
+  hold it (deflated: the check compresses the wasm once, and the export reuses that result), so a game that is too big fails at once, with the size, the limit and how to fix it: make the game smaller
   ([ASSETS.md](../ASSETS.md), "Import settings"), raise the limit (browsers get slow with pages over about 100 MB) or export the
   normal web folder and host it.
 - **Threads.** A player whose wasm has a shared memory (a threaded build) needs a page served with cross-origin isolation
@@ -344,3 +348,18 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
   Console tells.
 
 The editor's File > Play on Phone... window is the front for this command ([EDITOR.md](../editor/EDITOR_SETUP.md#play-on-phone)).
+
+### Playable ads: platform `playable`
+
+`factoria export --platform playable` (aliases `playable-ad`, `ad`; the `project.export` argument `platform: "playable"`) writes
+a playable ad for an ad network into `<out>/<slug>-playable/`: ONE html page built like `--platform web --single-file` (the page is
+always one file, the size limit is `singleFileMaxMb`, and a threaded web player is refused for the same reason: an ad runs in a frame
+without cross-origin isolation headers), with the ad wrapper around the game: MRAID start and pause, the network's Install call, an
+end card, an Install button and a hint hand. Its options and what the page does for each network are in
+[Playable ads](EXPORTING_PLAYABLE.md). It carries the small web player (`web-playable`, with no 3D or physics 3D) when one is
+installed or built, and the full one, with a warning, otherwise ([which player](EXPORTING_PLAYABLE.md#which-player-the-page-carries));
+a `web` export never takes the small one. The full web player is far bigger than most ad networks allow (2 to 5 MB): the export still writes the page and the size finding of the network says by how much it is over (a warning; with `--strict` an error of the network fails the export after the files are written, except for a network that measures a zip, where the page is measured as one html and over is only a warning). Only `singleFileMaxMb` refuses a page by its size. `--network` takes one of the ids of the table (an unknown one is refused with the closest ids, e.g. `unity` names `unity_ads`), and `--network` and the other playable options are refused with any other platform. The report's `playable.checks` holds the per-network size and API
+findings ([Checks per network](EXPORTING_PLAYABLE.md#checks-per-network)). Before anything is built, the export also reads the game
+against the small player: a 3D component in a scene or prefab, a script that calls a command or a script native of a cut feature
+stops it with the file and the JSON pointer or line ([What the export checks](EXPORTING_PLAYABLE.md#what-the-export-checks)); a `web`
+export of the same game is not checked.

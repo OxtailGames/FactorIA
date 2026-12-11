@@ -20,13 +20,26 @@ std::string entity_prefab_path(const Json& entity) {
     return it != entity.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
-void for_each_entity(const Json& entity, const std::string& pointer, const EntityVisitor& visit) {
+namespace {
+void walk_entity(const Json& entity, const std::string& pointer, const EntityVisitor& visit, int depth, int maxDepth,
+                 bool* tooDeep) {
     if (!entity.is_object()) return;
+    if (depth > maxDepth) {
+        if (tooDeep) *tooDeep = true;
+        return;
+    }
     visit(pointer, entity);
     const auto ch = entity.find("children");
     if (ch == entity.end() || !ch->is_array()) return;
     int i = 0;
-    for (const Json& child : *ch) for_each_entity(child, pointer + "/children/" + std::to_string(i++), visit);
+    for (const Json& child : *ch)
+        walk_entity(child, pointer + "/children/" + std::to_string(i++), visit, depth + 1, maxDepth, tooDeep);
+}
+}  // namespace
+
+void for_each_entity(const Json& entity, const std::string& pointer, const EntityVisitor& visit, int maxDepth,
+                     bool* tooDeep) {
+    walk_entity(entity, pointer, visit, 0, maxDepth, tooDeep);
 }
 
 }  // namespace fa::tooling_detail

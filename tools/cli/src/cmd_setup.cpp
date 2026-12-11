@@ -196,7 +196,10 @@ Command make_setup_command() {
         "factoria.\n"
         "  webplayer builds the web player from the engine checkout factoria was built from (Emscripten, preset "
         "web-release) into\n"
-        "           build/web-release/player, for a development build with no release: fetches Emscripten 6.0.10 into "
+        "           build/web-release/player (--platforms playable: the small player of playable ads, preset "
+        "web-playable, into\n"
+        "           build/web-playable/player), for a development build with no release: fetches Emscripten 6.0.10 "
+        "into "
         ".cache/ when none is found.\n"
         "  cmake    CMake 3.24+ for the iOS export (macOS), unless one is found.\n"
         "  xcode    macOS: checks Xcode; 'setup xcode' opens its App Store page and says what to do next.\n"
@@ -270,14 +273,20 @@ Command make_setup_command() {
         "players", "Download the factoria_player of the other desktop OSes and the mobile libraries for this version.",
         {{"platforms", "LIST",
           "Comma-separated: windows, linux, macos, mobile, web (default: every desktop OS but this one, plus mobile "
-          "when missing; web, the web export's player, only when asked for: every download has it next to factoria)."},
+          "when missing; web, the web export's player (and web-playable, the small player of playable ads, when the "
+          "release has it), only when asked for: every download has them next to factoria)."},
          {"force", "", "Download again even when installed."}},
         {"factoria setup players", "factoria setup players --platforms windows,linux"}));
     g.subs.push_back(sub("webplayer",
                          "Build the web player from this engine checkout (development builds, which have no release), "
                          "fetching Emscripten when it is missing.",
-                         {{"force", "", "Build again even when build/web-release/player is of this factoria's build."}},
-                         {"factoria setup webplayer"}));
+                         {{"platforms", "LIST",
+                           "Comma-separated: web (the full player, preset web-release; the default) and/or playable "
+                           "(the small player of playable ads, preset web-playable)."},
+                          {"force", "",
+                           "Build again even when build/web-release/player (build/web-playable/player for playable) is "
+                           "of this factoria's build."}},
+                         {"factoria setup webplayer", "factoria setup webplayer --platforms playable"}));
     g.subs.push_back(
         sub("cmake", "Install CMake 3.24+ (for the iOS export) unless one is found.",
             {{"force", "", "Install it into ~/.factoria even when a CMake is found (or this is not a Mac)."}},

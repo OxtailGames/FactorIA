@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/component_features.h"
 #include "fa/scene/postprocess.h"
 #include "fa/scene/spring_bones.h"
 
@@ -362,7 +363,9 @@ constexpr const char* kAutoSizeDoc =
 
 }  // namespace
 
-void register_builtin_components(TypeRegistry& r) {
+// register_builtin_components is cut into the static functions below at the boundaries of the feature blocks (M89), so a
+// block a profile leaves out is one call the compiler can drop; the bodies keep their original order and layout.
+static void register_core_and_2d(TypeRegistry& r) {
     // ------------------------------------------------------------- Core ---
     r.add<EntityInfo>("EntityInfo",
                       "Identity of an entity; present on every entity. In scene files these fields are the entity's "
@@ -1515,7 +1518,9 @@ void register_builtin_components(TypeRegistry& r) {
         .asset_field(
             "font", &Text::font, "font",
             "Project-relative path of a .ttf font. Empty uses the built-in font, DejaVu Sans (Latin, Greek, "
-            "Cyrillic, Hebrew, Arabic). Other built-in fonts, by name: \"builtin:pixel\" (Press Start 2P, retro), "
+            "Cyrillic, Hebrew, Arabic; the small web player of a playable ad has a Latin-only copy, so name a font of "
+            "your own "
+            "there for the other scripts). Other built-in fonts, by name: \"builtin:pixel\" (Press Start 2P, retro), "
             "\"builtin:serif\" (Crimson Text, a book serif with real bold, italic and bold italic), \"builtin:hand\" "
             "(Kalam, "
             "handwriting, with bold), \"builtin:blackletter\" (UnifrakturMaguntia, for titles) and \"builtin:display\" "
@@ -2063,7 +2068,10 @@ void register_builtin_components(TypeRegistry& r) {
             "particles are resolved like the rest of the picture (slow, soft smoke may look smoother). Nothing changes "
             "without a temporal effect.")
         .range(0, 1);
+}
 
+// Feature::Mesh3D
+static void register_meshes_and_lights(TypeRegistry& r) {
     // --------------------------------------------------------------- 3D ---
     r.add<MeshRenderer>("MeshRenderer",
                         "Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF "
@@ -2584,7 +2592,10 @@ void register_builtin_components(TypeRegistry& r) {
                "Bit mask 0..65535 of the MeshRenderer.decalLayer values this decal draws on: bit 0 is layer 0, bit 1 "
                "layer 1, up to bit 15. 0 (default) = every layer.")
         .range(0, 65535);
+}
 
+// Feature::Lighting3D
+static void register_lighting3d(TypeRegistry& r) {
     r.add<ReflectionProbe>(
          "ReflectionProbe",
          "Captures the scene around this entity into a small map (an octahedral image: the six directions of a cube "
@@ -2786,7 +2797,11 @@ void register_builtin_components(TypeRegistry& r) {
         .field("hideTags", &RealtimeGI::hideTags,
                "Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not in the "
                "captures (use it for the player or for particles). Default [].");
+}
 
+// No feature: the keyframed 2D clips of `clips` are 2D game functionality, so the playable profile has the Animator too. Only its
+// glTF skeleton path (`model`, a MeshRenderer's glTF) needs Feature::Mesh3D (animation.cpp: resolve_skeleton).
+static void register_animator(TypeRegistry& r) {
     r.add<Animator>(
          "Animator",
          "Plays animation clips: the skeletal clips of a skinned glTF model (the model of the MeshRenderer on the "
@@ -2796,11 +2811,12 @@ void register_builtin_components(TypeRegistry& r) {
          "machine (`params`, `states`, `transitions`) and, for 2D clips, `layers`. It runs in the fixed step, so "
          "headless runs and replays match. Scripts: entity.animator.play(\"Run\", 0.2), .set(\"speed\", 3), "
          ".stop(); events reach world.on(name, ...).",
-         "3D")
+         "2D")
         .field(
             "model", &Animator::model,
             "Project-relative .gltf/.glb path with the skin and the clips. Empty = the `mesh` of the MeshRenderer on "
-            "the same entity (usual case: leave it empty).")
+            "the same entity (usual case: leave it empty). A glTF model needs the 3D player: the 'playable' profile "
+            "(the small web player of an ad) has no skeletons and says so; its 2D clips (`clips`) play.")
         .field("clip", &Animator::clip,
                "Name of the clip playing now: a glTF animation, or a key of `clips` (see entity.animator.clips). "
                "Assigning it "
@@ -2875,7 +2891,10 @@ void register_builtin_components(TypeRegistry& r) {
         .runtime_only()
         .field("values", &Animator::values, "Runtime state: current value of every state machine parameter.")
         .runtime_only();
+}
 
+// Feature::Mesh3D
+static void register_ik3d(TypeRegistry& r) {
     r.add<IK3D>(
          "IK3D",
          "3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, \"3D "
@@ -2944,7 +2963,9 @@ void register_builtin_components(TypeRegistry& r) {
                "lift (ground offset, model units), reached and error. A solver with problem:true did not parse.")
         .runtime_only()
         .read_only();
+}
 
+static void register_physics2d(TypeRegistry& r) {
     // ---------------------------------------------------------- Physics ---
     r.add<RigidBody2D>(
          "RigidBody2D",
@@ -3086,7 +3107,10 @@ void register_builtin_components(TypeRegistry& r) {
                "Runtime: prismatic: the current slide position; distance: the current length, in world units.")
         .runtime_only()
         .read_only();
+}
 
+// Feature::Physics3D
+static void register_physics3d(TypeRegistry& r) {
     r.add<RigidBody3D>(
          "RigidBody3D",
          "Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and convex hulls; a "
@@ -3463,7 +3487,9 @@ void register_builtin_components(TypeRegistry& r) {
                "Extra path length in meters added to the straight distance between the two ends. 0 = as long as the "
                "straight line; raise it so a path prefers walking around when that is not much longer.")
         .range(0, 1000);
+}
 
+static void register_audio_to_ui(TypeRegistry& r) {
     // ------------------------------------------------------------ Audio ---
     r.add<AudioSource>("AudioSource",
                        "Plays a sound clip from the entity. Set playOnStart to start automatically, or set `playing` "
@@ -4351,8 +4377,28 @@ void register_builtin_components(TypeRegistry& r) {
             .runtime_only()
             .read_only();
     }
+}
 
-    {
+void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
+    register_core_and_2d(r);
+    if (feature_on(fs, Feature::Mesh3D))
+        register_meshes_and_lights(r);
+    else
+        mark_feature_components_unavailable(r, Feature::Mesh3D);
+    if (feature_on(fs, Feature::Lighting3D))
+        register_lighting3d(r);
+    else
+        mark_feature_components_unavailable(r, Feature::Lighting3D);
+    register_animator(r);
+    if (feature_on(fs, Feature::Mesh3D)) register_ik3d(r);
+    register_physics2d(r);
+    if (feature_on(fs, Feature::Physics3D))
+        register_physics3d(r);
+    else
+        mark_feature_components_unavailable(r, Feature::Physics3D);
+    register_audio_to_ui(r);
+
+    if (feature_on(fs, Feature::Video)) {
         auto video = r.add<Video>(
             "Video",
             "A video on the screen (docs/menus/MENUS_RECIPES.md, \"A studio intro\"): plays an .mpg file (MPEG-1 video "
@@ -4421,6 +4467,8 @@ void register_builtin_components(TypeRegistry& r) {
                    "Runtime: length of the video in seconds; 0 while the file is not open.")
             .runtime_only()
             .read_only();
+    } else {
+        mark_feature_components_unavailable(r, Feature::Video);
     }
 
     r.add<Vfx>("Vfx",
@@ -4682,9 +4730,9 @@ void register_builtin_components(TypeRegistry& r) {
                "Lets one script serve many entities with different settings.")
         .field("enabled", &Script::enabled, "false = the script receives no callbacks.");
 
-    register_postprocess_component(r);    // fa/scene/postprocess.h (M71)
-    register_world_components(r);         // fa/scene/components_world.h (M75)
-    register_spring_bones_components(r);  // fa/scene/spring_bones.h (M82)
+    register_postprocess_component(r);        // fa/scene/postprocess.h (M71)
+    register_world_components(r, fs);         // fa/scene/components_world.h (M75)
+    register_spring_bones_components(r, fs);  // fa/scene/spring_bones.h (M82)
 
     // ------------------------------------------------------------ Scene ---
     r.add<SceneSettings>("SceneSettings",

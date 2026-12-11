@@ -10,10 +10,12 @@
 #include <span>
 
 #include "fa/core/deprecation.h"
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/bounds.h"
+#include "fa/scene/component_features.h"
 #include "fa/scene/floating_origin.h"
 #include "fa/scene/particles.h"
 #include "fa/scene/tilemap.h"
@@ -613,6 +615,12 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
                     }
                 }
                 if (!t) {
+                    // A component the profile of this player leaves out: say so, and do not suggest a similar name.
+                    if (auto gone = TypeRegistry::global().find_unavailable(name)) {
+                        Error teach = component_unavailable_error(gone->name, gone->feature, source_ + "#" + kptr);
+                        error(kptr, std::move(teach.message), std::move(teach.hint));
+                        continue;
+                    }
                     error(kptr, "Unknown component '" + name + "'", did_you_mean(name, component_names(), 30));
                     continue;
                 }

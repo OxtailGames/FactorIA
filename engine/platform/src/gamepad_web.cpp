@@ -47,8 +47,10 @@ EM_JS(int, fa_web_pad_rumble_kind, (int index), {
     const pad = pads ? pads[index] : null;
     const act = pad ? pad.vibrationActuator : null;
     if (!act || typeof act.playEffect !== "function") return 0;
-    if (act.effects && typeof act.effects.includes === "function" && !act.effects.includes("dual-rumble")) return 0;
-    if (!act.effects && act.type && act.type !== "dual-rumble") return 0;
+    // Quoted: Closure Compiler (the web-playable preset) renames a name of the browser that it does not know.
+    const effects = act["effects"];
+    if (effects && typeof effects.includes === "function" && !effects.includes("dual-rumble")) return 0;
+    if (!effects && act.type && act.type !== "dual-rumble") return 0;
     if (navigator.userActivation && navigator.userActivation.hasBeenActive === false) return 2;
     return 1;
 });

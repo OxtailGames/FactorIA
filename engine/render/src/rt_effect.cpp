@@ -297,7 +297,9 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     const rt_kernels::RtKernel* kernel = rt_kernels::find_rt_kernel(req.kernel);
     const RtEffectKernelSpec* spec = find_rt_effect_spec(req.kernel);
     if (!kernel || !spec) {
-        result.why = "the ray traced kernel \"" + req.kernel + "\" is not in the kernel table";
+        result.why = rt_kernels::kAvailable
+                         ? "the ray traced kernel \"" + req.kernel + "\" is not in the kernel table"
+                         : "ray tracing is not available on this platform (the web player has no ray tracing kernels)";
         return result;
     }
     const bool fromImage = req.srcImage != nullptr;
