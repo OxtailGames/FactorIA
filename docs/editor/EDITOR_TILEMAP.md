@@ -15,8 +15,33 @@ the other way round). Click the active mode again to leave it.
 A Tilemap entity is one layer of a map. The tool paints the selected one. The **Layers** list shows the Tilemaps of the map by draw order
 (`Tilemap.layer`): the selected one's siblings under the same parent (and the parent when it has a Tilemap too), or its own children when it
 has no parent. Click a row to select that layer; the check box on its left **locks** it: the tool refuses to paint a locked layer and says
-so. A lock is editor-only state (not saved in the scene, forgotten when the editor closes). Hiding a layer in the viewport is not offered:
+so (Select still copies from it, since it only reads). A lock is editor-only state (not saved in the scene, forgotten when the editor closes). Hiding a layer in the viewport is not offered:
 the engine has no editor-only visibility flag, and changing `active` would edit the scene.
+
+## The palette
+
+Below the modes the panel shows the tileset of the selected Tilemap (`Tilemap.tileset`) as a picture, cut into tiles by the layer's
+`tileSize`, `columns`, `margin` and `spacing` (the same cut the renderer uses: `tileset_columns` and `tileset_tile_count`). The picture scrolls inside its own box (250 points
+high).
+
+- **Pick a tile.** A click on a tile makes it the current tile (its index; the flip bits are kept) and, when the mode was Stamp, Picker,
+  Select, Eraser, Terrain or off, switches to Brush. Brush, Line, Rect and Fill stay as they are.
+- **Pick a block.** Drag from one tile to another: the rectangle of tiles between them becomes the **stamp** (each tile with the flip bits
+  of the current tile) and the mode switches to Stamp; paste it with a click on the map. It is a copy from the picture, not from the map.
+- **Flips.** The **flip X**, **flip Y** and **transpose** check boxes and the **Turn (R)** button (a quarter turn clockwise) change the flip
+  bits of the current tile. The small preview shows the tile as it will be drawn.
+- **Zoom and grid.** The slider zooms the picture 0.25x to 8x; **grid** outlines the tiles (only when a tile is at least 6 pixels wide on
+  screen). The tile under the mouse is outlined, the current tile is highlighted, and the tooltip names its column and row.
+- **Marks.** A green triangle (top right) marks an animated tile (`tileAnimations`; the tile shows the frame the clock says and the
+  tooltip lists its frames), a blue square (bottom left) a tile with collision `tileShapes`, a red square (bottom right) a tile in
+  `solidTiles`. Marks are drawn only for the tiles in view, and not at all when more than 4,000 tiles are in view.
+- **Terrains.** When the Tilemap has `terrains`, each is listed with a swatch (its first tile); a click picks it and switches to the
+  Terrain mode.
+- **No picture.** When the tileset is empty or cannot be read, the palette shows a **tile index** field instead (the tileset's index, row
+  by row; 0 is the first).
+
+In Logic the palette is the list of the names of `rules.values` (`ground`, `wall`...) with a colour each, and 0 (empty); a click picks
+the value, and the **number** field takes any value from 0 to 65535 (the colours are the ones of the ghost tiles in the viewport).
 
 ## Modes
 
@@ -33,8 +58,8 @@ the engine has no editor-only visibility flag, and changing `active` would edit 
 | Terrain | With a Tilemap that has `terrains` (autotile): paints the chosen terrain (`tilemap.paint_terrain`), and the tiles around the brush are re-tiled so edges and corners line up. Ctrl (Cmd) erases. |
 
 Outside a stroke R, X and Y turn and mirror the **current tile** (its flip and transpose bits), so a mirrored tile can be painted with any
-mode; the panel shows the tile as it will be drawn and has the three flags as check boxes. The tile is chosen with the picker or the
-**tile index** field (the tileset's index, row by row; 0 is the first); a palette of the tileset comes with its own panel.
+mode; the panel shows the tile as it will be drawn and has the three flags as check boxes. The tile is chosen on the palette (next
+section) or with the picker.
 
 Cells are found with `tilemap_cell_at_local`, so an orthogonal and an isometric map are both picked by the shape they are drawn with. The
 outline of the hover cell is its square or diamond; the ghost tiles are the tileset picture (turned and mirrored as the cell will be) on an
@@ -46,13 +71,13 @@ big stroke shows as outlines.
 The mouse only collects cells and draws them. The release sends ONE command through the editor (`tilemap.set_tiles` for a brush, eraser,
 line or outline rectangle; `tilemap.fill` for a filled rectangle and a flood fill; `tilemap.stamp`; `tilemap.paint_terrain`), and its undo
 entry is one `tilemap.set_tiles` of the cells it changed (the same builder as for the Console and the AI), so Ctrl+Z undoes the whole
-stroke and Ctrl+Shift+Z redoes it. **Esc** during a stroke drops it: nothing was sent. A stroke ends like a release when the selection
+stroke and Ctrl+Shift+Z redoes it. **Esc** during a stroke drops it (also while Ctrl or Cmd is held): nothing was sent. A stroke ends like a release when the selection
 changes, the panel closes or the game starts. A stroke collects at most 4,000,000 cells, then it ends too.
 
 ## The logic layer
 
 A Tilemap with `logic` or `rules` offers the **Logic** switch next to **Tiles**. In Logic every mode edits the integer values 0..65535 of the
-`logic` layer (0 is empty) with the same commands plus `"layer": "logic"`. The value box lists the names of `rules.values` (`ground`,
+`logic` layer (0 is empty) with the same commands plus `"layer": "logic"`. The palette lists the names of `rules.values` (`ground`,
 `wall`...) and takes a number. Stamps copied from the logic layer hold logic values and only paste on the logic layer (and the other way
 round); the panel says so when they do not match. The Terrain mode is off in Logic.
 

@@ -17,6 +17,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/scene/components.h"
+#include "fa/scene/tile_rules.h"
 #include "fa/scene/tilemap_edit.h"
 #include "fa/scene/world.h"
 
@@ -65,6 +66,16 @@ struct TilemapStroke {
     int mapWidth = 0, mapHeight = 0;  // the size of the map at the press
 };
 
+// What the palette knows about the tileset of the target Tilemap besides its picture, read again when the Json fields change
+// (the palette compares the sources every frame, which costs no allocation): the animated tiles, the tiles with collision shapes
+// and the solid tiles.
+struct TilemapPaletteMarks {
+    Json animationsSource, shapesSource, solidSource;
+    std::vector<TileAnimation> animations;
+    std::unordered_set<int> shapes;  // plain tile indices that have collision shapes (Tilemap.tileShapes)
+    std::unordered_set<int> solid;   // plain tile indices of Tilemap.solidTiles
+};
+
 struct TilemapUi {
     // ---- what the user picked (the panel)
     TilemapMode mode = TilemapMode::Off;
@@ -81,6 +92,14 @@ struct TilemapUi {
     bool stampFlipX = false, stampFlipY = false;
     int terrain = 0;                         // an index into the parsed Tilemap.terrains
     std::unordered_set<std::string> locked;  // ids of the layers the tool refuses to paint (editor-only, not saved)
+    // ---- the tileset palette (tilemap_palette.cpp)
+    float paletteZoom = 2.0f;  // pixels on screen per pixel of the tileset picture
+    bool paletteGrid = true;
+    int paletteHover = -1;     // the tile under the mouse in the palette this frame (-1 = none)
+    int paletteDragFrom = -1;  // the tile the mouse went down on while a drag is on (-1 = none)
+    int paletteDragTo = -1;
+    int palettePicks = 0;  // tiles and blocks picked in the palette (the autotest reads it)
+    TilemapPaletteMarks paletteMarks;
     // ---- the cell under the mouse this frame
     bool hasCell = false;
     CellPos cell;
@@ -149,6 +168,34 @@ std::vector<Entity> tilemap_layer_entities(const World& w, Entity selected);
 std::vector<std::pair<int, std::string>> tilemap_logic_names(const Json& rules);
 // The name of logic value `value` ("" when there is none).
 std::string tilemap_logic_name(const Json& rules, int value);
+
+// ---------------------------------------------------------------------------------------------------- palette (pure parts) --
+// How the tileset picture of a Tilemap is cut: tileset_columns() columns, the rows that fit, and the number of tiles.
+struct TilesetCut {
+    int columns = 0;
+    int rows = 0;
+    int count = 0;  // columns * rows (tileset_tile_count)
+};
+// The cut of an image of imageW x imageH pixels by the tileSize, columns, margin and spacing of `tm`. All zero when the image or
+// the tile size is empty.
+TilesetCut tilemap_tileset_cut(const Tilemap& tm, int imageW, int imageH);
+// The top-left pixel of tile `index` (0-based, row by row). False when the index is outside the cut or the tile does not lie fully
+// inside the image (a Tilemap.columns wider than the picture).
+bool tilemap_tileset_tile_origin(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, int index, float& x,
+                                 float& y);
+// The tile under the pixel (x, y) of the picture: the margin and the gap of the spacing belong to the tile before them. -1 outside
+// the cut (and for a tile that does not lie inside the picture).
+int tilemap_tileset_index_at(const Tilemap& tm, const TilesetCut& cut, int imageW, int imageH, float x, float y);
+// The block of tiles between tiles `a` and `b` (the corners of the rectangle the user dragged, in any order), each with `flags` (the
+// flip bits of the current pick) added. Empty block when a or b is outside the cut.
+TileBlock tilemap_palette_block(const TilesetCut& cut, int a, int b, int flags);
+// The tile an animation of plain index `tile` shows at `ms` (looping); `tile` when it has no animation.
+int tilemap_animated_tile(const std::vector<TileAnimation>& animations, int tile, double ms);
+// Reads the animations, shapes and solid tiles of `tm` into `marks` when their Json changed since the last call.
+void tilemap_palette_marks_update(TilemapPaletteMarks& marks, const Tilemap& tm);
+
+// The colour (IM_COL32 packed ABGR) a logic value is drawn with, in the viewport and in the palette.
+std::uint32_t tilemap_logic_colour(int value, int alpha);
 
 // The ONE command a finished stroke becomes (its arguments are what edit_command takes): tilemap.set_tiles for a brush, an eraser,
 // a line and an outline rectangle (the cells, in the order they were drawn), tilemap.fill for a filled rectangle and a flood fill,

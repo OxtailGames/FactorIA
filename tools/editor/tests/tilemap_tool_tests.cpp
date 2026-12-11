@@ -387,7 +387,8 @@ const char* kProject = R"({
   "display": { "width": 320, "height": 180, "scaleMode": "pixelPerfect" }
 })";
 
-// A 6 x 4 map: logic 0 empty, 1 ground, 2 wall; a wall is tile 5 on its own tiles (auto rules off in the editor: the hook runs them).
+// A 6 x 4 map: logic 0 empty, 1 ground, 2 wall; a wall is tile 5 on its own tiles. The rules have `auto: true`; the tests call
+// update_tile_rules() themselves where the editor's after_command hook would.
 const char* kScene = R"({
   "format": "factoria.scene/1",
   "entities": [
@@ -503,4 +504,77 @@ TEST_CASE("tilemap tool: after a logic stroke update_tile_rules dresses the outp
     CHECK(s.engine.update_tile_rules() == 1);
     CHECK(s.tile(2, 1) == -1);
     CHECK(s.tile(0, 3) == 1);  // the ground row is still dressed
+}
+
+// ------------------------------------------------------------------------------------------------------------- palette --
+TEST_CASE("tilemap palette: the tileset is cut by tileSize, margin and spacing") {
+    Tilemap tm = make_map(4, 4);
+    tm.tileSize = {16.0f, 16.0f};
+    tm.margin = 2;
+    tm.spacing = 1;
+    // 2 + 4 * 16 + 3 * 1 + 2 = 71 wide, 2 + 2 * 16 + 1 + 2 = 37 high: 4 columns and 2 rows
+    const TilesetCut cut = tilemap_tileset_cut(tm, 71, 37);
+    CHECK(cut.columns == 4);
+    CHECK(cut.rows == 2);
+    CHECK(cut.count == 8);
+    float x = 0, y = 0;
+    REQUIRE(tilemap_tileset_tile_origin(tm, cut, 71, 37, 5, x, y));  // column 1, row 1
+    CHECK(x == doctest::Approx(2 + 17));
+    CHECK(y == doctest::Approx(2 + 17));
+    CHECK_FALSE(tilemap_tileset_tile_origin(tm, cut, 71, 37, 8, x, y));
+    CHECK_FALSE(tilemap_tileset_tile_origin(tm, cut, 71, 37, -1, x, y));
+    // the pixel under the mouse: inside tile 5, in its gap (still tile 5), in the margin and outside
+    CHECK(tilemap_tileset_index_at(tm, cut, 71, 37, 25.0f, 25.0f) == 5);
+    CHECK(tilemap_tileset_index_at(tm, cut, 71, 37, 35.5f, 35.5f) == 5);
+    CHECK(tilemap_tileset_index_at(tm, cut, 71, 37, 1.0f, 5.0f) == -1);
+    CHECK(tilemap_tileset_index_at(tm, cut, 71, 37, 500.0f, 5.0f) == -1);
+    CHECK(tilemap_tileset_index_at(tm, cut, 71, 37, 5.0f, 5.0f) == 0);
+    CHECK(tilemap_tileset_cut(tm, 0, 0).count == 0);
+    // a Tilemap.columns wider than the picture: the tiles that do not fit are not pickable
+    tm.margin = 0;
+    tm.spacing = 0;
+    tm.columns = 6;
+    const TilesetCut wide = tilemap_tileset_cut(tm, 64, 32);
+    CHECK(wide.columns == 6);
+    CHECK_FALSE(tilemap_tileset_tile_origin(tm, wide, 64, 32, 5, x, y));
+    CHECK(tilemap_tileset_index_at(tm, wide, 64, 32, 40.0f, 5.0f) == 2);
+    CHECK(tilemap_tileset_index_at(tm, wide, 64, 32, 80.0f, 5.0f) == -1);
+}
+
+TEST_CASE("tilemap palette: a drag picks the block between two tiles, with the flips of the current pick") {
+    TilesetCut cut;
+    cut.columns = 4;
+    cut.rows = 3;
+    cut.count = 12;
+    const TileBlock b = tilemap_palette_block(cut, 9, 2, 0);  // the corners in any order: columns 1..2, rows 0..2
+    CHECK(b.w == 2);
+    CHECK(b.h == 3);
+    CHECK(b.tiles == std::vector<int>{1, 2, 5, 6, 9, 10});
+    const TileBlock f = tilemap_palette_block(cut, 5, 5, kTileFlipX);
+    CHECK(f.w == 1);
+    CHECK(f.tiles == std::vector<int>{5 | kTileFlipX});
+    CHECK(tilemap_palette_block(cut, 5, 12, 0).tiles.empty());
+    CHECK(tilemap_palette_block(cut, -1, 3, 0).w == 0);
+}
+
+TEST_CASE("tilemap palette: an animated tile shows the frame of the clock, the other tiles themselves") {
+    Tilemap tm = make_map(2, 2);
+    tm.tileAnimations = Json::parse(R"([{"tile": 5, "frames": [{"tile": 5, "ms": 100}, {"tile": 6, "ms": 300}]}])");
+    TilemapPaletteMarks marks;
+    tm.solidTiles = Json::parse("[1, 3, -4, \"x\"]");
+    tm.tileShapes =
+        Json::parse(R"([{"tile": 7, "shapes": [{"rect": [0, 0, 8, 8]}]}, {"tile": 8, "shapes": []}, {"tile": "a"}])");
+    tilemap_palette_marks_update(marks, tm);
+    REQUIRE(marks.animations.size() == 1);
+    CHECK(tilemap_animated_tile(marks.animations, 5, 0.0) == 5);
+    CHECK(tilemap_animated_tile(marks.animations, 5, 99.0) == 5);
+    CHECK(tilemap_animated_tile(marks.animations, 5, 100.0) == 6);
+    CHECK(tilemap_animated_tile(marks.animations, 5, 400.0) == 5);  // loops after 400 ms
+    CHECK(tilemap_animated_tile(marks.animations, 3, 123.0) == 3);
+    CHECK(marks.solid == std::unordered_set<int>{1, 3});
+    CHECK(marks.shapes == std::unordered_set<int>{7});
+    // a change of the Json is read again
+    tm.solidTiles = Json::parse("[2]");
+    tilemap_palette_marks_update(marks, tm);
+    CHECK(marks.solid == std::unordered_set<int>{2});
 }
