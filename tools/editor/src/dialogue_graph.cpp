@@ -1,6 +1,7 @@
 // The flow graph of the Dialogue panel with no window (dialogue_graph.h).
 #include "dialogue_graph.h"
 
+#include <cctype>
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -339,6 +340,13 @@ std::string dialogue_layout_path(const std::string& dialoguePath) {
         } else
             name += c;
     }
+    // Windows reserves the names of devices whatever follows them ("con.dialogue.json" is the console): a name whose part before
+    // the first '.' is one gets "_r" in front. No other name starts with "_r" ('_' is always followed by 'u' or a hex digit).
+    std::string stem = name.substr(0, name.find('.'));
+    for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool numbered = stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) &&
+                          stem[3] >= '1' && stem[3] <= '9';
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || numbered) name.insert(0, "_r");
     return std::string(".factoria/dialogue-layout/") + name + ".json";
 }
 

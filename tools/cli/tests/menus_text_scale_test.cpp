@@ -130,3 +130,76 @@ TEST_CASE("menus fixture at 200 % text in Spanish: the five options tabs stay in
         }
     fa::fs::set_project_root(oldRoot);
 }
+
+// The kit's dialogue box (scripts/ui/dialogue_box.js) with the longest list it is meant for, eight long options of which two are
+// disabled with a reason, at 200 % text size, in Spanish (long words) and in Arabic (right to left): the list is a ScrollList that
+// stops at the screen's height, so every option drawn and every reason is inside the screen, none overflows its widget and no two overlap.
+TEST_CASE(
+    "menus fixture: the dialogue box with eight choices at 200 % text, in Spanish and in Arabic, fits the screen") {
+    for (const char* language : {"es", "ar"}) {
+        CAPTURE(std::string(language));
+        const stdfs::path oldRoot = fa::fs::project_root();
+        fa::cli::SessionOptions so;
+        so.gfx = fa::cli::Gfx::Auto;
+        so.width = 1280;
+        so.height = 720;
+        auto session = fa::cli::Session::open(
+            (stdfs::path(FA_REPO_ROOT) / "tools" / "cli" / "tests" / "fixtures" / "menus").string(), so);
+        fa::Engine& engine = session->engine();
+        engine.step(5);
+        auto run = [&](const fa::Json& args) {
+            return fa::cli::run_command_json(session->registry(), fa::Json{{"command", "script.eval"}, {"args", args}});
+        };
+        CHECK(fa::cli::run_command_json(session->registry(),
+                                        fa::Json{{"command", "i18n.set_language"},
+                                                 {"args", fa::Json{{"language", language}}}})["ok"] == true);
+        const char* code = R"JS(
+            world.find('main_menu').active = false;
+            world.spawn({ id: 'box_host', components: { Script: { path: 'scripts/ui/dialogue_box.js' } } });
+            1)JS";
+        REQUIRE(run(fa::Json{{"code", code}})["ok"] == true);
+        engine.step(3);
+        const char* emit = R"JS(
+            const choices = [];
+            for (let i = 0; i < 8; i++)
+                choices.push({ index: i, id: "c" + i, text: "Una respuesta bastante larga numero " + (i + 1) + " que ocupa varias palabras del cuadro",
+                               enabled: i % 4 !== 1, reason: i % 4 === 1 ? "No tienes suficiente oro para esto." : "" });
+            world.emit("dialogue.choices", { entity: "elder", node: "ask", choices });
+            1)JS";
+        REQUIRE(run(fa::Json{{"code", emit}})["ok"] == true);
+        engine.set_text_scale(2.0f);
+        engine.step(5);
+
+        const fa::Json state =
+            fa::cli::run_command_json(session->registry(), fa::Json::parse(R"({"command":"ui.state","args":{}})"));
+        REQUIRE(state["ok"] == true);
+        std::vector<std::pair<std::string, fa::Rect>> boxes;
+        int choicesSeen = 0, reasons = 0;
+        for (const fa::Json& w : state["result"]["widgets"]) {
+            const std::string id = w["id"].get<std::string>();
+            if (id.rfind("dialogue_choice_", 0) != 0 || !w["visible"].get<bool>()) continue;
+            const fa::Json& r = w["rect"];
+            CAPTURE(id);
+            CHECK_FALSE(w.value("overflowed", false));
+            CHECK(r[0].get<float>() >= 0.0f);
+            CHECK(r[1].get<float>() >= 0.0f);
+            CHECK(r[0].get<float>() + r[2].get<float>() <= 1280.5f);
+            CHECK(r[1].get<float>() + r[3].get<float>() <= 720.5f);
+            (id.size() > 7 && id.compare(id.size() - 7, 7, "_reason") == 0 ? reasons : choicesSeen)++;
+            boxes.push_back({id, fa::Rect{r[0].get<float>(), r[1].get<float>(), r[2].get<float>(), r[3].get<float>()}});
+        }
+        // The list is a ScrollList that stops at the screen's height: the options that do not fit are scrolled out (not visible),
+        // never drawn below the screen.
+        CHECK(choicesSeen >= 4);
+        CHECK(choicesSeen <= 8);
+        CHECK(reasons <= 2);
+        for (std::size_t i = 0; i < boxes.size(); ++i)
+            for (std::size_t j = i + 1; j < boxes.size(); ++j) {
+                const fa::Rect a = boxes[i].second, b = boxes[j].second;
+                const bool overlap = a.x < b.x + b.w - 0.5f && b.x < a.x + a.w - 0.5f && a.y < b.y + b.h - 0.5f &&
+                                     b.y < a.y + a.h - 0.5f;
+                CHECK_MESSAGE(!overlap, boxes[i].first << " overlaps " << boxes[j].first);
+            }
+        fa::fs::set_project_root(oldRoot);
+    }
+}

@@ -72,7 +72,8 @@ struct Parsed {
     bool read = false;
     DialogueDoc doc;
     std::vector<DialogueTextRef> refs;
-    std::set<std::string> ids;  // every id of the file, provisional ones too
+    std::set<std::string> ids;     // every id of the file, provisional ones too
+    std::set<std::string> idKeys;  // the same ids as the file system compares them (dialogue_file_key), for voice files
 };
 
 }  // namespace
@@ -116,7 +117,10 @@ DialogueProjectCheck check_dialogue_project(const std::vector<std::string>& only
         p.doc = std::move(parse.doc);
         if (p.doc.stem.empty()) p.doc.stem = p.stem;
         p.refs = dialogue_texts(p.doc);
-        for (const DialogueTextRef& r : p.refs) p.ids.insert(r.id);
+        for (const DialogueTextRef& r : p.refs) {
+            p.ids.insert(r.id);
+            p.idKeys.insert(dialogue_file_key(r.id));
+        }
         p.read = true;
         parsed.push_back(std::move(p));
     }
@@ -147,16 +151,23 @@ DialogueProjectCheck check_dialogue_project(const std::vector<std::string>& only
     for (const std::string& f : all) allStems.insert(stem_of(f));
     std::map<std::string, const Parsed*> byStem;
     for (const Parsed& p : parsed) byStem[p.stem] = &p;
+    // The voice folders are found by the file system, which ignores case on Windows and macOS: compare with its rule.
+    std::set<std::string> allStemKeys;
+    for (const std::string& f : all) allStemKeys.insert(dialogue_file_key(stem_of(f)));
+    std::map<std::string, const Parsed*> byStemKey;
+    for (const Parsed& p : parsed) byStemKey[dialogue_file_key(p.stem)] = &p;
 
     // Localization: the keys dialogue.<stem>.<id> of the explicit ids against each table.
+    // A project without dialogues has no keys to compare: its tables are not even read.
     LocalizationSettings settings;
-    if (auto pj = fs::read_text("factoria.json"); pj.ok()) {
-        auto j = parse_json(*pj, "factoria.json");
-        if (j.ok() && j->is_object() && j->contains("localization")) {
-            LocalizationParse lp = parse_localization((*j)["localization"]);
-            if (lp.ok()) settings = lp.settings;
+    if (!all.empty() || !files.empty())
+        if (auto pj = fs::read_text("factoria.json"); pj.ok()) {
+            auto j = parse_json(*pj, "factoria.json");
+            if (j.ok() && j->is_object() && j->contains("localization")) {
+                LocalizationParse lp = parse_localization((*j)["localization"]);
+                if (lp.ok()) settings = lp.settings;
+            }
         }
-    }
     if (settings.enabled()) {
         for (const std::string& language : settings.languages) {
             const std::string tableFile = "locales/" + language + ".json";
@@ -180,7 +191,8 @@ DialogueProjectCheck check_dialogue_project(const std::vector<std::string>& only
                         i.code = "missing-translation";
                         i.message = "The " + r.kind + " with id `" + r.id + "` has no translation in " + tableFile +
                                     " (key " + r.key + "), so players of " + language + " see the original text.";
-                        i.hint = "Add \"" + r.key + "\" to " + tableFile + ", or translate the dialogue with the translation tools.";
+                        i.hint = "Add \"" + r.key + "\" to " + tableFile +
+                                 ", or translate the dialogue with the translation tools.";
                         missing.add(std::move(i));
                     }
             }
@@ -199,12 +211,14 @@ DialogueProjectCheck check_dialogue_project(const std::vector<std::string>& only
                 i.code = "unused-translation";
                 if (it != byStem.end()) {
                     if (it->second->ids.count(id)) continue;
-                    i.message = "The key " + key + " has no line: " + it->second->file + " has no text with the id `" + id + "`.";
+                    i.message = "The key " + key + " has no line: " + it->second->file + " has no text with the id `" +
+                                id + "`.";
                     i.hint = "Delete the key, or fix the id if the line was renamed by hand.";
                 } else if (everything && !allStems.count(stem)) {
                     if (!unknownStems.insert(stem).second) continue;
                     i.message = "The keys of dialogue." + stem + " have no dialogue file called `" + stem + "`.";
-                    i.hint = "Delete them, or restore the dialogue (a renamed file takes its keys with a rename of the stem).";
+                    i.hint = "Delete them, or restore the dialogue (a renamed file takes its keys with a rename of the "
+                             "stem).";
                 } else {
                     continue;
                 }
@@ -224,16 +238,16 @@ DialogueProjectCheck check_dialogue_project(const std::vector<std::string>& only
             for (const char* ext : {".ogg", ".wav", ".mp3", ".qoa"})
                 if (ends_with(lower, ext)) id = parts[4].substr(0, parts[4].size() - std::string(ext).size());
             if (id.empty()) continue;
-            const auto it = byStem.find(parts[3]);
+            const auto it = byStemKey.find(dialogue_file_key(parts[3]));
             DialogueProjectIssue i;
             i.file = f;
             i.error = false;
             i.code = "orphan-voice";
-            if (it != byStem.end()) {
-                if (it->second->ids.count(id)) continue;
+            if (it != byStemKey.end()) {
+                if (it->second->idKeys.count(dialogue_file_key(id))) continue;
                 i.message = "The recording is for the id `" + id + "`, but " + it->second->file + " has no such line.";
                 i.hint = "Rename the recording to the id of its line, or delete it.";
-            } else if (everything && !allStems.count(parts[3])) {
+            } else if (everything && !allStemKeys.count(dialogue_file_key(parts[3]))) {
                 i.message = "The recording is in the folder of the dialogue `" + parts[3] + "`, which does not exist.";
                 i.hint = "Move the folder to the stem of its dialogue file, or delete it.";
             } else {

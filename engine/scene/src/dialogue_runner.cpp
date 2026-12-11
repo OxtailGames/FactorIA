@@ -333,13 +333,12 @@ Result<void> apply_set(Run& r, const DialogueStmt& s) {
     ExprValue result = *value;
     if (s.compound != ExprOp::None) {
         if (old->kind != value->kind)
-            return make_error(where(r, s.line) + statement + ": cannot combine " + expr_kind_name(old->kind) + " with " +
-                              expr_kind_name(value->kind) + ".");
+            return make_error(where(r, s.line) + statement + ": cannot combine " + expr_kind_name(old->kind) +
+                              " with " + expr_kind_name(value->kind) + ".");
         if (old->kind == ExprValue::Kind::Text && s.compound == ExprOp::Add) {
             result = ExprValue::from_text(old->text + value->text);
-        } else if (old->kind == ExprValue::Kind::Number &&
-                   (s.compound == ExprOp::Add || s.compound == ExprOp::Sub || s.compound == ExprOp::Mul ||
-                    s.compound == ExprOp::Div)) {
+        } else if (old->kind == ExprValue::Kind::Number && (s.compound == ExprOp::Add || s.compound == ExprOp::Sub ||
+                                                            s.compound == ExprOp::Mul || s.compound == ExprOp::Div)) {
             double n = 0;
             switch (s.compound) {
                 case ExprOp::Add: n = old->number + value->number; break;
@@ -347,7 +346,8 @@ Result<void> apply_set(Run& r, const DialogueStmt& s) {
                 case ExprOp::Mul: n = old->number * value->number; break;
                 default:
                     if (value->number == 0)
-                        return make_error(where(r, s.line) + statement + " /= `" + s.value.source + "`: division by zero.",
+                        return make_error(where(r, s.line) + statement + " /= `" + s.value.source +
+                                              "`: division by zero.",
                                           "Check the divisor first: if $x != 0.");
                     n = old->number / value->number;
                     break;
@@ -375,7 +375,8 @@ Result<void> run(Run& r, std::string nodeName, Path path) {
     while (true) {
         if (++r.steps > kDialogueMaxRunSteps)
             return fail(r,
-                        make_error(where(r, node->line) + "the conversation ran " + std::to_string(kDialogueMaxRunSteps) +
+                        make_error(where(r, node->line) + "the conversation ran " +
+                                       std::to_string(kDialogueMaxRunSteps) +
                                        " statements without showing a line or a choice list (a loop of jumps?).",
                                    "Every loop in a dialogue needs a line or a choice list inside it."),
                         true);
@@ -387,14 +388,13 @@ Result<void> run(Run& r, std::string nodeName, Path path) {
         }
         bool next = false;  // go on with the statement after this one
         switch (s->kind) {
-            case DialogueStmtKind::Line:
-                show_line(r, *node, *s, path, false);
-                return {};
+            case DialogueStmtKind::Line: show_line(r, *node, *s, path, false); return {};
             case DialogueStmtKind::Choices: {
                 auto listed = list_choices(r, *s);
                 if (!listed) return fail(r, listed.error());
                 if (listed->empty()) {
-                    FA_WARN("dialogue", "{}: line {}: no option of the choice list can be listed, so the conversation goes on",
+                    FA_WARN("dialogue",
+                            "{}: line {}: no option of the choice list can be listed, so the conversation goes on",
                             r.rn.file, s->line);
                     next = true;
                     break;
@@ -488,6 +488,12 @@ Result<std::shared_ptr<const DialogueDoc>> doc_of(DialogueRunner& rn, const Dial
     return *doc;
 }
 
+// The same document, for a read-only call: nothing of the component is stored.
+Result<std::shared_ptr<const DialogueDoc>> peek_doc(const DialogueRunner& rn, const DialogueHost& host) {
+    if (rn.rt.doc && rn.rt.loadedFile == rn.file) return rn.rt.doc;
+    return load_doc(host, rn.file);
+}
+
 std::vector<std::string> node_names(const DialogueDoc& doc) {
     std::vector<std::string> names;
     for (const DialogueNode& n : doc.nodes) names.push_back(n.name);
@@ -512,7 +518,8 @@ Result<ExprValue> check_variable(const DialogueDoc& doc, const std::string& name
                           value.dump() + ".");
     if (v->kind != decl->initial.kind)
         return make_error(std::string(what) + ": '" + name + "' is a " + expr_kind_name(decl->initial.kind) +
-                              " (@var " + name + " = " + decl->initial.display() + "), not a " + expr_kind_name(v->kind) + ".",
+                              " (@var " + name + " = " + decl->initial.display() + "), not a " +
+                              expr_kind_name(v->kind) + ".",
                           "A variable keeps its kind.");
     return *v;
 }
@@ -531,11 +538,13 @@ void present_current(Run& r, bool resumed) {
 }
 
 // Does the saved position of `rn` (state, node, cursor) fit the document?
-Result<void> check_position(const DialogueDoc& doc, DialogueRunState state, const std::string& nodeName, const Json& cursor) {
+Result<void> check_position(const DialogueDoc& doc, DialogueRunState state, const std::string& nodeName,
+                            const Json& cursor) {
     if (state != DialogueRunState::Line && state != DialogueRunState::Choices) return {};
     const DialogueNode* node = doc.find_node(nodeName);
     if (!node)
-        return make_error(doc.file + ": the saved conversation is in node '" + nodeName + "', which the file no longer has.",
+        return make_error(doc.file + ": the saved conversation is in node '" + nodeName +
+                              "', which the file no longer has.",
                           did_you_mean(nodeName, node_names(doc)) + " Start it again with dialogue.start.");
     const Path path = path_of(cursor);
     const DialogueStmt* s = resolve(*node, path);
@@ -555,14 +564,18 @@ Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, co
     auto rnr = runner_of(world, e);
     if (!rnr) return rnr.error();
     DialogueRunner& rn = **rnr;
-    auto doc = doc_of(rn, host, true);
+    // Nothing of the component changes until every check below has passed: a start that is refused leaves it as it was.
+    auto doc = load_doc(host, rn.file);
     if (!doc) return doc.error();
     const DialogueDoc& d = **doc;
     if (d.nodes.empty())
         return make_error(d.file + ": the dialogue has no nodes.", "Write a node: `== start` and its lines.");
-    std::string startName = !options.node.empty() ? options.node : !rn.startNode.empty() ? rn.startNode : d.start_node();
+    std::string startName = !options.node.empty()   ? options.node
+                            : !rn.startNode.empty() ? rn.startNode
+                                                    : d.start_node();
     if (!d.find_node(startName))
-        return make_error(d.file + ": the start node '" + startName + "' does not exist. Nodes: " + join(node_names(d), ", ") + ".",
+        return make_error(d.file + ": the start node '" + startName +
+                              "' does not exist. Nodes: " + join(node_names(d), ", ") + ".",
                           did_you_mean(startName, node_names(d)));
     Json vars = Json::object();
     for (const DialogueVar& v : d.vars) vars[v.name] = v.initial.to_json();
@@ -576,6 +589,14 @@ Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, co
             vars[it.key()] = v->to_json();
         }
     }
+    Run r{world, e, rn, host, *doc, {}, 0};
+    if (rn.state == DialogueRunState::Line || rn.state == DialogueRunState::Choices)  // the old conversation ends first
+        r.events.emplace_back("dialogue.ended",
+                              Json::object({{"reason", "stopped"},
+                                            {"entity", world.id_of(e)},
+                                            {"file", rn.rt.loadedFile.empty() ? rn.file : rn.rt.loadedFile}}));
+    rn.rt.doc = *doc;
+    rn.rt.loadedFile = rn.file;
     rn.variables = std::move(vars);
     rn.visits = Json::object();
     rn.chosen = Json::array();
@@ -586,7 +607,6 @@ Result<void> dialogue_start(World& world, Entity e, const DialogueHost& host, co
     rn.rt.listedValid = false;
     rn.rt.seen = true;
     rn.state = DialogueRunState::Idle;
-    Run r{world, e, rn, host, *doc, {}, 0};
     emit(r, "dialogue.started", Json::object({{"node", startName}}));
     enter_node(r, *d.find_node(startName));
     Result<void> res = run(r, startName, Path{0});
@@ -604,6 +624,7 @@ Result<void> dialogue_advance(World& world, Entity e, const DialogueHost& host) 
     if (rn.state != DialogueRunState::Line)
         return make_error(std::string("the conversation is not running (state \"") + state_name(rn.state) + "\").",
                           "Start it with dialogue.start.");
+    rn.rt.seen = true;  // a scene loaded mid-conversation must not show this line again in update_dialogue
     auto doc = doc_of(rn, host, false);
     if (!doc) return doc.error();
     if (auto pos = check_position(**doc, rn.state, rn.node, rn.cursor); !pos.ok()) {
@@ -635,6 +656,7 @@ Result<void> choose_listed(World& world, Entity e, const DialogueHost& host, int
     if (rn.state != DialogueRunState::Choices)
         return make_error(std::string("the conversation is not running (state \"") + state_name(rn.state) + "\").",
                           "Start it with dialogue.start.");
+    rn.rt.seen = true;
     auto doc = doc_of(rn, host, false);
     if (!doc) return doc.error();
     Run r{world, e, rn, host, *doc, {}, 0};
@@ -673,16 +695,17 @@ Result<void> choose_listed(World& world, Entity e, const DialogueHost& host, int
                                   did_you_mean(id, ids));
     }
     if (at < 0 || std::size_t(at) >= listed.size())
-        return make_error("option " + std::to_string(at) + " is out of range: the list shown has " +
-                              std::to_string(listed.size()) + " option(s), valid indexes " + valid + ".",
-                          "Use the `index` of an entry of the last \"dialogue.choices\" event (dialogue.state lists them).");
+        return make_error(
+            "option " + std::to_string(at) + " is out of range: the list shown has " + std::to_string(listed.size()) +
+                " option(s), valid indexes " + valid + ".",
+            "Use the `index` of an entry of the last \"dialogue.choices\" event (dialogue.state lists them).");
     const DialogueListedChoice lc = listed[std::size_t(at)];
     const DialogueChoice& c = stmt->choices[std::size_t(lc.choice)];
     if (!lc.enabled) {
-        const std::string reason = c.disabledReason.text.empty()
-                                       ? std::string()
-                                       : localize(r, dialogue_text_key((*doc)->stem, dialogue_reason_id(c.text.id)),
-                                                  c.disabledReason.text);
+        const std::string reason =
+            c.disabledReason.text.empty()
+                ? std::string()
+                : localize(r, dialogue_text_key((*doc)->stem, dialogue_reason_id(c.text.id)), c.disabledReason.text);
         std::vector<std::string> open;
         for (std::size_t k = 0; k < listed.size(); ++k)
             if (listed[k].enabled) open.push_back(std::to_string(k));
@@ -745,12 +768,16 @@ Result<void> dialogue_set_variable(World& world, Entity e, const DialogueHost& h
     auto rnr = runner_of(world, e);
     if (!rnr) return rnr.error();
     DialogueRunner& rn = **rnr;
+    // `rt.seen` stays as it is: nothing is shown here, so a scene loaded mid-conversation still gets its resumed line (with
+    // the new value) from update_dialogue.
     auto doc = doc_of(rn, host, false);
     if (!doc) return doc.error();
     auto v = check_variable(**doc, name, value, "dialogue.set");
     if (!v) return v.error();
     if (!rn.variables.is_object()) rn.variables = Json::object();
     rn.variables[name] = v->to_json();
+    rn.rt.listedValid =
+        false;  // the options listed follow the variables: the next dialogue.state / choose lists them again
     return {};
 }
 
@@ -779,7 +806,8 @@ Result<void> dialogue_resume(World& world, Entity e, const DialogueHost& host, c
         return it->get<std::string>();
     };
     if (!state.is_object())
-        return make_error("`state` must be an object made by dialogue.snapshot, got " + state.dump().substr(0, 60) + ".",
+        return make_error("`state` must be an object made by dialogue.snapshot, got " + state.dump().substr(0, 60) +
+                              ".",
                           "Pass the object dialogue.snapshot returned.");
     if (text("format") != std::string(kDialogueStateFormat))
         return make_error("/format: expected \"" + std::string(kDialogueStateFormat) + "\".",
@@ -808,6 +836,9 @@ Result<void> dialogue_resume(World& world, Entity e, const DialogueHost& host, c
         if (!v) return v.error();
         variables[it.key()] = v->to_json();
     }
+    // A variable the file declares now and the state does not have (the file gained an `@var`): its first value.
+    for (const DialogueVar& v : d.vars)
+        if (!variables.contains(v.name)) variables[v.name] = v.initial.to_json();
     Json visits = Json::object();
     for (auto it = state["visits"].begin(); it != state["visits"].end(); ++it) {
         if (!d.find_node(it.key()))
@@ -852,7 +883,7 @@ Json dialogue_view(World& world, Entity e, const DialogueHost& host) {
                            {"visits", rn.visits},
                            {"chosen", rn.chosen}});
     if (rn.state != DialogueRunState::Line && rn.state != DialogueRunState::Choices) return j;
-    auto doc = doc_of(rn, host, false);
+    auto doc = peek_doc(rn, host);  // read-only: nothing of the component is written here
     if (!doc) {
         j["error"] = doc.error().to_string();
         return j;
@@ -867,13 +898,13 @@ Json dialogue_view(World& world, Entity e, const DialogueHost& host) {
     if (rn.state == DialogueRunState::Line) {
         j["line"] = line_json(r, *node, *s);
     } else {
-        auto listed = list_choices(r, *s);
+        // The list the runner shows (dialogue.choose takes an index of it), or, when a variable changed since, the list as
+        // it is now with the current variables, which dialogue.choose then lists the same way.
+        auto listed = rn.rt.listedValid ? Result<std::vector<DialogueListedChoice>>(rn.rt.listed) : list_choices(r, *s);
         if (!listed) {
             j["error"] = listed.error().to_string();
             return j;
         }
-        rn.rt.listed = *listed;
-        rn.rt.listedValid = true;
         j["choices"] = choices_json(r, *node, *s, *listed)["choices"];
     }
     return j;
@@ -892,10 +923,11 @@ void update_dialogue(World& world, const DialogueHost& host) {
                 // A scene was loaded in the middle of a conversation: show where it is again.
                 auto doc = doc_of(rn, host, false);
                 Run r{world, e, rn, host, doc ? *doc : std::shared_ptr<const DialogueDoc>(), {}, 0};
-                Result<void> pos = doc ? check_position(**doc, rn.state, rn.node, rn.cursor) : Result<void>(doc.error());
+                Result<void> pos =
+                    doc ? check_position(**doc, rn.state, rn.node, rn.cursor) : Result<void>(doc.error());
                 if (!pos.ok()) {
-                    FA_ERROR("dialogue", "entity '{}': {}: the saved conversation cannot go on: {}", world.id_of(e), rn.file,
-                             pos.error().to_string());
+                    FA_ERROR("dialogue", "entity '{}': {}: the saved conversation cannot go on: {}", world.id_of(e),
+                             rn.file, pos.error().to_string());
                     rn.state = DialogueRunState::Ended;
                     rn.lineId.clear();
                     rn.cursor = Json::array();
@@ -922,9 +954,9 @@ void update_dialogue(World& world, const DialogueHost& host) {
             rn.cursor = Json::array();
             rn.rt.listed.clear();
             rn.rt.listedValid = false;
-            r.events.emplace_back("dialogue.ended", Json::object({{"reason", "stopped"},
-                                                                  {"entity", world.id_of(e)},
-                                                                  {"file", rn.rt.loadedFile}}));
+            r.events.emplace_back(
+                "dialogue.ended",
+                Json::object({{"reason", "stopped"}, {"entity", world.id_of(e)}, {"file", rn.rt.loadedFile}}));
             flush(r);
             rn.rt.doc.reset();
         }

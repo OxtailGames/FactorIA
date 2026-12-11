@@ -101,6 +101,10 @@ struct DialogueText {
     std::vector<DialogueTag> tags;
     int line = 0;
     int column = 1;
+    // Where the characters of `text` are in the source, so a check can point at a placeholder: the column of its first
+    // character (0 = not known) and the offsets of `text` where a written escape (`\n`, `\\`...) stands for one character.
+    int bodyColumn = 0;
+    std::vector<int> escapeAt;
 };
 
 enum class DialogueStmtKind { Line, Choices, If, Set, Jump, Call, End };
@@ -140,8 +144,9 @@ struct DialogueStmt {
     // If: `if` / `elif` / `else` branches, in order.
     std::vector<DialogueBranch> branches;
     // Set: `set $variable = value`, `+=`, `-=`, `*=`, `/=`. `compound` is None for `=`, else the operator applied to the old value.
-    std::string variable;  // without the `$`
-    Expr value;            // Set: the right side
+    std::string variable;    // without the `$`
+    int variableColumn = 0;  // Set: the column of the `$` on `line` (1-based; 0 = not known)
+    Expr value;              // Set: the right side
     ExprOp compound = ExprOp::None;
     // Jump: `-> node`. Call: `call name(args)`.
     std::string target;
@@ -245,6 +250,10 @@ std::string dialogue_text_key(std::string_view stem, std::string_view id);
 std::string dialogue_reason_id(std::string_view choiceId);
 // Where the voice clip of a text is, without extension: "assets/voice/<language>/<stem>/<id>" (docs/DIALOGUE.md, "Voice").
 std::string dialogue_voice_base(std::string_view language, std::string_view stem, std::string_view id);
+// The key to compare a file or folder name of a voice clip (a stem, an id) the way the platform's file system does: lower case on
+// Windows and macOS (their default volumes ignore case, so `Elder/` serves the dialogue `elder`), unchanged elsewhere. Never for the
+// localization keys: a string table compares text exactly on every platform.
+std::string dialogue_file_key(std::string_view name);
 
 // Gives every text without an explicit id its real id and marks it explicit; returns how many it set. Deterministic: the id is the first
 // six lower-case hex digits of the 64-bit FNV-1a hash of "<stem> NUL <node> NUL <speaker> NUL <text>", and when the file already uses

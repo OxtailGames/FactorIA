@@ -63,14 +63,13 @@
           {
             "id": "dialogue_choices",
             "components": {
-              "Panel": {
+              "ScrollList": {
+                "size": [832, 40],
                 "layer": 261,
                 "color": [0, 0, 0, 0],
-                "layout": "column",
-                "align": "start",
                 "spacing": 6,
                 "padding": [0, 0, 0, 0],
-                "fit": true
+                "shrink": true
               }
             }
           },

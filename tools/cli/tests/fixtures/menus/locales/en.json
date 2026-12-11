@@ -114,7 +114,8 @@
     "continue": "Continue"
   },
   "dialogueBox": {
-    "continue": "Continue"
+    "continue": "Continue",
+    "noChoices": "Nothing can be chosen right now."
   },
   "slots": {
     "titleSave": "Save game",

@@ -376,7 +376,11 @@ TEST_CASE("project.graph: a dialogue uses the voice files of its lines and the s
     put(tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
     put(tmp, "assets/dialogue/elder.dialogue",
         "@start a\n== a\nelder: Hello. #id:a1f3c9\nelder: Bye. #id:b2b2b2 #voice:assets/clips/bye.ogg\n"
-        "call give_item(\"map\", 1)\ncall nothing_here()\nend\n");
+        "call give_item(\"map\", 1)\ncall nothing_here()\n* Yes #id:c1c1c1 #voice:assets/clips/yes.ogg\n    -> end\n"
+        "* No #id:c2c2c2\n    -> end\nend\n");
+    put(tmp, "assets/dialogue/other.dialogue", "@start a\n== a\nother: Hi. #id:a1f3c9\nend\n");
+    put(tmp, "assets/voice/es/other/a1f3c9.ogg", "x");  // the same id in another dialogue's folder
+    put(tmp, "assets/clips/yes.ogg", "x");
     put(tmp, "assets/voice/es/elder/a1f3c9.ogg", "x");
     put(tmp, "assets/voice/es/elder/ffffff.ogg", "x");  // no such line: not an edge
     put(tmp, "assets/clips/bye.ogg", "x");
@@ -387,8 +391,16 @@ TEST_CASE("project.graph: a dialogue uses the voice files of its lines and the s
     REQUIRE(r.ok);
     CHECK(has_path(r.result["uses"], "assets/voice/es/elder/a1f3c9.ogg", "voice"));
     CHECK(has_path(r.result["uses"], "assets/clips/bye.ogg", "voice"));
+    CHECK(has_path(r.result["uses"], "assets/clips/yes.ogg", "voice"));  // the `#voice:` of an option counts too
     CHECK(has_path(r.result["uses"], "scripts/give_item.js", "call"));
     CHECK_FALSE(has_path(r.result["uses"], "assets/voice/es/elder/ffffff.ogg"));
+    CHECK_FALSE(has_path(r.result["uses"], "assets/voice/es/other/a1f3c9.ogg"));  // another dialogue's folder
+    r = call(registry, R"({"path":"assets/dialogue/other.dialogue"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["uses"], "assets/voice/es/other/a1f3c9.ogg", "voice"));
+    CHECK_FALSE(has_path(r.result["uses"], "assets/voice/es/elder/a1f3c9.ogg"));
+    r = call(registry, R"({"path":"assets/dialogue/elder.dialogue"})");
+    REQUIRE(r.ok);
     r = call(registry, R"({"path":"assets/voice/es/elder/a1f3c9.ogg"})");
     REQUIRE(r.ok);
     CHECK(has_path(r.result["usedBy"], "assets/dialogue/elder.dialogue", "voice"));

@@ -114,7 +114,8 @@
     "continue": "متابعة"
   },
   "dialogueBox": {
-    "continue": "متابعة"
+    "continue": "متابعة",
+    "noChoices": "لا يمكن اختيار أي شيء الآن."
   },
   "slots": {
     "titleSave": "حفظ اللعبة",

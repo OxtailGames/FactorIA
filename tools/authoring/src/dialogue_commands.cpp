@@ -7,13 +7,16 @@
 // again before anything is written: when it holds an error the file did not have, nothing is written and the issues come back.
 //
 // dialogue.fix_ids edits the text of the file in place: it appends ` #id:<id>` to the lines of the texts that have no id and
-// touches nothing else (comments between statements, blank lines, line ends and spacing stay byte for byte). The result is parsed
+// touches nothing else (comments between statements, blank lines, line ends and the spaces at the end of a patched line stay byte for byte). The result is parsed
 // again before anything is written: when it does not hold the same document plus the ids, nothing is written.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
+#include <system_error>
 
 #include "authoring_internal.h"
 #include "fa/authoring/dialogue_check.h"
@@ -92,6 +95,15 @@ Json undo_of(const std::string& path, const Json& before) {
 Json issue_json_of(const DialogueIssue& i) {
     return issue_json(DialogueProjectIssue{i.file, i.line, i.column, i.severity == DialogueSeverity::Error, i.code,
                                            i.message, i.hint});
+}
+
+// A name of a node or a speaker: letters, digits and `_` (bytes of UTF-8 letters too), not starting with a digit.
+bool is_name(const std::string& n) {
+    if (n.empty() || (n[0] >= '0' && n[0] <= '9')) return false;
+    for (char c : n)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || static_cast<unsigned char>(c) >= 0x80))
+            return false;
+    return true;
 }
 
 // ------------------------------------------------------------------------------------------------ text edits --
@@ -229,7 +241,22 @@ const DialogueNode& need_node(const Loaded& l, const std::string& name) {
 }
 
 // ---------------------------------------------------------------------------------------------- writing a file --
-std::string issue_key(const DialogueIssue& i) { return i.code + "|" + i.message; }
+// What makes an issue "the same one" before and after an edit: its code and its message with the line numbers it names
+// ("already used on line 7") blanked, since an edit above moves them.
+std::string issue_key(const DialogueIssue& i) {
+    std::string msg;
+    for (std::size_t p = 0; p < i.message.size();) {
+        if (i.message.compare(p, 5, "line ") == 0 && p + 5 < i.message.size() &&
+            std::isdigit(static_cast<unsigned char>(i.message[p + 5]))) {
+            msg += "line #";
+            p += 5;
+            while (p < i.message.size() && std::isdigit(static_cast<unsigned char>(i.message[p]))) ++p;
+        } else {
+            msg += i.message[p++];
+        }
+    }
+    return i.code + "|" + msg;
+}
 
 // Parses `patched`, refuses it when it has an error `before` did not have (or another number of nodes than expected), and
 // otherwise writes it. `allowMissingTarget`: dialogue.remove_node {force} leaves `->` that point nowhere, on purpose.
@@ -490,8 +517,9 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
                     ending.insert(ending.begin(), l.back());
                     l.pop_back();
                 }
-                while (!l.empty() && (l.back() == ' ' || l.back() == '\t')) l.pop_back();
-                l += " #id:" + after[i].id + ending;
+                // The spaces at the end of the line stay; the tag follows them (or gets one space of its own).
+                const bool spaced = !l.empty() && (l.back() == ' ' || l.back() == '\t');
+                l += std::string(spaced ? "" : " ") + "#id:" + after[i].id + ending;
                 ids.push_back(Json::object({{"line", ln}, {"id", after[i].id}, {"text", before[i].text}}));
             }
             std::string patched;
@@ -535,9 +563,17 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
             if (!a.contains("text"))
                 throw CommandError("invalid_argument", "Missing `text`.",
                                    "Pass the text to write, or null to delete the file.");
+            // The undo of this call is the file as it is now: when it cannot be read, nothing is replaced or deleted.
             Json before = nullptr;
-            if (fs::exists(path))
-                if (auto t = read_raw(path); t.ok()) before = t->bom + t->text;
+            if (fs::exists(path)) {
+                auto t = read_raw(path);
+                if (!t.ok())
+                    throw CommandError("failed",
+                                       path + ": the current file cannot be read (" + t.error().message +
+                                           "), so it was not changed: there would be no undo.",
+                                       "Check that the file is not open or locked elsewhere, then call again.");
+                before = t->bom + t->text;
+            }
             if (a["text"].is_null()) {
                 if (!fs::exists(path))
                     throw CommandError("not_found", "'" + path + "' does not exist, so there is nothing to delete.",
@@ -594,7 +630,14 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
                     if (!s.is_string())
                         throw CommandError("invalid_argument", "/speakers must hold texts.",
                                            "Pass speaker names such as [\"elder\",\"hero\"].");
-                    speakers.push_back(s.get<std::string>());
+                    const std::string name = s.get<std::string>();
+                    if (!is_name(name))
+                        throw CommandError("invalid_argument",
+                                           "/speakers/" + std::to_string(speakers.size()) + ": '" + name +
+                                               "' is not a speaker name.",
+                                           "A speaker is one word: letters, digits and `_`, starting with a letter or "
+                                           "`_` (no spaces, commas or line breaks), e.g. [\"elder\",\"hero\"].");
+                    speakers.push_back(name);
                 }
             std::string text;
             if (!speakers.empty()) text += "@speakers " + join(speakers, ", ") + "\n";
@@ -913,8 +956,11 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
                             const std::string& ln = lines[std::size_t(line - 1)];
                             const std::size_t b = byte_of_column(ln, c.column);
                             const std::size_t end = byte_of_column(ln, c.column + c.length);
-                            const std::size_t q = ln.find(from, b);
-                            if (q != std::string::npos && q + from.size() <= end) edits.push_back({line, q, from, to});
+                            // The name is the text right after the opening quote of the literal (not a match inside `visits`).
+                            const std::size_t quote = ln.find_first_of("\"'", b);
+                            if (quote == std::string::npos || quote + 1 + from.size() > end) continue;
+                            if (ln.compare(quote + 1, from.size(), from) == 0)
+                                edits.push_back({line, quote + 1, from, to});
                         }
                     });
             std::sort(edits.begin(), edits.end(), [](const NameEdit& x, const NameEdit& y) {
@@ -950,7 +996,10 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
          "text "
          "is not listed, the session only records texts) and `staleSeen` (ids the session has that the file no longer "
          "has, not counted; "
-         "the file changed since; choices and disabled reasons count as texts). Read-only. Example: dialogue.cover "
+         "the file changed since; choices and disabled reasons count as texts). The session's paths are matched after "
+         "normalizing them (and ignoring case on Windows and macOS); `missingFiles` lists the dialogue paths the "
+         "session "
+         "recorded that name no file in the project (deleted or renamed since). Read-only. Example: dialogue.cover "
          "{\"path\":\"assets/dialogue/elder.dialogue\"}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "session":{"type":"string","description":"Session folder name from play.sessions. Default: the newest session that has `dialogueSeen`."},
@@ -999,14 +1048,21 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
                                            : "None of the newest play sessions has a `dialogueSeen`.",
                                        session_dir_hint());
             }
+            // The session's keys are paths as the game wrote them: normalize them like the other commands do (slashes, `./`,
+            // `..`) and compare them the way the file system does (dialogue_file_key: ignoring case on Windows and macOS).
             std::map<std::string, std::set<std::string>> byFile;
+            std::set<std::string> keyed;
+            std::vector<std::string> missingFiles;  // keys of the session that name no file of the project
             for (auto it = seen->begin(); it != seen->end(); ++it) {
                 std::string key = it.key();
                 for (char& c : key)
                     if (c == '\\') c = '/';
+                if (auto norm = fs::normalize_checked(key); norm.ok() && !norm->empty()) key = *norm;
                 if (!it.value().is_array()) continue;
+                const std::string folded = dialogue_file_key(key);
+                if (keyed.insert(folded).second && !fs::exists(key)) missingFiles.push_back(key);
                 for (const Json& id : it.value())
-                    if (id.is_string()) byFile[key].insert(id.get<std::string>());
+                    if (id.is_string()) byFile[folded].insert(id.get<std::string>());
             }
             const std::vector<std::string> files = only.empty() ? list_dialogue_files() : only;
             Json out = Json::array();
@@ -1016,7 +1072,7 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
                 if (!text.ok()) continue;
                 const DialogueParse parse = parse_dialogue(*text, f);
                 const std::set<std::string> none;
-                auto at = byFile.find(f);
+                auto at = byFile.find(dialogue_file_key(f));
                 const std::set<std::string>& ids = at == byFile.end() ? none : at->second;
                 std::set<std::string> known;
                 Json unseen = Json::array();
@@ -1055,11 +1111,14 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
                                             {"unseenNodes", never},
                                             {"staleSeen", unknown}}));
             }
+            Json missing = Json::array();
+            for (const std::string& m : missingFiles) missing.push_back(m);
             return Json::object({{"session", session},
                                  {"total", int(allTotal)},
                                  {"seen", int(allSeen)},
                                  {"percent", percent_of(allSeen, allTotal)},
-                                 {"files", out}});
+                                 {"files", out},
+                                 {"missingFiles", missing}});
         });
 
     declare_command_capabilities(I.commands, {

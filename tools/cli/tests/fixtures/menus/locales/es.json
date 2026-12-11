@@ -114,7 +114,8 @@
     "continue": "Continuar"
   },
   "dialogueBox": {
-    "continue": "Continuar"
+    "continue": "Continuar",
+    "noChoices": "Ahora no se puede elegir nada."
   },
   "slots": {
     "titleSave": "Guardar partida",

@@ -275,6 +275,18 @@ TEST_CASE("dialogue graph: the sidecar round-trips, names its path and reports a
     const std::string odd =
         dialogue_layout_path("x/a:b*c?d\"e<f>g|h.dialogue").substr(std::string(".factoria/dialogue-layout/").size());
     CHECK(odd.find_first_of(":*?\"<>|/\\") == std::string::npos);
+    // a name Windows reserves for a device (whatever follows the first dot) is prefixed; others and "_r" itself are not confused
+    const std::string dir = ".factoria/dialogue-layout/";
+    CHECK(dialogue_layout_path("con.dialogue") == dir + "_rcon.dialogue.json");
+    CHECK(dialogue_layout_path("NUL.dialogue") == dir + "_rNUL.dialogue.json");
+    CHECK(dialogue_layout_path("Com1.dialogue") == dir + "_rCom1.dialogue.json");
+    CHECK(dialogue_layout_path("lpt9.dialogue") == dir + "_rlpt9.dialogue.json");
+    CHECK(dialogue_layout_path("aux.dialogue") == dir + "_raux.dialogue.json");
+    CHECK(dialogue_layout_path("prn.dialogue") == dir + "_rprn.dialogue.json");
+    CHECK(dialogue_layout_path("com0.dialogue") == dir + "com0.dialogue.json");
+    CHECK(dialogue_layout_path("console.dialogue") == dir + "console.dialogue.json");
+    CHECK(dialogue_layout_path("a/con.dialogue") == dir + "a__con.dialogue.json");
+    CHECK(dialogue_layout_path("con.dialogue") != dialogue_layout_path("_rcon.dialogue"));
 }
 
 TEST_CASE("dialogue graph: the line and column of a runner error") {

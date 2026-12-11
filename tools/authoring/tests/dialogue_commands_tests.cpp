@@ -3,6 +3,7 @@
 // dialogue.restore).
 #include <doctest.h>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 
@@ -366,4 +367,217 @@ TEST_CASE("dialogue.cover reads dialogueSeen of a session") {
     CHECK(file["staleSeen"][0] == "old001");
     CHECK(file["unseenNodes"].size() == 0);
     CHECK_FALSE(f.call("dialogue.cover", Json{{"session", "nope"}}).ok);
+}
+
+TEST_CASE("dialogue.check: at most 100 translations of a kind are listed, then one issue says how many are left") {
+    Fixture f;
+    f.p.put("assets/dialogue/elder.dialogue", kElder);
+    std::string table = R"({"dialogue":{"elder":{"aaaaaa":"Hello.")";
+    for (int i = 0; i < 130; ++i) {
+        char key[16];
+        std::snprintf(key, sizeof key, "z%05d", i);
+        table += std::string(",\"") + key + "\":\"x\"";
+    }
+    table += "}}}";
+    f.p.put("locales/en.json", table);
+    auto r = f.call("dialogue.check", Json::object());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    int unused = 0, summary = 0;
+    for (const Json& w : r.result["warnings"]) {
+        if (w["code"] != "unused-translation") continue;
+        ++unused;
+        if (w["message"].get<std::string>().find("more unused-translation issues") != std::string::npos) ++summary;
+    }
+    CHECK(unused == 101);
+    CHECK(summary == 1);
+}
+
+TEST_CASE("dialogue.check: with no dialogue files the translation tables are not read") {
+    Fixture f;
+    f.p.put("locales/en.json", "this is not json");
+    f.p.put("locales/es.json", R"({"dialogue":{"ghost":{"aaaaaa":"x"}}})");
+    auto r = f.call("dialogue.check", Json::object());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["ok"] == true);
+    CHECK(r.result["warnings"].size() == 0);
+    CHECK(r.result["errors"].size() == 0);
+}
+
+TEST_CASE("dialogue.check: a voice folder is matched to its dialogue the way the file system compares names") {
+    Fixture f;
+    f.p.put("assets/dialogue/elder.dialogue", kElder);
+    f.p.put("assets/voice/es/Elder/AAAAAA.ogg", "x");
+    auto r = f.call("dialogue.check", Json::object());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+#if defined(_WIN32) || defined(__APPLE__)
+    CHECK_FALSE(has_code(r.result["warnings"], "orphan-voice"));
+#else
+    CHECK(has_code(r.result["warnings"], "orphan-voice", "assets/voice/es/Elder/AAAAAA.ogg"));
+#endif
+}
+
+TEST_CASE("dialogue.fix_ids gives an option with an else-reason its id and keeps the spaces at the end of a line") {
+    Fixture f;
+    const std::string text = "@start a\n== a\nelder: Hi.   \n* [enable 1 == 1 else \"No.\"] No\n    -> end\n-> end\n";
+    f.p.put("assets/dialogue/o.dialogue", text);
+    auto c = f.call("dialogue.check", Json{{"path", "assets/dialogue/o.dialogue"}});
+    REQUIRE_MESSAGE(c.ok, c.error.dump());
+    CHECK(has_code(c.result["warnings"], "missing-id"));
+    auto r = f.call("dialogue.fix_ids", Json{{"path", "assets/dialogue/o.dialogue"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["assigned"].get<int>() >= 2);
+    const std::string after = f.p.get("assets/dialogue/o.dialogue");
+    CHECK(after.find("elder: Hi.   #id:") != std::string::npos);  // the three spaces stay and the id follows them
+    auto parsed = parse_dialogue(after, "assets/dialogue/o.dialogue");
+    CHECK(parsed.ok());
+    for (const DialogueTextRef& t : dialogue_texts(parsed.doc)) CHECK(t.explicitId);
+}
+
+TEST_CASE("dialogue.restore refuses a path outside the project, a file that is not a dialogue and an unreadable file") {
+    Fixture f;
+    auto r = f.call("dialogue.restore", Json{{"path", "../outside.dialogue"}, {"text", "end\n"}});
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(stdfs::exists(f.p.dir.parent_path() / "outside.dialogue"));
+    r = f.call("dialogue.restore", Json{{"path", "assets/dialogue/a.txt"}, {"text", "end\n"}});
+    CHECK_FALSE(r.ok);
+    CHECK(r.error["code"] == "invalid_argument");
+    CHECK_FALSE(stdfs::exists(f.p.dir / "assets/dialogue/a.txt"));
+    // A folder with the name of a dialogue exists but cannot be read: nothing is written, the undo would be a lie.
+    stdfs::create_directories(f.p.dir / "assets/dialogue/dir.dialogue");
+    r = f.call("dialogue.restore", Json{{"path", "assets/dialogue/dir.dialogue"}, {"text", "end\n"}});
+    CHECK_FALSE(r.ok);
+    CHECK(stdfs::is_directory(f.p.dir / "assets/dialogue/dir.dialogue"));
+}
+
+TEST_CASE("dialogue edits of a file that already has errors are not refused for the line numbers in their messages") {
+    Fixture f;
+    const std::string path = "assets/dialogue/d.dialogue";
+    f.p.put(path, "@start a\n== a\nelder: One. #id:111111\n-> b\n\n== b\nelder: Two. #id:111111\n-> end\n");
+    auto c = f.call("dialogue.check", Json{{"path", path}});
+    REQUIRE_MESSAGE(c.ok, c.error.dump());
+    REQUIRE(c.result["errors"].size() >= 1);  // the repeated id: its message names the other line
+    // A line added above moves the line the message names; the same problem is not a new one.
+    auto s =
+        f.call("dialogue.set_node",
+               Json{{"path", path}, {"node", "a"}, {"text", "elder: Extra. #id:222222\nelder: One. #id:111111\n-> b"}});
+    REQUIRE_MESSAGE(s.ok, s.error.dump());
+    // A new problem still is refused.
+    auto bad = f.call("dialogue.set_node",
+                      Json{{"path", path}, {"node", "a"}, {"text", "elder: One. #id:111111\n-> nowhere"}});
+    CHECK_FALSE(bad.ok);
+}
+
+TEST_CASE("dialogue.rename_node finds visits(\"name\") for nodes whose names are letters of the words around them") {
+    Fixture f;
+    const std::string path = "assets/dialogue/r.dialogue";
+    const std::string text =
+        "@start s\n== s\nelder: Hi. #id:111111\n-> vis\n\n== vis\nif visits(\"s\") > 0\n    -> s\nend\n"
+        "if visits(\"vis\") > 1\n    -> it\nend\n\n== it\nend\n";
+    f.p.put(path, text);
+    auto rn = f.call("dialogue.rename_node", Json{{"path", path}, {"from", "s"}, {"to", "hub"}});
+    REQUIRE_MESSAGE(rn.ok, rn.error.dump());
+    CHECK(rn.result["changes"] == 4);  // @start, header, visits("s"), -> s
+    const std::string after = f.p.get(path);
+    CHECK(after.find("visits(\"hub\")") != std::string::npos);
+    CHECK(after.find("visits(\"vis\")") != std::string::npos);
+    CHECK(after.find("== vis\n") != std::string::npos);
+    auto rn2 = f.call("dialogue.rename_node", Json{{"path", path}, {"from", "it"}, {"to", "item"}});
+    REQUIRE_MESSAGE(rn2.ok, rn2.error.dump());
+    CHECK(f.p.get(path).find("-> item") != std::string::npos);
+    auto rn3 = f.call("dialogue.rename_node", Json{{"path", path}, {"from", "vis"}, {"to", "visit"}});
+    REQUIRE_MESSAGE(rn3.ok, rn3.error.dump());
+    CHECK(f.p.get(path).find("visits(\"visit\")") != std::string::npos);
+}
+
+TEST_CASE("dialogue.create refuses speaker names that are not names") {
+    Fixture f;
+    for (const char* bad : {"el der", "elder,hero", "a\nb", "", "1x"}) {
+        auto c = f.call("dialogue.create",
+                        Json{{"path", "assets/dialogue/s.dialogue"}, {"speakers", Json::array({"hero", bad})}});
+        CHECK_FALSE(c.ok);
+        CHECK_FALSE(stdfs::exists(f.p.dir / "assets/dialogue/s.dialogue"));
+    }
+    auto ok = f.call("dialogue.create",
+                     Json{{"path", "assets/dialogue/s.dialogue"}, {"speakers", Json::array({"hero", "old_man"})}});
+    CHECK(ok.ok);
+}
+
+TEST_CASE("dialogue node edits at the edges of a file: first and last node, byte-order mark, no final newline, mixed "
+          "line ends") {
+    Fixture f;
+    const std::string path = "assets/dialogue/e.dialogue";
+    // Removing the first and the last node.
+    const std::string text =
+        "@start b\n// about a\n== a\nelder: A. #id:aaaaaa\n-> b\n\n== b\nelder: B. #id:bbbbbb\n-> c\n\n"
+        "== c\nelder: C. #id:cccccc\n-> end\n";
+    f.p.put(path, text);
+    auto first = f.call("dialogue.remove_node", Json{{"path", path}, {"node", "a"}, {"force", true}});
+    REQUIRE_MESSAGE(first.ok, first.error.dump());
+    std::string now = f.p.get(path);
+    CHECK(now.find("== a") == std::string::npos);
+    CHECK(now.find("about a") == std::string::npos);
+    CHECK(now.find("== b") != std::string::npos);
+    CHECK(f.call("dialogue.restore", first.result["undo"]["args"]).ok);
+    CHECK(f.p.get(path) == text);
+    auto last = f.call("dialogue.remove_node", Json{{"path", path}, {"node", "c"}, {"force", true}});
+    REQUIRE_MESSAGE(last.ok, last.error.dump());
+    now = f.p.get(path);
+    CHECK(now.find("== c") == std::string::npos);
+    CHECK(now.find("== b") != std::string::npos);
+    CHECK(f.call("dialogue.restore", last.result["undo"]["args"]).ok);
+    CHECK(f.p.get(path) == text);
+
+    // A byte-order mark stays through add, remove and rename.
+    const std::string bom = "\xEF\xBB\xBF";
+    const std::string withBom =
+        bom + "@start a\n== a\nelder: A. #id:aaaaaa\n-> b\n\n== b\nelder: B. #id:bbbbbb\n-> end\n";
+    f.p.put(path, withBom);
+    REQUIRE(f.call("dialogue.add_node", Json{{"path", path}, {"node", "c"}}).ok);
+    CHECK(f.p.get(path).compare(0, 3, bom) == 0);
+    REQUIRE(f.call("dialogue.remove_node", Json{{"path", path}, {"node", "c"}}).ok);
+    CHECK(f.p.get(path).compare(0, 3, bom) == 0);
+    const std::string beforeRename = f.p.get(path);
+    auto rn = f.call("dialogue.rename_node", Json{{"path", path}, {"from", "a"}, {"to", "first"}});
+    REQUIRE_MESSAGE(rn.ok, rn.error.dump());
+    CHECK(f.p.get(path).compare(0, 3, bom) == 0);
+    CHECK(f.p.get(path).find("== first") != std::string::npos);
+    CHECK(f.p.get(path).find(bom, 3) == std::string::npos);
+    CHECK(f.call("dialogue.restore", rn.result["undo"]["args"]).ok);
+    CHECK(f.p.get(path) == beforeRename);
+
+    // No final line end: the last node is edited and removed, the result still reads.
+    f.p.put(path, "@start a\n== a\nelder: A. #id:aaaaaa\n-> b\n== b\nelder: B. #id:bbbbbb");
+    auto edit =
+        f.call("dialogue.set_node", Json{{"path", path}, {"node", "b"}, {"text", "elder: Z. #id:bbbbbb\n-> end"}});
+    REQUIRE_MESSAGE(edit.ok, edit.error.dump());
+    CHECK(parse_dialogue(f.p.get(path), path).ok());
+    CHECK(f.call("dialogue.restore", edit.result["undo"]["args"]).ok);
+    CHECK(f.p.get(path) == "@start a\n== a\nelder: A. #id:aaaaaa\n-> b\n== b\nelder: B. #id:bbbbbb");
+
+    // Mixed line ends: each untouched line keeps its own.
+    const std::string mixed =
+        "@start a\r\n== a\nelder: A. #id:aaaaaa\r\n-> b\n\r\n== b\r\nelder: B. #id:bbbbbb\n-> end\r\n";
+    f.p.put(path, mixed);
+    auto mr = f.call("dialogue.rename_node", Json{{"path", path}, {"from", "b"}, {"to", "bb"}});
+    REQUIRE_MESSAGE(mr.ok, mr.error.dump());
+    std::string want = mixed;
+    want.replace(want.find("-> b"), 4, "-> bb");
+    want.replace(want.find("== b"), 4, "== bb");
+    CHECK(f.p.get(path) == want);
+}
+
+TEST_CASE("dialogue.cover matches the session's paths after normalizing them and lists the files that are gone") {
+    Fixture f;
+    f.p.put("assets/dialogue/elder.dialogue", kElder);
+    f.p.put(".factoria/sessions/20260101-000100/session.json",
+            R"({"frames":1,"dialogueSeen":{"./assets/dialogue/elder.dialogue":["aaaaaa"],)"
+            R"("assets\\dialogue\\elder.dialogue":["old001"],"assets/dialogue/gone.dialogue":["x"]}})");
+    auto r = f.call("dialogue.cover", Json::object());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    REQUIRE(r.result["files"].size() == 1);
+    const Json& file = r.result["files"][0];
+    CHECK(file["seen"] == 1);  // both spellings of the path are the same file
+    CHECK(file["staleSeen"].size() == 1);
+    REQUIRE(r.result["missingFiles"].size() == 1);
+    CHECK(r.result["missingFiles"][0] == "assets/dialogue/gone.dialogue");
 }

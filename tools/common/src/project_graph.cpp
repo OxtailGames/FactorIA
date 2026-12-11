@@ -456,28 +456,34 @@ struct Builder {
         std::size_t perFile = 0;
         const DialogueDoc& doc = parse.doc;
         const std::vector<DialogueTextRef> refs = dialogue_texts(doc);
-        std::map<std::string, int> lineOf;  // id -> line
-        for (const DialogueTextRef& r : refs) lineOf.emplace(r.id, r.line);
-        if (!voiceIndexed) {
+        std::map<std::string, int> lineOf;  // the id as the file system compares it (dialogue_file_key) -> line
+        for (const DialogueTextRef& r : refs) lineOf.emplace(dialogue_file_key(r.id), r.line);
+        if (!voiceIndexed) {  // once per scan: the recordings by dialogue folder, so a dialogue reads only its own
             voiceIndexed = true;
-            for (const std::string& f : g.files)
-                if (starts_with(f, "assets/voice/")) voiceFiles.push_back(f);
+            for (const std::string& f : g.files) {
+                if (!starts_with(f, "assets/voice/")) continue;
+                const std::vector<std::string> parts = split(f, '/');
+                if (parts.size() != 5) continue;
+                const std::size_t dot = parts[4].rfind('.');
+                if (dot == std::string::npos) continue;
+                voiceByStem[dialogue_file_key(parts[3])].push_back({dialogue_file_key(parts[4].substr(0, dot)), f});
+            }
         }
-        for (const std::string& f : voiceFiles) {
-            const std::vector<std::string> parts = split(f, '/');
-            if (parts.size() != 5 || parts[3] != doc.stem) continue;
-            const std::size_t dot = parts[4].rfind('.');
-            if (dot == std::string::npos) continue;
-            const auto at = lineOf.find(parts[4].substr(0, dot));
-            if (at != lineOf.end()) reference(rel, f, "voice", "", at->second, false, true, perFile);
-        }
+        if (const auto own = voiceByStem.find(dialogue_file_key(doc.stem)); own != voiceByStem.end())
+            for (const auto& [idKey, f] : own->second) {
+                const auto at = lineOf.find(idKey);
+                if (at != lineOf.end()) reference(rel, f, "voice", "", at->second, false, true, perFile);
+            }
         std::set<std::string> calls;
         std::function<void(const std::vector<DialogueStmt>&)> walk = [&](const std::vector<DialogueStmt>& body) {
             for (const DialogueStmt& s : body) {
-                if (s.kind == DialogueStmtKind::Line)
-                    for (const DialogueTag& t : s.text.tags)
+                const auto voice_tags = [&](const DialogueText& text, int line) {
+                    for (const DialogueTag& t : text.tags)
                         if (t.name == "voice" && t.value.find('/') != std::string::npos)
-                            reference(rel, t.value, "voice", "", s.text.line, false, true, perFile);
+                            reference(rel, t.value, "voice", "", line, false, true, perFile);
+                };
+                if (s.kind == DialogueStmtKind::Line) voice_tags(s.text, s.text.line);
+                for (const DialogueChoice& c : s.choices) voice_tags(c.text, c.text.line > 0 ? c.text.line : c.line);
                 if (s.kind == DialogueStmtKind::Call && calls.insert(s.callName).second)
                     for (const char* ext : {".js", ".ts"})
                         if (reference(rel, "scripts/" + s.callName + ext, "call", "", s.line, false, false, perFile))
@@ -489,7 +495,8 @@ struct Builder {
         for (const DialogueNode& n : doc.nodes) walk(n.body);
     }
     bool voiceIndexed = false;
-    std::vector<std::string> voiceFiles;
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>>
+        voiceByStem;  // folder key -> (id key, file)
 
     // A glTF: the files its buffers and images name (a `data:` uri holds the bytes itself).
     void gltf_file(const std::string& rel) {
