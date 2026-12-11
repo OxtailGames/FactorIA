@@ -719,22 +719,6 @@ template <class R>
 void update_visuals(R& r, World& w) {
     if constexpr (requires { r.update(w); }) r.update(w);
 }
-
-// Morph targets (M108.1): a MorphWeights whose `names` are empty gets the names of its entity's model once the renderer has loaded it
-// (Renderer::mesh_morph_targets; the model loads when it is first drawn, so this runs after the draw and the next frame blends by name).
-// Until then its weights follow the model's own order. Names a game or the scene set are never touched.
-template <class R>
-void fill_morph_names(R& r, World& w) {
-    if constexpr (requires { r.mesh_morph_targets(std::string()); }) {
-        w.each<MorphWeights>([&](Entity e, MorphWeights& m) {
-            if (m.names.is_array() && !m.names.empty()) return;
-            const MeshRenderer* mr = w.get<MeshRenderer>(e);
-            if (!mr) return;
-            Json names = r.mesh_morph_targets(mr->mesh);
-            if (names.is_array() && !names.empty()) m.names = std::move(names);
-        });
-    }
-}
 }  // namespace
 
 void Engine::Impl::settle_visuals() {
@@ -765,7 +749,6 @@ void Engine::Impl::draw(double dt, bool settled) {
     ++drawCount;
     renderer->render_world(world, float(dt));
     renderer->end_frame();
-    if (player_features().has(Feature::Mesh3D)) fill_morph_names(*renderer, world);
     // HDR output (docs/RENDERING.md, "HDR output"): the window's swapchain follows SceneSettings.hdrOutput and the display the
     // window is on, before the swapchain of this frame is taken. The editor's window shows its own UI: it never switches.
     if (windowed && !gpu) {

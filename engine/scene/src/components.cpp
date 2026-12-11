@@ -2900,12 +2900,13 @@ static void register_morph_weights(TypeRegistry& r) {
          "The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle "
          "bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base "
          "shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script can set "
-         "it too (entity.morphWeights.weights[0] = 0.5). The engine fills `names` when the model loads.",
+         "it too (entity.morphWeights.weights[0] = 0.5). Empty `names` = the model's own order of targets.",
          "3D")
         .field("names", &MorphWeights::names,
-               "The morph target names of the entity's model, in model order: the union of the targets of all its "
-               "meshes by name, first seen first (an unnamed glTF target is \"target<i>\"). The engine fills it when "
-               "the model loads and it is empty; a game may set it to choose its own order.")
+               "The morph targets the weights belong to, by name (an unnamed glTF target is \"target<i>\"). Empty: the "
+               "weights follow the model's own order, the union of the targets of all its meshes by name, first seen "
+               "first. The engine never fills it from the model, so a script reads the same with and without a "
+               "renderer; a game may set it to choose its own order.")
         .field("weights", &MorphWeights::weights,
                "One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 "
                "are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. "

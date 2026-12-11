@@ -1154,12 +1154,6 @@ double rounded(double v) { return std::round(v * kRoundTo) / kRoundTo; }
 Json vec3_json(Vec3 v) { return Json::array({rounded(v.x), rounded(v.y), rounded(v.z)}); }
 }  // namespace
 
-Json Renderer::mesh_morph_targets(const std::string& mesh) const {
-    if (!impl_ || !impl_->assets) return Json::array();
-    const MeshAsset* m = impl_->assets->find_mesh(mesh);
-    return m ? m->morphNames : Json::array();
-}
-
 Json Renderer::light_probes_report(World& world, Entity entity) {
     Json j = Json::object();
     j["lightmaps"] = world.settings().lightmaps;

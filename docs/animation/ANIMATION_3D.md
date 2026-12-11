@@ -128,13 +128,15 @@ this.after(2, () => { ik.weight = 0; });                              // two sec
 ## Morph targets
 
 A glTF model can carry morph targets (blend shapes): whole-mesh shapes such as a smile, a blink or a muscle bulge, blended over the
-base shape. The `MorphWeights` component holds their weights: `names` lists the targets (the engine fills it with the model's own
-targets once the model has loaded, when it is empty) and `weights` gives each one a value, 0 the base shape and 1 the full target
-(negative and larger values extrapolate). Without the component the model shows its own default weights.
+base shape. The `MorphWeights` component holds their weights: `names` lists the targets the weights belong to (empty: the
+model's own order of targets; the engine never fills it, so a script reads the same with and without a renderer) and `weights` gives
+each one a value, 0 the base shape and 1 the full target (negative and larger values extrapolate). A clip with weight tracks adds the
+names it drives. Without the component the model shows its own default weights.
 
 ```js
 const face = this.entity.morphWeights;
-face.weights = face.names.map(n => (n === "smile" ? 0.8 : 0));   // assign the whole array: weights is a copy
+face.names = ["smile", "blink"];   // the targets of the model, by name
+face.weights = [0.8, 0];           // assign the whole array: weights is a copy
 ```
 
 The GPU blends the targets in the vertex stage, with or without a skin (the shape is blended before the joints move it), on every

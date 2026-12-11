@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.54](chang
 
 ## Unreleased
 
-- **Morph targets (M108).** The `MorphWeights` component (`names`, `weights`) holds the blend shape weights of a 3D model. The per-platform budgets (`morphTargets`, `morphVertices`) and the preset knob `maxActiveMorphTargets` exist; the renderer blends the targets on the GPU in the main pass on every backend (vertex stages `vs_morph` and `vs_skin_morph`: the largest weights first, the model's default weights without a component, `names` filled from the model when empty, a culling box that grows with the weights; an entity whose weights are all 0 draws and batches as a plain mesh). The glTF import, the animation of the weights, the shadow and other passes, and the checks follow.
+- **Morph targets (M108).** The `MorphWeights` component (`names`, `weights`) holds the blend shape weights of a 3D model. The per-platform budgets (`morphTargets`, `morphVertices`) and the preset knob `maxActiveMorphTargets` exist; the renderer blends the targets on the GPU in the main pass on every backend (vertex stages `vs_morph` and `vs_skin_morph`: the largest weights first, the model's default weights without a component, empty `names` = the model's order, a culling box that grows with the weights; an entity whose weights are all 0 draws and batches as a plain mesh). The glTF import, the animation of the weights, the shadow and other passes, and the checks follow.
 
 ## 0.55.0
 

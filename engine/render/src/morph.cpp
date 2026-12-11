@@ -100,8 +100,8 @@ void morph_map_names(const Json& names, const std::vector<std::string>& targets,
             }
 }
 
-void morph_resolve_weights(const MorphWeights* w, const MorphNameMap* map, const std::vector<float>& defaults, int targets,
-                           std::vector<float>& out) {
+void morph_resolve_weights(const MorphWeights* w, const MorphNameMap* map, const std::vector<float>& defaults,
+                           int targets, std::vector<float>& out) {
     const std::size_t n = std::size_t(std::max(0, targets));
     out.assign(n, 0.0f);
     if (!w) {

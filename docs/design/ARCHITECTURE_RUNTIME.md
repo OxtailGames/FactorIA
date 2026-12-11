@@ -39,8 +39,8 @@ Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests 
   before the joints carry it (`mesh_cull_bounds`). A GPU that cannot sample RGBA32F in the vertex stage and a full palette stream
   draw the base shape with one warning; so does a morph program that fails to build (logged when it is built). Not blended yet:
   lightmapped parts, custom materials, mesh buffers, and the shadow, depth prepass, G-buffer and debug views (they draw the base
-  shape). The runtime fills an empty `MorphWeights.names` from `Renderer::mesh_morph_targets` once the model has loaded
-  (`Engine::Impl::draw`, after the frame).
+  shape). Nothing writes an empty `MorphWeights.names` from the model (the world does not depend on drawing): it means the
+  model's order, and the Animator adds the names its weight tracks drive.
 - The tween module (`tween`, `ease`) is JavaScript (`factoria.js`), advanced by the script system's update with the scaled `dt`,
   so it shares the game clock with timers.
 - **Sprite animators and particles are simulation too.** `update_sprite_animators(world, dt)` (`fa/scene/sprite_animator.h`) advances
