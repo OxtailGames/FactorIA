@@ -495,6 +495,8 @@ struct PreparedMesh {
     std::vector<PreparedPart> parts;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     std::vector<std::string> warnings;  // logged when it is uploaded, on the main thread
+    // The names of every morph target of the model: the union over its meshes by name, first seen first.
+    std::vector<std::string> morphNames;
 };
 // glTF bytes -> a prepared mesh (any thread; reads the model's buffers through fa::fs). False + `error` when unusable.
 // `limits`: the project's importLimits for the pictures inside the model (fa/core/import_limits.h). `limitRefusal`, when

@@ -22,6 +22,7 @@
 #include "fa/scene/skeleton.h"
 #include "decal_atlas.h"
 #include "fa/core/image_tools.h"
+#include "morph.h"
 #include "render_internal.h"
 
 namespace fa::render {
@@ -544,6 +545,55 @@ void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>&
     }
 }
 
+// The morph targets of one primitive (M108.1): the POSITION, NORMAL and TANGENT deltas of every target, put through the same
+// transforms as the vertices (positions and tangents by the linear part of `world`, normals by `normalMat`; no translation).
+// `unpack_floats` applies sparse accessors. `targets` is the mesh's count (at most kMorphMaxTargetsHard); a target without an
+// attribute has zero deltas. Null when the primitive has no usable targets.
+std::shared_ptr<const MorphData> read_morphs(const cgltf_primitive& prim, std::size_t vertexCount, int targets,
+                                             const std::vector<std::string>& names, const std::vector<float>& defaults,
+                                             const Mat4& world, const Mat4& normalMat, const std::string& what,
+                                             std::vector<std::string>& warnings) {
+    auto md = std::make_shared<MorphData>();
+    md->names = names;
+    md->targets = targets;
+    md->vertices = int(vertexCount);
+    md->defaultWeights = defaults;
+    const std::size_t per = vertexCount * 3;
+    md->positions.assign(per * std::size_t(targets), 0.0f);
+    std::vector<float> tmp(per);
+    for (int t = 0; t < targets; ++t) {
+        const cgltf_morph_target& mt = prim.targets[t];
+        for (cgltf_size a = 0; a < mt.attributes_count; ++a) {
+            const cgltf_attribute& at = mt.attributes[a];
+            const bool isPos = at.type == cgltf_attribute_type_position, isNrm = at.type == cgltf_attribute_type_normal,
+                       isTan = at.type == cgltf_attribute_type_tangent;
+            if (!(isPos || isNrm || isTan) || at.index != 0 || !at.data) continue;
+            if (at.data->type != cgltf_type_vec3 || at.data->count != vertexCount) {
+                warnings.push_back(
+                    std::format("{}: morph target {} has a {} accessor that is not a VEC3 of {} elements; "
+                                "ignored",
+                                what, t, isPos ? "POSITION" : (isNrm ? "NORMAL" : "TANGENT"), vertexCount));
+                continue;
+            }
+            std::fill(tmp.begin(), tmp.end(), 0.0f);
+            cgltf_accessor_unpack_floats(at.data, tmp.data(), per);
+            std::vector<float>& dst = isPos ? md->positions : (isNrm ? md->normals : md->tangents);
+            if (!isPos && dst.empty()) dst.assign(per * std::size_t(targets), 0.0f);
+            if (isNrm) md->hasNormals = true;
+            if (isTan) md->hasTangents = true;
+            const Mat4& m = isNrm ? normalMat : world;
+            float* out = dst.data() + per * std::size_t(t);
+            for (std::size_t i = 0; i < vertexCount; ++i) {
+                const Vec3 d = m.transform_dir({tmp[i * 3], tmp[i * 3 + 1], tmp[i * 3 + 2]});
+                out[i * 3] = d.x;
+                out[i * 3 + 1] = d.y;
+                out[i * 3 + 2] = d.z;
+            }
+        }
+    }
+    return md;
+}
+
 }  // namespace
 
 bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t size, PreparedMesh& out,
@@ -593,6 +643,7 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
     LayerCache layerCache;
     out.bmin = {1e30f, 1e30f, 1e30f};
     out.bmax = {-1e30f, -1e30f, -1e30f};
+    std::uint64_t morphBytes = 0;  // the delta floats read so far, against importLimits.maxDecompressedBytes
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node& node = data->nodes[ni];
         if (!node.mesh) continue;
@@ -616,6 +667,50 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
             for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
                 if (prim.attributes[a].type == cgltf_attribute_type_texcoord && prim.attributes[a].index == 0)
                     part.material.hasUv = true;
+            }
+            if (prim.targets_count > 0) {
+                const std::string what = std::format("{}: mesh '{}'", path, node.mesh->name ? node.mesh->name : "?");
+                // All primitives of a mesh share its target list (glTF), the first primitive's count is the mesh's.
+                const cgltf_size meshTargets = node.mesh->primitives[0].targets_count;
+                if (prim.targets_count != meshTargets) {
+                    out.warnings.push_back(
+                        std::format("{} primitive {} has {} morph targets, the mesh has {}; its morph "
+                                    "targets are dropped. Export every primitive with the same targets.",
+                                    what, pi, prim.targets_count, meshTargets));
+                } else {
+                    int targets = int(meshTargets);
+                    if (targets > kMorphMaxTargetsHard) {
+                        out.warnings.push_back(std::format("{} has {} morph targets; the first {} are kept. Remove the "
+                                                           "rest or split the mesh.",
+                                                           what, targets, kMorphMaxTargetsHard));
+                        targets = kMorphMaxTargetsHard;
+                    }
+                    std::vector<std::string> names(std::size_t(std::max(targets, 0)));
+                    std::vector<float> defaults(names.size(), 0.0f);
+                    const cgltf_mesh& mesh = *node.mesh;
+                    for (std::size_t t = 0; t < names.size(); ++t) {
+                        if (t < mesh.target_names_count && mesh.target_names[t] && mesh.target_names[t][0])
+                            names[t] = mesh.target_names[t];
+                        else
+                            names[t] = "target" + std::to_string(t);
+                        if (t < mesh.weights_count) defaults[t] = mesh.weights[t];
+                        if (t < node.weights_count) defaults[t] = node.weights[t];  // the node overrides the mesh
+                    }
+                    // 3 floats of positions, up to 3 more of normals and tangents, per vertex and target; 64-bit.
+                    morphBytes += std::uint64_t(part.verts.size()) * std::uint64_t(targets) * 36u;
+                    if (auto fit = check_import_limit(limits, ImportLimit::DecompressedBytes, morphBytes, path,
+                                                      std::format("{} bytes of morph target deltas", morphBytes));
+                        !fit) {
+                        if (limitRefusal) *limitRefusal = true;
+                        error = fit.error().message + " " + fit.error().hint;
+                        return false;
+                    }
+                    part.morph = read_morphs(prim, part.verts.size(), targets, names, defaults, world, normalMat, what,
+                                             out.warnings);
+                    for (const std::string& n : names)
+                        if (std::find(out.morphNames.begin(), out.morphNames.end(), n) == out.morphNames.end())
+                            out.morphNames.push_back(n);
+                }
             }
             prepare_material(prim.material, data, path, dir, part, layerCache, out.warnings, limits);
             prepare_skin(path, skeleton, int(ni), int(pi), part, out.warnings, limits);
@@ -679,6 +774,7 @@ public:
             sm.alphaClip = m.alphaClip;
             sm.alphaCutoff = m.alphaCutoff;
             sm.hasUv = m.hasUv;
+            sm.morph = part.morph;  // CPU data only; the GPU copy is made where the part is drawn
             // The order a load on first use looks them up in: base color, metallic-roughness, normal, occlusion, emissive.
             sm.texture = texture(part.base);
             sm.mrTex = texture(part.metalRough);
