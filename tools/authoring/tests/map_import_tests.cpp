@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
@@ -752,4 +753,36 @@ TEST_CASE(
     CHECK(dry.result["counts"]["updated"].get<int>() >= 1);
     CHECK(t.project.read("scenes/level1.scene.json") == before);
     CHECK(t.project.read("scenes/level1.import.json") == lockBefore);
+}
+
+TEST_CASE(
+    "import_map: the hint of an object deleted in the engine names its id, and force with that name creates it again") {
+    Session s("deletedhint");
+    write_tiled(s.project);
+    REQUIRE(s.import(Json::object()).ok);
+    Json scene = s.project.json("scenes/level1.scene.json");
+    std::function<void(Json&)> drop = [&](Json& list) {
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            if (list[i].value("id", std::string()) == "level1_things_spawn_4") {
+                list.erase(i);
+                return;
+            }
+            if (list[i].contains("children")) drop(list[i]["children"]);
+        }
+    };
+    drop(scene["entities"]);
+    REQUIRE(scene_entity(scene, "level1_things_spawn_4") == nullptr);
+    s.project.write("scenes/level1.scene.json", scene.dump(2));
+    auto r = s.import(Json::object());
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    REQUIRE(r.result["deletedInEngine"].size() == 1);
+    const std::string hint = r.result["deletedInEngine"][0]["hint"].get<std::string>();
+    CHECK(hint.find("\"level1_things_spawn_4\"") != std::string::npos);
+    CHECK(hint.find("Things") == std::string::npos);
+    auto forced = s.import(Json{{"force", Json::array({"level1_things_spawn_4"})}});
+    REQUIRE_MESSAGE(forced.ok, error_text(forced));
+    CHECK(forced.result["deletedInEngine"].empty());
+    CHECK(forced.result["warnings"].empty());
+    Json after = s.project.json("scenes/level1.scene.json");
+    CHECK(scene_entity(after, "level1_things_spawn_4") != nullptr);
 }

@@ -431,8 +431,8 @@ struct PhysicsWarnings {
 TEST_CASE("tile shapes: a piece the physics engine cannot take is said once, not dropped silently") {
     PhysicsWarnings log;
     Sim s;
-    // 0.001 px high: a valid rect for the parser, a sliver for Box2D once it is welded
-    Entity map = add_map(s, row_of(2, 3), Json::parse(R"([{"tile": 2, "shapes": [{"rect": [0, 8, 16, 0.001]}]}])"));
+    // 1e-6 px high: a valid rect for the parser, far below any weld threshold, so a sliver for Box2D
+    Entity map = add_map(s, row_of(2, 3), Json::parse(R"([{"tile": 2, "shapes": [{"rect": [0, 8, 16, 0.000001]}]}])"));
     s.world.get<Tilemap>(map)->solidTiles = Json::array();
     s.run(5);
     int said = 0;
@@ -450,6 +450,14 @@ TEST_CASE("tile shapes: a map found to have no collision is not parsed again, an
     s.run(30);
     CHECK(shape_count(s) == -1);
     CHECK(log.lines().size() == 1);
+    // a layout change that keeps the map without collision (the scale moves every step) does not say it again
+    for (int i = 0; i < 6; ++i) {
+        s.world.get<Tilemap>(map)->tileSize = {16.0f + float(i), 16.0f};
+        s.run(1);
+    }
+    CHECK(log.lines().size() == 1);
+    s.world.get<Tilemap>(map)->tileSize = {16.0f, 16.0f};
+    s.run(1);
     // a change of tileShapes is seen at once by the layout hash, which is still read every step
     s.world.get<Tilemap>(map)->tileShapes = Json::parse(R"([{"tile": 2, "shapes": [{"rect": [0, 8, 16, 8]}]}])");
     s.run(2);

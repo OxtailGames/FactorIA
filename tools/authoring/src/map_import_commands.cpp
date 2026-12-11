@@ -1316,6 +1316,12 @@ bool force_names(const std::string& f, const PlanEntity& p) {
     return !p.layerName.empty() && f == p.layerName && !starts_with(p.key, "object:");
 }
 
+// The `force` entry that names `p` and nothing else: an object by its id (its layer's name does not name it), the rest by their
+// layer's name.
+std::string force_hint_name(const PlanEntity& p) {
+    return (p.layerName.empty() || starts_with(p.key, "object:")) ? p.id : p.layerName;
+}
+
 bool forced(const Args& a, const PlanEntity& p) {
     for (const std::string& f : a.force)
         if (force_names(f, p)) return true;
@@ -1517,8 +1523,7 @@ Json import_map(Engine::Impl& /*I*/, const Json& a) {
                 Json::object({{"id", p.id},
                               {"key", p.key},
                               {"reason", "the entity was deleted in the engine since the import, so it stays deleted"},
-                              {"hint", "Pass \"force\": [\"" + (p.layerName.empty() ? p.id : p.layerName) +
-                                           "\"] to create it again."}}));
+                              {"hint", "Pass \"force\": [\"" + force_hint_name(p) + "\"] to create it again."}}));
             listEntity("deletedInEngine");
             continue;
         }

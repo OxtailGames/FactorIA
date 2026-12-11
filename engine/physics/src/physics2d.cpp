@@ -871,6 +871,9 @@ void Physics2D::sync_tilemaps(World& world) {
             auto noBody = tileNoBody_.find(key);
             if (noBody != tileNoBody_.end() && noBody->second.hash == layoutHash) {
                 noBody->second.seen = stepCounter_;
+                if (auto noted = tileShapeNoted_.find(key); noted != tileShapeNoted_.end())
+                    noted->second.seen =
+                        stepCounter_;  // the log memory of this map lives as long as the map is visited
                 continue;
             }
             std::vector<int> solid = read_solid(*tm);
