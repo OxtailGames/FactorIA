@@ -1,5 +1,5 @@
 // Data tables: a `*.table.json` file is a typed table of game data (items, enemies, recipes, loot, levels' tuning), the way a
-// designer keeps it in a spreadsheet, with a schema the engine checks. A script asks it `data.table("items").get("sword")`;
+// designer keeps it in a spreadsheet, with a schema the engine checks. A script asks it `fa.data.table("items").get("sword")`;
 // docs/DATA_TABLES.md is the format and the reference, this header is the data model and the entry points every part of M104 shares.
 //
 // The file is JSON with a `columns` schema and the `rows`. parse_table() turns it into a TableDoc and validates the whole document at
@@ -37,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "fa/core/types.h"
@@ -65,7 +66,7 @@ struct TableIssue {
     std::string pointer;
     std::string row;     // the row's id, "" when the problem is not in one row
     std::string column;  // the column's name, "" when the problem is not in one column
-    std::string code;    // short stable name: "unknown-column", "duplicate-id", "bad-value", "unknown-row", "cycle", ...
+    std::string code;  // short stable name: "unknown-column", "duplicate-id", "bad-value", "unknown-row", "cycle", ...
     std::string message;
     std::string hint;
 };
@@ -76,14 +77,14 @@ std::string table_issue_text(const TableIssue& issue);
 // ------------------------------------------------------------------------------------------------------------- the model --
 // The kind of value a column holds (the JSON `type` string is in the comment).
 enum class TableColumnType {
-    Id,        // "id": text, unique in the table, the row's name: letters, digits, `_` `-` `.`; exactly one column, the first
-    Text,      // "text": any text (optionally `localized`)
-    Int,       // "int": a whole number (a JSON number with no fraction), optional min / max
-    Number,    // "number": any finite number, optional min / max
-    Bool,      // "bool": true or false
-    Enum,      // "enum": one of `values`, stored as that text
-    Color,     // "color": "#rrggbb" or "#rrggbbaa", stored lower case
-    Asset,     // "asset": a project path of an `assetType` file ("texture", "sound", "model", "scene", "prefab", ... or "any")
+    Id,  // "id": text, unique in the table, the row's name: letters, digits, `_` `-` (no `.`: it separates the parts of a localization key); exactly one column, the first
+    Text,    // "text": any text (optionally `localized`)
+    Int,     // "int": a whole number (a JSON number with no fraction), optional min / max
+    Number,  // "number": any finite number, optional min / max
+    Bool,    // "bool": true or false
+    Enum,    // "enum": one of `values`, stored as that text
+    Color,   // "color": "#rrggbb" or "#rrggbbaa", stored lower case
+    Asset,  // "asset": a project path of an `assetType` file ("texture", "audio", "mesh", "scene", "prefab", ... or "any")
     Row,       // "row": the id of a row of another table (`table`), checked when the tables are checked together
     List,      // "list": an array of `of` (a column type without list or computed), at most kTableMaxListLength entries
     Computed,  // "computed": not stored; the value of an expression over the row's other columns (expr.h)
@@ -94,39 +95,46 @@ std::optional<TableColumnType> table_column_type_from_name(std::string_view name
 // The settings of one scalar kind, shared by a column and by the elements of a `list` column.
 struct TableValueSpec {
     TableColumnType type = TableColumnType::Text;
-    std::optional<double> min, max;      // Int, Number (and the length of a Text: no)
-    std::vector<std::string> values;     // Enum
-    std::string assetType;               // Asset
-    std::string table;                   // Row: the id column of that table holds the value
+    std::optional<double> min, max;   // Int, Number (and the length of a Text: no)
+    std::vector<std::string> values;  // Enum
+    std::string assetType;            // Asset
+    std::string table;                // Row: the id column of that table holds the value
 };
 
 struct TableColumn {
-    std::string name;  // letters, digits, `_`, starting with a letter or `_`; unique in the table (case-sensitive)
-    std::string doc;   // what the column means: shown by the editor, listed by data.tables, read by AIs
-    TableValueSpec spec;           // for a List column, `item` is the element
-    TableValueSpec item;           // List: the kind of every element
-    bool required = false;         // true: a row must set it; false: a missing cell takes `defaultValue`
-    Json defaultValue;             // null = the kind's zero (0, "", false, first enum value, empty list, "#ffffff"); Row has no zero
-    bool localized = false;        // Text (and List of Text): read through the locale (see the header comment)
-    bool unique = false;           // no two rows have the same value (Id is always unique)
-    std::string expr;              // Computed: the expression
-    Expr compiled;                 // Computed: `expr` parsed (bare names; a `column` or `rowColumn.column` of this table)
-    TableColumnType resultType = TableColumnType::Number;  // Computed: Number, Text or Bool, taken from `result` in the file
+    std::string name;       // letters, digits, `_`, starting with a letter or `_`; unique in the table (case-sensitive)
+    std::string doc;        // what the column means: shown by the editor, listed by data.tables, read by AIs
+    TableValueSpec spec;    // for a List column, `item` is the element
+    TableValueSpec item;    // List: the kind of every element
+    bool required = false;  // true: a row must set it; false: a missing cell takes `defaultValue`
+    Json
+        defaultValue;  // null = the kind's zero (0, "", false, first enum value, empty list, "#ffffff"); Row has no zero
+    bool localized = false;  // Text (and List of Text): read through the locale (see the header comment)
+    bool unique = false;     // no two rows have the same value (Id is always unique)
+    std::string expr;        // Computed: the expression
+    Expr compiled;           // Computed: `expr` parsed (bare names; a `column` or `rowColumn.column` of this table)
+    TableColumnType resultType =
+        TableColumnType::Number;  // Computed: Number, Text or Bool, taken from `result` in the file
 };
 
 struct TableRow {
     std::string id;
-    std::vector<Json> cells;  // one per column, in column order; a Computed column's cell is null here (table_cell computes it)
-    int index = 0;            // the position in `rows` (the pointer is "/rows/<index>")
+    std::vector<Json>
+        cells;      // one per column, in column order; a Computed column's cell is null here (table_cell computes it)
+    int index = 0;  // the position in `rows` (the pointer is "/rows/<index>")
 };
 
 struct TableDoc {
     std::string file;  // the path it was read from ("" for text with no file)
-    std::string name;  // the table's name, the first word of `data.table("name")`: `name` in the file, else the file stem
-    std::string doc;   // what the table holds
+    std::string
+        name;  // the table's name, the first word of `fa.data.table("name")`: `name` in the file, else the file stem
+    std::string doc;  // what the table holds
     std::vector<TableColumn> columns;
     std::vector<TableRow> rows;
     std::int64_t mtime = 0;  // when it was loaded from a file (load_table); 0 otherwise
+    // id -> index into `rows`, filled by parse_table. row_index uses it while it holds one entry per row and scans otherwise (a
+    // document built by hand, or `rows` changed after parsing).
+    std::unordered_map<std::string, int> rowIds;
 
     int column_index(std::string_view column) const;  // -1 when there is none
     int row_index(std::string_view id) const;         // -1 when there is none (a hash lookup, not a scan)
@@ -147,7 +155,8 @@ struct TableSet {
 // ids and unique columns, required cells, list lengths, computed expressions (parse errors with the column of the text inside the
 // expression, unknown columns with "did you mean", a cycle between computed columns, a result of a kind other than `result`).
 // References to other tables are NOT checked here (the tables may not be loaded): validate_table does that.
-Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::string_view file, std::vector<TableIssue>* issues = nullptr);
+Result<std::shared_ptr<const TableDoc>> parse_table(const Json& json, std::string_view file,
+                                                    std::vector<TableIssue>* issues = nullptr);
 
 // The problems that need the other tables: a `row` cell whose id is not in its table (with "did you mean"), a `row` column that
 // names a table that does not exist, a `row` cycle deeper than kTableMaxRefDepth, a computed column whose `a.b` names are not columns of

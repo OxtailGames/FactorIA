@@ -3,7 +3,7 @@
 A data table, `*.table.json`, is a spreadsheet the engine understands: items, enemies, recipes, loot, price lists, level
 tuning. Each column has a type, so a `price` that is not a number, a `rarity` that is not one of the listed values or a
 `drops` that points at a loot row that does not exist is an error with the row and column, found without running the
-game. A script reads it with `data.table("items").get("sword")`.
+game. A script reads it with `fa.data.table("items").get("sword")`.
 
 This page is the format and the reference. The data model is `engine/scene/include/fa/scene/table.h`. Conditions and
 computed columns use the expression language of [DIALOGUE.md](DIALOGUE.md), section 4.
@@ -47,7 +47,7 @@ scripts, the commands, the editor panel). The file format, sections 1 to 6, is f
 | Key | Meaning |
 |---|---|
 | `format` | `1`. Required: a file written by a newer engine is an error that says so. |
-| `name` | The table's name, the first argument of `data.table("name")`. Default: the file's name without `.table.json`. Letters, digits, `_`; unique in the project. |
+| `name` | The table's name, the first argument of `fa.data.table("name")`. Default: the file's name without `.table.json`. Letters, digits, `_`; unique in the project. |
 | `doc` | What the table holds. Shown by the editor and listed by `data.tables`. |
 | `columns` | The schema: 1 to 64 columns (section 3). The first column is the `id` column. |
 | `rows` | The data: up to 20000 rows, each an object of column name to value (section 4). |
@@ -63,7 +63,7 @@ unique in the table (case-sensitive). Every column may have `doc` (what it means
 
 | `type` | Holds | Settings |
 |---|---|---|
-| `id` | Text: the row's name. Exactly one column, the first. Unique. Letters, digits, `_`, `-`, `.`. | none |
+| `id` | Text: the row's name. Exactly one column, the first. Unique. Letters, digits, `_` and `-` (no `.`: it separates the parts of a localization key, so `a` + column `name` can never collide with an id `a.name`). | none |
 | `text` | Any text, up to 4000 bytes. | `localized` (true: read through the locale, section 6) |
 | `int` | A whole number (a JSON number with no fraction). | `min`, `max` |
 | `number` | A finite number. | `min`, `max` |
@@ -80,7 +80,7 @@ Settings every stored column has:
 - `required`: true means a row must give a value, and a missing cell is an error. Default false.
 - `default`: the value of a missing cell. Without one, a missing cell is the kind's zero: `0`, `""`, `false`, the first
   enum value, `[]`, `"#ffffff"`, `""` for an `asset`. A `row` column has no zero: it is required or its default is
-  `""`, which means "no row" and is accepted. Only the `id` column cannot have a default.
+  `""`, which means "no row" and is accepted; a row column with neither is a schema error. Only the `id` column cannot have a default.
 - `unique`: no two rows have the same value in this column (the `id` column always is).
 
 A cell of the wrong type is never converted: `"10"` in an `int` column is an error that says `expected a whole number`
@@ -97,7 +97,7 @@ and gives the pointer (`/rows/3/price`), the row id and the column.
 
 An expression reads the other columns of its row by name (`price`), including other computed columns that are declared
 before it (a column that refers to itself or to a later one is an error that names the cycle). The result must be of the
-kind `result` says. A dotted name follows `row` columns: `weapon.damage` is the `damage` of the row of the table that
+kind `result` says. No column can be named `and`, `or`, `not`, `true` or `false` (they are words of the language, so an expression could not read it). A dotted name follows `row` columns: `weapon.damage` is the `damage` of the row of the table that
 the `weapon` column points to (up to 8 levels). A `list` column is not readable in an expression. The functions are
 those of the expression language (`round`, `min`, `clamp`, `contains`, ...); there is no random and no clock, so a table
 gives the same numbers everywhere. A failure at read time (a division by zero, a `row` that points nowhere) is an error
@@ -151,8 +151,7 @@ gets the current language's text, with the language fallback of LOCALIZATION.md,
 
 Designers keep tables in a spreadsheet. A table converts to and from CSV (`engine/core/include/fa/core/csv.h`: quotes,
 embedded line breaks, CRLF, a byte-order mark, with the line and column of a mistake): the first row holds the column
-names, then one row per table row. A list cell is its elements joined by `|` (a `|` inside a text element is written
-`\|`); a bool is `true` or `false`; a color its `#hex`. Computed columns are left out of an export and cannot be in an
+names, then one row per table row. A list cell is its elements joined by `|` (inside a text element a `|` is written `\|` and a backslash `\\`, so `a\|b` is the one element `a|b`); a bool is `true` or `false`; a color its `#hex`. An empty cell of a text or id column is the empty text; an empty cell of any other kind is a missing cell (its default, or an error when the column is `required`), and an empty list cell is `[]`. A schema column that the CSV lacks takes its default (an error for the id column and for a `required` column). Computed columns are left out of an export and cannot be in an
 import. The schema (the file's `columns`) decides every type: a CSV with a column the schema lacks is an error with
 "did you mean", and so is a cell that does not fit its column, with the CSV line and column. **Not available yet:** the
 commands `data.import_csv` and `data.export_csv`.
