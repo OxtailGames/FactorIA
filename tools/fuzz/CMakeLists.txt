@@ -37,6 +37,7 @@ fa_add_fuzz_target(hid_reports DEPS fa_platform)
 fa_add_fuzz_target(audio_docs DEPS fa_audio)
 fa_add_fuzz_target(script_storage DEPS fa_script)
 fa_add_fuzz_target(text_formats DEPS fa_scene)
+fa_add_fuzz_target(table DEPS fa_scene)
 fa_add_fuzz_target(dialogue DEPS fa_scene)
 # script_storage.h is private to the script module (engine/script/src), like the headers of the importers below.
 target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/script/src)

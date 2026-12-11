@@ -19,7 +19,7 @@ Targets: `json` (parse_json), `json_schema` (validate_json and the schema helper
 are the size to decode to), `zlib` (zlib_decompress; the first three bytes pick the output cap and the size hint),
 `mcp_jsonrpc` (McpServer::handle_message, read-only capabilities, an empty project), `mcp_http` (the MCP endpoint's
 request head: parse_mcp_request_head, Origin/Host refusal, the token compare), `serve_web_http` (project.serve_web's
-request head, cookie and access decision), `translations` (read_csv, read_xliff), and the decoders of project files:
+request head, cookie and access decision), `translations` (read_csv, read_xliff), `table` (parse_table, table_from_csv; the first byte picks the document or the CSV), and the decoders of project files:
 `image` (decode_image, image_size), `hdr` (decode_hdr, encode_hdr), `gif` (decode_gif with the default and a tight set of limits, encode_gif of what decodes), `ktx2` (ktx2_size, decode_ktx2), `gltf`
 (parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory), `audio` (decode_audio; the first
 byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and `soundfont`
