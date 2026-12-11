@@ -764,7 +764,11 @@ static std::vector<std::pair<std::string, std::string>> inflate_inputs() {
     std::string text;
     for (int i = 0; i < 400; ++i)
         text += "line " + std::to_string(i * 7 % 13) + ": the quick brown fox jumps over the lazy dog\n";
-    std::string mix = noise(500) + text.substr(0, 6000) + noise(300) + std::string(2000, 'z') + text.substr(3000, 5000);
+    // One statement per noise() call: the operands of one + chain are evaluated in an unspecified order (GCC and MSVC do not
+    // go left to right), and each call advances `state`.
+    const std::string head = noise(500);
+    const std::string middle = noise(300);
+    std::string mix = head + text.substr(0, 6000) + middle + std::string(2000, 'z') + text.substr(3000, 5000);
     return {{"empty", ""}, {"noise", noise(3000)}, {"text", text}, {"mix", mix}, {"short run", std::string(40, 'a')}};
 }
 

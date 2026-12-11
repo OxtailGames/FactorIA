@@ -454,12 +454,12 @@ Result<Json> upgrade_check(const UpgradeCheckOptions& options) {
             c.skip(f, ec ? "cannot read it: " + ec.message() : "larger than 32 MiB");
             continue;
         }
-        auto text = tooling_detail::read_file(path);
-        if (!text) {
+        auto hookText = tooling_detail::read_file(path);
+        if (!hookText) {
             c.skip(f, "cannot read it");
             continue;
         }
-        const Json j = Json::parse(*text, nullptr, false);
+        const Json j = Json::parse(*hookText, nullptr, false);
         if (j.is_discarded())
             c.skip(f, "not valid JSON");
         else

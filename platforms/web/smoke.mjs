@@ -4,7 +4,7 @@
 // iOS smoke tests wait for). Fails on a page error, a console.error line, or when the marker does not come in time.
 //
 //   node platforms/web/smoke.mjs <export folder> [--browser <path>] [--timeout <seconds>] [--screenshot <png>]
-//                                [--type <text> --expect <console line>] [--also <text>] [--allow-log <text>]
+//                                [--type <text> --expect <console line>] [--also <text>] [--visible <element id>] [--allow-log <text>]
 //
 // --type: once the frames are rendered, clicks the canvas and types <text> with real key events (CDP Input.dispatchKeyEvent:
 // keydown, keypress and input, like a keyboard), and waits for a console line containing <text> after --expect (the game
@@ -13,6 +13,10 @@
 //
 // --also (it can be repeated): the run passes only once a console line containing each <text> has been seen as well (before or
 // after the typing), within the timeout; without --type it is waited for after the frames are rendered. web-smoke.sh waits for the determinism probe's line.
+//
+// --visible (it can be repeated): the run passes only once the page has an element with that id that is not hidden (the `hidden`
+// attribute is gone), checked every 250 ms from the moment the frames are rendered, within the same time as --also.
+// scripts/web-playable-smoke.sh waits for the end card of a playable ad (#fa-end) that the game's script asked for.
 //
 // --allow-log (it can be repeated): a browser log line of level error that contains <text> is an expected error and does not fail
 // the run (it is printed as "[log.error, expected]"); any other error still fails it, and an expected one that never comes is not a
@@ -42,9 +46,12 @@ for (let i = args.indexOf('--also'); i >= 0; i = args.indexOf('--also')) alsoTex
 // --allow-log can be given several times: a browser error line that contains one of the texts does not fail the run.
 const allowedLogs = [];
 for (let i = args.indexOf('--allow-log'); i >= 0; i = args.indexOf('--allow-log')) allowedLogs.push(args.splice(i, 2)[1]);
+// --visible can be given several times: every element has to be shown.
+const visibleIds = [];
+for (let i = args.indexOf('--visible'); i >= 0; i = args.indexOf('--visible')) visibleIds.push(args.splice(i, 2)[1]);
 const dir = args[0];
 if (!dir || !fs.existsSync(path.join(dir, 'index.html'))) {
-  console.error('usage: node smoke.mjs <export folder with index.html> [--browser path] [--timeout seconds] [--screenshot out.png] [--type text --expect prefix] [--also text] [--allow-log text]');
+  console.error('usage: node smoke.mjs <export folder with index.html> [--browser path] [--timeout seconds] [--screenshot out.png] [--type text --expect prefix] [--also text] [--visible id] [--allow-log text]');
   process.exit(2);
 }
 
@@ -111,12 +118,12 @@ else {
   let nextId = 1;
   let typing = false, typeTimer = null;
   // --also: the pass waits for a console line containing alsoText as well.
-  const alsoLeft = new Set(alsoTexts);
+  const alsoLeft = new Set([...alsoTexts, ...visibleIds.map((id) => `element #${id} shown`)]);
   let passMessage = null, alsoTimer = null;
   const pass = (message) => {
     passMessage = message;
     if (!alsoLeft.size) finish(0, message);
-    else alsoTimer = setTimeout(() => finish(1, `FAIL: no console line containing "${[...alsoLeft].join('" and "')}" within 30 s of the rest passing`), 30000);
+    else alsoTimer = setTimeout(() => finish(1, `FAIL: no console line containing, or element shown as, "${[...alsoLeft].join('" and "')}" within 30 s of the rest passing`), 30000);
   };
   const pending = new Map();
   const send = (method, params = {}, sessionId) => new Promise((resolve) => {
@@ -124,6 +131,18 @@ else {
     pending.set(id, resolve);
     ws.send(JSON.stringify({ id, method, params, sessionId }));
   });
+  // --visible: every 250 ms asks the page which of the elements are shown now, until the run has ended.
+  let visiblePoll = null;
+  function pollVisible(sessionId) {
+    if (!visibleIds.length || visiblePoll) return;
+    const expression = `${JSON.stringify(visibleIds)}.filter((id) => { const e = document.getElementById(id); return e && !e.hidden; })`;
+    visiblePoll = setInterval(async () => {
+      if (finished) { clearInterval(visiblePoll); return; }
+      const answer = await send('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      for (const id of answer?.result?.value || []) alsoLeft.delete(`element #${id} shown`);
+      if (passMessage && !alsoLeft.size) { clearTimeout(alsoTimer); finish(0, passMessage); }
+    }, 250);
+  }
   // Clicks the middle of the canvas (it takes the keyboard focus, as a player's click does), then presses each character
   // of typeText as a key: keydown with text, which the browser turns into keypress and input, and keyup.
   async function typeIntoPage(sessionId) {
@@ -153,6 +172,7 @@ else {
         pass(`OK: the player rendered 60 frames and the field took "${typeText}"`);
       } else if (/60 frames rendered/.test(text) && !typing) {
         clearTimeout(timer);
+        pollVisible(msg.sessionId);
         if (screenshot) {
           const shot = await send('Page.captureScreenshot', { format: 'png' }, msg.sessionId);
           if (shot.data) fs.writeFileSync(screenshot, Buffer.from(shot.data, 'base64'));

@@ -16,8 +16,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', '..');
 
 function fragment(file) {
-  const html = fs.readFileSync(path.join(here, file), 'utf8');
-  const m = /\/\/ fa-inflate:begin\n([\s\S]*?)\n\s*\/\/ fa-inflate:end/.exec(html);
+  const html = fs.readFileSync(path.join(here, file), 'utf8'); // CRLF on a Windows checkout
+  const m = /\/\/ fa-inflate:begin\r?\n([\s\S]*?)\r?\n\s*\/\/ fa-inflate:end/.exec(html);
   assert.ok(m, file + ' has the inflate block');
   return m[1];
 }

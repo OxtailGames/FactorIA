@@ -2,6 +2,7 @@
 // (a shell script, or a .cmd file on Windows) plays the child, named by FA_FACTORIA_EXE.
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -153,6 +154,9 @@ TEST_CASE("play.tune with the real child path: each run gets the seed, no screen
     CHECK(r["combinations"][0]["winRate"] == 1.0);
     std::ifstream in(log);
     std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    // On Windows the JSON argument reaches the .cmd stand-in with its quotes escaped as \" (the command-line quoting a C
+    // runtime's argv parser undoes), so the backslashes go before the search.
+    all.erase(std::remove(all.begin(), all.end(), '\\'), all.end());
     CHECK(all.find("\"screenshots\":false") != std::string::npos);
     CHECK(all.find("\"seed\":1") != std::string::npos);
     CHECK(all.find("\"seed\":2") != std::string::npos);
