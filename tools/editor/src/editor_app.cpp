@@ -1363,6 +1363,11 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
 void Editor::after_command(const std::string& name, const Json& args, const CommandResult& r) {
     if (engine_ && name.rfind("foliage.", 0) == 0) note_foliage_result(args, r);  // also a refusal: stale_history
     if (!r.ok || !engine_) return;
+    // A tile edit (a stroke of the Tilemap tool, the Console, the AI, an Undo or a Redo) changes what the rules of a map read: the
+    // rule layers run once now, so their output layers are dressed in this frame, not when the game plays.
+    if (play_ == PlayState::Edit && tilemap_command_runs_rules(name)) {
+        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) engine_->update_tile_rules();
+    }
     if (play_ == PlayState::Edit && command_edits_scene(name, args)) {
         if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly)
             note_cells_edit(args.is_object() && args.contains("id") && args["id"].is_string()
@@ -1908,11 +1913,11 @@ void Editor::open_screenshots_folder() {
 // The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
 int Editor::panels_mask() const {
     const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,     showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,   showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,     showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,    showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_};
+        showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
+        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
+        showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
+        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1921,11 +1926,11 @@ int Editor::panels_mask() const {
 
 void Editor::set_panels_mask(int mask) {
     bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,     &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,   &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,     &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,    &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_};
+        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
+        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
+        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
+        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -2162,6 +2167,10 @@ void Editor::build_ui() {
             draw_foliage_tool_panel();
         else if (foliage_.stroke.active())
             foliage_stroke_end();
+        if (showTilemapTool_)
+            draw_tilemap_tool_panel();
+        else if (tilemap_.stroke.active)
+            tilemap_stroke_end();
         if (pendingFocus_) {
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;

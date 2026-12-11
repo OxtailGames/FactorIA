@@ -69,6 +69,7 @@
 #include "anim3d_ui.h"
 #include "anim_ui.h"
 #include "foliage_ui.h"
+#include "tilemap_ui.h"
 #include "terrain_ui.h"
 #include "timeline_ui.h"
 #include "viewport_view.h"
@@ -1013,6 +1014,19 @@ public:
     void foliage_stroke_end();
     void foliage_stroke_cancel();
     FoliageUi foliage_;
+    // Tilemap tool (tilemap_tool.cpp; View > Tilemap tool): paint the tiles or the logic values of the selected Tilemap (one layer of
+    // a map). A stroke is collected (and drawn as ghost tiles) and becomes ONE command on the release, so it is one undo step; after
+    // every tilemap.* command in edit mode after_command runs the rule layers once (Engine::update_tile_rules).
+    void draw_tilemap_tool_panel();
+    bool
+    tilemap_tool_active();  // the panel is open, a mode is picked, the camera is 2D and the selected entity has a Tilemap
+    bool tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool tilemap_stroke_active() const;
+    void tilemap_stroke_begin(Entity e, CellPos at);
+    void tilemap_stroke_end();
+    void tilemap_stroke_cancel();
+    TilemapUi tilemap_;
     // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
     void draw_project_panel();
     void draw_project_tile(const BrowserFile& f, ImVec2 size);
@@ -1515,7 +1529,8 @@ public:
     bool showConsole_ = true, showAi_ = true, showFeedback_ = true, showAudio_ = false, showProfiler_ = false,
          showProject_ = true;
     bool showTimeline_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
+         showTilemapTool_ = false;
     bool showLevelGen_ = false;
     LevelGenSession levelGen_;
     LevelGenOptions levelGenOpt_;
