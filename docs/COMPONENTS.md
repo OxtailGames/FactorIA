@@ -4607,6 +4607,22 @@ Adds the row object `row` (or the list `rows`): {column: value}, the id column i
 | `rows` | array | no | Several rows, in order. |
 | `after` | string | no | The id of the row they go after. Default: the end. |
 
+### `data.add_column` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Add a column to a table; the rows that exist take its default.
+
+Capabilities: read, writeProject
+
+Adds `column` (an object {name, type, ...settings} as in docs/DATA_TABLES.md, section 3) at the end of the schema, or right after the column `after`. Every existing row takes the column's default (the kind's zero without one); a `required` column with no default is refused, and the refusal lists every row that would lack it. A computed column's expression is checked against the table (unknown names with "did you mean", cycles, a result of the wrong kind). Nothing is written when anything is wrong. Result: {path, column, index, rows, undo}. Example: data.add_column {"table":"items","column":{"name":"weight","type":"number","min":0,"default":1},"after":"price"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | object | yes | The new column: {name, type, ...settings}; the settings of its kind (min, max, values, table, of, expr, default, required, unique, localized, doc). |
+| `after` | string | no | The column it goes after. Default: the end. |
+
 ### `data.check`
 
 Not released yet (on main after 0.54.0).
@@ -4615,7 +4631,7 @@ Read the tables and list every problem, with file, JSON pointer, row, column, co
 
 Capabilities: read
 
-Checks one table (`table`: file name or path) or, without it, every *.table.json under assets/. Per file: everything parse_table finds (the format, column names and kinds, every cell against its column, duplicate ids, missing required cells, computed expressions: docs/DATA_TABLES.md, "Checks"); against the project: a `row` cell whose row is not in its table, a `row` column that names a missing table, an `asset` cell whose file is missing (error) or of another kind (error; a warning when the engine does not know the file's kind), two files with one name, two tables with one `name`. Result: {ok, files, errors: [{file, pointer, row, column, code, message, hint}], warnings: [...]}; `ok` is true when there are no errors. Read-only. Example: data.check {"table":"items"}
+Checks one table (`table`: file name or path) or, without it, every *.table.json under assets/. Per file: everything parse_table finds (the format, column names and kinds, every cell against its column, duplicate ids, missing required cells, computed expressions: docs/DATA_TABLES.md, "Checks"); against the project: a `row` cell whose row is not in its table, a `row` column that names a missing table, an `asset` cell whose file is missing (error) or of another kind (error; a warning when the engine does not know the file's kind), two files with one name, two tables with one `name`. In a project with languages, a localized column's cell with no translation key (`data.<table>.<id>.<column>`) in a language other than the default one is the warning `missing-localization` (one per cell and language, the first 100 listed; `missingLocalization` counts them all). Result: {ok, files, errors: [{file, pointer, row, column, code, message, hint}], warnings: [...]}; `ok` is true when there are no errors. Read-only. Example: data.check {"table":"items"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4656,6 +4672,28 @@ Writes `file` (a .csv path inside the project): the first row holds the column n
 | `file` | string | yes | The CSV file to write; its name ends in .csv. An existing file is replaced (undo puts it back). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `includeComputed` | boolean | no | Also write the computed columns. Default false. |
 
+## game
+
+### `data.get`
+
+Not released yet (on main after 0.54.0).
+
+Read one row of a data table, or one cell of it.
+
+Capabilities: read
+
+Returns {table, row: {column: value, ...}} with the computed columns evaluated, or with `column` {table, row, column, value}. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of the other table's row, a color as "#rrggbb". Text of `localized` columns comes in the language in use unless `raw` is true. A row or column that does not exist is an error with "did you mean" (with `orNull`, a missing row answers row null). Example: data.get {"table":"items","row":"sword","column":"price"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `row` | string | yes | The row's id (the first column). |
+| `column` | string | no | One column: the answer is that cell's value instead of the whole row. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+| `orNull` | boolean | no | True: a row that does not exist answers row null instead of an error. Default false. |
+
+## data
+
 ### `data.import_csv` (modifies state)
 
 Not released yet (on main after 0.54.0).
@@ -4672,6 +4710,63 @@ Reads `file` (CSV: the first row holds column names; quotes, line breaks in cell
 | `file` | string | yes | The CSV file to read. Path the command reads. |
 | `mode` | string ["replace","merge"] | yes | replace: the CSV's rows become the table's rows. merge: update by id, add new rows, keep the others. |
 
+## game
+
+### `data.list`
+
+Not released yet (on main after 0.54.0).
+
+List the data tables of the project, or the row ids of one.
+
+Capabilities: read
+
+Without `table`: every *.table.json under assets/ with its name, file, row count and columns (a table that cannot be read says why). With `table`: its row ids in file order. Tables are named by their file (`items` for assets/data/items.table.json) or by the `name` inside it. Example: data.list {"table": "items"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | no | A table's name. Without it: every table of the project. |
+
+## data
+
+### `data.move_column` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Change the order of the columns.
+
+Capabilities: read, writeProject
+
+Moves the column `column` to the position `to` (0 is the first; the id column stays there, so it is 1 or more) or right after the column `after`: give one of them. Only the order of the schema changes (the columns of the editor, the CSV and the rows of `data.get`); a computed column must stay after the computed columns it reads. Result: {path, column, index, undo}. Example: data.move_column {"table":"items","column":"weight","after":"id"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The column to move. |
+| `to` | integer | no | Its new position, counted from 0; at least 1. |
+| `after` | string | no | The column it goes after. |
+
+## game
+
+### `data.query`
+
+Not released yet (on main after 0.54.0).
+
+Find rows of a data table: filter by a condition, sort, limit.
+
+Capabilities: read
+
+Returns {table, rows: [row objects], count, matched}: the rows for which `where` is true (all without it), sorted by `sort`, the first `limit` of them; `matched` counts before the limit. `where` is an expression over the columns (computed ones too, `weapon.damage` through a row column): price > 50 and rarity != "common". `sort` is a column or a list, "-price" for descending; the order of the file breaks ties. `where` and `sort` see the text of the file, not translations. Example: data.query {"table":"items","where":"price > 50","sort":"-price","limit":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `where` | string | no | A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4. Default: every row. |
+| `sort` | any | no | A column name, or a list of them; a leading - sorts descending. An enum column sorts in the order its values are declared. |
+| `limit` | integer | no | At most this many rows. Default: all. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+
+## data
+
 ### `data.remove` (modifies state)
 
 Not released yet (on main after 0.54.0).
@@ -4680,7 +4775,7 @@ Remove rows from a table; refused while other tables refer to them, unless force
 
 Capabilities: read, writeProject
 
-Removes the row `row` (or the list `rows`) by id. A row that a `row` cell of another table (or of the same table, in a row that stays) points at is not removed: the refusal lists every such cell, so the references can be changed first; `force` removes the rows anyway and leaves those cells pointing at nothing (data.check then lists them). Result: {path, removed: [ids], dangling: [{file, table, row, column}] (only with force), undo}. Example: data.remove {"table":"items","row":"shield"}
+Removes the row `row` (or the list `rows`) by id. A row that a `row` cell of another table (or of the same table, in a row that stays) points at is not removed: the refusal lists every such cell, so the references can be changed first; `force` removes the rows anyway and leaves those cells pointing at nothing (data.check then lists them). The translations of the removed rows stay in the language files: `orphanKeys` lists them. Result: {path, removed: [ids], dangling: [{file, table, row, column}] (only with force), orphanKeys: [{key, languages}] (only when a language file has some), undo}. Example: data.remove {"table":"items","row":"shield"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4688,6 +4783,38 @@ Removes the row `row` (or the list `rows`) by id. A row that a `row` cell of ano
 | `row` | string | no | The id of the row. |
 | `rows` | array | no | The ids of several rows. |
 | `force` | boolean | no | Remove even when other rows refer to them. Default false. |
+
+### `data.remove_column` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Remove a column and its cells; refused while a computed column reads it, unless forced.
+
+Capabilities: read, writeProject
+
+Removes the column `column` from the schema and its cell from every row. A computed column of this table or of another one (through a `row` column) that reads it makes the call refuse: the error's `data` lists them (`uses`, `count`), so they can be changed first. `force` removes it anyway when only OTHER tables read it and returns them in `broken` (data.check then reports each); a computed column of the same table that reads it still refuses, because the table would not be valid. The id column cannot be removed. The translations of a localized column stay in the language files: `orphanKeys` lists them. Result: {path, column, broken: [{file, table, column}] (only with force), orphanKeys: [{key, languages}], undo}. Example: data.remove_column {"table":"items","column":"weight"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The column to remove. |
+| `force` | boolean | no | Remove even when computed columns of other tables read it. Default false. |
+
+### `data.rename_column` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Rename a column and everything that reads it: rows, expressions and translations.
+
+Capabilities: read, writeProject
+
+Renames the column `column` to `to`: the schema, the cell of every row, the computed columns of this table whose expression names it and the expressions of OTHER tables that reach it through a `row` column (`weapon.damage` where `weapon` points at this table), and, for a localized column, the keys `data.<table>.<id>.<column>` of every language file of the project. All files are checked before the first is written and none is written when one fails (a language file that already has a key at the new name refuses). The id column can be renamed; it stays the id column. Result: {path, from, to, updated: [files], expressions, localizationKeys, localeFiles, undo}. Example: data.rename_column {"table":"items","column":"price","to":"cost"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The current name. |
+| `to` | string | yes | The new name: letters, digits and `_`, starting with a letter or `_`; not used by another column. |
 
 ### `data.rename_row` (modifies state)
 
@@ -4697,7 +4824,7 @@ Change a row's id and every reference to it in the project's tables.
 
 Capabilities: read, writeProject
 
-Renames the row `row` to `to`: its id cell, and every `row` cell (also inside list cells) of any table that points at it, the table's own included, are rewritten in the same call; all of the files are checked before the first is written, and none is written when one fails. Localization keys `data.<table>.<id>.<column>` in locales/ and scripts that name the id are not changed: data.check and project.graph show what is left. Result: {path, from, to, updated: [files], references, undo}. Example: data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
+Renames the row `row` to `to`: its id cell, and every `row` cell (also inside list cells) of any table that points at it, the table's own included, are rewritten in the same call; all of the files are checked before the first is written, and none is written when one fails. The localization keys `data.<table>.<id>.<column>` of its localized columns move in every locales/<language>.json of the project in the same write (a language file that already has the new key refuses the rename). Scripts that name the id are not changed: project.graph shows what is left. Result: {path, from, to, updated: [files], references, localizationKeys, localeFiles, undo}. Example: data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4713,7 +4840,7 @@ Put table and CSV files back to whole texts, or delete them: the undo and redo o
 
 Capabilities: read, writeProject
 
-Every command that writes a table or a CSV returns `undo` = {command: "data.restore", args: {files: [{path, text}]}}; calling it writes each `text` (the whole previous file, at most 8 MiB; it is not checked, the file may have had errors) or, when `text` is null, deletes the file (the undo of creating one). Only *.table.json and *.csv files are accepted. All of the files are written, or none (a failure puts the already written ones back). Its own result carries the `undo` that goes forward again (redo). Example: data.restore {"files":[{"path":"assets/data/items.table.json","text":null}]}
+Every command that writes a table or a CSV returns `undo` = {command: "data.restore", args: {files: [{path, text}]}}; calling it writes each `text` (the whole previous file, at most 8 MiB; it is not checked, the file may have had errors) or, when `text` is null, deletes the file (the undo of creating one). Only *.table.json, *.csv and the locales/<language>.json of the languages factoria.json lists are accepted. All of the files are written, or none (a failure puts the already written ones back). Its own result carries the `undo` that goes forward again (redo). Example: data.restore {"files":[{"path":"assets/data/items.table.json","text":null}]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4737,6 +4864,23 @@ Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [
 | `value` | any | no | The new value, in the column's kind; null clears the cell. |
 | `cells` | array | no | A batch: [{row, column, value}, ...]; up to 5000. |
 
+### `data.set_column` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Change a column's settings: type, range, enum values, default, doc, unique, localized...
+
+Capabilities: read, writeProject
+
+`spec` holds the settings to change; the others stay (a null value removes a setting). `name` is not one of them: data.rename_column renames. When `type` changes, only the name, `doc`, `required`, `unique` and `localized` (text only) carry over: write the settings of the new kind in `spec`. It is refused while a cell does not fit the new settings (a value out of the new range, an enum value that is no longer listed, a text in a column that became a number): the error's `data` has `cells`, one {row, pointer, column, why} per cell (up to 100) and `count`. With `convert` true the cells that convert without loss are converted first (a number to text, an int to a number, a number to an int when it is whole, text to an enum when the value is listed) and the rest still refuse. The id column keeps its type. Computed columns of other tables that read this one are not re-evaluated here: data.check does. Result: {path, column, converted, undo}. Example: data.set_column {"table":"items","column":"price","spec":{"type":"number","max":9999},"convert":true}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The column's name. |
+| `spec` | object | yes | The settings to change: type, min, max, values, assetType, table, of, expr, result, default, required, unique, localized, doc. null removes one. |
+| `convert` | boolean | no | Convert the cells that convert without loss to the new type. Default false. |
+
 ## assets
 
 ### `dialogue.add_node` (modifies state)
@@ -4756,6 +4900,24 @@ Inserts the node `node` (a new name) with a blank line between it and its neighb
 | `text` | string | no | The body of the node, or the whole node starting with `== <node>`. Default: `end`. |
 | `after` | string | no | An existing node: the new one goes right after it. Default: the end of the file. |
 
+## game
+
+### `dialogue.advance` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Move a conversation on from the line it shows.
+
+Capabilities: read, state
+
+Continues the conversation of `entity` (the only DialogueRunner when not given) after the line it waits on: the next lines, choice lists, jumps and `set`/`call` statements run until the next line or choice list, or the end. An error when the runner shows a choice list (use dialogue.choose) or is not running (dialogue.start). Returns the state like dialogue.state. Example: dialogue.advance {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+## assets
+
 ### `dialogue.check`
 
 Not released yet (on main after 0.54.0).
@@ -4769,6 +4931,26 @@ Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | Project path of one dialogue, e.g. "assets/dialogue/elder.dialogue". Without it every .dialogue under assets/ is checked. Path the command reads. |
+
+## game
+
+### `dialogue.choose` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Take an option of the choice list a conversation shows.
+
+Capabilities: read, state
+
+Takes the option `index` (its position in the list of the last "dialogue.choices" event or dialogue.state, counting the disabled ones) or the option whose text has the line id `id`, then runs the conversation on to its next line, list or end. An index out of range, an unknown id and an option that is listed but disabled are errors that give the valid ones (a disabled option's reason is in the message). Give exactly one of `index` and `id`. Returns the state like dialogue.state. Example: dialogue.choose {"entity":"elder","index":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `index` | integer | no | Position of the option in the list shown (0 is the first listed one). |
+| `id` | string | no | The line id of the option's text (the `id` of an entry of "dialogue.choices"). |
+
+## assets
 
 ### `dialogue.cover`
 
@@ -4875,37 +5057,8 @@ Every command that writes a dialogue returns `undo` = {command: "dialogue.restor
 |---|---|---|---|
 | `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `text` | any | yes | The whole text to write, or null to delete the file. |
+
 ## game
-
-### `dialogue.advance` (modifies state)
-
-Not released yet (on main after 0.54.0).
-
-Move a conversation on from the line it shows.
-
-Capabilities: read, state
-
-Continues the conversation of `entity` (the only DialogueRunner when not given) after the line it waits on: the next lines, choice lists, jumps and `set`/`call` statements run until the next line or choice list, or the end. An error when the runner shows a choice list (use dialogue.choose) or is not running (dialogue.start). Returns the state like dialogue.state. Example: dialogue.advance {"entity":"elder"}
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
-
-### `dialogue.choose` (modifies state)
-
-Not released yet (on main after 0.54.0).
-
-Take an option of the choice list a conversation shows.
-
-Capabilities: read, state
-
-Takes the option `index` (its position in the list of the last "dialogue.choices" event or dialogue.state, counting the disabled ones) or the option whose text has the line id `id`, then runs the conversation on to its next line, list or end. An index out of range, an unknown id and an option that is listed but disabled are errors that give the valid ones (a disabled option's reason is in the message). Give exactly one of `index` and `id`. Returns the state like dialogue.state. Example: dialogue.choose {"entity":"elder","index":1}
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
-| `index` | integer | no | Position of the option in the list shown (0 is the first listed one). |
-| `id` | string | no | The line id of the option's text (the `id` of an entry of "dialogue.choices"). |
 
 ### `dialogue.resume` (modifies state)
 
@@ -4937,6 +5090,26 @@ Sets the declared (`@var`) variable `name` of the DialogueRunner of `entity` to 
 | `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
 | `name` | string | yes | The variable, without the `$`. |
 | `value` | any | yes | The new value: a number, a text or a bool, of the kind the document declares. |
+
+## assets
+
+### `dialogue.set_node` (modifies state)
+
+Not released yet (on main after 0.54.0).
+
+Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
+
+Capabilities: read, writeProject
+
+Replaces the lines `line`..`endLine` of the node (dialogue.list) with `text`: a text that starts with `== <node>` is the whole node; any other text is the body and the node's own header line (with its tags) is kept; the statements of a node start at column 1. Comments above the header, other nodes, blank lines and line ends (LF or CRLF) stay as they are. The new file is parsed and checked: when it has an error the file did not have, or when the text is not exactly one node, nothing is written and `errors` lists the issues. To rename a node use dialogue.rename_node. Result: {path, node, line, endLine, undo}; `undo` is a dialogue.restore call. Example: dialogue.set_node {"path":"assets/dialogue/elder.dialogue","node":"start","text":"elder: Hello.\n-> end"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | The node to replace. |
+| `text` | string | yes | The new body of the node, or the whole node starting with `== <node>`. |
+
+## game
 
 ### `dialogue.snapshot`
 
@@ -4996,22 +5169,6 @@ Ends the conversation of `entity` (the only DialogueRunner when not given) with 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
-
-### `dialogue.set_node` (modifies state)
-
-Not released yet (on main after 0.54.0).
-
-Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
-
-Capabilities: read, writeProject
-
-Replaces the lines `line`..`endLine` of the node (dialogue.list) with `text`: a text that starts with `== <node>` is the whole node; any other text is the body and the node's own header line (with its tags) is kept; the statements of a node start at column 1. Comments above the header, other nodes, blank lines and line ends (LF or CRLF) stay as they are. The new file is parsed and checked: when it has an error the file did not have, or when the text is not exactly one node, nothing is written and `errors` lists the issues. To rename a node use dialogue.rename_node. Result: {path, node, line, endLine, undo}; `undo` is a dialogue.restore call. Example: dialogue.set_node {"path":"assets/dialogue/elder.dialogue","node":"start","text":"elder: Hello.\n-> end"}
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `node` | string | yes | The node to replace. |
-| `text` | string | yes | The new body of the node, or the whole node starting with `== <node>`. |
 
 ## docs
 

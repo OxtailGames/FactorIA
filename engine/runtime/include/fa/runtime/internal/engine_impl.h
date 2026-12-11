@@ -157,7 +157,6 @@ struct Engine::Impl {
     std::uint64_t dataGeneration = 0;
     // end_of_frame calls so far (simulated or not): the data commands look at a file once per frame (or per 200 ms)
     std::uint64_t endedFrames = 0;
-    VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     UiSystem ui;
     std::function<Vec2(Vec2)> designToWindow;  // Engine::set_design_to_window; empty = design pixels
