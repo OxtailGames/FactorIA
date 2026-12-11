@@ -425,7 +425,7 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   Compiler on the JS glue (`player/CMakeLists.txt`). Closure renames every property it cannot see used from outside, so the
   names the page and the engine's JS share (`Module.faFatal`, `mod.FS.writeFile`, `window.faText`, the `Module._fa_web_*`
   exports) are declared in `platforms/web/closure_externs.js`: a name the page starts to use needs a line there, or the player
-  fails in the browser with "x is not a function" (`scripts/web-smoke.sh` finds it). The same goes for the JavaScript inside
+  fails in the browser with "x is not a function" (`scripts/web-playable-smoke.sh` finds it). The same goes for the JavaScript inside
   `EM_JS`: **a key of an object that crosses between C++ and JavaScript through JSON, or that another program reads (the
   secret store's request and answer, `FactoriaAudio`, a message to the audio worklet), is written quoted** (`req["names"]`,
   `{ "ok": true }`), or declared in the externs, because Closure renames an unquoted key and the other side still looks for the
@@ -447,9 +447,11 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   `api.scripting` command of such a player answers with no modules and an `unavailable` note). PressStart2P stays whole (its
   license reserves the font name). What is left of the data, for the later cuts: the script prelude `factoria.js` (417 KB, needed),
   libc++'s float printing tables (105 KB), the LTC tables of the area lights (98 KB), the basisu transcoder tables (about
-  150 KB) and the GLES3 shader blobs of the 3D programs (mesh, impostor, terrain, mesh_clip: about 140 KB). The `Web small player` job of `ci.yml` builds it, runs
-  the export and headless Chrome smoke of `web` with it (the determinism hashes of `-Oz` must equal the committed ones) and
-  measures it against `web-playable-wasm` (baseline 8,201,871 B, maximum +10%: 9,022,059 B; the `web-wasm` and desktop budgets did
+  150 KB) and the GLES3 shader blobs of the 3D programs (mesh, impostor, terrain, mesh_clip: about 140 KB). The `Web small player` job of `ci.yml` builds it, exports
+  a 2D template game as a playable ad with it (`scripts/web-playable-smoke.sh`; a `web` export refuses the small player, and the
+  determinism probe of `web-smoke.sh` needs 3D physics, which the small player lacks, so the `-Oz` build's hashes are not
+  compared) and opens the page in headless Chrome until 60 frames are rendered, a script of the game has run and its
+  `playable.end()` has shown the end card, and measures it against `web-playable-wasm` (baseline 8,201,871 B, maximum +10%: 9,022,059 B; the `web-wasm` and desktop budgets did
   not move with it). `-Oz` code can run slower than `-O3` code (not measured).
   **The same profile on a desktop.** `cmake --preset linux-playable` (macOS and Windows: the same cache variables on their
   Release presets, `-DFA_PLAYER_PROFILE=playable`) builds every target of the repository with `FA_FEATURES_FIXED` set, so the

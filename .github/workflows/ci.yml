@@ -1674,9 +1674,11 @@ jobs:
           if-no-files-found: ignore
 
   # The small web player of playable ads (preset web-playable: -Oz, wasm-opt -Oz, Closure on the glue; M89): its own job, since
-  # a tree built with other flags shares no ccache with web-release. Builds, runs the same export and headless Chrome smoke as
-  # `web` (the determinism hashes included), and measures the player against the `web-playable-wasm` budget with the
-  # biggest objects and functions of the link map in the job summary (docs/design/BUILDING_RELEASE.md, "Player size budgets").
+  # a tree built with other flags shares no ccache with web-release. Builds the player, exports a 2D template game as a playable
+  # ad (`--platform playable`: a web export refuses the small player, it lacks features a game may use) and opens the page in
+  # headless Chrome until the player has rendered its first frames, a script of the game has run and its playable.end() has
+  # shown the end card (scripts/web-playable-smoke.sh), and measures the player against the `web-playable-wasm` budget with
+  # the biggest objects and functions of the link map in the job summary (docs/design/BUILDING_RELEASE.md, "Player size budgets").
   web-playable:
     name: Web small player (Emscripten, -Oz, headless Chrome)
     needs: changes
@@ -1762,10 +1764,10 @@ jobs:
           node-version: '22'  # platforms/web/smoke.mjs needs Node 22 (built-in WebSocket)
 
       # The runner image has google-chrome; smoke.mjs finds it in PATH.
-      - name: Export a game and run it in headless Chrome
+      - name: Export a playable ad and run it in headless Chrome
         run: |
           google-chrome --version
-          ./scripts/web-smoke.sh build/tools/tools/cli/factoria build/web-playable/player build/web-playable-smoke
+          ./scripts/web-playable-smoke.sh build/tools/tools/cli/factoria build/web-playable/player build/web-playable-smoke
 
       - name: Upload the export and the screenshot on failure
         if: failure()
@@ -1774,6 +1776,8 @@ jobs:
           name: web-playable-smoke
           path: |
             build/web-playable-smoke/web-smoke.png
+            build/web-playable-smoke/export-report.json
+            build/web-playable-smoke/console.log
             build/web-playable-smoke/export
           if-no-files-found: ignore
           retention-days: 7
