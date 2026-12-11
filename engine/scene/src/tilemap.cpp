@@ -421,7 +421,9 @@ int tileset_columns(const Tilemap& tm, int imageWidth) {
     const float usable = float(imageWidth - 2 * std::max(0, tm.margin) + std::max(0, tm.spacing));
     // Clamped as a float first: a tileSize of 1e-9 makes billions of columns, and a float above INT_MAX cannot be cast to int.
     const float across = usable / (tm.tileSize.x + float(std::max(0, tm.spacing)));
-    return std::max(1, static_cast<int>(std::min(across, kMaxTilesetAxis)));
+    if (!(across >= 1.0f))
+        return 1;  // NaN (a NaN tileSize set by a script) or less than one tile: casting NaN to int is UB
+    return static_cast<int>(std::min(across, kMaxTilesetAxis));
 }
 
 std::vector<TilemapIssue> check_tilemap(const Tilemap& tm) {

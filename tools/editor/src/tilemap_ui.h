@@ -179,8 +179,8 @@ void tilemap_tile_quad_uv(int value, Vec2 uvMin, Vec2 uvMax, Vec2 out[4]);
 std::vector<Entity> tilemap_layer_entities(const World& w, Entity selected);
 
 // The entity bits of the layers `hidden` names (for Renderer::set_editor_hidden), and nothing at all when `editing` is false (Play,
-// Pause). An id whose entity is gone, or has no Tilemap any more, is dropped from `hidden` (a layer deleted and an undo that brings
-// it back with the same id shows it again, hidden: nothing about it is lost).
+// Pause). An id whose entity is gone, or has no Tilemap any more, is dropped from `hidden` on the first Edit frame without it, so a
+// layer deleted and brought back by an undo shows again, visible.
 std::unordered_set<std::uint64_t> tilemap_hidden_bits(const World& w, std::unordered_set<std::string>& hidden,
                                                       bool editing);
 

@@ -43,7 +43,8 @@ high).
 - **Terrains.** When the Tilemap has `terrains`, each is listed with a swatch (its first tile); a click picks it and switches to the
   Terrain mode.
 - **Reload.** The picture is read again when its file changes on disk (the editor looks at its modification time twice a second, so a
-  tileset you repaint in another program shows up without closing the panel). A tileset cut into more than 16,777,216 tiles (a `tileSize`
+  tileset you repaint in another program shows up without closing the panel; two writes within one tick of the file system's clock
+  count as one, and a picture read while it was half written is read again at its next change). A tileset cut into more than 16,777,216 tiles (a `tileSize`
   far below a pixel) has no palette: the panel falls back to the **tile index** field.
 - **No picture.** When the tileset is empty or cannot be read, the palette shows a **tile index** field instead (the tileset's index, row
   by row; 0 is the first).

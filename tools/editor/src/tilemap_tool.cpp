@@ -12,6 +12,7 @@
 // without a window.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 
 #include "brush_view.h"
@@ -55,8 +56,8 @@ std::vector<CellPos> tilemap_brush_cells(int col, int row, int size, bool round,
 }
 
 namespace {
-// The Bresenham line from a to b, keeping the cells inside the window [col0, col1] x [row0, row1]. The walk is the longer side of the
-// box (integer steps only: never a time), the result is at most as long as the window's longer side.
+// The Bresenham line from a to b, keeping the cells inside the window [col0, col1] x [row0, row1]. The walk covers the whole line
+// (integer steps only, up to about two million for coordinates at the limit); the result is at most as long as the window's longer side.
 std::vector<CellPos> line_cells_in(CellPos a, CellPos b, long long col0, long long row0, long long col1,
                                    long long row1) {
     std::vector<CellPos> out;
