@@ -861,26 +861,25 @@ void Physics2D::sync_tilemaps(World& world) {
             std::vector<ShapedTile> shaped;
             const std::uint64_t shapesHash = hash_tile_shapes(*tm);
             if (shapesHash != 0 && !size.empty()) {
-                // Parsed only to build a body (the hash decides when): a map with no collision and the same bad shapes as
-                // the last time has said so already and reads nothing again.
+                // Parsed every time a body is built: the shapes are the collision of a map that has no solidTiles, so a
+                // rebuild (a scale or tileSize change, the tiles emptied and restored) must find them again. `known` only
+                // keeps the log quiet: the problems of these shapes were said already.
                 auto noted = tileShapeNoted_.find(key);
                 const bool known = noted != tileShapeNoted_.end() && noted->second == shapesHash;
-                if (!(solid.empty() && known)) {
-                    std::vector<std::string> notes;
-                    if (tilemap_isometric(*tm)) {
-                        notes.push_back(
-                            "tileShapes are ignored on an isometric map (its cells collide as whole diamonds: list "
-                            "the tile in solidTiles)");
-                    } else if (!(tm->tileSize.x > 0.0f) || !(tm->tileSize.y > 0.0f)) {
-                        notes.push_back("tileShapes need a tileSize above 0, so no tile has a collision shape");
-                    } else {
-                        shaped = make_shaped_tiles(tm->tileShapes, tm->tileSize, notes);
-                    }
-                    if (!known) {
-                        for (const std::string& n : notes)
-                            fa::log(LogLevel::Warn, "physics", "Tilemap " + world.id_of(e) + ": " + n);
-                        tileShapeNoted_[key] = shapesHash;
-                    }
+                std::vector<std::string> notes;
+                if (tilemap_isometric(*tm)) {
+                    notes.push_back(
+                        "tileShapes are ignored on an isometric map (its cells collide as whole diamonds: list "
+                        "the tile in solidTiles)");
+                } else if (!(tm->tileSize.x > 0.0f) || !(tm->tileSize.y > 0.0f)) {
+                    notes.push_back("tileShapes need a tileSize above 0, so no tile has a collision shape");
+                } else {
+                    shaped = make_shaped_tiles(tm->tileShapes, tm->tileSize, notes);
+                }
+                if (!known) {
+                    for (const std::string& n : notes)
+                        fa::log(LogLevel::Warn, "physics", "Tilemap " + world.id_of(e) + ": " + n);
+                    tileShapeNoted_[key] = shapesHash;
                 }
                 // A tile with shapes collides with them instead of its whole cell: it leaves the whole-cell list.
                 solid.erase(std::remove_if(solid.begin(), solid.end(),
@@ -1221,6 +1220,7 @@ void Physics2D::sync(World& world) {
             std::uint64_t k = it->first;
             ++it;
             destroy_tile_body(k);
+            tileShapeNoted_.erase(k);  // the map is gone: its log memory goes with it
         } else {
             ++it;
         }

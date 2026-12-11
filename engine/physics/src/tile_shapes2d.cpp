@@ -40,7 +40,8 @@ bool segments_touch(const P& a, const P& b, const P& c, const P& d) {
 bool is_convex(const std::vector<P>& p, const std::vector<int>& idx) {
     const std::size_t n = idx.size();
     for (std::size_t i = 0; i < n; ++i) {
-        const P &a = p[std::size_t(idx[i])], &b = p[std::size_t(idx[(i + 1) % n])], &c = p[std::size_t(idx[(i + 2) % n])];
+        const P &a = p[std::size_t(idx[i])], &b = p[std::size_t(idx[(i + 1) % n])],
+                &c = p[std::size_t(idx[(i + 2) % n])];
         if (cross3(a, b, c) < -1e-9 * std::max(1.0, dist(a, b) * dist(b, c))) return false;
     }
     return true;
@@ -183,12 +184,14 @@ std::vector<ShapedTile> make_shaped_tiles(const Json& tileShapes, Vec2 tileSize,
             if (part.polygon) {
                 std::string why;
                 if (!convex_pieces(part.points, cut, why)) {
-                    notes.push_back("tile " + std::to_string(entry.tile) + ", shape " + std::to_string(s) + ": the polygon " +
-                                    why + "; it is left out and does not collide");
+                    notes.push_back("tile " + std::to_string(entry.tile) + ", shape " + std::to_string(s) +
+                                    ": the polygon " + why + "; it is left out and does not collide");
                     continue;
                 }
             } else {
-                cut.push_back({{part.x, part.y}, {part.x + part.w, part.y}, {part.x + part.w, part.y + part.h},
+                cut.push_back({{part.x, part.y},
+                               {part.x + part.w, part.y},
+                               {part.x + part.w, part.y + part.h},
                                {part.x, part.y + part.h}});
             }
             if (pieces + cut.size() > kMaxShapedPieces) {

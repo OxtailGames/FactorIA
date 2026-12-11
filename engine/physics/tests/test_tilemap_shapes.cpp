@@ -121,8 +121,9 @@ TEST_CASE("tile shapes: a half-height slab collides only where its rect is, and 
     add_map(s, row_of(2, 3));
     s.run(2);
     REQUIRE(top_at(s, -80 + 3 * 16 + 8).has_value());
-    CHECK(*top_at(s, -80 + 3 * 16 + 8) == doctest::Approx(-40.0).epsilon(kTol / 40));  // the slab's top, not the cell's (-32)
-    CHECK_FALSE(top_at(s, -80 + 2 * 16 + 8).has_value());                              // the neighbour is empty
+    CHECK(*top_at(s, -80 + 3 * 16 + 8) ==
+          doctest::Approx(-40.0).epsilon(kTol / 40));      // the slab's top, not the cell's (-32)
+    CHECK_FALSE(top_at(s, -80 + 2 * 16 + 8).has_value());  // the neighbour is empty
     CHECK(shape_count(s) == 1);
     Entity box = s.world.create("box", "box");
     s.world.get<Transform>(box)->position = {-80 + 3 * 16 + 8, 40, 0};
@@ -136,8 +137,8 @@ TEST_CASE("tile shapes: a slope polygon, and its flips, transpose and quarter tu
     Sim s;
     // Tile 3 (rises to the right over the whole tile) with no flags, flipX, flipY, then tile 4 with no flags, transposed and
     // turned a quarter clockwise. Cell columns 0..5; x offset 4 and 12 inside each cell.
-    std::vector<int> row = {3, make_tile(3, 0, true, false), make_tile(3, 0, false, true), 4, make_tile(4) | kTileTranspose,
-                            make_tile(4, 1)};
+    std::vector<int> row = {3, make_tile(3, 0, true, false),  make_tile(3, 0, false, true),
+                            4, make_tile(4) | kTileTranspose, make_tile(4, 1)};
     row.resize(10, -1);
     add_map(s, row);
     s.run(2);
@@ -175,8 +176,9 @@ TEST_CASE("tile shapes: a concave polygon is split into convex pieces, and the n
     REQUIRE(top_at(s, x));
     CHECK(*top_at(s, x) == doctest::Approx(-32.0).epsilon(0.01));  // the top arm
     REQUIRE(under_at(s, x));
-    CHECK(*under_at(s, x) == doctest::Approx(-40.0).epsilon(kTol / 40));  // seen from below: the arm's underside, not the cell's
-    const float x2 = -80.0f + 2 * 16 + 4;  // the stem: solid all the way down
+    CHECK(*under_at(s, x) ==
+          doctest::Approx(-40.0).epsilon(kTol / 40));  // seen from below: the arm's underside, not the cell's
+    const float x2 = -80.0f + 2 * 16 + 4;              // the stem: solid all the way down
     REQUIRE(under_at(s, x2));
     CHECK(*under_at(s, x2) == doctest::Approx(-48.0).epsilon(kTol / 48));
 }
@@ -200,7 +202,8 @@ TEST_CASE("tile shapes: the pieces of a concave or long polygon are convex, with
     // A convex polygon of 24 points: more than a Box2D polygon holds, so it is cut, and nothing is lost.
     std::vector<Vec2> circle;
     for (int i = 0; i < 24; ++i)
-        circle.push_back({8.0f + 8.0f * std::cos(float(i) * 0.2617994f), 8.0f + 8.0f * std::sin(float(i) * 0.2617994f)});
+        circle.push_back(
+            {8.0f + 8.0f * std::cos(float(i) * 0.2617994f), 8.0f + 8.0f * std::sin(float(i) * 0.2617994f)});
     pieces.clear();
     REQUIRE(cut(circle, pieces, why));
     CHECK(pieces.size() >= 3);
@@ -230,9 +233,10 @@ TEST_CASE("tile shapes: degenerate polygons are refused with a reason and never 
     CHECK_FALSE(detail::convex_pieces(std::vector<Vec2>{{0, 0}, {16, 16}, {16, 0}, {0, 16}}, pieces, why));  // bowtie
     CHECK(why.find("itself") != std::string::npos);
     CHECK_FALSE(detail::convex_pieces(std::vector<Vec2>{{3, 3}, {3, 3}, {3, 3}}, pieces, why));  // one point
-    CHECK_FALSE(detail::convex_pieces(std::vector<Vec2>{{0, 0}, {16, 0}, {8, 0}, {8, 16}}, pieces, why));  // doubles back
-    CHECK_FALSE(detail::convex_pieces(
-        std::vector<Vec2>{{0, 0}, {16, 0}, {16, 16}, {8, 0}, {0, 16}}, pieces, why));  // an edge cuts another
+    CHECK_FALSE(
+        detail::convex_pieces(std::vector<Vec2>{{0, 0}, {16, 0}, {8, 0}, {8, 16}}, pieces, why));  // doubles back
+    CHECK_FALSE(detail::convex_pieces(std::vector<Vec2>{{0, 0}, {16, 0}, {16, 16}, {8, 0}, {0, 16}}, pieces,
+                                      why));  // an edge cuts another
     CHECK(pieces.empty());
 
     Sim s;
@@ -293,7 +297,8 @@ TEST_CASE("tile shapes: a tile in both solidTiles and tileShapes uses its shapes
         Entity map = add_map(s, row_of(2, 1));
         s.world.get<Tilemap>(map)->solidTiles = Json::array({1, 2});
         s.run(2);
-        CHECK(*top_at(s, -80.0f + 16 + 8) == doctest::Approx(-40.0).epsilon(kTol / 40));  // the slab, not the whole cell
+        CHECK(*top_at(s, -80.0f + 16 + 8) ==
+              doctest::Approx(-40.0).epsilon(kTol / 40));  // the slab, not the whole cell
     }
     {
         Sim s;
@@ -332,7 +337,8 @@ TEST_CASE("tile shapes: an isometric map keeps its whole diamonds and ignores ti
     tm.projection = TilemapProjection::Isometric;
     tm.tileSize = {100, 50};
     tm.solidTiles = Json::array({1});
-    tm.tileShapes = Json::parse(R"([{"tile": 1, "shapes": [{"rect": [0, 0, 10, 10]}]}, {"tile": 2, "shapes": [{"rect": [0, 0, 10, 10]}]}])");
+    tm.tileShapes = Json::parse(
+        R"([{"tile": 1, "shapes": [{"rect": [0, 0, 10, 10]}]}, {"tile": 2, "shapes": [{"rect": [0, 0, 10, 10]}]}])");
     tm.width = 3;
     tm.height = 3;
     set_tilemap_tiles(tm, Json::parse("[-1,-1,-1, -1,1,2, -1,-1,-1]"));
@@ -357,4 +363,36 @@ TEST_CASE("tile shapes: a body rests on a gentle slope made of shaped tiles") {
     // It rolled into a valley between two teeth and stays on the surface: above the lowest point of the tiles (-48).
     CHECK(p.y > -48.0f);
     CHECK(p.y < -30.0f);
+}
+
+TEST_CASE("tile shapes: a rebuild with the same tileShapes keeps the collision of a map with no solidTiles") {
+    // Scale: the body is rebuilt (the layout hash has the scale), the shapes did not change.
+    {
+        Sim s;
+        Entity map = add_map(s, row_of(2, 3));
+        s.world.get<Tilemap>(map)->solidTiles = Json::array();
+        s.run(2);
+        REQUIRE(shape_count(s) == 1);
+        s.world.get<Transform>(map)->scale = {2, 2, 1};
+        s.run(2);
+        CHECK(shape_count(s) == 1);
+        // Tiles are 32 px now: cell (3, 2) spans x in [16, 48]; its slab top is at -(2 + 0.5) * 32.
+        auto hit = s.physics.raycast2d(s.world, {32, -10}, {32, -120});
+        REQUIRE(hit.has_value());
+        CHECK(hit->point.y == doctest::Approx(-80.0).epsilon(kTol / 80));
+    }
+    // tileSize: the same, and the rect is now a quarter to a half of the taller tile, on its left half.
+    {
+        Sim s;
+        Entity map = add_map(s, row_of(2, 3));
+        s.world.get<Tilemap>(map)->solidTiles = Json::array();
+        s.run(2);
+        REQUIRE(shape_count(s) == 1);
+        s.world.get<Tilemap>(map)->tileSize = {32, 32};
+        s.run(2);
+        CHECK(shape_count(s) == 1);
+        auto hit = s.physics.raycast2d(s.world, {24, -10}, {24, -120});
+        REQUIRE(hit.has_value());
+        CHECK(hit->point.y == doctest::Approx(-72.0).epsilon(kTol / 72));
+    }
 }
