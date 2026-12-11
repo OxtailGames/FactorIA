@@ -260,7 +260,12 @@ TEST_CASE("3D morph targets: morph_weight_sum caches the name mapping (same sums
     CHECK(render::morph_weight_sum(&mw, Json::array(), d, kTargets, warm));  // served from it
     CHECK(warm == cold);
     CHECK(d.sumCache.maps.size() == 1);
-    mw.names = Json::array();  // another names list is another entry, with its own answer (the model's order)
+    mw.names = Json::array();  // no names list: the model's order, which needs no entry
+    CHECK(render::morph_weight_sum(&mw, Json::array(), d, kTargets, other));
+    CHECK(other == 0.5f);
+    CHECK(d.sumCache.maps.size() == 1);
+    mw.names = Json::array();  // another names list is another entry, with its own answer: weights[48] drives target 10
+    for (int i = 0; i < kTargets; ++i) mw.names.push_back(i == 48 ? "t10" : "none");
     CHECK(render::morph_weight_sum(&mw, Json::array(), d, kTargets, other));
     CHECK(other == 0.5f);
     CHECK(d.sumCache.maps.size() == 2);
