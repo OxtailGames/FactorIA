@@ -73,8 +73,15 @@ std::vector<MeshProgram> lit_mesh_programs() {
         if (twin.is_discarded() || !twin.is_object() || !twin.contains("programs")) continue;
         const std::string stem = std::string(file.filename().generic_string());
         for (const char* program : {"mesh", "mesh_skin"}) {
-            if (!twin["programs"].contains(program) || !twin["programs"][program].contains("fs")) continue;
-            const Json& fsText = twin["programs"][program]["fs"];
+            if (!twin["programs"].contains(program)) continue;
+            // a program whose fragment stage is the text of an earlier one says so: "fsFrom": "<program>"
+            const Json& entry = twin["programs"][program];
+            const Json& holder = entry.contains("fsFrom") && entry["fsFrom"].is_string() &&
+                                         twin["programs"].contains(entry["fsFrom"].get<std::string>())
+                                     ? twin["programs"][entry["fsFrom"].get<std::string>()]
+                                     : entry;
+            if (!holder.contains("fs")) continue;
+            const Json& fsText = holder["fs"];
             if (!fsText.is_string()) continue;
             MeshProgram p{stem.substr(0, stem.find('.')), program, fsText.get<std::string>()};
             if (defines(p.fs, "fa_shadow_factor")) out.push_back(std::move(p));

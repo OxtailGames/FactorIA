@@ -190,6 +190,9 @@ struct RendererTestAccess {
     static bool adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh);
     // M108.1: the uploaded mesh `key` (null when not loaded): its parts' morph images (SubMesh::morphTargets / morphMaxDelta).
     static const render::MeshAsset* find_mesh(Renderer& r, const std::string& key);
+    // M108.1: the bytes of twin data the custom materials hold for their morph variants (a few words each: the twin text is read again at
+    // the first morphed draw, never kept).
+    static std::size_t material_morph_twin_bytes(Renderer& r);
     // How many palette images the renderer has made (or made again, bigger) so far: a scene whose skin count changes from frame to frame makes
     // none after its biggest frame.
     static std::size_t palette_image_allocs(Renderer& r);

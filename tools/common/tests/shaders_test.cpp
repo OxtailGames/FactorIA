@@ -2028,6 +2028,30 @@ TEST_CASE("sprite material: fa_sample_main in a vertex stage says it is fragment
     CHECK(e.hint.find("did you mean fa_sample_main?") != std::string::npos);
 }
 
+TEST_CASE("compile: a stage that is byte-identical to an earlier program's becomes vsFrom / fsFrom") {
+    Json programs =
+        Json::object({{"mesh", Json::object({{"vs", "VS1"}, {"fs", "FS1"}, {"reflection", Json::object()}})},
+                      {"mesh_morph", Json::object({{"vs", "VS2"}, {"fs", "FS1"}, {"reflection", Json::object()}})},
+                      {"mesh_skin", Json::object({{"vs", "VS1"}, {"fs", "FS1"}, {"reflection", Json::object()}})},
+                      {"prepass", Json::object({{"vs", "VS3"}, {"fs", "FS3"}, {"reflection", Json::object()}})},
+                      {"cs", Json::object({{"cs", "CS"}, {"reflection", Json::object()}})}});
+    shaders_detail::share_identical_stages(programs);
+    CHECK(programs["mesh"]["fs"] == "FS1");  // the first program that has the text keeps it
+    CHECK(programs["mesh"]["vs"] == "VS1");
+    CHECK(programs["mesh_morph"]["fsFrom"] == "mesh");
+    CHECK(programs["mesh_morph"]["vs"] == "VS2");
+    CHECK_FALSE(programs["mesh_morph"].contains("fs"));
+    CHECK(programs["mesh_skin"]["fsFrom"] == "mesh");
+    CHECK(programs["mesh_skin"]["vsFrom"] == "mesh");
+    CHECK(programs["prepass"]["fs"] == "FS3");  // different text stays
+    CHECK(programs["cs"]["cs"] == "CS");
+    CHECK(programs["mesh_skin"]["reflection"].is_object());
+    // an object without "programs" shape is left alone
+    Json other = Json::array();
+    shaders_detail::share_identical_stages(other);
+    CHECK(other.is_array());
+}
+
 TEST_CASE("compile: the engine names a \"did you mean\" suggests are the ones the docs list for the kind") {
     const auto names_in = [](const char* page) {
         const std::string text = testing::read_all(stdfs::path(FA_REPO_ROOT) / page);
@@ -2722,6 +2746,14 @@ TEST_CASE("real sokol-shdc: the fixture material compiles to every dialect and t
         }
         CHECK_FALSE(twin["programs"]["mesh"]["vs"].get<std::string>().empty());
         CHECK_FALSE(twin["programs"]["mesh"]["fs"].get<std::string>().empty());
+        // the variants share the fragment stage of their base program instead of repeating its text
+        CHECK(twin["programs"]["mesh_morph"].value("fsFrom", std::string()) == "mesh");
+        CHECK_FALSE(twin["programs"]["mesh_morph"].contains("fs"));
+        for (const auto& [name, program] : twin["programs"].items()) {
+            CAPTURE(name);
+            const std::string from = program.value("fsFrom", std::string());
+            CHECK((from.empty() ? program.contains("fs") : twin["programs"][from].contains("fs")));
+        }
         // position, normal, uv, tangent, vertex color and the four instance-matrix rows
         CHECK(twin["programs"]["mesh"]["reflection"]["attrs"].size() == 9);
         // the material block is in the fragment stage only, its texture is view 6
@@ -3558,8 +3590,17 @@ TEST_CASE("real sokol-shdc: a full material compiles to every dialect, one progr
              {"mesh", "mesh_skin", "pass1", "pass1_skin", "shadow", "shadow_skin", "prepass", "prepass_skin"}) {
             CAPTURE(name);
             REQUIRE(twin["programs"].contains(name));
-            CHECK_FALSE(twin["programs"][name]["vs"].get<std::string>().empty());
-            CHECK_FALSE(twin["programs"][name]["fs"].get<std::string>().empty());
+            // a stage equal to an earlier program's is a vsFrom / fsFrom naming it (M108.1)
+            for (const char* stage : {"vs", "fs"}) {
+                const Json& program = twin["programs"][name];
+                const std::string from = std::string(stage) + "From";
+                if (program.contains(stage)) {
+                    CHECK_FALSE(program[stage].get<std::string>().empty());
+                } else {
+                    REQUIRE(program.contains(from));
+                    CHECK_FALSE(twin["programs"][program[from].get<std::string>()][stage].get<std::string>().empty());
+                }
+            }
         }
         // the params block sits on the same slot as a snippet material's: the inspector and the renderer write it alike
         bool block = false;

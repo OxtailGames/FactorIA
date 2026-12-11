@@ -64,6 +64,12 @@ std::string resolve_material(const std::string& projectDir, const std::string& a
 // a test compares each list with the page that documents it.
 const std::vector<std::string>& documented_engine_names(const MaterialDef& material);
 
+// Replaces a "vs" or "fs" of a twin's "programs" object that is byte-identical to the same stage of a program that comes earlier in the object
+// by `"vsFrom"` / `"fsFrom": "<that program>"` (a program is never replaced by a reference to a reference). The mesh twins hold twenty
+// programs whose fragment stage is the same text (the skinned and morph variants share it with their base program). The renderer puts the text
+// back when it reads the twin (expand_twin_stage_refs in engine/render/src/custom_shader.cpp). A compute program ("cs") is left as it is.
+void share_identical_stages(Json& programs);
+
 // The snippet's text with CRs removed (the line numbers stay those of the file).
 std::string normalize_snippet(std::string_view snippet);
 

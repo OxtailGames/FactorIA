@@ -919,9 +919,13 @@ struct MaterialAsset {
     std::vector<MaterialTextureDef> textures;  // in the order of the twin's "textures" (views 6+i, samplers 2+i)
     MaterialProgram programs
         [kMaxMaterialPrograms];  // by MaterialProgramId for a mesh material; a sprite one: quad, quad_plain; a sky one: sky; a post one: post
-    // The morph target variants of a mesh material (M108.1, kProgMeshMorph ..): the twin's programs by slot until Assets::morph_program
-    // makes the first draw's (the shader is not compiled before a morphed mesh needs it), and the slots it has tried (bit slot - kProgMeshMorph).
-    std::vector<std::pair<int, Json>> morphTwin;
+    // The morph target variants of a mesh material (M108.1, kProgMeshMorph ..): the twin's text is NOT kept (a game without morph targets would
+    // hold 240-420 KB per material for nothing). Assets::morph_program reads the twin again at the first draw that needs one (the compiler of
+    // the editor, or the .shader file / pack entry the first load read) and makes that program. morphHave: the slots the twin had a program for
+    // (bit slot - kProgMeshMorph); morphKey: a fingerprint of the twin the base programs came from, so a twin that changed on disk since is not
+    // mixed with them; morphTried: the slots it has tried (a driver that rejects one is told once).
+    unsigned morphHave = 0;
+    std::uint64_t morphKey = 0;
     unsigned morphTried = 0;
     bool ok = false;                         // false = drawn with the error material
     std::string error;                       // the last build error (kept while an older good build still draws)
@@ -954,6 +958,10 @@ std::string backend_dialect(const gpu::DeviceInfo& info);
 Result<gpu::ShaderDesc> material_shader_desc(const std::string& label, const Json& program, MaterialProgram& slots,
                                              const int* workgroup = nullptr,
                                              const std::vector<std::string>* materialTextures = nullptr);
+// Resolves the "vsFrom" / "fsFrom" keys of a twin's "programs" object in place: the tooling writes `"fsFrom": "<program>"` instead of a fragment
+// (or vertex) stage that is byte-identical to the one of another program of the same twin (fa::shaders_detail::share_identical_stages), and this
+// puts the text back (`only`: just that program's). A twin without such keys is left as it is. The Error names the program and the key that does not resolve.
+Result<void> expand_twin_stage_refs(Json& programs, const std::string& materialPath, const std::string* only = nullptr);
 // Builds the shader of a twin program; on failure the Error says what the twin/driver rejected.
 Result<MaterialProgram> make_material_program(gpu::Device& device, const std::string& label, const Json& program,
                                               const int* workgroup = nullptr,
@@ -1402,6 +1410,9 @@ public:
     // null when the material has none (a twin without them, mode "full") or the driver rejected it (said once). The clip material's
     // are made with it (renderer_clip.cpp).
     const MaterialProgram* morph_program(MaterialAsset& m, int slot);
+    // The bytes of twin data the materials hold for their morph variants between draws (a few words per material: the twin text itself is
+    // read again by morph_program, never kept). The tests of "no twin text stays in memory" read it.
+    std::size_t morph_twin_bytes() const;
     // The material a 2D item (Sprite.material and the other components with `material`) draws with, for the params in
     // `overrides` (the component's materialParams): the use shared by every item with the same values, or an error use
     // when the material did not build or is not of kind "sprite" (one warning). An empty path gives an empty ref. Call
@@ -1567,6 +1578,8 @@ private:
     void destroy_procedural(ProceduralMesh& pm);
     void build_material(MaterialAsset& m);
     Result<void> build_material_checked(MaterialAsset& m);
+    // The twin of a material for `dialect`: the compiler's, else the .shader file next to it (the pack of an exported game, on every platform).
+    Result<Json> read_material_twin(const std::string& materialPath, const std::string& dialect);
     MaterialRef kind_material(const std::string& path, const Json& overrides,
                               MaterialKind want);  // sprite_material, post_material
     std::string missing_hint(const std::string& path, std::string_view ext) const;
