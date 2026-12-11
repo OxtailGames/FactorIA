@@ -70,6 +70,7 @@
 #include "foliage_ui.h"
 #include "terrain_ui.h"
 #include "timeline_ui.h"
+#include "dialogue_ui.h"
 #include "viewport_view.h"
 #include "editor_tools.h"
 #include "export_job.h"
@@ -305,7 +306,11 @@ public:
     bool dirty() const { return dirty_ || cells_.any_dirty(); }
     // Unsaved edits (scene or cells), or a Terrain has samples, holes or splat weights not written yet (they are not in the scene file):
     // what closing, reloading and opening another scene ask about.
-    bool has_unsaved_work();        // dirty() or has_unsaved_terrain()
+    void save_focused_document();  // Ctrl+S and File > Save: the focused document panel saves its file, else the scene
+    bool
+    has_unsaved_work();  // the scene, terrain data or a dialogue buffer not written yet (what the quit dialog asks about)
+    bool has_unsaved_scene();       // dirty() or has_unsaved_terrain(): what a scene reload, switch or export concerns
+    bool has_unsaved_dialogue();    // the Dialogue panel's buffer has edits that are not saved
     bool has_unsaved_terrain();     // a Terrain has samples, holes or splat weights not written yet
     void forget_unsaved_terrain();  // "Discard and quit": the terrains count as written, so closing does not ask again
     void undo();
@@ -577,6 +582,32 @@ public:
         return timeline_.timeX0 + float((t - timeline_.viewStart) * double(timeline_.pps));
     }
     TimelineUi timeline_;
+
+    // Dialogue panel (dialogue_panel.cpp; View > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
+    // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
+    // Save and Fix ids are dialogue.* commands run by dialogue_edit(), whose `undo` is a step of the editor's own stack
+    // ({"$dialogue": dialogue.restore arguments}). A dialogue file is not part of the scene.
+    void draw_dialogue_panel();
+    void draw_dialogue_toolbar();
+    void draw_dialogue_text(ImVec2 size);
+    void draw_dialogue_side(ImVec2 size);
+    void draw_dialogue_project_ask();  // the question before a project switch drops a dialogue buffer with edits
+    void draw_dialogue_status();
+    bool open_dialogue_document(
+        const std::string& rel);  // *.dialogue; shows the panel, asks first when the open file has edits
+    void dialogue_request_open(const std::string& rel);
+    bool dialogue_load(const std::string& rel);
+    void dialogue_take_disk();
+    void dialogue_poll();
+    void dialogue_sync(const std::string& raw);
+    bool dialogue_edit(const std::string& key, const std::vector<ModelCall>& calls, std::string* error = nullptr,
+                       int* done = nullptr);
+    bool dialogue_save(bool writeIds);
+    void dialogue_fix_ids();
+    bool dialogue_new(const std::string& name, const std::string& speakers);
+    void dialogue_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a dialogue file
+    void dialogue_jump(int line, int column);  // the cursor goes to a 1-based line and character column
+    DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
     // Animation panel, 3D mode (anim3d_panel.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
@@ -1510,6 +1541,7 @@ public:
     bool showConsole_ = true, showAi_ = true, showFeedback_ = true, showAudio_ = false, showProfiler_ = false,
          showProject_ = true;
     bool showTimeline_ = false;
+    bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false;
     bool showLevelGen_ = false;
     LevelGenSession levelGen_;
@@ -2230,6 +2262,7 @@ public:
     void at_section_X2(AtScript& at);  // autotest_examples.cpp
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
+    void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare

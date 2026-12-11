@@ -702,6 +702,7 @@ bool Editor::boot(const std::string& dirIn) {
     textures_.clear();
     imageSizes_.clear();
     timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
+    dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
     anim_ = AnimUi{};
     undo_.clear();
     redo_.clear();
@@ -1167,6 +1168,24 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     return r;
 }
 
+// Ctrl+S and File > Save: the document panel that has the keyboard saves its own file, any other focus saves the scene.
+void Editor::save_focused_document() {
+    if (showImage_ && image_.focused)
+        image_save();  // the Image panel has the keyboard: it saves its document, not the scene
+    else if (showVector_ && vector_.focused)
+        vector_save();
+    else if (showSound_ && sound_.focused)
+        sound_save();
+    else if (showMusic_ && music_.focused)
+        music_save();
+    else if (showModeler_ && modeler_.focused)
+        modeler_save();
+    else if (showDialogue_ && dialogue_.focused)
+        dialogue_save(dialogue_.writeIds);
+    else
+        save_scene_now();
+}
+
 void Editor::on_frame(double dt) {
     // Everything the UI thread does in a frame (the panels, the share tick, the commands it runs for the AI and MCP) waits at most
     // 0.3 s for a feedback lock another program holds; the caller shows "busy, try again" and the next tick retries.
@@ -1177,7 +1196,8 @@ void Editor::on_frame(double dt) {
     poll_recipe_sources();
     poll_browser_action();
     if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
-    if (!pendingOpen_.empty() || pendingWelcome_) {
+    if ((!pendingOpen_.empty() || pendingWelcome_) &&
+        !has_unsaved_dialogue()) {  // with dialogue edits draw_dialogue_project_ask() asks first
         std::string dir = std::move(pendingOpen_);
         pendingOpen_.clear();
         pendingWelcome_ = false;
@@ -1331,6 +1351,10 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
     if (name.rfind("timeline.", 0) == 0 && name != "timeline.play" && name != "timeline.seek" &&
         name != "timeline.stop" && name != "timeline.state")
         return false;  // timeline files only (create, set, add_*, set_*, remove_*, move_keys, restore, check): the Timeline panel keeps its own undo steps
+    if (name.rfind("dialogue.", 0) == 0 && name != "dialogue.start" && name != "dialogue.advance" &&
+        name != "dialogue.choose" && name != "dialogue.stop" && name != "dialogue.state" && name != "dialogue.set" &&
+        name != "dialogue.snapshot" && name != "dialogue.resume")
+        return false;  // dialogue files only (create, set_node, add_node, remove_node, rename_node, fix_ids, restore, check...): the Dialogue panel keeps its own undo steps
     if (name.rfind("image.", 0) == 0)
         return false;  // image documents are files; the Image panel keeps its own undo steps
     if (name.rfind("vector.", 0) == 0) return false;  // drawings are files; the Vector panel keeps its own undo steps
@@ -1811,6 +1835,7 @@ void Editor::step_history(bool forward) {
         {"$music", &Editor::music_apply_undo},        // music_panel.cpp
         {"$modeler", &Editor::modeler_apply_undo},    // modeler_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},  // timeline_panel.cpp
+        {"$dialogue", &Editor::dialogue_apply_undo},  // dialogue_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -1888,11 +1913,11 @@ void Editor::open_screenshots_folder() {
 // The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
 int Editor::panels_mask() const {
     const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,     showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,   showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,     showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,    showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_};
+        showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
+        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
+        showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
+        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showDialogue_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1901,11 +1926,11 @@ int Editor::panels_mask() const {
 
 void Editor::set_panels_mask(int mask) {
     bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,     &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,   &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,     &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,    &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_};
+        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
+        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
+        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
+        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showDialogue_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 
@@ -1986,20 +2011,7 @@ void Editor::build_ui() {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
         // the key, and handling it here too would act twice.
         const bool ctrl = io.KeyCtrl && !nativeMenu_;
-        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
-            if (showImage_ && image_.focused)
-                image_save();  // the Image panel has the keyboard: it saves its document, not the scene
-            else if (showVector_ && vector_.focused)
-                vector_save();
-            else if (showSound_ && sound_.focused)
-                sound_save();
-            else if (showMusic_ && music_.focused)
-                music_save();
-            else if (showModeler_ && modeler_.focused)
-                modeler_save();
-            else
-                save_scene_now();
-        }
+        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_focused_document();
         if (ctrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)) undo();
         if ((ctrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) ||
             (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
@@ -2107,6 +2119,7 @@ void Editor::build_ui() {
             draw_timeline_panel();
         else if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running)
             timeline_close();  // the panel was closed: no preview, the entities go back to their rest values, no sound
+        if (showDialogue_) draw_dialogue_panel();
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();
@@ -2172,11 +2185,16 @@ void Editor::build_ui() {
     // Unsaved changes dialogs.
     if (showQuitDialog_) ImGui::OpenPopup("Unsaved changes##quit");
     if (ImGui::BeginPopupModal("Unsaved changes##quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Scene '%s' has unsaved changes%s.", scenePath_.c_str(),
-                    dirty() ? "" : " (terrain edits that are not written yet)");
+        const bool sceneUnsaved = has_unsaved_scene();
+        const bool dialogueUnsaved = has_unsaved_dialogue();
+        if (sceneUnsaved)
+            ImGui::Text("Scene '%s' has unsaved changes%s.", scenePath_.c_str(),
+                        dirty() ? "" : " (terrain edits that are not written yet)");
+        if (dialogueUnsaved) ImGui::Text("Dialogue '%s' has unsaved changes.", dialogue_.model.path().c_str());
         if (ImGui::Button("Save and quit")) {
-            const bool saved =
-                save_scene_now();  // a failed save (a toast says why) keeps the editor open: nothing is lost
+            // a failed save (a toast says why) keeps the editor open: nothing is lost
+            bool saved = !sceneUnsaved || save_scene_now();
+            if (saved && dialogueUnsaved) saved = dialogue_save(dialogue_.writeIds);
             showQuitDialog_ = false;
             ImGui::CloseCurrentPopup();
             if (saved) {
@@ -2189,6 +2207,7 @@ void Editor::build_ui() {
             dirty_ = false;
             cells_.reset();  // the loaded cells' changes are given up too, or the quit would ask again
             forget_unsaved_terrain();
+            dialogue_ = DialogueUi{};  // the dialogue buffer too
             showQuitDialog_ = false;
             ImGui::CloseCurrentPopup();
             sapp_request_quit();
@@ -2202,6 +2221,7 @@ void Editor::build_ui() {
         }
         ImGui::EndPopup();
     }
+    draw_dialogue_project_ask();
     if (!pendingScene_.empty()) ImGui::OpenPopup("Unsaved changes##open");
     if (ImGui::BeginPopupModal("Unsaved changes##open", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("Scene '%s' has unsaved changes.", scenePath_.c_str());
@@ -2289,7 +2309,7 @@ void Editor::draw_toolbar() {
                           menu::shortcut_label("Ctrl+S", menu::kApple).c_str());
     ImGui::SameLine();
     if (ImGui::Button("Reload")) {
-        if (has_unsaved_work())
+        if (has_unsaved_scene())
             showReloadConfirm_ = true;
         else
             reload_scene_from_disk();
@@ -2389,7 +2409,7 @@ void Editor::draw_status_bar() {
         ImGui::SameLine();
         ImGui::TextDisabled("|");
         ImGui::SameLine();
-        ImGui::Text("%s%s", scenePath_.c_str(), has_unsaved_work() ? " *" : "");
+        ImGui::Text("%s%s", scenePath_.c_str(), has_unsaved_scene() ? " *" : "");
         ImGui::SameLine();
         ImGui::TextDisabled("|");
         ImGui::SameLine();
