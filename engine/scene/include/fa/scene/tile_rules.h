@@ -46,7 +46,8 @@ constexpr int kMaxTileAnimationFramesTotal = 65536;  // frames of all the animat
 constexpr int kMaxTileShapeEntries = 65536;          // entries of tileShapes
 constexpr int kMaxShapesPerTile = 64;                // shapes of one tile
 constexpr int kMaxPolygonPoints = 64;                // points of one polygon
-constexpr int kMaxTileRulesIssues = 20;  // problems one *_issues call lists (then one line says how many more)
+constexpr int kMaxTileRulesIssues =
+    20;  // errors, and as many warnings, one *_issues call lists (then one line says how many more)
 
 // What one cell of a pattern asks of the logic value there (a cell outside the map reads as 0).
 enum class PatternTokenKind : std::uint8_t {
@@ -106,7 +107,8 @@ struct TileRules {
 // Parses Tilemap.rules. A null or empty object is "no rules". On a problem the Error message starts with the JSON pointer of
 // the first one, relative to the component ("/rules/rules/3/pattern/1: ...") and says how many more there are.
 Result<TileRules> parse_tile_rules(const Json& rules);
-// Every problem parse_tile_rules() finds (at most kMaxTileRulesIssues, then one line with the count of the rest).
+// Every problem parse_tile_rules() finds: at most kMaxTileRulesIssues errors and kMaxTileRulesIssues warnings (their own quotas, so
+// warnings never hide an error), then one line with the count of the rest (an error when an error was left out).
 std::vector<TilemapIssue> tile_rules_issues(const Json& rules);
 
 // One frame of a tile animation: the tileset index drawn and how long it shows, in milliseconds.
@@ -228,8 +230,8 @@ std::vector<TileRuleOutput> apply_tile_rules(const Tilemap& source, const TileRu
 // (one error, nothing else is checked); more than kMaxNeverFiresWork rule x cell tests for the "matched no cell" hint (that hint
 // is skipped, with one warning). At most kMaxTileRulesCheckIssues are listed, then one line says how many more. Deterministic: rule order.
 constexpr int kMaxTileRulesCheckIssues = 100;
-constexpr std::uint64_t kMaxNeverFiresWork = std::uint64_t(1)
-                                             << 28;  // rules x cells the "matches no cell" hint may test
+constexpr std::uint64_t kMaxNeverFiresWork =
+    std::uint64_t(1) << 25;  // rules x cells the "matches no cell" hint may test (33.5 M, a fraction of a second)
 std::vector<TilemapIssue> check_tile_rules(const Tilemap& source, const TileRules& rules,
                                            std::span<const TileRuleTarget> targets);
 

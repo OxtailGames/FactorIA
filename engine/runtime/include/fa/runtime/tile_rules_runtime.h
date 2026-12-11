@@ -10,6 +10,7 @@
 // for a caller that edits a world without playing (the editor after a command). Zero cost for a Tilemap without rules.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -24,14 +25,15 @@ namespace fa {
 
 // What an evaluation wrote into one output layer.
 struct TileRulesOutcome {
-    std::string target;  // the rules' `target` ("" = the entity's own Tilemap)
-    Entity entity;       // the Tilemap entity that was written
+    std::string target;                   // the rules' `target` ("" = the entity's own Tilemap)
+    Entity entity;                        // the Tilemap entity that was written
     std::vector<TileRuleChange> changes;  // row-major; `before` is the value to put back
 };
 
 struct TileRulesRun {
-    TileRegion region;                    // the cells that were evaluated (clipped to the map)
-    std::vector<TileRulesOutcome> outputs;  // one per output layer, in the order the rules first name them
+    TileRegion region;                        // the cells that were evaluated (clipped to the map)
+    std::vector<TileRulesOutcome> outputs;    // one per output layer, in the order the rules first name them
+    std::vector<std::string> skippedTargets;  // not strict only: targets that were left out, so their rules did not run
     std::size_t changed() const;
 };
 
@@ -68,11 +70,16 @@ private:
         Json rulesJson;
         TileRules rules;
         TileRulesReach reach;  // tile_rules_reach(rules)
-        bool valid = false;  // the rules parsed and are sound
+        bool valid = false;    // the rules parsed and are sound
         bool seen = false;
         std::uint64_t revision = 0;  // World::entity_revision when rulesJson was compared
         TilemapStamp stamp;          // of the logic layer, when it was last looked at
         std::uint64_t pass = 0;
+        std::vector<std::uint64_t>
+            targets;              // the entity each non-empty target resolved to at the last evaluation (0 = none)
+        bool retry = false;       // the last evaluation was refused (the map is not width x height yet): try again
+        std::string lastError;    // logged once per distinct message
+        std::string lastSkipped;  // skipped targets already logged
     };
     std::unordered_map<std::uint64_t, State> states_;  // by Entity::bits()
     std::uint64_t pass_ = 0;

@@ -1678,14 +1678,17 @@ static void register_core_and_2d(TypeRegistry& r) {
             "are packed edge to edge. With margin M and spacing S, tile (col, row) starts at "
             "(M + col*(tileSize.x+S), M + row*(tileSize.y+S)).")
         .range(0, 4096)
-        .field("width", &Tilemap::width,
-               "Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). "
-               "Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size "
-               "from the rows.")
+        .field(
+            "width", &Tilemap::width,
+            "Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). "
+            "Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size "
+            "from the rows. Each side is at most 65536, and width*height at most 16,777,216 cells (the longest array a "
+            "component can hold): a bigger map is refused by the editing commands and reported by the scene load.")
         .range(0, 65536)
         .field("height", &Tilemap::height,
                "Map height in tiles: the number of rows of the flat tiles array. Not needed when a scene or prefab "
-               "file writes tiles as an array of rows.")
+               "file writes tiles as an array of rows. Each side is at most 65536, and width*height at most 16,777,216 "
+               "cells.")
         .range(0, 65536)
         .field(
             "tiles", &Tilemap::tiles,
@@ -1772,18 +1775,23 @@ static void register_core_and_2d(TypeRegistry& r) {
             "the "
             "picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = "
             "no "
-            "tile animates. Problems are reported when the scene loads; an entry with a problem is skipped.")
-        .field("tileShapes", &Tilemap::tileShapes,
-               "Collision shapes of single tiles: [{\"tile\": 7, \"shapes\": [{\"rect\": [x, y, w, h]}, "
-               "{\"polygon\": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT "
-               "of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with "
-               "its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning "
-               "the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave "
-               "polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a "
-               "warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` "
-               "as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one "
-               "entry per tile. Empty array (the default) = no custom shapes. Problems are reported when the scene "
-               "loads.")
+            "tile animates. The renderer compares this list with the one its table was built from every frame, so "
+            "list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is "
+            "skipped.")
+        .field(
+            "tileShapes", &Tilemap::tileShapes,
+            "Collision shapes of single tiles: [{\"tile\": 7, \"shapes\": [{\"rect\": [x, y, w, h]}, "
+            "{\"polygon\": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT "
+            "of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with "
+            "its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning "
+            "the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave "
+            "polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a "
+            "warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` "
+            "as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one "
+            "entry per tile. Empty array (the default) = no custom shapes. Physics compares a hash of this list with "
+            "the "
+            "last one every fixed step to notice a change, so a very long list costs a little per step. Problems are "
+            "reported when the scene loads.")
         .field("color", &Tilemap::color, "Tint multiplied with the tileset.")
         .field("layer", &Tilemap::layer, "Draw order. Defaults below sprites (-10).")
         .field("lit", &Tilemap::lit,

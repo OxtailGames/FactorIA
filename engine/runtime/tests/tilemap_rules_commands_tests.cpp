@@ -270,7 +270,7 @@ TEST_CASE("a Tilemap with auto rules dresses itself when it first appears and ag
     CHECK(id != 0);
     // A command that edits the logic is dressed by the next step.
     REQUIRE(s.call("tilemap.set_tiles", R"({"id":"map","layer":"logic","cells":[{"col":1,"row":2,"tile":2}]})").ok);
-    CHECK(s.tile(1, 2) == -1);  // no step yet
+    CHECK(s.tile(1, 2) == -1);                 // no step yet
     CHECK(s.engine.update_tile_rules() == 1);  // the editor's path: the same pass without playing
     CHECK(s.tile(1, 2) == 5);
     CHECK(s.tile(1, 3, "decor") == 9);
@@ -318,7 +318,8 @@ TEST_CASE("a script that digs in onFixedUpdate: the physics step of the same fra
     const Vec2 to{b.result["x"].get<float>(), b.result["y"].get<float>()};
     CHECK_FALSE(s.engine.physics().raycast2d(s.engine.world(), from, to).has_value());
     REQUIRE(s.engine.commands().call("script.eval", Json::object({{"code", "globalThis.dig = true"}})).ok);
-    s.engine.step(1);  // ONE step: the script writes the logic, the hook dresses it, the physics step reads the new tile
+    s.engine.step(
+        1);  // ONE step: the script writes the logic, the hook dresses it, the physics step reads the new tile
     CHECK(s.tile(3, 2) == 5);
     const auto hit = s.engine.physics().raycast2d(s.engine.world(), from, to);
     REQUIRE(hit.has_value());
@@ -411,4 +412,83 @@ TEST_CASE("two runs of the same edits give the same tiles, whatever the edit ord
     const std::vector<int> a = run(true), b = run(true), c = run(false);
     CHECK(a == b);
     CHECK(a == c);  // evaluating after each edit equals evaluating once after all of them
+}
+
+TEST_CASE(
+    "the hook keeps a map it could not evaluate: short tiles are retried, not forgotten, and the count is of runs") {
+    World world;
+    const Entity e = world.create("Map");
+    Tilemap& tm = world.add<Tilemap>(e);
+    tm.width = 6;
+    tm.height = 6;
+    std::vector<std::int32_t> logic(36, 0);
+    logic[2 * 6 + 2] = 2;
+    tm.logic.assign(logic);  // logic is set and `tiles` is still empty: a map under construction
+    tm.rules = Json::parse(R"({"values":{"wall":2},"rules":[{"name":"wall","pattern":["wall"],"tiles":[5]}]})");
+    TileRulesRuntime rt;
+    for (int i = 0; i < 3; ++i) CHECK(rt.update(world) == 0);  // refused, and not counted as an evaluation
+    CHECK(rt.evaluations() == 0);
+    tm.tiles.assign(std::vector<std::int32_t>(36, -1));  // the map is completed: the pending cell is dressed
+    CHECK(rt.update(world) == 1);
+    CHECK(tilemap_tile_at(tm, tilemap_size(tm), 2, 2) == 5);
+    CHECK(rt.update(world) == 0);
+}
+
+TEST_CASE("the hook: a target that appears or is renamed makes the rules that write to it run again; inactive and "
+          "destroyed maps") {
+    World world;
+    const Entity root = world.create("Root");
+    const Entity e = world.create("Map");
+    world.set_parent(e, root);
+    Tilemap& tm = world.add<Tilemap>(e);
+    tm.width = 4;
+    tm.height = 4;
+    tm.tiles.resize(16, -1);
+    tm.logic.resize(16, 0);
+    tm.rules = Json::parse(R"({"values":{"wall":2},"rules":[
+        {"name":"wall","pattern":["wall"],"tiles":[5]},
+        {"name":"shadow","target":"Decor","pattern":["wall"],"tiles":[9],"stop":false}]})");
+    REQUIRE(set_tilemap_logic(tm, 1, 1, 2));
+    TileRulesRuntime rt;
+    CHECK(rt.update(world) == 1);
+    CHECK(tilemap_tile_at(tm, tilemap_size(tm), 1, 1) == 5);  // the rule with the missing target is skipped
+    CHECK(rt.update(world) == 0);
+    // The target appears (a sibling): no logic edit, and the whole map is dressed again.
+    const Entity decor = world.create("Decorr");
+    world.set_parent(decor, root);
+    Tilemap& dt = world.add<Tilemap>(decor);
+    dt.width = 4;
+    dt.height = 4;
+    dt.tiles.resize(16, -1);
+    CHECK(rt.update(world) == 0);  // renamed away: still not found
+    world.info(decor).name = "Decor";
+    CHECK(rt.update(world) == 1);
+    CHECK(tilemap_tile_at(dt, tilemap_size(dt), 1, 1) == 9);
+    CHECK(rt.update(world) == 0);
+    // Renamed again: the next change of the signature runs the map once more, and nothing is written in the vanished target.
+    world.info(decor).name = "Other";
+    CHECK(rt.update(world) == 1);
+    CHECK(rt.update(world) == 0);
+
+    // An inactive map is not evaluated; once active it is dressed from its first edit.
+    REQUIRE(set_tilemap_logic(tm, 2, 2, 2));
+    world.set_active(e, false);
+    CHECK(rt.update(world) == 0);
+    CHECK(tilemap_tile_at(tm, tilemap_size(tm), 2, 2) == -1);
+    world.set_active(e, true);
+    CHECK(rt.update(world) == 1);
+    CHECK(tilemap_tile_at(tm, tilemap_size(tm), 2, 2) == 5);
+
+    // A destroyed map and a new one that reuses its slot start from nothing.
+    world.destroy_immediate(e);
+    CHECK(rt.update(world) == 0);
+    const Entity again = world.create("Map2");
+    Tilemap& tm2 = world.add<Tilemap>(again);
+    tm2.width = 2;
+    tm2.height = 2;
+    tm2.tiles.resize(4, -1);
+    tm2.logic.resize(4, 2);
+    tm2.rules = Json::parse(R"({"values":{"wall":2},"rules":[{"name":"wall","pattern":["wall"],"tiles":[5]}]})");
+    CHECK(rt.update(world) == 1);
+    CHECK(tilemap_tile_at(tm2, tilemap_size(tm2), 1, 1) == 5);
 }

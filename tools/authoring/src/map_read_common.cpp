@@ -269,6 +269,7 @@ Result<void> Ctx::count_properties(std::uint64_t n, const Where& at) {
                      "The file is damaged or hostile: a map has a few hundred properties at most.");
     return {};
 }
+void Ctx::uncount_properties(std::uint64_t n) { b_->props -= std::min(n, b_->props); }
 Result<void> Ctx::count_objects(std::uint64_t n, const Where& at) {
     b_->objects += n;
     if (b_->objects > opt_.mapLimits.maxObjects)

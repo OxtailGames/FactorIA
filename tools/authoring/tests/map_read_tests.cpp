@@ -644,14 +644,22 @@ TEST_CASE("map read: huge gid in tmx and template property merge") {
     fs.f["a.tmx"] = R"(<map orientation="orthogonal" width="2" height="1" tilewidth="8" tileheight="8">
 <layer id="1" name="g" width="2" height="1"><data><tile gid="1e300"/><tile gid="-5"/></data></layer></map>)";
     auto m = read_tiled_map("a.tmx", fs.options());
-    CHECK((m.ok() || !m.error().message.empty()));
+    REQUIRE(m.ok());
+    // 1e300 is clamped to the largest gid (4294967295), and a negative one reads as 0 (an empty cell): the same as writing them.
+    fs.f["c.tmx"] = R"(<map orientation="orthogonal" width="2" height="1" tilewidth="8" tileheight="8">
+<layer id="1" name="g" width="2" height="1"><data><tile gid="4294967295"/><tile gid="0"/></data></layer></map>)";
+    auto clamped = read_tiled_map("c.tmx", fs.options());
+    REQUIRE(clamped.ok());
+    REQUIRE(m->layers.size() == 1);
+    REQUIRE(m->layers[0].tiles.size() == 2);
+    CHECK(m->layers[0].tiles == clamped->layers[0].tiles);
     fs.f["o.tx"] =
         R"(<template><object name="t" width="1" height="1"><properties><property name="k" value="a"/><property name="k" value="b"/></properties></object></template>)";
     fs.f["b.tmx"] = R"(<map orientation="orthogonal" width="1" height="1" tilewidth="8" tileheight="8">
 <objectgroup id="1" name="o"><object id="1" template="o.tx" x="0" y="0"/></objectgroup></map>)";
     MapReadOptions opt = fs.options();
     opt.mapLimits.maxProperties =
-        3;  // the template's two properties and the instance's none still fit once, not twice over
+        2;  // the template's two properties and the instance's none: counted once, not twice over
     auto b = read_tiled_map("b.tmx", opt);
     CHECK(b.ok());
     opt.mapLimits.maxProperties = 1;

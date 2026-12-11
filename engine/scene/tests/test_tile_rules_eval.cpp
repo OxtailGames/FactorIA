@@ -632,6 +632,18 @@ TEST_CASE("tile rules: the check skips the 'matches no cell' hint on too much wo
     REQUIRE(skipped);
     CHECK_FALSE(skipped->error);
 
+    // 1024 x 1024 cells x 40 rules is 41.9 M tests, over kMaxNeverFiresWork (33.5 M): skipped with one warning, also on a map
+    // far from the cell limit
+    Tilemap mid = big;
+    mid.width = 1024;
+    mid.height = 1024;
+    std::string forty;
+    for (int i = 0; i < 40; ++i)
+        forty +=
+            std::string(i ? "," : "") + R"({"name":"r)" + std::to_string(i) + R"(","pattern":["ground"],"tiles":[1]})";
+    const std::vector<TileRuleTarget> midTargets = {{"", &mid, 0}};
+    CHECK(find_issue(check_tile_rules(mid, parse_rules(forty), midTargets), "/rules/rules", "skipped"));
+
     Tilemap small = make_map(4, 4);
     const TileRules one = parse_rules(R"({"name":"a","pattern":["*"],"tiles":[1]})");
     const auto noTarget = check_tile_rules(small, one, {});

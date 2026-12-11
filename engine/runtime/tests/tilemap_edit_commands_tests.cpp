@@ -504,8 +504,15 @@ TEST_CASE("polish: a flood over the cell limit is refused, and a hostile size is
     hostile.tiles.assign(std::vector<std::int32_t>{-1, -1}.data(), 2);
     auto huge = s.call("tilemap.fill", R"({"id":"iso","value":2,"flood":{"col":0,"row":0}})");
     REQUIRE_FALSE(huge.ok);
+    // every writing command says so instead of returning ok with changed: 0
     auto rect = s.call("tilemap.fill", R"({"id":"iso","value":2,"rect":{"col":0,"row":0,"w":10,"h":10}})");
-    CHECK(rect.ok);
-    CHECK(rect.result["changed"] == 0);  // nothing could be written, nothing was allocated
-    CHECK(hostile.tiles.size() == 2);
+    REQUIRE_FALSE(rect.ok);
+    CHECK_MESSAGE(contains(error_text(rect), "a Tilemap can hold"), error_text(rect));
+    auto cells = s.call("tilemap.set_tiles", R"({"id":"iso","cells":[{"col":0,"row":0,"tile":2}]})");
+    REQUIRE_FALSE(cells.ok);
+    CHECK_MESSAGE(contains(error_text(cells), "a Tilemap can hold"), error_text(cells));
+    auto stamp = s.call("tilemap.stamp", R"({"id":"iso","col":0,"row":0,"block":{"w":1,"h":1,"tiles":[2]}})");
+    REQUIRE_FALSE(stamp.ok);
+    CHECK_MESSAGE(contains(error_text(stamp), "a Tilemap can hold"), error_text(stamp));
+    CHECK(hostile.tiles.size() == 2);  // nothing could be written, nothing was allocated
 }
