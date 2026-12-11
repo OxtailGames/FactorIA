@@ -170,8 +170,10 @@ bool morph_weight_sum(const MorphWeights* w, const Json& meshNames, const MorphD
     // targets x names compares, per call. mesh_cull_bounds runs in the parallel gather jobs: the cache has its lock.
     MorphNameMap map;
     const MorphNameMap* use = nullptr;
-    if (w) {
-        const Json& names = w->names.is_array() && !w->names.empty() ? w->names : meshNames;
+    const Json* namesOf = w ? (w->names.is_array() && !w->names.empty() ? &w->names : &meshNames) : nullptr;
+    if (namesOf && namesOf->is_array() &&
+        !namesOf->empty()) {  // no names list: the identity, morph_resolve_weights' own
+        const Json& names = *namesOf;
         const std::uint64_t key = morph_names_key(names, md.names);
         std::shared_ptr<const std::vector<int>> found;
         {
@@ -181,11 +183,16 @@ bool morph_weight_sum(const MorphWeights* w, const Json& meshNames, const MorphD
         }
         if (!found) {
             morph_map_names(names, md.names, map);
-            found = std::make_shared<const std::vector<int>>(map.index);
+            auto made = std::make_shared<const std::vector<int>>(map.index);
             std::lock_guard<std::mutex> lock(md.sumCache.mutex);
-            if (md.sumCache.maps.size() >= 8)
-                md.sumCache.maps.clear();  // a bound, not a policy: 8 names lists on one part is already rare
-            md.sumCache.maps.emplace_back(key, found);
+            for (const auto& kv : md.sumCache.maps)  // another culling job may have added it meanwhile
+                if (kv.first == key && kv.second->size() == md.names.size()) found = kv.second;
+            if (!found) {
+                if (md.sumCache.maps.size() >= 8)
+                    md.sumCache.maps.clear();  // a bound, not a policy: 8 names lists on one part is already rare
+                md.sumCache.maps.emplace_back(key, made);
+                found = made;
+            }
         }
         map.index = *found;
         use = &map;
