@@ -1919,8 +1919,7 @@ int Editor::panels_mask() const {
         showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showDialogue_,
-        showTable_};
+        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showDialogue_,    showTable_};
     int mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= 1 << i;
@@ -1933,8 +1932,7 @@ void Editor::set_panels_mask(int mask) {
         &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showDialogue_,
-        &showTable_};
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showDialogue_,    &showTable_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = (mask >> i) & 1;
 }
 

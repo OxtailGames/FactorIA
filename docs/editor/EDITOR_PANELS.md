@@ -348,10 +348,22 @@ one shows its error.
 that points at it, scenes, scripts and other files the project graph links to it). The scan runs in the background from the
 project graph, **Refresh** runs it again.
 
-**Column menu.** Right click a header for **Add column...**, **Rename...**, **Edit...** (the column's JSON, with an option to convert
-the existing cells when the change loses nothing), **Move left**, **Move right** and **Remove...**. Each one calls the data table command
-for that change (add, rename, edit, move or remove a column; [DATA_TABLES.md](../DATA_TABLES.md)); an item whose command is not registered
-in this build is greyed out and its tooltip says so. Removing a column that a script or another table uses asks first and lists them.
+**Column menu.** A right click on a header opens the menu (it opens when the button is let go). Besides the sort and the filter of that
+column it has **Add column...** (`data.add_column`, the new column goes after the one you clicked; you write its JSON), **Rename
+column...** (`data.rename_column`: the rows, the expressions that read the column and the translation keys follow), **Edit
+column...** (`data.set_column`), **Move left** and **Move right** (`data.move_column`; the id column stays first) and **Remove
+column...** (`data.remove_column`, after a question). **Edit column...** sends only what you changed, except when you change the
+`type`: the engine then keeps only the name, doc, required, unique and localized settings of the old column, so the panel sends
+every setting of the new JSON (the name is changed with Rename) and the option to convert the cells that convert without loss
+applies. An item whose command is not registered in this build is greyed out and its tooltip says so.
+
+The check before a removal is made by the engine, not by the panel: `data.remove_column` looks only at computed columns that read
+the column (no scripts, no scenes). When another table's computed column reads it, the command refuses and the panel shows the
+message with the list of those columns and **Do it anyway**, which repeats the command with `force`. When a computed column of the
+same table reads it, `force` cannot help (the table would not be valid): the panel shows the refusal and offers nothing. Every
+edit, the column ones too, runs after the frame has been drawn, once per frame, because the command reads the file again and
+replaces what the grid was drawing; a refusal or a success is shown in the frame after the click. The Used by list is marked stale
+after an edit and scanned again when you look at it.
 
 While the game plays the panel shows a note instead of the grid and edits nothing: stop the game to edit.
 
@@ -359,9 +371,11 @@ While the game plays the panel shows a note instead of the grid and edits nothin
 column and the mark on a missing asset, sorts by clicking the header three times, selects a row by its id, edits a cell (one undo
 step, undone and redone), tries a value outside the range (refused, the file unchanged, no step), bulk-sets two rows, filters,
 adds and removes a row with the buttons, removes a row another table points at (refused, then Do it anyway), renames a row (the
-other table follows, undo restores both files), picks a row id from the combo of a `row` cell, runs the column commands when they
-are registered (the section logs that it skipped them otherwise), reads Used by, and opens a table of 4000 rows to check that only
-the rows on screen are drawn. It is in the second shard.
+other table follows, undo restores both files), picks a row id from the combo of a `row` cell, uses the column menu with the mouse
+(Add column then Undo, Rename column typed into its box then Undo, Move right then Undo, Edit column turning an `int` column into a
+`number` one with its range kept, Remove column refused because a computed column of the table reads it with no Do it anyway, then
+refused for a column another table's computed column reads and forced with Do it anyway, then Undo), reads Used by, and opens a table
+of 4000 rows to check that only the rows on screen are drawn. It is in the second shard.
 
 ## Dialogue panel
 

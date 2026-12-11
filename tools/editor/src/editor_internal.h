@@ -636,6 +636,13 @@ public:
     bool table_edit(const std::string& key, const std::string& command, const Json& args, std::string* error = nullptr);
     void table_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a table file
     void table_start_used_by();
+    // The drawing code never runs a command (it would read the file again under the frame's own references): it queues the edit, and
+    // draw_table_panel runs one queued edit per frame once everything is drawn.
+    void table_queue(const std::string& key, const std::string& command, const Json& args,
+                     std::function<void()> onOk = {}, const std::string& closePopup = std::string(),
+                     bool closeList = false);
+    void table_run_pending();
+    void table_validate_edit_state();
     bool table_has_command(const char* name) const;
     TableUi table_;
     // Animation panel, 3D mode (anim3d_panel.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project

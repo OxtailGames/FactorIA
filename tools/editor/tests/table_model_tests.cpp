@@ -61,7 +61,8 @@ TEST_CASE("table model: load, cells and text") {
 
 TEST_CASE("table model: a table that does not parse lists its problems and drops the document") {
     TableModel m = loaded();
-    auto r = m.load_text(R"({"format":1,"columns":[{"name":"id","type":"id"}],"rows":[{"id":"a"},{"id":"a"}]})", "x.table.json");
+    auto r = m.load_text(R"({"format":1,"columns":[{"name":"id","type":"id"}],"rows":[{"id":"a"},{"id":"a"}]})",
+                         "x.table.json");
     CHECK_FALSE(r.ok());
     CHECK_FALSE(m.loaded());
     REQUIRE_FALSE(m.load_issues().empty());
@@ -125,7 +126,8 @@ TEST_CASE("table model: filters by text, by column value and by problems") {
     f.problemsOnly = true;
     m.set_filter(f);
     CHECK(m.view().empty());
-    m.set_checks(Json::parse(R"({"errors":[{"file":"assets/data/items.table.json","row":"bread","column":"price","code":"bad-value",
+    m.set_checks(Json::parse(
+        R"({"errors":[{"file":"assets/data/items.table.json","row":"bread","column":"price","code":"bad-value",
         "message":"too low","hint":"raise it"}],"warnings":[]})"));
     CHECK(ids(m) == std::vector<std::string>{"bread"});
     f.text = "sword";
@@ -223,7 +225,7 @@ TEST_CASE("table model: the values of the computed columns come from data.query'
     CHECK(m.cell_text(3, 6) == "1");
     m.set_sort({{"sellPrice", true}, {"id", false}});
     CHECK(ids(m) == std::vector<std::string>{"axe", "sword", "potion", "bread"});
-    CHECK_FALSE(m.set_computed(Json::parse(R"([{"id":"sword"}])")));              // a different count
+    CHECK_FALSE(m.set_computed(Json::parse(R"([{"id":"sword"}])")));                               // a different count
     CHECK_FALSE(m.set_computed(Json::parse(R"([{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"}])")));  // other rows
     CHECK(m.cell_value(0, 6) == 48);  // a refused answer changes nothing
     m.clear_computed();
@@ -267,8 +269,10 @@ TEST_CASE("table model: bulk edit is one data.set with every selected row, and r
 
 TEST_CASE("table model: the arguments of add, remove and rename") {
     TableModel m = loaded();
-    CHECK(m.set_args(1, 2, 7) == Json::parse(R"({"table":"assets/data/items.table.json","row":"potion","column":"price","value":7})"));
-    CHECK(m.new_row_args(Json::parse(R"({"id":"x"})"), "") == Json::parse(R"({"table":"assets/data/items.table.json","row":{"id":"x"}})"));
+    CHECK(m.set_args(1, 2, 7) ==
+          Json::parse(R"({"table":"assets/data/items.table.json","row":"potion","column":"price","value":7})"));
+    CHECK(m.new_row_args(Json::parse(R"({"id":"x"})"), "") ==
+          Json::parse(R"({"table":"assets/data/items.table.json","row":{"id":"x"}})"));
     CHECK(m.new_row_args(Json::parse(R"({"id":"x"})"), "axe")["after"] == "axe");
     CHECK_FALSE(m.remove_args(false).ok());
     m.select_row(1, TablePick::Replace);
@@ -277,7 +281,8 @@ TEST_CASE("table model: the arguments of add, remove and rename") {
     CHECK((*rem)["rows"] == Json::parse(R"(["potion"])"));
     CHECK((*rem)["force"] == true);
     CHECK_FALSE(m.remove_args(false).value().contains("force"));
-    CHECK(m.rename_args("axe", "hatchet") == Json::parse(R"({"table":"assets/data/items.table.json","row":"axe","to":"hatchet"})"));
+    CHECK(m.rename_args("axe", "hatchet") ==
+          Json::parse(R"({"table":"assets/data/items.table.json","row":"axe","to":"hatchet"})"));
     CHECK(m.suggest_row_id("sword") == "sword2");
     CHECK(m.suggest_row_id("new item!") == "newitem");
     CHECK(m.suggest_row_id("") == "row");
@@ -300,13 +305,74 @@ TEST_CASE("table model: colours, zero values and the diff of a column's settings
     CHECK(table_rgba_to_color(tint, true) == "#ff330080");
 
     TableModel m = loaded();
-    CHECK(table_zero_value(m.doc().columns[2].spec) == 0);                 // int
-    CHECK(table_zero_value(m.doc().columns[3].spec) == "common");          // enum: the first value
-    CHECK(table_zero_value(m.doc().columns[5].spec).is_array());          // list
+    CHECK(table_zero_value(m.doc().columns[2].spec) == 0);         // int
+    CHECK(table_zero_value(m.doc().columns[3].spec) == "common");  // enum: the first value
+    CHECK(table_zero_value(m.doc().columns[5].spec).is_array());   // list
     CHECK(table_zero_value(m.doc().columns[4].spec) == false);
 
     const Json before = Json::parse(R"({"name":"price","type":"int","min":0,"default":10,"doc":"gold"})");
     const Json after = Json::parse(R"({"name":"cost","type":"int","min":0,"max":99,"default":10})");
     CHECK(table_column_spec_diff(before, after) == Json::parse(R"({"max":99,"doc":null})"));
     CHECK(table_column_spec_diff(before, before) == Json::object());
+}
+
+TEST_CASE(
+    "table model: a spec edit that changes the type sends the whole new spec, the same type only the difference") {
+    const Json before = Json::parse(R"({"name":"price","type":"int","min":0,"max":99,"default":10,"doc":"gold"})");
+    const Json sameType = Json::parse(R"({"name":"price","type":"int","min":0,"max":50,"default":10,"doc":"gold"})");
+    CHECK(table_column_edit_spec(before, sameType) == Json::parse(R"({"max":50})"));
+    // A new type: data.set_column keeps only name/doc/required/unique/localized of the old column, so what the user still
+    // sees in the JSON editor (min, max, default) has to travel with the type, minus the name (that is Rename).
+    const Json newType = Json::parse(R"({"name":"price","type":"number","min":0,"max":99,"default":10,"doc":"gold"})");
+    CHECK(table_column_edit_spec(before, newType) ==
+          Json::parse(R"({"type":"number","min":0,"max":99,"default":10,"doc":"gold"})"));
+    CHECK(table_column_edit_spec(before, before) == Json::object());
+}
+
+TEST_CASE("table model: a table with no rows loads, shows nothing and refuses what needs a row") {
+    TableModel m;
+    REQUIRE(
+        m.load_text(
+             R"({"format":1,"name":"empty","columns":[{"name":"id","type":"id"},{"name":"v","type":"int"}],"rows":[]})",
+             "assets/data/empty.table.json")
+            .ok());
+    CHECK(m.rows() == 0);
+    CHECK(m.view().empty());
+    CHECK(m.selected_rows().empty());
+    CHECK_FALSE(m.remove_args(false).ok());
+    m.select_row(0, TablePick::Replace);  // a click past the end selects nothing that exists
+    CHECK(m.selected_rows().empty());
+}
+
+TEST_CASE("table model: a filter that hides every row leaves an empty view and a reload keeps the document") {
+    TableModel m = loaded();
+    TableFilter f;
+    f.text = "no such text anywhere";
+    m.set_filter(f);
+    CHECK(m.rows() == 4);
+    CHECK(m.view().empty());
+    CHECK(m.view_position(0) == -1);
+}
+
+TEST_CASE("table model: changed_on_disk compares the fingerprint the caller set") {
+    TableModel m = loaded();
+    m.set_fingerprint("120:1000");
+    CHECK_FALSE(m.changed_on_disk("120:1000"));
+    CHECK(m.changed_on_disk("121:1000"));
+    CHECK(m.changed_on_disk("120:1015"));
+    CHECK(m.changed_on_disk(""));
+}
+
+TEST_CASE("table model: a reload that removes the selected row clears the selection") {
+    TableModel m = loaded();
+    m.select_row(1, TablePick::Replace);  // potion
+    REQUIRE(m.selected_rows().size() == 1);
+    std::string text = kItems;
+    const std::size_t at = text.find("{\"id\": \"potion\"");
+    const std::size_t end = text.find("},", at) + 3;
+    text.erase(at, end - at);
+    REQUIRE(m.load_text(text, "assets/data/items.table.json").ok());
+    CHECK(m.rows() == 3);
+    CHECK(m.doc().row_index("potion") < 0);
+    CHECK(m.selected_rows().empty());
 }

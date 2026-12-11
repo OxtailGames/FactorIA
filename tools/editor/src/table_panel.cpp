@@ -170,7 +170,8 @@ void Editor::table_reload(bool force) {
         u.model = TableModel{};
         return;
     }
-    const std::string fingerprint = std::to_string(fs::modified_time(u.path)) + ":" + std::to_string(fs::file_size(u.path));
+    const std::string fingerprint =
+        std::to_string(fs::modified_time(u.path)) + ":" + std::to_string(fs::file_size(u.path));
     if (!force && !u.model.changed_on_disk(fingerprint)) return;  // the file is read again only when it changed on disk
     auto text = fs::read_text(u.path);
     if (!text.ok()) {
@@ -181,13 +182,15 @@ void Editor::table_reload(bool force) {
         return;
     }
     u.model.set_fingerprint(fingerprint);
-    if (u.model.loaded() && u.model.same_text(*text)) return;  // nothing changed: the selection, the marks and the values stay
+    if (u.model.loaded() && u.model.same_text(*text))
+        return;  // nothing changed: the selection, the marks and the values stay
     auto loaded = u.model.load_text(*text, u.path);
     u.model.set_fingerprint(fingerprint);
     u.loadError = loaded.ok() ? std::string() : loaded.error().to_string();
     u.readComputed.clear();
     ++u.version;
-    u.usedByAsked = u.usedByAsked && u.usedByFor == u.path;
+    u.rowIds.clear();       // the ids of the rows a `row` cell offers come from files that may have changed
+    u.usedByAsked = false;  // the tab scans the project again the next time it is shown
 }
 
 // What data.check says about the file and the values of its computed columns, read once per version of the document.
@@ -262,7 +265,13 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
         const std::string text = command + ": " + command_error_text(r.error);
         if (r.error.is_object() && r.error.contains("data")) u.errorData = r.error["data"];
         // A removal that other rows refer to can be repeated with `force` (the references are then listed by data.check).
-        if ((command == "data.remove" || command == "data.remove_column") && u.errorData.is_object() &&
+        // data.remove_column cannot be forced while a computed column of the same table reads the column: the table would be invalid.
+        bool sameTableUse = false;
+        if (u.errorData.is_object() && u.errorData.contains("uses") && u.errorData["uses"].is_array() &&
+            u.model.loaded())
+            for (const Json& use : u.errorData["uses"])
+                if (use.is_object() && use.value("table", std::string()) == u.model.doc().name) sameTableUse = true;
+        if ((command == "data.remove" || command == "data.remove_column") && u.errorData.is_object() && !sameTableUse &&
             (u.errorData.contains("references") || u.errorData.contains("uses")) && !args.contains("force")) {
             u.forceCommand = command;
             u.forceArgs = args;
@@ -281,7 +290,8 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
         }
         lastEditKey_ = key;
         lastEditTime_ = time_;
-        lastEditKind_ = UndoEntry::Kind::Special;  // a table entry: neither a snapshot nor a command edit merges into it
+        lastEditKind_ =
+            UndoEntry::Kind::Special;  // a table entry: neither a snapshot nor a command edit merges into it
     }
     u.error.clear();
     table_reload(true);
@@ -289,11 +299,48 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
     return true;
 }
 
+void Editor::table_queue(const std::string& key, const std::string& command, const Json& args,
+                         std::function<void()> onOk, const std::string& closePopup, bool closeList) {
+    table_.pending.push_back(TablePending{key, command, args, std::move(onOk), closePopup, closeList});
+}
+
+// One queued edit per frame, run after the frame drew everything that points into the document.
+void Editor::table_run_pending() {
+    TableUi& u = table_;
+    if (u.pending.empty()) return;
+    TablePending p = std::move(u.pending.front());
+    u.pending.erase(u.pending.begin());
+    if (!table_edit(p.key, p.command, p.args)) {
+        u.pending.clear();  // the rest were made for the state the refused edit was meant to change
+        return;
+    }
+    if (!p.closePopup.empty()) u.closePopup = p.closePopup;
+    if (p.closeList) u.listClose = true;
+    if (p.onOk) p.onOk();
+}
+
+// A reload can shift the rows: the edit in progress and the open list belong to a row and a column by name, and are dropped when the
+// document no longer has that row there.
+void Editor::table_validate_edit_state() {
+    TableUi& u = table_;
+    const TableModel& m = u.model;
+    auto holds = [&](int row, int col, const std::string& rowId, const std::string& colName) {
+        return m.loaded() && row >= 0 && row < m.rows() && col >= 0 && col < m.columns() &&
+               m.doc().rows[std::size_t(row)].id == rowId && m.doc().columns[std::size_t(col)].name == colName;
+    };
+    if (u.editRow >= 0 && !holds(u.editRow, u.editColumn, u.editRowId, u.editColumnName)) {
+        u.editRow = u.editColumn = -1;
+        u.colorPending = false;
+    }
+    if (u.listRow >= 0 && !holds(u.listRow, u.listColumn, u.listRowId, u.listColumnName)) u.listRow = u.listColumn = -1;
+}
+
 void Editor::table_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$table"];
     const CommandResult r = engine_->commands().call("data.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the table edit: " + command_error_text(r.error),
+        notify("Could not " + std::string(forward ? "redo" : "undo") +
+                   " the table edit: " + command_error_text(r.error),
                2);
         return;
     }
@@ -509,7 +556,8 @@ void Editor::draw_table_cell(int row, int c) {
         ImGui::SetNextItemWidth(cellW);
         if (ImGui::Selectable((rowId + "##v").c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0, 0))) {
             m.select_row(row, (io.KeyCtrl || io.KeySuper) ? TablePick::Toggle
-                                                          : io.KeyShift ? TablePick::Range : TablePick::Replace);
+                              : io.KeyShift               ? TablePick::Range
+                                                          : TablePick::Replace);
         }
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             m.select_row(row, TablePick::Replace);
@@ -521,8 +569,7 @@ void Editor::draw_table_cell(int row, int c) {
         if (u.lazyComputed && !u.readComputed.count({row, c})) {
             u.readComputed.insert({row, c});
             const CommandResult r = engine_->commands().call(
-                "data.get", Json::object({{"table", doc.name}, {"row", rowId},
-                                          {"column", col.name}}));
+                "data.get", Json::object({{"table", doc.name}, {"row", rowId}, {"column", col.name}}));
             if (r.ok && r.result.is_object() && r.result.contains("value")) {
                 m.set_computed_cell(row, c, r.result["value"]);
             } else {
@@ -535,7 +582,8 @@ void Editor::draw_table_cell(int row, int c) {
         ImGui::SetNextItemWidth(cellW);
         ImGui::InputText("##v", &text, ImGuiInputTextFlags_ReadOnly);
         at_track(track);
-        if (ImGui::IsItemHovered() && !mark) ImGui::SetTooltip("Computed: %s\nRead-only; change the expression with Edit column.", col.expr.c_str());
+        if (ImGui::IsItemHovered() && !mark)
+            ImGui::SetTooltip("Computed: %s\nRead-only; change the expression with Edit column.", col.expr.c_str());
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) m.select_cell(row, c, io.KeyShift);
     } else if (m.is_list(c)) {
         const std::string text = m.cell_text(row, c);
@@ -543,6 +591,9 @@ void Editor::draw_table_cell(int row, int c) {
         if (ImGui::Button(label.c_str(), ImVec2(cellW, 0))) {
             u.listRow = row;
             u.listColumn = c;
+            u.listRowId = rowId;
+            u.listColumnName = col.name;
+            u.listClose = false;
             u.listValue = m.cell_value(row, c);
             if (!u.listValue.is_array()) u.listValue = Json::array();
             m.select_cell(row, c, false);
@@ -551,6 +602,14 @@ void Editor::draw_table_cell(int row, int c) {
         at_track(track);
         const bool mine = u.listRow == row && u.listColumn == c;
         if (mine && ImGui::BeginPopup("##list")) {
+            if (u.listClose) {  // the Apply of the last frame worked
+                u.listClose = false;
+                u.listRow = u.listColumn = -1;
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                ImGui::PopID();
+                return;
+            }
             ImGui::TextDisabled("%s of %s: %d", col.name.c_str(), table_column_type_name(col.item.type),
                                 int(u.listValue.size()));
             int removeAt = -1;
@@ -570,12 +629,8 @@ void Editor::draw_table_cell(int row, int c) {
             if (ImGui::Button("Add entry")) u.listValue.push_back(table_zero_value(col.item));
             if (int(u.listValue.size()) >= kTableMaxListLength) ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("Apply")) {
-                if (table_edit(track, "data.set", m.set_args(row, c, u.listValue))) {
-                    u.listRow = u.listColumn = -1;
-                    ImGui::CloseCurrentPopup();
-                }
-            }
+            if (ImGui::Button("Apply"))
+                table_queue(track, "data.set", m.set_args(row, c, u.listValue), {}, std::string(), true);
             at_track("tbl:list:apply");
             ImGui::SameLine();
             if (ImGui::Button("Cancel")) {
@@ -602,17 +657,20 @@ void Editor::draw_table_cell(int row, int c) {
             if (out.changed) {
                 u.editRow = row;
                 u.editColumn = c;
+                u.editRowId = rowId;
+                u.editColumnName = col.name;
                 u.editValue = v;
                 if (isColor) u.colorPending = true;
             }
             bool commit = out.committed;
             // A colour changes while the picker is dragged: the edit is one step, made when the mouse is released.
-            if (isColor && u.colorPending && u.editRow == row && u.editColumn == c && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            if (isColor && u.colorPending && u.editRow == row && u.editColumn == c &&
+                !ImGui::IsMouseDown(ImGuiMouseButton_Left))
                 commit = true;
             if (commit) {
                 u.editRow = u.editColumn = -1;
                 u.colorPending = false;
-                if (v != stored) table_edit(track, "data.set", m.set_args(row, c, v));
+                if (v != stored) table_queue(track, "data.set", m.set_args(row, c, v));
             } else if (editing && !out.changed && ImGui::GetActiveID() == 0 && !isColor) {
                 u.editRow = u.editColumn = -1;  // the widget lost the focus without a change
             }
@@ -642,6 +700,14 @@ void Editor::draw_table_grid(float height) {
     const ImGuiTableFlags flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_NoSavedSettings;
+    // Nothing to draw in the rows: say why, so an empty grid is not mistaken for a broken one.
+    const bool noRows = m.rows() == 0, hidden = m.rows() > 0 && m.view().empty();
+    if (noRows || hidden) {
+        ImGui::TextDisabled(noRows ? "This table has no rows yet: Add row makes the first one."
+                                   : "No row matches the filter: Reset view shows every row.");
+        at_track(noRows ? "tbl:norows" : "tbl:nomatch");
+        height = std::max(height - ImGui::GetTextLineHeightWithSpacing(), ImGui::GetFrameHeight() * 3.0f);
+    }
     if (!ImGui::BeginTable(("##grid:" + u.path).c_str(), nc, flags, ImVec2(0, height))) return;
     if (ImGuiTable* t = ImGui::GetCurrentTable()) t->DisableDefaultContextMenu = true;  // the header menu is ours
     const TableDoc& doc = m.doc();
@@ -660,12 +726,16 @@ void Editor::draw_table_grid(float height) {
         const auto& keys = m.sort();
         for (std::size_t k = 0; k < keys.size(); ++k)
             if (keys[k].column == col.name)
-                label += std::string(keys.size() > 1 ? " " + std::to_string(k + 1) : "") + (keys[k].descending ? " v" : " ^");
+                label += std::string(keys.size() > 1 ? " " + std::to_string(k + 1) : "") +
+                         (keys[k].descending ? " v" : " ^");
         label += "###h" + col.name;
         ImGui::TableHeader(label.c_str());
         at_track("tbl:head:" + col.name);
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !m.is_list(c)) m.toggle_sort(col.name, ImGui::GetIO().KeyShift);
-        if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !m.is_list(c))
+            m.toggle_sort(col.name, ImGui::GetIO().KeyShift);
+        // On release, not on press: TableHeader opens its own (hidden) context popup at the release of the right button,
+        // and a popup opened before that would be replaced by it.
+        if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
             u.columnTarget = col.name;
             u.columnFilterText.clear();
             const auto f = m.filter().columns.find(col.name);
@@ -695,7 +765,8 @@ void Editor::draw_table_grid(float height) {
         if (pos >= 0) ImGui::SetScrollY(std::max(0.0f, pos * rowH - (height - rowH * 2.0f) * 0.5f));
         u.scrollToRow = -1;
     }
-    const std::vector<int>& view = m.view();
+    // A copy: a cell that reads a computed value late can change the model's marks, and with them the view it was built from.
+    const std::vector<int> view = m.view();
     ImGuiListClipper clipper;
     clipper.Begin(int(view.size()), rowH);
     while (clipper.Step()) {
@@ -703,7 +774,8 @@ void Editor::draw_table_grid(float height) {
         for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
             const int row = view[std::size_t(i)];
             ImGui::TableNextRow(ImGuiTableRowFlags_None, rowH);
-            if (m.is_selected(row)) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_Header, 0.45f));
+            if (m.is_selected(row))
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_Header, 0.45f));
             ImGui::PushID(row);
             for (int c = 0; c < nc; ++c) {
                 if (!ImGui::TableSetColumnIndex(c)) continue;
@@ -732,8 +804,9 @@ void Editor::draw_table_column_menu(int c) {
             f.columns[col.name] = u.columnFilterText;
         m.set_filter(f);
     }
-    ImGui::SetItemTooltip("Only the rows whose cell in this column shows this value: a text column contains it, an enum or a bool is "
-                          "the same text.");
+    ImGui::SetItemTooltip(
+        "Only the rows whose cell in this column shows this value: a text column contains it, an enum or a bool is "
+        "the same text.");
     ImGui::Separator();
     struct Item {
         const char* label;
@@ -756,10 +829,10 @@ void Editor::draw_table_column_menu(int c) {
             u.columnTarget = col.name;
             const std::string req = it.request;
             if (req == "left" || req == "right") {
-                table_edit("tbl:movecol:" + std::to_string(uiFrame_), "data.move_column",
-                           Json::object({{"table", m.doc().file.empty() ? m.doc().name : m.doc().file},
-                                         {"column", col.name},
-                                         {"to", req == "left" ? c - 1 : c + 1}}));
+                table_queue("tbl:movecol:" + std::to_string(uiFrame_), "data.move_column",
+                            Json::object({{"table", m.doc().file.empty() ? m.doc().name : m.doc().file},
+                                          {"column", col.name},
+                                          {"to", req == "left" ? c - 1 : c + 1}}));
             } else {
                 if (req == "addcol")
                     u.columnText = "{\"name\": \"newColumn\", \"type\": \"number\"}";
@@ -773,7 +846,8 @@ void Editor::draw_table_column_menu(int c) {
         at_track(std::string("tbl:colmenu:") + it.request);
         if (!have && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
             ImGui::SetTooltip("%s is not registered in this build of the engine.", it.command);
-        else if (have && !it.allowed && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
+        else if (have && !it.allowed &&
+                 ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
             ImGui::SetTooltip("Not for the id column, or no room to move that way.");
     }
 }
@@ -803,7 +877,8 @@ void Editor::draw_table_toolbar() {
         ImGui::EndCombo();
     }
     at_track("tbl:file");
-    ImGui::SetItemTooltip("The data tables (*.table.json) of the project. A double click on one in the Project panel opens it too.");
+    ImGui::SetItemTooltip(
+        "The data tables (*.table.json) of the project. A double click on one in the Project panel opens it too.");
     if (!m.loaded()) return;
     const TableDoc& doc = m.doc();
 
@@ -812,19 +887,23 @@ void Editor::draw_table_toolbar() {
         Json row = m.required_template();
         const std::string id = m.suggest_row_id("new_row");
         row[doc.columns[0].name] = id;
-        const std::string after = m.primary_row() >= 0 && m.primary_row() < m.rows() ? doc.rows[std::size_t(m.primary_row())].id : std::string();
-        if (table_edit("tbl:addrow:" + std::to_string(uiFrame_), "data.add", m.new_row_args(row, after))) {
-            const int at = u.model.doc().row_index(id);
+        const std::string after = m.primary_row() >= 0 && m.primary_row() < m.rows()
+                                      ? doc.rows[std::size_t(m.primary_row())].id
+                                      : std::string();
+        table_queue("tbl:addrow:" + std::to_string(uiFrame_), "data.add", m.new_row_args(row, after), [this, id] {
+            const int at = table_.model.doc().row_index(id);
             if (at >= 0) {
-                u.model.select_row(at, TablePick::Replace);
-                u.scrollToRow = at;
+                table_.model.select_row(at, TablePick::Replace);
+                table_.scrollToRow = at;
             }
-            u.note = "Added row '" + id + "'.";
-        }
+            table_.note = "Added row '" + id + "'.";
+        });
     }
     at_track("tbl:add");
-    ImGui::SetItemTooltip("data.add: a row with a new id after the selected row (or at the end), the required columns filled with plausible values. "
-                          "A column that needs a choice (an asset, a row of another table) may refuse: the message says which.");
+    ImGui::SetItemTooltip(
+        "data.add: a row with a new id after the selected row (or at the end), the required columns filled with "
+        "plausible values. "
+        "A column that needs a choice (an asset, a row of another table) may refuse: the message says which.");
 
     const std::vector<int> targets = m.target_rows();
     tb_flow(tb_button("Remove"));
@@ -833,15 +912,17 @@ void Editor::draw_table_toolbar() {
         auto args = m.remove_args(false);
         if (args.ok()) {
             const std::size_t n = targets.size();
-            if (table_edit("tbl:remove:" + std::to_string(uiFrame_), "data.remove", *args)) u.note = "Removed " + std::to_string(n) + " row(s).";
+            table_queue("tbl:remove:" + std::to_string(uiFrame_), "data.remove", *args,
+                        [this, n] { table_.note = "Removed " + std::to_string(n) + " row(s)."; });
         } else {
             u.error = args.error().to_string();
         }
     }
     ImGui::EndDisabled();
     at_track("tbl:remove", !targets.empty());
-    ImGui::SetItemTooltip("data.remove for the selected rows. A row that another row refers to is not removed: the refusal lists the "
-                          "references and offers to remove anyway. Ctrl+Z brings the rows back.");
+    ImGui::SetItemTooltip(
+        "data.remove for the selected rows. A row that another row refers to is not removed: the refusal lists the "
+        "references and offers to remove anyway. Ctrl+Z brings the rows back.");
 
     tb_flow(tb_button("Rename"));
     ImGui::BeginDisabled(m.primary_row() < 0 || m.primary_row() >= m.rows());
@@ -851,7 +932,8 @@ void Editor::draw_table_toolbar() {
     }
     ImGui::EndDisabled();
     at_track("tbl:rename", m.primary_row() >= 0);
-    ImGui::SetItemTooltip("data.rename_row: changes the id of the selected row and every cell that refers to it, in every table.");
+    ImGui::SetItemTooltip(
+        "data.rename_row: changes the id of the selected row and every cell that refers to it, in every table.");
 
     tb_flow(tb_button("Bulk set"));
     ImGui::BeginDisabled(targets.empty());
@@ -861,7 +943,8 @@ void Editor::draw_table_toolbar() {
     }
     ImGui::EndDisabled();
     at_track("tbl:bulk", !targets.empty());
-    ImGui::SetItemTooltip("Give one column the same value in every selected row (or selected cell): one data.set with a batch, all or none.");
+    ImGui::SetItemTooltip("Give one column the same value in every selected row (or selected cell): one data.set with "
+                          "a batch, all or none.");
 
     tb_flow(tb_button("CSV"));
     if (ImGui::Button("CSV")) {
@@ -907,8 +990,10 @@ void Editor::draw_table_toolbar() {
     ImGui::TextDisabled("%s: %d rows, %d shown, %d selected, %d errors, %d warnings%s", doc.name.c_str(), m.rows(),
                         int(m.view().size()), int(m.selected_rows().size()), m.error_count(), m.warning_count(),
                         u.note.empty() ? "" : ("  |  " + u.note).c_str());
-    ImGui::SetItemTooltip("Click an id to select a row (Ctrl toggles, Shift extends). Alt+click a cell to pick it (Alt+Shift+click extends the "
-                          "rectangle). Escape puts back the value being typed. Ctrl+Z and Ctrl+Y undo and redo every edit.");
+    ImGui::SetItemTooltip(
+        "Click an id to select a row (Ctrl toggles, Shift extends). Alt+click a cell to pick it (Alt+Shift+click "
+        "extends the "
+        "rectangle). Escape puts back the value being typed. Ctrl+Z and Ctrl+Y undo and redo every edit.");
     (void)table;
 }
 
@@ -920,6 +1005,13 @@ void Editor::draw_table_popups() {
     const TableDoc& doc = m.doc();
     const std::string table = doc.file.empty() ? doc.name : doc.file;
     const float em = table_em();
+    if (!u.closePopup.empty()) {  // an edit asked for by that popup worked in the last frame
+        if (ImGui::BeginPopup(u.closePopup.c_str())) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        u.closePopup.clear();
+    }
     if (!u.popupRequest.empty()) {
         const std::string& r = u.popupRequest;
         const char* name = r == "rename"      ? "Rename row"
@@ -946,12 +1038,15 @@ void Editor::draw_table_popups() {
             const bool enter = ImGui::InputText("##to", &u.renameTo, ImGuiInputTextFlags_EnterReturnsTrue);
             at_track("tbl:rename:to");
             if ((ImGui::Button("Rename") || enter) && u.renameTo != from) {
-                if (table_edit("tbl:rename:" + std::to_string(uiFrame_), "data.rename_row", m.rename_args(from, u.renameTo))) {
-                    const int at = u.model.doc().row_index(u.renameTo);
-                    if (at >= 0) u.model.select_row(at, TablePick::Replace);
-                    u.note = "Renamed '" + from + "' to '" + u.renameTo + "'.";
-                    ImGui::CloseCurrentPopup();
-                }
+                const std::string to = u.renameTo;
+                table_queue(
+                    "tbl:rename:" + std::to_string(uiFrame_), "data.rename_row", m.rename_args(from, to),
+                    [this, from, to] {
+                        const int at = table_.model.doc().row_index(to);
+                        if (at >= 0) table_.model.select_row(at, TablePick::Replace);
+                        table_.note = "Renamed '" + from + "' to '" + to + "'.";
+                    },
+                    "Rename row");
             }
             at_track("tbl:rename:apply");
         }
@@ -962,7 +1057,8 @@ void Editor::draw_table_popups() {
         std::vector<std::string> names;
         for (int c = 1; c < m.columns(); ++c)
             if (!m.is_computed(c)) names.push_back(doc.columns[std::size_t(c)].name);
-        if (u.bulkColumn.empty() || m.column_index(u.bulkColumn) < 0) u.bulkColumn = names.empty() ? std::string() : names.front();
+        if (u.bulkColumn.empty() || m.column_index(u.bulkColumn) < 0)
+            u.bulkColumn = names.empty() ? std::string() : names.front();
         ImGui::TextDisabled("One value for one column of every target row");
         ImGui::SetNextItemWidth(em * 12);
         if (ImGui::BeginCombo("column", u.bulkColumn.c_str())) {
@@ -1021,9 +1117,10 @@ void Editor::draw_table_popups() {
                     auto args = u.bulkCells ? m.cells_set_args(value) : m.bulk_set_args(u.bulkColumn, value);
                     if (!args.ok()) {
                         u.error = "Bulk set: " + args.error().to_string();
-                    } else if (table_edit("tbl:bulk:" + std::to_string(uiFrame_), "data.set", *args)) {
-                        u.note = "Set " + std::to_string(count) + " cell(s).";
-                        ImGui::CloseCurrentPopup();
+                    } else {
+                        table_queue(
+                            "tbl:bulk:" + std::to_string(uiFrame_), "data.set", *args,
+                            [this, count] { table_.note = "Set " + std::to_string(count) + " cell(s)."; }, "Bulk set");
                     }
                 }
             }
@@ -1050,25 +1147,27 @@ void Editor::draw_table_popups() {
         ImGui::RadioButton("replace the rows", &u.csvMode, 0);
         ImGui::SameLine();
         ImGui::RadioButton("merge by id", &u.csvMode, 1);
-        ImGui::SetItemTooltip("Replace: the CSV's rows become the table's rows. Merge: update the rows whose id is in the CSV, add the new ones, keep the others.");
+        ImGui::SetItemTooltip("Replace: the CSV's rows become the table's rows. Merge: update the rows whose id is in "
+                              "the CSV, add the new ones, keep the others.");
         if (ImGui::Button("Import")) {
-            if (table_edit("tbl:csv:import:" + std::to_string(uiFrame_), "data.import_csv",
-                           Json::object({{"table", table}, {"file", u.csvPath}, {"mode", u.csvMode == 0 ? "replace" : "merge"}}))) {
-                u.note = "Imported " + u.csvPath + ".";
-                ImGui::CloseCurrentPopup();
-            }
+            const std::string file = u.csvPath;
+            table_queue(
+                "tbl:csv:import:" + std::to_string(uiFrame_), "data.import_csv",
+                Json::object({{"table", table}, {"file", file}, {"mode", u.csvMode == 0 ? "replace" : "merge"}}),
+                [this, file] { table_.note = "Imported " + file + "."; }, "CSV");
         }
         at_track("tbl:csv:import");
         ImGui::SameLine();
         if (ImGui::Button("Export")) {
-            if (table_edit("tbl:csv:export:" + std::to_string(uiFrame_), "data.export_csv",
-                           Json::object({{"table", table}, {"file", u.csvPath}}))) {
-                u.note = "Wrote " + u.csvPath + ".";
-                ImGui::CloseCurrentPopup();
-            }
+            const std::string file = u.csvPath;
+            table_queue(
+                "tbl:csv:export:" + std::to_string(uiFrame_), "data.export_csv",
+                Json::object({{"table", table}, {"file", file}}), [this, file] { table_.note = "Wrote " + file + "."; },
+                "CSV");
         }
         at_track("tbl:csv:export");
-        ImGui::SetItemTooltip("Writes the file (an existing one is replaced; Ctrl+Z puts it back). Computed columns are left out.");
+        ImGui::SetItemTooltip(
+            "Writes the file (an existing one is replaced; Ctrl+Z puts it back). Computed columns are left out.");
         ImGui::EndPopup();
     }
 
@@ -1078,48 +1177,54 @@ void Editor::draw_table_popups() {
         ImGui::SetNextItemWidth(em * 16);
         const bool enter = ImGui::InputText("##colto", &u.renameTo, ImGuiInputTextFlags_EnterReturnsTrue);
         if ((ImGui::Button("Rename") || enter) && u.renameTo != u.columnTarget) {
-            if (table_edit("tbl:renamecol:" + std::to_string(uiFrame_), "data.rename_column",
-                           Json::object({{"table", table}, {"column", u.columnTarget}, {"to", u.renameTo}}))) {
-                ImGui::CloseCurrentPopup();
-            }
+            table_queue("tbl:renamecol:" + std::to_string(uiFrame_), "data.rename_column",
+                        Json::object({{"table", table}, {"column", u.columnTarget}, {"to", u.renameTo}}), {},
+                        "Rename column");
         }
+        at_track("tbl:renamecol:apply");
         ImGui::EndPopup();
     }
 
     const bool adding = ImGui::BeginPopup("Add column");
     const bool editing = !adding && ImGui::BeginPopup("Edit column");
     if (adding || editing) {
-        ImGui::TextUnformatted(adding ? "New column, as it is written in the file" : "Settings of the column, as written in the file");
-        ImGui::TextDisabled(adding ? "{name, type, min, max, values, assetType, table, of, expr, result, default, required, unique, localized, doc}"
+        ImGui::TextUnformatted(adding ? "New column, as it is written in the file"
+                                      : "Settings of the column, as written in the file");
+        ImGui::TextDisabled(adding ? "{name, type, min, max, values, assetType, table, of, expr, result, default, "
+                                     "required, unique, localized, doc}"
                                    : "Change what you need; the name is changed with Rename column.");
         ImGui::InputTextMultiline("##coljson", &u.columnText, ImVec2(em * 34, em * 9));
         at_track("tbl:column:json");
         if (editing) {
             ImGui::Checkbox("convert the cells that convert without loss", &u.columnConvert);
-            ImGui::SetItemTooltip("data.set_column convert: a number to text, an int to a number, text to an enum when listed...");
+            ImGui::SetItemTooltip(
+                "data.set_column convert: a number to text, an int to a number, text to an enum when listed...");
         }
         if (ImGui::Button(adding ? "Add" : "Apply")) {
             auto parsed = parse_json(u.columnText, "column");
             if (!parsed.ok() || !parsed->is_object()) {
-                u.error = std::string(adding ? "Add column" : "Edit column") +
-                          ": the text is not a JSON object" + (parsed.ok() ? "." : ": " + parsed.error().to_string());
+                u.error = std::string(adding ? "Add column" : "Edit column") + ": the text is not a JSON object" +
+                          (parsed.ok() ? "." : ": " + parsed.error().to_string());
             } else if (adding) {
                 Json args = Json::object({{"table", table}, {"column", *parsed}});
                 if (u.columnTarget != "" && m.column_index(u.columnTarget) >= 0) args["after"] = u.columnTarget;
-                if (table_edit("tbl:addcol:" + std::to_string(uiFrame_), "data.add_column", args)) ImGui::CloseCurrentPopup();
+                table_queue("tbl:addcol:" + std::to_string(uiFrame_), "data.add_column", args, {}, "Add column");
             } else {
                 const Json before = m.column_json(m.column_index(u.columnTarget));
                 Json after = *parsed;
                 after.erase("name");
                 Json beforeSpec = before;
                 if (beforeSpec.is_object()) beforeSpec.erase("name");
-                const Json diff = table_column_spec_diff(beforeSpec, after);
+                const Json diff = table_column_edit_spec(beforeSpec, after);
                 if (!diff.is_object() || diff.empty()) {
                     u.error = "Edit column: nothing changed.";
-                } else if (table_edit("tbl:editcol:" + std::to_string(uiFrame_), "data.set_column",
-                                      Json::object({{"table", table}, {"column", u.columnTarget}, {"spec", diff},
-                                                    {"convert", u.columnConvert}}))) {
-                    ImGui::CloseCurrentPopup();
+                } else {
+                    table_queue("tbl:editcol:" + std::to_string(uiFrame_), "data.set_column",
+                                Json::object({{"table", table},
+                                              {"column", u.columnTarget},
+                                              {"spec", diff},
+                                              {"convert", u.columnConvert}}),
+                                {}, "Edit column");
                 }
             }
         }
@@ -1131,8 +1236,8 @@ void Editor::draw_table_popups() {
         ImGui::Text("Remove column '%s' and its cell of every row?", u.columnTarget.c_str());
         ImGui::TextDisabled("Ctrl+Z puts it back. A computed column that reads it makes the command refuse.");
         if (ImGui::Button("Remove column")) {
-            table_edit("tbl:removecol:" + std::to_string(uiFrame_), "data.remove_column",
-                       Json::object({{"table", table}, {"column", u.columnTarget}}));
+            table_queue("tbl:removecol:" + std::to_string(uiFrame_), "data.remove_column",
+                        Json::object({{"table", table}, {"column", u.columnTarget}}));
             ImGui::CloseCurrentPopup();
         }
         at_track("tbl:removecol:confirm");
@@ -1161,11 +1266,14 @@ void Editor::draw_table_side() {
     }
     const std::string problemsLabel = std::format("Problems ({})###problems", u.problemCache.size());
     const std::string usedLabel =
-        (u.usedByAsked && !u.usedBy.running() ? std::format("Used by ({})", u.usedByLines.size()) : std::string("Used by")) + "###usedby";
+        (u.usedByAsked && !u.usedBy.running() ? std::format("Used by ({})", u.usedByLines.size())
+                                              : std::string("Used by")) +
+        "###usedby";
     if (!ImGui::BeginTabBar("##tbside")) return;
     if (ImGui::BeginTabItem(problemsLabel.c_str())) {
         if (u.checkNote.size()) ImGui::TextColored(kErrorText, "%s", u.checkNote.c_str());
-        if (u.problemCache.empty() && u.checkNote.empty()) ImGui::TextDisabled("data.check found no problem in this table.");
+        if (u.problemCache.empty() && u.checkNote.empty())
+            ImGui::TextDisabled("data.check found no problem in this table.");
         ImGui::BeginChild("##problems", ImVec2(0, 0), ImGuiChildFlags_None);
         ImGuiListClipper clip;
         clip.Begin(int(u.problemCache.size()));
@@ -1175,7 +1283,8 @@ void Editor::draw_table_side() {
                 std::string line;
                 if (p.row >= 0 && p.row < m.rows()) line += "row '" + m.doc().rows[std::size_t(p.row)].id + "'";
                 if (p.column >= 0 && p.column < m.columns())
-                    line += (line.empty() ? "" : ", ") + std::string("column '") + m.doc().columns[std::size_t(p.column)].name + "'";
+                    line += (line.empty() ? "" : ", ") + std::string("column '") +
+                            m.doc().columns[std::size_t(p.column)].name + "'";
                 line += (line.empty() ? "" : ": ") + p.mark.message;
                 if (!p.mark.hint.empty()) line += " " + p.mark.hint;
                 ImGui::PushID(i);
@@ -1187,7 +1296,8 @@ void Editor::draw_table_side() {
                 }
                 ImGui::PopStyleColor();
                 at_track("tbl:problem:" + std::to_string(i));
-                if (p.row >= 0 && m.view_position(p.row) < 0) ImGui::SetItemTooltip("This row is hidden by the filter.");
+                if (p.row >= 0 && m.view_position(p.row) < 0)
+                    ImGui::SetItemTooltip("This row is hidden by the filter.");
                 ImGui::PopID();
             }
         ImGui::EndChild();
@@ -1231,12 +1341,14 @@ void Editor::draw_table_panel() {
         return;
     }
     if (play_ != PlayState::Edit) {
-        ImGui::TextDisabled("The game is running. Stop it to edit data tables (the running game reads them as they were loaded).");
+        ImGui::TextDisabled(
+            "The game is running. Stop it to edit data tables (the running game reads them as they were loaded).");
         ImGui::End();
         return;
     }
     if (!u.path.empty() && (u.reload || time_ - u.checkedAt > 0.5)) table_reload(false);
     if (u.model.loaded() && u.valuesVersion != u.version) table_read_values();
+    table_validate_edit_state();
     // Ctrl+A selects every shown row while the panel has the keyboard and no text is being typed.
     if (u.model.loaded() && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetIO().WantTextInput &&
         (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper) && ImGui::IsKeyPressed(ImGuiKey_A, false))
@@ -1256,16 +1368,18 @@ void Editor::draw_table_panel() {
                 if (shown++ >= 6) break;
                 ImGui::TextDisabled("  %s", describe_entry(e).c_str());
             }
-            if (int(u.errorData[key].size()) > 6) ImGui::TextDisabled("  and %d more", int(u.errorData[key].size()) - 6);
+            if (int(u.errorData[key].size()) > 6)
+                ImGui::TextDisabled("  and %d more", int(u.errorData[key].size()) - 6);
         }
         if (!u.forceCommand.empty()) {
             if (ImGui::Button("Do it anyway")) {
                 const std::string cmd = u.forceCommand;
                 const Json args = u.forceArgs;
-                table_edit("tbl:force:" + std::to_string(uiFrame_), cmd, args);
+                table_queue("tbl:force:" + std::to_string(uiFrame_), cmd, args);
             }
             at_track("tbl:force");
-            ImGui::SetItemTooltip("Repeats the command with force: true. What still points at the removed part is then listed by data.check. Ctrl+Z undoes it.");
+            ImGui::SetItemTooltip("Repeats the command with force: true. What still points at the removed part is then "
+                                  "listed by data.check. Ctrl+Z undoes it.");
             ImGui::SameLine();
         }
         if (ImGui::Button("Dismiss")) {
@@ -1277,10 +1391,12 @@ void Editor::draw_table_panel() {
     }
     if (u.model.loaded()) {
         const ImGuiStyle& style = ImGui::GetStyle();
-        const float side = u.showSide ? ImGui::GetTextLineHeightWithSpacing() * 7.0f + ImGui::GetFrameHeightWithSpacing() : 0.0f;
+        const float side =
+            u.showSide ? ImGui::GetTextLineHeightWithSpacing() * 7.0f + ImGui::GetFrameHeightWithSpacing() : 0.0f;
         const float avail = ImGui::GetContentRegionAvail().y;
         float sideH = std::min(side, avail * 0.45f);
-        const float gridH = std::max(avail - sideH - (sideH > 0 ? style.ItemSpacing.y : 0.0f), ImGui::GetFrameHeight() * 4.0f);
+        const float gridH =
+            std::max(avail - sideH - (sideH > 0 ? style.ItemSpacing.y : 0.0f), ImGui::GetFrameHeight() * 4.0f);
         draw_table_grid(gridH);
         if (u.showSide && sideH > 0) {
             ImGui::BeginChild("##tbside", ImVec2(0, 0), ImGuiChildFlags_None);
@@ -1289,12 +1405,15 @@ void Editor::draw_table_panel() {
         }
         draw_table_popups();
     } else if (!u.path.empty()) {
-        ImGui::TextColored(kErrorText, "%s", u.loadError.empty() ? "The table could not be read." : u.loadError.c_str());
+        ImGui::TextColored(kErrorText, "%s",
+                           u.loadError.empty() ? "The table could not be read." : u.loadError.c_str());
         for (const TableIssue& issue : u.model.load_issues()) ImGui::TextWrapped("%s", table_issue_text(issue).c_str());
-        ImGui::TextDisabled("Fix the file in a text editor or with the data.* commands; the panel reads it again by itself.");
+        ImGui::TextDisabled(
+            "Fix the file in a text editor or with the data.* commands; the panel reads it again by itself.");
     } else {
         ImGui::TextWrapped("Pick a table above, or double click a *.table.json in the Project panel.");
     }
+    table_run_pending();
     ImGui::End();
 }
 

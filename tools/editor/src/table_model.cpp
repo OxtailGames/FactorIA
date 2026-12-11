@@ -33,7 +33,8 @@ int compare_values(const Json& a, const Json& b) {
 }
 
 std::string number_text(double x) {
-    if (std::isfinite(x) && x == std::floor(x) && std::fabs(x) < 1e15) return std::format("{}", static_cast<long long>(x));
+    if (std::isfinite(x) && x == std::floor(x) && std::fabs(x) < 1e15)
+        return std::format("{}", static_cast<long long>(x));
     return std::format("{}", x);
 }
 
@@ -108,7 +109,8 @@ bool table_color_to_rgba(std::string_view hex, float out[4]) {
 
 std::string table_rgba_to_color(const float rgba[4], bool alpha) {
     auto byte = [](float f) { return int(std::lround(std::clamp(f, 0.0f, 1.0f) * 255.0f)); };
-    if (alpha) return std::format("#{:02x}{:02x}{:02x}{:02x}", byte(rgba[0]), byte(rgba[1]), byte(rgba[2]), byte(rgba[3]));
+    if (alpha)
+        return std::format("#{:02x}{:02x}{:02x}{:02x}", byte(rgba[0]), byte(rgba[1]), byte(rgba[2]), byte(rgba[3]));
     return std::format("#{:02x}{:02x}{:02x}", byte(rgba[0]), byte(rgba[1]), byte(rgba[2]));
 }
 
@@ -117,11 +119,22 @@ Json table_column_spec_diff(const Json& before, const Json& after) {
     if (!after.is_object()) return out;
     for (auto it = after.begin(); it != after.end(); ++it) {
         if (it.key() == "name") continue;
-        if (!before.is_object() || !before.contains(it.key()) || before[it.key()] != it.value()) out[it.key()] = it.value();
+        if (!before.is_object() || !before.contains(it.key()) || before[it.key()] != it.value())
+            out[it.key()] = it.value();
     }
     if (before.is_object())
         for (auto it = before.begin(); it != before.end(); ++it)
             if (it.key() != "name" && !after.contains(it.key())) out[it.key()] = Json();
+    return out;
+}
+
+Json table_column_edit_spec(const Json& before, const Json& after) {
+    if (!after.is_object()) return Json::object();
+    const bool typeChanges =
+        before.is_object() && after.contains("type") && before.contains("type") && before["type"] != after["type"];
+    if (!typeChanges) return table_column_spec_diff(before, after);
+    Json out = after;
+    out.erase("name");
     return out;
 }
 
@@ -268,12 +281,14 @@ bool TableModel::set_computed_cell(int row, int column, const Json& value) {
 Json TableModel::cell_value(int row, int column) const {
     if (!doc_ || row < 0 || row >= rows() || column < 0 || column >= columns()) return Json();
     if (is_computed(column)) {
-        if (!computedSet_ || std::size_t(column) >= computed_.size() || std::size_t(row) >= computed_[std::size_t(column)].size())
+        if (!computedSet_ || std::size_t(column) >= computed_.size() ||
+            std::size_t(row) >= computed_[std::size_t(column)].size())
             return Json();
         return computed_[std::size_t(column)][std::size_t(row)];
     }
     const TableRow& r = doc_->rows[std::size_t(row)];
-    if (std::size_t(column) < r.cells.size() && !r.cells[std::size_t(column)].is_null()) return r.cells[std::size_t(column)];
+    if (std::size_t(column) < r.cells.size() && !r.cells[std::size_t(column)].is_null())
+        return r.cells[std::size_t(column)];
     return doc_->columns[std::size_t(column)].defaultValue;
 }
 
@@ -342,7 +357,8 @@ std::vector<TableMark> TableModel::marks(int row, int column) const {
     if (cellMarks_.empty() && computedMarks_.empty()) return out;
     const std::pair<std::string, std::string> key{doc_->rows[std::size_t(row)].id,
                                                   column < 0 ? std::string() : doc_->columns[std::size_t(column)].name};
-    if (auto it = cellMarks_.find(key); it != cellMarks_.end()) out.insert(out.end(), it->second.begin(), it->second.end());
+    if (auto it = cellMarks_.find(key); it != cellMarks_.end())
+        out.insert(out.end(), it->second.begin(), it->second.end());
     if (auto it = computedMarks_.find(key); it != computedMarks_.end())
         out.insert(out.end(), it->second.begin(), it->second.end());
     errors_first(out);
@@ -453,7 +469,8 @@ void TableModel::rebuild_view() const {
             }
         if (ok && !needle.empty()) {
             ok = lower_ascii(doc_->rows[std::size_t(r)].id).find(needle) != std::string::npos;
-            for (int c = 1; c < columns() && !ok; ++c) ok = lower_ascii(cell_text(r, c)).find(needle) != std::string::npos;
+            for (int c = 1; c < columns() && !ok; ++c)
+                ok = lower_ascii(cell_text(r, c)).find(needle) != std::string::npos;
         }
         if (ok) view_.push_back(r);
     }
@@ -570,7 +587,8 @@ std::vector<TableCellRef> TableModel::selected_cells() const {
     if (ra < 0 || rb < 0) return out;
     const auto& v = view();
     for (int i = std::min(ra, rb); i <= std::max(ra, rb); ++i)
-        for (int c = std::min(anchorCell_.column, cursor_.column); c <= std::max(anchorCell_.column, cursor_.column); ++c)
+        for (int c = std::min(anchorCell_.column, cursor_.column); c <= std::max(anchorCell_.column, cursor_.column);
+             ++c)
             out.push_back({v[std::size_t(i)], c});
     return out;
 }
@@ -601,19 +619,22 @@ Result<Json> TableModel::bulk_set_args(const std::string& column, const Json& va
         return err("Column '" + column + "' is computed: it holds no value to write.",
                    "Change its expression with Edit column in the header's menu.");
     if (col.spec.type == TableColumnType::Id)
-        return err("The id column is unique: one value cannot go to several rows.", "Rename one row at a time (Rename).");
+        return err("The id column is unique: one value cannot go to several rows.",
+                   "Rename one row at a time (Rename).");
     const std::vector<int> targets = target_rows();
     if (targets.empty())
-        return err("No row is selected.", "Click the id cell of a row (Ctrl to add rows, Shift for a range), then apply.");
+        return err("No row is selected.",
+                   "Click the id cell of a row (Ctrl to add rows, Shift for a range), then apply.");
     if (col.unique && targets.size() > 1 && !value.is_null())
-        return err("Column '" + column + "' is unique: " + std::to_string(targets.size()) + " rows cannot hold the same value.",
+        return err("Column '" + column + "' is unique: " + std::to_string(targets.size()) +
+                       " rows cannot hold the same value.",
                    "Select one row, or clear the cells (null).");
     if (targets.size() > std::size_t(kMaxBulkCells))
-        return err("More than " + std::to_string(kMaxBulkCells) + " rows are selected.", "Filter or select fewer rows.");
+        return err("More than " + std::to_string(kMaxBulkCells) + " rows are selected.",
+                   "Filter or select fewer rows.");
     Json cells = Json::array();
     for (int r : targets)
-        cells.push_back(Json::object(
-            {{"row", doc_->rows[std::size_t(r)].id}, {"column", col.name}, {"value", value}}));
+        cells.push_back(Json::object({{"row", doc_->rows[std::size_t(r)].id}, {"column", col.name}, {"value", value}}));
     return Json::object({{"table", table_arg(*doc_)}, {"cells", cells}});
 }
 
@@ -623,10 +644,11 @@ Result<Json> TableModel::cells_set_args(const Json& value) const {
     for (const TableCellRef& c : selected_cells()) {
         const TableColumn& col = doc_->columns[std::size_t(c.column)];
         if (col.spec.type == TableColumnType::Computed || col.spec.type == TableColumnType::Id) continue;
-        cells.push_back(Json::object(
-            {{"row", doc_->rows[std::size_t(c.row)].id}, {"column", col.name}, {"value", value}}));
+        cells.push_back(
+            Json::object({{"row", doc_->rows[std::size_t(c.row)].id}, {"column", col.name}, {"value", value}}));
     }
-    if (cells.empty()) return err("No editable cell is selected.", "Select cells of stored columns (not the id or computed ones).");
+    if (cells.empty())
+        return err("No editable cell is selected.", "Select cells of stored columns (not the id or computed ones).");
     if (cells.size() > std::size_t(kMaxBulkCells))
         return err("More than " + std::to_string(kMaxBulkCells) + " cells are selected.", "Select fewer cells.");
     return Json::object({{"table", table_arg(*doc_)}, {"cells", cells}});
@@ -666,7 +688,8 @@ Json TableModel::required_template() const {
         switch (col.spec.type) {
             case TableColumnType::Int:
             case TableColumnType::Number:
-                out[col.name] = col.spec.min ? *col.spec.min : (col.spec.max && *col.spec.max < 0 ? *col.spec.max : 0.0);
+                out[col.name] =
+                    col.spec.min ? *col.spec.min : (col.spec.max && *col.spec.max < 0 ? *col.spec.max : 0.0);
                 if (col.spec.type == TableColumnType::Int) out[col.name] = std::int64_t(out[col.name].get<double>());
                 break;
             case TableColumnType::Text: out[col.name] = ""; break;
@@ -685,7 +708,8 @@ Json TableModel::required_template() const {
 std::string TableModel::suggest_row_id(const std::string& base) const {
     std::string clean;
     for (char c : base)
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') clean += c;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+            clean += c;
     if (clean.empty()) clean = "row";
     if (!doc_ || doc_->row_index(clean) < 0) return clean;
     for (int n = 2;; ++n) {
@@ -696,7 +720,8 @@ std::string TableModel::suggest_row_id(const std::string& base) const {
 
 std::string TableModel::localization_key(int row, int column, int element) const {
     if (!doc_ || row < 0 || row >= rows() || column < 0 || column >= columns()) return {};
-    return table_text_key(doc_->name, doc_->rows[std::size_t(row)].id, doc_->columns[std::size_t(column)].name, element);
+    return table_text_key(doc_->name, doc_->rows[std::size_t(row)].id, doc_->columns[std::size_t(column)].name,
+                          element);
 }
 
 }  // namespace fa::editor

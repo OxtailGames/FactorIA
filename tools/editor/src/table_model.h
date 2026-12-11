@@ -37,9 +37,9 @@ struct TableSortKey {
 };
 
 struct TableFilter {
-    std::string text;                                    // every cell's text and the id contain it (case ignored)
-    std::map<std::string, std::string> columns;          // column name -> the value its cell must show (see matches())
-    bool problemsOnly = false;                           // only rows with a mark (error or warning)
+    std::string text;                            // every cell's text and the id contain it (case ignored)
+    std::map<std::string, std::string> columns;  // column name -> the value its cell must show (see matches())
+    bool problemsOnly = false;                   // only rows with a mark (error or warning)
     bool empty() const { return text.empty() && columns.empty() && !problemsOnly; }
 };
 
@@ -66,8 +66,8 @@ public:
     bool loaded() const { return doc_ != nullptr; }
     const TableDoc& doc() const { return *doc_; }
     const std::vector<TableIssue>& load_issues() const { return loadIssues_; }
-    const Json& json() const { return json_; }                    // the file as written (null when it did not parse)
-    Json column_json(int column) const;                           // the column as written in the file (null when unknown)
+    const Json& json() const { return json_; }  // the file as written (null when it did not parse)
+    Json column_json(int column) const;         // the column as written in the file (null when unknown)
     // The state of the file on disk the document came from (`fingerprint`: size and modification time as the caller likes), and
     // whether `text` is the same text as the one loaded (a reload that changes nothing keeps everything as it is).
     void set_fingerprint(std::string fingerprint) { fingerprint_ = std::move(fingerprint); }
@@ -105,8 +105,9 @@ public:
     void add_cell_error(int row, int column, std::string message, std::string hint = {});
     // The marks of a cell, errors first; empty when there is none.
     std::vector<TableMark> marks(int row, int column) const;
-    const TableMark* first_mark(int row, int column) const;  // the first of marks() or null; valid until the next change
-    bool row_has_problem(int row) const;                     // any mark of any cell of the row, or of the row itself
+    const TableMark* first_mark(int row,
+                                int column) const;  // the first of marks() or null; valid until the next change
+    bool row_has_problem(int row) const;            // any mark of any cell of the row, or of the row itself
     const std::vector<TableMark>& table_marks() const { return tableMarks_; }  // not about one row
     int error_count() const { return errors_; }
     int warning_count() const { return warnings_; }
@@ -218,6 +219,9 @@ std::string table_rgba_to_color(const float rgba[4], bool alpha);
 // The settings to send to data.set_column to turn the column `before` into `after` (both as in the file, the name left out): every
 // key whose value differs, and null for a key `after` no longer has (data.set_column removes a setting set to null).
 Json table_column_spec_diff(const Json& before, const Json& after);
+// What data.set_column gets for an edited column: the changed settings only, except when the `type` changes. A column of another type
+// keeps only its name, doc, required, unique and localized, so then every setting of `after` (but the name) is sent.
+Json table_column_edit_spec(const Json& before, const Json& after);
 
 // The text of a JSON cell as the table shows it (the model's cell_text for a value without a column).
 std::string table_value_text(const Json& value);
