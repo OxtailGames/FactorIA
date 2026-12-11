@@ -306,7 +306,11 @@ public:
     bool dirty() const { return dirty_ || cells_.any_dirty(); }
     // Unsaved edits (scene or cells), or a Terrain has samples, holes or splat weights not written yet (they are not in the scene file):
     // what closing, reloading and opening another scene ask about.
-    bool has_unsaved_work();        // dirty() or has_unsaved_terrain()
+    void save_focused_document();  // Ctrl+S and File > Save: the focused document panel saves its file, else the scene
+    bool
+    has_unsaved_work();  // the scene, terrain data or a dialogue buffer not written yet (what the quit dialog asks about)
+    bool has_unsaved_scene();       // dirty() or has_unsaved_terrain(): what a scene reload, switch or export concerns
+    bool has_unsaved_dialogue();    // the Dialogue panel's buffer has edits that are not saved
     bool has_unsaved_terrain();     // a Terrain has samples, holes or splat weights not written yet
     void forget_unsaved_terrain();  // "Discard and quit": the terrains count as written, so closing does not ask again
     void undo();
@@ -587,6 +591,7 @@ public:
     void draw_dialogue_toolbar();
     void draw_dialogue_text(ImVec2 size);
     void draw_dialogue_side(ImVec2 size);
+    void draw_dialogue_project_ask();  // the question before a project switch drops a dialogue buffer with edits
     void draw_dialogue_status();
     bool open_dialogue_document(
         const std::string& rel);  // *.dialogue; shows the panel, asks first when the open file has edits

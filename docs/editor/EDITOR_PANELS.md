@@ -333,16 +333,21 @@ first time.
   every text that has none; it saves first, and is off while the file has errors) and **Write ids on save**.
 - **Saving.** Save runs `dialogue.restore` with the whole text, then, when Write ids on save is on and the file has no errors, `dialogue.fix_ids`: the
   same calls the Console, the AI and MCP make. A byte-order mark and CRLF line ends the file had are written back exactly (a file that mixes LF and CRLF
-  is written with the first kind, and the panel says so). Save and Fix ids are ONE step of the editor's own undo stack (Edit > Undo, a `$dialogue`
+  is written with the first kind, even when you did not edit it, and the panel says so). Save and Fix ids are ONE step of the editor's own undo stack (Edit > Undo, a `$dialogue`
   step that puts the whole file back); a typed edit is not a step of that stack until it is saved.
 - **The file changes on disk.** The panel looks at the file twice a second. With no unsaved edits it takes the new text; with edits it keeps them and
   shows "This file changed on disk while you were editing it" with **Reload from disk** (drops your edits) and **Keep mine** (your next Save writes over
   the file). A deleted file is noted and Save writes it again. Undoing a Save while the buffer has edits raises the same question.
 
-Closing the editor with unsaved text does not ask (the other file panels do not either): Save first.
+Unsaved text is not lost silently: closing the editor asks (the "Unsaved changes" window names the dialogue and its Save and quit saves it, Discard
+and quit drops it), and so does a switch to another project or the welcome screen (Save and continue, Discard and continue, Cancel). Opening the
+file that is already open with edits keeps the edits. Ctrl+S (File > Save Scene, which on a Mac is Cmd+S) saves the dialogue while the panel has the
+keyboard and the scene otherwise.
 
 **Autotest.** Section D3 of `fa_editor_autotest` writes a `.dialogue` with a byte-order mark and CRLF line ends and one text without an id, opens it in the
 panel (nodes in the outline, no errors), clicks the node name of a line (the cursor lands on that line and column), types a letter in front of it (the error
 mark appears on that line and column after the typing stops, nothing is written and no undo step is added), takes it back with Backspace, checks that Tab
 inserts four spaces, saves (the id is written, the bytes keep their mark and CRLF, one undo step that undo and redo reverse byte for byte), changes the
-file on disk (a clean buffer reloads; an edited one raises the question and Reload from disk takes the file's text), and makes a file with New.
+file on disk (a clean buffer reloads; an edited one raises the question: Reload from disk takes the file's text, Keep mine keeps the edits),
+opens the open file again with edits (they stay), holds a project switch while the buffer has edits and cancels it, saves with Ctrl+S in the text (one undo step, the scene
+untouched), deletes the file (Save writes it again), saves a file that mixes LF and CRLF without an edit (one kind of line end afterwards), and makes a file with New.

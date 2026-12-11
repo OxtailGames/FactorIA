@@ -11,22 +11,21 @@ using namespace fa::editor;
 
 namespace {
 
-const char* kSample =
-    "// The elder.\n"
-    "@start greeting\n"
-    "@speakers elder, player\n"
-    "@var gold = 10\n"
-    "\n"
-    "== greeting #mood:calm\n"
-    "elder: Hello {gold} coins. #id:a1f3c9\n"
-    "* [if $gold > 5] Buy a map #id:b2b2b2\n"
-    "    -> shop\n"
-    "* Goodbye #id:b3b3b3\n"
-    "    -> end\n"
-    "\n"
-    "== shop\n"
-    "elder: Nice. #id:c3c3c3\n"
-    "-> greeting\n";
+const char* kSample = "// The elder.\n"
+                      "@start greeting\n"
+                      "@speakers elder, player\n"
+                      "@var gold = 10\n"
+                      "\n"
+                      "== greeting #mood:calm\n"
+                      "elder: Hello {gold} coins. #id:a1f3c9\n"
+                      "* [if $gold > 5] Buy a map #id:b2b2b2\n"
+                      "    -> shop\n"
+                      "* Goodbye #id:b3b3b3\n"
+                      "    -> end\n"
+                      "\n"
+                      "== shop\n"
+                      "elder: Nice. #id:c3c3c3\n"
+                      "-> greeting\n";
 
 std::string replace_first(std::string text, const std::string& from, const std::string& to) {
     const std::size_t at = text.find(from);
@@ -43,7 +42,8 @@ std::string with_crlf(const std::string& text) {
     return out;
 }
 
-bool has_kind(const std::vector<DialogueSpan>& spans, DialogueSpanKind kind, std::string_view line, std::string_view text) {
+bool has_kind(const std::vector<DialogueSpan>& spans, DialogueSpanKind kind, std::string_view line,
+              std::string_view text) {
     for (const DialogueSpan& s : spans)
         if (s.kind == kind && line.substr(std::size_t(s.begin), std::size_t(s.end - s.begin)) == text) return true;
     return false;
@@ -127,6 +127,15 @@ TEST_CASE("dialogue model: an issue is a mark on its line and column") {
     CHECK(errors == 0);
     m.issue_counts(6, 11, &errors, &warnings);
     CHECK(errors == 1);
+    // the same per node, counted once per parse: the error is in the first node
+    REQUIRE(m.doc().nodes.size() == 2);
+    m.node_counts(0, &errors, &warnings);
+    CHECK(errors == 1);
+    m.node_counts(1, &errors, &warnings);
+    CHECK(errors == 0);
+    m.node_counts(7, &errors, &warnings);  // past the end: nothing
+    CHECK(errors == 0);
+    CHECK(warnings == 0);
 }
 
 TEST_CASE("dialogue model: texts without an id are warnings that fix_ids answers") {

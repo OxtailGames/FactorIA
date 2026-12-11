@@ -63,8 +63,8 @@ void lex_expr(SpanOut& out, std::string_view line, int from, int to) {
             i = j;
         } else if (std::isdigit(static_cast<unsigned char>(c)) != 0) {
             int j = i;
-            while (j < to && (std::isdigit(static_cast<unsigned char>(line[std::size_t(j)])) != 0 ||
-                              line[std::size_t(j)] == '.'))
+            while (j < to &&
+                   (std::isdigit(static_cast<unsigned char>(line[std::size_t(j)])) != 0 || line[std::size_t(j)] == '.'))
                 ++j;
             out.add(i, j, DialogueSpanKind::Number);
             i = j;
@@ -235,15 +235,16 @@ std::vector<DialogueSpan> dialogue_highlight_line(std::string_view line) {
     }
     int w = ind;
     while (w < n && name_char(line[std::size_t(w)])) ++w;
-    if (w > ind && w < n && line[std::size_t(w)] == ':') {  // `name: text`: a word directly followed by a colon is a speaker
+    if (w > ind && w < n &&
+        line[std::size_t(w)] == ':') {  // `name: text`: a word directly followed by a colon is a speaker
         out.add(ind, w + 1, DialogueSpanKind::Speaker);
         lex_text(out, line, w + 1, n);
         return out.finish(n);
     }
     const std::string_view word = line.substr(std::size_t(ind), std::size_t(w - ind));
     const bool wordEnds = w >= n || space_char(line[std::size_t(w)]);
-    if (wordEnds && (word == "if" || word == "elif" || word == "else" || word == "end" || word == "set" ||
-                     word == "call")) {
+    if (wordEnds &&
+        (word == "if" || word == "elif" || word == "else" || word == "end" || word == "set" || word == "call")) {
         out.add(ind, w, DialogueSpanKind::Keyword);
         if (word == "call") {
             const int k = skip_spaces(line, w, n);
@@ -365,8 +366,24 @@ void DialogueModel::reparse() {
         const int line = std::clamp(i.line, 1, line_count());
         issuesByLine_[std::size_t(line)].push_back(int(k));
     }
+    nodeCounts_.assign(parse_.doc.nodes.size(), {0, 0});
+    for (std::size_t n = 0; n < parse_.doc.nodes.size(); ++n) {
+        const DialogueNode& node = parse_.doc.nodes[n];
+        const int first = std::clamp(node.line, 1, line_count());
+        const int last = std::clamp(std::max(node.line, node.endLine), first, line_count());
+        for (int line = first; line <= last; ++line)
+            for (int k : issuesByLine_[std::size_t(line)])
+                (issues_[std::size_t(k)].severity == DialogueSeverity::Error ? nodeCounts_[n].first
+                                                                             : nodeCounts_[n].second) += 1;
+    }
     parsedRevision_ = revision_;
     ++parseCount_;
+}
+
+void DialogueModel::node_counts(std::size_t index, int* errors, int* warnings) const {
+    const bool in = index < nodeCounts_.size();
+    if (errors) *errors = in ? nodeCounts_[index].first : 0;
+    if (warnings) *warnings = in ? nodeCounts_[index].second : 0;
 }
 
 const std::vector<int>& DialogueModel::issues_on_line(int line) const {

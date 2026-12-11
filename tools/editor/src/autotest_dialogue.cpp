@@ -48,23 +48,22 @@ void Editor::at_section_D3(AtScript& at) {
         return n;
     };
 
-    const std::string sample =
-        "\xEF\xBB\xBF"
-        "// The elder.\r\n"
-        "@start greeting\r\n"
-        "@speakers elder, player\r\n"
-        "@var gold = 10\r\n"
-        "\r\n"
-        "== greeting #mood:calm\r\n"
-        "elder: Hello {gold} coins. #id:a1f3c9\r\n"
-        "* [if $gold > 5] Buy a map #id:b2b2b2\r\n"
-        "    -> shop\r\n"
-        "* Goodbye #id:b3b3b3\r\n"
-        "    -> end\r\n"
-        "\r\n"
-        "== shop\r\n"
-        "elder: Nice.\r\n"
-        "-> greeting\r\n";
+    const std::string sample = "\xEF\xBB\xBF"
+                               "// The elder.\r\n"
+                               "@start greeting\r\n"
+                               "@speakers elder, player\r\n"
+                               "@var gold = 10\r\n"
+                               "\r\n"
+                               "== greeting #mood:calm\r\n"
+                               "elder: Hello {gold} coins. #id:a1f3c9\r\n"
+                               "* [if $gold > 5] Buy a map #id:b2b2b2\r\n"
+                               "    -> shop\r\n"
+                               "* Goodbye #id:b3b3b3\r\n"
+                               "    -> end\r\n"
+                               "\r\n"
+                               "== shop\r\n"
+                               "elder: Nice.\r\n"
+                               "-> greeting\r\n";
 
     step(2, [this, d, project_file, rel, sample] {
         stop();
@@ -89,7 +88,8 @@ void Editor::at_section_D3(AtScript& at) {
     });
     wait_until([this] { return at_visible("dlg:new") && panel_floating("Dialogue"); });
     step(2, [this, rel] {
-        at_check(at_visible("dlg:open") && at_visible("dlg:save"), "the Dialogue panel has its file list and Save button");
+        at_check(at_visible("dlg:open") && at_visible("dlg:save"),
+                 "the Dialogue panel has its file list and Save button");
         at_check(!dialogue_.model.is_open(), "no dialogue is open yet");
         at_check(open_dialogue_document(rel), "open_dialogue_document opens " + rel);
     });
@@ -127,8 +127,8 @@ void Editor::at_section_D3(AtScript& at) {
     wait_until([this] { return dialogue_.active; });
     step(3, [this] {
         at_check(dialogue_.cursorLine == 9 && dialogue_.cursorColumn == 8,
-                 "a click on the node name of line 9 puts the cursor at 9:8 (it is " + std::to_string(dialogue_.cursorLine) +
-                     ":" + std::to_string(dialogue_.cursorColumn) + ")");
+                 "a click on the node name of line 9 puts the cursor at 9:8 (it is " +
+                     std::to_string(dialogue_.cursorLine) + ":" + std::to_string(dialogue_.cursorColumn) + ")");
     });
     // ---- typing a letter in front of the name makes it unknown: an error mark appears once the typing stops, on that line
     step(2, [this] { inject_char('p'); });
@@ -192,7 +192,7 @@ void Editor::at_section_D3(AtScript& at) {
         at_check(read_file(project_file(rel)) == d->saved, "redo writes the id again, byte for byte");
     });
     // ---- the file changes on disk: a buffer without edits takes it
-    step(2, [this, d, project_file, rel] {
+    step(2, [d, project_file, rel] {
         std::string other = d->saved;
         const std::size_t at = other.find("Goodbye");
         other.replace(at, 7, "Farewell");
@@ -200,7 +200,8 @@ void Editor::at_section_D3(AtScript& at) {
     });
     wait_until([this] { return dialogue_.model.text().find("Farewell") != std::string::npos; });
     step(3, [this] {
-        at_check(!dialogue_.model.dirty() && !dialogue_.model.conflict(), "a file changed on disk is reloaded when there are no edits");
+        at_check(!dialogue_.model.dirty() && !dialogue_.model.conflict(),
+                 "a file changed on disk is reloaded when there are no edits");
     });
     // ...and asks when there are: type, change the file again
     step(2, [this] { dialogue_jump(1, 1); });
@@ -216,24 +217,139 @@ void Editor::at_section_D3(AtScript& at) {
     wait_until([this] { return dialogue_.model.conflict(); });
     step(3, [this] {
         at_check(dialogue_.model.text().compare(0, 1, "x") == 0, "the edits are kept when the file changed under them");
-        at_check(at_visible("dlg:conflict:reload") && at_visible("dlg:conflict:keep"), "...and the panel offers to reload or keep");
+        at_check(at_visible("dlg:conflict:reload") && at_visible("dlg:conflict:keep"),
+                 "...and the panel offers to reload or keep");
     });
     click_widget("dlg:conflict:reload");
     wait_until([this] { return !dialogue_.model.conflict(); });
     step(3, [this] {
-        at_check(dialogue_.model.text().find("Bye") != std::string::npos && dialogue_.model.text().compare(0, 1, "x") != 0,
+        at_check(dialogue_.model.text().find("Bye") != std::string::npos &&
+                     dialogue_.model.text().compare(0, 1, "x") != 0,
                  "Reload from disk takes the file's text and drops the edits");
         at_check(!dialogue_.model.dirty(), "...and the buffer is clean");
+    });
+    // ---- Keep mine: the file changes under edits, the answer keeps them and the next Save writes them over the file
+    step(2, [this] { dialogue_jump(1, 1); });
+    wait_until([this] { return !dialogue_.jumpLine && dialogue_.active; });
+    step(2, [this] { inject_char('x'); });
+    step(2, [project_file, rel] {
+        std::string other = read_file(project_file(rel));
+        const std::size_t at = other.find("Bye");
+        other.replace(at, 3, "Cya");
+        write_file(project_file(rel), other);
+    });
+    wait_until([this] { return dialogue_.model.conflict(); });
+    click_widget("dlg:conflict:keep");
+    wait_until([this] { return !dialogue_.model.conflict(); });
+    step(3, [this] {
+        at_check(dialogue_.model.dirty() && dialogue_.model.text().compare(0, 1, "x") == 0,
+                 "Keep mine keeps the edits");
+        at_check(!at_visible("dlg:conflict:keep"), "...and the question goes away");
+    });
+    // ---- opening the file that is already open with edits does nothing: the edits are not read away
+    step(3, [this, rel] {
+        at_check(open_dialogue_document(rel), "opening the open file again answers true");
+        at_check(dialogue_.model.dirty() && dialogue_.model.text().compare(0, 1, "x") == 0,
+                 "...and keeps the edits of the buffer (no question, no reload)");
+        at_check(has_unsaved_dialogue() && has_unsaved_work() && !has_unsaved_scene(),
+                 "an edited dialogue counts as unsaved work (what the quit dialog asks about), the scene does not");
+    });
+    // ---- a project switch waits for an answer while the buffer has edits
+    step(2, [this] { pendingOpen_ = projectDir_; });
+    wait_until([this] { return at_visible("dlg:project:cancel"); });
+    step(3, [this] {
+        at_check(!pendingOpen_.empty() && dialogue_.model.is_open() && dialogue_.model.dirty(),
+                 "a project switch with dialogue edits waits for an answer and keeps the buffer");
+        at_check(at_visible("dlg:project:save") && at_visible("dlg:project:discard"),
+                 "...offering Save, Discard and Cancel");
+    });
+    click_widget("dlg:project:cancel");
+    wait_until([this] { return pendingOpen_.empty(); });
+    step(3, [this] {
+        at_check(dialogue_.model.is_open() && dialogue_.model.dirty(), "Cancel drops the switch and keeps the edits");
+    });
+    // ---- Ctrl+S in the text saves the dialogue, not the scene (Cmd+S on a Mac)
+    step(2, [this] { dialogue_jump(1, 1); });
+    wait_until([this] { return !dialogue_.jumpLine && dialogue_.active; });
+    step(2, [this, d] {
+        d->undo = undo_depth();
+#if defined(__APPLE__)
+        atMods_ = SAPP_MODIFIER_SUPER;  // Dear ImGui swaps Cmd and Ctrl on macOS
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_SUPER);
+#else
+        atMods_ = SAPP_MODIFIER_CTRL;
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_CONTROL);
+#endif
+    });
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_S); });
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_S); });
+    step(2, [this] {
+#if defined(__APPLE__)
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
+#else
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_CONTROL);
+#endif
+        atMods_ = 0;
+    });
+    wait_until([this] { return !dialogue_.model.dirty(); });
+    step(3, [this, d, project_file, rel] {
+        const std::string now = read_file(project_file(rel));
+        at_check(now.compare(0, 4,
+                             "\xEF\xBB\xBF"
+                             "x") == 0 &&
+                     now.find("Bye") != std::string::npos && now.find("Cya") == std::string::npos,
+                 "Ctrl+S in the text wrote the buffer over the changed file, with its byte-order mark");
+        at_check(undo_depth() == d->undo + 1 && !dirty_, "...as one undo step, and the scene was not saved");
+    });
+    // ---- the file is deleted on disk: the panel says so, and Save writes it again
+    step(2, [project_file, rel] {
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::path(project_file(rel)), ec);
+    });
+    wait_until([this] { return dialogue_.model.missing(); });
+    step(3, [this] {
+        at_check(dialogue_.model.is_open() && !dialogue_.model.dirty(),
+                 "a file deleted on disk is noted and the buffer stays open");
+    });
+    click_widget("dlg:save");
+    wait_until([this] { return !dialogue_.model.missing(); });
+    step(3, [this, project_file, rel] {
+        const std::string now = read_file(project_file(rel));
+        at_check(now.compare(0, 4,
+                             "\xEF\xBB\xBF"
+                             "x") == 0 &&
+                     !dialogue_.model.dirty(),
+                 "Save writes a deleted file again from the buffer");
+    });
+    // ---- a file that mixes LF and CRLF is written with one kind on Save, without any edit
+    step(2, [project_file, rel] {
+        std::string other = read_file(project_file(rel));
+        const std::size_t at = other.find("@start greeting\r\n");
+        other.replace(at, 17, "@start greeting\n");
+        write_file(project_file(rel), other);
+    });
+    wait_until([this] { return dialogue_.model.mixed_line_ends(); });
+    step(3,
+         [this] { at_check(!dialogue_.model.dirty(), "a file with mixed line ends is noted (and is not modified)"); });
+    click_widget("dlg:save");
+    wait_until([this] { return !dialogue_.model.mixed_line_ends(); });
+    step(3, [this, project_file, rel, count_of] {
+        const std::string now = read_file(project_file(rel));
+        at_check(count_of(now, "\r\n") == count_of(now, "\n") && count_of(now, "\n") > 10,
+                 "Save writes the unedited mixed file with CRLF on every line");
     });
     // ---- the New popup makes a file and opens it
     step(2, [this] { dialogue_.newName = "guard"; });
     click_widget("dlg:new");
     wait_until([this] { return at_visible("dlg:new:create"); });
     click_widget("dlg:new:create");
-    wait_until([this] { return dialogue_.model.is_open() && dialogue_.model.path() == "assets/dialogue/guard.dialogue"; });
+    wait_until(
+        [this] { return dialogue_.model.is_open() && dialogue_.model.path() == "assets/dialogue/guard.dialogue"; });
     step(3, [this, project_file] {
-        at_check(std::filesystem::exists(std::filesystem::path(project_file("assets/dialogue/guard.dialogue"))), "New wrote the file");
-        at_check(dialogue_.model.errors() == 0 && dialogue_.model.doc().nodes.size() == 1, "...with one node and no errors");
+        at_check(std::filesystem::exists(std::filesystem::path(project_file("assets/dialogue/guard.dialogue"))),
+                 "New wrote the file");
+        at_check(dialogue_.model.errors() == 0 && dialogue_.model.doc().nodes.size() == 1,
+                 "...with one node and no errors");
     });
     // ---- clean up: the panel closes, its file and the two files are gone
     step(2, [this, project_file, rel] {

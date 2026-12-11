@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -57,7 +58,7 @@ int dialogue_column_to_byte(std::string_view line, int column);
 // ---------------------------------------------------------------------------------------------------------------- the model --
 // What disk_changed() did with the bytes the file has now.
 enum class DialogueDisk {
-    Same,      // the file is what the panel loaded or saved (or the user chose to keep their edits over this very content)
+    Same,  // the file is what the panel loaded or saved (or the user chose to keep their edits over this very content)
     Reloaded,  // the file changed and the panel had no edits: the buffer is the new text
     Conflict,  // the file changed and the panel has edits: nothing was touched, conflict() is true until the user chooses
 };
@@ -80,8 +81,8 @@ public:
     // ---- the buffer. text_ref() is what the ImGui text field edits in place; call edited() right after a frame in which it changed.
     const std::string& text() const { return text_; }
     std::string& text_ref() { return text_; }
-    void edited();                      // the buffer changed: a new revision, the quiet counter restarts, dirty is looked at again
-    void set_text(std::string text);    // replaces the buffer (not a file load): edited() included, parsed at once
+    void edited();  // the buffer changed: a new revision, the quiet counter restarts, dirty is looked at again
+    void set_text(std::string text);  // replaces the buffer (not a file load): edited() included, parsed at once
     std::uint64_t revision() const { return revision_; }
     bool dirty() const { return dirty_; }
 
@@ -104,6 +105,8 @@ public:
     const std::vector<int>& issues_on_line(int line) const;
     // Errors and warnings whose line is in [first, last].
     void issue_counts(int first, int last, int* errors, int* warnings) const;
+    // Errors and warnings inside node `index` of doc().nodes, counted once per parse (the Nodes list reads it every frame).
+    void node_counts(std::size_t index, int* errors, int* warnings) const;
     // The node whose lines (header to endLine) contain `line` (1-based) or nullptr (a line before the first node).
     const DialogueNode* node_at_line(int line) const;
 
@@ -138,7 +141,8 @@ public:
     bool crlf() const { return crlf_; }
 
 private:
-    void load(std::string_view raw);  // splits the mark and the line ends off raw, makes it the buffer and the saved copy
+    void
+    load(std::string_view raw);  // splits the mark and the line ends off raw, makes it the buffer and the saved copy
     void relayout();
     void reparse();
 
@@ -154,7 +158,8 @@ private:
     int idle_ = 0, parseCount_ = 0;
     DialogueParse parse_;
     std::vector<DialogueIssue> issues_;
-    std::vector<std::vector<int>> issuesByLine_;  // [line] for 1-based lines, [0] unused
+    std::vector<std::pair<int, int>> nodeCounts_;  // [node] = {errors, warnings}, parallel to doc().nodes
+    std::vector<std::vector<int>> issuesByLine_;   // [line] for 1-based lines, [0] unused
     int errors_ = 0, warnings_ = 0, missingIds_ = 0;
     std::vector<int> lineStart_;
     std::vector<std::vector<DialogueSpan>> spanCache_;

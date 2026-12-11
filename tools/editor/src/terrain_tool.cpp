@@ -175,7 +175,11 @@ bool Editor::terrain_tool_active() {
     return !e.is_null() && world().has<Terrain3D>(e);
 }
 
-bool Editor::has_unsaved_work() { return dirty() || has_unsaved_terrain(); }
+bool Editor::has_unsaved_scene() { return dirty() || has_unsaved_terrain(); }
+
+bool Editor::has_unsaved_dialogue() { return dialogue_.model.is_open() && dialogue_.model.dirty(); }
+
+bool Editor::has_unsaved_work() { return has_unsaved_scene() || has_unsaved_dialogue(); }
 
 bool Editor::has_unsaved_terrain() {
     if (!engine_) return false;

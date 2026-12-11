@@ -9,6 +9,7 @@
 // stack ({"$dialogue": dialogue.restore arguments}); typing has the text field's own undo. A file that changes on disk while the panel
 // has edits asks before anything is lost.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -25,7 +26,7 @@ namespace fa::editor {
 namespace {
 
 constexpr std::size_t kMaxFile = 2u * 1024u * 1024u;  // dialogue.restore refuses a longer text
-constexpr float kMarkerW = 16.0f;                    // the gutter's column of problem markers
+constexpr float kMarkerW = 16.0f;                     // the gutter's column of problem markers
 
 std::string normal_path(std::string p) {
     std::replace(p.begin(), p.end(), '\\', '/');
@@ -94,7 +95,8 @@ int input_callback(ImGuiInputTextCallbackData* data) {
 }
 
 // The pixel range of an issue on its line: x of its first and last character.
-void issue_x_range(const DialogueModel& m, const DialogueIssue& issue, float originX, float digitW, float* x0, float* x1) {
+void issue_x_range(const DialogueModel& m, const DialogueIssue& issue, float originX, float digitW, float* x0,
+                   float* x1) {
     const std::string_view line = m.line_view(issue.line - 1);
     const int b0 = dialogue_column_to_byte(line, issue.column);
     const int b1 = std::max(b0, dialogue_column_to_byte(line, issue.column + std::max(1, issue.length)));
@@ -139,7 +141,9 @@ bool Editor::open_dialogue_document(const std::string& rel) {
 void Editor::dialogue_request_open(const std::string& rel) {
     DialogueUi& u = dialogue_;
     const std::string path = normal_path(rel);
-    if (u.model.is_open() && u.model.dirty() && u.model.path() != path) {
+    if (u.model.is_open() && u.model.dirty() && u.model.path() == path)
+        return;  // already open with edits: reading it again would drop them
+    if (u.model.is_open() && u.model.dirty()) {
         u.pendingPath = path;
         u.pendingReload = false;
         u.askOpen = true;
@@ -235,15 +239,18 @@ bool Editor::dialogue_edit(const std::string& key, const std::vector<ModelCall>&
         }
         if (done) ++*done;
         u.lastResult = r.result;
-        if (undoArgs.is_null() && r.result.is_object() && r.result.contains("undo") && r.result["undo"].contains("args"))
-            undoArgs = r.result["undo"]["args"];  // the first call's undo holds the file as it was before the whole edit
+        if (undoArgs.is_null() && r.result.is_object() && r.result.contains("undo") &&
+            r.result["undo"].contains("args"))
+            undoArgs =
+                r.result["undo"]["args"];  // the first call's undo holds the file as it was before the whole edit
     }
     if (!undoArgs.is_null()) {
         undo_.push_back(Json::object({{"$dialogue", undoArgs}}));
         redo_.clear();
         lastEditKey_ = key;
         lastEditTime_ = time_;
-        lastEditKind_ = UndoEntry::Kind::Special;  // a dialogue entry: neither a snapshot nor a command edit merges into it
+        lastEditKind_ =
+            UndoEntry::Kind::Special;  // a dialogue entry: neither a snapshot nor a command edit merges into it
     }
     if (!problem.empty()) return fail(problem);
     u.error.clear();
@@ -264,7 +271,7 @@ bool Editor::dialogue_save(bool writeIds) {
         return false;
     }
     std::vector<ModelCall> calls;
-    const bool write = m.dirty() || m.missing();
+    const bool write = m.dirty() || m.missing() || m.mixed_line_ends();  // mixed line ends are written back as one kind
     if (write) calls.push_back({"dialogue.restore", Json::object({{"path", m.path()}, {"text", raw}})});
     const bool ids = writeIds && m.errors() == 0 && m.missing_ids() > 0;
     if (ids) calls.push_back({"dialogue.fix_ids", Json::object({{"path", m.path()}})});
@@ -327,7 +334,8 @@ bool Editor::dialogue_new(const std::string& name, const std::string& speakers) 
     for (char c : name)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) plain = false;
     if (!plain) {
-        u.error = "A dialogue name is letters, digits, '_' and '-' (it becomes assets/dialogue/<name>.dialogue and the stem of its text keys).";
+        u.error = "A dialogue name is letters, digits, '_' and '-' (it becomes assets/dialogue/<name>.dialogue and the "
+                  "stem of its text keys).";
         return false;
     }
     Json names = Json::array();
@@ -378,7 +386,8 @@ void Editor::dialogue_apply_undo(const Json& entry, bool forward) {
         if (!u.model.is_open() || !u.model.dirty())
             dialogue_load(path);
         else
-            notify(std::string(forward ? "Redid" : "Undid") + " a change of " + path + " (the open file has edits, so it was not switched).");
+            notify(std::string(forward ? "Redid" : "Undid") + " a change of " + path +
+                   " (the open file has edits, so it was not switched).");
     }
     project_files_changed();
 }
@@ -430,11 +439,12 @@ void Editor::draw_dialogue_panel() {
     if (m.is_open() && m.missing())
         ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "The file is no longer on disk. Save writes it again.");
     if (m.is_open() && m.mixed_line_ends())
-        ImGui::TextDisabled("This file mixes LF and CRLF line ends: Save writes them all as %s.", m.crlf() ? "CRLF" : "LF");
+        ImGui::TextDisabled("This file mixes LF and CRLF line ends: Save writes them all as %s.",
+                            m.crlf() ? "CRLF" : "LF");
     if (!m.is_open()) {
-        ImGui::TextWrapped(
-            "Pick a dialogue file above, press New to make one (assets/dialogue/<name>.dialogue), or double click a *.dialogue "
-            "in the Project panel. The format is in the dialogue guide (factoria docs DIALOGUE).");
+        ImGui::TextWrapped("Pick a dialogue file above, press New to make one (assets/dialogue/<name>.dialogue), or "
+                           "double click a *.dialogue "
+                           "in the Project panel. The format is in the dialogue guide (factoria docs DIALOGUE).");
     } else {
         const float statusH = ImGui::GetFrameHeightWithSpacing();
         const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -494,6 +504,39 @@ void Editor::draw_dialogue_panel() {
     ImGui::End();
 }
 
+// A project switch (or a close to the welcome screen) builds a new engine and drops the buffer: with edits it waits for this answer.
+void Editor::draw_dialogue_project_ask() {
+    const bool waiting = (!pendingOpen_.empty() || pendingWelcome_) && has_unsaved_dialogue();
+    if (waiting) ImGui::OpenPopup("Unsaved dialogue##project");
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("Unsaved dialogue##project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (!waiting) {  // answered some other way (the buffer was saved or the switch dropped)
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    ImGui::TextWrapped("%s has changes that are not saved. The project is about to close.",
+                       dialogue_.model.path().c_str());
+    if (ImGui::Button("Save and continue")) {
+        if (dialogue_save(dialogue_.writeIds)) ImGui::CloseCurrentPopup();  // the next frame switches
+    }
+    at_track("dlg:project:save");
+    ImGui::SameLine();
+    if (ImGui::Button("Discard and continue")) {
+        dialogue_ = DialogueUi{};
+        ImGui::CloseCurrentPopup();
+    }
+    at_track("dlg:project:discard");
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        pendingOpen_.clear();
+        pendingWelcome_ = false;
+        ImGui::CloseCurrentPopup();
+    }
+    at_track("dlg:project:cancel");
+    ImGui::EndPopup();
+}
+
 void Editor::draw_dialogue_toolbar() {
     DialogueUi& u = dialogue_;
     DialogueModel& m = u.model;
@@ -517,7 +560,8 @@ void Editor::draw_dialogue_toolbar() {
     flow(button_width("New"));
     if (ImGui::Button("New")) ImGui::OpenPopup("##dlgnew");
     at_track("dlg:new");
-    ImGui::SetItemTooltip("dialogue.create: a new assets/dialogue/<name>.dialogue with a start node that ends the conversation");
+    ImGui::SetItemTooltip(
+        "dialogue.create: a new assets/dialogue/<name>.dialogue with a start node that ends the conversation");
     if (ImGui::BeginPopup("##dlgnew")) {
         ImGui::TextDisabled("New dialogue");
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -527,7 +571,8 @@ void Editor::draw_dialogue_toolbar() {
         ImGui::SetNextItemWidth(220);
         ImGui::InputText("speakers", &u.newSpeakers);
         at_track("dlg:new:speakers");
-        ImGui::SetItemTooltip("The names a line may start with, separated by commas (written as @speakers). Empty accepts any speaker.");
+        ImGui::SetItemTooltip(
+            "The names a line may start with, separated by commas (written as @speakers). Empty accepts any speaker.");
         if (ImGui::Button("Create")) {
             if (dialogue_new(u.newName, u.newSpeakers)) ImGui::CloseCurrentPopup();
         }
@@ -539,9 +584,10 @@ void Editor::draw_dialogue_toolbar() {
     flow(button_width("Save"));
     if (ImGui::Button("Save")) dialogue_save(u.writeIds);
     at_track("dlg:save");
-    ImGui::SetItemTooltip(
-        "dialogue.restore: writes the text with the byte-order mark and line ends the file had; then dialogue.fix_ids writes the ids "
-        "of the texts that have none when \"Write ids on save\" is on and the file has no errors (Ctrl+S in the text does the same)");
+    ImGui::SetItemTooltip("dialogue.restore: writes the text with the byte-order mark and line ends the file had; then "
+                          "dialogue.fix_ids writes the ids "
+                          "of the texts that have none when \"Write ids on save\" is on and the file has no errors "
+                          "(Ctrl+S in the text does the same)");
     flow(button_width("Reload"));
     if (ImGui::Button("Reload")) {
         if (m.dirty()) {
@@ -558,9 +604,9 @@ void Editor::draw_dialogue_toolbar() {
     if (ImGui::Button("Fix ids")) dialogue_fix_ids();
     ImGui::EndDisabled();
     at_track("dlg:fixids");
-    ImGui::SetItemTooltip(
-        "dialogue.fix_ids: appends ` #id:<id>` to every text that has none (the key of its translation and recording), saving the file "
-        "first. Disabled while the file has errors.");
+    ImGui::SetItemTooltip("dialogue.fix_ids: appends ` #id:<id>` to every text that has none (the key of its "
+                          "translation and recording), saving the file "
+                          "first. Disabled while the file has errors.");
     flow(check_width("Write ids on save"));
     ImGui::Checkbox("Write ids on save", &u.writeIds);
     at_track("dlg:writeids");
@@ -574,20 +620,21 @@ void Editor::draw_dialogue_status() {
     ImGui::TextDisabled("Ln %d, Col %d", u.cursorLine, u.cursorColumn);
     ImGui::SameLine();
     if (m.errors() > 0)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(severity_color(DialogueSeverity::Error)), "%d error%s", m.errors(),
-                           m.errors() == 1 ? "" : "s");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(severity_color(DialogueSeverity::Error)), "%d error%s",
+                           m.errors(), m.errors() == 1 ? "" : "s");
     else
         ImGui::TextDisabled("no errors");
     ImGui::SameLine();
     if (m.warnings() > 0)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(severity_color(DialogueSeverity::Warning)), "%d warning%s", m.warnings(),
-                           m.warnings() == 1 ? "" : "s");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(severity_color(DialogueSeverity::Warning)), "%d warning%s",
+                           m.warnings(), m.warnings() == 1 ? "" : "s");
     if (m.stale()) {
         ImGui::SameLine();
         ImGui::TextDisabled("checking...");
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s%s%s", m.dirty() ? "modified" : "saved", m.has_bom() ? ", BOM" : "", m.crlf() ? ", CRLF" : "");
+    ImGui::TextDisabled("%s%s%s", m.dirty() ? "modified" : "saved", m.has_bom() ? ", BOM" : "",
+                        m.crlf() ? ", CRLF" : "");
     if (!u.note.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("- %s", u.note.c_str());
@@ -634,7 +681,8 @@ void Editor::draw_dialogue_text(ImVec2 size) {
     if (u.active && st) {
         m.position_of(st->GetCursorPos(), &u.cursorLine, &u.cursorColumn);
         const ImGuiIO& io = ImGui::GetIO();
-        if (io.KeyCtrl && !nativeMenu_ && ImGui::IsKeyPressed(ImGuiKey_S, false)) dialogue_save(u.writeIds);  // the global Ctrl+S ignores a text field
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
+            dialogue_save(u.writeIds);  // the global Ctrl+S ignores a text field
     }
     if (u.jumpLine > 0) {
         if (st && u.active) {
@@ -691,7 +739,8 @@ void Editor::draw_dialogue_text(ImVec2 size) {
             const float yb = oy + float(i + 1) * lineH - 2.0f;
             zig.clear();
             int step = 0;
-            for (float x = x0; x < x1 + 2.0f; x += 2.0f, ++step) zig.push_back(ImVec2(std::min(x, x1), yb + ((step & 1) ? 0.0f : 2.0f)));
+            for (float x = x0; x < x1 + 2.0f; x += 2.0f, ++step)
+                zig.push_back(ImVec2(std::min(x, x1), yb + ((step & 1) ? 0.0f : 2.0f)));
             dl->AddPolyline(zig.data(), int(zig.size()), severity_color(issue.severity), ImDrawFlags_None, 1.0f);
         }
         dl->PopClipRect();
@@ -748,33 +797,42 @@ void Editor::draw_dialogue_side(ImVec2 size) {
         if (ImGui::BeginTabItem("Nodes")) {
             const std::vector<DialogueNode>& nodes = m.doc().nodes;
             if (nodes.empty()) ImGui::TextDisabled("No nodes yet. A node starts with == name.");
-            for (const DialogueNode& n : nodes) {
-                int errors = 0, warnings = 0;
-                m.issue_counts(n.line, std::max(n.line, n.endLine), &errors, &warnings);
-                const bool here = u.cursorLine >= n.line && u.cursorLine <= std::max(n.line, n.endLine);
-                if (errors > 0) ImGui::PushStyleColor(ImGuiCol_Text, severity_color(DialogueSeverity::Error));
-                if (ImGui::Selectable((n.name + "##node" + std::to_string(n.line)).c_str(), here)) dialogue_jump(n.line, 1);
-                if (errors > 0) ImGui::PopStyleColor();
-                at_track("dlg:node:" + n.name);
-                if (ImGui::BeginItemTooltip()) {
-                    ImGui::Text("Line %d to %d", n.line, std::max(n.line, n.endLine));
-                    if (errors > 0 || warnings > 0) ImGui::Text("%d error(s), %d warning(s)", errors, warnings);
-                    ImGui::EndTooltip();
+            ImGuiListClipper nodeClip;  // a long dialogue has hundreds of nodes: only the visible rows are made
+            nodeClip.Begin(int(nodes.size()));
+            while (nodeClip.Step())
+                for (int ni = nodeClip.DisplayStart; ni < nodeClip.DisplayEnd; ++ni) {
+                    const DialogueNode& n = nodes[std::size_t(ni)];
+                    int errors = 0, warnings = 0;
+                    m.node_counts(std::size_t(ni), &errors, &warnings);
+                    const bool here = u.cursorLine >= n.line && u.cursorLine <= std::max(n.line, n.endLine);
+                    if (errors > 0) ImGui::PushStyleColor(ImGuiCol_Text, severity_color(DialogueSeverity::Error));
+                    if (ImGui::Selectable((n.name + "##node" + std::to_string(n.line)).c_str(), here))
+                        dialogue_jump(n.line, 1);
+                    if (errors > 0) ImGui::PopStyleColor();
+                    at_track("dlg:node:" + n.name);
+                    if (ImGui::BeginItemTooltip()) {
+                        ImGui::Text("Line %d to %d", n.line, std::max(n.line, n.endLine));
+                        if (errors > 0 || warnings > 0) ImGui::Text("%d error(s), %d warning(s)", errors, warnings);
+                        ImGui::EndTooltip();
+                    }
                 }
-            }
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem(issuesLabel.c_str())) {
             if (m.issues().empty()) ImGui::TextDisabled("No problems.");
-            for (std::size_t k = 0; k < m.issues().size(); ++k) {
-                const DialogueIssue& i = m.issues()[k];
-                ImGui::PushStyleColor(ImGuiCol_Text, severity_color(i.severity));
-                const std::string label = std::format("{}:{}  {}##issue{}", i.line, i.column, i.message, k);
-                if (ImGui::Selectable(label.c_str(), false)) dialogue_jump(i.line, i.column);
-                ImGui::PopStyleColor();
-                at_track("dlg:issue:" + std::to_string(k));
-                if (ImGui::IsItemHovered()) issue_tooltip(i);
-            }
+            ImGuiListClipper issueClip;  // the Issues list of a big broken file has thousands of rows
+            issueClip.Begin(int(m.issues().size()));
+            while (issueClip.Step())
+                for (int ki = issueClip.DisplayStart; ki < issueClip.DisplayEnd; ++ki) {
+                    const std::size_t k = std::size_t(ki);
+                    const DialogueIssue& i = m.issues()[k];
+                    ImGui::PushStyleColor(ImGuiCol_Text, severity_color(i.severity));
+                    const std::string label = std::format("{}:{}  {}##issue{}", i.line, i.column, i.message, k);
+                    if (ImGui::Selectable(label.c_str(), false)) dialogue_jump(i.line, i.column);
+                    ImGui::PopStyleColor();
+                    at_track("dlg:issue:" + std::to_string(k));
+                    if (ImGui::IsItemHovered()) issue_tooltip(i);
+                }
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
