@@ -388,16 +388,29 @@ when such a file exists.
 
 ## 10. Commands and the editor panel
 
-Available now: `dialogue.check` (section 9), `dialogue.fix_ids {path}` and `dialogue.restore {path, text}`.
+Available now: `dialogue.check` (section 9), `dialogue.fix_ids`, `dialogue.restore`, `dialogue.create`, `dialogue.list`,
+`dialogue.set_node`, `dialogue.add_node`, `dialogue.remove_node`, `dialogue.rename_node` and `dialogue.cover`.
 
-`dialogue.fix_ids` gives every spoken line and choice text without a written id its id (section 5) by appending
-` #id:<id>` to its line, and changes nothing else: comments, blank lines, line ends and spacing stay as they are, and an
-id already written never changes. It refuses a file with errors (nothing is written) and does nothing the second time.
-The result has `assigned`, the `ids` it wrote (`line`, `id`, `text`) and `undo`: a call of `dialogue.restore` that puts the
-whole previous text back, or deletes the file when `text` is null; the result of that call carries the redo.
+Every command that writes edits the TEXT of the file: it replaces, inserts or removes whole lines (a rename changes only
+the characters of the name) and leaves the rest byte for byte: comments, blank lines, line ends (LF or CRLF) and a
+leading byte-order mark. The edited text is parsed and checked again before it is written; when it has an error the file
+did not have, nothing is written and `errors` (in the error's data) lists the issues with line and column. Every
+write is atomic and returns `undo`: a call of `dialogue.restore {path, text}` that puts the whole previous text back, or
+deletes the file when `text` is null (the undo of `dialogue.create`); the result of that call carries the redo.
 
-**Not available yet.** The commands that create a dialogue and add, change, remove and rename its nodes, and the editor panel (the text with errors under the line, the flow
-graph, a play button) are added after the runner. Until they exist a dialogue is a text file you edit with any editor.
+| Command | What |
+|---|---|
+| `dialogue.fix_ids {path}` | Appends ` #id:<id>` to every spoken line and choice text without a written id (section 5). Of each patched line it removes the spaces at its end before appending; nothing else of the line changes. Refuses a file with errors; does nothing the second time. Result: `assigned`, `ids` (`line`, `id`, `text`), `undo`. |
+| `dialogue.create {path, speakers?, start?}` | A new file with `@speakers`, `@start` (when `start` is given) and one node (`start` by default) that ends the conversation. Refuses to overwrite a file. |
+| `dialogue.list {path}` | `start`, `speakers`, `variables`, and per node: `name`, `line`..`endLine`, `tags`, `targets` (where its `->` go) and its `texts` (`id`, `key`, `kind`, `line`, `speaker`, `text`, `explicitId`). |
+| `dialogue.set_node {path, node, text}` | Replaces the lines `line`..`endLine` of one node. `text` is the whole node (starting with `== node`) or its body, which keeps the header line with its tags (the statements of a node start at column 1). Comments above the header and the rest of the file stay. Refused when the text is not exactly one node or adds an error. |
+| `dialogue.add_node {path, node, text?, after?}` | Inserts a new node after the node `after` (default: at the end of the file), with a blank line around it. Default body: `end`. |
+| `dialogue.remove_node {path, node, force?}` | Removes the node and the comments right above its header. Refuses while a `->`, a `visits("node")` or `@start` of another node names it, and lists them in `references`; `force` removes it anyway (the `->` then show as errors). |
+| `dialogue.rename_node {path, from, to}` | Renames the header and every `-> from`, `visits("from")` and `@start from` of the file. Texts without a written id have provisional ids made of the node name: run `dialogue.fix_ids` first. |
+| `dialogue.cover {session?, path?}` | Read-only. Reads `dialogueSeen` of a play session (`{"<dialogue path>": ["<line id>", ...]}`, written by the runner during `play.auto` or Play; default: the newest session that has it) and gives, per dialogue file, the number of texts, how many were `seen`, the `percent`, the `unseen` texts (`id`, `key`, `kind`, `line`, `node`, `text`), the `unseenNodes` (nodes with texts of which none was shown; a node with no text cannot be told apart) and the `staleSeen` ids the file no longer has. A project whose sessions have no `dialogueSeen` gets an error that says to run the game first. |
+
+**Not available yet.** The editor panel (the text with errors under the line, the flow graph, a play button) is added
+after the runner. Until it exists a dialogue is a text file you edit with any editor.
 
 ## 11. Limits
 
