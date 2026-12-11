@@ -2121,7 +2121,10 @@ void Editor::build_ui() {
             draw_timeline_panel();
         else if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running)
             timeline_close();  // the panel was closed: no preview, the entities go back to their rest values, no sound
-        if (showTable_) draw_table_panel();
+        if (showTable_)
+            draw_table_panel();
+        else
+            table_.pending.clear();  // edits queued before the panel was closed never run when it reopens
         if (showDialogue_) draw_dialogue_panel();
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();

@@ -212,10 +212,15 @@ void write_changes(const std::vector<Change>& changes) {
 using DocMap = std::map<std::string, std::shared_ptr<const TableDoc>>;
 
 // `others`: other files of the same command, already edited, that the check must see (data.rename_row).
-// `allowDangling`: ids whose "is not a row" problems are not refused (data.remove with force).
+// `allowDangling`: ids of rows of one table whose "is not a row" problems are not refused (data.remove with force); a row of
+// another table with the same id is not allowed to dangle.
+struct DanglingOk {
+    std::string table;
+    std::set<std::string> ids;
+};
 Change prepare(const std::string& path, const Json& edited, const TableFile* before, const Project& project,
                std::shared_ptr<const TableDoc>* docOut = nullptr, const DocMap* others = nullptr,
-               const std::set<std::string>* allowDangling = nullptr) {
+               const DanglingOk* allowDangling = nullptr) {
     std::vector<TableIssue> issues;
     auto parsed = parse_table(edited, path, &issues);
     if (!parsed.ok()) {
@@ -237,8 +242,10 @@ Change prepare(const std::string& path, const Json& edited, const TableFile* bef
         if (!known.count(issue_key(i))) {
             if (allowDangling && i.code == "unknown-row") {
                 bool dangling = false;
-                for (const std::string& id : *allowDangling)
-                    if (i.message.find("'" + id + "' is not a row of table") != std::string::npos) dangling = true;
+                for (const std::string& id : allowDangling->ids)
+                    if (i.message.find("'" + id + "' is not a row of table '" + allowDangling->table + "'") !=
+                        std::string::npos)
+                        dangling = true;
                 if (dangling) continue;
             }
             added.push_back(i);
@@ -380,6 +387,17 @@ Json csv_row_json(const TableDoc& schema, const TableRow& row) {
 
 // Writes the files, then tells the runtime to look at every table again at once (data.get and data.query of this engine see the
 // new values with no step), also when the write failed half way and put the files back.
+// The undo carries the old text as JSON text, which holds UTF-8 only: a file that is not (a CSV saved by a spreadsheet in a
+// Windows code page) could not be put back, and building the undo would throw after the file was replaced.
+void refuse_undo_without_utf8(const Change& c) {
+    if (c.before && !is_valid_utf8(*c.before))
+        throw CommandError("invalid_argument",
+                           "'" + c.path +
+                               "' already exists and is not UTF-8 text, so its undo could not be kept. Nothing was "
+                               "written.",
+                           "Write to another file name, or save the existing file as UTF-8 first.");
+}
+
 void commit(Engine& engine, const std::vector<Change>& changes) {
     // An applied change must have an undo that data.restore takes (and, from that, a redo): refuse before writing.
     if (changes.size() > std::size_t(kMaxRestoreFiles))
@@ -388,14 +406,27 @@ void commit(Engine& engine, const std::vector<Change>& changes) {
                                " files, more than data.restore puts back in one call (" +
                                std::to_string(kMaxRestoreFiles) + "), so it could not be undone. Nothing was written.",
                            "Split the change into smaller ones.");
-    for (const Change& c : changes)
-        if ((c.before && c.before->size() > std::size_t(kTableMaxFileBytes)) ||
-            c.text.size() > std::size_t(kTableMaxFileBytes))
+    for (const Change& c : changes) refuse_undo_without_utf8(c);
+    for (const Change& c : changes) {
+        const bool csv = ends_with(to_lower(c.path), ".csv");
+        if (c.before && c.before->size() > std::size_t(kTableMaxFileBytes))
+            throw CommandError(
+                "invalid_argument",
+                "'" + c.path +
+                    "' already exists and is over the 8 MiB an undo holds for a file, so this change "
+                    "could not be undone. Nothing was written.",
+                csv ? "Write the CSV to another file name, or make the existing file smaller."
+                    : "Split the file (a table into several tables, a language file into smaller ones).");
+        if (c.text.size() > std::size_t(kTableMaxFileBytes))
             throw CommandError("invalid_argument",
                                "'" + c.path +
-                                   "' is over the 8 MiB data.restore takes for a file, so this change could not "
-                                   "be undone. Nothing was written.",
-                               "Split the file (a table into several tables, a language file into smaller ones).");
+                                   "' would be over the 8 MiB an undo holds for a file, so this change could not be "
+                                   "undone. Nothing was written.",
+                               csv ? "Export fewer columns (leave the computed ones out) or split the table into "
+                                     "several tables and export each."
+                                   : "Split the file (a table into several tables, a language file into smaller "
+                                     "ones).");
+    }
     try {
         write_changes(changes);
     } catch (...) {
@@ -427,21 +458,6 @@ std::vector<std::string> split_on(const std::string& s, char sep) {
 }
 
 bool is_meta(const std::string& k) { return !k.empty() && k[0] == '$'; }
-
-// The names of a string table's entries as parse_string_table (engine/core/src/i18n.cpp) flattens them: a nested object adds a
-// dotted segment, and a key may hold dots itself, so "data.items.sword.name" written flat at the root, nested, or half and half
-// is the same name. `names` gets every entry and every dotted prefix of one (a list's "data.t.r.col" is there when the file only
-// has "data.t.r.col.1").
-void index_names(const Json& node, const std::string& prefix, std::unordered_set<std::string>& names) {
-    for (auto it = node.begin(); it != node.end(); ++it) {
-        if (is_meta(it.key())) continue;
-        const std::string name = prefix.empty() ? it.key() : prefix + "." + it.key();
-        for (std::size_t at = name.find('.'); at != std::string::npos; at = name.find('.', at + 1))
-            names.insert(name.substr(0, at));
-        names.insert(name);
-        if (it->is_object()) index_names(*it, name, names);
-    }
-}
 
 // The string tables of the project (locales/<tag>.json of every language factoria.json lists), read once. A file that cannot be
 // read or is not a JSON object has a `problem` and is left alone (the constructor never throws).
@@ -485,7 +501,7 @@ struct Locales {
                     f.problem = "the file is not a JSON object";
                 else {
                     f.doc = std::move(*j);
-                    index_names(f.doc, "", f.names);
+                    index_locale_names(f.doc, "", f.names);
                 }
             }
             files.push_back(std::move(f));
@@ -787,76 +803,6 @@ std::vector<Change> prepare_all(const std::map<std::string, Json>& edited, const
         if (updated) updated->push_back(file);
     }
     return changes;
-}
-
-// The warnings `missing-localization`: a localized cell with text and no key in the string table of a language other than the
-// default one. Appends up to kMaxListedKeys warnings and a last one that counts the rest; returns how many cells lack a key.
-int missing_localization(const Engine::Impl& I, const std::vector<std::string>& files, Json& warnings) {
-    const Locales loc(I);
-    const std::string& def = I.i18n.default_language();
-    int total = 0;
-    for (const Locales::File& lf : loc.files)  // a file that cannot be used is a warning, never a failure of the check
-        if (lf.exists && !lf.problem.empty())
-            warnings.push_back(
-                Json::object({{"file", lf.path},
-                              {"pointer", ""},
-                              {"row", ""},
-                              {"column", ""},
-                              {"code", "locale-unreadable"},
-                              {"message", "'" + lf.path + "' could not be used (" + lf.problem +
-                                              "), so the translations of language '" + lf.tag + "' were not checked."},
-                              {"hint", "Fix the language file (factoria validate lists the problem)."}}));
-    for (const std::string& file : files) {
-        const TableFile tf = read_table_file(file);
-        if (!tf.doc) continue;
-        const TableDoc& doc = *tf.doc;
-        for (std::size_t ci = 0; ci < doc.columns.size(); ++ci) {
-            const TableColumn& c = doc.columns[ci];
-            if (!is_localized(c)) continue;
-            for (const TableRow& row : doc.rows) {
-                const Json& cell = ci < row.cells.size() && !row.cells[ci].is_null() ? row.cells[ci] : c.defaultValue;
-                std::vector<std::pair<std::string, std::string>> keys;  // key, pointer
-                const std::string ptr = "/rows/" + std::to_string(row.index) + "/" + c.name;
-                if (c.spec.type == TableColumnType::List) {
-                    if (cell.is_array())
-                        for (std::size_t k = 0; k < cell.size(); ++k)
-                            if (cell[k].is_string() && !cell[k].get<std::string>().empty())
-                                keys.push_back({table_text_key(doc.name, row.id, c.name, int(k) + 1),
-                                                ptr + "/" + std::to_string(k)});
-                } else if (cell.is_string() && !cell.get<std::string>().empty()) {
-                    keys.push_back({table_text_key(doc.name, row.id, c.name), ptr});
-                }
-                for (const auto& [key, pointer] : keys)
-                    for (const Locales::File& lf : loc.files) {
-                        if (lf.tag == def || (lf.exists && lf.problem.empty() && Locales::has(lf, key))) continue;
-                        if (lf.exists && !lf.problem.empty()) continue;  // the file itself is the problem (validate)
-                        if (++total > int(kMaxListedKeys)) continue;
-                        warnings.push_back(Json::object(
-                            {{"file", file},
-                             {"pointer", pointer},
-                             {"row", row.id},
-                             {"column", c.name},
-                             {"code", "missing-localization"},
-                             {"message", "row '" + row.id + "', column '" + c.name + "': no translation for the key '" +
-                                             key + "' in language '" + lf.tag + "' (" + lf.path + ")."},
-                             {"hint", "Add the key to " + lf.path +
-                                          " (i18n.import fills many at once); until then the game shows the default "
-                                          "language's text."}}));
-                    }
-            }
-        }
-    }
-    if (total > int(kMaxListedKeys))
-        warnings.push_back(
-            Json::object({{"file", ""},
-                          {"pointer", ""},
-                          {"row", ""},
-                          {"column", ""},
-                          {"code", "missing-localization"},
-                          {"message", "and " + std::to_string(total - int(kMaxListedKeys)) +
-                                          " more cells without a translation are not listed."},
-                          {"hint", "Fix the listed ones, or run i18n.state for the counts per language."}}));
-    return total;
 }
 
 const TableColumn& need_column(const TableDoc& doc, const std::string& name) {
@@ -1180,22 +1126,25 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
                     kept.push_back(json["rows"][std::size_t(r.index)]);
             }
             json["rows"] = kept;
-            Change change = prepare(path, json, &edit, project, nullptr, nullptr, force ? &gone : nullptr);
-            const Locales loc(
-                I);  // read before the write: a language file that cannot be read must not fail a change made
+            const DanglingOk allowed{doc.name, gone};
+            Change change = prepare(path, json, &edit, project, nullptr, nullptr, force ? &allowed : nullptr);
+            // read before the write (a language file that cannot be read must not fail a change made), and only when a
+            // localized column is involved: the language files are not read for a table without one
+            std::optional<Locales> loc;
+            if (std::any_of(doc.columns.begin(), doc.columns.end(), is_localized)) loc.emplace(I);
             commit(engine, {change});
             Json out = Json::object({{"path", path}, {"removed", removed}, {"undo", undo_of({change})}});
             std::vector<std::string> keys;
             for (const Json& id : removed) row_key_bases(doc, id.get<std::string>(), keys);
             Json warnings = unchecked.empty() ? Json::array() : unchecked_warnings(unchecked);
-            if (!keys.empty()) {
+            if (!keys.empty() && loc) {
                 int total = 0;
-                Json orphans = orphan_keys(loc, keys, &total);
+                Json orphans = orphan_keys(*loc, keys, &total);
                 if (total > 0) {
                     out["orphanKeys"] = orphans;
                     out["orphanKeyCount"] = total;
                 }
-                for (const Json& w : locale_warnings(loc)) warnings.push_back(w);
+                for (const Json& w : locale_warnings(*loc)) warnings.push_back(w);
             }
             if (!refs.empty()) out["dangling"] = references_json(refs);
             if (!warnings.empty()) out["warnings"] = warnings;
@@ -1404,22 +1353,22 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
             refuse_unfit_cells(json, path, name);
             std::shared_ptr<const TableDoc> after;
             Change change = prepare(path, json, &edit, project, &after);
-            const Locales loc(
-                I);  // read before the write: a language file that cannot be read must not fail a change made
+            std::optional<Locales> loc;  // read before the write, and only when the column is localized
+            if (is_localized(col)) loc.emplace(I);
             commit(engine, {change});
             Json out =
                 Json::object({{"path", path}, {"column", name}, {"converted", converted}, {"undo", undo_of({change})}});
             const TableColumn* now = after ? after->find_column(name) : nullptr;
-            if (is_localized(col) && !(now && is_localized(*now))) {  // its translations no longer belong to a cell
+            if (loc && !(now && is_localized(*now))) {  // its translations no longer belong to a cell
                 std::vector<std::string> keys;
                 for (const TableRow& r : doc.rows) keys.push_back(table_text_key(doc.name, r.id, name));
                 int total = 0;
-                Json orphans = orphan_keys(loc, keys, &total);
+                Json orphans = orphan_keys(*loc, keys, &total);
                 if (total > 0) {
                     out["orphanKeys"] = orphans;
                     out["orphanKeyCount"] = total;
                 }
-                const Json warnings = locale_warnings(loc);
+                const Json warnings = locale_warnings(*loc);
                 if (!warnings.empty()) out["warnings"] = warnings;
             }
             return out;
@@ -1544,22 +1493,22 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
             for (Json& row : json["rows"])
                 if (row.is_object()) row.erase(name);
             Change change = prepare(path, json, &edit, project);
-            const Locales loc(
-                I);  // read before the write: a language file that cannot be read must not fail a change made
+            std::optional<Locales> loc;  // read before the write, and only when the column is localized
+            if (is_localized(col)) loc.emplace(I);
             commit(engine, {change});
             Json out = Json::object({{"path", path}, {"column", name}, {"undo", undo_of({change})}});
             if (!uses.empty()) out["broken"] = uses_json(uses);
             Json warnings = unchecked.empty() ? Json::array() : unchecked_expr_warnings(unchecked);
-            if (is_localized(col)) {
+            if (loc) {
                 std::vector<std::string> keys;
                 for (const TableRow& r : doc.rows) keys.push_back(table_text_key(doc.name, r.id, name));
                 int total = 0;
-                Json orphans = orphan_keys(loc, keys, &total);
+                Json orphans = orphan_keys(*loc, keys, &total);
                 if (total > 0) {
                     out["orphanKeys"] = orphans;
                     out["orphanKeyCount"] = total;
                 }
-                for (const Json& w : locale_warnings(loc)) warnings.push_back(w);
+                for (const Json& w : locale_warnings(*loc)) warnings.push_back(w);
             }
             if (!warnings.empty()) out["warnings"] = warnings;
             return out;
@@ -1718,7 +1667,8 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
          "a list cell is its elements joined by `|`, a bool is true or false, a color its #hex (docs/DATA_TABLES.md, "
          "section 7). "
          "Computed columns are left out unless `includeComputed` is true (then data.import_csv cannot read the file "
-         "back). The "
+         "back). The file, and the one it replaces, are at most 8 MiB (the undo holds the whole text): above it the "
+         "export is refused and writes nothing. The "
          "file is written with a byte-order mark and CRLF line ends, which Excel and LibreOffice expect. The table "
          "must be valid. "
          "Result: {path, file, rows, columns: [names], undo}. Example: data.export_csv {\"table\":\"items\",\"file\":"
@@ -1779,7 +1729,12 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
         [&](const Json& a) {
             std::vector<std::string> only;
             if (a.contains("table") && !a["table"].is_null()) only.push_back(table_path(a, "data.check", false));
-            const TableProjectCheck r = check_table_project(only);
+            TableLocalization languages;
+            if (I.i18n.enabled()) {
+                languages.defaultLanguage = I.i18n.default_language();
+                languages.languages = I.i18n.languages();
+            }
+            const TableProjectCheck r = check_table_project(only, I.i18n.enabled() ? &languages : nullptr);
             Json errors = Json::array(), warnings = Json::array();
             for (const TableProjectIssue& i : r.issues)
                 (i.error ? errors : warnings)
@@ -1792,8 +1747,7 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
                                              {"hint", i.hint}}));
             Json files = Json::array();
             for (const std::string& f : r.files) files.push_back(f);
-            int missing = 0;
-            if (I.i18n.enabled()) missing = missing_localization(I, r.files, warnings);
+            const int missing = r.missingLocalization;
             Json out =
                 Json::object({{"ok", errors.empty()}, {"files", files}, {"errors", errors}, {"warnings", warnings}});
             if (missing > 0) out["missingLocalization"] = missing;
@@ -1838,7 +1792,8 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
                 const std::string path = resolve_caller_project_path(f["path"].get<std::string>(), "data.restore");
                 const std::string lower = to_lower(path);
                 bool locale = false;  // locales/<tag>.json of a language factoria.json lists, and nothing else
-                if (starts_with(path, "locales/") && ends_with(lower, ".json")) {
+                if (starts_with(path, "locales/") &&
+                    ends_with(path, ".json")) {  // exactly .json: `es.JSON` is no language file
                     const std::string tag = path.substr(8, path.size() - 8 - 5);
                     for (const std::string& l : I.i18n.languages()) locale = locale || l == tag;
                 }
@@ -1852,6 +1807,7 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
                 Change c;
                 c.path = path;
                 c.before = read_before(path);
+                refuse_undo_without_utf8(c);
                 if (f["text"].is_null()) {
                     if (!c.before)
                         bad_arg(at + "'" + path + "' does not exist, so there is nothing to delete.",

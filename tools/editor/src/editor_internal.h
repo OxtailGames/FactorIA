@@ -650,6 +650,8 @@ public:
                      std::function<void()> onOk = {}, const std::string& closePopup = std::string(),
                      bool closeList = false);
     void table_run_pending();
+    // ends the Used by scan before an edit writes a file (Windows cannot replace a file that is open); false: still reading
+    bool stop_used_by_scan();
     void table_validate_edit_state();
     bool table_has_command(const char* name) const;
     TableUi table_;

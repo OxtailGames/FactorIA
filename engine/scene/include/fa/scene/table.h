@@ -187,7 +187,7 @@ std::string table_text_key(std::string_view table, std::string_view id, std::str
 
 // CSV (fa/core/csv.h): the header row holds the column names, one row per table row, a list cell is its elements joined by `|`
 // (a `|` in a text element is written `\|` and a backslash `\\`; a list of one empty text is `\e`, an empty cell is `[]`), a bool `true`/`false`, a color its #hex. table_to_csv leaves computed columns out unless
-// asked; table_from_csv returns the `rows` of a table for the given schema, with an error for the first bad cell (CSV line and
+// asked; table_from_csv returns the `rows` of a table for the given schema, with an error for the first bad cell or repeated id or `unique` value (CSV line and
 // field number in the message). The columns of the schema decide the types; extra CSV columns are an error with "did you mean".
 std::string table_to_csv(const TableDoc& doc, bool includeComputed = false, char delimiter = ',');
 Result<std::vector<TableRow>> table_from_csv(const TableDoc& schema, std::string_view csv, std::string_view file = {});

@@ -35,11 +35,13 @@ Json parse_schema(const char* text) {
 }  // namespace
 
 DataFileLook data_file_look(bool present, std::int64_t mtime, std::int64_t size, std::int64_t nowNs,
-                            const DataFileStamp& last) {
+                            const DataFileStamp& last, bool noTimeAssets) {
     constexpr std::int64_t kSettleNs = 2'000'000'000LL;
     if (!present) return DataFileLook::Gone;
     if (!last.read) return DataFileLook::Reread;
-    if (mtime < 0) return DataFileLook::Unchanged;  // no time: an APK or pack asset, which never changes
+    if (mtime < 0)
+        return noTimeAssets ? DataFileLook::Unchanged  // no time: an APK asset, which never changes
+                            : DataFileLook::Reread;    // a stat that failed: look again, do not trust the stamp
     if (mtime != last.mtime || size != last.size) return DataFileLook::Reread;
     const std::int64_t away = nowNs > mtime ? nowNs - mtime : mtime - nowNs;
     return away <= kSettleNs && !last.contentSeen ? DataFileLook::Reread : DataFileLook::Unchanged;
@@ -84,9 +86,12 @@ struct Look {
     std::uint64_t frame = ~std::uint64_t(0), generation = ~std::uint64_t(0);
     std::int64_t ms = 0;
     // True when it is time to look (and notes it): another frame, kLookEveryMs of real time or another generation.
+    bool would_be_due(const Engine::Impl& impl, std::int64_t now) const {
+        return !(frame == impl.endedFrames && generation == impl.dataGeneration && now - ms < kLookEveryMs);
+    }
     bool due(const Engine::Impl& impl) {
         const std::int64_t now = steady_ms();
-        if (frame == impl.endedFrames && generation == impl.dataGeneration && now - ms < kLookEveryMs) return false;
+        if (!would_be_due(impl, now)) return false;
         frame = impl.endedFrames;
         generation = impl.dataGeneration;
         ms = now;
@@ -144,8 +149,8 @@ struct DataTables {
     // Without `force` a file is looked at when it is due (see Look: another frame, 200 ms of real time or an invalidation): a command
     // called many times in a frame costs one look, and the hot reload poll (which passes `force`) covers edits while it is on. An entry whose file is gone is dropped by the caller (see `gone`).
     bool refresh(Entry& e, bool sendEvent, bool force) {
-        // A file with no time that was read once is an APK or pack asset: it never changes, and nothing asks the file system again.
-        if (e.stamp.read && e.stamp.mtime < 0) return false;
+        // On Android a file with no time that was read once is an APK asset: it never changes, and nothing asks the file system again.
+        if (impl->dataProbe.noTimeAssets && e.stamp.read && e.stamp.mtime < 0) return false;
         if (!(e.look.due(*impl) || force)) return false;
         e.gone = false;
         const Engine::Impl::DataFileProbe& probe = impl->dataProbe;
@@ -154,7 +159,7 @@ struct DataTables {
         const bool present = mtime >= 0 || (probe.exists ? probe.exists(e.path) : fs::exists(e.path));
         const std::int64_t size = !present ? -1 : (probe.file_size ? probe.file_size(e.path) : fs::file_size(e.path));
         const std::int64_t nowNs = fs::file_time_ns(std::filesystem::file_time_type::clock::now());
-        const DataFileLook look = data_file_look(present, mtime, size, nowNs, e.stamp);
+        const DataFileLook look = data_file_look(present, mtime, size, nowNs, e.stamp, impl->dataProbe.noTimeAssets);
         if (look == DataFileLook::Gone) e.gone = true;
         if (look != DataFileLook::Reread) return false;
         const bool same = e.stamp.read && mtime == e.stamp.mtime && size == e.stamp.size;
@@ -231,19 +236,36 @@ struct DataTables {
             rescan(false);
             return;
         }
-        std::set<Entry*> look;
-        for (Entry* e : candidates(name)) {
-            look.insert(e);
-            if (!e->doc) continue;
-            for (const TableColumn& c : e->doc->columns) {
-                const std::string& target = c.spec.type == TableColumnType::Row    ? c.spec.table
-                                            : c.spec.type == TableColumnType::List ? c.item.table
-                                                                                   : std::string();
+        // Nothing allocates while no look is due (the usual case of a command called many times in a frame): the entries
+        // of the table and of the tables its `row` columns point to are only asked whether their look is due.
+        const std::int64_t now = steady_ms();
+        bool anyDue = false;
+        auto is_due = [&](const Entry& e) {
+            return !(impl->dataProbe.noTimeAssets && e.stamp.read && e.stamp.mtime < 0) &&
+                   e.look.would_be_due(*impl, now);
+        };
+        for_each_candidate(name, [&](Entry& e) {
+            anyDue = anyDue || is_due(e);
+            if (!e.doc || anyDue) return;
+            for (const TableColumn& c : e.doc->columns) {
+                const std::string& target = row_target(c);
                 if (!target.empty())
-                    for (Entry* other : candidates(target)) look.insert(other);
+                    for_each_candidate(target, [&](Entry& other) { anyDue = anyDue || is_due(other); });
             }
+        });
+        if (anyDue) {
+            std::set<Entry*> look;
+            for (Entry* e : candidates(name)) {
+                look.insert(e);
+                if (!e->doc) continue;
+                for (const TableColumn& c : e->doc->columns) {
+                    const std::string& target = row_target(c);
+                    if (!target.empty())
+                        for (Entry* other : candidates(target)) look.insert(other);
+                }
+            }
+            for (Entry* e : look) refresh(*e, true, false);
         }
-        for (Entry* e : look) refresh(*e, true, false);
         for (auto it = byPath.begin(); it != byPath.end();) {
             if (it->second.gone) {
                 FA_INFO("data", "Table file {} is gone", it->first);
@@ -272,6 +294,19 @@ struct DataTables {
             if (e.doc) out.insert(e.doc->name);
         }
         return {out.begin(), out.end()};
+    }
+
+    static const std::string& row_target(const TableColumn& c) {
+        static const std::string none;
+        return c.spec.type == TableColumnType::Row    ? c.spec.table
+               : c.spec.type == TableColumnType::List ? (c.item.table.empty() ? none : c.item.table)
+                                                      : none;
+    }
+
+    template <class F>
+    void for_each_candidate(const std::string& name, F&& fn) {
+        for (auto& [path, e] : byPath)
+            if (e.stem == name || (e.doc && e.doc->name == name)) fn(e);
     }
 
     std::vector<Entry*> candidates(const std::string& name) {
