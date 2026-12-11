@@ -134,6 +134,8 @@ after the `*` (and after other conditions) opens a condition, so a choice text t
 - `[if CONDITION]`: the option is listed only when the condition is true; false hides it.
 - `[enable CONDITION else "reason"]`: the option is always listed, but only chosen when the condition is true; false
   lists it greyed out, with the reason as its text to show (`else "..."` is optional; the reason is translated too).
+  Inside the quotes the escapes are `\"`, `\'`, `\\` and `\n`; any other backslash is a `bad-escape` error. The word `else` that
+  starts the reason is the keyword only outside quotes and when it is not written `$else` (that is a variable called `else`).
 - `[once]`: after the option was chosen once, it is not listed again (the runner records it; section 8).
 
 A list in which no option can be listed is a runtime warning and the flow goes on after the list; the checker warns when
@@ -324,6 +326,8 @@ unknown statement, a `->` to a node that does not exist, a variable used but not
 variable, a speaker not in `@speakers`, `visits("x")` of a missing node, a duplicate node name or id, a `set` of the wrong
 kind, an expression that does not parse. Warnings: a node nothing reaches from the start (`unreachable-node`), a node
 that ends without `end` or `->` (`dead-end`), a text with no id (`missing-id`), a choice list nothing can show.
+Issues are listed in file order (line, then column). After 200 problems in one file the list stops with one last
+`too-many-errors` error: fix the ones above and check again.
 **Not available yet:** the commands `dialogue.check` and `project.validate` that run these.
 
 ## 10. Commands and the editor panel

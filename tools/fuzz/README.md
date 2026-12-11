@@ -35,7 +35,8 @@ byte 0 picks the reader), `jws` (jws_parse, jws_verify, jws_verify_x5c), `cbor` 
 trip), `blob_cache` (BlobCache::load of a .facache, encode then load), `gamepad_mapping` (parse_gamepad_mapping(s),
 GamepadMappingDb, GamepadMapper), `hid_reports` (the DualShock 4, DualSense and Switch Pro report decoders),
 `audio_docs` (parse_song, parse_sfx, parse_audio_doc, parse_audio_step), `text_formats` (parse_world_index,
-parse_rig_doc, parse_string_table, parse_calendar_date, parse_iso_utc_ms; byte 0 picks the reader) and `signature`
+parse_rig_doc, parse_string_table, parse_calendar_date, parse_iso_utc_ms; byte 0 picks the reader), `dialogue`
+(parse_dialogue, check_dialogue, print_dialogue, assign_dialogue_ids) and `signature`
 (parse_signature_file, ed25519_check, verify_detached). `ubsan_ignorelist.txt` keeps UBSan quiet inside `external/`
 (ASan is not); `.github/workflows/fuzz-weekly.yml` is the long run.
 
