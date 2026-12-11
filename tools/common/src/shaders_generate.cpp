@@ -111,7 +111,7 @@ const std::vector<std::string>& template_file_names(const std::string& kind) {
         // A mesh material in "full" mode: not a MaterialKind, a second template of the mesh kind (engine/render/CMakeLists.txt,
         // FA_TEMPLATE_FILES_MESH_FULL); the mesh template's files are in both lists, so a change to one makes both hashes change.
         {"mesh-full",
-         {"mesh_common.glsl", "mesh_morph.glsl", "light_data.glsl", "light_loop.glsl", "ltc.glsl", "shadow_common.glsl",
+         {"mesh_common.glsl", "light_data.glsl", "light_loop.glsl", "ltc.glsl", "shadow_common.glsl",
           "brdf_layers.glsl", "mesh_full_common.glsl"}},
         {"sprite", {"color_space.glsl", "light_cookie.glsl", "light_shadow.glsl", "quad_common.glsl"}},
         {"sky", {"color_space.glsl", "sky_common.glsl"}},

@@ -1723,6 +1723,9 @@ bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render:
 const render::MeshAsset* RendererTestAccess::find_mesh(Renderer& r, const std::string& key) {
     return r.impl_ && r.impl_->assets ? r.impl_->assets->find_mesh(key) : nullptr;
 }
+std::size_t RendererTestAccess::material_morph_twin_bytes(Renderer& r) {
+    return r.impl_ && r.impl_->assets ? r.impl_->assets->morph_twin_bytes() : 0;
+}
 std::size_t RendererTestAccess::palette_image_allocs(Renderer& r) {
     return r.impl_ ? r.impl_->gpu.palette_image_allocs() : 0;
 }

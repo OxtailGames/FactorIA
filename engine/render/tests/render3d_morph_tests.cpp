@@ -960,3 +960,66 @@ TEST_CASE("3D morph targets: past the palette image the part is drawn in its bas
     CHECK(warning_count("1024 texels") == 1);
     CHECK(error_count() == 0);
 }
+
+TEST_CASE("3D morph targets: a custom material holds no morph twin text; its first morphed draw reads the twin again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    ensure_quads(g);
+    World empty;
+    morph_scene(empty);
+    const Image bg = g.render(empty);
+    World w;
+    morph_scene(w);
+    const Entity q = add_test_quad(w, "assets/morph_quad.gltf");
+    w.get<MeshRenderer>(q)->material = "materials/glow.material.json";
+    clear_recent_logs();
+    const int base = area_over(g.render(w), bg);
+    REQUIRE(base > 200);
+    // The material is built and drawn: only the slots its twin has morph programs for and a fingerprint stay, not the (hundreds of KB) text.
+    CHECK(RendererTestAccess::material_morph_twin_bytes(g.renderer) < 256);
+    const std::uint64_t reads = fs::disk_reads();
+    set_weights(w, q, Json::array({"up"}), {1.0f});
+    const int up = area_over(g.render(w), bg);
+    CHECK(double(up) / base == doctest::Approx(2.0).epsilon(0.08));
+    CHECK(fs::disk_reads() > reads);  // the twin file was read again for the morph program
+    CHECK(RendererTestAccess::material_morph_twin_bytes(g.renderer) < 256);
+    // The program is kept: more frames read nothing again.
+    const std::uint64_t after = fs::disk_reads();
+    g.render(w);
+    CHECK(fs::disk_reads() == after);
+    for (const LogEntry& e : recent_logs(200, LogLevel::Warn)) CHECK(e.message.find("morph") == std::string::npos);
+    CHECK(error_count() == 0);
+}
+
+TEST_CASE("3D morph targets: a twin that changed on disk after the material loaded is not mixed with it: base shape, a "
+          "warning") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    ensure_quads(g);
+    World empty;
+    morph_scene(empty);
+    const Image bg = g.render(empty);
+    World w;
+    morph_scene(w);
+    const Entity q = add_test_quad(w, "assets/morph_quad.gltf");
+    w.get<MeshRenderer>(q)->material = "materials/glow.material.json";
+    const int base = area_over(g.render(w), bg);
+    REQUIRE(base > 200);
+    // Another build of the material (other textures) takes the file's place before the first morphed draw.
+    const std::string file = "materials/glow.material.json." + g.renderer.shader_dialect() + ".shader";
+    auto twin = load_json_file(file);
+    REQUIRE(twin.ok());
+    (*twin)["textures"] = Json::array({"someOtherTexture"});
+    const std::string text = twin->dump();
+    REQUIRE(fs::write_bytes(file, text.data(), text.size()).ok());
+    clear_recent_logs();
+    set_weights(w, q, Json::array({"up"}), {1.0f});
+    g.render(w);
+    CHECK(double(area_over(g.render(w), bg)) / base == doctest::Approx(1.0).epsilon(0.05));
+    int warnings = 0;
+    for (const LogEntry& e : recent_logs(200, LogLevel::Warn))
+        if (e.message.find("changed after the material was loaded") != std::string::npos) ++warnings;
+    CHECK(warnings >= 1);  // once per slot that tried (the main pass, and the prepass when it runs)
+}

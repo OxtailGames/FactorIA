@@ -301,7 +301,8 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
 // of the motion vectors, view 29).
 @block fa_skin_common
 layout(binding=3) uniform fa_skin {
-    vec4 fa_skin_info;          // x = first texel of the palette in fa_pal_tex, y = of the morph header (-1: none)
+    vec4 fa_skin_info;          // x = first texel of the palette in fa_pal_tex, y = of the morph header (-1: none),
+                                // z = of the previous frame's morph header (-1: the same weights as this frame's)
 };
 layout(binding=30) uniform texture2D fa_pal_tex;
 layout(binding=11) uniform sampler fa_pal_smp;

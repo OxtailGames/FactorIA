@@ -1113,6 +1113,27 @@ void rebase_gl_reflection(Json& j) {
     }
 }
 
+}  // namespace
+
+void shaders_detail::share_identical_stages(Json& programs) {
+    if (!programs.is_object()) return;
+    std::map<std::string, std::string> vsOwner, fsOwner;  // stage text -> the first program that keeps it
+    for (auto& [name, program] : programs.items()) {
+        if (!program.is_object()) continue;
+        for (const char* stage : {"vs", "fs"}) {
+            auto text = program.find(stage);
+            if (text == program.end() || !text->is_string()) continue;
+            auto& owner = std::string(stage) == "vs" ? vsOwner : fsOwner;
+            auto [it, inserted] = owner.emplace(text->get_ref<const std::string&>(), name);
+            if (inserted) continue;
+            program.erase(stage);
+            program[std::string(stage) + "From"] = it->second;
+        }
+    }
+}
+
+namespace {
+
 // The twins of the requested slangs from sokol-shdc's reflection YAML and the source files it points to.
 Result<std::map<std::string, Json>> build_twins(const stdfs::path& work, const std::string& yamlText,
                                                 const MaterialDef& material, const std::vector<std::string>& slangs) {
@@ -1205,6 +1226,7 @@ Result<std::map<std::string, Json>> build_twins(const stdfs::path& work, const s
                                   "prints its errors).");
             programs[name] = Json::object({{"vs", vsText}, {"fs", fsText}, {"reflection", std::move(reflection)}});
         }
+        shaders_detail::share_identical_stages(programs);
         twin["programs"] = std::move(programs);
         twins[slang] = std::move(twin);
     }
