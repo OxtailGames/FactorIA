@@ -13,8 +13,10 @@ static_assert(render::kRtSkinViewVertices == VIEW_rt_skin_rt_skin_vertices_buf);
 static_assert(render::kRtSkinViewInfluences == VIEW_rt_skin_rt_skin_influences_buf);
 static_assert(render::kRtSkinViewPalette == VIEW_rt_skin_rt_skin_palette_buf);
 static_assert(render::kRtSkinViewOut == VIEW_rt_skin_rt_skin_out_buf);
+static_assert(render::kRtSkinViewDeltas == VIEW_rt_skin_rt_skin_deltas_buf);
 static_assert(render::kRtSkinUniformParams == UB_rt_skin_rt_skin_params);
-static_assert(sizeof(rt_skin_rt_skin_params_t) == 4 * sizeof(std::int32_t));
+static_assert(sizeof(rt_skin_rt_skin_params_t) == sizeof(render::RtSkinParams));
+static_assert(render::kRtSkinMaxMorphs / 2 == 32);  // the vec4 morph[32] of rt_skin.glsl
 
 gpu::Pipeline Renderer::Impl::rt_skin_pipeline() {
     if (!gpu.has_device() || !gpu.device().features().compute || rtSkinShaderState < 0) return {};
@@ -176,6 +178,7 @@ void Renderer::Impl::rt_begin_frame() {
     if (!rtScene.configure(on ? &gpu.device() : nullptr, on, std::uint32_t(std::max(1, rtSettings.maxInstances))))
         return;
     if (!rtScene.skinKernel) rtScene.skinKernel = [this] { return rt_skin_pipeline(); };
+    rtScene.set_max_morph_targets(quality.maxActiveMorphTargets);
     rtScene.begin_frame(desc.headless, [this] {
         if (!gpu.committed()) {
             gpu.commit_frame();

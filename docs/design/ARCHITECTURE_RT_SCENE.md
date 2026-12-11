@@ -151,6 +151,8 @@ invalid handles.
 
 ## Skinned meshes
 
+(Morph targets, M108, are part of this path: see "Morph targets" at the end of this section.)
+
 A skinned draw moves its vertices in the vertex shader (`fa_skin_matrix`, the Animator's palette), so a BLAS of the bind pose would put the
 shadow and the reflection of a character where it is not. A skinned item (`mi.anim` set and the part with a skin buffer) is therefore traced
 from a **BLAS of its own** that holds the pose of the frame. Only while the scene is on: with ray tracing off or unsupported nothing of this
@@ -203,6 +205,27 @@ later. (2) A skinned BLAS whose build the device refused stays `failed` (and out
 a static one: a refusal is a size, memory or limit answer that does not change by asking again, and an instance that leaves the frame and comes back is tried again.
 
 Counters of `RtSceneStats`: `skinnedInstances`, `skinnedDispatches`, `skinnedBuilds`, `skinnedRefits`, `skinnedVertices` (of the last frame).
+
+**Morph targets (M108).** A part with morph targets whose weights are not all 0 takes the same path, with or without a skin: the kernel adds
+the blend shape deltas to the bind position **before** the skin, as the draw's `vs_morph` / `vs_skin_morph` do. The pairs (target, weight) are the
+ones of the draw (`morph_pick`: the largest |w| first, at most `QualityLimits::maxActiveMorphTargets`, NaN is 0, the weights of the entity's
+`MorphWeights` by name or else the model's `defaultWeights`; `morph_pick_part` in `morph.h` adds the name cache), packed into the kernel's uniform
+block (`RtSkinParams`: `dims.z` the count, 32 `vec4` of index and weight; `rt_skin_pack_morph`). The deltas (positions only: normals and tangents
+do not matter to a BLAS) are read from a storage buffer made once per mesh asset and part (`rt_morph_position` in `rt_skin.h` is the CPU twin).
+A morph-only part (no skin) uses an identity palette and the kernel returns after the morph (`dims.w` bit 1 clear). A part whose weights are all 0
+(or whose entity has no `MorphWeights` and no non-zero default) keeps the **static shared BLAS** and no kernel runs: a face at rest costs
+nothing. When the weights go back to 0 the instance returns to the shared BLAS and its own one is freed.
+The BLAS is refitted every frame and rebuilt every `kSkinRebuildFrames` like a skinned one, and **at once when the weights move the geometry**:
+the sum over the targets of |weight now - weight at the build| (a target that left or joined counts with weight 0), times the part's longest delta
+(`morphMaxDelta`), is compared with `kSkinExtentJump` of the box the BLAS was built for (`morph_jumped`; the weights of the build are `builtMorph`). Budgets: the vertices and instances of a morphed part count
+in the skinned budgets above (`skippedSkinned`); the delta buffers take at most `kMaxMorphBytes` (256 MiB) of device memory in all (a mesh over it
+is traced with its morph targets at 0, the base shape, with one `WARN`). Counters: `morphedInstances`, `morphBytes`. Hit shaders get the geometric normal of the
+BLAS (there is no vertex buffer in a hit), so a morphed face is shaded with the shape it has.
+Tests ("rt morph: ..." and "rt renderer: a glTF with morph targets ..."): the CPU twin against the formula, the animated path only for non-zero
+weights, joints and morph in one kernel call, the rebuild trigger, the delta budget and the vertex budget, the same stream twice, and a real
+morph glTF through the renderer. As for the skin, the kernel is not run (the `RecordingDevice` runs nothing): its layout and uniform block are
+checked by `static_assert`s against the generated header, and its maths is the twin's. Only a device that traces (D3D12, Vulkan, Metal) shows the
+picture.
 
 Tests (`rt_scene_tests.cpp`, "rt skin: ..."): one dispatch and one build with `allowUpdate` in the first frame, refits to frame 60 and one rebuild
 at its phase in the 16 frames after, an extent jump rebuilds and a small move does not, two instances of one asset have two BLASes (and a static one a third), the kernel is asked for in every frame that skins (a pipeline destroyed in between is not used), removal frees

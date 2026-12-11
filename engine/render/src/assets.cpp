@@ -661,8 +661,11 @@ public:
             // storage buffers too.
             const bool skinStorage =
                 assets_.accelInput_ && !part.skin.empty() && assets_.gpu_.device().features().compute;
+            // A part with morph targets is read by it too (the morph blend of the ray tracing scene, M108.1): its vertices only.
+            const bool vbStorage = skinStorage || (assets_.accelInput_ && part.morph && part.morph->targets > 0 &&
+                                                   assets_.gpu_.device().features().compute);
             SubMesh sm = upload_submesh(assets_.gpu_.device(), part.verts, part.idx, path.c_str(), assets_.accelInput_,
-                                        skinStorage);
+                                        vbStorage);
             bytes += part.verts.size() * sizeof(MeshVertex) + part.idx.size() * sizeof(std::uint32_t);
             const SubMesh& m = part.material;
             sm.materialName = m.materialName;

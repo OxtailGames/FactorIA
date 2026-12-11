@@ -81,6 +81,12 @@ void morph_resolve_weights(const MorphWeights* w, const MorphNameMap* map, const
 // The targets a draw blends: the ones with a weight other than 0, at most `maxActive` of them (clamped to 1..kMorphMaxTargetsHard), the
 // largest |weight| kept (ties: the lower index), ordered by index.
 void morph_pick(const std::vector<float>& weights, int maxActive, MorphActive& out);
+// The whole choice for one part of an entity (what the renderer's palette upload does and the ray tracing scene repeats): `w` = the entity's
+// MorphWeights (null = the part's defaults), `meshNames` = MeshAsset::morphNames (used while the component's names are empty), `map` = the
+// entity's cached name mapping for this part (null when `w` is null; kept while both name lists stay the same), `targets` = the targets the
+// part's delta image holds. Fills `out` as morph_pick does; `scratch` is working memory.
+void morph_pick_part(const MorphWeights* w, const Json& meshNames, const MorphData& md, int targets, int maxActive,
+                     MorphNameMap* map, std::vector<float>& scratch, MorphActive& out);
 // Writes the header of a draw (morph_header_texels(a.count) texels, four floats each) to `out`.
 void morph_pack_header(const MorphActive& a, int vertices, int width, int flags, float* out);
 // True when the entity may blend something: a finite weight other than 0 in its component (or in `defaults` when it has none). `sum` = the

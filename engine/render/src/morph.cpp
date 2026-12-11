@@ -100,8 +100,8 @@ void morph_map_names(const Json& names, const std::vector<std::string>& targets,
             }
 }
 
-void morph_resolve_weights(const MorphWeights* w, const MorphNameMap* map, const std::vector<float>& defaults, int targets,
-                           std::vector<float>& out) {
+void morph_resolve_weights(const MorphWeights* w, const MorphNameMap* map, const std::vector<float>& defaults,
+                           int targets, std::vector<float>& out) {
     const std::size_t n = std::size_t(std::max(0, targets));
     out.assign(n, 0.0f);
     if (!w) {
@@ -134,6 +134,19 @@ void morph_pick(const std::vector<float>& weights, int maxActive, MorphActive& o
         out.target[std::size_t(i)] = cand[std::size_t(i)];
         out.weight[std::size_t(i)] = weights[std::size_t(cand[std::size_t(i)])];
     }
+}
+
+void morph_pick_part(const MorphWeights* w, const Json& meshNames, const MorphData& md, int targets, int maxActive,
+                     MorphNameMap* map, std::vector<float>& scratch, MorphActive& out) {
+    const MorphNameMap* use = nullptr;
+    if (w && map) {
+        const Json& names = w->names.is_array() && !w->names.empty() ? w->names : meshNames;
+        if (map->index.size() != md.names.size() || map->key != morph_names_key(names, md.names))
+            morph_map_names(names, md.names, *map);
+        use = map;
+    }
+    morph_resolve_weights(w, use, md.defaultWeights, targets, scratch);
+    morph_pick(scratch, maxActive, out);
 }
 
 void morph_pack_header(const MorphActive& a, int vertices, int width, int flags, float* out) {

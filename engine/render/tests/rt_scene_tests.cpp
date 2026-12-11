@@ -24,6 +24,7 @@
 #include "fa/scene/animation.h"
 #include "gpu/recording_device.h"
 #include "gpu/sokol_shaders.h"
+#include "morph.h"
 #include "render_internal.h"
 #include "renderer_impostor.h"
 #include "renderer_terrain.h"
@@ -212,6 +213,42 @@ struct Rig {
             sm.bmax = {1, 1, 1};
         }
         return m;
+    }
+
+    // A mesh asset with `targets` morph targets (M108.1; each moves every vertex by (t + 1) * 0.5 along x, so the longest delta is `targets` * 0.5),
+    // with the joints of skinned_mesh() or without (a morph-only part). `morphView` is a stand-in: the scene only checks that the draw has one.
+    render::MeshAsset* morph_mesh(const char* key, int targets, bool joints) {
+        render::MeshAsset* m = skinned_mesh(key);
+        for (render::SubMesh& sm : m->parts) {
+            if (!joints) {
+                dev->destroy_buffer(sm.skinVb);
+                sm.skinVb = {};
+                sm.skin = -1;
+            }
+            auto d = std::make_shared<render::MorphData>();
+            d->targets = targets;
+            d->vertices = sm.vertexCount;
+            for (int t = 0; t < targets; ++t)
+                for (int v = 0; v < sm.vertexCount; ++v) {
+                    d->positions.push_back(float(t + 1) * 0.5f);
+                    d->positions.push_back(0.0f);
+                    d->positions.push_back(0.0f);
+                }
+            sm.morph = d;
+            sm.morphTargets = targets;
+            sm.morphMaxDelta = float(targets) * 0.5f;
+            sm.morphView.id = 1;
+        }
+        return m;
+    }
+
+    render::MeshItem morph_item(render::MeshAsset* m, const MorphWeights* w, Vec3 at, std::uint32_t entityIndex,
+                                const Animator* anim = nullptr) {
+        render::MeshItem mi = item(m, at, entityIndex);
+        mi.morph = true;
+        mi.morphW = w;
+        mi.anim = anim;
+        return mi;
     }
 
     // The skinning kernel as the renderer makes it: the generated program of this device, one compute pipeline.
@@ -1901,6 +1938,326 @@ TEST_CASE("rt renderer: ray tracing turned on after a mesh was loaded from disk 
     r.rays();
     r.frame(w);
     CHECK(r.scene().stats().instances == 1);
+    CHECK(r.dev->errors().empty());
+}
+
+}  // namespace
+
+namespace {
+
+// ---- Morph targets in the BLAS (M108.1 P5) ----
+
+MorphWeights weights_of(std::initializer_list<float> w) {
+    MorphWeights m;
+    m.weights = w;
+    return m;
+}
+
+TEST_CASE("rt morph: the CPU twin of the kernel adds the weighted deltas before the joints") {
+    constexpr std::uint32_t vertices = 3;
+    std::vector<float> deltas;  // two targets: [target][vertex][xyz]
+    for (int t = 0; t < 2; ++t)
+        for (std::uint32_t v = 0; v < vertices; ++v) {
+            deltas.push_back(float(t + 1));
+            deltas.push_back(float(v));
+            deltas.push_back(-1.0f);
+        }
+    render::MeshVertex vert{};
+    vert.px = 1.0f;
+    vert.py = 2.0f;
+    vert.pz = 3.0f;
+    render::MorphActive a;
+    a.count = 2;
+    a.target = {1, 0};  // list order is the kernel's order of adds
+    a.weight = {0.5f, 2.0f};
+    Vec3 p = render::rt_morph_position(vert, 2, vertices, deltas.data(), &a);
+    CHECK(p.x == doctest::Approx(1.0f + 0.5f * 2.0f + 2.0f * 1.0f));
+    CHECK(p.y == doctest::Approx(2.0f + 0.5f * 2.0f + 2.0f * 2.0f));
+    CHECK(p.z == doctest::Approx(3.0f - 0.5f - 2.0f));
+    // no targets, no list, no deltas: the base position
+    a.count = 0;
+    p = render::rt_morph_position(vert, 2, vertices, deltas.data(), &a);
+    CHECK(p.x == 1.0f);
+    p = render::rt_morph_position(vert, 2, vertices, nullptr, nullptr);
+    CHECK(p.z == 3.0f);
+    // skin + morph: the joints move the morphed position
+    std::vector<Mat4> palette(2, Mat4::identity());
+    palette[1] = Mat4::translate({0, 10, 0});
+    std::vector<float> rows(render::kRtSkinPaletteFloats);
+    render::rt_skin_pack_palette(palette, rows.data());
+    render::SkinVertex sv{};
+    sv.joints[0] = 1;
+    sv.weights[0] = 1.0f;
+    a.count = 1;
+    a.target[0] = 0;
+    a.weight[0] = 1.0f;
+    const Vec3 morphed = render::rt_morph_position(vert, 1, vertices, deltas.data(), &a);
+    const Vec3 q = render::rt_skin_position(morphed, sv, rows.data());
+    CHECK(q.x == doctest::Approx(2.0f));
+    CHECK(q.y == doctest::Approx(2.0f + 1.0f + 10.0f));
+    CHECK(q.z == doctest::Approx(2.0f));
+    // the uniforms: the list packs two targets per row, in the kernel's layout
+    render::RtSkinParams params;
+    a.count = 3;
+    a.target = {5, 6, 7};
+    a.weight = {0.25f, -1.0f, 2.0f};
+    render::rt_skin_pack_morph(a, params);
+    CHECK(params.dims[2] == 3);
+    CHECK(params.morph[0][0] == 5.0f);
+    CHECK(params.morph[0][1] == 0.25f);
+    CHECK(params.morph[0][2] == 6.0f);
+    CHECK(params.morph[0][3] == -1.0f);
+    CHECK(params.morph[1][0] == 7.0f);
+    CHECK(params.morph[1][1] == 2.0f);
+    CHECK(sizeof(render::RtSkinParams) == sizeof(rt_skin_rt_skin_params_t));
+}
+
+TEST_CASE(
+    "rt morph: a morph-only part with a weight takes the animated path, one with all weights 0 keeps the static BLAS") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    render::MeshAsset* m = rig.morph_mesh("face", 2, false);
+    MorphWeights w = weights_of({0.0f, 0.0f});
+
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 1);
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 0);
+    CHECK(rig.scene.blas_ids_of(m)[0] != 0);  // the static BLAS
+    CHECK(rig.scene.stats().morphedInstances == 0);
+
+    // A weight: the part is the instance's own BLAS, built from the skinned positions, with the identity palette and no joints.
+    w.weights[1] = 0.5f;
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 1);
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) != 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 1);
+    CHECK(rig.scene.stats().skinnedInstances == 1);
+    CHECK(rig.scene.stats().morphedInstances == 1);
+    CHECK(rig.scene.stats().morphBytes == 2u * 4u * 3u * sizeof(float));  // 2 targets x 4 vertices x xyz
+    const auto uniforms = commands_of(*rig.dev, gpu::CommandKind::SetUniforms);
+    REQUIRE(uniforms.size() == 1);
+    CHECK(uniforms[0].args[1] == int(sizeof(render::RtSkinParams)));
+    CHECK(rig.dev->errors().empty());
+
+    // NaN and infinity count as 0 (the main pass's rule): the static BLAS again.
+    w.weights[1] = std::numeric_limits<float>::quiet_NaN();
+    w.weights[0] = std::numeric_limits<float>::infinity();
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 1);
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 0);
+
+    // Names: a weight named after the second target, the first has none.
+    w.names = Json::array();
+    w.weights = {0.0f, 0.0f};
+    rig.dev->clear_commands();
+    // The item a renderer marks `morph` is what the scene trusts: an item with the flag off is the static BLAS whatever the weights say.
+    w.weights = {1.0f, 1.0f};
+    render::MeshItem plain = rig.morph_item(m, &w, {0, 0, -3}, 1);
+    plain.morph = false;
+    rig.frame({plain});
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
+    // A lightmapped item draws the base shape: so does its BLAS.
+    render::MeshItem lit = rig.morph_item(m, &w, {0, 0, -3}, 1);
+    const render::MeshLightmap lightmap;
+    lit.lm.mesh = &lightmap;
+    rig.frame({lit});
+    CHECK((rig.scene.frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt morph: a part with joints and morph targets is one dispatch, and the mesh default weights count without "
+          "a component") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    render::MeshAsset* m = rig.morph_mesh("hero", 2, true);
+    Animator anim = posed(1.0f);
+    MorphWeights w = weights_of({0.0f, 1.0f});
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1, &anim)});
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 1);
+    CHECK(rig.scene.stats().skinnedInstances == 1);
+    CHECK(rig.scene.stats().morphedInstances == 1);
+    // All weights 0: the joints alone (still the animated path, no morph blend).
+    w.weights = {0.0f, 0.0f};
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1, &anim)});
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::Dispatch) == 1);
+    CHECK(rig.scene.stats().morphedInstances == 0);
+    // The model's own weights (no MorphWeights): from MorphData::defaultWeights.
+    const_cast<render::MorphData&>(*m->parts[0].morph).defaultWeights = {0.25f, 0.0f};
+    rig.dev->clear_commands();
+    rig.frame({rig.morph_item(m, nullptr, {0, 0, -3}, 1, &anim)});
+    CHECK(rig.scene.stats().morphedInstances == 1);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE(
+    "rt morph: weights that move vertices by more than a third of the box rebuild the BLAS, small changes refit") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    render::MeshAsset* m = rig.morph_mesh(
+        "blink", 2, false);  // the longest delta is 1; built at weight 0.5 the box is 3 wide: a third is 1.05
+    MorphWeights w = weights_of({0.5f, 0.0f});
+    const std::vector<render::MeshItem> items{rig.morph_item(m, &w, {0, 0, -3}, 1)};
+    const auto last_is_update = [&](bool expectUpdate) {
+        const auto b = commands_of(*rig.dev, gpu::CommandKind::BuildBlas);
+        REQUIRE(b.size() == 1);
+        CHECK((b[0].args[3] == 1) == expectUpdate);
+    };
+    rig.frame(items);  // the first build
+    CHECK(rig.scene.stats().skinnedBuilds == 1);
+    w.weights[0] = 0.6f;
+    rig.dev->clear_commands();
+    rig.frame(items);
+    last_is_update(true);  // a small change: a refit
+    // About the same sum of weights, another target: the box of the part hardly changes, the vertices move by 0.5 + 0.6 times the longest delta.
+    w.weights = {0.0f, 0.6f};
+    rig.dev->clear_commands();
+    rig.frame(items);
+    last_is_update(false);
+    CHECK(rig.scene.stats().skinnedBuilds == 1);
+    w.weights[1] = 0.61f;
+    rig.dev->clear_commands();
+    rig.frame(items);  // the new weights are the ones built for: refits again
+    last_is_update(true);
+    // A big weight: the box and the weights both jump.
+    w.weights[1] = 2.0f;
+    rig.dev->clear_commands();
+    rig.frame(items);
+    last_is_update(false);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE(
+    "rt morph: the delta memory is counted and warned like the palettes, and over it a part is traced unmorphed") {
+    Warnings log;
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    rig.scene.set_morph_budget_for_test(100);  // one mesh of 2 targets x 4 vertices needs 96 bytes
+    render::MeshAsset* a = rig.morph_mesh("a", 2, false);
+    render::MeshAsset* b = rig.morph_mesh("b", 2, false);
+    MorphWeights w = weights_of({1.0f, 0.0f});
+    const std::vector<render::MeshItem> items{rig.morph_item(a, &w, {0, 0, -3}, 1),
+                                              rig.morph_item(b, &w, {2, 0, -3}, 2)};
+    rig.frame(items);
+    rig.frame(items);
+    CHECK(rig.scene.stats().morphBytes == 96);
+    CHECK(rig.scene.instance_count() == 2);  // both are traced: the second without its blend
+    CHECK(rig.scene.stats().skinnedInstances == 2);
+    CHECK(log.count("over the ray tracing scene's budget") == 1);
+    CHECK(log.count("Hint:") == 1);
+    // The memory goes with its asset: the budget is free again for the other one.
+    rig.scene.forget(a);
+    rig.frame({rig.morph_item(b, &w, {2, 0, -3}, 2)});
+    CHECK(rig.scene.stats().morphBytes == 96);
+    CHECK(log.count("over the ray tracing scene's budget") == 1);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt morph: a morphed part over the skinned vertex budget is left out like a skinned one") {
+    Warnings log;
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.use_kernel();
+    render::MeshAsset* m = rig.morph_mesh("big", 1, false);
+    m->parts[0].vertexCount = int(render::kRtSkinMaxPartVertices) + 1;
+    const_cast<render::MorphData&>(*m->parts[0].morph).vertices = m->parts[0].vertexCount;
+    MorphWeights w = weights_of({1.0f});
+    rig.frame({rig.morph_item(m, &w, {0, 0, -3}, 1)});
+    CHECK(rig.scene.instance_count() == 0);
+    CHECK(rig.scene.stats().skippedSkinned == 1);
+    CHECK(log.count("over the budget") == 1);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt morph: the same morphed scene records the same calls twice") {
+    auto run = [] {
+        Rig rig;
+        REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+        rig.use_kernel();
+        render::MeshAsset* m = rig.morph_mesh("face", 3, false);
+        MorphWeights a = weights_of({0.3f, 0.0f, 0.1f}), b = weights_of({0.0f, 0.0f, 0.0f});
+        for (int f = 0; f < 8; ++f) {
+            a.weights[1] = f == 5 ? 3.0f : 0.1f * float(f);
+            b.weights[2] = f > 3 ? 0.5f : 0.0f;
+            rig.frame({rig.morph_item(m, &a, {0, 0, -3}, 1), rig.morph_item(m, &b, {2, 0, -3}, 2)});
+        }
+        CHECK(rig.dev->errors().empty());
+        return lines_of(*rig.dev);
+    };
+    const std::vector<std::string> first = run();
+    const std::vector<std::string> second = run();
+    REQUIRE(first.size() > 30);
+    CHECK(first == second);
+}
+
+// A quad with one morph target ("up": the top corners 1 up), uploaded as the renderer's own mesh asset (Assets::upload).
+render::PreparedMesh morph_quad_mesh() {
+    render::PreparedMesh m;
+    render::PreparedPart part;
+    const float xy[4][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
+    for (const auto& p : xy) {
+        render::MeshVertex v{};
+        v.px = p[0];
+        v.py = p[1];
+        v.nz = 1.0f;
+        part.verts.push_back(v);
+    }
+    part.idx = {0, 1, 2, 0, 2, 3};
+    part.material.bmin = {-0.5f, -0.5f, 0.0f};
+    part.material.bmax = {0.5f, 0.5f, 0.0f};
+    auto d = std::make_shared<render::MorphData>();
+    d->names = {"up"};
+    d->targets = 1;
+    d->vertices = 4;
+    d->positions.assign(12, 0.0f);
+    d->positions[7] = d->positions[10] = 1.0f;  // vertices 2 and 3, y
+    d->defaultWeights = {0.0f};
+    part.morph = d;
+    m.parts.push_back(std::move(part));
+    m.bmin = {-0.5f, -0.5f, 0.0f};
+    m.bmax = {0.5f, 0.5f, 0.0f};
+    return m;
+}
+
+TEST_CASE("rt renderer: a glTF with morph targets is traced from its own BLAS while a weight is not 0") {
+    RtRenderer r;
+    r.rays();
+    World w;
+    add_camera(w, {0, 1, 8});
+    r.frame(w);  // the scene is on: the meshes made from now on carry the usage the kernel reads
+    render::PreparedMesh quad = morph_quad_mesh();
+    REQUIRE(RendererTestAccess::adopt_mesh(r.renderer, "assets/rt_morph_quad.gltf", quad));
+    Entity e = make(w, "face", {0, 0, 0});
+    w.add<MeshRenderer>(e).mesh = "assets/rt_morph_quad.gltf";
+    r.frame(w);
+    REQUIRE(r.scene().active());
+    CHECK(r.scene().stats().instances == 1);
+    CHECK(r.scene().stats().morphedInstances == 0);  // the model's default weight is 0: the static BLAS
+    CHECK(r.scene().stats().skinnedDispatches == 0);
+    MorphWeights& mw = w.add<MorphWeights>(e);
+    mw.names = Json::array({"up"});
+    mw.weights.push_back(0.8f);
+    r.frame(w);
+    INFO(joined(r.dev->errors()));
+    CHECK(r.dev->errors().empty());
+    CHECK(r.scene().stats().instances == 1);
+    CHECK(r.scene().stats().morphedInstances == 1);
+    CHECK(r.scene().stats().skinnedDispatches == 1);
+    CHECK(r.scene().stats().morphBytes == 4u * 3u * sizeof(float));
+    CHECK((r.scene().frame_instances()[0].record.flags & render::kRtFlagSkinned) != 0);
+    mw.weights[0] = 0.0f;
+    r.frame(w);
+    CHECK(r.scene().stats().morphedInstances == 0);
+    CHECK((r.scene().frame_instances()[0].record.flags & render::kRtFlagSkinned) == 0);
     CHECK(r.dev->errors().empty());
 }
 

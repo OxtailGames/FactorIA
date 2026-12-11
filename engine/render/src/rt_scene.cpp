@@ -166,10 +166,7 @@ void RtScene::free_mesh_entry(MeshEntry& e) {
     for (std::uint32_t id : e.blas)
         if (id) free_blas(id);
     e.blas.clear();
-    for (SkinSource& s : e.sources) {
-        if (s.vbView.id) device_->destroy_view(s.vbView);
-        if (s.skinView.id) device_->destroy_view(s.skinView);
-    }
+    for (SkinSource& s : e.sources) destroy_source(s);
     e.sources.clear();
 }
 
@@ -443,10 +440,12 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading = 0;
     stats_.skippedGpuDriven = stats_.skippedUntraceable = stats_.skippedNoBlas = 0;
     stats_.untracedCasters = 0;
-    stats_.skinnedInstances = 0;
+    stats_.skinnedInstances = stats_.morphedInstances = 0;
     stats_.cap = cap_;
     if (!device_) return;
     paletteCount_ = 0;
+    morphLists_.clear();
+    if (morphNames_.size() > kMorphNameCacheMax) morphNames_.clear();
     items_.reserve(opaque.size() + blended.size());
     for (int list = 0; list < 2; ++list) {
         const bool isBlended = list == 1;
@@ -491,8 +490,27 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
             const float dist = length(mi.model.translation() - camera);
             for (std::size_t p = 0; p < mesh.parts.size(); ++p) {
                 const SubMesh& part = mesh.parts[p];
-                // A part the Animator's palette deforms (the draw's own test): traced from its own BLAS, made after the cap (prepare_skinned).
-                const bool skinnedPart = mi.anim && part.skinVb.id;
+                // A part the Animator's palette deforms (the draw's own test), or one blended by morph targets (the main pass's own choice:
+                // morph_pick_part, with no lightmap and a delta image the GPU could make): traced from its own BLAS, made after the cap
+                // (prepare_skinned). A part whose weights are all 0 stays on the static BLAS.
+                const bool joints = mi.anim && part.skinVb.id;
+                std::int32_t morphList = -1;
+                float morphGrow = 0.0f;
+                if (mi.morph && !mi.lm.mesh && part.morph && part.morphView.id && part.morphTargets > 0 &&
+                    part.morph->vertices == part.vertexCount) {
+                    MorphNameMap* map = mi.morphW ? &morphNames_[{mi.entity.bits(), part.morph.get()}] : nullptr;
+                    MorphActive picked;
+                    morph_pick_part(mi.morphW, mesh.morphNames, *part.morph, part.morphTargets, maxMorphTargets_, map,
+                                    morphScratch_, picked);
+                    if (picked.count > 0) {
+                        float sum = 0.0f;
+                        for (int k = 0; k < picked.count; ++k) sum += std::fabs(picked.weight[std::size_t(k)]);
+                        morphGrow = std::min(sum * part.morphMaxDelta, 1.0e6f);
+                        morphList = std::int32_t(morphLists_.size());
+                        morphLists_.push_back(picked);
+                    }
+                }
+                const bool skinnedPart = joints || morphList >= 0;
                 // Alpha-tested: a custom material with alphaMode "clip", or a part of a standard material with alphaMode "clip" (glTF
                 // MASK, drawn with the engine's clip programs when the MeshRenderer has no material of its own).
                 const bool cutout = cutoutMat || (!mat && part.alphaClip);
@@ -512,8 +530,12 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 it.part = std::uint32_t(p);
                 if (skinnedPart) {
                     it.skinned = true;
+                    it.joints = joints;
+                    it.morph = morphList;
+                    it.morphGrow = morphGrow;
+                    it.morphMaxDelta = part.morphMaxDelta;
                     it.entity = mi.entity.bits();
-                    it.palette = &palette_of(*mi.anim, part.skin);
+                    it.palette = joints ? &palette_of(*mi.anim, part.skin) : nullptr;
                     it.vertexCount = std::uint32_t(part.vertexCount);
                 }
                 it.entityId = std::uint32_t(mi.entity.bits());
