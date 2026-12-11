@@ -9,7 +9,7 @@ This page is the format and the reference. The data model is `engine/scene/inclu
 computed columns use the expression language of [DIALOGUE.md](DIALOGUE.md), section 4.
 
 Parts of this page are marked **Not available yet**: they say what a later part of the feature fills in (reading from
-scripts, the commands, the editor panel). The file format, sections 1 to 6, is fixed.
+scripts, the editor panel). The file format, sections 1 to 6, is fixed.
 
 ## 1. A first table
 
@@ -132,7 +132,7 @@ fa.data.get("items", "sword", "price");      // one cell: 120
 
 Rows are plain objects `{column: value}` in column order, computed columns already evaluated. A `row` column holds the
 referenced row's id: `fa.data.table("loot").get(item.drops[0])` follows it. A `list` column is an array, a `color` a
-text like `"#ff3344"`. The same reads are the commands `data.tables`, `data.get`, `data.rows` and `data.check`.
+text like `"#ff3344"`. `data.check` and `data.export_csv` read a table from the command line (section 9).
 
 ## 6. Localization
 
@@ -153,8 +153,18 @@ Designers keep tables in a spreadsheet. A table converts to and from CSV (`engin
 embedded line breaks, CRLF, a byte-order mark, with the line and column of a mistake): the first row holds the column
 names, then one row per table row. A list cell is its elements joined by `|` (inside a text element a `|` is written `\|` and a backslash `\\`, so `a\|b` is the one element `a|b`); a bool is `true` or `false`; a color its `#hex`. An empty cell of a text, id, `row` or `asset` column is the empty text (an error when a `row` or `asset` column is `required`), so an explicit `""` survives a column whose default is not empty; an empty cell of a `list` column is `[]`, and a list of exactly one empty text is written `\e`; an empty cell of any other kind is a missing cell (its default, or an error when the column is `required`). A whole number in a `number` column is stored as an integer (`3`, not `3.0`). A schema column that the CSV lacks takes its default (an error for the id column and for a `required` column). Computed columns are left out of an export and cannot be in an
 import. The schema (the file's `columns`) decides every type: a CSV with a column the schema lacks is an error with
-"did you mean", and so is a cell that does not fit its column, with the CSV line and the field number. **Not available yet:** the
-commands `data.import_csv` and `data.export_csv`.
+"did you mean", and so is a cell that does not fit its column, with the CSV line and the field number.
+
+`data.export_csv {table, file, includeComputed?}` writes the CSV (`file` ends in `.csv`; a byte-order mark and CRLF line ends, which
+Excel and LibreOffice expect). `data.import_csv {table, file, mode}` reads one; `mode` is required, so a call never replaces by
+accident:
+
+- `replace`: the CSV's rows become the table's rows (rows the CSV lacks are gone).
+- `merge`: a CSV row whose id is in the table updates that row, **only the columns the CSV has** (the others keep their values; an
+  empty cell of a column the CSV has gives the cell its default); a new id adds a row at the end; rows the CSV lacks stay.
+
+`table_from_csv` checks every cell against its column, but not the `unique` columns: the import parses the result again as a whole
+table, so two rows with one value in a `unique` column are refused, with the pointer of the second, before anything is written.
 
 ## 8. Checks
 
@@ -163,14 +173,58 @@ how to fix it: the shape of the document and the `format`, column names and type
 duplicate ids, missing required cells, list length, computed expressions (the column inside the expression, unknown
 columns with "did you mean", cycles between the columns of one table, a result of the wrong kind). A loop through computed columns of different tables cannot be seen from one file: it is reported when a cell is read, as an error that names the table, row and column. The check that needs other tables (a `row` cell whose
 row is not there, a `row` column that names a missing table, an `asset` that does not exist) runs when the project is
-checked. **Not available yet:** `data.check` and `project.validate`.
+checked:
+
+- `data.check {table?}` (read-only) lists every problem of one table or of all the `*.table.json` under `assets/`:
+  `{ok, files, errors: [{file, pointer, row, column, code, message, hint}], warnings}`. On top of the checks above it finds a `row`
+  cell whose row is not in its table (with "did you mean" over the ids), a `row` column that names a table that does not exist, an
+  `asset` cell whose file is missing (`asset-not-found`) or of another kind than the column's `assetType` (`asset-kind`: an error
+  when the file is of a kind the engine knows, a warning when it is not; a `prefab` column needs a `*.prefab.json`), two files with
+  one name (`stem-collision`, any case: a table is found by its file name) and two tables with one `name` (`duplicate-name`).
+- `factoria validate` (`project.validate`) runs the same check on every table, with the file and JSON pointer of each problem.
+- An export (`factoria export`, `project.export`) stops with the first of those errors and says how many there are, so a game never
+  ships a table with a row that points at nothing. A dry run and the editor's export window do not run it (they repeat every few
+  seconds).
+- `project.graph` shows a table as kind `table`: the assets and prefabs its cells name are what it uses, and so are the tables its
+  `row` columns point at.
+
+**Not available yet:** the check that lists missing localization keys.
 
 ## 9. Commands and the editor panel
 
-**Not available yet.** The authoring commands (`data.create`, `data.add_column`, `data.set_column`, `data.remove_column`,
-`data.rename_column`, `data.add_row`, `data.set_cell`, `data.remove_row`, `data.move_row`, `data.import_csv`,
-`data.export_csv`) and the editor's table panel (a grid with a column per field, errors under the cell, filters) are
-added after the reading side. Until they exist a table is a JSON file you edit with any editor.
+These commands write project files, so a game's player does not have them (the editor, the CLI and the MCP server do). `table` is the
+table's file name without `.table.json` (`"items"`, found under `assets/`) or its project path; two files with one name are an error
+that names both. Every writing command works like this:
+
+1. it reads the file and refuses a table that is not valid (`data.check` lists why);
+2. it makes the edit in the JSON and parses the result with the game's own parser: any problem is listed (JSON pointer, row,
+   column, fix) and **nothing is written**;
+3. it checks the result against the other tables of the project (a `row` cell that points at nothing, a missing `asset`): a
+   problem the edit adds refuses it; a problem the table already had does not, so a table can be repaired step by step;
+4. it writes the canonical text (the same as `print_table`: 2-space JSON, keys in the order of section 2) atomically, and returns
+   `undo`: `{command: "data.restore", args: {files: [{path, text}]}}` with the whole previous text of every file it changed (`text`
+   is null for a file that did not exist). Run it to undo; its own result has the `undo` that redoes.
+
+| Command | What it does |
+|---|---|
+| `data.create {path, columns, rows?, name?, doc?, overwrite?}` | Makes a table under `assets/`. Refuses an existing file unless `overwrite`, and a file name or a `name` another table has. |
+| `data.set {table, row, column, value}` or `{table, cells: [{row, column, value}]}` | Sets one cell or a batch (up to 5000, all or none). `value: null` clears the cell: it takes the default again. A computed column cannot be written. |
+| `data.add {table, row \| rows, after?}` | Adds rows (objects) at the end or after the row `after`. Missing cells take the defaults. |
+| `data.remove {table, row \| rows, force?}` | Removes rows by id. Refused while a `row` cell of another table, or of a row that stays, points at one of them: the error lists the cells (in the error's `data`: `references`, `count`). `force` removes them anyway; the result lists the `dangling` cells and `data.check` reports them. |
+| `data.rename_row {table, row, to}` | Renames a row and rewrites every reference to it (`row` cells and list cells, in every table, the same one too) in one all-or-nothing write of all the files. Localization keys (`data.<table>.<id>.<column>`) and scripts that name the id are not changed. |
+| `data.import_csv {table, file, mode}` / `data.export_csv {table, file, includeComputed?}` | Section 7. |
+| `data.check {table?}` | Section 8. Read-only. |
+| `data.restore {files}` | Writes whole texts back (or deletes a file with `text: null`): `*.table.json` and `*.csv` files only. All or none. |
+
+```text
+data.create {"path":"assets/data/items.table.json","columns":[{"name":"id","type":"id"},{"name":"price","type":"int","min":0}]}
+data.add {"table":"items","row":{"id":"sword","price":120}}
+data.set {"table":"items","row":"sword","column":"price","value":150}
+data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
+```
+
+**Not available yet:** commands that change the schema of an existing table (add, rename or remove a column; edit the `columns` of
+the file to do it) and the editor's table panel (a grid with a column per field, errors under the cell, filters).
 
 ## 10. Limits
 
