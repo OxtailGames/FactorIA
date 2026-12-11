@@ -54,6 +54,34 @@ std::vector<CellPos> tilemap_brush_cells(int col, int row, int size, bool round,
     return out;
 }
 
+namespace {
+// The Bresenham line from a to b, keeping the cells inside the window [col0, col1] x [row0, row1]. The walk is the longer side of the
+// box (integer steps only: never a time), the result is at most as long as the window's longer side.
+std::vector<CellPos> line_cells_in(CellPos a, CellPos b, long long col0, long long row0, long long col1,
+                                   long long row1) {
+    std::vector<CellPos> out;
+    long long x0 = clamp_coord(a.col), y0 = clamp_coord(a.row);
+    const long long x1 = clamp_coord(b.col), y1 = clamp_coord(b.row);
+    const long long dx = std::llabs(x1 - x0), dy = -std::llabs(y1 - y0);
+    const long long sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    long long err = dx + dy;
+    for (;;) {
+        if (x0 >= col0 && x0 <= col1 && y0 >= row0 && y0 <= row1) out.push_back({int(x0), int(y0)});
+        if (x0 == x1 && y0 == y1) break;
+        const long long e2 = 2 * err;
+        if (e2 >= dy) {
+            err += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx) {
+            err += dx;
+            y0 += sy;
+        }
+    }
+    return out;
+}
+}  // namespace
+
 std::vector<CellPos> tilemap_line_cells(CellPos a, CellPos b, int width, int height) {
     std::vector<CellPos> out;
     long long x0 = clamp_coord(a.col), y0 = clamp_coord(a.row);
@@ -247,7 +275,14 @@ std::string tilemap_logic_name(const Json& rules, int value) {
 
 std::size_t tilemap_stroke_extend(TilemapStroke& s, CellPos from, CellPos to) {
     std::size_t added = 0;
-    for (const CellPos& step : tilemap_line_cells(from, to, 0, 0)) {
+    // A brush only paints inside the map, so only the part of the line within the brush's reach of it matters: a mouse that jumps
+    // far outside the map collects (and allocates) nothing for the part of the line that is out there.
+    const bool bounded = s.mapWidth > 0 && s.mapHeight > 0;
+    const long long reach = kTilemapMaxBrush;
+    const std::vector<CellPos> line =
+        bounded ? line_cells_in(from, to, -reach, -reach, s.mapWidth + reach - 1, s.mapHeight + reach - 1)
+                : tilemap_line_cells(from, to, 0, 0);
+    for (const CellPos& step : line) {
         for (const CellPos& c : tilemap_brush_cells(step.col, step.row, s.size, s.round, s.mapWidth, s.mapHeight)) {
             if (s.cells.size() >= kTilemapMaxStrokeCells) return added;
             if (s.seen.insert(cell_key(c.col, c.row)).second) {
@@ -259,7 +294,65 @@ std::size_t tilemap_stroke_extend(TilemapStroke& s, CellPos from, CellPos to) {
     return added;
 }
 
-bool tilemap_command_runs_rules(const std::string& command) { return command.rfind("tilemap.", 0) == 0; }
+std::unordered_set<std::uint64_t> tilemap_hidden_bits(const World& w, std::unordered_set<std::string>& hidden,
+                                                      bool editing) {
+    std::unordered_set<std::uint64_t> bits;
+    if (!editing) return bits;
+    for (auto it = hidden.begin(); it != hidden.end();) {
+        const Entity e = w.find_by_id(*it);
+        if (e.is_null() || !w.has<Tilemap>(e)) {
+            it = hidden.erase(it);
+            continue;
+        }
+        bits.insert(e.bits());
+        ++it;
+    }
+    return bits;
+}
+
+TilemapHideScope::TilemapHideScope(Renderer* renderer, std::unordered_set<std::uint64_t> bits) {
+    if (!renderer || !renderer->initialized() || bits.empty()) return;
+    renderer_ = renderer;
+    renderer->set_editor_hidden(std::move(bits));
+}
+
+TilemapHideScope::~TilemapHideScope() {
+    if (renderer_) renderer_->set_editor_hidden({});
+}
+
+std::string tilemap_rules_warning(const Json& r) {
+    if (!r.is_object() || !r.contains("errors") || !r["errors"].is_number() || !r.contains("warnings") ||
+        !r["warnings"].is_number())
+        return "Rules: the check could not run.";
+    const int errors = r["errors"].get<int>(), warnings = r["warnings"].get<int>();
+    if (errors <= 0 && warnings <= 0) return std::string();
+    std::string line = "Rules:";
+    if (errors > 0) line += std::format(" {} error{}", errors, errors == 1 ? "" : "s");
+    if (warnings > 0) line += std::format("{} {} warning{}", errors > 0 ? "," : "", warnings, warnings == 1 ? "" : "s");
+    line += ".";
+    if (r.contains("issues") && r["issues"].is_array() && !r["issues"].empty() && r["issues"][0].is_object()) {
+        const Json& first = r["issues"][0];
+        const std::string pointer =
+            first.contains("pointer") && first["pointer"].is_string() ? first["pointer"].get<std::string>() : "";
+        const std::string message =
+            first.contains("message") && first["message"].is_string() ? first["message"].get<std::string>() : "";
+        if (!message.empty()) line += " " + (pointer.empty() ? message : pointer + ": " + message);
+    }
+    return line;
+}
+
+bool tilemap_command_runs_rules(const std::string& command, const Json& args) {
+    if (command.rfind("tilemap.", 0) == 0) return true;
+    // A Tilemap component set whole or in part (its rules, logic or tiles from the Inspector, the Console or the AI), and the
+    // commands that put maps in the scene: the rules must see them in the same frame too.
+    if (command == "scene.set_component")
+        return args.is_object() && args.contains("component") && args["component"].is_string() &&
+               args["component"].get<std::string>() == "Tilemap";
+    if (command == "scene.import_map") return true;
+    if (command == "scene.import_ascii" || command == "scene.place_ascii")
+        return !(args.is_object() && args.contains("path"));  // a file mode run leaves the world as it is
+    return false;
+}
 
 std::optional<TilemapCall> tilemap_stroke_call(const TilemapStroke& s) {
     TilemapCall call;
@@ -552,7 +645,12 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
             if (brush_like(s.mode)) tilemap_stroke_extend(s, s.end, cell);
             s.end = cell;
         }
-        if (s.cells.size() >= kTilemapMaxStrokeCells) tilemap_stroke_end();
+        if (s.cells.size() >= kTilemapMaxStrokeCells) {
+            tilemap_stroke_end();  // applied like a release; the panel says why the stroke stopped
+            t.notice = std::format(
+                "The stroke reached {} cells, the most one stroke holds: it was applied. Press again to go on.",
+                kTilemapMaxStrokeCells);
+        }
         return true;
     }
     if (hovered && t.hasCell && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -663,9 +761,34 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
         }
         dl->AddPolyline(q, 4, outline, ImDrawFlags_Closed, 1.2f);
     };
+    // ONE outline round the cells from (col0, row0) to (col1, row1): what is drawn instead of a polygon per cell once a stroke has more
+    // cells than kTilemapMaxGhostCells (a fill of a whole map would otherwise add a polyline per cell to the frame).
+    auto ghost_extent = [&](int col0, int row0, int col1, int row1) {
+        if (col0 < -kCoordLimit || row0 < -kCoordLimit || col1 > kCoordLimit || row1 > kCoordLimit) return;
+        ImVec2 lo(1e30f, 1e30f), hi(-1e30f, -1e30f);
+        const CellPos corners[4] = {{col0, row0}, {col1, row0}, {col1, row1}, {col0, row1}};
+        for (const CellPos& c : corners) {
+            ImVec2 q[4];
+            cell_screen(map, *tm, m, c.col, c.row, q);
+            for (const ImVec2& p : q) {
+                lo = ImVec2(std::min(lo.x, p.x), std::min(lo.y, p.y));
+                hi = ImVec2(std::max(hi.x, p.x), std::max(hi.y, p.y));
+            }
+        }
+        dl->AddRect(lo, hi, outline, 0.0f, 0, 1.6f);
+    };
     auto ghost_cells = [&](const std::vector<CellPos>& cells, int v) {
-        std::size_t drawn = 0;
-        for (const CellPos& c : cells) ghost(c, v, ++drawn > kTilemapMaxGhostCells);
+        const std::size_t drawn = std::min(cells.size(), kTilemapMaxGhostCells);
+        for (std::size_t i = 0; i < drawn; ++i) ghost(cells[i], v, false);
+        if (cells.size() <= drawn) return;
+        int c0 = cells[0].col, r0 = cells[0].row, c1 = c0, r1 = r0;
+        for (const CellPos& c : cells) {
+            c0 = std::min(c0, c.col);
+            c1 = std::max(c1, c.col);
+            r0 = std::min(r0, c.row);
+            r1 = std::max(r1, c.row);
+        }
+        ghost_extent(c0, r0, c1, r1);
     };
 
     switch (mode) {
@@ -714,13 +837,20 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
             const TileBlock b = tilemap_stamp_preview(src, turns, fx, fy, t.stampIsLogic);
             const CellPos origin = tilemap_stamp_origin(at, b.w, b.h);
             std::size_t drawn = 0;
+            bool more = false;
             for (int j = 0; j < b.h; ++j)
                 for (int i = 0; i < b.w; ++i) {
                     const int v = b.tiles[std::size_t(j) * std::size_t(b.w) + std::size_t(i)];
                     const CellPos c{origin.col + i, origin.row + j};
                     if (!inside(c.col, c.row, msize.width, msize.height)) continue;
-                    ghost(c, v, v == -1 || ++drawn > kTilemapMaxGhostCells);
+                    if (v != -1 && drawn >= kTilemapMaxGhostCells) {
+                        more = true;  // past the cap: one outline round the block, not a polygon per cell
+                        continue;
+                    }
+                    ghost(c, v, v == -1);
+                    if (v != -1) ++drawn;
                 }
+            if (more) ghost_extent(origin.col, origin.row, origin.col + b.w - 1, origin.row + b.h - 1);
             break;
         }
         case TilemapMode::Picker:
@@ -771,6 +901,19 @@ void Editor::draw_tilemap_tool_panel() {
         const Entity le = layers[i];
         const std::string id = w.id_of(le);
         ImGui::PushID(int(i));
+        bool visible = t.hidden.count(id) == 0;
+        if (ImGui::Checkbox("##eye", &visible)) {
+            if (visible)
+                t.hidden.erase(id);
+            else
+                t.hidden.insert(id);
+        }
+        at_track("tilemap:eye:" + std::to_string(i));
+        ImGui::SetItemTooltip(
+            "Visible: uncheck to hide this layer in the viewport while you edit the others. Editor-only, not saved "
+            "with the "
+            "scene, and every layer is drawn in Play and in a screenshot. Selecting and the outline still find it.");
+        ImGui::SameLine();
         bool locked = t.locked.count(id) != 0;
         if (ImGui::Checkbox("##lock", &locked)) {
             tilemap_stroke_end();
@@ -822,8 +965,8 @@ void Editor::draw_tilemap_tool_panel() {
     // ---- the mode
     ImGui::SeparatorText("Mode");
     std::vector<std::string> terrainNames;
-    if (auto parsed = parse_terrains(tm->terrains); parsed.ok())
-        for (const Terrain& tr : *parsed) terrainNames.push_back(tr.name);
+    tilemap_palette_marks_update(t.paletteMarks, *tm);  // the terrains are parsed once per change, not once per frame
+    for (const Terrain& tr : t.paletteMarks.terrains) terrainNames.push_back(tr.name);
     auto mode_button = [&](const char* label, TilemapMode mode, const char* id, const char* tip, bool enabled = true) {
         const bool on = t.mode == mode;
         const float width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
@@ -967,6 +1110,28 @@ void Editor::draw_tilemap_tool_panel() {
     if (!t.notice.empty()) {
         ImGui::TextWrapped("%s", t.notice.c_str());
         at_track("tilemap:notice");
+    }
+    {  // what is wrong in this map's rules: tilemap.check_rules, run again only when the entity changed (never mid-stroke)
+        const bool hasRules = tm->rules.is_object() && !tm->rules.empty();
+        const std::string id = w.id_of(e);
+        const std::uint64_t rev = w.entity_revision(e);
+        if (!hasRules) {
+            t.rulesWarning.clear();
+            t.rulesChecked = false;
+        } else if (!t.stroke.active && (!t.rulesChecked || t.rulesCheckId != id || t.rulesCheckRevision != rev)) {
+            const CommandResult res = engine_->commands().call("tilemap.check_rules", Json::object({{"id", id}}));
+            t.rulesWarning = res.ok ? tilemap_rules_warning(res.result) : tilemap_rules_warning(Json());
+            t.rulesCheckId = id;
+            t.rulesCheckRevision = rev;
+            t.rulesChecked = true;
+        }
+        if (!t.rulesWarning.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.3f, 1));
+            ImGui::TextWrapped("%s", t.rulesWarning.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("From tilemap.check_rules: run it for every issue with its pointer and hint.");
+            at_track("tilemap:rules_warning");
+        }
     }
     if (!t.error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1));

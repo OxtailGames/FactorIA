@@ -814,7 +814,8 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
     // ---- tilemaps ----
     world.each<Tilemap>([&](Entity e, Tilemap& tm) {
         if (!f.wantWorld || !entity_active(world, f, e) || tm.tileSize.x <= 0 || tm.tileSize.y <= 0) return;
-        if (!f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
+        if (!f.mask.draws(world, e) || f.editor_hidden(e))
+            return;  // Camera.showTags / hideTags; a layer the editor hides
         // The same size 2D physics collides with (rows form: the rows; flat form: width/height). The tiles are read in
         // place from the component each frame: nothing is copied out of the Json.
         const TilemapSize grid = tilemap_size(tm);

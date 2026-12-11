@@ -7,6 +7,7 @@
 // editor's own hook after the command, no manual update) and undoes in one step; a stroke on an isometric map lands on the cells under
 // the mouse; the palette cuts the tileset picture, a click picks a tile, a drag picks a block as a stamp, and it names the marked tiles.
 #include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -41,17 +42,20 @@ std::string tm_scene() {
     { "id": "tm_world", "components": { "Transform": { "position": [0, 0, 0] } }, "children": [
       { "id": "tm_ground", "name": "Ground", "components": { "Transform": { "position": [-120, 80, 0] }, "Tilemap": {
           "tileset": "assets/tm_tiles.png", "tileSize": [16, 16], "width": 8, "height": 4, "layer": 0,
-          "tiles": )") + flat_tiles(32) + R"(,
+          "tiles": )") +
+           flat_tiles(32) + R"(,
           "solidTiles": [2], "tileShapes": [ { "tile": 4, "shapes": [ { "rect": [0, 0, 16, 8] } ] } ],
           "tileAnimations": [ { "tile": 3, "frames": [ { "tile": 3, "ms": 200 }, { "tile": 7, "ms": 200 } ] } ] } } },
       { "id": "tm_logic", "name": "Logic", "components": { "Transform": { "position": [-120, -10, 0] }, "Tilemap": {
           "tileset": "assets/tm_tiles.png", "tileSize": [16, 16], "width": 8, "height": 4, "layer": 1,
-          "tiles": )" + flat_tiles(32) + R"(,
+          "tiles": )" +
+           flat_tiles(32) + R"(,
           "rules": { "values": { "ground": 1, "wall": 2 }, "seed": 1, "auto": true,
                      "rules": [ { "name": "wall", "pattern": ["wall"], "tiles": [5] } ] } } } },
       { "id": "tm_iso", "name": "Iso", "components": { "Transform": { "position": [60, 40, 0] }, "Tilemap": {
           "tileset": "assets/tm_tiles.png", "tileSize": [32, 16], "projection": "isometric", "width": 4, "height": 4, "layer": 2,
-          "tiles": )" + flat_tiles(16) + R"( } } }
+          "tiles": )" +
+           flat_tiles(16) + R"( } } }
     ] }
   ]
 })";
@@ -75,10 +79,13 @@ void Editor::at_section_TM(AtScript& at) {
         if (!tm) return out;
         const TilemapSize sz = tilemap_size(*tm);
         for (int r = 0; r < sz.height; ++r)
-            for (int c = 0; c < sz.width; ++c) out.push_back(logic ? tilemap_logic_at(*tm, sz, c, r) : tilemap_tile_at(*tm, sz, c, r));
+            for (int c = 0; c < sz.width; ++c)
+                out.push_back(logic ? tilemap_logic_at(*tm, sz, c, r) : tilemap_tile_at(*tm, sz, c, r));
         return out;
     };
-    auto at_cell = [](const std::vector<int>& g, int col, int row, int width = 8) { return g[std::size_t(row) * std::size_t(width) + std::size_t(col)]; };
+    auto at_cell = [](const std::vector<int>& g, int col, int row, int width = 8) {
+        return g[std::size_t(row) * std::size_t(width) + std::size_t(col)];
+    };
     // Where the middle of cell (col, row) of a layer is in the window.
     auto cell_pt = [this](const std::string& id, int col, int row) {
         const Entity e = world().find_by_id(id);
@@ -86,6 +93,12 @@ void Editor::at_section_TM(AtScript& at) {
         const Vec2 c = tilemap_cell_center(*tm, col, row);
         const ImVec2 p = ViewMap{engine_->renderer(), vpImageMin_, vpImageSize_}.to_screen(
             world().world_matrix(e).transform_point(Vec3{c.x, c.y, 0.0f}));
+        // Layers that reach past the viewport image make a click land on the toolbar or the panel: say so instead of failing later.
+        at_check(p.x >= vpImageMin_.x && p.y >= vpImageMin_.y && p.x <= vpImageMin_.x + vpImageSize_.x &&
+                     p.y <= vpImageMin_.y + vpImageSize_.y,
+                 "cell " + std::to_string(col) + "," + std::to_string(row) + " of '" + id +
+                     "' is inside the viewport image (at " + std::to_string(int(p.x)) + "," + std::to_string(int(p.y)) +
+                     "; the window needs an aspect of 1.2 or wider)");
         return Vec2{p.x, p.y};
     };
     auto key = [this, &step](int code) {
@@ -109,9 +122,9 @@ void Editor::at_section_TM(AtScript& at) {
         step(3, [this, c0, r0] {
             at_check(vpHovered_, "the mouse is over the viewport (no panel covers it)");
             at_check(tilemap_tool_active() && tilemap_.hasCell && tilemap_.cell == CellPos{c0, r0},
-                     "the tool finds the cell under the mouse (" + std::to_string(c0) + ", " + std::to_string(r0) + "): tool " +
-                         (tilemap_tool_active() ? "on" : "off") + ", cell " + std::to_string(tilemap_.cell.col) + ", " +
-                         std::to_string(tilemap_.cell.row));
+                     "the tool finds the cell under the mouse (" + std::to_string(c0) + ", " + std::to_string(r0) +
+                         "): tool " + (tilemap_tool_active() ? "on" : "off") + ", cell " +
+                         std::to_string(tilemap_.cell.col) + ", " + std::to_string(tilemap_.cell.row));
         });
         step(2, [this, cell_pt, id, c0, r0] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, cell_pt(id, c0, r0)); });
         step(3, [this, cell_pt, id, c1, r1] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, cell_pt(id, c1, r1)); });
@@ -119,7 +132,8 @@ void Editor::at_section_TM(AtScript& at) {
         step(2, [this, live] {
             if (!live) return;  // the picker and a locked layer start no stroke
             at_check(tilemap_.stroke.active, "the stroke is live while the button is down");
-            at_check(tilemap_.ghostCells > 0 || tilemap_.mode == TilemapMode::Select, "the ghost tiles of the stroke are drawn");
+            at_check(tilemap_.ghostCells > 0 || tilemap_.mode == TilemapMode::Select,
+                     "the ghost tiles of the stroke are drawn");
         });
         step(2, [this, cell_pt, id, c1, r1] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, cell_pt(id, c1, r1)); });
         step(4, [] {});
@@ -134,8 +148,8 @@ void Editor::at_section_TM(AtScript& at) {
         step(3, [this, m, grid, id, what, logic] {
             m->after = grid(id, logic);
             at_check(tilemap_.strokes == m->strokes0 + 1, what + ": the stroke was sent");
-            at_check(undo_depth() == m->undo0 + 1, what + ": it is ONE undo step (" + std::to_string(undo_depth()) + " from " +
-                                                       std::to_string(m->undo0) + ")");
+            at_check(undo_depth() == m->undo0 + 1, what + ": it is ONE undo step (" + std::to_string(undo_depth()) +
+                                                       " from " + std::to_string(m->undo0) + ")");
             at_check(m->after != m->before, what + ": it changed the map");
             undo();
         });
@@ -146,7 +160,8 @@ void Editor::at_section_TM(AtScript& at) {
         });
         step(3, [this, m, grid, id, what, logic] {
             at_check(grid(id, logic) == m->after, what + ": Redo gives the same cells");
-            at_check(undo_depth() == m->undo0 + 1 && redo_depth() == 0, what + ": ...and the undo stack holds it again");
+            at_check(undo_depth() == m->undo0 + 1 && redo_depth() == 0,
+                     what + ": ...and the undo stack holds it again");
         });
     };
 
@@ -189,10 +204,12 @@ void Editor::at_section_TM(AtScript& at) {
         ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 460));
     });
     step(3, [this] {
-        at_check(at_visible("tilemap:mode:brush") && at_visible("tilemap:mode:line") && at_visible("tilemap:mode:fill") &&
-                     at_visible("tilemap:layer:0") && at_visible("tilemap:layer:2") && at_visible("tilemap:lock:0"),
-                 "the panel lists the modes and the three layers with their locks");
-        at_check(!tilemap_tool_active() && tilemap_.mode == TilemapMode::Off, "no mode is on yet: the viewport keeps the gizmo");
+        at_check(at_visible("tilemap:mode:brush") && at_visible("tilemap:mode:line") &&
+                     at_visible("tilemap:mode:fill") && at_visible("tilemap:layer:0") &&
+                     at_visible("tilemap:layer:2") && at_visible("tilemap:lock:0") && at_visible("tilemap:eye:0"),
+                 "the panel lists the modes and the three layers with their eyes and locks");
+        at_check(!tilemap_tool_active() && tilemap_.mode == TilemapMode::Off,
+                 "no mode is on yet: the viewport keeps the gizmo");
         const TilemapPaletteMarks& marks = tilemap_.paletteMarks;
         at_check(marks.animations.size() == 1 && marks.solid.count(2) == 1 && marks.shapes.count(4) == 1,
                  "the palette read the animated, solid and shaped tiles");
@@ -200,33 +217,44 @@ void Editor::at_section_TM(AtScript& at) {
     // The panel is shorter than its content: the palette is scrolled into view first (at_widget scrolls the window to what it names).
     step(2, [this] { (void)at_widget("tilemap:palette"); });
     step(4, [this] {
-        at_check(at_shown("tilemap:palette") && at_visible("tilemap:palette:5"), "the palette shows the tileset picture, cut in tiles");
+        at_check(at_shown("tilemap:palette") && at_visible("tilemap:palette:5"),
+                 "the palette shows the tileset picture, cut in tiles");
     });
 
     // ---- the palette: a click picks a tile, a drag picks a block, the flips are set next to it
     step(2, [this, m] { m->picks0 = tilemap_.palettePicks; });
     click("tilemap:palette:5");
     step(4, [this, m] {
-        at_check(tilemap_.tile == 5 && tilemap_.palettePicks == m->picks0 + 1, "a click on tile 5 of the palette picks it (tile " +
-                                                                                 std::to_string(tilemap_.tile) + ")");
+        at_check(tilemap_.tile == 5 && tilemap_.palettePicks == m->picks0 + 1,
+                 "a click on tile 5 of the palette picks it (tile " + std::to_string(tilemap_.tile) + ")");
         at_check(tilemap_.mode == TilemapMode::Brush && tilemap_tool_active(), "...and a mode that paints is on");
     });
     step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:6")); });
-    step(4, [this] { at_check(tilemap_.paletteHover == 6, "the palette reports the tile under the mouse (" + std::to_string(tilemap_.paletteHover) + ")"); });
+    step(4, [this] {
+        at_check(tilemap_.paletteHover == 6,
+                 "the palette reports the tile under the mouse (" + std::to_string(tilemap_.paletteHover) + ")");
+    });
     step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:1")); });
     step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("tilemap:palette:1")); });
     step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:6")); });
     step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:6")); });
     step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("tilemap:palette:6")); });
     step(4, [this] {
-        at_check(tilemap_.stamp.w == 2 && tilemap_.stamp.h == 2 && tilemap_.stamp.tiles == std::vector<int>({1, 2, 5, 6}),
+        at_check(tilemap_.stamp.w == 2 && tilemap_.stamp.h == 2 &&
+                     tilemap_.stamp.tiles == std::vector<int>({1, 2, 5, 6}),
                  "a drag from tile 1 to tile 6 picks a block of 2 x 2 tiles as the stamp");
         at_check(tilemap_.mode == TilemapMode::Stamp, "...and the Stamp mode is on");
     });
     click("tilemap:palette:5");
-    step(4, [this] { at_check(tilemap_.mode == TilemapMode::Brush && tilemap_.tile == 5, "a click on a tile after a block goes back to the brush"); });
+    step(4, [this] {
+        at_check(tilemap_.mode == TilemapMode::Brush && tilemap_.tile == 5,
+                 "a click on a tile after a block goes back to the brush");
+    });
     click("tilemap:turn");
-    step(4, [this] { at_check(tile_index(tilemap_.tile) == 5 && tile_flags(tilemap_.tile) != 0, "Turn turns the current tile (its flip bits change)"); });
+    step(4, [this] {
+        at_check(tile_index(tilemap_.tile) == 5 && tile_flags(tilemap_.tile) != 0,
+                 "Turn turns the current tile (its flip bits change)");
+    });
     click("tilemap:turn");
     click("tilemap:turn");
     click("tilemap:turn");
@@ -239,14 +267,16 @@ void Editor::at_section_TM(AtScript& at) {
     step(3, [this, m, at_cell] {
         bool ok = true;
         for (int c = 1; c <= 4; ++c) ok = ok && at_cell(m->after, c, 1) == 5;
-        at_check(ok && std::count(m->after.begin(), m->after.end(), 5) == 4, "the brush painted tile 5 on the four cells it crossed and no other");
+        at_check(ok && std::count(m->after.begin(), m->after.end(), 5) == 4,
+                 "the brush painted tile 5 on the four cells it crossed and no other");
     });
 
     // ---- the real Ctrl+Z (Cmd+Z) key undoes the stroke, Redo gives it back
     hold_ctrl(true);
     key(SAPP_KEYCODE_Z);
     hold_ctrl(false);
-    step(3, [this, m, grid] { at_check(grid("tm_ground") == m->before, "Ctrl+Z undoes the whole stroke in one press"); });
+    step(3,
+         [this, m, grid] { at_check(grid("tm_ground") == m->before, "Ctrl+Z undoes the whole stroke in one press"); });
     step(2, [this] { redo(); });
 
     // ---- a line, a rectangle and a flood fill
@@ -276,7 +306,8 @@ void Editor::at_section_TM(AtScript& at) {
     step(3, [this, m, at_cell] {
         // The empty region the click found: every empty cell reachable from (0, 0), here the cells the strokes above left empty.
         bool ok = at_cell(m->after, 0, 0) == 5 && at_cell(m->after, 0, 2) == 5 && at_cell(m->after, 4, 2) == 5;
-        at_check(ok && std::count(m->after.begin(), m->after.end(), -1) == 0, "the flood fill filled the empty region around the click");
+        at_check(ok && std::count(m->after.begin(), m->after.end(), -1) == 0,
+                 "the flood fill filled the empty region around the click");
     });
 
     // ---- the eraser
@@ -285,7 +316,8 @@ void Editor::at_section_TM(AtScript& at) {
     drag("tm_ground", 1, 1, 2, 1);
     undo_redo("tm_ground", "eraser");
     step(3, [this, m, at_cell] {
-        at_check(at_cell(m->after, 1, 1) == -1 && at_cell(m->after, 2, 1) == -1 && std::count(m->after.begin(), m->after.end(), -1) == 2,
+        at_check(at_cell(m->after, 1, 1) == -1 && at_cell(m->after, 2, 1) == -1 &&
+                     std::count(m->after.begin(), m->after.end(), -1) == 2,
                  "the eraser emptied exactly the two cells");
     });
 
@@ -293,12 +325,16 @@ void Editor::at_section_TM(AtScript& at) {
     click("tilemap:mode:picker");
     step(2, [this] { tilemap_.tile = 0; });
     drag("tm_ground", 0, 3, 0, 3, false);
-    step(3, [this] { at_check(tilemap_.tile == 5, "the picker made the tile under the click the current one (" + std::to_string(tilemap_.tile) + ")"); });
+    step(3, [this] {
+        at_check(tilemap_.tile == 5,
+                 "the picker made the tile under the click the current one (" + std::to_string(tilemap_.tile) + ")");
+    });
 
     // ---- a block copied from the map and stamped turned a quarter turn
     click("tilemap:mode:brush");
     step(2, [this] { tilemap_.tile = 1; });
-    drag("tm_ground", 0, 0, 2, 0);  // row 0 of the block is tile 1; the cells (1,1) and (2,1) are empty (the eraser above), (0,1) is 5
+    drag("tm_ground", 0, 0, 2,
+         0);  // row 0 of the block is tile 1; the cells (1,1) and (2,1) are empty (the eraser above), (0,1) is 5
     step(3, [this] { tilemap_.mode = TilemapMode::Select; });
     drag("tm_ground", 0, 0, 2, 1, false);  // 3 x 2 block: 1 1 1 / 5 -1 -1
     step(4, [this] {
@@ -318,12 +354,14 @@ void Editor::at_section_TM(AtScript& at) {
         m->after = grid("tm_ground");
         const TileBlock turned = tilemap_stamp_preview(tilemap_.stamp, 1, false, false, false);
         const CellPos origin = tilemap_stamp_origin({6, 1}, turned.w, turned.h);
-        bool ok = turned.w == 2 && turned.h == 3 && tilemap_.strokes == m->strokes0 + 1 && undo_depth() == m->undo0 + 1 &&
-                  m->after != m->before;
+        bool ok = turned.w == 2 && turned.h == 3 && tilemap_.strokes == m->strokes0 + 1 &&
+                  undo_depth() == m->undo0 + 1 && m->after != m->before;
         for (int j = 0; ok && j < turned.h; ++j)
             for (int i = 0; ok && i < turned.w; ++i) {
-                const int c = origin.col + i, r = origin.row + j, v = turned.tiles[std::size_t(j) * std::size_t(turned.w) + std::size_t(i)];
-                if (c < 0 || r < 0 || c >= 8 || r >= 4 || v < 0) continue;  // a -1 of the block leaves the cell as it is
+                const int c = origin.col + i, r = origin.row + j,
+                          v = turned.tiles[std::size_t(j) * std::size_t(turned.w) + std::size_t(i)];
+                if (c < 0 || r < 0 || c >= 8 || r >= 4 || v < 0)
+                    continue;  // a -1 of the block leaves the cell as it is
                 ok = (m->after[std::size_t(r) * 8 + std::size_t(c)] == v);
             }
         at_check(ok, "the stamp wrote the block turned a quarter turn, centred on the click, as ONE undo step");
@@ -346,14 +384,44 @@ void Editor::at_section_TM(AtScript& at) {
     step(3, [this, m, grid] {
         at_check(tilemap_.strokes == m->strokes0 && undo_depth() == m->undo0 && grid("tm_ground") == m->before,
                  "a locked layer is not painted");
-        at_check(tilemap_.error.find("locked") != std::string::npos, "...and the panel says why (" + tilemap_.error + ")");
+        at_check(tilemap_.error.find("locked") != std::string::npos,
+                 "...and the panel says why (" + tilemap_.error + ")");
         tilemap_.mode = TilemapMode::Select;
         tilemap_.stamp = TileBlock{};
     });
     drag("tm_ground", 0, 0, 1, 1, false);
-    step(3, [this] { at_check(tilemap_.stamp.w == 2 && tilemap_.stamp.h == 2, "a locked layer can still be copied (Select only reads)"); });
+    step(3, [this] {
+        at_check(tilemap_.stamp.w == 2 && tilemap_.stamp.h == 2,
+                 "a locked layer can still be copied (Select only reads)");
+    });
     click("tilemap:lock:0");
-    step(3, [this] { at_check(tilemap_.locked.empty(), "the lock check box unlocks the layer"); tilemap_.mode = TilemapMode::Brush; });
+    step(3, [this] {
+        at_check(tilemap_.locked.empty(), "the lock check box unlocks the layer");
+        tilemap_.mode = TilemapMode::Brush;
+    });
+
+    // ---- the eye check box hides a layer in the viewport only: nothing saved, nothing for a capture, picking still finds it
+    click("tilemap:eye:0");
+    step(3, [this] {
+        const Entity ground = world().find_by_id("tm_ground");
+        const auto bits = tilemap_hidden_bits(world(), tilemap_.hidden, true);
+        at_check(tilemap_.hidden.count("tm_ground") == 1 && bits.size() == 1 && bits.count(ground.bits()) == 1,
+                 "the eye check box hides the layer (" + std::to_string(tilemap_.hidden.size()) + " hidden)");
+        at_check(tilemap_hidden_bits(world(), tilemap_.hidden, false).empty(),
+                 "...but not while the game plays or is paused");
+        at_check(engine_->renderer() && engine_->renderer()->editor_hidden().empty(),
+                 "...and the renderer holds the set for the editor's own frame only (a capture draws every layer)");
+        at_check(world().find_by_id("tm_ground") == ground && world().get<Tilemap>(ground) != nullptr,
+                 "...and the layer is still there for picking and the outline");
+        tilemap_.hidden.insert("no_such_layer");
+        (void)tilemap_hidden_bits(world(), tilemap_.hidden, true);
+        at_check(tilemap_.hidden.count("no_such_layer") == 0, "an id whose entity is gone is dropped");
+    });
+    click("tilemap:eye:0");
+    step(3, [this] {
+        at_check(tilemap_.hidden.empty(), "the eye check box shows the layer again");
+        tilemap_.mode = TilemapMode::Brush;
+    });
     step(2, [this, begin_stroke_check] { begin_stroke_check("tm_ground"); });
     for (int ctrl = 0; ctrl < 2; ++ctrl) {
         step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, cell_pt("tm_ground", 3, 2)); });
@@ -369,7 +437,9 @@ void Editor::at_section_TM(AtScript& at) {
                      "...and nothing was sent: no cell changed, no undo step");
         });
         step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, cell_pt("tm_ground", 4, 2)); });
-        step(3, [this, m, grid] { at_check(grid("tm_ground") == m->before, "...and letting go afterwards paints nothing"); });
+        step(3, [this, m, grid] {
+            at_check(grid("tm_ground") == m->before, "...and letting go afterwards paints nothing");
+        });
     }
 
     // ---- the layer list switches the selection
@@ -398,18 +468,21 @@ void Editor::at_section_TM(AtScript& at) {
     step(3, [this, m, grid, at_cell] {
         m->after = grid("tm_logic", true);
         const std::vector<int> tiles = grid("tm_logic");
-        at_check(at_cell(m->after, 1, 1) == 2 && at_cell(m->after, 3, 1) == 2 && std::count(m->after.begin(), m->after.end(), 2) == 3,
+        at_check(at_cell(m->after, 1, 1) == 2 && at_cell(m->after, 3, 1) == 2 &&
+                     std::count(m->after.begin(), m->after.end(), 2) == 3,
                  "the logic stroke wrote the value 2 on three cells");
         at_check(at_cell(tiles, 1, 1) == 5 && at_cell(tiles, 2, 1) == 5 && at_cell(tiles, 3, 1) == 5 &&
                      std::count(tiles.begin(), tiles.end(), 5) == 3,
-                 "...and the rules dressed the output layer with tile 5 in the same frame (the editor's hook, no manual update)");
+                 "...and the rules dressed the output layer with tile 5 in the same frame (the editor's hook, no "
+                 "manual update)");
         at_check(tilemap_.strokes == m->strokes0 + 1 && undo_depth() == m->undo0 + 1, "...as ONE undo step");
         undo();
     });
     step(3, [this, m, grid] {
         const std::vector<int> tiles = grid("tm_logic");
         at_check(grid("tm_logic", true) == m->before, "Undo gives back the logic values");
-        at_check(std::count(tiles.begin(), tiles.end(), 5) == 0, "...and the output layer is undressed again in the same step");
+        at_check(std::count(tiles.begin(), tiles.end(), 5) == 0,
+                 "...and the output layer is undressed again in the same step");
         redo();
     });
     step(3, [this, m, grid] {
@@ -418,6 +491,32 @@ void Editor::at_section_TM(AtScript& at) {
                  "Redo gives the logic values and the dressed tiles back");
     });
     click("tilemap:edit:tiles");
+
+    // ---- the rules check: no line while the rules are fine, a line with the first problem after a bad tile, none again after the fix
+    step(3, [this] {
+        at_check(tilemap_.rulesChecked && tilemap_.rulesWarning.empty(),
+                 "the rules of the logic layer are fine: no warning line (checked " +
+                     std::to_string(tilemap_.rulesChecked) + ", line '" + tilemap_.rulesWarning + "')");
+        const CommandResult r = engine_->commands().call(
+            "scene.set_component",
+            Json::parse(
+                R"({"id":"tm_logic","component":"Tilemap","fields":{"rules":{"values":{"ground":1,"wall":2},"seed":1,
+                "auto":true,"rules":[{"name":"wall","pattern":["wall"],"tiles":[999]}]}}})"));
+        at_check(r.ok, "scene.set_component: a rule with a tile outside the tileset");
+    });
+    step(3, [this] {
+        at_check(tilemap_.rulesWarning.starts_with("Rules: 1 error") &&
+                     tilemap_.rulesWarning.find("/rules/rules/0") != std::string::npos,
+                 "the panel shows the error of the rule: " + tilemap_.rulesWarning);
+        at_track("tilemap:rules_warning");
+        const CommandResult r = engine_->commands().call(
+            "scene.set_component",
+            Json::parse(
+                R"({"id":"tm_logic","component":"Tilemap","fields":{"rules":{"values":{"ground":1,"wall":2},"seed":1,
+                "auto":true,"rules":[{"name":"wall","pattern":["wall"],"tiles":[5]}]}}})"));
+        at_check(r.ok, "scene.set_component: the rule is fixed");
+    });
+    step(3, [this] { at_check(tilemap_.rulesWarning.empty(), "...and the warning line is gone"); });
 
     // ---- an isometric map: the stroke lands on the cells under the mouse
     click("tilemap:layer:2");
@@ -432,7 +531,8 @@ void Editor::at_section_TM(AtScript& at) {
     drag("tm_iso", 1, 1, 2, 2);
     step(3, [this, m, grid, at_cell] {
         m->after = grid("tm_iso");
-        at_check(at_cell(m->after, 1, 1, 4) == 2 && at_cell(m->after, 2, 2, 4) == 2 && std::count(m->after.begin(), m->after.end(), 2) == 2,
+        at_check(at_cell(m->after, 1, 1, 4) == 2 && at_cell(m->after, 2, 2, 4) == 2 &&
+                     std::count(m->after.begin(), m->after.end(), 2) == 2,
                  "the isometric stroke painted the two diamonds under the mouse and no other");
         at_check(tilemap_.strokes == m->strokes0 + 1 && undo_depth() == m->undo0 + 1, "...as ONE undo step");
         undo();
@@ -445,6 +545,9 @@ void Editor::at_section_TM(AtScript& at) {
 
     // ---- leave the fixture the next sections expect
     step(2, [this, project_file] {
+        std::error_code ec;
+        std::filesystem::remove(project_file("assets/tm_tiles.png"),
+                                ec);  // later sections list the assets: the tileset is not left in them
         tilemap_ = TilemapUi{};
         showTilemapTool_ = false;
         write_file(project_file(scenePath_), kFixtureScene);

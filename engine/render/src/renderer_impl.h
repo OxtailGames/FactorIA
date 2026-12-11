@@ -496,6 +496,7 @@ struct Renderer::Impl {
     // `forceEffects` pretends the stack has those effects (tests). prevViewProj: the view-projection each camera drew its last frame
     // with, for the effects that reproject (PostPlan::prevViewProj); an entry the camera did not refresh in the frame before is dropped.
     DebugView debugView = DebugView::None;
+    std::unordered_set<std::uint64_t> editorHidden;  // Renderer::set_editor_hidden
     std::uint32_t forceEffects = 0;
     // M76 motion vectors (renderer_draw.cpp, fill_prev_models): `forceVelocity` (RendererTestAccess::force_velocity) asks every camera for
     // the velocity image. `prevModels` is what the renderer keeps of each drawn entity from one game frame to the next, only for cameras

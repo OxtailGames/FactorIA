@@ -6,6 +6,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "fa/core/asset_manifest.h"
 #include "fa/scene/camera_mask.h"
@@ -117,6 +118,9 @@ struct Frame {
     // Camera.showTags / hideTags of this frame's camera (setup_frame): world-space visuals the camera does not draw are skipped by
     // every gather (and so cast no shadow and take no pointer). Empty for a frame without a Camera entity and for capture_world.
     CameraMask mask;
+    // Renderer::set_editor_hidden: the entities (bits) the editor's viewport does not draw. Null when none (every game, every capture).
+    const std::unordered_set<std::uint64_t>* editorHidden = nullptr;
+    bool editor_hidden(Entity e) const { return editorHidden && editorHidden->count(e.bits()) != 0; }
 };
 
 // The product of the Tint colours of `e` and its ancestors (white when there are none). Cheap when the scene has no Tint:

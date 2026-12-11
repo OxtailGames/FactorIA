@@ -18,12 +18,23 @@
 
 namespace fa::editor {
 
+namespace {
+// A tileset cut into more tiles than this has no palette (tilemap_tileset_cut answers an empty cut).
+constexpr int kMaxPaletteTiles = 1 << 24;
+// floor(v) as an index in 0..hi, clamped in float first (a tiny tile step makes a quotient no int can hold).
+int clamp_index(float v, int hi) {
+    if (!(v > 0.0f)) return 0;  // also NaN
+    return v >= float(hi) ? hi : int(std::floor(v));
+}
+}  // namespace
+
 // ------------------------------------------------------------------------------------------------------------- pure parts --
 TilesetCut tilemap_tileset_cut(const Tilemap& tm, int imageW, int imageH) {
     TilesetCut cut;
     const int count = tileset_tile_count(tm, imageW, imageH);
     const int columns = tileset_columns(tm, imageW);
-    if (count <= 0 || columns <= 0) return cut;
+    // A tileSize far below a pixel cuts billions of tiles: no palette (it would walk them) and no cut to build a block from.
+    if (count <= 0 || columns <= 0 || count > kMaxPaletteTiles) return cut;
     cut.columns = columns;
     cut.rows = count / columns;
     cut.count = cut.columns * cut.rows;
@@ -64,18 +75,20 @@ TileBlock tilemap_palette_block(const TilesetCut& cut, int a, int b, int flags) 
     return out;
 }
 
-int tilemap_animated_tile(const std::vector<TileAnimation>& animations, int tile, double ms) {
-    for (const TileAnimation& a : animations) {
-        if (a.tile != tile) continue;
-        if (a.frames.empty() || !(a.totalMs > 0.0) || !std::isfinite(ms)) return tile;
-        double at = std::fmod(ms, a.totalMs);
-        if (at < 0.0) at += a.totalMs;
-        for (const TileAnimationFrame& f : a.frames) {
-            if (at < f.ms) return f.tile;
-            at -= f.ms;
-        }
-        return a.frames.back().tile;
+int tilemap_animation_frame(const TileAnimation& a, double ms) {
+    if (a.frames.empty() || !(a.totalMs > 0.0) || !std::isfinite(ms)) return a.tile;
+    double at = std::fmod(ms, a.totalMs);
+    if (at < 0.0) at += a.totalMs;
+    for (const TileAnimationFrame& f : a.frames) {
+        if (at < f.ms) return f.tile;
+        at -= f.ms;
     }
+    return a.frames.back().tile;
+}
+
+int tilemap_animated_tile(const std::vector<TileAnimation>& animations, int tile, double ms) {
+    for (const TileAnimation& a : animations)
+        if (a.tile == tile) return tilemap_animation_frame(a, ms);
     return tile;
 }
 
@@ -83,6 +96,9 @@ void tilemap_palette_marks_update(TilemapPaletteMarks& marks, const Tilemap& tm)
     if (marks.animationsSource != tm.tileAnimations) {
         marks.animationsSource = tm.tileAnimations;
         marks.animations = parse_tile_animations_lenient(tm.tileAnimations);
+        marks.animationOf.clear();
+        for (std::size_t i = 0; i < marks.animations.size(); ++i)
+            marks.animationOf.emplace(marks.animations[i].tile, i);
     }
     if (marks.shapesSource != tm.tileShapes) {
         marks.shapesSource = tm.tileShapes;
@@ -94,6 +110,11 @@ void tilemap_palette_marks_update(TilemapPaletteMarks& marks, const Tilemap& tm)
                 const long long t = e["tile"].get<long long>();
                 if (t >= 0 && t < (1LL << 28)) marks.shapes.insert(int(t));
             }
+    }
+    if (marks.terrainsSource != tm.terrains) {
+        marks.terrainsSource = tm.terrains;
+        auto parsed = parse_terrains(tm.terrains);
+        marks.terrains = parsed.ok() ? std::move(*parsed) : std::vector<Terrain>{};
     }
     if (marks.solidSource != tm.solidTiles) {
         marks.solidSource = tm.solidTiles;
@@ -162,9 +183,9 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
     const TilesetCut cut = tex ? tilemap_tileset_cut(tm, tex->w, tex->h) : TilesetCut{};
     t.paletteHover = -1;
     int index = tile_index(t.tile);
+    tilemap_palette_marks_update(t.paletteMarks, tm);
 
     if (tex && cut.count > 0) {
-        tilemap_palette_marks_update(t.paletteMarks, tm);
         const TilemapPaletteMarks& marks = t.paletteMarks;
         ImGui::SetNextItemWidth(140);
         ImGui::SliderFloat("zoom", &t.paletteZoom, 0.25f, 8.0f, "%.2fx");
@@ -205,10 +226,10 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
         const float stepX = (tm.tileSize.x + float(std::max(0, tm.spacing))) * z,
                     stepY = (tm.tileSize.y + float(std::max(0, tm.spacing))) * z;
         const float m0 = float(std::max(0, tm.margin)) * z;
-        const int c0 = std::clamp(int(std::floor((clipMin.x - p0.x - m0) / stepX)), 0, cut.columns - 1);
-        const int c1 = std::clamp(int(std::floor((clipMax.x - p0.x - m0) / stepX)), 0, cut.columns - 1);
-        const int r0 = std::clamp(int(std::floor((clipMin.y - p0.y - m0) / stepY)), 0, cut.rows - 1);
-        const int r1 = std::clamp(int(std::floor((clipMax.y - p0.y - m0) / stepY)), 0, cut.rows - 1);
+        const int c0 = clamp_index((clipMin.x - p0.x - m0) / stepX, cut.columns - 1);
+        const int c1 = clamp_index((clipMax.x - p0.x - m0) / stepX, cut.columns - 1);
+        const int r0 = clamp_index((clipMin.y - p0.y - m0) / stepY, cut.rows - 1);
+        const int r1 = clamp_index((clipMax.y - p0.y - m0) / stepY, cut.rows - 1);
         const long long visible = (long long)(c1 - c0 + 1) * (long long)(r1 - r0 + 1);
         const bool detail = visible <= 4000;  // a picture of one-pixel tiles at 0.25x draws no outlines, never 60,000
         auto tile_rect = [&](int c, int r, ImVec2& a, ImVec2& b) {
@@ -225,8 +246,7 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                     tile_rect(c, r, a, b);
                     if (t.paletteGrid && tw >= 6.0f) dl->AddRect(a, b, IM_COL32(255, 255, 255, 38));
                     const float k = std::clamp(std::min(tw, th) * 0.28f, 3.0f, 8.0f);
-                    if (std::any_of(marks.animations.begin(), marks.animations.end(),
-                                    [&](const TileAnimation& an) { return an.tile == idx; })) {
+                    if (marks.animationOf.count(idx)) {
                         dl->AddTriangleFilled(ImVec2(b.x - k - 1, a.y + 1), ImVec2(b.x - 1, a.y + 1),
                                               ImVec2(b.x - 1, a.y + 1 + k), IM_COL32(120, 230, 120, 255));
                     }
@@ -249,7 +269,7 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                 if (c < c0 || c > c1 || r < r0 || r > r1) continue;
                 ImVec2 a, b;
                 tile_rect(c, r, a, b);
-                add_tile_image(dl, *tex, tm, cut, tilemap_animated_tile(marks.animations, an.tile, ms), a, b);
+                add_tile_image(dl, *tex, tm, cut, tilemap_animation_frame(an, ms), a, b);
             }
         }
         // The current tile, the drag and the hover.
@@ -388,10 +408,10 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
     }
 
     // ---- the terrains of the map, as brushes
-    if (auto parsed = parse_terrains(tm.terrains); parsed.ok() && !parsed->empty()) {
+    if (const std::vector<Terrain>& terrains = t.paletteMarks.terrains; !terrains.empty()) {
         ImGui::SeparatorText("Terrains");
-        for (std::size_t i = 0; i < parsed->size(); ++i) {
-            const Terrain& tr2 = (*parsed)[i];
+        for (std::size_t i = 0; i < terrains.size(); ++i) {
+            const Terrain& tr2 = terrains[i];
             ImGui::PushID(int(i));
             const bool on = t.mode == TilemapMode::Terrain && t.terrain == int(i);
             const ImVec2 q = ImGui::GetCursorScreenPos();

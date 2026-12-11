@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <limits>
 #include <tuple>
 
 #include "fa/scene/serialize.h"
@@ -263,6 +264,15 @@ TEST_CASE("tilemap: columns 0 (the default) is derived from the tileset image") 
     tm.columns = 3;
     CHECK(tileset_columns(tm, 128) == 3);  // an explicit value wins
     CHECK(tileset_columns(tm, 0) == 3);
+
+    // A tileSize far below a pixel: the count is clamped in float and saturated, never an int overflow.
+    Tilemap tiny;
+    tiny.tileSize = {1e-9f, 1e-9f};
+    CHECK(tileset_columns(tiny, 4096) == 16777216);
+    CHECK(tileset_tile_count(tiny, 4096, 4096) == std::numeric_limits<int>::max());
+    tiny.tileSize = {0.001f, 0.001f};
+    tiny.spacing = 3;
+    CHECK(tileset_tile_count(tiny, 64, 64) > 0);
 
     // A scene that does not mention columns loads with 0; an explicit 0 is accepted, an explicit 1 stays 1.
     World w;
