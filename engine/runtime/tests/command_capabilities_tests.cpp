@@ -72,10 +72,10 @@ TEST_CASE("capabilities: every command of the runtime declares them, and readOnl
 
     auto caps = [&](const char* name) { return e.commands().info(name)->capabilities; };
     // What a game script may call (read + state)...
-    for (const char* n :
-         {"scene.spawn", "scene.set_component", "scene.load", "game.step", "game.input", "ui.set_slider",
-          "tilemap.set_tile", "tilemap.set_tiles", "tilemap.fill", "tilemap.stamp", "tilemap.copy", "vfx.play",
-          "game.screenshot", "script.eval", "game.state", "nav.find_path", "audio.music"})
+    for (const char* n : {"scene.spawn", "scene.set_component", "scene.load", "game.step", "game.input",
+                          "ui.set_slider", "tilemap.set_tile", "tilemap.set_tiles", "tilemap.fill", "tilemap.stamp",
+                          "tilemap.copy", "tilemap.apply_rules", "tilemap.check_rules", "vfx.play", "game.screenshot",
+                          "script.eval", "game.state", "nav.find_path", "audio.music"})
         CHECK_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
     // ...and what it may not.
     for (const char* n : {"scene.save", "input.record", "storage.clear"})
