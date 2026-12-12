@@ -398,7 +398,8 @@ Json row_json(const std::string& command, const Engine::Impl& I, const TableDoc&
     return std::move(*r);
 }
 
-const TableRow& find_row(const std::string& command, const TableDoc& doc, const std::string& id) {
+// `command` is a C string so a literal binds no temporary to the reference these return (GCC's -Wdangling-reference).
+const TableRow& find_row(const char* command, const TableDoc& doc, const std::string& id) {
     const TableRow* row = doc.find_row(id);
     if (row) return *row;
     std::vector<std::string> ids;
@@ -408,7 +409,7 @@ const TableRow& find_row(const std::string& command, const TableDoc& doc, const 
                        did_you_mean(id, ids));
 }
 
-const TableColumn& find_column(const std::string& command, const TableDoc& doc, const std::string& name,
+const TableColumn& find_column(const char* command, const TableDoc& doc, const std::string& name,
                                const char* argument) {
     if (const TableColumn* c = doc.find_column(name)) return *c;
     throw CommandError("not_found",

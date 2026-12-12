@@ -810,7 +810,8 @@ void register_dialogue_authoring_commands(Engine& engine, Engine::Impl& I) {
             std::vector<std::string> lines = split_keep(l.text);
             std::size_t pos = lines.size();
             if (a.contains("after") && a["after"].is_string() && !a["after"].get<std::string>().empty()) {
-                const DialogueNode& prev = need_node(l, a["after"].get<std::string>());
+                const std::string after = a["after"].get<std::string>();  // named: no temporary under the reference
+                const DialogueNode& prev = need_node(l, after);
                 if (prev.endLine < 1 || std::size_t(prev.endLine) > lines.size())
                     throw CommandError("failed", l.path + ": a node is on lines the file does not have.",
                                        "Report this: the parser and the file disagree.");

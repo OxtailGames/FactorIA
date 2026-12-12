@@ -556,7 +556,8 @@ TEST_CASE("dialogue: the code blocks marked dialogue in docs/DIALOGUE.md parse a
     REQUIRE(in.good());
     std::stringstream ss;
     ss << in.rdbuf();
-    const std::string md = ss.str();
+    std::string md = ss.str();
+    std::erase(md, '\r');  // a Windows checkout has CRLF line ends
     int blocks = 0;
     for (std::size_t at = md.find("```dialogue\n"); at != std::string::npos; at = md.find("```dialogue\n", at + 1)) {
         const std::size_t from = at + 12;

@@ -1008,7 +1008,8 @@ void register_data_authoring_commands(Engine& engine, Engine::Impl& I) {
                     !c["column"].is_string() || !c.contains("value"))
                     bad_arg(at + "a cell is {row: id, column: name, value: ...}.",
                             "Write {\"row\":\"sword\",\"column\":\"price\",\"value\":150}.");
-                const TableRow& row = need_row(doc, c["row"].get<std::string>());
+                const std::string rowId = c["row"].get<std::string>();  // named: no temporary under the reference
+                const TableRow& row = need_row(doc, rowId);
                 const std::string col = c["column"].get<std::string>();
                 const TableColumn* column = doc.find_column(col);
                 if (!column)

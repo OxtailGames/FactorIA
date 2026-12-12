@@ -166,7 +166,8 @@ Result<void> TableModel::load_text(std::string_view text, std::string_view file)
     if (parsed.is_discarded()) {
         std::string why = "the file is not valid JSON";
         try {
-            (void)Json::parse(text.begin(), text.end());
+            const Json again = Json::parse(text.begin(), text.end());  // throws with the position; GCC ignores (void)
+            (void)again;
         } catch (const std::exception& e) {
             why = e.what();
         }
