@@ -94,6 +94,11 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
         chainsToResample;  // (role, side) -> track indices
     for (std::size_t i = 0; i < clip.tracks.size(); ++i) {
         const Anim3DTrack& tr = clip.tracks[i];
+        if (tr.channel ==
+            Anim3DChannel::Weights) {  // morph weights belong to the model's mesh node, not a bone: kept as they are
+            out.tracks.push_back(tr);
+            continue;
+        }
         const int sn = from.find(tr.bone);
         if (sn < 0) {
             droppedSet.insert(tr.bone);

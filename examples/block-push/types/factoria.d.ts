@@ -9230,6 +9230,25 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
+   * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script sets it by assigning the whole array (entity.morphWeights.weights = [0.5, 0]: reading `weights` returns a copy, so writing one element of it changes nothing). Empty `names` = the model's own order of targets.
+   * 
+   * Category: 3D
+   * @since 0.58.0
+   */
+  export interface MorphWeightsComponent {
+    /**
+     * The morph targets the weights belong to, by name (an unnamed glTF target is "target<i>"). Empty: the weights follow the model's own order, the union of the targets of all its meshes by name, first seen first. The engine never fills it from the model, so a script reads the same with and without a renderer; a game may set it to choose its own order. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.58.0
+     */
+    names: any;
+    /**
+     * One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. The Animator overwrites it every step while its clip has weight tracks. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.58.0
+     */
+    get weights(): Float32Array;
+    set weights(value: Float32Array | readonly number[]);
+  }
+  /**
    * Puts the entity under 2D physics (Box2D). Pair it with a Collider2D. Positions are simulated in world units; gravity comes from the scene settings (gravity2D).
    * 
    * Category: Physics
@@ -13724,6 +13743,7 @@ declare module "factoria" {
     RealtimeGI: RealtimeGIComponent;
     Animator: AnimatorComponent;
     IK3D: IK3DComponent;
+    MorphWeights: MorphWeightsComponent;
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
@@ -13799,6 +13819,7 @@ declare module "factoria" {
     RealtimeGI: { size?: Vec3Like; offset?: Vec3Like; spacing?: number; probesPerFrame?: number; resolution?: number; intensity?: number; bounce?: number; hysteresis?: number; nearExclusion?: number; maxDistance?: number; backfaceTolerance?: number; raysPerProbe?: number; rtProbesPerFrame?: number; showTags?: any; hideTags?: any };
     Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; fade?: number; params?: any; states?: any; transitions?: any; layers?: any; events?: any; state?: string; time?: number; values?: any };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
+    MorphWeights: { names?: any; weights?: Float32Array };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };

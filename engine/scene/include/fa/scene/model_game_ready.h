@@ -92,6 +92,9 @@ struct ModelPlatformBudget {
     std::string platform;       // desktop, mobile, web
     std::size_t triangles = 0;  // for one model on screen at its highest detail
     std::size_t submeshes = 0;  // draw calls of one model
+    // Morph targets (M108): GPU memory of the delta textures is about 24-36 bytes per vertex per target, so both are capped.
+    std::size_t morphTargets = 0;   // targets of one mesh
+    std::size_t morphVertices = 0;  // vertices x targets, summed over the morphed meshes of the model
     std::string doc;
 };
 const std::vector<ModelPlatformBudget>& model_platform_budgets();

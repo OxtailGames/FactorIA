@@ -40,6 +40,7 @@ namespace {
 //   terrainLodQuality     0.5     0.75    1       1
 //   gi2d (qual, res)      off     low .25 medium .5  high 1
 //   lightScale            0.5     0.75    1       1
+//   maxActiveMorphTargets 4       8       16      64 (no limit)
 //   realtimeGiProbes      2       4       8       32
 //   rtShadows             off     off     hard    soft (no limit)
 //   rtAo                  off     off     on      on
@@ -80,6 +81,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.gi2dResolutionScale = 0.25f;
             q.lightScale = 0.5f;
             q.realtimeGiProbesPerFrame = 2;
+            q.maxActiveMorphTargets = 4;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -116,6 +118,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.gi2dResolutionScale = 0.25f;
             q.lightScale = 0.75f;
             q.realtimeGiProbesPerFrame = 4;
+            q.maxActiveMorphTargets = 8;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -152,6 +155,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.gi2dResolutionScale = 0.5f;
             q.lightScale = 1.0f;
             q.realtimeGiProbesPerFrame = 8;
+            q.maxActiveMorphTargets = 16;
             // Hard sun shadows (one ray per pixel and no denoiser) and the ambient occlusion (a few denoised rays): the cheapest rays that
             // replace what the raster approximates worst. Reflections (up to raysPerPixel rays per glossy pixel, eight history images),
             // glass (a ray per pixel through up to six interfaces) and global illumination are Ultra's.
@@ -247,6 +251,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(gi2dResolutionScale),
         FA_KNOB_NUM(lightScale),
         FA_KNOB_INT(realtimeGiProbesPerFrame),
+        FA_KNOB_INT(maxActiveMorphTargets),
         FA_KNOB_ENUM(rtShadows, rt_shadows_name),
         FA_KNOB_BOOL(rtAo),
         FA_KNOB_BOOL(rtReflections),

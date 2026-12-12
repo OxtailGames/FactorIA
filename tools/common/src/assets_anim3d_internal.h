@@ -59,11 +59,11 @@ Json undo_restore(const std::string& rel, const Json& before, const Json& proven
 Json commit_clip(const std::string& projectDir, const std::string& rel, const Json& before, const Json& edited,
                  Json extra = Json::object(), const Json* exactProvenance = nullptr);
 Json clip_summary(const Anim3DClip& c);
-// The index in doc["tracks"] of the track for (bone, channel), or -1.
-int find_track_json(const Json& doc, const std::string& bone, Anim3DChannel channel);
-// Sets (or adds) the key at time `t` of the (bone, channel) track in `doc`; interp "" keeps what an existing key has.
+// The index in doc["tracks"] of the track for (bone, channel), or -1. A weights track is one per morph `target` of the node `bone`.
+int find_track_json(const Json& doc, const std::string& bone, Anim3DChannel channel, const std::string& target = {});
+// Sets (or adds) the key at time `t` of the (bone, channel[, target]) track in `doc`; interp "" keeps what an existing key has.
 void put_key(Json& doc, const std::string& bone, Anim3DChannel channel, double t, const Json& value,
-             const std::string& interp);
+             const std::string& interp, const std::string& target = {});
 
 // ---- rigs ----------------------------------------------------------------------------------------------------------------------------------
 // A baked rig loaded for a command: the skeleton is shared (cached by path), the Rig3D points into it.

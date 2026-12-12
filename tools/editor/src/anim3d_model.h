@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -29,23 +30,33 @@ namespace fa::editor {
 using Anim3DCommandFn = std::function<CommandResult(const std::string& name, const Json& args)>;
 
 // ------------------------------------------------------------------------------------------------------------------ keys --
-// A key of the clip: the track (bone and channel 0 rotation, 1 translation, 2 scale) and its time in milliseconds (the commands match within 1 ms).
+// A key of the clip: the track (bone and channel 0 rotation, 1 translation, 2 scale, 3 weights) and its time in milliseconds (the commands match
+// within 1 ms). A weights key (channel 3) belongs to the morph target `target` of the node `bone` that carries the mesh; `target` is "" for the others.
+// Last in the struct so `Key3D{bone, channel, ms}` still reads.
+inline constexpr int kChannelWeights = 3;
 struct Key3D {
     std::string bone;
     int channel = 0;
     long long ms = 0;
+    std::string target;
     bool operator<(const Key3D& o) const {
         if (bone != o.bone) return bone < o.bone;
-        return channel != o.channel ? channel < o.channel : ms < o.ms;
+        if (channel != o.channel) return channel < o.channel;
+        if (target != o.target) return target < o.target;
+        return ms < o.ms;
     }
-    bool operator==(const Key3D& o) const { return bone == o.bone && channel == o.channel && ms == o.ms; }
+    bool operator==(const Key3D& o) const {
+        return bone == o.bone && channel == o.channel && ms == o.ms && target == o.target;
+    }
 };
 using Key3DSet = std::set<Key3D>;
 
 long long key3d_ms(double seconds);        // rounded to a millisecond
-const char* channel3d_name(int channel);   // "rotation", "translation", "scale"
-const char* channel3d_short(int channel);  // "rot", "pos", "scl": the label of a dopesheet row
-Json key3d_refs(const Key3DSet& keys);     // [{bone, channel, t}] for the commands' `keys`
+const char* channel3d_name(int channel);   // "rotation", "translation", "scale", "weights"
+const char* channel3d_short(int channel);  // "rot", "pos", "scl", "shape": the label of a dopesheet row
+Json key3d_refs(const Key3DSet& keys);  // [{bone, channel, t}] (a weights key also {target}) for the commands' `keys`
+// The id the autotest and the panel give a dopesheet row: "bone:channel", a weights row "node:3:target".
+std::string track3d_id(const std::string& bone, int channel, const std::string& target);
 double earliest_time3d(const Key3DSet& keys);
 double latest_time3d(const Key3DSet& keys);
 // "linear", "step", "bezier" or the easing name of a key.
@@ -63,12 +74,20 @@ struct Anim3DEdit {
     Json result;
 };
 
+// One morph target of the model, as the "Shapes" group lists it.
+struct Anim3DShapeRow {
+    std::string target;
+    float value = 0;  // what the preview shows at the playhead: the clip's when it drives the target, else the slider's
+    bool driven = false;  // the clip has a weights track for it
+    int keys = 0;
+};
+
 // One line of the bone list: the rig's joints, parents first, with how many keys the clip has on each.
 struct Anim3DBoneRow {
     std::string name;
     int node = -1;
     int depth = 0;
-    int keys = 0;  // keys over every channel of this bone
+    int keys = 0;  // the bone's transform keys (a morph weights track sits on the mesh node and is counted per shape)
 };
 
 // ---------------------------------------------------------------------------------------------------------------- the model --
@@ -100,9 +119,30 @@ public:
     std::vector<Anim3DBoneRow> rows() const;
     int node_of(const std::string& bone) const;  // -1 when the rig has no such joint
     std::string bone_name(int node) const;
-    int track_index(const std::string& bone, int channel) const;  // -1 when the clip has no such track
-    const ClipKey* key_at(const Key3D& key) const;                // nullptr when there is no such key
-    int key_count(const std::string& bone) const;
+    int track_index(const std::string& bone, int channel,
+                    const std::string& target = {}) const;  // -1 when the clip has no such track
+    const ClipKey* key_at(const Key3D& key) const;          // nullptr when there is no such key
+    int key_count(const std::string& bone)
+        const;  // the bone's transform keys: the weights tracks sit on the mesh node and are counted per shape
+
+    // ---- shapes (morph targets): the "Shapes" group of the bone list and the weights rows of the dopesheet.
+    // The names of the model's targets as the scene's MorphWeights.names has them (the panel passes them from the picked entity); the clip's own weights
+    // tracks add theirs, so a clip always lists what it animates.
+    void set_shape_names(std::vector<std::string> names) { shapeNames_ = std::move(names); }
+    std::vector<std::string> shape_names() const;  // the model's names, then the clip's other targets; no repeats
+    // The node that carries the mesh: where the clip's weights tracks sit, else `set_shape_node`'s (the mesh node of the picked entity's
+    // model that has morph targets), else the rig's first node with morph targets ("" = unknown: Key shape has no node to key on).
+    void set_shape_node(std::string node) { shapeNode_ = std::move(node); }
+    std::string shape_node() const;
+    bool shape_driven(const std::string& target) const;  // the open clip animates it
+    float shape_value(const std::string& target,
+                      double t) const;  // the clip's value at t when it drives it, else the preview value, else 0
+    // The preview value of a target the clip does not drive (the slider in the Shapes group). Never written to the file.
+    void set_shape_preview(const std::string& target, float value) { shapeHeld_[target] = value; }
+    // Replaces every preview value: the Edit-mode panel passes the picked entity's MorphWeights each frame, so the sliders show the
+    // scene's weights (after an undo, an edit elsewhere, another entity).
+    void set_shape_values(std::map<std::string, float> values) { shapeHeld_ = std::move(values); }
+    std::vector<Anim3DShapeRow> shapes(double t) const;
 
     // ---- springs: the viewport's "Springs" toggle. The chains the rig marks (rig.add_chain, the tail and chain templates) swing as
     // SpringBones makes them in the game: spring_bones_step_pose, the engine's own step, at the fixed 1/60 s.
@@ -127,10 +167,12 @@ public:
     Anim3DEdit remove_keys(const Key3DSet& keys);
     Anim3DEdit set_interp(const Key3DSet& keys, const std::string& interp);
     // One key: `value` is 3 numbers (4 for a quaternion rotation). interp "" keeps what an existing key has.
+    // A weights key (channel 3, `target` the morph target) holds value[0] only.
     Anim3DEdit set_key(const std::string& bone, int channel, double t, const std::array<float, 4>& value,
-                       const std::string& interp = {});
-    // Keys what the clip gives for `bone`/`channel` at t (the current pose: a key that changes nothing but pins the value).
-    Anim3DEdit key_sampled(const std::string& bone, int channel, double t);
+                       const std::string& interp = {}, const std::string& target = {});
+    // Keys what the clip gives for `bone`/`channel` at t (the current pose: a key that changes nothing but pins the value). A weights key
+    // takes the value the preview shows for `target` (the clip's, or the slider's).
+    Anim3DEdit key_sampled(const std::string& bone, int channel, double t, const std::string& target = {});
     Anim3DEdit ik_key(double t, const Json& solver);
     Anim3DEdit mirror(double t, double to, const std::string& from);
     // `name` may be empty when `feel` (game feel actions, an object or array) is given: an event that only runs actions.
@@ -159,6 +201,9 @@ private:
     void bind();
     void stat_file();
     SpringBones spring_;  // the settings and the particles of the simulation
+    std::vector<std::string> shapeNames_;
+    std::string shapeNode_;                   // set_shape_node
+    std::map<std::string, float> shapeHeld_;  // the preview values of the targets no clip drives
     Pose springPose_;
     bool springStarted_ = false;
     double springT_ = 0, springAcc_ = 0;  // the playhead of the last call; the part of a 1/60 s step not yet run

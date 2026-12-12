@@ -292,6 +292,9 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
         n.parent = node_index(data->nodes[i].parent);
         read_node_rest(data->nodes[i], n);
         read_node_extras(data, data->nodes[i], n);
+        if (const cgltf_mesh* mesh = data->nodes[i].mesh)
+            n.morphTargets = int(std::min<cgltf_size>(
+                mesh->primitives_count > 0 ? mesh->primitives[0].targets_count : mesh->weights_count, 1u << 20));
     }
     // Parents before children, whatever the order of the file (stable: file order among siblings).
     std::vector<char> placed(out.nodes.size(), 0);
@@ -340,16 +343,41 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
                 case cgltf_animation_path_type_translation: c.path = AnimPath::Translation; break;
                 case cgltf_animation_path_type_rotation: c.path = AnimPath::Rotation; break;
                 case cgltf_animation_path_type_scale: c.path = AnimPath::Scale; break;
-                default: continue;  // morph target weights are not supported yet
+                case cgltf_animation_path_type_weights: c.path = AnimPath::Weights; break;
+                default: continue;
             }
             const cgltf_animation_sampler& sm = *ch.sampler;
             c.node = node_index(ch.target_node);
             c.interp = sm.interpolation == cgltf_interpolation_type_step           ? AnimInterp::Step
                        : sm.interpolation == cgltf_interpolation_type_cubic_spline ? AnimInterp::CubicSpline
                                                                                    : AnimInterp::Linear;
-            const cgltf_size comps = c.path == AnimPath::Rotation ? 4 : 3;
             const cgltf_size perKey = c.interp == AnimInterp::CubicSpline ? 3 : 1;
-            if (sm.input->count == 0 || sm.output->count != sm.input->count * perKey)
+            cgltf_size comps = c.path == AnimPath::Rotation ? 4 : 3;
+            if (c.path == AnimPath::Weights) {
+                // One float per morph target of the node's mesh per key (three times as many for CUBICSPLINE). A channel whose
+                // output does not match the mesh's targets cannot be played: it is dropped, the rest of the clip plays.
+                const cgltf_mesh* mesh = ch.target_node->mesh;
+                const cgltf_size targets = !mesh                        ? 0
+                                           : mesh->primitives_count > 0 ? mesh->primitives[0].targets_count
+                                                                        : mesh->weights_count;
+                if (targets == 0 || sm.input->count == 0 || sm.output->count != sm.input->count * perKey * targets) {
+                    FA_WARN("animation",
+                            "'{}': animation '{}' skips the morph weights channel {} of node '{}': {} keys and {} "
+                            "values do "
+                            "not match the {} morph targets of its mesh",
+                            path, clip.name, ci, ch.target_node->name ? ch.target_node->name : "", sm.input->count,
+                            sm.output->count, targets);
+                    continue;
+                }
+                comps = 1;
+                c.width = int(targets);
+                for (cgltf_size t = 0; t < targets; ++t)
+                    c.targetNames.push_back(t < mesh->target_names_count && mesh->target_names[t] &&
+                                                    mesh->target_names[t][0]
+                                                ? std::string(mesh->target_names[t])
+                                                : std::format("target{}", t));
+            }
+            if (sm.input->count == 0 || sm.output->count != sm.input->count * perKey * cgltf_size(c.width))
                 return make_error(std::format("'{}': animation '{}' channel {} has {} keys but {} values", path,
                                               clip.name, ci, sm.input->count, sm.output->count),
                                   c.interp == AnimInterp::CubicSpline
@@ -371,7 +399,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
     std::vector<char> animated(out.nodes.size(), 0);
     for (const AnimClip& c : out.clips)
         for (const AnimChannel& ch : c.channels)
-            if (ch.node >= 0) animated[std::size_t(ch.node)] = 1;
+            if (ch.node >= 0 && ch.path != AnimPath::Weights) animated[std::size_t(ch.node)] = 1;
     auto driver_of = [&](int n) {  // nearest animated node from n up to the root, or -1
         for (; n >= 0; n = out.nodes[std::size_t(n)].parent)
             if (animated[std::size_t(n)]) return n;

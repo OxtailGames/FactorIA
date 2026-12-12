@@ -18,6 +18,7 @@
 #include "fa/scene/anim3d_gen.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/ik3d.h"
+#include "fa/scene/skeleton.h"
 #include "fa/tooling/model_view.h"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
@@ -310,6 +311,54 @@ void Editor::draw_animation_panel_3d() {
         if (!u.bone.empty() && m.rig() && m.node_of(u.bone) < 0) u.bone.clear();
     }
 
+    m.set_shape_names(anim3d_morph_names());
+    {  // In Edit mode the slider shows the scene's weights (what an undo, the inspector, the console or a script left there).
+        // In Play it keeps its own values.
+        const Entity me = anim3d_morph_entity();
+        if (play_ == PlayState::Edit) {
+            std::map<std::string, float> scene;
+            if (!me.is_null())
+                if (const MorphWeights* mw = world().get<MorphWeights>(me))
+                    if (mw->names.is_array())
+                        for (std::size_t i = 0; i < mw->names.size(); ++i)
+                            if (mw->names[i].is_string())
+                                scene[mw->names[i].get<std::string>()] = i < mw->weights.size() ? mw->weights[i] : 0.0f;
+            m.set_shape_values(std::move(scene));
+        }
+    }
+    {  // the mesh node of the picked entity's model that has morph targets (read once per path): where Key shape puts its track
+        std::string path;
+        const Entity me = anim3d_morph_entity();
+        if (!me.is_null())
+            if (const MeshRenderer* mr = world().get<MeshRenderer>(me)) path = mr->mesh;
+        // The file's time and size are part of the key (looked at twice a second): a reimport, or a file that was not there at
+        // the first look, gives the node again.
+        std::int64_t stamp = u.morphMeshStamp;
+        if (path != u.morphMeshPath || uiFrame_ - u.morphMeshLook >= 30) {
+            u.morphMeshLook = uiFrame_;
+            stamp = 0;
+            std::error_code ec;
+            if (!path.empty()) {
+                const stdfs::path file = fs::path_from_utf8(projectDir_) / fs::path_from_utf8(path);
+                const auto t = stdfs::last_write_time(file, ec);
+                const auto n = ec ? std::uintmax_t(0) : stdfs::file_size(file, ec);
+                if (!ec) stamp = std::int64_t(t.time_since_epoch().count()) ^ std::int64_t(n << 1) ^ 1;
+            }
+        }
+        if (path != u.morphMeshPath || stamp != u.morphMeshStamp) {
+            u.morphMeshPath = path;
+            u.morphMeshStamp = stamp;
+            u.morphMeshNode.clear();
+            if (!path.empty())
+                if (auto sk = load_skeleton(path); sk.ok() && *sk)
+                    for (const SkelNode& n : (*sk)->nodes)
+                        if (n.morphTargets > 0) {
+                            u.morphMeshNode = n.name;
+                            break;
+                        }
+        }
+        m.set_shape_node(u.morphMeshNode);
+    }
     anim3d_toolbar();
     if (!m.is_open() || !m.clip()) {
         ImGui::Spacing();
@@ -543,12 +592,55 @@ void Editor::anim3d_toolbar() {
 void Editor::anim3d_bone_list() {
     Anim3DUi& u = anim3d_;
     Anim3DModel& m = *u.model;
-    ImGui::TextDisabled("Bones");
+    // The morph targets of the model (a clip's weights tracks add theirs), under the node that carries the mesh: a slider each while no clip
+    // drives the target (it writes the picked entity's MorphWeights, so the scene viewport shows it; nothing goes in the clip), the
+    // value read-only while the clip does. A model with many targets (a face has dozens) starts folded.
+    auto shapes_group = [&] {
+        const std::vector<Anim3DShapeRow> shapes = m.shapes(u.playhead);
+        if (shapes.empty()) return;
+        ImGui::Spacing();
+        const std::string node = m.shape_node();
+        ImGui::SetNextItemOpen(shapes.size() <= 8, ImGuiCond_Once);
+        const bool open = ImGui::CollapsingHeader(
+            std::format("Shapes  {}###a3_shapes", node.empty() ? "morph targets" : node).c_str());
+        if (!open) return;
+        for (const Anim3DShapeRow& s : shapes) {
+            ImGui::PushID(s.target.c_str());
+            const std::string label = s.keys > 0 ? std::format("{}  ({})", s.target, s.keys) : s.target;
+            if (ImGui::Selectable(label.c_str(), u.shape == s.target)) {
+                u.shape = s.target;
+                u.bone.clear();
+                if (u.onlyBone) u.selection.clear();
+            }
+            at_track("a3:shape:" + s.target);
+            ImGui::Dummy(ImVec2(10.0f, 0));
+            ImGui::SameLine(0, 0);
+            if (s.driven) {
+                ImGui::TextDisabled("%.2f  (the clip drives it)", double(s.value));
+            } else {
+                float v = s.value;
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::SliderFloat("##a3_shapeval", &v, 0.0f, 1.0f, "%.2f")) {
+                    m.set_shape_preview(s.target, v);  // the picture key mixes the shape values: it redraws by itself
+                    anim3d_preview_shape(s.target, v);
+                }
+                at_track("a3:shapeval:" + s.target);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Weight of this shape, 0 to 1. Ctrl+click and type a value to go beyond. It sets the "
+                        "weight on the picked entity (an undoable scene edit; the scene view shows it, "
+                        "this picture does not draw morphs). Key shape puts it in the clip.");
+            }
+            ImGui::PopID();
+        }
+    };
     if (!m.has_rig()) {
         ImGui::TextWrapped("%s", m.error().empty() ? "Choose a rig." : m.error().c_str());
+        shapes_group();
         return;
     }
     ImGui::BeginChild("##a3_boneRows", ImVec2(0, 0));
+    shapes_group();  // first: a long bone list would push a few rows below the fold
     const std::vector<Anim3DBoneRow> rows = m.rows();
     auto bone_row = [&](const Anim3DBoneRow& r, int depth) {
         ImGui::PushID(r.node);
@@ -559,6 +651,7 @@ void Editor::anim3d_bone_list() {
         if (chain) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(chain_color(m, r.node, 0)));
         if (ImGui::Selectable(label.c_str(), u.bone == r.name)) {
             u.bone = r.name;
+            u.shape.clear();
             if (u.onlyBone) u.selection.clear();
         }
         if (chain) ImGui::PopStyleColor();
@@ -716,6 +809,7 @@ void Editor::anim3d_viewport() {
     mix(std::uint64_t(key3d_ms(u.playhead)));
     mix(u.live ? u.liveSerial + 1 : 0);
     mix(u.springs ? m.springs_serial() + 1 : 0);
+    for (const Anim3DShapeRow& s : m.shapes(u.playhead)) mix(std::uint64_t(std::llround(double(s.value) * 1000.0)));
     mix(std::uint64_t(std::llround(double(u.yaw) * 10)));
     mix(std::uint64_t(std::llround(double(u.pitch) * 10)));
     mix(std::uint64_t(std::llround(double(u.zoom) * 100)));
@@ -1196,13 +1290,15 @@ struct SheetRow {
     int channel = 0;
     std::size_t track = 0;
     int depth = 0;
+    std::string target;  // a weights row: the morph target
 };
 
 ImU32 channel_color(int channel, bool selected) {
     if (selected) return IM_COL32(255, 235, 140, 255);
     return channel == 0   ? IM_COL32(240, 150, 80, 255)
            : channel == 1 ? IM_COL32(110, 205, 120, 255)
-                          : IM_COL32(120, 160, 240, 255);
+           : channel == 2 ? IM_COL32(120, 160, 240, 255)
+                          : IM_COL32(220, 130, 210, 255);  // weights
 }
 
 }  // namespace
@@ -1225,9 +1321,9 @@ void Editor::anim3d_dopesheet() {
         for (std::size_t i = 0; i < bones.size(); ++i) order[bones[i].name] = {int(i), bones[i].depth};
         for (std::size_t i = 0; i < clip->tracks.size(); ++i) {
             const Anim3DTrack& t = clip->tracks[i];
-            if (u.onlyBone && t.bone != u.bone) continue;
+            if (u.onlyBone && (t.channel == Anim3DChannel::Weights ? t.target != u.shape : t.bone != u.bone)) continue;
             const auto it = order.find(t.bone);
-            rows.push_back({t.bone, int(t.channel), i, it == order.end() ? 0 : it->second.second});
+            rows.push_back({t.bone, int(t.channel), i, it == order.end() ? 0 : it->second.second, t.target});
         }
         std::stable_sort(rows.begin(), rows.end(), [&](const SheetRow& a, const SheetRow& b) {
             const auto ia = order.find(a.bone), ib = order.find(b.bone);
@@ -1235,7 +1331,8 @@ void Editor::anim3d_dopesheet() {
                       ob = ib == order.end() ? 1 << 20 : ib->second.first;
             if (oa != ob) return oa < ob;
             if (a.bone != b.bone) return a.bone < b.bone;
-            return a.channel < b.channel;
+            if (a.channel != b.channel) return a.channel < b.channel;
+            return a.target < b.target;
         });
     }
 
@@ -1450,7 +1547,7 @@ void Editor::anim3d_dopesheet() {
             bool found = false;
             for (const ClipKey& k : clip->tracks[r.track].keys) {
                 const double d = std::fabs(double(x_of(double(k.t))) - mx);
-                if (d <= best) best = d, out = Key3D{r.bone, r.channel, key3d_ms(double(k.t))}, found = true;
+                if (d <= best) best = d, out = Key3D{r.bone, r.channel, key3d_ms(double(k.t)), r.target}, found = true;
             }
             return found;
         };
@@ -1460,18 +1557,26 @@ void Editor::anim3d_dopesheet() {
         };
 
         const bool hovered = ImGui::IsItemHovered();
+        // a row picks its bone, or for a weights row its morph target
+        auto pick = [&](const std::string& bone, int channel, const std::string& target) {
+            if (channel == kChannelWeights)
+                u.shape = target, u.bone.clear();
+            else
+                u.bone = bone, u.shape.clear();
+        };
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             Key3D hit;
             const int row = row_at(io.MousePos.y);
             if (io.MousePos.x < u.timeX0) {  // the label column: pick the bone
-                if (row >= 0) u.bone = rows[std::size_t(row)].bone;
+                if (row >= 0)
+                    pick(rows[std::size_t(row)].bone, rows[std::size_t(row)].channel, rows[std::size_t(row)].target);
             } else if (key_hit(io.MousePos.x, io.MousePos.y, hit)) {
                 if (io.KeyShift) {
                     if (!u.selection.erase(hit)) u.selection.insert(hit);
                 } else if (!u.selection.count(hit)) {
                     u.selection = {hit};
                 }
-                u.bone = hit.bone;
+                pick(hit.bone, hit.channel, hit.target);
                 if (u.selection.count(hit)) {
                     u.sheetDrag = SD::Keys;
                     u.sheetPressT = snap_free(t_of(io.MousePos.x));
@@ -1481,13 +1586,14 @@ void Editor::anim3d_dopesheet() {
             } else if (row >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 const SheetRow& r = rows[std::size_t(row)];
                 const double t = anim3d_snap(t_of(io.MousePos.x));
-                const Anim3DEdit e = m.key_sampled(r.bone, r.channel, t);
+                const Anim3DEdit e = m.key_sampled(r.bone, r.channel, t, r.target);
                 anim3d_commit(e);
-                if (e.ok) u.selection = {Key3D{r.bone, r.channel, key3d_ms(t)}};
-                u.bone = r.bone;
+                if (e.ok) u.selection = {Key3D{r.bone, r.channel, key3d_ms(t), r.target}};
+                pick(r.bone, r.channel, r.target);
             } else {
                 if (!io.KeyShift) u.selection.clear();
-                if (row >= 0) u.bone = rows[std::size_t(row)].bone;
+                if (row >= 0)
+                    pick(rows[std::size_t(row)].bone, rows[std::size_t(row)].channel, rows[std::size_t(row)].target);
                 if (io.MousePos.x >= u.timeX0 && !io.KeyShift && row < 0) {  // below the last row: move the playhead
                     u.playhead = anim3d_snap(t_of(io.MousePos.x));
                 }
@@ -1509,7 +1615,7 @@ void Editor::anim3d_dopesheet() {
                     if (e.ok) {
                         Key3DSet moved;
                         for (const Key3D& k : u.selection)
-                            moved.insert(Key3D{k.bone, k.channel, k.ms + std::llround(dt * 1000.0)});
+                            moved.insert(Key3D{k.bone, k.channel, k.ms + std::llround(dt * 1000.0), k.target});
                         u.selection = moved;
                     }
                 }
@@ -1528,19 +1634,21 @@ void Editor::anim3d_dopesheet() {
             const SheetRow& r = rows[row];
             const float y = start.y + float(row) * kRowH;
             if (y + kRowH < winTop || y > winBottom) continue;
-            const bool picked = r.bone == pickedBone;
+            const bool picked = r.channel == kChannelWeights ? r.target == u.shape : r.bone == pickedBone;
             rl->AddRectFilled(ImVec2(start.x, y), ImVec2(start.x + width, y + kRowH),
                               picked ? IM_COL32(60, 70, 95, 255)
                                      : (row % 2 ? IM_COL32(40, 42, 48, 255) : IM_COL32(35, 37, 42, 255)));
-            const std::string label = std::string(std::size_t(std::min(r.depth, 6)) * 2, ' ') +
-                                      (r.bone == lastBone ? std::string("   ") : r.bone + " ") +
-                                      channel3d_short(r.channel);
+            const std::string label = r.channel == kChannelWeights
+                                          ? std::string(channel3d_short(r.channel)) + " " + r.target
+                                          : std::string(std::size_t(std::min(r.depth, 6)) * 2, ' ') +
+                                                (r.bone == lastBone ? std::string("   ") : r.bone + " ") +
+                                                channel3d_short(r.channel);
             lastBone = r.bone;
             rl->PushClipRect(ImVec2(start.x, y), ImVec2(u.timeX0, y + kRowH), true);
             rl->AddText(ImVec2(start.x + 6, y + 2),
                         picked ? IM_COL32(255, 220, 150, 255) : IM_COL32(200, 205, 215, 255), label.c_str());
             rl->PopClipRect();
-            at_track_at("a3:row:" + r.bone + ":" + std::to_string(r.channel), Vec2{start.x + 40, y + kRowH * 0.5f});
+            at_track_at("a3:row:" + track3d_id(r.bone, r.channel, r.target), Vec2{start.x + 40, y + kRowH * 0.5f});
             rl->PushClipRect(ImVec2(u.timeX0, y), ImVec2(u.timeX1, y + kRowH), true);
             // stance bars
             for (const Anim3DContact& c : clip->contacts) {
@@ -1556,7 +1664,7 @@ void Editor::anim3d_dopesheet() {
                 }
             }
             for (const ClipKey& k : clip->tracks[r.track].keys) {
-                const Key3D id{r.bone, r.channel, key3d_ms(double(k.t))};
+                const Key3D id{r.bone, r.channel, key3d_ms(double(k.t)), r.target};
                 const bool sel = u.selection.count(id) > 0;
                 const bool ghost = sel && u.sheetDrag == SD::Keys && u.sheetMoved;
                 const ImVec2 c = key_pos(r, k, row, ghost, u.sheetDt);
@@ -1572,7 +1680,7 @@ void Editor::anim3d_dopesheet() {
                 rl->AddQuad(ImVec2(c.x, c.y - rr), ImVec2(c.x + rr, c.y), ImVec2(c.x, c.y + rr), ImVec2(c.x - rr, c.y),
                             IM_COL32(20, 20, 24, 255));
                 ++u.keysDrawn;
-                at_track_at("a3:key:" + r.bone + ":" + std::to_string(r.channel) + ":" + std::to_string(id.ms),
+                at_track_at("a3:key:" + track3d_id(r.bone, r.channel, r.target) + ":" + std::to_string(id.ms),
                             Vec2{c.x, c.y});
             }
             rl->PopClipRect();
@@ -1598,6 +1706,30 @@ void Editor::anim3d_dopesheet() {
 }
 
 // ------------------------------------------------------------------------------------------------------------- inspector --
+Entity Editor::anim3d_morph_entity() {
+    for (Entity e = selected(); !e.is_null() && world().alive(e); e = world().parent(e))
+        if (world().has<MorphWeights>(e)) return e;
+    return kNullEntity;
+}
+
+std::vector<std::string> Editor::anim3d_morph_names() {
+    std::vector<std::string> out;
+    const Entity e = anim3d_morph_entity();
+    if (e.is_null()) return out;
+    const MorphWeights* mw = world().get<MorphWeights>(e);
+    if (mw && mw->names.is_array())
+        for (const Json& n : mw->names)
+            if (n.is_string()) out.push_back(n.get<std::string>());
+    return out;
+}
+
+void Editor::anim3d_preview_shape(const std::string& target, float value) {
+    const Entity e = anim3d_morph_entity();
+    if (e.is_null() || play_ != PlayState::Edit) return;
+    begin_edit("anim3d.shape:" + target);  // before the change; a drag of the same slider is one undo step
+    if (MorphWeights* mw = world().get<MorphWeights>(e)) morph_set_weight(*mw, target, value);
+}
+
 Entity Editor::anim3d_spring_entity() {
     for (Entity e = selected(); !e.is_null() && world().alive(e); e = world().parent(e))
         if (world().has<SpringBones>(e)) return e;
@@ -1743,6 +1875,39 @@ void Editor::anim3d_inspector() {
         }
     }
 
+    // ---- the picked shape (morph target): its weight at the playhead and the button that keys it
+    if (!m.shape_names().empty() && ImGui::CollapsingHeader("Shape", ImGuiTreeNodeFlags_DefaultOpen)) {
+        const std::vector<Anim3DShapeRow> shapes = m.shapes(u.playhead);
+        const Anim3DShapeRow* picked = nullptr;
+        for (const Anim3DShapeRow& s : shapes)
+            if (s.target == u.shape) picked = &s;
+        const std::string node = m.shape_node();
+        if (!picked) {
+            ImGui::TextDisabled("No shape picked. Click one under Shapes in the list.");
+        } else {
+            ImGui::Text("%s  %.3f at %.2f s", picked->target.c_str(), double(picked->value), u.playhead);
+            ImGui::TextDisabled("%s, %d key%s", node.empty() ? "no mesh node known" : node.c_str(), picked->keys,
+                                picked->keys == 1 ? "" : "s");
+        }
+        ImGui::BeginDisabled(!picked || node.empty());
+        if (ImGui::Button("Key shape")) {
+            const double t = anim3d_snap(u.playhead);
+            const Anim3DEdit e = m.key_sampled(node, kChannelWeights, t, u.shape);
+            anim3d_commit(e);
+            if (e.ok) u.selection = {Key3D{node, kChannelWeights, key3d_ms(t), u.shape}};
+        }
+        at_track("a3:keyshape", picked && !node.empty());
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(
+                node.empty() ? "Key shape needs the mesh node that carries the morph targets, and none is known: the "
+                               "clip has no weights track yet, and the picked entity's model (its MeshRenderer) has no "
+                               "mesh node with morph targets."
+                : !picked ? "Pick a shape under Shapes in the list first."
+                          : "Put a key for the picked shape at the playhead, with the value it has now (the clip's, or "
+                            "the slider's). A shape the clip did not animate gets its track.");
+    }
+
     // ---- the picked key
     if (ImGui::CollapsingHeader("Key", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (u.selection.size() == 1) {
@@ -1756,23 +1921,34 @@ void Editor::anim3d_inspector() {
                         u.keyShownRev = m.revision();
                     }
                 }
-                ImGui::Text("%s %s at %.3f s (%s)", k.bone.c_str(), channel3d_name(k.channel), double(ck->t),
-                            key3d_interp(*ck).c_str());
+                const bool weights = k.channel == kChannelWeights;
+                if (weights)
+                    ImGui::Text("shape %s at %.3f s (%s)", k.target.c_str(), double(ck->t), key3d_interp(*ck).c_str());
+                else
+                    ImGui::Text("%s %s at %.3f s (%s)", k.bone.c_str(), channel3d_name(k.channel), double(ck->t),
+                                key3d_interp(*ck).c_str());
                 const bool quat = k.channel == 0 && clip->quat;
                 ImGui::SetNextItemWidth(-1);
-                if (quat)
+                if (weights)  // one number: 0 to 1 by the slider, any value by Ctrl+click and typing
+                    ImGui::SliderFloat("##a3_keyval", u.keyVals.data(), 0.0f, 1.0f, "%.3f");
+                else if (quat)
                     ImGui::DragFloat4("##a3_keyval", u.keyVals.data(), 0.01f);
                 else
                     ImGui::DragFloat3("##a3_keyval", u.keyVals.data(), k.channel == 0 ? 0.5f : 0.005f);
                 at_track("a3:keyvalue");
                 if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    const Anim3DEdit e = m.set_key(k.bone, k.channel, double(ck->t), u.keyVals);
+                    // An empty interpolation keeps the key's own (put_key), for every channel: a weights key stays as it was.
+                    const Anim3DEdit e =
+                        m.set_key(k.bone, k.channel, double(ck->t), u.keyVals, std::string(), k.target);
                     anim3d_commit(e);
                     u.keyShownRev = ~0ULL;
                 }
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(k.channel == 0 && !quat ? "Euler degrees, the way the file stores them."
-                                                              : "Local units (the offset from the bone's rest pose).");
+                    ImGui::SetTooltip(
+                        weights ? "The weight of the shape, 0 (off) to 1 (full). Ctrl+click and type to go "
+                                  "outside that range."
+                        : k.channel == 0 && !quat ? "Euler degrees, the way the file stores them."
+                                                  : "Local units (the offset from the bone's rest pose).");
             }
         } else if (u.selection.empty()) {
             ImGui::TextDisabled("No key picked.");

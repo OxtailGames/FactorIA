@@ -6,9 +6,11 @@
 
 #include <array>
 #include <cstdint>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/core/import_limits.h"
@@ -36,6 +38,8 @@ struct SkelNode {
         0;  // which strand of the chain this node is on (extras "chainIndex"; the strands of a chain with count > 1 or mirror)
     Vec3 axis{0, 0, 0};   // unit vector from the bone's head to its tail in the model's rest pose; (0,0,0) = not stored
     float length = 0.0f;  // distance from the head to the tail at rest; 0 = not stored
+    int morphTargets =
+        0;  // the morph targets of the mesh on this node (its first primitive's count); 0 = no mesh or none
 };
 
 // A skin: joints are node indices; inverseBind[i] belongs to joints[i] (identity when the file has none).
@@ -46,17 +50,21 @@ struct SkelSkin {
     std::string rigTemplate;  // the template of a rig.bake skin (extras.factoriaRig.template), "" for any other skin
 };
 
-enum class AnimPath : std::uint8_t { Translation, Rotation, Scale };
+// `Weights` animates the morph target weights of a mesh (M108): the channel's `node` is the node that has the mesh.
+enum class AnimPath : std::uint8_t { Translation, Rotation, Scale, Weights };
 enum class AnimInterp : std::uint8_t { Linear, Step, CubicSpline };
 
 // One animated property of one node. `values` holds 3 floats (translation, scale) or 4 (rotation x y z w) per key;
-// CubicSpline stores (in tangent, value, out tangent) per key, i.e. three times as many.
+// CubicSpline stores (in tangent, value, out tangent) per key, i.e. three times as many. A Weights channel holds `width` floats per
+// key (3 * width for CubicSpline), one per morph target of the mesh, named by `targetNames`.
 struct AnimChannel {
     int node = -1;
     AnimPath path = AnimPath::Translation;
     AnimInterp interp = AnimInterp::Linear;
     std::vector<float> times;
     std::vector<float> values;
+    int width = 1;                         // Weights: the number of morph targets (floats per key); other paths: 1
+    std::vector<std::string> targetNames;  // Weights: the mesh's target names, so a clip can write weights by name
 };
 
 // A game event a clip sends when its time passes `time` (the clip files of anim3d.h carry them; glTF animations have none).
@@ -75,11 +83,32 @@ struct AnimClip {
     int loop = -1;  // -1 = the Animator's `loop` decides, 0 = plays once, 1 = repeats (a clip file's `loop`)
 };
 
-// Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes).
+// Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes), plus the morph target weights the
+// clips drive. `weights` holds only the targets some sampled clip animates (by target name, ascending: deterministic); a target
+// that is not in it is left as the game set it (the Animator writes only these into MorphWeights, animation.h).
 struct Pose {
     std::vector<Vec3> translation;
     std::vector<Quat> rotation;
     std::vector<Vec3> scale;
+    // Sorted by target name, so the order never depends on how the poses were made; a vector, so a pose without weights allocates nothing.
+    std::vector<std::pair<std::string, float>> weights;
+
+    // The weight of `name`, or nullptr when no sampled clip drives it.
+    const float* find_weight(std::string_view name) const {
+        auto it =
+            std::lower_bound(weights.begin(), weights.end(), name,
+                             [](const std::pair<std::string, float>& w, std::string_view n) { return w.first < n; });
+        return it != weights.end() && it->first == name ? &it->second : nullptr;
+    }
+    void set_weight(std::string_view name, float value) {
+        auto it =
+            std::lower_bound(weights.begin(), weights.end(), name,
+                             [](const std::pair<std::string, float>& w, std::string_view n) { return w.first < n; });
+        if (it != weights.end() && it->first == name)
+            it->second = value;
+        else
+            weights.insert(it, {std::string(name), value});
+    }
 };
 
 // JOINTS_0 / WEIGHTS_0 of one triangle primitive of a skinned mesh node. `node` and `primitive` (index in the mesh's

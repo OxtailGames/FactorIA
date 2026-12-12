@@ -198,12 +198,43 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
     bool allNormals = true, anyUvs = false, allUvs = true, anyColors = false, allColors = true;
     std::vector<Group> groups;
     std::vector<std::string> plusParts;  // part names with a "+" already warned about
-    std::size_t skipped = 0, skinned = 0, indexTotal = 0;
+    std::size_t skipped = 0, skinned = 0, morphed = 0, indexTotal = 0;
+    std::vector<const cgltf_mesh*> morphSeen;  // the glTF meshes with targets already summarised (nodes may share one)
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node& node = data->nodes[ni];
         if (!node.mesh) continue;
         ++out.meshNodes;
         if (node.skin) ++skinned;
+        if (node.mesh->primitives_count > 0 && node.mesh->primitives[0].targets_count > 0) {
+            ++morphed;
+            if (std::find(morphSeen.begin(), morphSeen.end(), node.mesh) == morphSeen.end()) {
+                morphSeen.push_back(node.mesh);
+                MorphMeshInfo info;
+                info.name = node.mesh->name ? node.mesh->name
+                                            : std::format("mesh {}", static_cast<long long>(node.mesh - data->meshes));
+                info.source = path;
+                info.targets = int(std::min<cgltf_size>(node.mesh->primitives[0].targets_count, 1u << 20));
+                for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
+                    const cgltf_primitive& mp = node.mesh->primitives[pi];
+                    if (mp.targets_count == 0) continue;
+                    // The renderer takes the first primitive's count as the mesh's and drops the targets of a primitive with
+                    // another count (render/src/assets.cpp), so the summary leaves that primitive out too. cgltf_validate
+                    // already rejects such a file; this only keeps the two in step if that check ever goes.
+                    if (mp.targets_count != node.mesh->primitives[0].targets_count) continue;
+                    for (cgltf_size ai = 0; ai < mp.attributes_count; ++ai)
+                        if (mp.attributes[ai].type == cgltf_attribute_type_position && mp.attributes[ai].data)
+                            info.vertices += mp.attributes[ai].data->count;
+                    for (cgltf_size ti = 0; ti < mp.targets_count; ++ti)
+                        for (cgltf_size ai = 0; ai < mp.targets[ti].attributes_count; ++ai) {
+                            if (mp.targets[ti].attributes[ai].type == cgltf_attribute_type_normal)
+                                info.hasNormals = true;
+                            if (mp.targets[ti].attributes[ai].type == cgltf_attribute_type_tangent)
+                                info.hasTangents = true;
+                        }
+                }
+                out.morphs.meshes.push_back(std::move(info));
+            }
+        }
         float world[16];
         cgltf_node_transform_world(&node, world);
         // normal matrix: the inverse transpose of the upper 3x3; uniform scale and rotation are the common case, a general matrix is handled
@@ -337,6 +368,10 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
     if (skipped > 0)
         out.warnings.push_back(
             std::format("{} primitive(s) are not triangles (points or lines) and were skipped", skipped));
+    if (morphed > 0)
+        out.warnings.push_back(
+            "the file has morph targets: this editable mesh is read in its base shape and the targets are not kept "
+            "(the renderer imports and blends them when the model is drawn)");
     if (skinned > 0)
         out.warnings.push_back(
             "the file is skinned: the mesh is read in its bind pose and the skeleton and animations are not kept");

@@ -73,6 +73,9 @@ struct QualityLimits {
     GI2DQuality gi2dQuality = GI2DQuality::High;
     float gi2dResolutionScale = 1.0f;  // caps GlobalIllumination2D.resolutionScale (0.1..1)
     float lightScale = 1.0f;  // caps SceneSettings.lightScale, the size of the Light2D buffer as a share of the picture
+    // Morph targets (M108).
+    int maxActiveMorphTargets =
+        64;  // morph targets blended per mesh per frame (1..64): the ones with the largest weights win
     // Realtime global illumination (M73).
     int realtimeGiProbesPerFrame = 32;  // caps RealtimeGI.probesPerFrame (1..32): how fast the probe grid updates
     // Ray tracing (M79, docs/RAY_TRACING.md): what render.rayTracing may ask for. A preset only CAPS the project's setting, never turns it on:

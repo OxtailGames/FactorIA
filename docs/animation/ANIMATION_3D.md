@@ -27,7 +27,28 @@ and the events are the ones of the 2D clips.
   are quaternions `(x, y, z, w)`. Every `rig.bake` bone rests with an identity rotation, so the rotation is the bone's local
   rotation in a frame with the model's axes (+Y up, the character faces +Z; +X rotation tips an upward-pointing bone towards +Z).
   `translation` is an offset from the rest position in the parent's frame, in model units (normally only `root` has one).
-  `scale` multiplies the rest scale per axis. A bone with no track rests.
+  `scale` multiplies the rest scale per axis. A bone with no track rests. `weights` animates one morph target (blend shape) of the
+  model: `"bone"` is the glTF node that carries the mesh, `"target"` names the target (the names of `MorphWeights.names`) and each key's
+  `value` is one number; one track per target:
+  `{ "bone": "Face", "channel": "weights", "target": "smile", "keys": [ { "t": 0, "value": 0 }, { "t": 0.4, "value": 1 } ] }`.
+  Keep `"factoria.anim3d/1"`: every older file stays valid and only an engine from before the channel existed rejects a file that
+  uses it (its "unknown channel" error lists the valid ones). A `weights` track on a node the model lacks is skipped like a missing bone.
+- **Morph weights in glTF animations.** A glTF animation channel on `weights` (LINEAR, STEP or CUBICSPLINE) plays like a bone
+  channel: each target is named by the mesh's `extras.targetNames` (`target0`, `target1`... when unnamed). The Animator writes the
+  sampled weights into the entity's `MorphWeights` by target name, in the order of the Animators, adding the component the first
+  time a playing clip has weight tracks. A cross-fade blends a target both clips drive; a target only one of them drives fades from
+  or to 0. **The rule for a target nobody drives:** while a playing clip drives a target, the Animator writes it every step. A target
+  that no clip has ever driven keeps the value the game set (it is not reset to 0 every frame), so a script can hold `blink` by hand
+  while a clip animates `smile`. When the last clip that drove a target stops driving it (a cross-fade ended, another clip started
+  without a fade, `animator.stop()`), the Animator writes 0, its rest value, once, and from the next step the game's value stays again.
+  A clip that does not loop (`loop: false`) holds its last key at its end: the Animator stops, the weights stay at that key, and
+  nothing is written or released afterwards, because the Animator writes only on a step that builds a pose (play, seek, a clip or
+  state change, the end of a fade, `animator.stop()`). Stop it with `animator.stop()` to release its targets to 0. If the game
+  removed the entity's `MorphWeights`, a release adds nothing back; only a clip that drives weights adds the component again.
+  All meshes of the model share the entity's one `MorphWeights`: the same target name on two meshes is one weight. A non-finite
+  weight is written as 0. The Animator's layers and masks are for 2D clips,
+  so 3D clips have none. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into
+  `weights` tracks (CUBICSPLINE keeps the key values, linear); `anim3d.retarget` and the cleaning keep the `weights` tracks as they are.
 - **`contacts`** say when a bone rests on the ground (`from`/`to` in seconds; `from > to` wraps through the end of a looping clip).
   `groundSpeed` is the speed in model units per second at which the ground moves under the feet in stance. The generators write
   both; retargeting uses them to keep feet planted; `anim3d.info` and the preview show them. A hand-made clip may leave them out.
@@ -124,6 +145,38 @@ const ik = this.entity.get("IK3D");
 ik.solvers = [{ type: "lookAt", bone: "head", target: "player" }];   // look at the player
 this.after(2, () => { ik.weight = 0; });                              // two seconds later, stop
 ```
+
+## Morph targets
+
+A glTF model can carry morph targets (blend shapes): whole-mesh shapes such as a smile, a blink or a muscle bulge, blended over the
+base shape. The `MorphWeights` component holds their weights: `names` lists the targets the weights belong to (empty: the
+model's own order of targets; the engine never fills it, so a script reads the same with and without a renderer) and `weights` gives
+each one a value, 0 the base shape and 1 the full target (negative and larger values extrapolate). A clip with weight tracks adds the
+names it drives. Without the component the model shows its own default weights.
+
+```js
+const face = this.entity.morphWeights;
+face.names = ["smile", "blink"];   // the targets of the model, by name
+face.weights = [0.8, 0];           // assign the whole array: weights is a copy
+```
+
+The GPU blends the targets in the vertex stage, with or without a skin (the shape is blended before the joints move it), on every
+backend. Per mesh it blends the targets with the largest weights, at most the preset's `maxActiveMorphTargets` (4, 8 and 16 on Low,
+Medium and High; 64, all of them, on Ultra). A weight that is not a number counts as 0. An entity whose weights are all 0 costs what
+a plain mesh costs; one that blends is drawn on its own (never instanced with others).
+
+Every pass draws the blended shape: the main pass and subsurface scattering, the shadows it casts, the depth prepass, the thin
+G-buffer, the debug views, the parts whose glTF material has `alphaMode` `MASK` (cut-outs such as eyelashes), and the parts drawn with a
+custom material (`MeshRenderer.material`, a tooling material; `vertex()` sees the blended shape) or placed by mesh buffers. The motion vectors
+(temporal antialiasing, motion blur, the upscalers) follow a weight change, from the weights of the frame before to the current
+ones, a weight going back to 0 included. Hardware ray tracing (reflections, shadows and GI from the ray-traced scene) traces the
+blended shape too. What keeps the base shape:
+
+- A part drawn with a custom material of mode `"full"` (its own vertex stage has no morph variant). The log says so once per run,
+  naming the mesh and the material.
+- `model.bake_impostor` bakes the base shape (not the model's default weights), so the card drawn past `impostorDistance` shows it.
+
+A lightmapped mesh that blends is lit like a dynamic one while some weight is not 0: its baked light would not follow the new shape.
 
 ## Spring bones
 

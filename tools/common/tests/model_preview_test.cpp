@@ -3,7 +3,11 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <map>
+#include <utility>
 
 #include "asset_test_helpers.h"
 #include "fa/core/image.h"
@@ -24,6 +28,51 @@ const char* kCrate = R"({"format":"factoria.model/1","nodes":[
 void write_doc(const AssetsProject& p, const char* rel, const char* text) {
     std::filesystem::create_directories(p.file(rel).parent_path());
     std::ofstream(p.file(rel), std::ios::binary) << text;
+}
+
+// A tiny .glb: one triangle with `targets` morph targets (position deltas only), the mesh named "face".
+void write_morph_glb(const AssetsProject& p, const char* rel, int targets) {
+    std::vector<std::uint8_t> bin;
+    Json accessors = Json::array(), views = Json::array();
+    auto add = [&](const std::vector<float>& v) {
+        views.push_back({{"buffer", 0}, {"byteOffset", bin.size()}, {"byteLength", v.size() * 4}});
+        const auto* b = reinterpret_cast<const std::uint8_t*>(v.data());
+        bin.insert(bin.end(), b, b + v.size() * 4);
+        accessors.push_back(
+            {{"bufferView", views.size() - 1}, {"componentType", 5126}, {"count", v.size() / 3}, {"type", "VEC3"}});
+        return int(accessors.size()) - 1;
+    };
+    const int pos = add({1, 0, 0, 0, 1, 0, 0, 0, 0});
+    Json tgts = Json::array();
+    for (int t = 0; t < targets; ++t) tgts.push_back({{"POSITION", add({0, 0.1f, 0, 0, 0.1f, 0, 0, 0.1f, 0})}});
+    Json doc = {{"asset", {{"version", "2.0"}}},
+                {"scene", 0},
+                {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
+                {"nodes", Json::array({Json{{"mesh", 0}}})},
+                {"meshes", Json::array({Json{{"name", "face"},
+                                             {"primitives", Json::array({Json{{"attributes", {{"POSITION", pos}}},
+                                                                              {"targets", tgts}}})}}})},
+                {"accessors", accessors},
+                {"bufferViews", views},
+                {"buffers", Json::array({Json{{"byteLength", bin.size()}}})}};
+    std::string js = doc.dump();
+    while (js.size() % 4) js += ' ';
+    std::vector<std::uint8_t> out;
+    auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(std::uint8_t(v >> (8 * i)));
+    };
+    u32(0x46546C67);
+    u32(2);
+    u32(std::uint32_t(12 + 8 + js.size() + 8 + bin.size()));
+    u32(std::uint32_t(js.size()));
+    u32(0x4E4F534A);
+    out.insert(out.end(), js.begin(), js.end());
+    u32(std::uint32_t(bin.size()));
+    u32(0x004E4942);
+    out.insert(out.end(), bin.begin(), bin.end());
+    std::filesystem::create_directories(p.file(rel).parent_path());
+    std::ofstream(p.file(rel), std::ios::binary)
+        .write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
 }
 
 Image load_picture(const Json& result) {
@@ -259,7 +308,45 @@ TEST_CASE("model.check: with no document it lists the checks and the platform bu
     for (const char* code : {"inside_out", "open_edges", "scale", "triangle_budget"})
         CHECK(std::find(codes.begin(), codes.end(), code) != codes.end());
     CHECK(r["platformBudgets"].size() == 3);
+    CHECK(r["platformBudgets"][0].contains("morphTargets"));
+    CHECK(r["platformBudgets"][0].contains("morphVertices"));
+    // The morph budgets printed per platform (docs/modeling/MODELING_GAME.md, "Game-ready models").
+    std::map<std::string, std::pair<long long, long long>> morph;
+    for (const Json& b : r["platformBudgets"])
+        morph[b["platform"].get<std::string>()] = {b["morphTargets"].get<long long>(),
+                                                   b["morphVertices"].get<long long>()};
+    REQUIRE(morph.size() == 3);
+    CHECK(morph["desktop"] == std::make_pair(64LL, 4000000LL));
+    CHECK(morph["mobile"] == std::make_pair(16LL, 500000LL));
+    CHECK(morph["web"] == std::make_pair(32LL, 1000000LL));
     CHECK(r["referenceFigure"]["height"] == 1.8);
+}
+
+TEST_CASE(
+    "model.check: a document whose `mesh` node reads a .glb with morph targets says the editable mesh drops them") {
+    AssetsProject p;
+    write_morph_glb(p, "assets/face.glb", 70);
+    // Two `mesh` nodes read the same file: its mesh is summarised once, so the finding lists it once.
+    write_doc(p, "assets/models/face.model.json",
+              R"({"format":"factoria.model/1","nodes":[{"op":"mesh","source":"assets/face.glb"},
+                  {"op":"mesh","source":"assets/face.glb","position":[2,0,0]}]})");
+    const Json r = p.ok("model.check", {{"path", "assets/models/face.model.json"}});
+    const Json* dropped = nullptr;
+    const Json* many = nullptr;
+    for (const Json& f : r["findings"]) {
+        if (f["code"] == "morph_editable_dropped") dropped = &f;
+        if (f["code"] == "morph_too_many") many = &f;
+    }
+    REQUIRE(dropped != nullptr);
+    const std::string msg = (*dropped)["message"].get<std::string>();
+    CHECK(msg.find("'face' in assets/face.glb") != std::string::npos);
+    CHECK(msg.find("'face' in assets/face.glb, 'face'") == std::string::npos);  // once, not once per `mesh` node
+    REQUIRE(many != nullptr);
+    CHECK((*many)["message"].get<std::string>().find("has 70") != std::string::npos);
+    CHECK((*many)["message"].get<std::string>().find("if you use this .glb directly as a model") != std::string::npos);
+    bool noNormals = false;
+    for (const Json& f : r["findings"]) noNormals = noNormals || f["code"] == "morph_no_normals";
+    CHECK(noNormals);
 }
 
 TEST_CASE(

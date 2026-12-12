@@ -13,6 +13,7 @@
 #include "fa/core/log.h"
 #include "fa/scene/retro3d.h"
 #include "color_space.h"
+#include "morph.h"
 #include "render_jobs.h"
 
 namespace fa::render {
@@ -27,20 +28,41 @@ bool entity_active_in_scope(const World& w, Entity scopeRoot, Entity e) {
     return false;  // not part of the subject
 }
 
-void mesh_cull_bounds(const MeshAsset& mesh, const Animator* animator, Vec3& bmin, Vec3& bmax, const Animator*& anim) {
+void mesh_cull_bounds(const MeshAsset& mesh, const Animator* animator, Vec3& bmin, Vec3& bmax, const Animator*& anim,
+                      const MorphWeights* morphW, bool* morphed) {
     bmin = mesh.bmin;
     bmax = mesh.bmax;
     anim = nullptr;
     // A skinned model with a computed pose is drawn deformed by the Animator's palette (before its first fixed step the
     // palette is empty and the model shows in bind pose).
-    if (!animator || animator->palette.empty()) return;
-    for (const SubMesh& p : mesh.parts)
-        if (p.skinVb.id) anim = animator;
-    if (!anim) return;
-    bool first = true;  // the box of every skinned part carried by the joints of its own skin, joined with the rest
+    if (animator && !animator->palette.empty())
+        for (const SubMesh& p : mesh.parts)
+            if (p.skinVb.id) anim = animator;
+    // A part with morph targets on the GPU is drawn blended when some weight is not 0 (its own defaults when the entity has no
+    // MorphWeights).
+    bool morph = false;
+    if (morphed) {
+        for (const SubMesh& p : mesh.parts) {
+            float sum = 0.0f;
+            if (p.morphView.id && p.morph && p.morphTargets > 0 &&
+                morph_weight_sum(morphW, mesh.morphNames, *p.morph, p.morphTargets, sum))
+                morph = true;
+        }
+        *morphed = morph;
+    }
+    if (!anim && !morph) return;
+    bool first = true;  // the box of every deformed part, joined with the rest
     for (const SubMesh& p : mesh.parts) {
         Vec3 lo = p.bmin, hi = p.bmax;
-        if (p.skinVb.id) skinned_bounds(palette_of(*animator, p.skin), p.bmin, p.bmax, lo, hi);
+        float sum = 0.0f;
+        if (morph && p.morphView.id && p.morph && p.morphTargets > 0 &&
+            morph_weight_sum(morphW, mesh.morphNames, *p.morph, p.morphTargets, sum)) {
+            // Each vertex moves by at most sum(|w|) * the longest delta; capped so a huge weight keeps a finite box.
+            const float grow = std::min(sum * p.morphMaxDelta, 1.0e6f);
+            lo = lo - Vec3{grow, grow, grow};
+            hi = hi + Vec3{grow, grow, grow};
+        }
+        if (anim && p.skinVb.id) skinned_bounds(palette_of(*animator, p.skin), lo, hi, lo, hi);
         bmin = first ? lo : min(bmin, lo);
         bmax = first ? hi : max(bmax, hi);
         first = false;
@@ -440,8 +462,9 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 mixed ^= mixed >> 32;
                 sm.paramsHash = std::size_t(mixed ? mixed : 1);
             }
-            mesh_cull_bounds(*sm.mesh, world.get<Animator>(sm.entity), sm.bmin, sm.bmax, sm.anim);
-            if (sm.anim) sm.lm = {};  // a skinned mesh is deformed: its baked light would not follow it
+            sm.morphW = world.get<MorphWeights>(sm.entity);
+            mesh_cull_bounds(*sm.mesh, world.get<Animator>(sm.entity), sm.bmin, sm.bmax, sm.anim, sm.morphW, &sm.morph);
+            if (sm.anim || sm.morph) sm.lm = {};  // a deformed mesh: its baked light would not follow it
             if (probes && mr.receiveGI && !mr.unlit && !sm.lm.mesh &&
                 (!sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty()))) {
                 // A mesh without a lightmap (a moving object, lightmapScale 0, a skinned mesh) receives the baked probes at the centre of its
@@ -520,9 +543,9 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     lodNames_.clear();
     for (std::size_t i = 0; i < meshes_.size(); ++i) {
         const SceneMesh& sm = meshes_[i];
-        fields_[i] = {sm.mesh,       sm.tex,   sm.normalTex,          sm.mr,
-                      sm.entity,     sm.anim,  sm.material,           sm.paramsHash,
-                      sm.colorsHash, sm.flash, sm.lm.mesh != nullptr, sm.probeKey};
+        fields_[i] = {
+            sm.mesh,       sm.tex,   sm.normalTex,          sm.mr,       sm.entity, sm.anim, sm.material, sm.paramsHash,
+            sm.colorsHash, sm.flash, sm.lm.mesh != nullptr, sm.probeKey, sm.morph};
         if (!sm.hasLods) continue;
         anyLods_ = true;
         if (!sm.mr->lods.is_array()) continue;

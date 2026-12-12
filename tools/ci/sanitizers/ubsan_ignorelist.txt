@@ -37,3 +37,11 @@ src:*external/xatlas/*
 # test, which renders a soundfont with an empty preset, and fuzz_soundfont).
 [pointer-overflow]
 src:*external/tinysoundfont/*
+
+# sokol_gfx (external/sokol/sokol_gfx.h, compiled as C into engine/platform/src/sokol_impl.c): _sg_validate_shader_desc() builds the
+# shader's view slot mask with `texview_slot_mask |= (1 << view_idx)`, an int shift, so the last of its SG_MAX_VIEW_BINDSLOTS (32) slots
+# shifts 1 into the sign bit, which C leaves undefined. The renderer uses view 31 for the morph target deltas (engine/render/src/morph.h,
+# kMorphView: the last free view slot). Found by the Linux ASan run (the render tests). The mask is a uint32_t, so every compiler we
+# build with stores the intended bit 31 and the validation reads it back as it should.
+[shift-base]
+src:*external/sokol/*

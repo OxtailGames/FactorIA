@@ -597,3 +597,109 @@ TEST_CASE("springs: the same calls give the same poses, a loop wrap and a new re
     pb = z.model->springs_step(0.4, 1.0 / 60.0);
     CHECK(same_pose(pa, pb));
 }
+
+TEST_CASE("shapes: a weights track is listed by target, keyed by node and target, and its value reaches the pose") {
+    Anim3DProject p;
+    p.open();
+    CHECK(p.model->shapes(0.0).empty());  // the walk animates no morph target and no entity names any
+    p.model->set_shape_names({"smile", "blink"});
+    REQUIRE(p.model->shapes(0.0).size() == 2);
+    CHECK_FALSE(p.model->shapes(0.0)[0].driven);
+
+    // The node that carries the mesh: unknown for this rig (no node of it has morph targets), then the one the picked entity's
+    // model names, then (once the clip has a weights track) the track's own.
+    CHECK(p.model->shape_node().empty());
+    p.model->set_shape_node("head");
+    CHECK(p.model->shape_node() == "head");
+
+    // The panel hands the picked entity's weights over each frame: they replace every held value, so the sliders follow an undo, an
+    // entity with a saved weight and another entity.
+    p.model->set_shape_preview("smile", 0.9f);
+    p.model->set_shape_values({{"smile", 0.25f}, {"blink", 0.5f}});
+    CHECK(p.model->shape_value("smile", 0.0) == doctest::Approx(0.25));
+    CHECK(p.model->shape_value("blink", 0.0) == doctest::Approx(0.5));
+    p.model->set_shape_values({{"smile", 0.1f}});  // the previous value of an undone edit
+    CHECK(p.model->shape_value("smile", 0.0) == doctest::Approx(0.1));
+    CHECK(p.model->shape_value("blink", 0.0) == 0.0f);  // a target the new entity does not hold is back at 0
+    p.model->set_shape_values({});
+    CHECK(p.model->shape_value("smile", 0.0) == 0.0f);
+
+    // a slider value is a preview: it reaches the pose, never the file
+    const std::string before = p.text();
+    p.model->set_shape_preview("smile", 0.4f);
+    CHECK(p.model->shape_value("smile", 0.0) == doctest::Approx(0.4));
+    {
+        const Pose pose = p.model->pose_at(0.1);
+        const float* w = pose.find_weight("smile");
+        REQUIRE(w != nullptr);
+        CHECK(*w == doctest::Approx(0.4));
+    }
+    CHECK(p.text() == before);
+
+    // Key shape: a key with the value the preview shows makes the track
+    const Anim3DEdit first = p.model->key_sampled("face", kChannelWeights, 0.2, "smile");
+    REQUIRE_MESSAGE(first.ok, first.error);
+    CHECK(p.model->shape_driven("smile"));
+    CHECK(p.model->track_index("face", kChannelWeights, "smile") >= 0);
+    CHECK(p.model->track_index("face", kChannelWeights, "blink") < 0);
+    CHECK(p.model->track_index("face", 0) < 0);  // not a rotation track
+    CHECK(p.model->shape_node() == "face");
+    const ClipKey* ck = p.model->key_at(Key3D{"face", kChannelWeights, 200, "smile"});
+    REQUIRE(ck);
+    CHECK(ck->value[0] == doctest::Approx(0.4));
+    CHECK(p.model->key_at(Key3D{"face", kChannelWeights, 200, "blink"}) == nullptr);
+    CHECK(p.model->key_at(Key3D{"face", 0, 200}) == nullptr);
+
+    // a second key by value; the clip now drives the target, so the pose follows it and the rows say so
+    const Anim3DEdit second = p.model->set_key("face", kChannelWeights, 0.6, {1.0f, 0, 0, 0}, {}, "smile");
+    REQUIRE_MESSAGE(second.ok, second.error);
+    {
+        const Pose pose = p.model->pose_at(0.4);
+        const float* w = pose.find_weight("smile");
+        REQUIRE(w != nullptr);
+        CHECK(*w == doctest::Approx(0.7));  // halfway between 0.4 and 1
+    }
+    const std::vector<Anim3DShapeRow> rows = p.model->shapes(0.6);
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].target == "smile");
+    CHECK(rows[0].driven);
+    CHECK(rows[0].keys == 2);
+    CHECK(rows[0].value == doctest::Approx(1.0));
+    CHECK_FALSE(rows[1].driven);
+
+    // a node's key count is its transform keys: the weights keys are counted per shape (rows[0].keys), not under the node
+    CHECK(p.model->key_count("face") == 0);
+    CHECK(p.model->rows().size() > 0);
+    for (const Anim3DBoneRow& r : p.model->rows()) CHECK(r.keys == p.model->key_count(r.name));
+
+    // keys by target: move one, ease it, delete it
+    const Key3D k{"face", kChannelWeights, 600, "smile"};
+    const Json refs = key3d_refs({k});
+    CHECK(refs[0]["channel"] == "weights");
+    CHECK(refs[0]["target"] == "smile");
+    CHECK(std::string(channel3d_short(kChannelWeights)) == "shape");
+    CHECK(track3d_id("face", kChannelWeights, "smile") == "face:3:smile");
+    CHECK(track3d_id("thigh_l", 0, "") == "thigh_l:0");
+    CHECK(Key3D{"face", 3, 100, "a"} < Key3D{"face", 3, 100, "b"});
+    CHECK_FALSE(Key3D{"face", 3, 100, "a"} == Key3D{"face", 3, 100, "b"});
+    const Anim3DEdit moved = p.model->move_keys({k}, 0.1);
+    REQUIRE_MESSAGE(moved.ok, moved.error);
+    CHECK(p.model->key_at(Key3D{"face", kChannelWeights, 700, "smile"}) != nullptr);
+    CHECK(p.model->key_at(k) == nullptr);
+    const Anim3DEdit eased = p.model->set_interp({Key3D{"face", kChannelWeights, 700, "smile"}}, "step");
+    REQUIRE_MESSAGE(eased.ok, eased.error);
+    CHECK(key3d_interp(*p.model->key_at(Key3D{"face", kChannelWeights, 700, "smile"})) == "step");
+    p.undo(eased);
+    p.undo(moved);
+    CHECK(p.model->key_at(k) != nullptr);
+
+    // a typed value outside 0..1 is kept
+    REQUIRE(p.model->set_key("face", kChannelWeights, 0.6, {1.5f, 0, 0, 0}, {}, "smile").ok);
+    CHECK(p.model->key_at(k)->value[0] == doctest::Approx(1.5));
+
+    const Anim3DEdit gone = p.model->remove_keys({k, Key3D{"face", kChannelWeights, 200, "smile"}});
+    REQUIRE_MESSAGE(gone.ok, gone.error);
+    CHECK_FALSE(p.model->shape_driven("smile"));
+    CHECK(p.model->clip()->tracks.size() > 0);  // the walk's own tracks stay
+    for (const Anim3DTrack& t : p.model->clip()->tracks) CHECK(t.channel != Anim3DChannel::Weights);
+}

@@ -464,8 +464,14 @@ void Gpu::shutdown() {
     blitKeepOverFailed_ = false;
     for (gpu::Shader* s : {&quad_shader_, &quadPlainShader_, &mesh_shader_, &sky_shader_, &shadow_shader_,
                            &blit_shader_, &blitKeepShader_, &blitKeepOverShader_, &meshSkinShader_, &shadowSkinShader_,
-                           &meshLodShader_, &meshSkinLodShader_, &prepassLodShader_, &prepassSkinLodShader_})
+                           &meshLodShader_, &meshSkinLodShader_, &prepassLodShader_, &prepassSkinLodShader_,
+                           &meshMorphShader_, &meshSkinMorphShader_, &meshMorphLodShader_, &meshSkinMorphLodShader_})
         drop_shader(*s);
+    for (gpu::Shader* group :
+         {shadowMorphShader_, prepassMorphShader_, prepassMorphLodShader_, gbufferMorphShader_, debugViewMorphShader_})
+        for (int i = 0; i < 2; ++i) drop_shader(group[i]);
+    for (MaterialProgram* group : {prepassProgram_, gbufferProgram_, debugViewProgram_})
+        for (int i = 2; i < 4; ++i) group[i] = {};
     for (gpu::Shader& s : bloom_shaders_) {
         if (s.id) device_->destroy_shader(s);
         s = {};
@@ -496,11 +502,12 @@ void Gpu::shutdown() {
         *s = {};
     }
     prepassState_ = prepassViewState_ = quadMotionState_ = 0;
-    for (gpu::Shader* s : {&sssShader_, &sssSkinShader_}) {
+    for (gpu::Shader* s : {&sssShader_, &sssSkinShader_, &sssMorphShader_, &sssSkinMorphShader_}) {
         if (s->id) device_->destroy_shader(*s);
         *s = {};
     }
     sssState_ = 0;
+    for (MaterialProgram& p : sssProgram_) p = {};
     for (gpu::Shader* s : {&gbufferShader_, &gbufferSkinShader_}) {
         if (s->id) device_->destroy_shader(*s);
         *s = {};
@@ -690,16 +697,107 @@ gpu::Pipeline Gpu::quad_pipeline(const TargetFormat& format, bool depthTest, boo
     return find_or_make(key, format, d);
 }
 
+gpu::Shader Gpu::mesh_morph_shader(bool skinned, bool lod) {
+    if (lod)
+        return skinned ? builtin_shader(meshSkinMorphLodShader_, mesh_mesh_skin_morph_lod_shader_desc,
+                                        "mesh_mesh_skin_morph_lod")
+                       : builtin_shader(meshMorphLodShader_, mesh_mesh_morph_lod_shader_desc, "mesh_mesh_morph_lod");
+    return skinned ? builtin_shader(meshSkinMorphShader_, mesh_mesh_skin_morph_shader_desc, "mesh_mesh_skin_morph")
+                   : builtin_shader(meshMorphShader_, mesh_mesh_morph_shader_desc, "mesh_mesh_morph");
+}
+
+bool Gpu::morph_ready(bool skinned, bool lod) { return shader_valid(mesh_morph_shader(skinned, lod)); }
+
+namespace {
+MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc);
+}  // namespace
+
+template <class GeneratedShader>
+bool Gpu::morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShader desc, const char* label) {
+    if (!slot.id) {
+        builtin_shader(slot, desc, label);
+        if (prog && shader_valid(slot)) *prog = program_slots(slot, gpu::generated_shader_desc(*device_, desc));
+        if (!shader_valid(slot))
+            FA_WARN("render",
+                    "The morph target variant '{}' did not build on this GPU (the error above): the meshes it would "
+                    "blend are still drawn, in their base shape, in that pass. Hint: update the graphics driver; "
+                    "report the error if it persists.",
+                    label);
+    }
+    return shader_valid(slot);
+}
+
+// The morph variants keep the attribute locations of the programs they vary, so one vertex layout serves both (the pipelines below).
+static_assert(ATTR_mesh_shadow_morph_fa_position == ATTR_mesh_shadow_fa_position,
+              "shadow_vs_morph has the attributes of shadow_vs");
+static_assert(ATTR_mesh_shadow_morph_fa_inst_m0 == ATTR_mesh_shadow_fa_inst_m0,
+              "shadow_vs_morph has the attributes of shadow_vs");
+static_assert(ATTR_mesh_shadow_skin_morph_fa_joints == ATTR_mesh_shadow_skin_fa_joints,
+              "shadow_vs_morph has the attributes of shadow_vs");
+static_assert(ATTR_mesh_shadow_skin_morph_fa_weights == ATTR_mesh_shadow_skin_fa_weights,
+              "shadow_vs_morph has the attributes of shadow_vs");
+static_assert(ATTR_mesh_prepass_morph_fa_prev_r0 == ATTR_mesh_prepass_fa_prev_r0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_prepass_skin_fa_prev_r0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_prepass_skin_morph_fa_joints == ATTR_mesh_prepass_skin_fa_joints,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_prepass_morph_fa_inst_m0 == ATTR_mesh_prepass_fa_inst_m0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_debugview_morph_fa_prev_r0 == ATTR_mesh_debugview_fa_prev_r0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+static_assert(ATTR_mesh_debugview_skin_morph_fa_prev_r0 == ATTR_mesh_debugview_skin_fa_prev_r0,
+              "prepass_vs_morph has the attributes of prepass_vs");
+
+bool Gpu::shadow_morph_ready(bool skinned) {
+    return skinned ? morph_variant(shadowMorphShader_[1], nullptr, mesh_shadow_skin_morph_shader_desc,
+                                   "mesh_shadow_skin_morph")
+                   : morph_variant(shadowMorphShader_[0], nullptr, mesh_shadow_morph_shader_desc, "mesh_shadow_morph");
+}
+
+bool Gpu::prepass_morph_ready(bool skinned, bool lod) {
+    if (!prepass_ready()) return false;
+    const bool plain = skinned ? morph_variant(prepassMorphShader_[1], &prepassProgram_[3],
+                                               mesh_prepass_skin_morph_shader_desc, "mesh_prepass_skin_morph")
+                               : morph_variant(prepassMorphShader_[0], &prepassProgram_[2],
+                                               mesh_prepass_morph_shader_desc, "mesh_prepass_morph");
+    if (!plain || !lod) return plain;
+    // The dither variant declares the slots of the plain one (prepass_program).
+    return skinned ? morph_variant(prepassMorphLodShader_[1], nullptr, mesh_prepass_skin_morph_lod_shader_desc,
+                                   "mesh_prepass_skin_morph_lod")
+                   : morph_variant(prepassMorphLodShader_[0], nullptr, mesh_prepass_morph_lod_shader_desc,
+                                   "mesh_prepass_morph_lod");
+}
+
+bool Gpu::gbuffer_morph_ready(bool skinned) {
+    if (!gbuffer_ready()) return false;
+    return skinned ? morph_variant(gbufferMorphShader_[1], &gbufferProgram_[3], mesh_gbuffer_skin_morph_shader_desc,
+                                   "mesh_gbuffer_skin_morph")
+                   : morph_variant(gbufferMorphShader_[0], &gbufferProgram_[2], mesh_gbuffer_morph_shader_desc,
+                                   "mesh_gbuffer_morph");
+}
+
+bool Gpu::debug_view_morph_ready(bool skinned) {
+    if (!debug_view_ready()) return false;
+    return skinned ? morph_variant(debugViewMorphShader_[1], &debugViewProgram_[3],
+                                   mesh_debugview_skin_morph_shader_desc, "mesh_debugview_skin_morph")
+                   : morph_variant(debugViewMorphShader_[0], &debugViewProgram_[2], mesh_debugview_morph_shader_desc,
+                                   "mesh_debugview_morph");
+}
+
 gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned,
-                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c) {
+                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c, bool morph) {
     lod = lod && !shader.id;  // a custom material has no variant: its alphaMode "clip" program dithers
     a2c = a2c && shader.id && !blended && format.samples > 1;
+    morph = morph && !shader.id;  // the engine's programs only (a material's morph variant comes as its own `shader`)
     PipelineKey key{0x200u | (blended ? 1u : 0u) | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (glass ? 8u : 0u) |
-                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u),
+                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u) | (morph ? 0x40u : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     if (shader.id)
         d.shader = shader;
+    else if (morph)
+        d.shader = mesh_morph_shader(skinned, lod);
     else if (lod)
         d.shader = skinned ? builtin_shader(meshSkinLodShader_, mesh_mesh_skin_lod_shader_desc, "mesh_mesh_skin_lod")
                            : builtin_shader(meshLodShader_, mesh_mesh_lod_shader_desc, "mesh_mesh_lod");
@@ -801,13 +899,14 @@ gpu::Pipeline Gpu::sky_pipeline(const TargetFormat& format, gpu::Shader shader) 
 }
 
 gpu::Pipeline Gpu::shadow_pipeline(const TargetFormat& format, bool skinned, gpu::Shader shader, bool fullVertex,
-                                   MeshExtras extras) {
-    PipelineKey key{0x400u | (skinned ? 1u : 0u) | (fullVertex ? 2u : 0u), shader.id};
+                                   MeshExtras extras, bool morph) {
+    morph = morph && !shader.id && shadow_morph_ready(skinned);
+    PipelineKey key{0x400u | (skinned ? 1u : 0u) | (fullVertex ? 2u : 0u) | (morph ? 4u : 0u), shader.id};
     gpu::PipelineDesc d{};
-    d.shader = shader.id
-                   ? shader
-                   : (skinned ? builtin_shader(shadowSkinShader_, mesh_shadow_skin_shader_desc, "mesh_shadow_skin")
-                              : builtin_shader(shadow_shader_, mesh_shadow_shader_desc, "mesh_shadow"));
+    d.shader = shader.id ? shader
+               : morph ? shadowMorphShader_[skinned ? 1 : 0]
+                       : (skinned ? builtin_shader(shadowSkinShader_, mesh_shadow_skin_shader_desc, "mesh_shadow_skin")
+                                  : builtin_shader(shadow_shader_, mesh_shadow_shader_desc, "mesh_shadow"));
     d.layout.attrs[ATTR_mesh_shadow_fa_position].format = gpu::VertexFormat::Float3;
     d.layout.buffers[0].stride = sizeof(MeshVertex);  // position is the first member of MeshVertex
     if (fullVertex) {  // offsets are the packed ones of MeshVertex: attributes of buffer 0 in location order
@@ -1088,17 +1187,21 @@ bool Gpu::prepass_ready() {
 }
 
 gpu::Pipeline Gpu::prepass_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, gpu::Shader shader,
-                                    MeshExtras extras, bool cullFront, bool lod, bool gbuffer) {
+                                    MeshExtras extras, bool cullFront, bool lod, bool gbuffer, bool morph) {
     if (!shader.id && !(gbuffer ? gbuffer_ready() : prepass_ready())) return {};
     lod = lod && !shader.id && !gbuffer;  // a custom material has no variant: its alphaMode "clip" program dithers
+    morph = morph && !shader.id && (gbuffer ? gbuffer_morph_ready(skinned) : prepass_morph_ready(skinned, lod));
     PipelineKey key{0xC00u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (cullFront ? 8u : 0u) |
-                        (lod ? 0x10u : 0u) | (gbuffer ? 0x20u : 0u),
+                        (lod ? 0x10u : 0u) | (gbuffer ? 0x20u : 0u) | (morph ? 0x40u : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
+    const int s = skinned ? 1 : 0;
     if (shader.id)
         d.shader = shader;
     else if (gbuffer)
-        d.shader = skinned ? gbufferSkinShader_ : gbufferShader_;
+        d.shader = morph ? gbufferMorphShader_[s] : skinned ? gbufferSkinShader_ : gbufferShader_;
+    else if (morph)
+        d.shader = lod ? prepassMorphLodShader_[s] : prepassMorphShader_[s];
     else if (lod)
         d.shader =
             skinned ? builtin_shader(prepassSkinLodShader_, mesh_prepass_skin_lod_shader_desc, "mesh_prepass_skin_lod")
@@ -1168,6 +1271,16 @@ bool Gpu::sss_ready() {
     return true;
 }
 
+// The morph target variants of the sss program (M108.1), made on first use like the other morph twins (morph_variant): one the driver rejects
+// leaves its parts in their base shape in the scattering pass.
+bool Gpu::sss_morph_ready(bool skinned) {
+    if (!sss_ready()) return false;
+    return skinned ? morph_variant(sssSkinMorphShader_, &sssProgram_[3], mesh_mesh_skin_morph_sss_shader_desc,
+                                   "mesh_mesh_skin_morph_sss")
+                   : morph_variant(sssMorphShader_, &sssProgram_[2], mesh_mesh_morph_sss_shader_desc,
+                                   "mesh_mesh_morph_sss");
+}
+
 // The thin G-buffer's programs (M79-P0c): the meshes' and the skinned meshes' (mesh.glsl, "gbuffer" / "gbuffer_skin"), made on first use.
 bool Gpu::gbuffer_ready() {
     if (gbufferState_ != 0) return gbufferState_ > 0;
@@ -1196,11 +1309,12 @@ bool Gpu::gbuffer_ready() {
     return true;
 }
 
-gpu::Pipeline Gpu::sss_pipeline(bool doubleSided, bool skinned) {
+gpu::Pipeline Gpu::sss_pipeline(bool doubleSided, bool skinned, bool morph) {
     if (!sss_ready()) return {};
-    PipelineKey key{0xD80u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u)};
+    morph = morph && sss_morph_ready(skinned);
+    PipelineKey key{0xD80u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (morph ? 8u : 0u)};
     gpu::PipelineDesc d{};
-    d.shader = skinned ? sssSkinShader_ : sssShader_;
+    d.shader = morph ? (skinned ? sssSkinMorphShader_ : sssMorphShader_) : (skinned ? sssSkinShader_ : sssShader_);
     if (skinned) {
         d.layout.attrs[ATTR_mesh_mesh_skin_sss_fa_position].format = gpu::VertexFormat::Float3;
         d.layout.attrs[ATTR_mesh_mesh_skin_sss_fa_normal].format = gpu::VertexFormat::Float3;
@@ -1296,11 +1410,14 @@ bool Gpu::debug_view_ready() {
     return true;
 }
 
-gpu::Pipeline Gpu::debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive) {
+gpu::Pipeline Gpu::debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive,
+                                       bool morph) {
     if (!debug_view_ready()) return {};
-    PipelineKey key{0xD40u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (additive ? 8u : 0u)};
+    morph = morph && debug_view_morph_ready(skinned);
+    PipelineKey key{0xD40u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (additive ? 8u : 0u) |
+                    (morph ? 0x10u : 0u)};
     gpu::PipelineDesc d{};
-    d.shader = skinned ? debugViewSkinShader_ : debugViewShader_;
+    d.shader = morph ? debugViewMorphShader_[skinned ? 1 : 0] : skinned ? debugViewSkinShader_ : debugViewShader_;
     // The prepass's vertex stage, so the prepass's vertex layout (prepass_pipeline): the built-in program's attributes.
     d.layout.attrs[ATTR_mesh_debugview_fa_position].format = gpu::VertexFormat::Float3;
     d.layout.attrs[ATTR_mesh_debugview_fa_normal].format = gpu::VertexFormat::Float3;

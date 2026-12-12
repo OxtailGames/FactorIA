@@ -1,5 +1,5 @@
 // The material a standard material with alphaMode "clip" is drawn with (M82-H2b, shaders/mesh_clip.glsl): the six programs of the engine's mesh
-// template compiled with FA_ALPHA_CLIP, in an in-memory MaterialAsset the draw substitutes for a part of a MeshRenderer with no material of its
+// template compiled with FA_ALPHA_CLIP (and their morph target variants, M108.1: kProgMeshMorph ..), in an in-memory MaterialAsset the draw substitutes for a part of a MeshRenderer with no material of its
 // own (renderer_draw.cpp part_draw), so the colour, shadow and prepass programs all cut the same holes.
 #pragma once
 
@@ -17,7 +17,8 @@ public:
 
 private:
     std::unique_ptr<MaterialAsset> material_;
-    gpu::Shader shaders_[6]{};  // mesh, mesh_skin, shadow, shadow_skin, prepass, prepass_skin
+    // mesh, mesh_skin, shadow, shadow_skin, prepass, prepass_skin, then their morph target variants (M108.1; empty when not built)
+    gpu::Shader shaders_[12]{};
     gpu::Device* device_ = nullptr;
     int state_ = 0;  // 0 = not tried, 1 = built, -1 = failed (said once)
 };

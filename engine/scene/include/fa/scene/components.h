@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/core/features.h"
@@ -1474,7 +1475,10 @@ struct AnimatorRuntime {
     bool extraClipsBuilt = false;
     std::vector<std::string>
         clipWarnings;  // what the last build of extraClips dropped (bones the model lacks...), once logged
-    Pose pose;         // the animated pose the palettes were built from, before IK3D (empty until the first build)
+    // The morph targets this Animator wrote into MorphWeights at its last step (sorted): one that leaves the pose (a clip stopped,
+    // a cross-fade finished) is written once more with 0, then released to the game (write_morph_weights, animation.h).
+    std::vector<std::string> morphWritten;
+    Pose pose;  // the animated pose the palettes were built from, before IK3D (empty until the first build)
     // The pose after the clip and IK3D, before SpringBones (spring_bones.h) moves the chains: the springs start from it every step
     // and the palettes are rewritten from it plus the swinging chains. Empty until a component that solves on top of the clip has run.
     Pose solvedPose;
@@ -1516,6 +1520,19 @@ struct Animator {
     std::vector<std::vector<Mat4>> skinPalettes;
     AnimatorRuntime rt;
 };
+
+// The weights of the morph targets (blend shapes) of the model on this entity (M108). `names` (a JSON array of strings) are targets of the model by name, empty
+// = the model's own order (the engine never fills it); `weights[i]` belongs to `names[i]`. The Animator writes it when a clip has weight tracks; a script or a game may set it.
+struct MorphWeights {
+    Json names = Json::array();  // array of strings
+    ArrayF32 weights;
+};
+// The weight of the target `name` (0 when the component has no such name or no entry for it).
+float morph_weight(const MorphWeights& m, std::string_view name);
+// Sets the weight of `name`, appending the name when it is absent (and padding `weights` with zeros up to it).
+void morph_set_weight(MorphWeights& m, std::string_view name, float w);
+// The index of `name` in `names`, or -1.
+int morph_index(const MorphWeights& m, std::string_view name);
 
 // What update_ik3d (ik3d.h) keeps per IK3D between steps. Never serialized; copying an IK3D copies it.
 struct IK3DRuntime {

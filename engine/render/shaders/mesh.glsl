@@ -11,6 +11,10 @@ void surface(in SurfaceInput i, inout Surface s) {}
 
 @include mesh_common.glsl
 
+// The morph target vertex stages (M108.1): vs_morph, vs_skin_morph and the shadow and prepass ones, in a file of their own so that the
+// template of the materials does not carry them (mesh_morph.glsl says why).
+@include mesh_morph.glsl
+
 @program mesh vs fs
 @program mesh_skin vs_skin fs
 // The subsurface variants (M73.5): the diffuse light and the scatter parameters in two targets, drawn by renderer_subsurface.cpp.
@@ -19,16 +23,34 @@ void surface(in SurfaceInput i, inout Surface s) {}
 // The LOD cross-fade variants (M75.1): the only programs with the dither's discard, used by the draws that fade (renderer_draw.cpp).
 @program mesh_lod vs fs_lod
 @program mesh_skin_lod vs_skin fs_lod
+// The morph target variants (M108.1; engine/render/src/morph.h): the vertex stages vs_morph / vs_skin_morph with the same fragment stages,
+// used by the draws of a part whose entity blends a morph target (renderer_draw.cpp). A weight of 0 everywhere keeps the programs above.
+@program mesh_morph vs_morph fs
+@program mesh_skin_morph vs_skin_morph fs
+@program mesh_morph_sss vs_morph fs_sss
+@program mesh_skin_morph_sss vs_skin_morph fs_sss
+@program mesh_morph_lod vs_morph fs_lod
+@program mesh_skin_morph_lod vs_skin_morph fs_lod
 @program shadow shadow_vs shadow_fs
 @program shadow_skin shadow_vs_skin shadow_fs
 @program prepass prepass_vs prepass_fs
 @program prepass_skin prepass_vs_skin prepass_fs
 @program prepass_lod prepass_vs prepass_fs_lod
 @program prepass_skin_lod prepass_vs_skin prepass_fs_lod
+// The morph target variants of the other passes (M108.1): the shadow maps, the prepass (depth, normals and motion vectors, with its LOD
+// dither variants), the thin G-buffer and the debug views below, for the same draws as mesh_morph.
+@program shadow_morph shadow_vs_morph shadow_fs
+@program shadow_skin_morph shadow_vs_skin_morph shadow_fs
+@program prepass_morph prepass_vs_morph prepass_fs
+@program prepass_skin_morph prepass_vs_skin_morph prepass_fs
+@program prepass_morph_lod prepass_vs_morph prepass_fs_lod
+@program prepass_skin_morph_lod prepass_vs_skin_morph prepass_fs_lod
 // The thin G-buffer (M79-P0c): the albedo and the roughness / metalness of what the prepass kept, in two RGBA8 images, drawn only when something
 // asks for them (docs/design/ARCHITECTURE_RENDERING_GBUFFER.md). The vertex stage is the prepass's.
 @program gbuffer prepass_vs gbuffer_fs
 @program gbuffer_skin prepass_vs_skin gbuffer_fs
+@program gbuffer_morph prepass_vs_morph gbuffer_fs
+@program gbuffer_skin_morph prepass_vs_skin_morph gbuffer_fs
 // The debug views overdraw, cost and uvDensity (M88, Renderer::set_debug_view; renderer_draw.cpp, debug_view_pass): the meshes of the camera drawn
 // again into an image of counts, which prepass_view.glsl paints as a heat map. The vertex stage is the prepass's; the programs follow their
 // fragment stage, below.
@@ -85,3 +107,5 @@ void main() {
 
 @program debugview prepass_vs debug_fs
 @program debugview_skin prepass_vs_skin debug_fs
+@program debugview_morph prepass_vs_morph debug_fs
+@program debugview_skin_morph prepass_vs_skin_morph debug_fs

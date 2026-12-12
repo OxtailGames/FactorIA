@@ -677,6 +677,17 @@ Since 0.16.0.
 | `maxPelvisRise` | float | `0.15` | Foot placement: the most the pelvis goes up, in model units. Range 0.0..10.0. |
 | `status` | json | `[]` | Runtime state: one object per solver, {name, type, active, ...}: twoBone adds reached and error (distance of the end to the target, model units), lookAt clamped, yaw and pitch (degrees turned), foot contact (0 in the air, 1 planted), lift (ground offset, model units), reached and error. A solver with problem:true did not parse. Read-only. Runtime-only (not saved). |
 
+### MorphWeights
+
+Since 0.58.0.
+
+The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script sets it by assigning the whole array (entity.morphWeights.weights = [0.5, 0]: reading `weights` returns a copy, so writing one element of it changes nothing). Empty `names` = the model's own order of targets.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `names` | json | `[]` | The morph targets the weights belong to, by name (an unnamed glTF target is "target<i>"). Empty: the weights follow the model's own order, the union of the targets of all its meshes by name, first seen first. The engine never fills it from the model, so a script reads the same with and without a renderer; a game may set it to choose its own order. |
+| `weights` | arrayF32 | `[]` | One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. The Animator overwrites it every step while its clip has weight tracks. |
+
 ## Physics
 
 ### RigidBody2D
@@ -2735,12 +2746,12 @@ Move keys of a 3D clip in time by dt seconds (a dopesheet drag); a moved key rep
 
 Capabilities: read, writeProject
 
-`keys` selects keys as [{bone, channel?, t}]; each moves to t + dt (rounded to 0.1 ms). A key may not leave the clip: before 0 is an error, past the duration is an error unless `extendDuration`. Two moved keys of one track landing on the same time is an error; a moved key replaces an unselected key at its new time. Bezier keys get smooth tangents again. Result: the clip summary plus {moved, dt, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"dt":0.05} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+`keys` selects keys as [{bone, channel?, target?, t}] (`target` for a weights key); each moves to t + dt (rounded to 0.1 ms). A key may not leave the clip: before 0 is an error, past the duration is an error unless `extendDuration`. Two moved keys of one track landing on the same time is an error; a moved key replaces an unselected key at its new time. Bezier keys get smooth tangents again. Result: the clip summary plus {moved, dt, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"dt":0.05} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `keys` | array | yes | The keys, each {bone, channel (default rotation), t}. |
+| `keys` | array | yes | The keys, each {bone, channel (default rotation), target (weights keys), t}. |
 | `dt` | number | yes | Seconds to move by (negative = earlier). |
 | `extendDuration` | boolean | no | Lengthen the clip when a key moves past its end. |
 
@@ -2823,18 +2834,18 @@ Delete keys of a 3D clip by bone, channel and time; a track left with no key goe
 
 Capabilities: read, writeProject
 
-`keys` selects keys as [{bone, channel?, t}] (anim3d.info lists the tracks; a time within 1 ms matches). Result: the clip summary plus {removed, tracksRemoved, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+`keys` selects keys as [{bone, channel?, target?, t}] (anim3d.info lists the tracks; a time within 1 ms matches). Result: the clip summary plus {removed, tracksRemoved, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `keys` | array | yes | The keys, each {bone, channel (default rotation), t}. |
+| `keys` | array | yes | The keys, each {bone, channel (default rotation), target (weights keys), t}. |
 
 ### `anim3d.remove_track` (modifies state)
 
 Since 0.16.0.
 
-Remove the tracks of one bone from a 3D clip (all its channels, or the one in `channel`).
+Remove the tracks of one bone from a 3D clip (all its channels, or the one in `channel`; a weights track by `target`).
 
 Capabilities: read, writeProject
 
@@ -2844,7 +2855,8 @@ The clip is checked with the loader's rules and written in canonical form. A bon
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `bone` | string | yes | The bone whose track to remove. |
-| `channel` | string ["rotation","translation","scale"] | no | Which channel of the bone (default rotation). |
+| `channel` | string ["rotation","translation","scale","weights"] | no | Which channel of the bone (default rotation). weights drives one morph target (blend shape) of the mesh node `bone`: it needs `target`, and each key's value is one number. |
+| `target` | string | no | weights channel only: the morph target the track drives, as MorphWeights.names spells it ("smile"). One track per target; remove_track without it removes every weights track of the node. |
 
 ### `anim3d.restore` (modifies state)
 
@@ -2929,30 +2941,31 @@ Set how selected keys of a 3D clip reach the next key: linear, step, bezier or a
 
 Capabilities: read, writeProject
 
-`keys` selects keys as [{bone, channel?, t}]; `interp` is linear, step, bezier (smooth tangents through the neighbours) or an easing name (quadIn, quadOut, quadInOut, backOut, elasticOut... as tween()). A quaternion clip takes linear, step or an easing. Result: the clip summary plus {changed, interp, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"interp":"quadInOut"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+`keys` selects keys as [{bone, channel?, target?, t}]; `interp` is linear, step, bezier (smooth tangents through the neighbours) or an easing name (quadIn, quadOut, quadInOut, backOut, elasticOut... as tween()). A quaternion clip takes linear, step or an easing. Result: the clip summary plus {changed, interp, undo}. Example: {"path":"anim/hero_walk.anim.json","keys":[{"bone":"thigh_l","t":0.5}],"interp":"quadInOut"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `keys` | array | yes | The keys, each {bone, channel (default rotation), t}. |
+| `keys` | array | yes | The keys, each {bone, channel (default rotation), target (weights keys), t}. |
 | `interp` | string | yes | linear, step, bezier or an easing name. |
 
 ### `anim3d.set_keys` (modifies state)
 
 Since 0.16.0.
 
-Add or replace keys of one bone's track in a 3D clip (rotation as euler degrees or quaternion, translation, scale); a key at the time of an existing one replaces it.
+Add or replace keys of one bone's track in a 3D clip (rotation as euler degrees or quaternion, translation, scale, or the weight of a morph target); a key at the time of an existing one replaces it.
 
 Capabilities: read, writeProject
 
-Edits one track (`bone` + `channel`, made when it does not exist): each key is {t, value, interp, in, out} as in the file (schemas/anim3d.schema.json). `value` is [x, y, z] (rotation: pitch, yaw, roll degrees; translation: an offset from the rest position in the parent's frame, model units; scale: a multiplier) or [x, y, z, w] for a quaternion clip. `interp` is linear (default), step, bezier or an easing name (quadInOut, backOut...). Keys within 0.1 ms of an existing key replace it; the rest are added; keys end up in time order. `duration` sets the length of the clip (a key later than it is an error). `rig` (optional) checks that the bone exists in that rig (with 'did you mean'). The whole clip is checked with the loader's rules and nothing is written if it is wrong. The file is written in canonical form. Example: {"path":"anim/hero_wave.anim.json","bone":"arm_upper_l","keys":[{"t":0,"value":[0,0,0]},{"t":0.4,"value":[0,0,150],"interp":"quadOut"}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+Edits one track (`bone` + `channel`, made when it does not exist; a `weights` track is `bone` = the node that carries the mesh + `target` = the morph target, each key's `value` one number such as 0.8): each key is {t, value, interp, in, out} as in the file (schemas/anim3d.schema.json). `value` is [x, y, z] (rotation: pitch, yaw, roll degrees; translation: an offset from the rest position in the parent's frame, model units; scale: a multiplier) or [x, y, z, w] for a quaternion clip. `interp` is linear (default), step, bezier or an easing name (quadInOut, backOut...). Keys within 0.1 ms of an existing key replace it; the rest are added; keys end up in time order. `duration` sets the length of the clip (a key later than it is an error). `rig` (optional) checks that the bone exists in that rig (with 'did you mean'). The whole clip is checked with the loader's rules and nothing is written if it is wrong. The file is written in canonical form. Example: {"path":"anim/hero_wave.anim.json","bone":"arm_upper_l","keys":[{"t":0,"value":[0,0,0]},{"t":0.4,"value":[0,0,150],"interp":"quadOut"}]} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The 3D clip file, project-relative, ending in .anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `bone` | string | yes | Canonical bone name: role[_index][_side], e.g. "spine_1", "thigh_l", "root". |
-| `channel` | string ["rotation","translation","scale"] | no | Which channel of the bone (default rotation). |
-| `keys` | array | yes | [{t, value, interp?, in?, out?}]: seconds from the start and the value (3 numbers, or 4 for a quaternion). |
+| `channel` | string ["rotation","translation","scale","weights"] | no | Which channel of the bone (default rotation). weights drives one morph target (blend shape) of the mesh node `bone`: it needs `target`, and each key's value is one number. |
+| `target` | string | no | weights channel only: the morph target the track drives, as MorphWeights.names spells it ("smile"). One track per target; remove_track without it removes every weights track of the node. |
+| `keys` | array | yes | [{t, value, interp?, in?, out?}]: seconds from the start and the value (3 numbers, 4 for a quaternion, one number for a weights track). |
 | `duration` | number | no | Set the clip's length in seconds (it must reach the last key). |
 | `rig` | string | no | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
 
@@ -7638,7 +7651,7 @@ Capabilities: read
 
 Reads a *.material.json (schemas/material.schema.json) and returns {material, doc, kind, mode, shader, lighting, alphaMode, doubleSided, params: [{name, type, default, min?, max?, doc, implicit?, instanced?}], textures: [{name, default, sampler, doc}], vertexAttributes?, instanceLayout?, programs, compile: {state, dialect, toolFound, hint?}}. `kind` is "mesh" (default), "sprite", "sky", "post" or "compute". params are listed in the order of the uniform block (alphabetical); `implicit` marks alphaCutoff, which alphaMode "clip" adds by itself. compile.state is "compiled" when the cache holds this exact material for this machine's dialect, else "not_compiled" (run shader.compile); nothing is compiled by this command. A material file with errors returns them (JSON pointer, message, fix). Example: {"material": "materials/water.material.json"}
 
-`lighting` is "pbr", "unlit" or "custom" (the snippet defines light(), the engine's light loop calls it once per light, or lighting(), your own loop). `programs` are the shader programs the material makes: mesh, mesh_skin, prepass and prepass_skin, plus shadow and shadow_skin when the snippet defines vertex() or the alpha mode is clip; a sprite material makes quad and quad_plain, a sky material one program, sky, a post material one, post. `mode` is "snippet" or "full". A full-shader material (the file holds your own vertex and fragment stages, docs/shaders/SHADERS_FULL.md) has no lighting, alphaMode or doubleSided; it returns shadow ("depth", "custom" or "none"), prepass and passes [{name, cull, depthTest, depthWrite, blend, program, programSkin}], and its `programs` list one program and one skinned program per pass (mesh, mesh_skin, pass1, pass1_skin, ...), then shadow and shadow_skin for "custom", then prepass and prepass_skin. A compute material also returns workgroupSize [x, y, z] and buffers [{name, binding, access, stride, doc, fields: [{name, type, offset, doc}]}] (std430 layout) and images [{name, binding, format, access, width, height, doc}]; `runsOn` and `notOn` list the platforms the kind has shaders for (compute: not android or web). `instanced` marks a mesh or sprite param whose value every entity (sprite: every quad) gives itself inside ONE draw (it travels in the instance data instead of the uniform block); `instanceLayout` {vec4, slots: [{name, vec4, offset, components}]} says where; `vertexAttributes` lists the extra mesh channels (uv1, color1) vertex() reads as vertex_uv1 and vertex_color1 (docs/SHADERS.md, "The material file").
+`lighting` is "pbr", "unlit" or "custom" (the snippet defines light(), the engine's light loop calls it once per light, or lighting(), your own loop). `programs` are the shader programs the material makes: mesh, mesh_skin, prepass and prepass_skin, plus shadow and shadow_skin when the snippet defines vertex() or the alpha mode is clip, then the variants that blend morph targets (mesh_morph, mesh_skin_morph, [shadow_morph, shadow_skin_morph,] prepass_morph, prepass_skin_morph); a sprite material makes quad and quad_plain, a sky material one program, sky, a post material one, post. `mode` is "snippet" or "full". A full-shader material (the file holds your own vertex and fragment stages, docs/shaders/SHADERS_FULL.md) has no lighting, alphaMode or doubleSided; it returns shadow ("depth", "custom" or "none"), prepass and passes [{name, cull, depthTest, depthWrite, blend, program, programSkin}], and its `programs` list one program and one skinned program per pass (mesh, mesh_skin, pass1, pass1_skin, ...), then shadow and shadow_skin for "custom", then prepass and prepass_skin. A compute material also returns workgroupSize [x, y, z] and buffers [{name, binding, access, stride, doc, fields: [{name, type, offset, doc}]}] (std430 layout) and images [{name, binding, format, access, width, height, doc}]; `runsOn` and `notOn` list the platforms the kind has shaders for (compute: not android or web). `instanced` marks a mesh or sprite param whose value every entity (sprite: every quad) gives itself inside ONE draw (it travels in the instance data instead of the uniform block); `instanceLayout` {vec4, slots: [{name, vec4, offset, components}]} says where; `vertexAttributes` lists the extra mesh channels (uv1, color1) vertex() reads as vertex_uv1 and vertex_color1 (docs/SHADERS.md, "The material file").
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7943,9 +7956,9 @@ Measure a model document's mesh for faults an artist finds by eye: scale, origin
 
 Capabilities: read
 
-Builds the document in memory and checks the mesh the game gets (the evaluated mesh, with the `gameReady` origin and merge applied). Findings, errors first: `inside_out` (a closed piece whose triangles all face inward), `inconsistent_winding` (neighbouring triangles disagree on the side that is out), `non_manifold` (an edge of more than two triangles), then warnings: `flipped_normals`, `open_edges` (holes: the model is not a closed solid), `degenerate` (triangles with no area), `scale` (the height differs from `expectedHeight` by more than `tolerance`, or, with no expectation, the largest side is under 2 cm or over 100 m: probably authored in the wrong unit), `origin` (the model is far from its origin), `triangle_budget` and `draw_call_budget` (more triangles or submeshes than a platform's budget for one model; the same table model.game_ready reports, and a LOD of the document's gameReady that fits makes the triangle finding information). Example: {"path":"assets/models/door.model.json","expectedHeight":2.1,"platforms":["mobile"]}
+Builds the document in memory and checks the mesh the game gets (the evaluated mesh, with the `gameReady` origin and merge applied). Findings, errors first: `inside_out` (a closed piece whose triangles all face inward), `inconsistent_winding` (neighbouring triangles disagree on the side that is out), `non_manifold` (an edge of more than two triangles), then warnings: `flipped_normals`, `open_edges` (holes: the model is not a closed solid), `degenerate` (triangles with no area), `scale` (the height differs from `expectedHeight` by more than `tolerance`, or, with no expectation, the largest side is under 2 cm or over 100 m: probably authored in the wrong unit), `origin` (the model is far from its origin), `triangle_budget` and `draw_call_budget` (more triangles or submeshes than a platform's budget for one model; the same table model.game_ready reports, and a LOD of the document's gameReady that fits makes the triangle finding information). Example: {"path":"assets/models/door.model.json","expectedHeight":2.1,"platforms":["mobile"]}. Details and the morph findings: docs/modeling/MODELING_GAME.md, "Looking at a model".
 
-Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written.
+For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports `morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` (information); they matter when you use that .glb directly as a model. Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -23136,6 +23149,25 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
+   * The weights of the morph targets (blend shapes) of the 3D model on this entity: facial expressions, muscle bulges, corrective shapes. `names` lists the targets and `weights` gives each one a value: 0 is the base shape, 1 the full target. The Animator writes it when a clip of the glTF has weight tracks; a script sets it by assigning the whole array (entity.morphWeights.weights = [0.5, 0]: reading `weights` returns a copy, so writing one element of it changes nothing). Empty `names` = the model's own order of targets.
+   * 
+   * Category: 3D
+   * @since 0.58.0
+   */
+  export interface MorphWeightsComponent {
+    /**
+     * The morph targets the weights belong to, by name (an unnamed glTF target is "target<i>"). Empty: the weights follow the model's own order, the union of the targets of all its meshes by name, first seen first. The engine never fills it from the model, so a script reads the same with and without a renderer; a game may set it to choose its own order. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.58.0
+     */
+    names: any;
+    /**
+     * One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. The Animator overwrites it every step while its clip has weight tracks. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.58.0
+     */
+    get weights(): Float32Array;
+    set weights(value: Float32Array | readonly number[]);
+  }
+  /**
    * Puts the entity under 2D physics (Box2D). Pair it with a Collider2D. Positions are simulated in world units; gravity comes from the scene settings (gravity2D).
    * 
    * Category: Physics
@@ -27630,6 +27662,7 @@ declare module "factoria" {
     RealtimeGI: RealtimeGIComponent;
     Animator: AnimatorComponent;
     IK3D: IK3DComponent;
+    MorphWeights: MorphWeightsComponent;
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
@@ -27705,6 +27738,7 @@ declare module "factoria" {
     RealtimeGI: { size?: Vec3Like; offset?: Vec3Like; spacing?: number; probesPerFrame?: number; resolution?: number; intensity?: number; bounce?: number; hysteresis?: number; nearExclusion?: number; maxDistance?: number; backfaceTolerance?: number; raysPerProbe?: number; rtProbesPerFrame?: number; showTags?: any; hideTags?: any };
     Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; fade?: number; params?: any; states?: any; transitions?: any; layers?: any; events?: any; state?: string; time?: number; values?: any };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
+    MorphWeights: { names?: any; weights?: Float32Array };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };

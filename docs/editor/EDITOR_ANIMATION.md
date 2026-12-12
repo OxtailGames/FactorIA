@@ -208,12 +208,30 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   nothing), as a starting point for a later edit. **Mirror pose** (`anim3d.mirror_pose`) keys the pose at the playhead mirrored
   left/right: *swap* exchanges both sides, *left to right* and *right to left* copy one side onto the other; **to** keys the result
   at another time, which is how the second half of a walk is made from the first.
-- **Dopesheet.** The ruler, a lane for the clip's events and one row per bone and channel (`rot`, `pos`, `scl`) under the
+- **Dopesheet.** The ruler, a lane for the clip's events and one row per bone and channel (`rot`, `pos`, `scl`, and `shape` for a morph target) under the
   bone list's order. Click a key to pick it (Shift-click adds or removes), drag to move the picked keys (one `anim3d.move_keys`, one
   undo step; a move past the end lengthens the clip), Delete or **Delete keys** removes them. The interpolation menu (**linear**,
   **step**, **bezier** and every `tween()` easing, `anim3d.set_interp`) applies to the picked keys. A double click on empty row space keys
   the current pose of that track at that time. Ctrl+wheel zooms, Shift+wheel pans, **Fit** shows the whole clip, **Only the picked
   bone** hides the other rows. Bars under the ruler mark the contacts the clip declares.
+- **Shapes (morph targets).** When the model has morph targets (the `MorphWeights` of the selected entity or of its nearest parent) or the
+  clip has `weights` tracks, a **Shapes** group at the top of the bone list shows each target by name, with its number of keys and its
+  weight at the playhead. The group is a collapsing header named after the mesh node; it starts open for up to 8 targets and folded
+  for more (a face has dozens). While no track of the clip animates a target it is a slider (0 to 1, Ctrl+click to type a value outside
+  that range): it sets that weight on the picked entity's `MorphWeights`. That is a scene edit, not a preview: it marks the scene
+  modified, is saved with the scene, and on a prefab instance it is an override of the prefab. It is one undo step per drag, and the
+  slider always shows the weight the entity has (an undo, the inspector, the console or a script change it too). Nothing is
+  written to the clip, and in Play mode the slider changes nothing in the scene. The panel's own
+  picture does not draw morph targets. When the clip animates the target, the weight is shown read-only and follows the playhead. Click a
+  name to pick the shape; picking a bone or a shape unpicks the other. The dopesheet has one
+  row per `weights` track (`shape <target>`, in pink), under the other rows; its keys are picked, moved (`anim3d.move_keys` with
+  `target`), eased and deleted like any other key, and a double click on its empty space keys the weight there. **Key shape** in the
+  *Shape* section of the inspector keys the picked shape at the playhead with the weight it has now (`anim3d.set_keys`, `channel`
+  `weights`, `target`), which makes the track when the clip had none; the key's value is one slider in *Key* (the key keeps its
+  interpolation when its value is edited). The track sits under the node that carries the mesh: the clip's existing weights tracks name
+  it, else the first mesh node with morph targets in the picked entity's model (its `MeshRenderer.mesh`), else the first such node of
+  the rig. When none is known, Key shape is disabled and its tooltip says why. A bone's key count in the list is its transform keys:
+  the weights keys are counted on the shape's row. The pose at the playhead carries the weights (`Pose::weights`).
 - **Inspector.** *Bone* shows the picked bone's current rotation and position; *Key* edits the picked key's numbers (committed when
   the field loses focus, `anim3d.set_keys`); *Clip* sets the duration, loop and ground speed (`anim3d.set_clip`); *Events* lists the clip's
   events: add one at the playhead, rename, move (also by dragging its marker in the lane), edit its data and its game feel actions as JSON (`feel`, an object or an array; a wrong one is shown in red and nothing is
@@ -230,7 +248,7 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   stack with the scene edits (Ctrl+Z): a key, a drag, a generated clip are each one step. The clip file on disk is already written;
   the panel reads it again when it changes outside the panel (a command from the Console, the AI, a script).
 
-**Autotest.** Section O3 of `fa_editor_autotest` generates a humanoid rig and a walk, opens the clip in the panel (viewport drawn, bones over it), picks a bone in the list and in the view, drags a rotation ring (one key, one undo step, the hand moved), Mirror pose, Undo and Redo through the editor's stack, moves and deletes a key in the dopesheet, drags an IK handle, scrubs the ruler and plays, draws the filmstrip and the weights, and runs Generate with its Undo and Redo. It is in the fifth shard.
+**Autotest.** Section O3 of `fa_editor_autotest` generates a humanoid rig and a walk, opens the clip in the panel (viewport drawn, bones over it), picks a bone in the list and in the view, drags a rotation ring (one key, one undo step, the hand moved), Mirror pose, Undo and Redo through the editor's stack, moves and deletes a key in the dopesheet, drags an IK handle, scrubs the ruler and plays, draws the filmstrip and the weights, writes a weights track and lists its shape, moves one of its keys and edits its value (checking the saved file), and runs Generate with its Undo and Redo. It is in the fifth shard.
 
 ## Timeline panel
 

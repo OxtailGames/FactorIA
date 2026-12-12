@@ -524,7 +524,9 @@ rebuilds the top-level structure every frame with one instance per drawn submesh
 batches and the instances of a `Foliage` are traced, one level of detail per instance (the level the main camera sees). **Skinned meshes**
 (an `Animator`) are traced in the pose they are drawn in: a compute pass skins each one into its own structure, which is refitted every frame
 and rebuilt every 60 frames or when a bone jumps (the scene skins at most 4096 instances and 4194304 vertices a frame, the nearest to the
-main camera first; the log says once what was left out and how to fix it). Not traced:
+main camera first; the log says once what was left out and how to fix it). **Morph targets** (a model with blend shapes, `MorphWeights`) are
+traced in the shape they are drawn in the same way, while one of their weights is not 0: a face at rest uses the shared structure and costs nothing,
+and the largest `maxActiveMorphTargets` weights count, as in the draw. Not traced:
 
 - **terrain** (`Terrain` nodes);
 - **impostors**: while a far tree is drawn as a card it is left out (it casts no ray-traced shadow and is not in a reflection);

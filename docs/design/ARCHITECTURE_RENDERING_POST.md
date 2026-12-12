@@ -117,7 +117,7 @@ each.
   (renderer_draw.cpp, after `plan_quad_motion`; not for a view job or a GI capture) sets `ctx.doDebugView` and the unit of one count
   (`ctx.debugUnit`). `build_graph` adds, after the main pass, the transient `<job>/debug-view` (`Gpu::debug_view_target_format`: RGBA16F
   where the GPU renders, blends and samples it, else RGBA8, at the camera's size with its own depth), the pass "debug-view"
-  (`debug_view_pass`: the opaque and blended batches again with the `debugview` / `debugview_skin` programs of `mesh.glsl`, the
+  (`debug_view_pass`: the opaque and blended batches again with the `debugview` / `debugview_skin` programs of `mesh.glsl` (and their `_morph` twins for a part with morph targets), the
   prepass's vertex stage and `debug_fs`, then the world's plain quad batches with `debug_quads.glsl`; One/One blending and no depth test
   for the counts, a depth test for the density) and "prepass-view" with modes 8-10 of `prepass_view.glsl`, which decode the count
   (`mode.y` = 1 / unit), paint the heat map and draw the legend (bitmap digits in the shader; `mode.z` flips it on GL). The pass binds

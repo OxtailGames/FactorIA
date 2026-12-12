@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <span>
 #include <string>
@@ -330,6 +331,30 @@ const char* texture_format_name(
     gpu::PixelFormat
         format);  // "RGBA8", "BC7", "ASTC_4x4", "ETC2_RGBA8", the sRGB twins ("SRGB8A8", "BC7_SRGB", ...), "RGBA16F", "R11G11B10"
 
+// The name mappings morph_weight_sum resolved for this part, by morph_names_key: entities of one mesh share them, and the culling jobs read them
+// in parallel (hence the lock; the copy of a MorphData starts with none).
+struct MorphSumCache {
+    mutable std::mutex mutex;
+    mutable std::vector<std::pair<std::uint64_t, std::shared_ptr<const std::vector<int>>>> maps;
+    MorphSumCache() = default;
+    MorphSumCache(const MorphSumCache&) {}
+    MorphSumCache& operator=(const MorphSumCache&) { return *this; }
+};
+
+// CPU side of the morph targets of one glTF primitive (M108.1): deltas against the base shape, target-major. Shared by the
+// PreparedPart and the SubMesh it becomes. The SubMesh's copy keeps the deltas empty once the part is on the GPU (Assets::trim_morph),
+// except `positions` while the ray tracing scene needs them (a mesh loaded with Assets::set_accel_input(true)).
+struct MorphData {
+    MorphSumCache sumCache;
+    std::vector<std::string> names;  // one per target, in the mesh's order
+    int targets = 0;
+    int vertices = 0;
+    bool hasNormals = false, hasTangents = false;
+    std::vector<float> positions, normals,
+        tangents;                       // deltas, [target][vertex][xyz]; normals/tangents empty when absent
+    std::vector<float> defaultWeights;  // the mesh's own `weights` (glTF), one per target
+};
+
 struct SubMesh {
     gpu::Buffer vb{};
     gpu::Buffer skinVb{};  // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
@@ -338,6 +363,16 @@ struct SubMesh {
     gpu::Buffer
         color1Vb{};  // COLOR_1 (four normalized bytes per vertex, like MeshVertex::color) when it has it, else id 0
     int skin = -1;   // index of the glTF skin that deforms it (-1 = not skinned)
+    std::shared_ptr<const MorphData> morph;  // the morph targets of the primitive (null = none)
+    // The GPU copy of `morph` (Assets::upload_morph; layout in morph.h): the delta image and its view (id 0 = none: the part is drawn in its
+    // base shape), its width in texels, the targets it holds (the first ones of `morph`), its flags (kMorphFlagNormals / Tangents) and the
+    // longest position delta of those targets (what mesh_cull_bounds grows the box by per unit of weight).
+    gpu::Image morphTex{};
+    gpu::View morphView{};
+    int morphTexWidth = 0;
+    int morphTargets = 0;
+    int morphFlags = 0;
+    float morphMaxDelta = 0.0f;
     gpu::Buffer ib{};
     int ibOffset = 0;  // byte offset of this part's first index in `ib` (a procedural mesh's submeshes share one pair)
     int vertexCount = 0;
@@ -393,6 +428,9 @@ struct MeshAsset {
     // acceleration structures of the ray tracing scene (rt_scene.h) built from an older count are built again.
     std::uint64_t geometryVersion = 0;
     std::vector<std::string> untraced;  // as TextureAsset::untraced (its parts' textures are reported after it)
+    // The morph target names of the model (M108.1): the union of its parts' MorphData::names, first seen first; empty without targets.
+    // What the weights of a MorphWeights whose names are empty follow (renderer_draw.cpp, upload_skin_palettes).
+    Json morphNames = Json::array();
     std::unique_ptr<MeshLightmap>
         lightmap;  // built by Assets::lightmap_use for a mesh a manifest lists; dropped when the mesh reloads
 };
@@ -474,17 +512,22 @@ struct PreparedPart {
     std::vector<float> uv1;             // TEXCOORD_1, two floats per vertex; empty: the primitive has none
     std::vector<std::uint32_t> color1;  // COLOR_1 packed as MeshVertex::color; empty: the primitive has none
     int skinIndex = -1;
+    std::shared_ptr<const MorphData> morph;  // null: the primitive has no morph targets
 };
 struct PreparedMesh {
     std::vector<PreparedPart> parts;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     std::vector<std::string> warnings;  // logged when it is uploaded, on the main thread
+    // The names of every morph target of the model: the union over its meshes by name, first seen first.
+    std::vector<std::string> morphNames;
 };
 // glTF bytes -> a prepared mesh (any thread; reads the model's buffers through fa::fs). False + `error` when unusable.
 // `limits`: the project's importLimits for the pictures inside the model (fa/core/import_limits.h). `limitRefusal`, when
 // given, is set true when the model was refused by one of them (is_import_limit_error), false otherwise.
 bool decode_gltf(const std::string& path, const std::uint8_t* data, std::size_t size, PreparedMesh& out,
-                 std::string& error, const ImportLimits& limits = {}, bool* limitRefusal = nullptr);
+                 std::string& error, const ImportLimits& limits = {}, bool* limitRefusal = nullptr,
+                 bool readMorphs = true);
+// `readMorphs` false: the morph targets are not read (no allocation, no limit count; a caller that wants vertices and indices only).
 // A texture file's bytes -> a prepared texture (any thread). `ktx2Format`: ktx2_target_format() of the main thread. `srgbMips`: the
 // texture will be made as an sRGB image (a linear scene, Gpu::texture_format of the main thread): its mips average in linear light.
 Result<PreparedTexture> decode_texture_file(const std::string& key, const std::string& file, const std::uint8_t* data,
@@ -751,8 +794,23 @@ enum MaterialProgramId : int {
     // The thin G-buffer's program (M79-P0c, mesh_common.glsl fa_prepass_fs_main with FA_GBUFFER): made by the engine for its own terrain and impostor
     // materials only, on first use; a material of the tooling has none (its twin has no such program), so the engine's gbuffer program draws it.
     kProgGbuffer,
+    // The morph target variants (M108.1, morph.h) of the six programs above, in their order: made by the engine for its alphaMode "clip"
+    // material (renderer_clip.cpp, mesh_clip.glsl), and for a material of the tooling from the "<program>_morph" programs of its twin
+    // (mesh_morph.glsl; Assets::morph_program makes them on first use; the shadow ones only where the material has shadow programs). A mode
+    // "full" material, or a twin without them, has none: its parts are drawn in their base shape (one warning,
+    // Renderer::Impl::warnedMorphMaterial). morph_program_slot() names them.
+    kProgMeshMorph,
+    kProgMeshSkinMorph,
+    kProgShadowMorph,
+    kProgShadowSkinMorph,
+    kProgPrepassMorph,
+    kProgPrepassSkinMorph,
     kProgCount  // the programs of a mesh material; the other kinds name theirs in material_program_names()
 };
+// The morph variant of kProgMesh .. kProgPrepassSkin.
+inline int morph_program_slot(int slot) { return kProgMeshMorph + (slot - kProgMesh); }
+static_assert(kProgPrepassSkinMorph - kProgMeshMorph == kProgPrepassSkin - kProgMesh,
+              "the morph slots follow the order of the programs they vary");
 // A full-shader mesh material (mode "full") keeps the programs of pass p >= 1 after kProgCount: pass p is
 // kProgCount + 2 * (p - 1), and + 1 for the skinned one. Pass 0 is kProgMesh / kProgMeshSkin.
 constexpr int kMaxMaterialPasses = 4;
@@ -874,6 +932,14 @@ struct MaterialAsset {
     std::vector<MaterialTextureDef> textures;  // in the order of the twin's "textures" (views 6+i, samplers 2+i)
     MaterialProgram programs
         [kMaxMaterialPrograms];  // by MaterialProgramId for a mesh material; a sprite one: quad, quad_plain; a sky one: sky; a post one: post
+    // The morph target variants of a mesh material (M108.1, kProgMeshMorph ..): the twin's text is NOT kept (a game without morph targets would
+    // hold 240-420 KB per material for nothing). Assets::morph_program reads the twin again at the first draw that needs one (the compiler of
+    // the editor, or the .shader file / pack entry the first load read) and makes that program. morphHave: the slots the twin had a program for
+    // (bit slot - kProgMeshMorph); morphKey: a fingerprint of the twin the base programs came from, so a twin that changed on disk since is not
+    // mixed with them; morphTried: the slots it has tried (a driver that rejects one is told once).
+    unsigned morphHave = 0;
+    std::uint64_t morphKey = 0;
+    unsigned morphTried = 0;
     bool ok = false;                         // false = drawn with the error material
     std::string error;                       // the last build error (kept while an older good build still draws)
     int generation = 0;                      // counts successful builds
@@ -905,6 +971,10 @@ std::string backend_dialect(const gpu::DeviceInfo& info);
 Result<gpu::ShaderDesc> material_shader_desc(const std::string& label, const Json& program, MaterialProgram& slots,
                                              const int* workgroup = nullptr,
                                              const std::vector<std::string>* materialTextures = nullptr);
+// Resolves the "vsFrom" / "fsFrom" keys of a twin's "programs" object in place: the tooling writes `"fsFrom": "<program>"` instead of a fragment
+// (or vertex) stage that is byte-identical to the one of another program of the same twin (fa::shaders_detail::share_identical_stages), and this
+// puts the text back (`only`: just that program's). A twin without such keys is left as it is. The Error names the program and the key that does not resolve.
+Result<void> expand_twin_stage_refs(Json& programs, const std::string& materialPath, const std::string* only = nullptr);
 // Builds the shader of a twin program; on failure the Error says what the twin/driver rejected.
 Result<MaterialProgram> make_material_program(gpu::Device& device, const std::string& label, const Json& program,
                                               const int* workgroup = nullptr,
@@ -1349,6 +1419,13 @@ public:
     // A custom material (a *.material.json), built on first use; never null. A material that failed to build has ok == false
     // (the failure is in report() and logged once) and is drawn with the error material.
     MaterialAsset* material(const std::string& path);
+    // The morph target variant (M108.1) in slot `slot` (kProgMeshMorph .. kProgPrepassSkinMorph) of a mesh material, made on first use;
+    // null when the material has none (a twin without them, mode "full") or the driver rejected it (said once). The clip material's
+    // are made with it (renderer_clip.cpp).
+    const MaterialProgram* morph_program(MaterialAsset& m, int slot);
+    // The bytes of twin data the materials hold for their morph variants between draws (a few words per material: the twin text itself is
+    // read again by morph_program, never kept). The tests of "no twin text stays in memory" read it.
+    std::size_t morph_twin_bytes() const;
     // The material a 2D item (Sprite.material and the other components with `material`) draws with, for the params in
     // `overrides` (the component's materialParams): the use shared by every item with the same values, or an error use
     // when the material did not build or is not of kind "sprite" (one warning). An empty path gives an empty ref. Call
@@ -1438,6 +1515,18 @@ public:
     std::uint64_t adopt_mesh(const std::string& key, PreparedMesh& p, std::vector<std::string> files);
     bool has_texture(const std::string& key) const { return textures_.count(key) > 0; }
     bool has_mesh(const std::string& key) const { return meshes_.count(key) > 0; }
+    // The loaded mesh `name` (as mesh() names it), or null: never loads.
+    const MeshAsset* find_mesh(const std::string& name) const {
+        const auto it = meshes_.find(name.empty() ? std::string("cube") : name);
+        return it == meshes_.end() ? nullptr : it->second.get();
+    }
+    // The delta image of a part with morph targets (morph.h; `sm.morph` set): fills sm.morphTex / morphView / morphTexWidth / morphTargets /
+    // morphFlags / morphMaxDelta. A GPU that cannot sample RGBA32F, or an image it cannot make, leaves them empty: the part is drawn in its
+    // base shape (one warning naming `what`). Returns the bytes of the image.
+    std::uint64_t upload_morph(SubMesh& sm, const char* what);
+    // After upload_morph: replaces sm.morph with a copy that keeps no delta the GPU image holds, except the position deltas of the targets
+    // the image holds while the ray tracing scene can run (accelInput_ with compute). Returns the bytes that stay (counted by the mesh).
+    std::uint64_t trim_morph(SubMesh& sm);
 
     // Makes a texture from CPU pixels (RGBA8) with an optional mip chain.
     TextureAsset* make_texture(const std::string& name, const Image& img, bool mips);
@@ -1484,6 +1573,7 @@ private:
     std::string
         lightmapSetPath_;  // the path lightmapSet_ was asked for (kept when it failed, so a bad manifest is read once)
     bool accelInput_ = false;                            // set_accel_input
+    bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
     std::function<void()> clipPartHook_;                 // set_clip_part_hook
     gpu::Buffer zeroUv1_{};
@@ -1504,6 +1594,8 @@ private:
     void destroy_procedural(ProceduralMesh& pm);
     void build_material(MaterialAsset& m);
     Result<void> build_material_checked(MaterialAsset& m);
+    // The twin of a material for `dialect`: the compiler's, else the .shader file next to it (the pack of an exported game, on every platform).
+    Result<Json> read_material_twin(const std::string& materialPath, const std::string& dialect);
     MaterialRef kind_material(const std::string& path, const Json& overrides,
                               MaterialKind want);  // sprite_material, post_material
     std::string missing_hint(const std::string& path, std::string_view ext) const;
@@ -1784,13 +1876,20 @@ public:
     // programs with the dither's discard (mesh_common.glsl fa_lod_dither). A custom material dithers inside its own alphaMode "clip".
     // `a2c` = the alpha of the fragment is the coverage of the pixel (alpha to coverage, the engine's clip programs of mesh_clip.glsl): on
     // when `format` has more than one sample and the draw is not blended; the draw tells the shader through fa_layers_c.w.
+    // `morph` = the built-in program (no `shader`) of a draw that blends morph targets (M108.1, morph.h): mesh_morph / mesh_skin_morph and
+    // their lod variants; ask morph_ready() first (a driver may reject them: the draw then keeps its base shape).
     gpu::Pipeline mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned = false,
                                 gpu::Shader shader = {}, MeshExtras extras = {}, bool glass = false, bool lod = false,
-                                bool a2c = false);
+                                bool a2c = false, bool morph = false);
     gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, bool skinned = false, gpu::Shader shader = {},
-                                MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false) {
-        return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod, a2c);
+                                MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false,
+                                bool morph = false) {
+        return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod, a2c,
+                             morph);
     }
+    // The built-in morph program of a draw (made on first use, kept when the driver rejects it) and whether it works.
+    gpu::Shader mesh_morph_shader(bool skinned, bool lod);
+    bool morph_ready(bool skinned, bool lod);
     // Whether mesh_pipeline turns alpha to coverage on for a draw in the scene's own target (the one the main pass draws into).
     bool scene_a2c(bool blended) const { return !blended && scene_target_format().samples > 1; }
     // One pass of a full-shader material: the vertex layout of mesh_pipeline with the pass's own cull, depth and blend
@@ -1840,9 +1939,21 @@ public:
     }
     bool gbuffer_ready();
     gpu::Shader gbuffer_shader(bool skinned) const { return skinned ? gbufferSkinShader_ : gbufferShader_; }
-    const MaterialProgram& gbuffer_program(bool skinned) const { return gbufferProgram_[skinned ? 1 : 0]; }
+    const MaterialProgram& gbuffer_program(bool skinned, bool morph = false) const {
+        return gbufferProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
+    }
     // The slots (uniform blocks, views, samplers) the built-in prepass program declares, for a draw that binds only those; after prepass_ready().
-    const MaterialProgram& prepass_program(bool skinned) const { return prepassProgram_[skinned ? 1 : 0]; }
+    // `morph`: the morph target variant's (after prepass_morph_ready()).
+    const MaterialProgram& prepass_program(bool skinned, bool morph = false) const {
+        return prepassProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
+    }
+    // The morph target variants of the engine's shadow, prepass (with its dither variant), G-buffer and debug view programs (M108.1,
+    // mesh_morph.glsl): made on first use; false when the driver rejects one (said once by builtin_shader): the draw keeps the plain program
+    // and the part its base shape in that pass. The pipelines take them with their `morph` flag.
+    bool shadow_morph_ready(bool skinned);
+    bool prepass_morph_ready(bool skinned, bool lod = false);
+    bool gbuffer_morph_ready(bool skinned);
+    bool debug_view_morph_ready(bool skinned);
     // `shader` = a program of a custom material (its prepass or prepass_skin), default = the built-in one. The vertex layout is the
     // main program's (every attribute), the culling the main pass's: `doubleSided` as for mesh_pipeline. Invalid when the built-in
     // shader cannot be made.
@@ -1853,9 +1964,10 @@ public:
     // `shader` is the G-buffer program of a terrain or an impostor; the vertex layout is the prepass's.
     // `lod`: the built-in program (no `shader`) of a draw that cross-fades between two levels of detail (prepass_lod / prepass_skin_lod,
     // the prepass with the dither); it declares the slots of prepass_program().
+    // `morph`: the built-in program's morph target variant (no `shader`; ask prepass_morph_ready() / gbuffer_morph_ready() first).
     gpu::Pipeline prepass_pipeline(const TargetFormat& format, bool doubleSided, bool skinned = false,
                                    gpu::Shader shader = {}, MeshExtras extras = {}, bool cullFront = false,
-                                   bool lod = false, bool gbuffer = false);
+                                   bool lod = false, bool gbuffer = false, bool morph = false);
     gpu::Pipeline prepass_pipeline(bool doubleSided, bool skinned = false, gpu::Shader shader = {},
                                    MeshExtras extras = {}) {
         return prepass_pipeline(prepass_target_format(), doubleSided, skinned, shader, extras);
@@ -1872,9 +1984,14 @@ public:
     gpu::Shader builtin_shader(gpu::Shader& slot, GeneratedShader desc, const char* label);
     bool sss_ready();
     // The slots the built-in sss program declares, for a draw that binds only those; after sss_ready().
-    const MaterialProgram& sss_program(bool skinned) const { return sssProgram_[skinned ? 1 : 0]; }
+    const MaterialProgram& sss_program(bool skinned, bool morph = false) const {
+        return sssProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
+    }
+    // Whether the sss program with morph targets of a draw works: made on first ask, like the other morph twins (false when sss_ready() is
+    // false or the driver rejected it; sss_pipeline falls back to the plain one then, and sss_program(.., true) is only valid after a true).
+    bool sss_morph_ready(bool skinned);
     // The main pass's vertex layout and culling, no blending, depth written: the draw of the prepass's depth plus the two colours.
-    gpu::Pipeline sss_pipeline(bool doubleSided, bool skinned);
+    gpu::Pipeline sss_pipeline(bool doubleSided, bool skinned, bool morph = false);
     // The debug view of the prepass (prepass_view.glsl): a full-screen triangle that draws it as a picture into `format` (the game target's).
     bool prepass_view_ready();
     gpu::Pipeline prepass_view_pipeline(const TargetFormat& format);
@@ -1890,8 +2007,11 @@ public:
     void set_debug_view_force_rgba8(bool on) { debugViewForceRgba8_ = on; }
     TargetFormat debug_view_target_format() const;
     bool debug_view_ready();
-    const MaterialProgram& debug_view_program(bool skinned) const { return debugViewProgram_[skinned ? 1 : 0]; }
-    gpu::Pipeline debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive);
+    const MaterialProgram& debug_view_program(bool skinned, bool morph = false) const {
+        return debugViewProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
+    }
+    gpu::Pipeline debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive,
+                                      bool morph = false);
     bool debug_quads_ready();
     gpu::Pipeline debug_quads_pipeline(const TargetFormat& format);
     // M76-P1d: the motion vectors and the reactive mask of the 2D quads of the world (shaders/quad_motion.glsl). The mask is an R8 image
@@ -1940,11 +2060,12 @@ public:
     // `fullVertex` (custom shadow programs: vertex() or alphaMode "clip") also reads normal, texcoord0 and tangent from
     // vertex buffer 0, at locations 5, 6, 7 (skinned: 7, 8, 9) as shadow_vs of mesh_common.glsl declares them.
     // `extras` count only with `fullVertex` (the shadow programs without vertex() and clip do not read them).
+    // `morph`: the built-in program's morph target variant (no `shader`; ask shadow_morph_ready() first), same vertex layout.
     gpu::Pipeline shadow_pipeline(const TargetFormat& format, bool skinned = false, gpu::Shader shader = {},
-                                  bool fullVertex = false, MeshExtras extras = {});
+                                  bool fullVertex = false, MeshExtras extras = {}, bool morph = false);
     gpu::Pipeline shadow_pipeline(bool skinned = false, gpu::Shader shader = {}, bool fullVertex = false,
-                                  MeshExtras extras = {}) {
-        return shadow_pipeline(shadow_target_format(), skinned, shader, fullVertex, extras);
+                                  MeshExtras extras = {}, bool morph = false) {
+        return shadow_pipeline(shadow_target_format(), skinned, shader, fullVertex, extras, morph);
     }
     // Destroys a custom material program together with the pipelines made from it.
     void destroy_shader(gpu::Shader shader);
@@ -2135,6 +2256,10 @@ public:
     bool blitKeepOverFailed_ =
         false;  // the shader of blit_keep_over_pipeline could not be made: said once, not tried again
     gpu::Shader meshSkinShader_{}, shadowSkinShader_{};
+    gpu::Shader meshMorphShader_{}, meshSkinMorphShader_{}, meshMorphLodShader_{}, meshSkinMorphLodShader_{};  // M108.1
+    // M108.1, the other passes' morph variants (made on first use): shadow, prepass, prepass with the dither, G-buffer, debug view; [skinned].
+    gpu::Shader shadowMorphShader_[2]{}, prepassMorphShader_[2]{}, prepassMorphLodShader_[2]{},
+        gbufferMorphShader_[2]{}, debugViewMorphShader_[2]{};
     gpu::Shader meshLodShader_{}, meshSkinLodShader_{}, prepassLodShader_{},
         prepassSkinLodShader_{};  // made on the first fade
     gpu::Shader bloom_shaders_[int(BloomStage::Count)]{};
@@ -2144,7 +2269,7 @@ public:
     gpu::Shader exposure_shaders_[int(ExposureStage::Count)]{};
     gpu::Shader ssao_shaders_[3]{};  // ao, blur, apply (SsaoStage::View uses the last)
     gpu::Shader prepassShader_{}, prepassSkinShader_{}, prepassViewShader_{};
-    gpu::Shader sssShader_{}, sssSkinShader_{};
+    gpu::Shader sssShader_{}, sssSkinShader_{}, sssMorphShader_{}, sssSkinMorphShader_{};
     gpu::Shader gbufferShader_{}, gbufferSkinShader_{};
     gpu::Shader debugViewShader_{}, debugViewSkinShader_{}, debugQuadsShader_{};
     gpu::Shader light_shader_{};
@@ -2155,6 +2280,10 @@ private:
     // defined and used in gpu.cpp only.
     template <class GeneratedShader>
     gpu::Shader make_builtin(GeneratedShader desc, const char* label);
+    // A morph target variant (M108.1): `slot` made on first use with builtin_shader and, when `prog` is given, its declared slots; true
+    // when it works.
+    template <class GeneratedShader>
+    bool morph_variant(gpu::Shader& slot, MaterialProgram* prog, GeneratedShader desc, const char* label);
     // Destroys `s` when it was made and clears it.
     void drop_shader(gpu::Shader& s);
     bool shader_valid(gpu::Shader s) const;
@@ -2184,24 +2313,24 @@ private:
     int sampleCount_ = 1;
     bool zeroToOne_ = false, isGl_ = true, shadowsSupported_ = false;
     int postReadyCalls_ = 0;
-    int bloomState_ = 0;        // 0 = shaders not created yet, 1 = ready, -1 = creation failed
-    int colorfilterState_ = 0;  // same meaning as bloomState_
-    int screenState_ = 0;       // same meaning as bloomState_
-    int lightState_ = 0;        // same meaning as bloomState_
-    int postState_ = 0;         // same meaning as bloomState_
-    int exposureState_ = 0;     // same meaning as bloomState_
-    int ssaoState_ = 0;         // same meaning as bloomState_
-    MaterialProgram prepassProgram_[2];
-    MaterialProgram sssProgram_[2];
-    MaterialProgram gbufferProgram_[2];
-    int gbufferState_ = 0;  // same meaning as sssState_ (the built-in G-buffer programs)
-    MaterialProgram debugViewProgram_[2];
-    int debugViewState_ = 0;            // same meaning as bloomState_ (the counting debug views' mesh programs)
-    int debugQuadsState_ = 0;           // same meaning as bloomState_ (the counting debug views' quad program)
-    bool debugViewForceRgba8_ = false;  // set_debug_view_force_rgba8
-    int sssState_ = 0;                  // same meaning as bloomState_ (the built-in subsurface programs)
-    int prepassState_ = 0;              // same meaning as bloomState_ (the built-in prepass programs)
-    int prepassViewState_ = 0;          // same meaning as bloomState_ (the debug view)
+    int bloomState_ = 0;                   // 0 = shaders not created yet, 1 = ready, -1 = creation failed
+    int colorfilterState_ = 0;             // same meaning as bloomState_
+    int screenState_ = 0;                  // same meaning as bloomState_
+    int lightState_ = 0;                   // same meaning as bloomState_
+    int postState_ = 0;                    // same meaning as bloomState_
+    int exposureState_ = 0;                // same meaning as bloomState_
+    int ssaoState_ = 0;                    // same meaning as bloomState_
+    MaterialProgram prepassProgram_[4];    // plain, skinned, morph, skinned + morph (prepass_program)
+    MaterialProgram sssProgram_[4];        // plain, skinned, morph, skinned + morph (sss_program)
+    MaterialProgram gbufferProgram_[4];    // the same order
+    int gbufferState_ = 0;                 // same meaning as sssState_ (the built-in G-buffer programs)
+    MaterialProgram debugViewProgram_[4];  // the same order
+    int debugViewState_ = 0;               // same meaning as bloomState_ (the counting debug views' mesh programs)
+    int debugQuadsState_ = 0;              // same meaning as bloomState_ (the counting debug views' quad program)
+    bool debugViewForceRgba8_ = false;     // set_debug_view_force_rgba8
+    int sssState_ = 0;                     // same meaning as bloomState_ (the built-in subsurface programs)
+    int prepassState_ = 0;                 // same meaning as bloomState_ (the built-in prepass programs)
+    int prepassViewState_ = 0;             // same meaning as bloomState_ (the debug view)
     gpu::Shader quadVelShader_{}, quadReactShader_{};
     int quadMotionState_ = 0;  // same meaning as bloomState_ (the quad motion programs)
     gpu::PixelFormat lightFormat_ = gpu::PixelFormat::None;

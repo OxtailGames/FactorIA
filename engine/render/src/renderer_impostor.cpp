@@ -367,6 +367,8 @@ void ImpostorRenderer::make_item(MeshItem& item, ImpostorDraws& draws, const Imp
     item.tex = nullptr;
     item.normalTex = nullptr;
     item.anim = nullptr;
+    item.morph = false;
+    item.morphW = nullptr;
     item.lm = {};
     item.model = Mat4::identity();  // vertex() reads the instance data, never the matrix; the box below is in the world
     const float reach = radius * 1.4143f;  // the corner of the card

@@ -37,6 +37,30 @@ Result<GltfClipResult> anim3d_from_gltf(const SkeletonAsset& sk, const Rig3D& ri
     clip.templateName = rig.templateName;
     bool cubic = false, closed = true;
     for (const AnimChannel& ch : src.channels) {
+        if (ch.path == AnimPath::Weights) {
+            // Morph weights: one track per target, on the node that carries the mesh (not a rig bone, so no rig lookup).
+            const std::size_t width = std::size_t(std::max(ch.width, 0));
+            const std::size_t perKey = ch.interp == AnimInterp::CubicSpline ? 3 : 1;
+            if (width == 0 || ch.times.empty() || ch.values.size() < ch.times.size() * perKey * width) continue;
+            cubic = cubic || ch.interp == AnimInterp::CubicSpline;
+            for (std::size_t j = 0; j < width; ++j) {
+                Anim3DTrack track;
+                track.bone = sk.nodes[std::size_t(ch.node)].name;
+                track.channel = Anim3DChannel::Weights;
+                track.target = j < ch.targetNames.size() ? ch.targetNames[j] : std::format("target{}", j);
+                for (std::size_t k = 0; k < ch.times.size(); ++k) {
+                    ClipKey key;
+                    key.t = ch.times[k];
+                    key.interp = ch.interp == AnimInterp::Step ? ClipInterp::Step : ClipInterp::Linear;
+                    key.value = {ch.values[(k * perKey + (perKey == 3 ? 1 : 0)) * width + j], 0, 0, 0};
+                    track.keys.push_back(key);
+                }
+                if (std::fabs(track.keys.front().value[0] - track.keys.back().value[0]) > 1e-4f) closed = false;
+                clip.duration = std::max(clip.duration, track.keys.back().t);
+                clip.tracks.push_back(std::move(track));
+            }
+            continue;
+        }
         const std::string& name = sk.nodes[std::size_t(ch.node)].name;
         const int bone = rig.find(name);
         if (bone < 0) {

@@ -45,28 +45,75 @@ bool extent_jumped(const Vec3& builtMin, const Vec3& builtMax, const Vec3& min, 
     return false;
 }
 
+// Whether the morph weights moved from the ones the BLAS was built for by enough to move a vertex by more than kSkinExtentJump of the largest
+// side of the box it was built for: sum over the targets of |weight now - weight at the build|, times the longest delta (both lists are
+// ordered by target; NaN counts as a jump).
+bool morph_jumped(const std::vector<std::pair<int, float>>& built, const MorphActive* now, float maxDelta,
+                  const Vec3& builtMin, const Vec3& builtMax) {
+    const float side = std::max({builtMax.x - builtMin.x, builtMax.y - builtMin.y, builtMax.z - builtMin.z, 1e-6f});
+    float moved = 0.0f;
+    std::size_t b = 0;
+    int n = 0;
+    const int count = now ? now->count : 0;
+    while (b < built.size() || n < count) {
+        const bool takeBuilt = b < built.size() && (n >= count || built[b].first <= now->target[std::size_t(n)]);
+        const bool takeNow = n < count && (b >= built.size() || now->target[std::size_t(n)] <= built[b].first);
+        const float wb = takeBuilt ? built[b].second : 0.0f;
+        const float wn = takeNow ? now->weight[std::size_t(n)] : 0.0f;
+        moved += std::fabs(wn - wb);
+        if (takeBuilt) ++b;
+        if (takeNow) ++n;
+    }
+    return !(moved * maxDelta <= RtScene::kSkinExtentJump * side);
+}
+
 }  // namespace
+
+void RtScene::release_deltas(SkinSource& s) {
+    if (s.deltaView.id) device_->destroy_view(s.deltaView);
+    if (s.deltas.id) device_->destroy_buffer(s.deltas);
+    morphBytes_ -= std::min(morphBytes_, s.deltaBytes);
+    s.deltaView = {};
+    s.deltas = {};
+    s.deltaBytes = 0;
+    s.morph = nullptr;
+    s.morphTargets = 0;
+}
+
+void RtScene::destroy_source(SkinSource& s) {
+    if (s.vbView.id) device_->destroy_view(s.vbView);
+    if (s.skinView.id) device_->destroy_view(s.skinView);
+    release_deltas(s);
+    s = {};
+}
+
+// A part whose weights went back to 0 (or whose entity left) is no longer asked for its delta buffer: after morphIdleFrames_ frames it goes,
+// so the memory (and the budget) is free for the parts that blend. It is made again from the mesh's positions when a weight comes back.
+void RtScene::release_idle_morph() {
+    if (morphBytes_ == 0) return;
+    for (auto& [mesh, e] : meshes_)
+        for (SkinSource& s : e.sources)
+            if (s.deltaView.id && frameCounter_ > s.lastMorphFrame + morphIdleFrames_) release_deltas(s);
+}
 
 void RtScene::warn_skin_budget(const std::string& key, std::uint32_t vertices) {
     if (warnedSkinned_) return;
     warnedSkinned_ = true;
     FA_WARN("render",
-            "Ray tracing scene: skinned meshes over the budget are left out of the acceleration structure (e.g. '{}', "
+            "Ray tracing scene: skinned and morphed meshes over the budget are left out of the acceleration structure "
+            "(e.g. '{}', "
             "{} vertices): the scene "
             "skins at most {} vertices of one part, {} vertices and {} instances in a frame (the nearest to the main "
             "camera stay), so what is "
             "left out casts no ray-traced shadow and appears in no reflection. Hint: use a mesh with fewer vertices (a "
             "lower LOD) for the "
-            "skinned crowd, or fewer animated characters in view.",
+            "skinned or morphed crowd, or fewer animated characters in view.",
             key, vertices, kRtSkinMaxPartVertices, kMaxSkinnedVertices, kMaxSkinnedInstances);
 }
 
 void RtScene::release_skin() {
     for (auto& [mesh, e] : meshes_) {
-        for (SkinSource& s : e.sources) {
-            if (s.vbView.id) device_->destroy_view(s.vbView);
-            if (s.skinView.id) device_->destroy_view(s.skinView);
-        }
+        for (SkinSource& s : e.sources) destroy_source(s);
         e.sources.clear();
     }
     for (auto& [id, b] : blas_) {
@@ -218,7 +265,8 @@ void RtScene::prepare_skinned(const Vec3&) {
         if (!warnedSkinKernel_) {
             warnedSkinKernel_ = true;
             FA_WARN("render",
-                    "Ray tracing scene: the skinning program is not available ({}), so the skinned meshes (e.g. '{}') "
+                    "Ray tracing scene: the skinning program is not available ({}), so the skinned and morphed meshes "
+                    "(e.g. '{}') "
                     "are not traced: they cast no "
                     "ray-traced shadow and appear in no reflection. Hint: the program is a compute shader "
                     "(rt_skin.glsl); a driver that refuses "
@@ -248,6 +296,12 @@ void RtScene::prepare_skinned(const Vec3&) {
     }
     if (dropped) {
         stats_.skippedSkinned += dropped;
+        // A morph-only item cut here made its delta buffer in collect (morph_source) for nothing: when that buffer is from this frame and no
+        // item that stays uses the part, it goes back now (its bytes leave morphBytes_), not after kMorphIdleFrames frames.
+        std::vector<std::pair<const MeshAsset*, std::uint32_t>> cutParts;
+        for (std::size_t i = 0; i < items_.size(); ++i)
+            if (!keep[i] && !items_[i].joints && items_[i].morph >= 0)
+                cutParts.emplace_back(items_[i].mesh, items_[i].part);
         std::size_t out = 0;
         for (std::size_t i = 0; i < items_.size(); ++i)
             if (keep[i]) {
@@ -255,9 +309,21 @@ void RtScene::prepare_skinned(const Vec3&) {
                 ++out;
             }
         items_.resize(out);
+        for (const auto& [mesh, part] : cutParts) {
+            const bool used = std::any_of(items_.begin(), items_.end(), [&](const Item& it) {
+                return it.mesh == mesh && it.part == part && it.skinned && !it.joints && it.morph >= 0;
+            });
+            if (used) continue;
+            const auto found = meshes_.find(mesh);
+            if (found == meshes_.end() || part >= found->second.sources.size()) continue;
+            SkinSource& src = found->second.sources[part];
+            if (src.deltaView.id && src.madeFrame == frameCounter_) release_deltas(src);
+        }
     }
     // The BLASes, the palettes and the bone extent of the instances that stay.
     std::unordered_map<const void*, std::uint32_t> palettes;  // only looked up
+    static const std::vector<Mat4>
+        noJoints;  // a part with no joints reads the identity palette (the kernel's flag skips it anyway)
     paletteRows_.clear();
     paletteCount_ = 0;
     for (Item& it : items_) {
@@ -268,12 +334,22 @@ void RtScene::prepare_skinned(const Vec3&) {
         auto [at, fresh] = palettes.emplace(static_cast<const void*>(it.palette), paletteCount_);
         if (fresh) {
             paletteRows_.resize(std::size_t(paletteCount_ + 1) * kRtSkinPaletteFloats);
-            rt_skin_pack_palette(*it.palette, paletteRows_.data() + std::size_t(paletteCount_) * kRtSkinPaletteFloats);
+            rt_skin_pack_palette(it.palette ? *it.palette : noJoints,
+                                 paletteRows_.data() + std::size_t(paletteCount_) * kRtSkinPaletteFloats);
             ++paletteCount_;
         }
         it.paletteIndex = at->second;
         const SubMesh& part = it.mesh->parts[it.part];
-        skinned_bounds(*it.palette, part.bmin, part.bmax, it.boneMin, it.boneMax);
+        // The box the BLAS is judged by: the part's, grown by what its morph targets may move a vertex (as the culling box is), then the
+        // bones' (a part with no joints is the grown box itself).
+        const Vec3 grow{it.morphGrow, it.morphGrow, it.morphGrow};
+        const Vec3 lo = part.bmin - grow, hi = part.bmax + grow;
+        if (it.palette)
+            skinned_bounds(*it.palette, lo, hi, it.boneMin, it.boneMax);
+        else {
+            it.boneMin = lo;
+            it.boneMax = hi;
+        }
         it.palette = nullptr;  // the World's: not kept past this call
     }
     free_unseen_skinned();
@@ -283,10 +359,9 @@ bool RtScene::skin_sources(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
     if (entry.sources.size() != mesh.parts.size()) entry.sources.resize(mesh.parts.size());
     SkinSource& s = entry.sources[part];
     const SubMesh& sm = mesh.parts[part];
-    if (s.vbView.id && s.skinView.id && s.vb.id == sm.vb.id && s.skinVb.id == sm.skinVb.id) return true;
-    if (s.vbView.id) device_->destroy_view(s.vbView);
-    if (s.skinView.id) device_->destroy_view(s.skinView);
-    s = {};
+    if (s.vbView.id && (s.skinView.id || !sm.skinVb.id) && s.vb.id == sm.vb.id && s.skinVb.id == sm.skinVb.id)
+        return true;
+    destroy_source(s);  // the buffers changed: the delta buffer of the morph targets goes with them
     const auto make = [&](gpu::Buffer buffer, const char* label, gpu::View& out) {
         gpu::ViewDesc vd;
         vd.storageBuffer.buffer = buffer;
@@ -297,14 +372,92 @@ bool RtScene::skin_sources(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
         out = {};
         return false;
     };
-    if (!make(sm.vb, "rt skin vertices", s.vbView) || !make(sm.skinVb, "rt skin influences", s.skinView)) {
-        if (s.vbView.id) device_->destroy_view(s.vbView);
-        s = {};
+    // A part with no joints (a morph-only one) has no influences: the kernel's flag keeps it from reading that slot.
+    if (!make(sm.vb, "rt skin vertices", s.vbView) ||
+        (sm.skinVb.id && !make(sm.skinVb, "rt skin influences", s.skinView))) {
+        destroy_source(s);
         return false;
     }
     s.vb = sm.vb;
     s.skinVb = sm.skinVb;
     return true;
+}
+
+// The position deltas of the first `morphTargets` targets of the part ([target][vertex][xyz], what the delta image holds too) as a storage
+// buffer for the kernel. Made once per part (kept while the part's buffers and morph data stay), counted in morphBytes_ against
+// kMaxMorphBytes before it is allocated. A non-finite delta counts as 0, like the delta image.
+bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_t part) {
+    SkinSource& s = entry.sources[part];
+    const SubMesh& sm = mesh.parts[part];
+    if (!sm.morph || sm.morphTargets <= 0 || sm.morph->vertices <= 0) return false;
+    if (s.deltaView.id && s.morph == sm.morph.get() && s.morphTargets == sm.morphTargets) {
+        s.lastMorphFrame = frameCounter_;
+        return true;
+    }
+    if (s.deltaView.id) release_deltas(s);  // another morph data: the old buffer goes
+    const MorphData& md = *sm.morph;
+    const std::uint64_t floats = std::uint64_t(sm.morphTargets) * std::uint64_t(md.vertices) * 3u;
+    const std::uint64_t bytes = floats * sizeof(float);
+    if (floats == 0 || md.positions.size() < floats) return false;
+    // A storage view sees at most the device's maxStorageBufferRange bytes (Vulkan: 128 MiB on some GPUs): a bigger buffer would be read as
+    // zeros past it, so the part is traced unmorphed instead.
+    const std::uint64_t range = storageRangeTest_ ? storageRangeTest_ : device_->limits().maxStorageBufferRange;
+    if (range && bytes > range) {
+        warn_once(
+            warnedMorphRange_, "the morph targets of a mesh are bigger than a storage buffer of this GPU",
+            std::format("'{}' part {}: its {} morph targets of {} vertices need {} MiB, and the GPU's storage "
+                        "buffers hold {} MiB at most. It is traced with its morph targets at 0, so its ray-traced "
+                        "shadow and reflection show the base shape. Hint: fewer morph targets or vertices in that "
+                        "mesh.",
+                        mesh.key, part, sm.morphTargets, md.vertices, bytes >> 20, range >> 20));
+        return false;
+    }
+    if (bytes > morphBudget_ || morphBytes_ + bytes > morphBudget_) {
+        warn_once(
+            warnedMorph_, "the morph targets of a mesh are over the ray tracing scene's budget",
+            std::format("'{}' part {}: its {} morph targets of {} vertices need {} MiB; the scene keeps {} MiB of "
+                        "them in all ({} MiB used). It is traced with its morph targets at 0, so its ray-traced shadow "
+                        "and reflection show the base shape. Hint: fewer morph targets or vertices in that mesh.",
+                        mesh.key, part, sm.morphTargets, md.vertices, bytes >> 20, morphBudget_ >> 20,
+                        morphBytes_ >> 20));
+        return false;
+    }
+    bool finite = true;
+    for (std::uint64_t i = 0; i < floats && finite; ++i) finite = std::isfinite(md.positions[std::size_t(i)]);
+    std::vector<float> clean;
+    if (!finite) {
+        clean.assign(md.positions.begin(), md.positions.begin() + std::ptrdiff_t(floats));
+        for (float& v : clean)
+            if (!std::isfinite(v)) v = 0.0f;
+    }
+    gpu::BufferDesc bd;
+    bd.size = std::size_t(bytes);
+    bd.usage.storageBuffer = true;
+    bd.data = gpu::Range{finite ? md.positions.data() : clean.data(), std::size_t(bytes)};
+    bd.label = "rt morph deltas";
+    s.deltas = device_->make_buffer(bd);
+    if (device_->state(s.deltas) == gpu::ResourceState::Valid) {
+        gpu::ViewDesc vd;
+        vd.storageBuffer.buffer = s.deltas;
+        vd.label = "rt morph deltas";
+        s.deltaView = device_->make_view(vd);
+        if (device_->state(s.deltaView) == gpu::ResourceState::Valid) {
+            s.morph = sm.morph.get();
+            s.morphTargets = sm.morphTargets;
+            s.deltaBytes = bytes;
+            s.lastMorphFrame = frameCounter_;
+            s.madeFrame = frameCounter_;
+            morphBytes_ += bytes;
+            return true;
+        }
+        if (s.deltaView.id) device_->destroy_view(s.deltaView);
+        s.deltaView = {};
+    }
+    if (s.deltas.id) device_->destroy_buffer(s.deltas);
+    s.deltas = {};
+    warn_once(warnedBuffers_, "the delta buffer of a mesh's morph targets could not be made",
+              "Its instances are traced with their morph targets at 0.");
+    return false;
 }
 
 bool RtScene::ensure_palette_buffer() {
@@ -347,6 +500,7 @@ void RtScene::plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, 
     scratchNeed = 0;
     stats_.skinnedDispatches = stats_.skinnedBuilds = stats_.skinnedRefits = 0;
     stats_.skinnedVertices = 0;
+    stats_.morphBytes = morphBytes_;
     std::vector<const Item*> firsts;  // the first item of each skinned BLAS, in id order
     for (const Item& it : items_)
         if (it.skinned) firsts.push_back(&it);
@@ -387,6 +541,12 @@ void RtScene::plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, 
         e.w.boneMin = it->boneMin;
         e.w.boneMax = it->boneMax;
         e.w.paletteIndex = it->paletteIndex;
+        e.w.joints = it->joints;
+        e.w.morphMaxDelta = it->morphMaxDelta;
+        if (it->morph >= 0 && morph_source(me->second, *b.mesh, b.part)) {
+            e.w.morph = it->morph;
+            ++stats_.morphedInstances;
+        }
         if (b.state == State::Pending) {
             e.firstBuild = true;
         } else {
@@ -396,11 +556,14 @@ void RtScene::plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, 
             const bool periodic =
                 e.age >= kSkinRebuildFrames && ((frameCounter_ + b.id) % kSkinRebuildSpread == 0 ||
                                                 e.age >= std::uint64_t(kSkinRebuildFrames) + kSkinRebuildSpread);
-            e.jumped = extent_jumped(b.builtMin, b.builtMax, e.w.boneMin, e.w.boneMax);
+            e.jumped = extent_jumped(b.builtMin, b.builtMax, e.w.boneMin, e.w.boneMax) ||
+                       morph_jumped(b.builtMorph, e.w.morph >= 0 ? &morphLists_[std::size_t(e.w.morph)] : nullptr,
+                                    e.w.morphMaxDelta, b.builtMin, b.builtMax);
             e.rebuildDue = periodic || e.jumped;
         }
         entries.push_back(e);
     }
+    stats_.morphBytes = morphBytes_;  // the delta buffers morph_source made for this frame's instances
     for (Entry& e : entries)
         if (e.firstBuild && buildBudget > 0) {
             --buildBudget;
@@ -452,13 +615,18 @@ void RtScene::record_skin_dispatches(gpu::CommandList& list, const std::vector<S
         const SkinSource& src = meshes_.at(b.mesh).sources[b.part];
         gpu::Bindings bind;
         bind.views[kRtSkinViewVertices] = src.vbView;
-        bind.views[kRtSkinViewInfluences] = src.skinView;
+        // A slot the part does not use (no joints, no morph targets) gets the vertex buffer: a valid view the kernel never reads there.
+        bind.views[kRtSkinViewInfluences] = w.joints ? src.skinView : src.vbView;
         bind.views[kRtSkinViewPalette] = paletteView_;
         bind.views[kRtSkinViewOut] = b.outView;
+        bind.views[kRtSkinViewDeltas] = w.morph >= 0 ? src.deltaView : src.vbView;
         list.set_bindings(bind);
-        const std::int32_t params[4] = {std::int32_t(b.vertexCount), std::int32_t(w.paletteIndex * kRtSkinPaletteRows),
-                                        0, 0};
-        list.set_uniforms(kRtSkinUniformParams, gpu::Range{params, sizeof(params)});
+        RtSkinParams params;
+        params.dims[0] = std::int32_t(b.vertexCount);
+        params.dims[1] = std::int32_t(w.paletteIndex * kRtSkinPaletteRows);
+        params.dims[3] = w.joints ? kRtSkinFlagJoints : 0;
+        if (w.morph >= 0) rt_skin_pack_morph(morphLists_[std::size_t(w.morph)], params);
+        list.set_uniforms(kRtSkinUniformParams, gpu::Range{&params, sizeof(params)});
         list.dispatch(int((b.vertexCount + kRtSkinGroupSize - 1) / kRtSkinGroupSize), 1, 1);
         ++stats_.skinnedDispatches;
         stats_.skinnedVertices += b.vertexCount;
@@ -487,6 +655,12 @@ std::uint32_t RtScene::record_skin_builds(gpu::CommandList& list, const std::vec
             b.builtFrame = frameCounter_;
             b.builtMin = w.boneMin;
             b.builtMax = w.boneMax;
+            b.builtMorph.clear();
+            if (w.morph >= 0) {
+                const MorphActive& a = morphLists_[std::size_t(w.morph)];
+                for (int k = 0; k < a.count; ++k)
+                    b.builtMorph.emplace_back(a.target[std::size_t(k)], a.weight[std::size_t(k)]);
+            }
             ++stats_.skinnedBuilds;
             ++full;
         } else {

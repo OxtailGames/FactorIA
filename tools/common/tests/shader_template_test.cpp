@@ -30,7 +30,7 @@ TEST_CASE("shader template: the bundled files are engine/render/shaders/*_common
     // and the files the templates @include (the sprite template reads the colour-space and 2D shadow helpers, the mesh template
     // the light data and the light loop; shadow_common.glsl ends in _common.glsl)
     for (const char* included : {"color_space.glsl", "light_shadow.glsl", "light_cookie.glsl", "light_data.glsl",
-                                 "light_loop.glsl", "ltc.glsl", "brdf_layers.glsl"})
+                                 "light_loop.glsl", "ltc.glsl", "brdf_layers.glsl", "mesh_morph.glsl"})
         onDisk.push_back(std::string("engine/render/shaders/") + included);
     std::sort(onDisk.begin(), onDisk.end());
     REQUIRE_FALSE(onDisk.empty());
@@ -91,9 +91,13 @@ TEST_CASE(
             list += name + "\n" + sha256_hex(content) + "\n";
             if (std::find(meshNames.begin(), meshNames.end(), name) == meshNames.end()) seen.push_back(name);
         }
-        // the mesh template's four files plus mesh_full_common.glsl
+        // the mesh template's files without mesh_morph.glsl (a full material has no morph variants) plus mesh_full_common.glsl
         CHECK(shaders_detail::template_file_names("mesh-full").size() ==
-              shaders_detail::template_file_names("mesh").size() + 1);
+              shaders_detail::template_file_names("mesh").size());
+        CHECK(std::find(meshNames.begin(), meshNames.end(), "mesh_morph.glsl") != meshNames.end());
+        CHECK(std::find(shaders_detail::template_file_names("mesh-full").begin(),
+                        shaders_detail::template_file_names("mesh-full").end(),
+                        "mesh_morph.glsl") == shaders_detail::template_file_names("mesh-full").end());
         CHECK(shader_template_hash("mesh-full") == sha256_hex(list));
         CHECK(mesh_full_template_hash() == sha256_hex(list));
         CHECK(shader_template_hash("mesh-full") != shader_template_hash("mesh"));

@@ -30,7 +30,11 @@ inline const std::vector<Mat4>& palette_of(const Animator& a, int skin) {
 // The culling box of `mesh` as `mr` is drawn: the mesh's own, or, for a skinned mesh whose Animator has a pose, the box of
 // every skinned part carried by the joints of its own skin, joined with the rest. `anim` is set when the mesh is drawn
 // deformed by that Animator's palette (such an item is never batched with another).
-void mesh_cull_bounds(const MeshAsset& mesh, const Animator* animator, Vec3& bmin, Vec3& bmax, const Animator*& anim);
+// Morph targets (M108.1): when `morphed` is given, it is set when a part with morph targets on the GPU (SubMesh::morphView) blends one
+// (a resolved weight other than 0: from `morphW`, the entity's MorphWeights, through the names, or the part's default weights when it has
+// none; morph.h, morph_weight_sum): that part's box grows by the sum of the |weights| times its longest delta on every side, before the joints carry it.
+void mesh_cull_bounds(const MeshAsset& mesh, const Animator* animator, Vec3& bmin, Vec3& bmax, const Animator*& anim,
+                      const MorphWeights* morphW = nullptr, bool* morphed = nullptr);
 
 // Whether `mr` draws `mesh` as a transmissive surface (glass, liquid; M73.6b): MeshRenderer.transmission above 0, or the transmission of a
 // glTF part of the model (KHR_materials_transmission) when the field is 0. A material that is a full shader draws none (it has no template
@@ -116,8 +120,10 @@ struct SceneMesh {
     TextureAsset* tex = nullptr;  // as MeshItem
     TextureAsset* normalTex = nullptr;
     MaterialAsset* material = nullptr;
-    Color flash{0, 0, 0, 0};            // feel.h flash, a = 0 when none
-    const Animator* anim = nullptr;     // drawn skinned by this Animator's palette
+    Color flash{0, 0, 0, 0};               // feel.h flash, a = 0 when none
+    const Animator* anim = nullptr;        // drawn skinned by this Animator's palette
+    const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
+    bool morph = false;                 // a part blends a morph target (mesh_cull_bounds): never batched with another
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // culling box of `mesh` (mesh_cull_bounds)
     std::size_t paramsHash = 0, colorsHash = 0;
     bool blended = false;

@@ -135,7 +135,7 @@ The user page is docs/BIG_WORLDS_LOD.md, "Levels of detail". The selection is pu
   and `fa_lod_dither()` of `mesh_common.glsl` (interleaved gradient noise on `gl_FragCoord`, `discard` below / above `a`) is called at the
   end of the main and depth-prepass fragment code (after the alpha clip), no sampler. The function and its calls exist only under
   `FA_LOD_DITHER` or `FA_ALPHA_CLIP`: the engine's own programs get four variants for it, `mesh_lod`, `mesh_skin_lod` (`fs_lod`) and
-  `prepass_lod`, `prepass_skin_lod` (`prepass_fs_lod`), which `Gpu::mesh_pipeline` / `prepass_pipeline` pick with their `lod` argument for an
+  `prepass_lod`, `prepass_skin_lod` (`prepass_fs_lod`; each has a `_morph` twin for a part with morph targets, made when one fades), which `Gpu::mesh_pipeline` / `prepass_pipeline` pick with their `lod` argument for an
   item with `lodFade != 0` and no material (made on first use, `Gpu::builtin_shader`). A custom material only dithers when it is
   `alphaMode "clip"` (`FA_ALPHA_CLIP` is defined for its programs and the dither goes after the clip's own `discard`). The programs of every
   other draw have no `discard`, because a fragment shader with one (even behind a uniform branch) loses the early depth test and hidden

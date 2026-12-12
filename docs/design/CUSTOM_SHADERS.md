@@ -25,7 +25,7 @@ point at its own lines, and have it work on every target an export makes, withou
 | D4 | What the material is | A **material asset** `*.material.json`: the shader file, lighting model, alpha mode, typed parameters with defaults and doc strings, textures. `MeshRenderer.material` names it; `MeshRenderer.materialParams` overrides values per entity. | Parameters declared inside the GLSL with a custom annotation syntax: a second language to learn and parse; JSON already has schemas, JSON pointers in errors and the editor's widgets. |
 | D5 | What ships | Per material and per backend dialect of the target, one twin file `<material>.json.<slang>.shader` (the `x.png` -> `x.png.ktx2` convention). The snippet `.glsl` itself does not ship. | Shipping the snippet and compiling at load: needs D2's rejected runtime compiler. |
 | D6 | Hot reload | The existing `Engine::poll_hot_reload` sees the `.material.json` or snippet change, the injected compiler rebuilds it (host dialect only), the renderer swaps the program. A failed compile keeps the last good program and logs the teaching error once. | A file watcher in the editor only: `factoria run` and MCP sessions would not reload. |
-| D7 | Instancing, skinning, shadows | Per material the generator makes up to six programs: `mesh`, `mesh_skin`, `prepass` and `prepass_skin` (the depth and normal prepass of the effects that read the depth, run with the same `vertex()` and, for `"clip"`, `surface()`), and when the material moves vertices or cuts holes `shadow` and `shadow_skin`. Materials join the batch key; per-entity overrides split batches only when they differ. | One program per material without shadow variants: displaced or cut-out surfaces would cast the wrong shadow. |
+| D7 | Instancing, skinning, shadows | Per material the generator makes up to six programs: `mesh`, `mesh_skin`, `prepass` and `prepass_skin` (the depth and normal prepass of the effects that read the depth, run with the same `vertex()` and, for `"clip"`, `surface()`), and when the material moves vertices or cuts holes `shadow` and `shadow_skin`; and their morph target variants (below), which double the count to twelve. Materials join the batch key; per-entity overrides split batches only when they differ. | One program per material without shadow variants: displaced or cut-out surfaces would cast the wrong shadow. |
 
 The user's choices on the open points are at the end ([Decisions taken](#decisions-taken)).
 
@@ -184,6 +184,12 @@ layout(binding=6) uniform texture2D waves;   layout(binding=2) uniform sampler w
 @program shadow_skin shadow_vs_skin shadow_fs
 @program prepass prepass_vs prepass_fs       // the depth and normal prepass, always
 @program prepass_skin prepass_vs_skin prepass_fs
+@program mesh_morph vs_morph fs               // the morph target variants (M108.1), see "Morph targets" below
+@program mesh_skin_morph vs_skin_morph fs
+@program shadow_morph shadow_vs_morph shadow_fs        // only where the shadow programs are
+@program shadow_skin_morph shadow_vs_skin_morph shadow_fs
+@program prepass_morph prepass_vs_morph prepass_fs
+@program prepass_skin_morph prepass_vs_skin_morph prepass_fs
 ```
 
 and runs `sokol-shdc --format bare_yaml --errfmt gcc --slang <dialects> --defines FA_HAS_VERTEX:...`. `bare_yaml`
@@ -202,10 +208,25 @@ The twin `materials/water.material.json.hlsl5.shader`:
   "params": ["deepColor", "flow", "waveHeight"],
   "programs": {
     "mesh":      { "vs": "<source>", "fs": "<source>", "reflection": { ... } },
-    "mesh_skin": { ... }, "shadow": { ... }, "shadow_skin": { ... }, "prepass": { ... }, "prepass_skin": { ... }
+    "mesh_skin": { "vs": "<source>", "fsFrom": "mesh", "reflection": { ... } },
+    "shadow": { ... }, "shadow_skin": { ... }, "prepass": { ... }, "prepass_skin": { ... },
+    "mesh_morph": { ... }, "mesh_skin_morph": { ... }, "shadow_morph": { ... }, "shadow_skin_morph": { ... },
+    "prepass_morph": { ... }, "prepass_skin_morph": { ... }
   }
 }
 ```
+
+**`vsFrom` / `fsFrom`.** A program whose fragment (or vertex) stage is byte-identical to the same stage of a program that comes
+earlier in `programs` of the same twin carries `"fsFrom": "<that program>"` (`"vsFrom"`) instead of the text; the program that
+keeps the text is always an earlier one, so a reference never points to a reference. The skinned and morph variants share the
+fragment stage of their base program, so this is most of a mesh twin: a twin with the six programs of a material and their
+morph variants shrank to 40% of its size (the fixtures of the renderer tests under `engine/render/tests/data/materials` went from
+43 MB to 20 MB: with it, the morph variants cost no more than the twins held before M108.1). The renderer puts the text back when it reads the twin
+(`expand_twin_stage_refs`, `engine/render/src/custom_shader.cpp`); an exported game carries the shorter twins. The twin format
+is not versioned apart from `engine` and `template` (a twin of another engine version is refused anyway), so the loader accepts both
+forms: a twin without the keys, such as one of a sprite, sky, post or compute material made before, loads as always. A reference
+that does not resolve (a program that is not there, one with no text of its own, both `fs` and `fsFrom`) is an error that names the
+program, the key and the material, with the re-export hint.
 
 The runtime builds `gpu::ShaderDesc` from it (`engine/render/src/custom_shader.cpp`). Attribute locations are the
 template's, so `Gpu::mesh_pipeline` and `shadow_pipeline` keep their vertex layout code and only take the shader as a
@@ -371,6 +392,33 @@ item already never joins a batch (its `Animator` is in the key).
   for those draws.
 - `"blend"` materials cast like blended meshes do today (solid).
 
+### Morph targets (M108.1)
+
+A mesh material's twin also holds the morph target variants of its programs, `<program>_morph` (`mesh_morph`, `mesh_skin_morph`,
+`prepass_morph`, `prepass_skin_morph`, and `shadow_morph`, `shadow_skin_morph` where the material has shadow programs). They are the
+same fragment stages with the vertex stages of `mesh_morph.glsl` (the mesh template includes it; the `mesh-full` one does not, a mode
+`"full"` material has no variants): the model-space attributes are blended
+with the draw's morph targets before `vertex()` runs, so `vertex()` and `surface()` see the blended shape; the prepass places the
+previous position with the previous frame's weights (`fa_skin_info.z`, the morph header of the previous frame, -1 = the same weights),
+so the motion vectors follow a weight change.
+
+- **Lazy, and not kept in memory.** The renderer reads the variants of a twin only at the first draw of a morphed mesh that needs one:
+  loading the material keeps just which variants the twin has and a fingerprint of it (`MaterialAsset::morphHave`, `morphKey`), not their
+  text (240-420 KB per mesh material), so a game without morph targets holds none and compiles none. `Assets::morph_program` then reads
+  the twin again the way the first load did (the shader compiler's cache in the editor and `factoria run`, the `.shader` file or the pack
+  entry in an exported game, on every platform), checks the fingerprint, and makes that one program. A twin that changed on disk since
+  the material loaded (the fingerprint differs) is not mixed with it: the warning says so, and the material works again when it reloads
+  (a hot reload drops the made variants and starts over). A mesh-buffer draw (`FA_BUFFER_INST`) is the exception to the previous-weights
+  shift: `mesh_morph.glsl` compiles it out (`#if !defined(FA_BUFFER_INST)`), so the motion vectors of a part drawn from a mesh buffer do not follow a weight change.
+- **A variant that is missing keeps the base shape.** A mode `"full"` material, a twin without variants, or a driver that rejects a program:
+  the part is drawn in its base shape where that program draws it. A rejected `prepass_morph` or `shadow_morph` (or any of the six) is
+  logged once for its slot, with the program's name, the material and the driver's message, and only that pass keeps the base shape:
+  the main pass of the same part still blends. (A twin made before M108.1 never gets that far: the template hash changed with
+  `mesh_morph.glsl`, so it is refused and made again like any other.)
+- **Size.** The variants share their fragment stage with the base programs through `fsFrom` (see the twin above), so they add
+  the vertex stages and the reflection, not a second copy of the big fragment text. A material with its own shadow
+  programs holds six more programs, one without, four more.
+
 ### The depth and normal prepass
 
 Every material has the programs `prepass` and `prepass_skin` (docs/RENDERING.md, "Depth and normals"): the same vertex stage as `mesh`
@@ -457,7 +505,7 @@ pointer `/kind` (`parse_material`, `schemas/material.schema.json`).
   that both lists give the same hash and that every `*_common.glsl` is in one list. Editing the sprite template leaves
   every mesh twin valid. The mesh list is `mesh_common.glsl` plus the shared `light_data`, `light_loop`, `shadow_common` and `brdf_layers` files (M73-P0
   moved the lights out of it, M73.6a added the material layers, so every twin was regenerated each time). `compute` hashes `compute_common.glsl`
-  (`FA_TEMPLATE_FILES_COMPUTE`).
+  (`FA_TEMPLATE_FILES_COMPUTE`). M108.1 added `mesh_morph.glsl` (the morph vertex stages) to the mesh list (the `mesh-full` list does not name it: the full template does not include the file), so every mesh twin was regenerated again.
 - **The twin names its kind.** A twin of any kind other than mesh carries `"kind": "<kind>"`; a twin without the key is a
   mesh twin (so every twin made before M72 stays valid, and mesh twins are written as they always were).
   `build_material_checked` compares the twin's kind with the material file's and refuses a mismatch with the re-export

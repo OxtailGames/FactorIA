@@ -13,7 +13,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <set>
 #include <unordered_set>
@@ -31,6 +33,7 @@
 #include "command_capture.h"
 #include "decal_atlas.h"
 #include "light_clusters.h"
+#include "morph.h"
 #include "portal_graph.h"
 #include "renderer_env.h"
 #include "renderer_lod.h"
@@ -573,6 +576,27 @@ struct Renderer::Impl {
     bool warnedPrevPalette =
         false;  // one warning for skinned draws that got no previous palette (upload_prev_palettes)
     bool warnedSkinPalette = false;  // one warning for skinned draws that got no palette (upload_skin_palettes)
+    // Morph targets (M108.1, upload_skin_palettes): how each entity's MorphWeights.names maps to the targets of a part (by entity bits and
+    // the part's MorphData; kept while morph_names_key says both lists are the same; past kMorphNameCacheMax entries the ones not used in the
+    // last two frames go, morph_evict_names; a MeshRenderer.mesh change is a new MorphData, so a new entry),
+    // the weights of the part being packed, and one warning for morphed draws that got no header (drawn in their base shape).
+    static constexpr std::size_t kMorphNameCacheMax = 4096;
+    std::map<std::pair<std::uint64_t, const MorphData*>, render::MorphNameMap> morphNames;
+    std::vector<float> morphWeights;
+    render::MorphActive morphActive;
+    bool warnedMorph = false, warnedMorphPrev = false;
+    // The motion of a weight change (M108.1): the targets and weights each part of a visible opaque entity blended (count 0: none) in the
+    // last frame it was drawn (`cur`) and the one before (`prev`), by (entity bits, part address); same rules and life as prevModels, kept
+    // only for the cameras that ask for motion vectors (upload_skin_palettes writes it; fill_prev_models sweeps it and draws an entity that
+    // blended in the frame before with the morph programs, so a weight going back to 0 moves too).
+    struct PrevMorph {
+        render::MorphActive prev, cur;
+        std::uint64_t frame = 0;
+    };
+    std::map<std::pair<std::uint64_t, std::uintptr_t>, PrevMorph> prevMorphs;
+    // One warning for the parts that blend morph targets but are drawn with a material of the tooling that has no morph variant (mode "full",
+    // a twin without the variants, a driver that rejected one): they keep their base shape in every pass (renderer_draw.cpp, the main pass).
+    bool warnedMorphMaterial = false;
     // Tests (RendererTestAccess::force_no_velocity_target): behave as a GPU that cannot render to RG16F.
     bool noVelocityTarget = false;
     // Tests (RendererTestAccess::force_no_palette_sampling / set_palette_row_cap): behave as a GPU that cannot sample RGBA32F in the vertex stage,

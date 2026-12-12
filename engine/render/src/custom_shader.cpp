@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <string_view>
 #include <optional>
 
 #include "fa/core/features.h"
@@ -661,6 +663,62 @@ Result<void> read_compute_twin(const std::string& path, const Json& twin, std::s
 
 }  // namespace
 
+namespace {
+// What the base programs of a twin depend on: its mesh fragment stage and the lists the material's params and textures are matched against. The
+// morph variants are read again later (Assets::morph_program) and only used when this is the same.
+std::uint64_t twin_fingerprint(const Json& twin) {
+    std::uint64_t h = 1469598103934665603ull;
+    auto mix = [&](std::string_view text) {
+        h = (h ^ std::uint64_t(std::hash<std::string_view>{}(text))) * 1099511628211ull;
+    };
+    if (auto programs = twin.find("programs"); programs != twin.end() && programs->is_object())
+        if (auto mesh = programs->find("mesh"); mesh != programs->end() && mesh->is_object())
+            if (const std::string* fsText = str_of(*mesh, "fs")) mix(*fsText);
+    for (const char* key : {"params", "textures", "instanced"})
+        if (auto it = twin.find(key); it != twin.end()) mix(it->dump());
+    return h;
+}
+}  // namespace
+
+Result<void> expand_twin_stage_refs(Json& programs, const std::string& materialPath, const std::string* only) {
+    if (!programs.is_object()) return {};
+    struct Fill {
+        Json* program;
+        const char* stage;
+        const char* from;
+        std::string target;  // the owner is looked up again when filling: filling a program moves its members
+    };
+    std::vector<Fill> fills;
+    for (auto& [name, program] : programs.items()) {
+        if (!program.is_object() || (only && name != *only)) continue;
+        for (const char* stage : {"vs", "fs"}) {
+            const std::string from = std::string(stage) + "From";
+            auto ref = program.find(from);
+            if (ref == program.end()) continue;
+            auto bad = [&](const std::string& what) {
+                return make_error("the program '" + name + "' of the shader of material '" + materialPath +
+                                      "' is malformed: " + what,
+                                  kReexportHint);
+            };
+            if (!ref->is_string()) return bad("\"" + from + "\" must be the name of a program");
+            if (program.contains(stage)) return bad("it has both \"" + std::string(stage) + "\" and \"" + from + "\"");
+            const std::string target = ref->get<std::string>();
+            auto it = programs.find(target);
+            const std::string* text = it != programs.end() && it->is_object() ? str_of(*it, stage) : nullptr;
+            if (!text)
+                return bad("\"" + from + "\" names '" + target + "', which is not a program with its own \"" + stage +
+                           "\"");
+            fills.push_back({&program, stage, stage[0] == 'v' ? "vsFrom" : "fsFrom", target});
+        }
+    }
+    for (const Fill& f : fills) {
+        Json& slot = (*f.program)[f.stage];  // may move the members of this program, never those of the owner
+        slot = *str_of(programs.at(f.target), f.stage);
+        f.program->erase(f.from);
+    }
+    return {};
+}
+
 Result<void> Assets::build_material_checked(MaterialAsset& m) {
     auto doc = load_json_file(m.path);
     if (!doc.ok())
@@ -740,20 +798,9 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
     }
     // The twin: from the compiler of the editor / `factoria`, else from the file an export wrote.
     const std::string dialect = backend_dialect(gpu_.device().info());
-    Json twin;
-    if (shaderCompiler_) {
-        auto r = shaderCompiler_(m.path, dialect);
-        if (!r.ok()) return make_error(r.error().message, r.error().hint);
-        twin = std::move(*r);
-    } else {
-        const std::string file = m.path + "." + dialect + ".shader";
-        if (!fs::exists(file))
-            return make_error("material '" + m.path + "' has no compiled shader: '" + file + "' does not exist",
-                              kReexportHint);
-        auto r = load_json_file(file);
-        if (!r.ok()) return make_error("shader '" + file + "' could not be read: " + r.error().message, kReexportHint);
-        twin = std::move(*r);
-    }
+    auto twinRead = read_material_twin(m.path, dialect);
+    if (!twinRead.ok()) return twinRead.error();
+    Json twin = std::move(*twinRead);
     if (text_of(twin, "format") != "factoria.shader/1")
         return make_error("the shader of material '" + m.path + "' has format '" + text_of(twin, "format") +
                               "', expected 'factoria.shader/1'",
@@ -904,6 +951,23 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
     const std::vector<const char*>& names = material_program_names(kind);
     MaterialProgram programs[kMaxMaterialPrograms];
     auto programsJson = twin.find("programs");
+    // The morph target variants (M108.1, mesh_morph.glsl: "<program>_morph") of a mesh material's programs are not kept: only which ones the twin
+    // has, and a fingerprint of it, so Assets::morph_program can read the twin again at the first draw of a morphed mesh that needs one and make
+    // the program then (a game without morph targets never compiles them, and holds none of their text). A twin without them has none: the parts
+    // keep their base shape (the draw says so once). The twin text of them goes now, so the stages that share text with a base program are not
+    // copied for nothing.
+    unsigned morphHave = 0;
+    const std::uint64_t morphKey = twin_fingerprint(twin);
+    for (int i = 0; kind == MaterialKind::Mesh && !full && i < int(names.size()); ++i) {
+        const std::string name = std::string(names[i]) + "_morph";
+        if (programsJson == twin.end() || !programsJson->is_object() || !programsJson->contains(name)) continue;
+        if (morph_program_slot(i) <= kProgPrepassSkinMorph) morphHave |= 1u << (morph_program_slot(i) - kProgMeshMorph);
+        programsJson->erase(name);
+    }
+    if (programsJson != twin.end()) {
+        auto expanded = expand_twin_stage_refs(*programsJson, m.path);
+        if (!expanded.ok()) return expanded.error();
+    }
     std::vector<MaterialPassState> passes;
     FullShadow shadowMode = FullShadow::Depth;
     bool prepassOn = true;
@@ -981,9 +1045,17 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
             return made.error();
         }
     }
+    for (int i = 0; i < int(names.size());
+         ++i)  // a variant of a base program that was not made (a broken optional one) is of no use
+        if (kind == MaterialKind::Mesh && !full && i <= kProgPrepassSkin && !programs[i].shader.id &&
+            morph_program_slot(i) <= kProgPrepassSkinMorph)
+            morphHave &= ~(1u << (morph_program_slot(i) - kProgMeshMorph));
     for (MaterialProgram& old : m.programs)
         if (old.shader.id) gpu_.destroy_shader(old.shader);
     std::copy(std::begin(programs), std::end(programs), std::begin(m.programs));
+    m.morphHave = kind == MaterialKind::Mesh && !full ? morphHave : 0;
+    m.morphKey = morphKey;
+    m.morphTried = 0;
     m.kind = kind;
     m.lighting = lighting;
     m.alphaMode = alphaMode;
@@ -1011,6 +1083,63 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
     m.images = std::move(images);
     std::copy(std::begin(workgroup), std::end(workgroup), std::begin(m.workgroup));
     return {};
+}
+
+std::size_t Assets::morph_twin_bytes() const {
+    std::size_t bytes = 0;
+    for (const auto& [path, m] : materials_)
+        if (m) bytes += sizeof(m->morphHave) + sizeof(m->morphKey);
+    return bytes;
+}
+
+const MaterialProgram* Assets::morph_program(MaterialAsset& m, int slot) {
+    if (slot < kProgMeshMorph || slot > kProgPrepassSkinMorph) return nullptr;
+    MaterialProgram& program = m.programs[slot];
+    if (program.shader.id) return &program;  // made before, or the engine's clip material (renderer_clip.cpp)
+    const unsigned bit = 1u << (slot - kProgMeshMorph);
+    if ((m.morphHave & bit) == 0 || (m.morphTried & bit) != 0 || !gpu_.has_device()) return nullptr;
+    m.morphTried |= bit;  // a driver that rejects it is told once, not asked every frame
+    const std::string name = std::string(material_program_names(MaterialKind::Mesh)[slot - kProgMeshMorph]) + "_morph";
+    auto fail = [&](const std::string& why) -> const MaterialProgram* {
+        FA_WARN("render",
+                "the morph target program '{}' of material '{}' could not be made: the meshes with morph targets keep "
+                "their base shape where this program draws them ({})",
+                name, m.path, why);
+        return nullptr;
+    };
+    // The twin is read again, the way the first load read it (the compiler's cache in development, the .shader file or the pack in a game).
+    auto twin = read_material_twin(m.path, backend_dialect(gpu_.device().info()));
+    if (!twin.ok()) return fail(twin.error().to_string());
+    if (twin_fingerprint(*twin) != m.morphKey)
+        return fail("the shader of the material changed after the material was loaded; it works again when the "
+                    "material reloads");
+    auto programs = twin->find("programs");
+    if (programs == twin->end() || !programs->is_object() || !programs->contains(name))
+        return fail("the shader of the material has no program '" + name + "' any more");
+    auto expanded = expand_twin_stage_refs(*programs, m.path, &name);
+    if (!expanded.ok()) return fail(expanded.error().message);
+    std::vector<std::string> textureNames;
+    for (const MaterialTextureDef& t : m.textures) textureNames.push_back(t.name);
+    Result<MaterialProgram> made =
+        make_material_program(gpu_.device(), m.path + " " + name, programs->at(name), nullptr, &textureNames);
+    if (!made.ok()) return fail(made.error().message);
+    program = *made;
+    return &program;
+}
+
+Result<Json> Assets::read_material_twin(const std::string& materialPath, const std::string& dialect) {
+    if (shaderCompiler_) {
+        auto r = shaderCompiler_(materialPath, dialect);
+        if (!r.ok()) return make_error(r.error().message, r.error().hint);
+        return std::move(*r);
+    }
+    const std::string file = materialPath + "." + dialect + ".shader";
+    if (!fs::exists(file))
+        return make_error("material '" + materialPath + "' has no compiled shader: '" + file + "' does not exist",
+                          kReexportHint);
+    auto r = load_json_file(file);
+    if (!r.ok()) return make_error("shader '" + file + "' could not be read: " + r.error().message, kReexportHint);
+    return std::move(*r);
 }
 
 void Assets::build_material(MaterialAsset& m) {
