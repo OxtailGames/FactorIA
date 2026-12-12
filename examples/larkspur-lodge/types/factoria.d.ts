@@ -3747,6 +3747,266 @@ declare module "factoria" {
   }
 
   /**
+   * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
+   * @since 0.57.0
+   */
+  export type DataRow = { [column: string]: any };
+
+  /**
+   * The row type of every data table of the project, by table name: `data.table("items")` returns rows of DataTableRows["items"]. Empty here: `factoria api --dts --project .` (also `factoria validate --fix-types` and a new project) writes one typed entry per table of the project into the game's types/factoria.d.ts, sorted by name, so a game declares nothing itself; a hand-written `declare module "factoria" { interface DataTableRows { items: ... } }` for a table the project has is a redeclaration error (TS2717): remove it. A table that does not parse is skipped there with a comment; without an entry a row is DataRow.
+   * @since 0.57.0
+   */
+  export interface DataTableRows {
+  }
+
+  /**
+   * What DataTable.query takes.
+   * @since 0.57.0
+   */
+  export interface DataQueryOptions {
+    /**
+     * A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4: `price > 50 and rarity != "common"`. A column of a `row` column's table is `weapon.damage`. Default: every row.
+     * @since 0.57.0
+     */
+    where?: string;
+    /**
+     * A column name, or a list of them; a leading - sorts descending ("-price"). The order of the file breaks ties.
+     * @since 0.57.0
+     */
+    sort?: string | string[];
+    /**
+     * At most this many rows.
+     * @since 0.57.0
+     */
+    limit?: number;
+  }
+
+  /**
+   * One table of the project as data.tables() lists it.
+   * @since 0.57.0
+   */
+  export interface DataTableInfo {
+    /**
+     * The table's name, the argument of data.table().
+     * @since 0.57.0
+     */
+    name: string;
+    /**
+     * The project path of the *.table.json file.
+     * @since 0.57.0
+     */
+    path: string;
+    /**
+     * What the table holds (its `doc`).
+     * @since 0.57.0
+     */
+    doc?: string;
+    /**
+     * How many rows it has. Missing when the file cannot be read.
+     * @since 0.57.0
+     */
+    rows?: number;
+    /**
+     * The columns in order, with their types (id, text, int, number, bool, enum, color, asset, row, list, computed).
+     * @since 0.57.0
+     */
+    columns?: { name: string; type: string }[];
+    /**
+     * Why the file could not be read (the last good version is still served when there was one).
+     * @since 0.57.0
+     */
+    error?: string;
+  }
+
+  /**
+   * One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through a command: in code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. A packaged or Android game reads its tables from the pack or the APK, which never change: there is no reload there. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as "#rrggbb".
+   * @since 0.57.0
+   */
+  export interface DataTable<Row extends DataRow = DataRow> {
+    /**
+     * The table's name.
+     * @since 0.57.0
+     */
+    readonly name: string;
+    /**
+     * How many rows the table has now (reads the list of ids: keep it out of per-frame code on a big table).
+     * @since 0.57.0
+     */
+    readonly count: number;
+    /**
+     * The row with that id, or null. Text of `localized` columns is in the current language (i18n.language), as far as the string tables have it.
+     * @since 0.57.0
+     */
+    get(id: string): Row | null;
+    /**
+     * Whether a row has that id.
+     * @since 0.57.0
+     */
+    has(id: string): boolean;
+    /**
+     * Every row id, in file order.
+     * @since 0.57.0
+     */
+    ids(): string[];
+    /**
+     * Every row, in file order. Sends the whole table: for a big table in per-frame code use `query({ where, limit })`.
+     * @since 0.57.0
+     */
+    rows(): Row[];
+    /**
+     * The first row whose column equals the value (lists and other objects are compared by their content; text of `localized` columns is compared as the file has it, in the default language, like `where` and `sort`), or null. Reads every row: for a big table in per-frame code use `query({ where, limit: 1 })`. A column the table does not have throws with "did you mean".
+     * @since 0.57.0
+     */
+    find(column: string, value: any): Row | null;
+    /**
+     * The rows for which the condition is true: `items.where("price > 50 and rarity != 'common'")`. A column that does not exist throws with "did you mean"; a condition that cannot be read for a row (a division by zero, a row column that points nowhere) throws naming the row.
+     * @since 0.57.0
+     */
+    where(expr: string): Row[];
+    /**
+     * Rows filtered by `where`, sorted by `sort` and cut to `limit`: `items.query({ where: "price > 50", sort: "-price", limit: 3 })`.
+     * @since 0.57.0
+     */
+    query(options?: DataQueryOptions): Row[];
+    /**
+     * Every value of one column, in row order. A column the table does not have throws with "did you mean".
+     * @since 0.57.0
+     */
+    column<C extends keyof Row & string>(name: C): Row[C][];
+  }
+
+  /**
+   * The data tables of the project (*.table.json under assets/, docs/DATA_TABLES.md): typed rows read by name. The same as the data.get, data.query and data.list commands. When a table is edited on disk the game reads it again and sends the game event "data.reloaded" {table, path}; a version with an error keeps the old rows and logs the problem.
+   * @since 0.57.0
+   */
+  export interface DataAPI {
+    /**
+     * A handle on the table called `name` (its file's name, `items` for assets/data/items.table.json, or the `name` inside it). Throws, listing the tables with "did you mean", when there is none, and names both files when two tables have that name.
+     * @since 0.57.0
+     */
+    table<K extends string>(name: K): DataTable<K extends keyof DataTableRows ? DataTableRows[K] : DataRow>;
+    /**
+     * One row (an object), or with `column` one cell: `data.get("items", "sword", "price")`. Throws with "did you mean" for a table, row or column that does not exist; DataTable.get answers null for a missing row instead.
+     * @since 0.57.0
+     */
+    get(table: string, row: string, column?: string): any;
+    /**
+     * Every table of the project with its file, row count and columns, in the order of the files.
+     * @since 0.57.0
+     */
+    tables(): DataTableInfo[];
+  }
+
+  /**
+   * What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, "Playing a conversation").
+   * @since 0.57.0
+   */
+  export interface DialogueState {
+    /**
+     * The entity's id.
+     * @since 0.57.0
+     */
+    id: string;
+    /**
+     * The document the runner plays.
+     * @since 0.57.0
+     */
+    file: string;
+    /**
+     * What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended).
+     * @since 0.57.0
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * The node it is in.
+     * @since 0.57.0
+     */
+    node: string;
+    /**
+     * The id of the line it shows.
+     * @since 0.57.0
+     */
+    lineId: string;
+    /**
+     * The line shown while state is "line": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist.
+     * @since 0.57.0
+     */
+    line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string };
+    /**
+     * The options shown while state is "choices", the disabled ones too (`reason` says why). Evaluated again against the variables on every call.
+     * @since 0.57.0
+     */
+    choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[];
+    /**
+     * The conversation's variables.
+     * @since 0.57.0
+     */
+    variables: Record<string, number | string | boolean>;
+    /**
+     * How many times each node was entered.
+     * @since 0.57.0
+     */
+    visits: Record<string, number>;
+    /**
+     * The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand.
+     * @since 0.57.0
+     */
+    chosen: unknown;
+  }
+
+  /**
+   * Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events ("started", "node", "line", "tag", "choices", "chosen", "call", "ended") are the game events "dialogue.<name>" of world.on; they reach scripts in the step after the call.
+   * @since 0.57.0
+   */
+  export interface DialogueAPI {
+    /**
+     * Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file }).
+     * @since 0.57.0
+     */
+    start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState;
+    /**
+     * Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs.
+     * @since 0.57.0
+     */
+    advance(entity?: Entity | string): DialogueState;
+    /**
+     * Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason.
+     * @since 0.57.0
+     */
+    choose(choice: number | string, entity?: Entity | string): DialogueState;
+    /**
+     * Ends the conversation where it is, with the event "ended" {reason: "stopped"}. Its variables stay.
+     * @since 0.57.0
+     */
+    stop(entity?: Entity | string): DialogueState;
+    /**
+     * What the conversation shows now. A game loaded mid-conversation draws its box from this.
+     * @since 0.57.0
+     */
+    state(entity?: Entity | string): DialogueState;
+    /**
+     * Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`.
+     * @since 0.57.0
+     */
+    set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState;
+    /**
+     * The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene).
+     * @since 0.57.0
+     */
+    snapshot(entity?: Entity | string): object;
+    /**
+     * Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`).
+     * @since 0.57.0
+     */
+    resume(state: object, entity?: Entity | string): DialogueState;
+    /**
+     * Listens to the game event "dialogue.<name>" (the data is in docs/DIALOGUE.md, "Playing a conversation": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion.
+     * @since 0.57.0
+     */
+    on(name: "started" | "node" | "line" | "tag" | "choices" | "chosen" | "call" | "ended", fn: (data: any, source?: Entity | null) => void): () => void;
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -5626,6 +5886,18 @@ declare module "factoria" {
   export const timeline: TimelineAPI;
 
   /**
+   * The data tables of the project (*.table.json): typed rows read by name, with queries.
+   * @since 0.57.0
+   */
+  export const data: DataAPI;
+
+  /**
+   * Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner.
+   * @since 0.57.0
+   */
+  export const dialogue: DialogueAPI;
+
+  /**
    * Game UI events and focus, text measurement.
    */
   export const ui: UIAPI;
@@ -5896,6 +6168,46 @@ declare module "factoria" {
      * @since 0.16.0
      */
     terrainAt(col: number, row: number): string | null;
+    /**
+     * Writes a list of cells in one step (a brush stroke), in order, in place: the same write as setTile, so 2D physics, navigation and the tile rules see it. `tile` is a tileset index plus optional flip bits (-1 = empty), or on layer "logic" the logic value 0..65535. Cells outside the map are skipped and counted in `outside`; an invalid value throws and writes nothing. Returns `changed` (cells that got another value), `outside` and `previous` (the old value of each changed cell: pass it to setTiles again, with the same layer, to undo exactly). Example: `map.tilemap.setTiles([{ col: 1, row: 2, tile: 5 }, [2, 2, 5]])`.
+     * @since 0.56.0
+     */
+    setTiles(cells: ({ col: number; row: number; tile: number } | [number, number, number])[], options?: { layer?: "tiles" | "logic" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] };
+    /**
+     * Sets a rectangle (`region.rect`, clipped to the map) or the connected region around a cell (`region.flood`: every cell with the same value as the start cell, joined by edges, or by corners too with `diagonal`) to `value` (a tile index plus flip bits, -1 = empty; on layer "logic" 0..65535). Give one of rect and flood. A flood over 4,000,000 cells throws and writes nothing. Returns the same as setTiles. Example: `map.tilemap.fill(3, { flood: { col: 4, row: 4 } })`.
+     * @since 0.56.0
+     */
+    fill(value: number, region: { rect?: { col: number; row: number; w: number; h: number }; flood?: { col: number; row: number; diagonal?: boolean } }, options?: { layer?: "tiles" | "logic" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] };
+    /**
+     * Writes a block with its top-left corner at (col, row). A -1 in the block leaves that cell as it is. The block is turned `rotate` degrees clockwise, then mirrored by flipX / flipY; on the tiles layer each tile's own flip bits are turned with it, so the stamp looks like the same picture turned (a 90 degree turn swaps w and h). Cells outside the map are clipped and counted in `outside`. Returns the same as setTiles. Example: `map.tilemap.stamp(10, 4, map.tilemap.copy({ col: 0, row: 0, w: 3, h: 3 }), { flipX: true })`.
+     * @since 0.56.0
+     */
+    stamp(col: number, row: number, block: { w: number; h: number; tiles: number[] }, options?: { flipX?: boolean; flipY?: boolean; rotate?: 0 | 90 | 180 | 270; layer?: "tiles" | "logic" }): { id: string; layer: string; changed: number; outside: number; previous: { col: number; row: number; tile: number }[] };
+    /**
+     * Reads a rectangle as a block {w, h, tiles} (row-major, row 0 first, flip bits kept) that stamp() takes. Cells outside the map read as -1 (tiles) or 0 (logic). Note a -1 in a block is left alone when stamped, so empty cells of a copy do not clear their target.
+     * @since 0.56.0
+     */
+    copy(rect: { col: number; row: number; w: number; h: number }, options?: { layer?: "tiles" | "logic" }): { w: number; h: number; tiles: number[] };
+    /**
+     * Dresses the map from its logic layer: evaluates Tilemap.rules over `rect` (clipped to the map; default the whole map) and rewrites every cell of it on each output layer (this Tilemap and the child or sibling Tilemaps the rules name as `target`); a cell no rule writes becomes empty. With `auto` rules the engine does this around every logic edit by itself (each fixed step, before physics), so call it to dress a map once or after changing the rules. Throws, writing nothing, when the rules do not parse, the tiles or logic are not width x height cells or a target is no child or sibling Tilemap. `outputs[i].previous` is the old tile of every changed cell: pass it to setTiles on the entity `outputs[i].id` to undo. Example: `map.tilemap.setLogic(3, 4, 2); map.tilemap.applyRules({ col: 0, row: 0, w: 8, h: 8 })`.
+     * @since 0.56.0
+     */
+    applyRules(rect?: { col: number; row: number; w: number; h: number }): { id: string; region: { col: number; row: number; w: number; h: number }; changed: number; outputs: { target: string; id: string; changed: number; previous: { col: number; row: number; tile: number }[]; changes: { col: number; row: number; from: number; to: number }[]; changesTruncated: boolean }[] };
+    /**
+     * Checks Tilemap.rules without writing anything: the shape problems of the rules (unknown key or value name with did-you-mean, a pattern that is not N x N, ...) and, when they parse, what the map shows: a target that is no child or sibling Tilemap, a tile outside the tileset, a stamp anchor outside the stamp, a pattern that asks for a value no cell holds, a rule an earlier stop rule hides, a rule that matches no cell yet. `pointer` is relative to the component ("/rules/rules/3/pattern/1") and `rule` the rule's name; `semantic` is false when only the shape checks ran.
+     * @since 0.56.0
+     */
+    checkRules(): { id: string; ok: boolean; errors: number; warnings: number; semantic: boolean; issues: { severity: "error" | "warning"; pointer: string; rule?: string; message: string; hint?: string }[] };
+    /**
+     * The logic value (0..65535) at column col, row row of the logic layer (Tilemap.logic); 0 when the map has no logic layer or the cell is outside the map.
+     * @since 0.56.0
+     */
+    logicAt(col: number, row: number): number;
+    /**
+     * Writes one logic value (0..65535; the first non-zero write creates the layer). Throws an Error naming the map size when the cell is outside the map or the value is not a whole number 0..65535. Counted like setTile, so the tile rules re-evaluate around it.
+     * @since 0.56.0
+     */
+    setLogic(col: number, row: number, value: number): void;
     /**
      * Map width in tiles.
      * @since 0.3.0
@@ -7702,11 +8014,11 @@ declare module "factoria" {
      */
     spacing: number;
     /**
-     * Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size from the rows.
+     * Map width in tiles: the length of one row of the flat tiles array (drawing and collision both use it). Not needed when a scene or prefab file writes tiles as an array of rows: the loader takes the size from the rows. Each side is at most 65536, and width*height at most 16,777,216 cells (the longest array a component can hold): a bigger map is refused by the editing commands and reported by the scene load.
      */
     width: number;
     /**
-     * Map height in tiles: the number of rows of the flat tiles array. Not needed when a scene or prefab file writes tiles as an array of rows.
+     * Map height in tiles: the number of rows of the flat tiles array. Not needed when a scene or prefab file writes tiles as an array of rows. Each side is at most 65536, and width*height at most 16,777,216 cells.
      */
     height: number;
     /**
@@ -7723,6 +8035,27 @@ declare module "factoria" {
      * @since 0.16.0
      */
     terrains: any;
+    /**
+     * Logic layer: ONE flat array of width*height integers with the same size and row order as `tiles` (row-major, row 0 at the TOP), or an array of rows in a scene or prefab file (the loader flattens it; the file is saved flat). 0 = empty; 1..65535 = a meaning you choose (1 ground, 2 wall, 3 water...; `rules.values` can name them). It draws nothing and collides with nothing: it is the data the `rules` read to choose tiles. Empty array (the default) = no logic layer. Stored as an Int32Array in scripts (a COPY, like `tiles`). A value outside 0..65535 or an array of another size than `tiles` is reported when the scene loads. Single cells are written with the tilemap editing commands, which count the change. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.56.0
+     */
+    get logic(): Int32Array;
+    set logic(value: Int32Array | readonly number[]);
+    /**
+     * Rule layers (empty object = none): dress cells of tilemaps from the integers of `logic`. {"values": {"ground": 1, "wall": 2}, "seed": 0, "auto": true, "rules": [rule...]}. `values` names logic values (optional: patterns may use numbers); `seed` mixes with each rule's seed; `auto` true (the default) re-evaluates around logic edits at run time and in the editor. A rule is {"name": "wall top" (required, unique in this Tilemap), "target": "" (the NAME of the Tilemap entity the rule writes: "" = this one, else a sibling or a child of this entity), "pattern": ["* wall *", "* wall *", "* !wall *"] (N rows of N space-separated tokens, N odd, 1 to 7; the centre token is the cell being dressed; a token is a value name or number, "*" any, "!x" not x, "." empty (0), "!." not empty; cells outside the map read as empty), "tiles": [12, 13] (candidate tiles, flip bits allowed, one is picked per cell) with optional "weights": [3, 1] (same length) OR "stamp": {"w": 2, "h": 3, "tiles": [w*h tile values, -1 = leave the cell]} with "anchor": [x, y] (the cell of the stamp put on the matched cell, default [0, 0]), "chance": 1.0 (0..1, decided deterministically per seed, rule seed, column and row), "seed": 0, "mirrorX" / "mirrorY": false (also match the pattern mirrored; the written tile gets the flip bit), "offset": [0, 0] (write at the matched cell plus this many cells, -256..256), "every": [1, 1] with "everyOffset": [0, 0] (only cells where (col - ox) % ex == 0 and (row - oy) % ey == 0), "stop": true (the first matching rule wins for that cell; false = keep looking)}. Rules are tried in order for every cell. A Tilemap that any rule writes is an OUTPUT layer: evaluating a region rewrites every cell of it, and the cells no rule writes become empty (-1), so a hand edit of an output layer lasts until the next evaluation around it. At most 4096 rules. Problems are reported when the scene loads, with the JSON pointer of the entry. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.56.0
+     */
+    rules: any;
+    /**
+     * Animated tiles: [{"tile": 5, "frames": [{"tile": 5, "ms": 100}, {"tile": 6, "ms": 100}]}]. A cell whose tile index (flip bits removed) is `tile` shows the frame the engine clock says, keeping the cell's own flip bits; the tiles array itself never changes. `tile` and every frame `tile` are plain tileset indices; `ms` is how long the frame shows, in milliseconds (above 0); the frames repeat in a loop. At most one entry per tile, 1024 frames per entry and 65536 frames in all. What blocks light stays the cell's OWN tile (solidTiles, so Light2D shadows and physics do not flicker with the frames); the picture drawn, and the 2D GI emission and occluder pictures, use the frame. Empty array (the default) = no tile animates. The renderer compares this list with the one its table was built from every frame, so list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is skipped. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.56.0
+     */
+    tileAnimations: any;
+    /**
+     * Collision shapes of single tiles: [{"tile": 7, "shapes": [{"rect": [x, y, w, h]}, {"polygon": [[x, y], ...]}]}]. Units are tile pixels (the same as tileSize), origin at the TOP-LEFT of the tile, +y down; the shapes turn with the cell's flip bits. A tile listed here collides with its shapes instead of the whole cell (also when it is in `solidTiles` too); `solidTiles` keeps meaning the whole cell. 2D physics builds them on orthogonal maps (an isometric map ignores them); a concave polygon is cut into convex pieces, and one with no area or whose edges cross is left out with a warning in the log. Navigation (`nav.findTilePath`) does not read them: list the tile in `solidTiles` as well to make it block paths. A rect has w > 0 and h > 0; a polygon has 3 to 64 points. At most one entry per tile. Empty array (the default) = no custom shapes. Physics compares a hash of this list with the last one every fixed step to notice a change, so a very long list costs a little per step. Problems are reported when the scene loads. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.56.0
+     */
+    tileShapes: any;
     /**
      * Tint multiplied with the tileset.
      */
@@ -11664,6 +11997,64 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
+   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
+   * 
+   * Category: UI
+   * @since 0.57.0
+   */
+  export interface DialogueRunnerComponent {
+    /**
+     * Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. (asset path: dialogue)
+     * @since 0.57.0
+     */
+    file: string;
+    /**
+     * Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes.
+     * @since 0.57.0
+     */
+    startNode: string;
+    /**
+     * True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`.
+     * @since 0.57.0
+     */
+    autostart: boolean;
+    /**
+     * Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands.
+     * @since 0.57.0
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * Runtime: the node the conversation is in now; empty while idle.
+     * @since 0.57.0
+     */
+    node: string;
+    /**
+     * Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none.
+     * @since 0.57.0
+     */
+    lineId: string;
+    /**
+     * Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    cursor: any;
+    /**
+     * Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number | text | bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    variables: any;
+    /**
+     * Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    visits: any;
+    /**
+     * Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    chosen: any;
+  }
+  /**
    * A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. The camera is rendered into an image of the size of the rectangle (its aspect follows it; Camera.viewport is ignored) before the frame's UI is drawn, then that image is drawn in the rectangle. Give the camera primary = false, or it also draws in the main view; the camera and the widget must both be active. The background is drawn at `layer`, the picture at `layer` + 1: a widget meant to sit over the picture needs a layer of at least `layer` + 2. Camera.lighting = "studio" lights it with its own key, fill and rim lights, wherever it stands. bloom and colorFilter of the camera's PostProcess are ignored (the frame has one set of post effects). A pointer press, drag, release and the wheel over it are the game event `ui.viewPointer` ({id, phase, x, y, u, v, dx, dy, wheel}; `ui.on("viewPointer", fn)` in scripts) so a script can turn what it shows. It is a widget for hit-testing (it blocks clicks to the world below it) but is not focusable. Costs one more render pass per view per frame, and the image per view: keep it as small as the picture needs (see `resolution`). Defaults: 320 x 240, no background colour.
    * 
    * Category: UI
@@ -13380,6 +13771,7 @@ declare module "factoria" {
     Video: VideoComponent;
     Vfx: VfxComponent;
     Timeline: TimelineComponent;
+    DialogueRunner: DialogueRunnerComponent;
     CameraView: CameraViewComponent;
     Chart: ChartComponent;
     Script: ScriptComponent;
@@ -13417,7 +13809,7 @@ declare module "factoria" {
     IK2D: { target?: EntityLike; chainLength?: number; bend?: "positive" | "negative"; weight?: number; solver?: "twoBone" | "ccd"; groundMask?: number; groundReach?: number; groundOffset?: number; groundRest?: number };
     Shape2D: { shape?: "rectangle" | "circle" | "line" | "triangle" | "diamond" | "polygon" | "star"; size?: Vec2Like; color?: ColorLike; filled?: boolean; thickness?: number; layer?: number; space?: "world" | "screen"; pivot?: Vec2Like; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; sides?: number; points?: number; innerRadius?: number; lit?: boolean; lightLayers?: number; cornerRadius?: number; softness?: number; gradient?: "none" | "linear" | "radial"; color2?: ColorLike; gradientAngle?: number; gradientStops?: any; gradientEase?: "linear" | "smoothstep" | "quadIn" | "quadOut" | "quadInOut" | "cubicIn" | "cubicOut" | "cubicInOut" | "quartIn" | "quartOut" | "quartInOut" | "quintIn" | "quintOut" | "quintInOut" | "sineIn" | "sineOut" | "sineInOut" | "expoIn" | "expoOut" | "expoInOut" | "circIn" | "circOut" | "circInOut"; material?: string; materialParams?: any };
     Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
-    Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
+    Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
@@ -13455,6 +13847,7 @@ declare module "factoria" {
     Video: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; path?: string; autoplay?: boolean; loop?: boolean; volume?: number; bus?: string; fit?: "contain" | "cover" | "stretch"; tint?: ColorLike; playing?: boolean; time?: number };
     Vfx: { effect?: string; autoplay?: boolean; playing?: boolean; loop?: boolean; autoDestroy?: boolean; speed?: number; time?: number };
     Timeline: { path?: string; autoplay?: boolean; loop?: boolean; speed?: number; playing?: boolean; time?: number };
+    DialogueRunner: { file?: string; startNode?: string; autostart?: boolean; state?: "idle" | "line" | "choices" | "ended"; node?: string; lineId?: string; cursor?: any; variables?: any; visits?: any; chosen?: any };
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };

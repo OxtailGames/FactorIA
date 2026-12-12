@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/table.schema.json",
+  "title": "FactorIA data table (*.table.json)",
+  "description": "A typed table of game data (items, enemies, recipes, loot, tuning): a `columns` schema and the `rows`. Errors name the file and the JSON pointer; the parser also checks what a schema cannot say (the first column is the one `id` column, unique ids, every cell against its column, computed expressions). docs/DATA_TABLES.md explains the format.",
+  "type": "object",
+  "required": ["format", "columns"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "description": "Optional schema reference for editors." },
+    "format": { "const": 1, "description": "File format version. Always 1." },
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "The table's name, the first argument of fa.data.table(\"name\"). Default: the file's name without .table.json." },
+    "doc": { "type": "string", "description": "What the table holds." },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "description": "The schema: 1 to 64 columns. The first is the `id` column.",
+      "items": { "$ref": "#/$defs/column" }
+    },
+    "rows": {
+      "type": "array",
+      "maxItems": 20000,
+      "description": "The data: up to 20000 rows, each an object of column name to value. A missing cell takes the column's default.",
+      "items": { "type": "object" }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "description": "The kind of the entries of a list column.",
+      "properties": {
+        "type": { "enum": ["text", "int", "number", "bool", "enum", "color", "asset", "row"] },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "values": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "assetType": { "$ref": "#/$defs/assetType" },
+        "table": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+      }
+    },
+    "assetType": { "enum": ["texture", "audio", "mesh", "scene", "prefab", "material", "font", "script", "dialogue", "table", "any"] },
+    "column": {
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "not": { "enum": ["and", "or", "not", "true", "false"] }, "description": "Letters, digits and `_`, unique in the table." },
+        "type": { "enum": ["id", "text", "int", "number", "bool", "enum", "color", "asset", "row", "list", "computed"], "description": "The kind of value." },
+        "doc": { "type": "string", "description": "What the column means." },
+        "required": { "type": "boolean", "description": "A row must give a value (default false)." },
+        "default": { "description": "The value of a missing cell." },
+        "unique": { "type": "boolean", "description": "No two rows have the same value." },
+        "localized": { "type": "boolean", "description": "text and list of text: read through the locale (key data.<table>.<id>.<column>)." },
+        "min": { "type": "number", "description": "int, number: the least value." },
+        "max": { "type": "number", "description": "int, number: the greatest value." },
+        "values": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "enum: the allowed values." },
+        "assetType": { "$ref": "#/$defs/assetType", "description": "asset: the kind of file (default any)." },
+        "table": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "row: the table whose ids the cell holds." },
+        "of": { "$ref": "#/$defs/entry", "description": "list: the kind of the entries." },
+        "expr": { "type": "string", "maxLength": 4000, "description": "computed: the expression over the row's columns." },
+        "result": { "enum": ["number", "text", "bool"], "description": "computed: the kind of the value." }
+      }
+    }
+  }
+}

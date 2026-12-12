@@ -308,3 +308,143 @@ number (volume, pan, a repeat) is one edit when the mouse is released, not one p
 **Autotest.** Section M3 of `fa_editor_autotest` opens a layered song, draws a note by dragging on the roll, moves it, deletes it with a right click and walks
 Undo and Redo through the editor's stack, clicks a snare into the drum grid, raises a section's repeat and mutes a track in the mixer (each one undo step), plays and
 checks that the playhead moves, fades the top layer in and out with the Intense and Calm buttons, loops a section, and saves (the mix and the stems exist).
+
+## Table panel
+
+View > Table (a tab next to Animation or Console, the first time) shows one `*.table.json` ([DATA_TABLES.md](../DATA_TABLES.md)) as a grid.
+A double click on a table in the Project panel opens it; the file box of the toolbar lists every table of the project. The
+header row and the id column stay in place while the grid scrolls, and only the rows on screen are drawn, so a table of 20000
+rows scrolls like a small one. The panel reads the file again when it changes on disk; your selection, filter and sort stay.
+
+**Editing.** Each cell has the editor of its column's type: a number or integer field (dragged or typed, kept inside `min`
+and `max`), a checkbox, a combo for an enum, a colour picker with its hex text, a text box (a column with `localized` shows an `L` and
+says which localization key the cell uses), an asset box that takes a file dragged from the Project panel and has a combo of the
+project's files of that type, a searchable combo of the ids of the referenced table for a `row` column, and a button that
+opens a list with its entries, **Add entry**, **Apply** and **Cancel**. A computed column is read-only. A number is written when you
+leave the field or press Enter, a colour when you let the mouse go, Escape takes the edit back. Every edit runs a `data.*`
+command (`data.set`, `data.add`, `data.remove`, `data.rename_row`, `data.import_csv`, `data.export_csv`) and one editing action is
+one step of the editor's Undo and Redo (it runs `data.restore` with the text the command returned); typing in one cell several times
+in a row is one step. When a command refuses (a value outside the column's range, an id that exists), the message and the hint of
+the command are shown above the grid and nothing is written. When **Remove** is refused because other tables point at the row,
+the list of those cells is shown with **Do it anyway**, which runs the command again with `force`.
+
+**Toolbar.** **Add row** (a new id that is not taken, selected at once), **Remove** (the selected rows), **Rename** (one row's id;
+the cells of other tables that point at it follow, a double click on an id does the same), **Bulk set** (one column to one value or
+cleared, for the selected rows or the cells picked with Alt+click, Alt+Shift+click extends; one undo step), **CSV** (import by
+replacing the rows or merging by id, or export; the path starts as the table's own with `.csv`, **Browse...** picks another), a
+filter box (text over every cell, case ignored), **Problems only**, **Reset view** (sort and filters) and **Details**, which shows
+the side pane. Click an id to select its row, Ctrl or Cmd click toggles it, Shift click selects a range, Ctrl+A selects the rows shown.
+
+**Sort and filter.** A click on a header sorts ascending, a second click descending, a third clicks the file's order back; the
+header's right-click menu also has the sort entries and a filter on the values of that column. Sort and filters change only what
+the grid shows, never the file.
+
+**Problems.** The panel marks the cells `data.check` finds wrong (a red outline for an error, an orange one for a warning; hover for
+the message and the fix) and, when the table has computed columns, shows their values from `data.query`. The Details pane's
+**Problems** tab lists them; a click goes to the cell. If one computed cell fails, the others still show their value and the bad
+one shows its error.
+
+**Used by.** The Details pane's **Used by** tab lists the files of the project that refer to the table (tables with a `row` column
+that points at it, scenes, scripts and other files the project graph links to it). The scan runs in the background from the
+project graph, **Refresh** runs it again.
+
+**Column menu.** A right click on a header opens the menu (it opens when the button is let go). Besides the sort and the filter of that
+column it has **Add column...** (`data.add_column`, the new column goes after the one you clicked; you write its JSON), **Rename
+column...** (`data.rename_column`: the rows, the expressions that read the column and the translation keys follow), **Edit
+column...** (`data.set_column`), **Move left** and **Move right** (`data.move_column`; the id column stays first) and **Remove
+column...** (`data.remove_column`, after a question). **Edit column...** sends only what you changed, except when you change the
+`type`: the engine then keeps only the name, doc, required, unique and localized settings of the old column, so the panel sends
+every setting of the new JSON (the name is changed with Rename) and the option to convert the cells that convert without loss
+applies. An item whose command is not registered in this build is greyed out and its tooltip says so.
+
+The check before a removal is made by the engine, not by the panel: `data.remove_column` looks only at computed columns that read
+the column (no scripts, no scenes). When another table's computed column reads it, the command refuses and the panel shows the
+message with the list of those columns and **Do it anyway**, which repeats the command with `force`. When a computed column of the
+same table reads it, `force` cannot help (the table would not be valid): the panel shows the refusal and offers nothing. Every
+edit, the column ones too, runs after the frame has been drawn, once per frame, because the command reads the file again and
+replaces what the grid was drawing; a refusal or a success is shown in the frame after the click. When an edit is refused, the edits
+queued behind it for the same table are dropped (they were made for the state the refused one should have changed) and the message
+ends with "N edit(s) not applied."; a queued edit is also dropped when the panel is closed or collapsed, no project is open or the
+game plays before it runs. An edit in progress (a cell, the list popup) follows its row and column by name when the file is read
+again and rows move; it is dropped only when the row or the column is gone. An edit first ends a Used by scan that is still reading
+the project (Windows cannot replace a file that is open; if the scan has not stopped after 0.3 s the edit is refused with a message,
+never written), and the list is marked stale after an edit and scanned again when you look at it, but not while edits are queued
+and not until half a second after the last one, so a burst of edits never waits for a scan.
+
+While the game plays the panel shows a note instead of the grid and edits nothing: stop the game to edit.
+
+**Autotest.** Section T5 of `fa_editor_autotest` opens a table of four rows and a table that refers to it, checks the computed
+column and the mark on a missing asset, sorts by clicking the header three times, selects a row by its id, edits a cell (one undo
+step, undone and redone), tries a value outside the range (refused, the file unchanged, no step), bulk-sets two rows, filters,
+adds and removes a row with the buttons, removes a row another table points at (refused, then Do it anyway), renames a row (the
+other table follows, undo restores both files), picks a row id from the combo of a `row` cell, uses the column menu with the mouse
+(Add column then Undo, Rename column typed into its box then Undo, Move right then Undo, Edit column turning an `int` column into a
+`number` one with its range kept, Remove column refused because a computed column of the table reads it with no Do it anyway, then
+refused for a column another table's computed column reads and forced with Do it anyway, then Undo), reads Used by, and opens a table
+of 4000 rows to check that only the rows on screen are drawn. It is in the second shard.
+
+## Dialogue panel
+
+View > Dialogue opens the Dialogue panel; double-clicking a `*.dialogue` in the Project panel opens that file in it. It edits ONE dialogue at a
+time as text and as a flow graph, and plays it from any node (the format is [DIALOGUE.md](../DIALOGUE.md)). It docks next to Animation or the Console the
+first time.
+
+- **Text.** The file with the colours of its syntax (comments, `@` lines, node headers and names, speakers, `#tags`, `*` choices and their `[if ...]`
+  conditions, `-> target`, `if` / `elif` / `else` / `set` / `call` / `end`, `$variables`, `{placeholders}`, texts and numbers in expressions, escapes) and a
+  gutter with the line numbers. Typing changes an in-memory buffer; nothing is written until Save. Tab inserts four spaces (a tab character is an error
+  in a `.dialogue`). The text field's own undo (Ctrl+Z while typing) undoes typing. The colours follow the line they are on, so they are right even when the
+  file does not parse.
+- **Problems.** A few frames after you stop typing the buffer is parsed and checked again (the issues of `dialogue.check`: the parser's and the checker's,
+  errors and warnings). Each one has a zigzag under its range and a round mark in the gutter (red for an error, yellow for a warning); hover the zigzag
+  or the mark for the message and the fix. The status line counts them. Until the new parse arrives the marks are those of the last one and the status
+  line says "checking...".
+- **Side column** (when the panel is wider than about 560 pixels). **Nodes** lists the nodes of the file in order: a click puts the cursor on the
+  header line; a node with an error is red, and the node the cursor is in is highlighted. **Issues (N)** lists every issue with its line and column; a
+  click puts the cursor on it.
+- **Toolbar.** The file (a menu of the project's `*.dialogue`; changing it while the buffer has edits asks Save, Discard or Cancel), **New** (name and
+  speakers: `dialogue.create` makes `assets/dialogue/<name>.dialogue` with a start node that ends the conversation and opens it), **Save** (Ctrl+S while
+  the text has the keyboard), **Reload** (reads the file again; asks first when there are edits), **Fix ids** (`dialogue.fix_ids`: writes ` #id:...` on
+  every text that has none; it saves first, and is off while the file has errors) and **Write ids on save**.
+- **Saving.** Save runs `dialogue.restore` with the whole text, then, when Write ids on save is on and the file has no errors, `dialogue.fix_ids`: the
+  same calls the Console, the AI and MCP make. A byte-order mark and CRLF line ends the file had are written back exactly (a file that mixes LF and CRLF
+  is written with the first kind, even when you did not edit it, and the panel says so). Save and Fix ids are ONE step of the editor's own undo stack (Edit > Undo, a `$dialogue`
+  step that puts the whole file back); a typed edit is not a step of that stack until it is saved.
+- **The file changes on disk.** The panel looks at the file twice a second. With no unsaved edits it takes the new text; with edits it keeps them and
+  shows "This file changed on disk while you were editing it" with **Reload from disk** (drops your edits) and **Keep mine** (your next Save writes over
+  the file). A deleted file is noted and Save writes it again. Undoing a Save while the buffer has edits raises the same question.
+- **Views.** The toolbar's **Text | Graph | Split** buttons choose what the body shows: the text, the graph, or both side by side (the text on the
+  left, about 42%). The Nodes / Issues column only shows in Text and Graph when the panel is wider than about 560 pixels.
+- **Graph.** One box per node: its name (the start node has a START tag), the first lines of its text, how many lines and choices it has and a badge
+  with its errors and warnings (red or yellow). A link is drawn for every `-> target` jump, every choice's target and every divert, labelled with the
+  choice text or the condition it sits under; a link to a node that does not exist is red and ends in a "missing: name" stub. `-> end` is not a link. The
+  boxes are laid out in layers from the start node (a node nobody reaches goes after them). The layout is kept stable: a node keeps its cell while the text
+  changes (the key is the node name; renaming a node keeps its place), and the layout is only computed again when the parsed text changes, not every
+  frame. Wheel zooms, dragging the background pans, **Fit** shows everything, a box off screen is not drawn (500 nodes stay smooth).
+  A click on a box puts the text cursor on its node (in Graph the jump is made as soon as the text is drawn, in Split at once); selecting text in a node
+  outlines its box in gold. **Auto layout** (asks first) forgets every place you set.
+- **Places you set.** Dragging a box pins it where you drop it. Pinned places win over the automatic layout and are saved in a sidecar the panel
+  owns, `.factoria/dialogue-layout/<path of the file>.json` (`/` becomes `__`, `_` becomes `_u` and a character Windows refuses `_` and its two hex digits, so two paths never share a file; for `assets/dialogue/elder.dialogue`: `assets__dialogue__elder.dialogue.json`,
+  format `factoria.dialogue.layout/1`, node name -> x, y). It is never written into the `.dialogue` text, `.factoria/` is not versioned, and the place of a
+  node that does not exist now (commented out, renamed away) stays in the file, so it is back when the node is. A sidecar that is not valid is ignored with a note. The box's context menu has **Reset its place**.
+- **Play from this node.** The context menu of a box (**Play from this node**) and the toolbar's **Play** (the node under the text cursor, or the start
+  node) open a preview pane at the bottom of the panel. It runs a dialogue runner on the CURRENT buffer, the unsaved edits included, on a private world: no
+  game has to run, and neither the scene, the play session nor the editor's undo stack is touched. The pane shows each line (speaker, text, tags) and the
+  choices as buttons (a disabled one shows its reason); **Continue**, a choice, **Restart** (from the same node, with the variables typed before), **Stop** and
+  **Close**. The variables table (typed: number, switch, text) lists every variable declared with `@var` (the only ones a conversation can use: a `set` of an undeclared one is an error); editing one while the conversation runs
+  changes it at once (and marks it), editing one while it does not run is the value the next start begins with. The nodes the run visited are
+  outlined in green in the graph, the current one in orange and the links it took are thick and orange. The log keeps the last 400 entries. A runner
+  error (a condition that divides by zero, for example) ends the preview with its message, line and column and a **Go to line N** button that puts the
+  text cursor there. When the text changes after Play the pane says the run uses an older text; Restart plays the new one.
+
+Unsaved text is not lost silently: closing the editor asks (the "Unsaved changes" window names the dialogue and its Save and quit saves it, Discard
+and quit drops it), and so does a switch to another project or the welcome screen (Save and continue, Discard and continue, Cancel). Opening the
+file that is already open with edits keeps the edits. Ctrl+S (File > Save, which on a Mac is Cmd+S) saves the dialogue while the panel has the
+keyboard and the scene otherwise.
+
+**Autotest.** Section D3 of `fa_editor_autotest` writes a `.dialogue` with a byte-order mark and CRLF line ends and one text without an id, opens it in the
+panel (nodes in the outline, no errors), clicks the node name of a line (the cursor lands on that line and column), types a letter in front of it (the error
+mark appears on that line and column after the typing stops, nothing is written and no undo step is added), takes it back with Backspace, checks that Tab
+inserts four spaces, saves (the id is written, the bytes keep their mark and CRLF, one undo step that undo and redo reverse byte for byte), changes the
+file on disk (a clean buffer reloads; an edited one raises the question: Reload from disk takes the file's text, Keep mine keeps the edits),
+opens the open file again with edits (they stay), holds a project switch while the buffer has edits and cancels it, saves with Ctrl+S in the text (one undo step, the scene
+untouched), deletes the file (Save writes it again), saves a file that mixes LF and CRLF without an edit (one kind of line end afterwards), and makes a file with New. It also toggles Graph (a box per node, the start node marked, a link for the choice and the jump back), clicks a box (the text cursor goes to its node), drags a box (the place is saved in the sidecar and the text file is untouched), toggles Split (a click on a box puts the cursor in the text field), plays from the cursor's node, continues, chooses, changes a variable while it runs and before a Restart, stops, restarts and closes the preview, and plays a text whose condition divides by zero (the pane shows the line and **Go to line** moves the cursor).

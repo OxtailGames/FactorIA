@@ -26,6 +26,10 @@ void register_authoring_commands(Engine& engine) {
     register_timeline_authoring_commands(
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...
+    register_dialogue_authoring_commands(engine, impl);  // dialogue.check, dialogue.fix_ids, dialogue.restore
+    register_data_authoring_commands(
+        engine,
+        impl);  // data.create, data.set, data.add, data.remove, data.import_csv, data.check, ...
     // effects, meshes
     register_vfx_review_commands(engine, impl);  // vfx.check, vfx.budget, vfx.filmstrip
     register_mesh_commands(engine, impl);  // mesh.create, mesh.update, mesh.destroy, mesh.save, mesh.list, mesh.info
@@ -41,6 +45,7 @@ void register_authoring_commands(Engine& engine) {
     register_hlod_commands(engine, impl);           // world.bake_hlod, world.bake_cell_hlods
     // levels
     register_ascii_level_commands(engine, impl);
+    register_map_import_commands(engine, impl);
 }
 
 }  // namespace

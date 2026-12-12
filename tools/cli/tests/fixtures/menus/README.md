@@ -14,3 +14,6 @@ widget (and that one without a key stays as it is).
 The shop and the level's store hooks are the M12 acceptance test of the `platform` API (`docs/PLATFORM.md`): the
 catalog is `factoria.json` `"platform"`, `scripts/ui/shop.js` sells gems and "Remove ads", `scripts/store_events.js`
 pauses the game while the store overlay is open, and `tests/platform.test.js` drives all of it against the fake store.
+
+`tests/dialogue_box.test.js` (a kit file) checks the dialogue box with events the test sends; `tests/dialogue_box_real.test.js`
+plays `assets/dialogue/box.dialogue` through it with the real runner, voice clip included.

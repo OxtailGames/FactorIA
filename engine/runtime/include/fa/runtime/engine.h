@@ -345,6 +345,10 @@ public:
     bool hold_render_scale(double scale, std::string* error);
     // JSON dump of the world for AIs: entities, components, physics, logs, errors.
     Json state(const Json& query = Json::object());
+    // Runs the rule layers (Tilemap.rules, M102) of the world once, as each fixed step does before the physics step: every Tilemap
+    // with `auto` rules whose logic layer changed since the last pass is dressed again around the changes. A caller that edits a
+    // world without playing (the editor after a command) calls it; returns the number of evaluations it ran.
+    int update_tile_rules();
 
     const ProjectSettings& project() const;
     const EngineConfig& config() const;
@@ -494,6 +498,10 @@ public:
     // `loading` section of play.report (time to the first frame, each scene's load time, the slowest assets, the reads),
     // null when no trace runs; end_load_trace hands the order to EngineConfig::loadOrderSink and stops. Measurement only:
     // nothing reaches the simulation.
+    // The dialogue lines and choices shown since the last call that cleared: {"<project path>": [sorted unique ids]} (a play session
+    // records it as `dialogueSeen`, what `dialogue.cover` reads). With `clear` the record starts again.
+    Json dialogue_seen(bool clear = false);
+
     void begin_load_trace();
     Json loading_report() const;
     void end_load_trace();
@@ -520,6 +528,9 @@ public:
     std::vector<std::string> runtime_command_names() const;
 
     struct Impl;
+    // A table file (*.table.json) was written by something other than hot reload (a command that edits tables, an import): the next
+    // data.get / data.query / data.list looks at every table file again instead of waiting for the next frame or 200 ms.
+    void invalidate_data_tables();
     Impl& runtime_impl() { return *impl_; }  // internal (runners, commands)
 
 private:

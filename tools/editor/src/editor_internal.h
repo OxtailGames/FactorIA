@@ -69,8 +69,11 @@
 #include "anim3d_ui.h"
 #include "anim_ui.h"
 #include "foliage_ui.h"
+#include "tilemap_ui.h"
 #include "terrain_ui.h"
+#include "table_ui.h"
 #include "timeline_ui.h"
+#include "dialogue_ui.h"
 #include "viewport_view.h"
 #include "editor_tools.h"
 #include "export_job.h"
@@ -170,6 +173,9 @@ struct TextureEntry {
     std::uint32_t image = 0, view = 0;
     int w = 0, h = 0;
     bool failed = false;
+    std::int64_t mtime = 0;  // the file's time when it was read (Editor::texture_for reads it again when it changes)
+    double checkedAt =
+        0;  // ImGui::GetTime() of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
 // A picture of the Review window (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
@@ -310,7 +316,11 @@ public:
     bool dirty() const { return dirty_ || cells_.any_dirty(); }
     // Unsaved edits (scene or cells), or a Terrain has samples, holes or splat weights not written yet (they are not in the scene file):
     // what closing, reloading and opening another scene ask about.
-    bool has_unsaved_work();        // dirty() or has_unsaved_terrain()
+    void save_focused_document();  // Ctrl+S and File > Save: the focused document panel saves its file, else the scene
+    bool
+    has_unsaved_work();  // the scene, terrain data or a dialogue buffer not written yet (what the quit dialog asks about)
+    bool has_unsaved_scene();       // dirty() or has_unsaved_terrain(): what a scene reload, switch or export concerns
+    bool has_unsaved_dialogue();    // the Dialogue panel's buffer has edits that are not saved
     bool has_unsaved_terrain();     // a Terrain has samples, holes or splat weights not written yet
     void forget_unsaved_terrain();  // "Discard and quit": the terrains count as written, so closing does not ask again
     void undo();
@@ -582,7 +592,78 @@ public:
         return timeline_.timeX0 + float((t - timeline_.viewStart) * double(timeline_.pps));
     }
     TimelineUi timeline_;
+
+    // Dialogue panel (dialogue_panel.cpp; View > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
+    // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
+    // Save and Fix ids are dialogue.* commands run by dialogue_edit(), whose `undo` is a step of the editor's own stack
+    // ({"$dialogue": dialogue.restore arguments}). A dialogue file is not part of the scene.
+    void draw_dialogue_panel();
+    void draw_dialogue_toolbar();
+    void draw_dialogue_text(ImVec2 size);
+    void draw_dialogue_side(ImVec2 size);
+    void draw_dialogue_project_ask();  // the question before a project switch drops a dialogue buffer with edits
+    void draw_dialogue_status();
+    bool open_dialogue_document(
+        const std::string& rel);  // *.dialogue; shows the panel, asks first when the open file has edits
+    void dialogue_request_open(const std::string& rel);
+    bool dialogue_load(const std::string& rel);
+    void dialogue_take_disk();
+    void dialogue_poll();
+    void dialogue_sync(const std::string& raw);
+    bool dialogue_edit(const std::string& key, const std::vector<ModelCall>& calls, std::string* error = nullptr,
+                       int* done = nullptr);
+    bool dialogue_save(bool writeIds);
+    void dialogue_fix_ids();
+    bool dialogue_new(const std::string& name, const std::string& speakers);
+    void dialogue_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a dialogue file
+    void dialogue_jump(int line, int column);  // the cursor goes to a 1-based line and character column
+    // The flow graph and "Play from this node" (dialogue_graph_panel.cpp): a second view of the same buffer and a preview pane under it.
+    void draw_dialogue_graph(ImVec2 size);
+    void draw_dialogue_preview(ImVec2 size);
+    void dialogue_graph_sync();  // links, boxes and places again when the buffer was parsed again (not every frame)
+    void dialogue_graph_save_pins();  // writes the places the user dragged to the sidecar (.factoria/dialogue-layout/)
+    void dialogue_select_node(int node);  // a click on a box: the cursor goes to the node's header, its box is lit
+    void
+    dialogue_play(const std::string& node);  // "" = the start node; plays the buffer as it is now in the preview pane
+    DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
+    // Table panel (table_panel.cpp; View > Table, a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md)
+    // as a grid with one typed editor per column, errors at the cell, filter, sort, bulk edit, CSV, and the files that use it. The
+    // model (table_model.h) holds no ImGui. Every edit is a data.* command run by table_edit(), so the Console and the AI see the same
+    // calls; a table file is not part of the scene, so its undo steps are entries of the editor's own stack ({"$table": data.restore
+    // arguments}).
+    struct TableWidgetOut {
+        bool changed = false, committed = false, reverted = false;
+    };
+    void draw_table_panel();
+    void draw_table_toolbar();
+    void draw_table_grid(float height);
+    void draw_table_cell(int row, int column);
+    void draw_table_side();
+    void draw_table_column_menu(int column);
+    void draw_table_popups();
+    TableWidgetOut table_value_widget(const TableValueSpec& spec, bool localized, Json& value,
+                                      const std::string& localKey,
+                                      float width = 0.0f);  // width 0: the rest of the cell
+    const std::vector<std::string>& table_row_ids(const std::string& table);
+    bool open_table_document(const std::string& rel);  // *.table.json; false and a toast on failure
+    void table_switch(const std::string& rel);
+    void table_reload(bool force = false);
+    void table_read_values();  // data.check and the computed columns of the document just read
+    bool table_edit(const std::string& key, const std::string& command, const Json& args, std::string* error = nullptr);
+    void table_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a table file
+    void table_start_used_by();
+    // The drawing code never runs a command (it would read the file again under the frame's own references): it queues the edit, and
+    // draw_table_panel runs one queued edit per frame once everything is drawn.
+    void table_queue(const std::string& key, const std::string& command, const Json& args,
+                     std::function<void()> onOk = {}, const std::string& closePopup = std::string(),
+                     bool closeList = false);
+    void table_run_pending();
+    // ends the Used by scan before an edit writes a file (Windows cannot replace a file that is open); false: still reading
+    bool stop_used_by_scan();
+    void table_validate_edit_state();
+    bool table_has_command(const char* name) const;
+    TableUi table_;
     // Animation panel, 3D mode (anim3d_panel.cpp; the "3D bone clips" button of the Animation panel, or a double click on a 3D *.anim.json in the Project
     // panel): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows the skinned model posed by the playhead, a bone list, the
     // bone tools (a rotation gizmo, IK handles, mirror pose) and the generators. The rules are in anim3d_model.h: every edit is the anim3d.* / ik3d.key
@@ -1019,6 +1100,24 @@ public:
     void foliage_stroke_end();
     void foliage_stroke_cancel();
     FoliageUi foliage_;
+    // Tilemap tool (tilemap_tool.cpp; View > Tilemap tool): paint the tiles or the logic values of the selected Tilemap (one layer of
+    // a map). A stroke is collected (and drawn as ghost tiles) and becomes ONE command on the release, so it is one undo step; after
+    // every tilemap.* command in edit mode after_command runs the rule layers once (Engine::update_tile_rules).
+    void draw_tilemap_tool_panel();
+    bool
+    tilemap_tool_active();  // the panel is open, a mode is picked, the camera is 2D and the selected entity has a Tilemap
+    bool tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool tilemap_stroke_active() const;
+    // The tileset palette in the panel (tilemap_palette.cpp): the picture cut into tiles to click and drag on, the flips of the current
+    // pick and the terrain brushes; and for the logic layer the list of the named values.
+    void draw_tilemap_palette(const Tilemap& tm);
+    void draw_tilemap_logic_palette(const Tilemap& tm);
+    void tilemap_palette_use_brush();
+    void tilemap_stroke_begin(Entity e, CellPos at);
+    void tilemap_stroke_end();
+    void tilemap_stroke_cancel();
+    TilemapUi tilemap_;
     // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
     void draw_project_panel();
     void draw_project_tile(const BrowserFile& f, ImVec2 size);
@@ -1521,7 +1620,10 @@ public:
     bool showConsole_ = true, showAi_ = true, showFeedback_ = true, showAudio_ = false, showProfiler_ = false,
          showProject_ = true;
     bool showTimeline_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false;
+    bool showTable_ = false;
+    bool showDialogue_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
+         showTilemapTool_ = false;
     bool showLevelGen_ = false;
     LevelGenSession levelGen_;
     LevelGenOptions levelGenOpt_;
@@ -1716,6 +1818,13 @@ public:
 
     // textures for ImGui (texture_for, viewport.cpp), and image sizes for the selection bounds
     std::unordered_map<std::string, TextureEntry> textures_;
+    // Pictures texture_for replaced because their file changed: freed two frames later (this frame's draw list may still name them).
+    struct RetiredTexture {
+        std::uint64_t frame = 0;
+        std::uint32_t image = 0, view = 0;
+    };
+    std::vector<RetiredTexture> retiredTextures_;
+    void free_retired_textures(bool all = false);
     struct ImageSizeEntry {
         Vec2 size{32, 32};
         std::int64_t mtime = 0;
@@ -2255,6 +2364,7 @@ public:
     void at_section_L4(AtScript& at);  // autotest_lightmap.cpp
     void at_section_T3(AtScript& at);  // autotest_terrain.cpp
     void at_section_F3(AtScript& at);  // autotest_foliage.cpp
+    void at_section_TM(AtScript& at);  // autotest_tilemap.cpp
     void at_section_W2(AtScript& at);  // autotest_cells.cpp
     void at_section_R3(AtScript& at);
     void at_section_A3(AtScript& at);
@@ -2266,6 +2376,8 @@ public:
     void at_section_X3(AtScript& at);  // autotest_wall.cpp: the My games tab
     void at_section_T4(AtScript& at);  // autotest_trust.cpp
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
+    void at_section_T5(AtScript& at);  // autotest_tables.cpp: the Table panel
+    void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare

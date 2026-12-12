@@ -26,6 +26,7 @@
 #include "fa/core/math.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/runtime/project.h"
 #include "fa/scene/gltf_validate.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_uv.h"
@@ -442,6 +443,16 @@ void check_vfx_documents(const std::string& projectDir, std::vector<ValidationIs
 // error (file, JSON pointer, fix), so is a sound, music or font file it names that is not in the project; the parser's warnings are warnings.
 void check_timeline_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.dialogue under assets/: the parser's and the checker's errors and warnings (line, column, fix), two files with the
+// same name, and the line ids against the locale tables and assets/voice (the same code as the command dialogue.check; docs/DIALOGUE.md).
+void check_dialogue_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                              std::vector<ValidationIssue>& warnings);
+// project.validate: every *.table.json under assets/: the parser's errors (JSON pointer, row, column, fix), a `row` cell whose row is not in its
+// table, an `asset` cell whose file is missing or of another kind, two files or two tables with one name (the same code as the command
+// data.check; docs/DATA_TABLES.md, "Checks"). With `localization` (and languages in it) the localized cells with no translation key are
+// warnings too (`missing-localization`).
+void check_table_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                           std::vector<ValidationIssue>& warnings, const LocalizationSettings* localization = nullptr);
 // project.validate: every *.song.json that does not parse is an error (file, JSON pointer, line and column inside note text, fix), so is an
 // instrument or drum-kit file it names that is missing or not a sound patch; the findings of the music checks that need no render (off-key
 // notes, clashes, mud, a track that never plays...) are warnings (docs/MUSIC.md).

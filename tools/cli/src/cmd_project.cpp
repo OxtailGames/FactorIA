@@ -236,7 +236,7 @@ Command make_validate_command() {
                     capture.replay(ctx.err);  // the report is not printed: the load's own lines are the explanation
                     return report_failure(ctx, "Cannot regenerate typings: " + engineProblem);
                 }
-                std::string text = export_typescript(session->engine().scripts());
+                std::string text = export_typescript(session->engine().scripts(), dir);
                 std::string path = (fsys::path(dir) / "types" / "factoria.d.ts").string();
                 std::error_code ec;
                 fsys::create_directories(fsys::path(path).parent_path(), ec);

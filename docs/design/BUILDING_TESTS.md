@@ -241,7 +241,7 @@ of Basis Universal UASTC and ETC1S), `gltf` (`parse_skeleton` and `read_gltf_mes
 `aseprite`, `obj`, `svg`, `zip`) and `ies_lut` (`parse_ies`, `parse_cube_lut`), `terrain` (`decode_terrain_heightmap`),
 `probes` (`decode_probe_set`), `websocket`, `sealed_blob`, `script_storage`, `blob_cache`, `gamepad_mapping`,
 `hid_reports`, `audio_docs` and `text_formats` (`parse_world_index`, `parse_rig_doc`, `parse_string_table`,
-`parse_calendar_date`, `parse_iso_utc_ms`). Each is one `tools/fuzz/targets/<name>.cpp` that defines
+`parse_calendar_date`, `parse_iso_utc_ms`), `table` (`parse_table`, `table_from_csv`) and `dialogue` (`parse_dialogue`, `check_dialogue`, `print_dialogue`). Each is one `tools/fuzz/targets/<name>.cpp` that defines
 `extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t)`, and a corpus folder of small seed files in
 `tools/fuzz/corpus/<name>/`.
 

@@ -9,6 +9,7 @@
 #include "fa/runtime/postprocess_presets.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/tilemap.h"
 
 namespace fa::editor {
 
@@ -581,6 +582,101 @@ bool finish_foliage_edit(const World&, UndoPlan& plan, const Json& result) {
     return true;
 }
 
+// tilemap.set_tile / set_tiles / fill / stamp: the forward call is the call itself (entity id spelled out); the inverse is ONE
+// tilemap.set_tiles of the old values the command reports in `previous` (finish_tile_edit), so a 256x256 fill undoes with the cells
+// it changed and no copy of the scene. A call that changed no cell makes no step.
+// tilemap.paint_terrain / tilemap.retile change cells they do not list (the neighbours), and report only the first 200: the builder
+// keeps the map's tiles from before and finish_tile_diff turns the difference into the same set_tiles. The logic layer is only
+// written by the first four. tilemap.apply_rules (M102 rules) is not merged yet: when it is, it takes the same diff on both layers.
+std::optional<UndoPlan> plan_tilemap_call(const World& w, const Json& a, bool keepTiles) {
+    const Entity e = live_entity(w, a, "id");
+    if (e.is_null()) return std::nullopt;
+    const Tilemap* tm = w.get<Tilemap>(e);
+    if (!tm) return std::nullopt;
+    UndoPlan plan;
+    UndoCommand fwd;
+    fwd.args = a;
+    fwd.args["id"] = w.id_of(e);
+    plan.forward.push_back(std::move(fwd));  // `cmd` is set by the caller below
+    if (keepTiles) plan.tilesBefore.assign(std::as_const(tm->tiles).begin(), std::as_const(tm->tiles).end());
+    return plan;
+}
+
+// One plan function per command (the table holds plain function pointers, with no name argument).
+#define FA_TILE_PLAN(fn, command, keep)                                                                                \
+    std::optional<UndoPlan> fn(const World& w, const Json& a) {                                                        \
+        std::optional<UndoPlan> plan = plan_tilemap_call(w, a, keep);                                                  \
+        if (plan) plan->forward[0].cmd = command;                                                                      \
+        return plan;                                                                                                   \
+    }
+FA_TILE_PLAN(plan_tile_set_tile, "tilemap.set_tile", false)
+FA_TILE_PLAN(plan_tile_set_tiles, "tilemap.set_tiles", false)
+FA_TILE_PLAN(plan_tile_fill, "tilemap.fill", false)
+FA_TILE_PLAN(plan_tile_stamp, "tilemap.stamp", false)
+FA_TILE_PLAN(plan_tile_paint_terrain, "tilemap.paint_terrain", true)
+FA_TILE_PLAN(plan_tile_retile, "tilemap.retile", true)
+#undef FA_TILE_PLAN
+
+UndoCommand set_tiles_call(const std::string& id, const char* layer, Json cells) {
+    UndoCommand c;
+    c.cmd = "tilemap.set_tiles";
+    c.args = Json::object({{"id", id}, {"layer", layer}, {"cells", std::move(cells)}});
+    return c;
+}
+
+bool finish_tile_edit(const World&, UndoPlan& plan, const Json& result) {
+    if (!result.is_object() || plan.forward.empty()) return false;
+    const std::string id = plan.forward[0].args["id"].get<std::string>();
+    Json cells = Json::array();
+    const char* layer = "tiles";
+    if (plan.forward[0].cmd == "tilemap.set_tile") {
+        if (!result.contains("previous") || !result["previous"].is_number_integer() || !result.contains("col") ||
+            !result.contains("row") || !result.contains("tile"))
+            return false;
+        if (result["previous"] == result["tile"]) {
+            plan.noop = true;
+            return true;
+        }
+        cells.push_back(Json::object({{"col", result["col"]}, {"row", result["row"]}, {"tile", result["previous"]}}));
+    } else {
+        if (!result.contains("previous") || !result["previous"].is_array()) return false;
+        cells = result["previous"];
+        if (result.contains("layer") && result["layer"] == "logic") layer = "logic";
+        if (cells.empty()) {
+            plan.noop = true;
+            return true;
+        }
+    }
+    plan.inverse.clear();
+    plan.inverse.push_back(set_tiles_call(id, layer, std::move(cells)));
+    return true;
+}
+
+bool finish_tile_diff(const World& w, UndoPlan& plan, const Json&) {
+    if (plan.forward.empty()) return false;
+    const std::string id = plan.forward[0].args["id"].get<std::string>();
+    const Entity e = w.find(id);
+    const Tilemap* tm = e.is_null() ? nullptr : w.get<Tilemap>(e);
+    if (!tm || tm->tiles.size() != plan.tilesBefore.size()) return false;
+    const TilemapSize size = tilemap_size(*tm);
+    if (size.empty() || std::size_t(size.width) * std::size_t(size.height) != plan.tilesBefore.size()) return false;
+    const std::int32_t* now = std::as_const(tm->tiles).data();
+    Json cells = Json::array();
+    for (std::size_t i = 0; i < plan.tilesBefore.size(); ++i)
+        if (now[i] != plan.tilesBefore[i])
+            cells.push_back(Json::object({{"col", int(i % std::size_t(size.width))},
+                                          {"row", int(i / std::size_t(size.width))},
+                                          {"tile", plan.tilesBefore[i]}}));
+    plan.tilesBefore = {};
+    if (cells.empty()) {
+        plan.noop = true;
+        return true;
+    }
+    plan.inverse.clear();
+    plan.inverse.push_back(set_tiles_call(id, "tiles", std::move(cells)));
+    return true;
+}
+
 // The table: one row per command that has an inverse.
 const BuilderRow kBuilders[] = {
     {"scene.set_component", &plan_set_component, nullptr},
@@ -599,6 +695,12 @@ const BuilderRow kBuilders[] = {
     {"foliage.scatter", &plan_foliage_edit, &finish_foliage_edit},
     {"foliage.paint", &plan_foliage_paint, &finish_foliage_edit},
     {"foliage.clear", &plan_foliage_edit, &finish_foliage_edit},
+    {"tilemap.set_tile", &plan_tile_set_tile, &finish_tile_edit},
+    {"tilemap.set_tiles", &plan_tile_set_tiles, &finish_tile_edit},
+    {"tilemap.fill", &plan_tile_fill, &finish_tile_edit},
+    {"tilemap.stamp", &plan_tile_stamp, &finish_tile_edit},
+    {"tilemap.paint_terrain", &plan_tile_paint_terrain, &finish_tile_diff},
+    {"tilemap.retile", &plan_tile_retile, &finish_tile_diff},
 };
 
 const BuilderRow* find_row(const std::string& name) {

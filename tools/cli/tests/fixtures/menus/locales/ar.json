@@ -113,6 +113,10 @@
   "card": {
     "continue": "متابعة"
   },
+  "dialogueBox": {
+    "continue": "متابعة",
+    "noChoices": "لا يمكن اختيار أي شيء الآن."
+  },
   "slots": {
     "titleSave": "حفظ اللعبة",
     "titleLoad": "تحميل اللعبة",

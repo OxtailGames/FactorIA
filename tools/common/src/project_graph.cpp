@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -14,6 +15,8 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/scene/dialogue.h"
+#include "fa/scene/table.h"
 #include "fa/script/module_path.h"
 #include "fa/tooling/project_trust.h"
 #include "js_scan.h"
@@ -332,6 +335,7 @@ struct Builder {
     // The edge kind of a JSON document with no special reader.
     static std::string json_kind(const std::string& lower) {
         if (ends_with(lower, ".timeline.json")) return "timeline";
+        if (ends_with(lower, kTableSuffix)) return "table";
         if (ends_with(lower, ".song.json")) return "song";
         if (ends_with(lower, ".material.json")) return "material";
         if (starts_with(lower, "locales/")) return "localization";
@@ -395,8 +399,104 @@ struct Builder {
             scene_document(rel, j, true, perFile);
         } else {
             walk_strings(rel, j, "", json_kind(lower), false, false, {}, 0, perFile);
+            if (j.is_object() && ends_with(lower, kTableSuffix)) table_row_edges(rel, j, perFile);
         }
     }
+
+    // A data table: the files its cells name are edges of kind "table" (walk_strings: textures, prefabs, sounds...); the tables its
+    // `row` columns point at are edges too, to their files (found by file name under assets/, as the commands find them).
+    std::map<std::string, std::string> tableFileOfName;
+    bool tablesIndexed = false;
+    void table_row_edges(const std::string& rel, const Json& j, std::size_t& perFile) {
+        const auto cols = j.find("columns");
+        if (cols == j.end() || !cols->is_array()) return;
+        if (!tablesIndexed) {
+            tablesIndexed = true;
+            for (const std::string& f : g.files)
+                if (starts_with(f, "assets/") && ends_with(to_lower(f), kTableSuffix)) {
+                    const std::size_t slash = f.find_last_of('/');
+                    std::string name = f.substr(slash + 1, f.size() - slash - 1 - std::string(kTableSuffix).size());
+                    // A `row` column names the table by its `name` field, which defaults to the file name.
+                    std::error_code ec;
+                    const stdfs::path fp = fs::os_path(fs::path_from_utf8(dir) / fs::path_from_utf8(f));
+                    const auto size = stdfs::file_size(fp, ec);
+                    if (!ec && size <= kTableMaxFileBytes)
+                        if (const auto text = tooling_detail::read_file(fp))
+                            if (auto doc = parse_json(*text, f); doc.ok() && doc->is_object() &&
+                                                                 doc->contains("name") && (*doc)["name"].is_string() &&
+                                                                 !(*doc)["name"].get<std::string>().empty())
+                                name = (*doc)["name"].get<std::string>();
+                    tableFileOfName.emplace(name, f);
+                }
+        }
+        int i = 0;
+        for (const Json& c : *cols) {
+            const std::string at = "/columns/" + std::to_string(i++);
+            if (!c.is_object()) continue;
+            const Json* spec = &c;
+            std::string pointer = at + "/table";
+            if (c.contains("type") && c["type"] == "list" && c.contains("of") && c["of"].is_object()) {
+                spec = &c["of"];
+                pointer = at + "/of/table";
+            }
+            if (!spec->contains("type") || (*spec)["type"] != "row" || !spec->contains("table") ||
+                !(*spec)["table"].is_string())
+                continue;
+            const auto it = tableFileOfName.find((*spec)["table"].get<std::string>());
+            if (it != tableFileOfName.end()) reference(rel, it->second, "table", pointer, 0, false, true, perFile);
+        }
+    }
+
+    // A dialogue: the voice recordings of its lines (by the id, assets/voice/<language>/<stem>/<id>.<ext>, or by a `#voice:` path) and
+    // the scripts its `call`s name (scripts/<name>.js, when there is one).
+    void dialogue_file(const std::string& rel) {
+        const auto text = read_capped(rel, kDialogueMaxFileBytes, "2 MiB", "read");
+        if (!text) return;
+        const DialogueParse parse = parse_dialogue(*text, rel);
+        std::size_t perFile = 0;
+        const DialogueDoc& doc = parse.doc;
+        const std::vector<DialogueTextRef> refs = dialogue_texts(doc);
+        std::map<std::string, int> lineOf;  // the id as the file system compares it (dialogue_file_key) -> line
+        for (const DialogueTextRef& r : refs) lineOf.emplace(dialogue_file_key(r.id), r.line);
+        if (!voiceIndexed) {  // once per scan: the recordings by dialogue folder, so a dialogue reads only its own
+            voiceIndexed = true;
+            for (const std::string& f : g.files) {
+                if (!starts_with(f, "assets/voice/")) continue;
+                const std::vector<std::string> parts = split(f, '/');
+                if (parts.size() != 5) continue;
+                const std::size_t dot = parts[4].rfind('.');
+                if (dot == std::string::npos) continue;
+                voiceByStem[dialogue_file_key(parts[3])].push_back({dialogue_file_key(parts[4].substr(0, dot)), f});
+            }
+        }
+        if (const auto own = voiceByStem.find(dialogue_file_key(doc.stem)); own != voiceByStem.end())
+            for (const auto& [idKey, f] : own->second) {
+                const auto at = lineOf.find(idKey);
+                if (at != lineOf.end()) reference(rel, f, "voice", "", at->second, false, true, perFile);
+            }
+        std::set<std::string> calls;
+        std::function<void(const std::vector<DialogueStmt>&)> walk = [&](const std::vector<DialogueStmt>& body) {
+            for (const DialogueStmt& s : body) {
+                const auto voice_tags = [&](const DialogueText& text, int line) {
+                    for (const DialogueTag& t : text.tags)
+                        if (t.name == "voice" && t.value.find('/') != std::string::npos)
+                            reference(rel, t.value, "voice", "", line, false, true, perFile);
+                };
+                if (s.kind == DialogueStmtKind::Line) voice_tags(s.text, s.text.line);
+                for (const DialogueChoice& c : s.choices) voice_tags(c.text, c.text.line > 0 ? c.text.line : c.line);
+                if (s.kind == DialogueStmtKind::Call && calls.insert(s.callName).second)
+                    for (const char* ext : {".js", ".ts"})
+                        if (reference(rel, "scripts/" + s.callName + ext, "call", "", s.line, false, false, perFile))
+                            break;
+                for (const DialogueChoice& c : s.choices) walk(c.body);
+                for (const DialogueBranch& b : s.branches) walk(b.body);
+            }
+        };
+        for (const DialogueNode& n : doc.nodes) walk(n.body);
+    }
+    bool voiceIndexed = false;
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>>
+        voiceByStem;  // folder key -> (id key, file)
 
     // A glTF: the files its buffers and images name (a `data:` uri holds the bytes itself).
     void gltf_file(const std::string& rel) {
@@ -596,7 +696,8 @@ bool plain_candidate(const std::string& path) {
     const std::string type = asset_type_of(path);
     if (type != "other" && type != "script") return true;
     if (assets::kind_of(path) != assets::AssetKind::Other) return true;
-    return ends_with(lower, ".timeline.json") || ends_with(lower, ".song.json") || ends_with(lower, ".vfx.json") ||
+    return ends_with(lower, ".timeline.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
+           ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
            (starts_with(lower, "locales/") && ends_with(lower, ".json"));
 }
 
@@ -714,6 +815,8 @@ Result<ProjectGraph> build_project_graph(const std::string& projectDir, const st
             b.json_file(f);
         else if (ends_with(lower, ".js"))
             b.script_file(f);
+        else if (ends_with(lower, kDialogueSuffix))
+            b.dialogue_file(f);
         else if (ends_with(lower, ".gltf"))
             b.gltf_file(f);
         else if (ends_with(lower, ".obj"))
@@ -829,7 +932,8 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
     info.summary =
         "Who uses what: the files a file uses, the files that use it, unused assets, what a rename or delete breaks.";
     info.description =
-        "Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, locale "
+        "Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, "
+        "dialogues, locale "
         "tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, "
         "each "
         "entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), "
@@ -845,16 +949,20 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "(\"manifest\": "
         "weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project "
         "path "
-        "(\"timeline\", \"song\", \"material\", \"string\"...); the files a .gltf names in its buffers and images "
+        "(\"timeline\", \"table\", \"song\", \"material\", \"string\"...); the tables a data table's `row` columns "
+        "point at (\"table\"); the files a .gltf names in its buffers and images "
         "(\"buffer\", "
-        "\"image\"), the `mtllib` of an .obj (\"mtllib\") and the `map_*` textures of an .mtl (\"map\"). Paths are "
+        "\"image\"), the voice recordings (\"voice\") and the scripts (\"call\") a .dialogue file uses, the `mtllib` "
+        "of an .obj (\"mtllib\") and the `map_*` textures of an .mtl (\"map\"). Paths are "
         "project-relative, compared case-sensitively; a "
         "reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on "
         "Windows and "
         "macOS and breaks on Linux). A reference to a file that is not there has `missing`.\n"
         "`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A "
         "candidate is an "
-        "asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song or locale "
+        "asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, "
+        "dialogue "
+        "or locale "
         "table "
         "outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a "
         "script "

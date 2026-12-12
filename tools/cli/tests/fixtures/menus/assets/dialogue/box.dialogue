@@ -1,0 +1,16 @@
+@start hello
+@var gold = 0
+
+== hello
+elder: Welcome, traveller. #id:b00001 #voice:assets/sfx/hello.wav
+: The road is long. #id:b00002
+* Who are you? #id:b10001
+    -> who
+* [enable $gold >= 20 else "Not enough gold."] Buy a drink. #id:b10002
+    -> end
+* Leave. #id:b10003
+    -> end
+
+== who
+elder: Just an old traveller. #id:b00003
+-> end

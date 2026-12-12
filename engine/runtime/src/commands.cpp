@@ -797,6 +797,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_wfc_commands(engine, I);  // tilemap.generate, .generate_start, ...
     register_terrain_commands(engine,
                               I);  // tilemap.paint_terrain, tilemap.retile, tilemap.terrains, tilemap.set_terrains
+    register_tilemap_edit_commands(engine, I);   // tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy
+    register_tilemap_rules_commands(engine, I);  // tilemap.apply_rules, tilemap.check_rules
     if (feature_on(fs, Feature::Terrain))
         register_world_commands(engine, I);  // world.origin, .rebase, .cells, .stream_status
     if (feature_on(fs, Feature::DevCommands)) register_play_session_commands(engine, I);  // play.sessions, play.report
@@ -809,6 +811,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     if (feature_on(fs, Feature::GenerativeAudio)) register_music_commands(engine, I);  // audio.music_state, audio.music
     register_postprocess_commands(engine, I);  // postprocess.get, .set, .presets, .apply_preset
     register_timeline_commands(engine, I);     // timeline.play, .stop, .seek, .state; fills Impl::timelineHost
+    register_dialogue_commands(engine, I);     // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
+    register_data_commands(engine, I);         // data.list, data.get, data.query; fills Impl::dataFilesChanged
     register_vfx_commands(engine, I);          // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...

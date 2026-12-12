@@ -752,3 +752,34 @@ TEST_CASE(
     CHECK(made[90] == made[99]);
     assets.clear();
 }
+
+TEST_CASE(
+    "editor hide: a Tilemap in set_editor_hidden draws nothing, the others still do, and an empty set draws it again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    save_white();
+    World w;
+    camera_at(w);
+    Entity hidden = make(w, "hidden", {-60, 0, 0});
+    Entity shown = make(w, "shown", {60, 0, 0});
+    for (Entity e : {hidden, shown}) {
+        auto& tm = w.add<Tilemap>(e);
+        tm.tileset = "assets/white16.png";
+        tm.tileSize = {16, 16};
+        set_tilemap_tiles(tm, Json::array({Json::array({0, 0})}));
+    }
+    Image img = g.render(w);
+    CHECK(red(img, 160 - 60 + 8, 90) > 0.9f);
+    CHECK(red(img, 160 + 60 + 8, 90) > 0.9f);
+
+    g.renderer.set_editor_hidden({hidden.bits(), 0xdeadbeefULL});  // an id nothing has is harmless
+    CHECK(g.renderer.editor_hidden().size() == 2);
+    img = g.render(w);
+    CHECK(red(img, 160 - 60 + 8, 90) < 0.02f);
+    CHECK(red(img, 160 + 60 + 8, 90) > 0.9f);
+    CHECK(w.get<Tilemap>(hidden) != nullptr);  // nothing in the world changed: the hide belongs to the renderer
+
+    g.renderer.set_editor_hidden({});  // what the editor does for Play and for a capture
+    img = g.render(w);
+    CHECK(red(img, 160 - 60 + 8, 90) > 0.9f);
+}

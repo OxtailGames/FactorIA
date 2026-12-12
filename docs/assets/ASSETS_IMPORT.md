@@ -504,6 +504,11 @@ Every importer checks the size a file asks for BEFORE it allocates it, against a
 `factoria.json` `importLimits`. The table, how to raise or lower a limit, and what a refusal says are in
 [Assets: import limits](ASSETS_IMPORT_LIMITS.md).
 
+### Tiled and LDtk maps
+
+A map made in Tiled or LDtk is not an asset file of the project but a level: `scene.import_map` writes it into a scene file and can
+import it again after you edit it. See [Assets: importing Tiled and LDtk maps](ASSETS_IMPORT_MAPS.md).
+
 ## Checks
 
 `factoria validate` (`project.validate`) reads the asset files, fast, from their headers, and reports warnings (a game

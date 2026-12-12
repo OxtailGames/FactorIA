@@ -304,12 +304,18 @@ void Editor::at_build_tools_script() {
             timeline_unpose();  // section U2: the Timeline panel, its file and its pose are not carried over
             timeline_ = TimelineUi{};
             showTimeline_ = false;
+            table_ = TableUi{};  // section T5: the Table panel and its file are not carried over
+            showTable_ = false;
+            dialogue_ = DialogueUi{};  // section D3: the Dialogue panel, its file and its buffer are not carried over
+            showDialogue_ = false;
             anim_ = AnimUi{};
             bone_ = BoneUi{};
             terrain_ = TerrainUi{};  // section T3: the terrain tool is not carried over
             showTerrainTool_ = false;
             foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
             showFoliageTool_ = false;
+            tilemap_ = TilemapUi{};  // the tilemap tool is not carried over either
+            showTilemapTool_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
                 showModelCompare_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
@@ -493,6 +499,8 @@ void Editor::at_build_tools_script() {
     at_section_T3(at);
     section("F3");
     at_section_F3(at);
+    section("TM");
+    at_section_TM(at);
     section("W2");
     at_section_W2(at);
     section("O3");
@@ -529,6 +537,10 @@ void Editor::at_build_tools_script() {
     at_section_V2(at);
     section("M8");
     at_section_M8(at);
+    section("T5");
+    at_section_T5(at);
+    section("D3");
+    at_section_D3(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

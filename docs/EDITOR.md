@@ -18,6 +18,7 @@ The reference is split by topic (every heading keeps its name, so `docs.read edi
 - [Project, image, vector, sound and music panels](editor/EDITOR_PANELS.md): The asset panels: project, image, vector, sound and music.
 - [Lightmap, terrain, cells, scene settings and graph panels](editor/EDITOR_PANELS_WORLD.md): The world panels.
 - [Foliage tool](editor/EDITOR_FOLIAGE.md): The brush that paints and erases the instances of a Foliage.
+- [Tilemap tool](editor/EDITOR_TILEMAP.md): Painting the tiles and the logic values of a Tilemap layer in the viewport.
 - [Model, particles, animation and bone tools](editor/EDITOR_ANIMATION.md): The model, particles and animation panels and the bone tools.
 - [Testing the editor](editor/EDITOR_TESTING.md): The editor autotest: sections, environment variables and how to add a check.
 
@@ -220,12 +221,15 @@ Profiler stay closed). Two editors open at once share the file: the last one to 
 | Level generator | (View > Level generator, a window) makes a level from a sample you drew, tries other seeds and keeps one ([Level generator](editor/EDITOR_REVIEW.md#level-generator)). |
 | Animation | (View > Animation, a tab next to Console) the clips of the selected entity's Animator as a dopesheet or curves, with record mode ([Animation panel](editor/EDITOR_ANIMATION.md#animation-panel)). |
 | Timeline | (View > Timeline, a tab next to Animation) the `*.timeline.json` of the selected entity's `Timeline`: a row per track (property keys, cards, fades, sounds, music, events, commands), a scrubbable playhead that poses the scene without changing it, an inspector for the selected key or item and Check; every edit a `timeline.*` command with undo ([Timeline panel](editor/EDITOR_ANIMATION.md#timeline-panel)). |
+| Table | (View > Table, or a double click on a `*.table.json` in the Project panel) a data table ([DATA_TABLES.md](DATA_TABLES.md)) as a grid: a column per field with a typed editor in each cell, problems marked at the cell, sort, filters, bulk set, CSV import and export, the column menu, and the files that use the table; every edit is a `data.*` command with undo ([Table panel](editor/EDITOR_PANELS.md#table-panel)). |
+| Dialogue | (View > Dialogue, docked next to the Console or Animation) one `*.dialogue` file as text: syntax colours, a gutter with the line numbers, a zigzag under every error and warning of the parser and checker (hover for the fix), the nodes and the issues in a side column, Save (also writes the ids of the texts), Fix ids and a question when the file changes on disk under your edits; Save and Fix ids are `dialogue.*` commands with undo ([Dialogue panel](editor/EDITOR_PANELS.md#dialogue-panel)). |
 | Bone tools | (View > Bone tools, a tab next to Inspector) draw a bone chain, bind a sprite, paint weights, drag IK targets ([Bone tools](editor/EDITOR_ANIMATION.md#bone-tools)). |
 | Scene settings | (View > Scene settings, a window) the scene's own settings (`SceneSettings`: sky colours, the sky material and its params, fog, ambient light, gravity, music, colour space) in groups, every change one undo step ([Scene settings panel](editor/EDITOR_PANELS_WORLD.md#scene-settings-panel)). |
 | Graphics | (View > Graphics, a window) the project's `render.graphicsPreset`, `render.upscaler` (mode, quality, sharpness) and `render.dynamicResolution` (enabled, target, scale range) and `render.latency` (mode, boost) and `render.frameGeneration` (mode, minBaseFps), `render.rayTracing` and `render.pathTracer` in `factoria.json`, and, for a retro look, the **Low resolution** group (`render.lowRes`: size, scaling, filter, pixel aspect, HUD) and the **Display screen** group (`render.screen`: none, CRT, LCD, composite, VHS or text, with the settings of the chosen mode), with Save and Revert ([Graphics settings window](editor/EDITOR_PANELS_WORLD.md#graphics-settings-window)). |
 | Lightmap | (View > Lightmap, a window) bakes the scene's baked lights, its sky, its lit meshes and its light probes into lightmaps on a job thread: the bake options, a progress bar with the phase, Cancel, the pages, texels and probes of the result, a Show probes toggle for the probe gizmo and teaching errors; a finished bake sets `SceneSettings.lightmaps` as one undo step ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). |
 | Terrain tool | (View > Terrain tool, a tab next to Inspector) brushes on the selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut and fill holes; radius, strength, falloff, a cursor ring on the ground, `[` `]` for the radius; a stroke is one undo step and Save writes the terrain files ([Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). |
 | Foliage tool | (View > Foliage tool, a tab next to Inspector) a brush on the selected `Foliage`: add or remove instances (Ctrl swaps them), radius, density and mesh, Scatter all and Clear (it asks first), a cursor ring on the terrain; a stroke is one undo step, Esc takes it back ([Foliage tool](editor/EDITOR_FOLIAGE.md#foliage-tool)). |
+| Tilemap tool | (View > Tilemap tool, a tab next to Inspector) paints the selected `Tilemap` layer (a map's layers are listed in the panel): brush, line, rectangle, flood fill, eraser, picker (Alt+click), stamp and drag-select copy, a terrain brush, a palette of the tileset picture (click a tile, drag a block as a stamp, flips, animated and solid marks), and the `logic` layer with the names of `rules.values`; ghost tiles show the stroke before you release; a stroke is one undo step and Esc takes it back ([Tilemap tool](editor/EDITOR_TILEMAP.md)). |
 | Cells | (View > Cells, a window) edits the cells of a streamed world in Edit mode, where nothing streams by distance: load the cells around the camera or the ones you pick, see which have unsaved changes (also drawn as a grid in the viewport), unload, select a cell's root, and Save writes only the changed cells (an entity moved across a border goes to the other cell's file) ([Cells panel](editor/EDITOR_PANELS_WORLD.md#cells-panel)). |
 | Graph | (View > Graph, a window) the node graph of a material: nodes and links on a canvas, a searchable palette, a live lit preview (param sliders that change only the preview with Set as default, a Compare with the saved version, a compiler error painted on its node), the problems list, Save runs `material.graph.generate` ([Graph panel](editor/EDITOR_PANELS_WORLD.md#graph-panel)). |
 
@@ -264,7 +268,7 @@ in all (the oldest steps go first). A step is one of three kinds:
   a multi-selection, Duplicate, Cut and Paste (`scene.paste_entities`), dragging an entity onto another parent
   (`scene.set_parent`), creating a bone chain (`bones.create`), and a terrain edit (a brush stroke or
   `terrain.sculpt|paint|holes|generate` from the Console, the AI or MCP: `terrain.undo` / `terrain.redo`,
-  [Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). Undo of a set sets the old value of exactly the fields the edit
+  [Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). Tile edits are command steps too: `tilemap.set_tile`, `set_tiles`, `fill`, `stamp`, `paint_terrain` and `retile` (the tiles or the logic layer). Undo is ONE `tilemap.set_tiles` with the old value of every cell the edit changed (the neighbours a `paint_terrain` re-tiled too), so a 256x256 fill needs no copy of the scene; Redo runs the call again. `tilemap.apply_rules` is not covered yet. Undo of a set sets the old value of exactly the fields the edit
   named (a component the entity did not have is removed again), and Undo of a removed component adds it back with every field it
   had. Undo of a destroy pastes the entity back with its components and its whole subtree under the SAME ids, in the same parent
   and at the same sibling index, with the references that pointed at it from outside the subtree (a Joint, a UI target) set
@@ -297,7 +301,7 @@ in all (the oldest steps go first). A step is one of three kinds:
   `assets.regenerate`); and an AI revert (it restores the scene the AI started from). Animation clip edits are document steps
   of the clip (`$clip`), not scene snapshots. A snapshot step and a command step never merge into each other, even with the
   same key.
-- **Document steps** belong to a panel (clip, image, drawing, sound, effect, song, model); the panel undoes them.
+- **Document steps** belong to a panel (clip, image, drawing, sound, effect, song, model, timeline, dialogue); the panel undoes them.
 
 Both stacks are cleared when another scene is opened or reloaded. Play and Stop keep them: the entities keep their ids. Undo and Redo
 are off while the game runs (Play, Pause): edits then change the running game, add no step and are lost on Stop. A refused edit
@@ -490,7 +494,7 @@ The outline of the selected entity comes from the engine's own geometry (`fa/sce
 
 - a **Sprite** or **Shape2D** is its size box placed by `pivot` (a triangle with pivot `[0.5, 0.3333]` keeps its whole box around
   the entity); a **diamond** is outlined by its size box and, thinner, by its four tips; **Text** by the laid-out text box;
-  a **Tilemap** by `width` x `height` times `tileSize`, from its top-left corner (an isometric one by the box around its diamonds and the tile images; the editor has no tile painting tool, `tilemap.set_tile` and `scene.import_ascii` write the tiles);
+  a **Tilemap** by `width` x `height` times `tileSize`, from its top-left corner (an isometric one by the box around its diamonds and the tile images; the [Tilemap tool](editor/EDITOR_TILEMAP.md) paints the tiles, `tilemap.set_tiles` and `scene.import_ascii` write them from a script);
 - **rotation and scale** are applied: the outline and the click area are the turned box, not the box around it;
 - an entity with several visuals (a Sprite and a Text) is selectable on any of them, the highest `layer` wins;
 - **screen-space** items (`space: "screen"`, the HUD) are outlined and picked on the screen with their `anchor`, which

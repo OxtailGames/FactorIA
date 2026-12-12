@@ -85,6 +85,10 @@ struct PlaySession {
     Json notes = Json::array();         // things the reader must know: no GPU so no pictures, a cap that was reached...
     Json scriptErrors = Json::array();  // the script errors of the run (distinct ones), as text
     Json autoInfo;  // the bot's settings and the replay command: seed, speed, bot, stuckSeconds, replay...
+    // The dialogue lines and choices shown during the session, {"assets/dialogue/elder.dialogue": ["a1f3c9", ...]} (Engine::dialogue_seen):
+    // ids sorted and unique, the project path with forward slashes. Written as `dialogueSeen` only when not empty, so a session of a game
+    // with no dialogue stays as it was; `dialogue.cover` reads it.
+    Json dialogueSeen = Json::object();
 };
 Json play_session_json(const PlaySession& s);                                   // the content of session.json
 Result<void> write_play_session(const std::string& dir, const PlaySession& s);  // session.json + input.json

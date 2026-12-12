@@ -25,6 +25,10 @@ struct UndoPlan {
     // The call changes nothing the scene keeps (a scene.set_parent to the place the entity already has): it runs, and
     // Editor::edit_command records no step and marks nothing dirty.
     bool noop = false;
+    // tilemap.paint_terrain / tilemap.retile (and any command that changes cells it does not list): the tiles of the map as they
+    // were before the call. finish_undo_plan diffs them against the map after the call and drops them, so a plan that has been
+    // finished holds only the cells that changed.
+    std::vector<std::int32_t> tilesBefore;
 };
 
 // The plan of the call `name(args)` on the scene as it is now; nullopt when the command has no builder or its arguments

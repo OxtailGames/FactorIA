@@ -419,7 +419,7 @@ std::string format_message(std::string_view text, const Json& args, std::vector<
     if (text.find_first_of("{}") == std::string_view::npos) return std::string(text);
     const auto valid_name = [](std::string_view s) {
         return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
         });
     };
     const auto value_text = [](const Json& v) -> std::string {

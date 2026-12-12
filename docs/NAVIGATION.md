@@ -190,7 +190,7 @@ export default class Rat extends Behaviour {
   a flat array of `width * height` numbers, row-major, row 0 = top: the cost of ENTERING that cell (1 = a normal step, 0 or more).
   `Infinity`, a negative number, `null` or `undefined` blocks it. Use a grid when the real map is not a Tilemap (the Tilemap
   is only the drawn copy of a map the game keeps in its own arrays).
-- A Tilemap: tiles listed in `solidTiles` block, every other cell (empty ones too) costs 1. `opts.costs` changes that per tile
+- A Tilemap: tiles listed in `solidTiles` block, every other cell (empty ones too) costs 1. A tile with `tileShapes` (partial collision) is not read as a shape here: it blocks only if it is also in `solidTiles`, then as a whole cell. `opts.costs` changes that per tile
   index (flip flags ignored): `{7: 5}` makes tile 7 cost 5, `{9: Infinity}` blocks tile 9, `{3: 1}` makes a solid tile 3
   walkable, key `-1` is for empty cells. There is deliberately no per-cell JS callback (it would call the script engine for
   every cell and the `nav.find_tile_path` command could not take one): put the rules in `costs` or build the grid with them.

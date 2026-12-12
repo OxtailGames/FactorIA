@@ -2181,6 +2181,15 @@ TEST_CASE("entity.tilemap: getTile and setTile read and write one tile in place"
     CHECK(m.find("3 x 2 map") != std::string::npos);
     m = ev_err(h, "world.find('flat').tilemap.setTile(0, 0, 'a')");
     CHECK(m.find("expects three numbers") != std::string::npos);
+    // The tile VALUE truncates (-0.5 is tile 0, it must not become -1 and erase the cell); only cell coordinates floor.
+    ev_ok(h, "world.find('flat').tilemap.setTile(0, 0, 5); world.find('flat').tilemap.setTile(0, 0, -0.5)");
+    CHECK(ev_ok(h, "world.find('flat').tilemap.getTile(0, 0)") == 0);
+    ev_ok(h, "world.find('flat').tilemap.setTile(0.9, 0.2, 4)");
+    CHECK(ev_ok(h, "world.find('flat').tilemap.getTile(0, 0)") == 4);
+    ev_ok(h, "world.find('flat').tilemap.setTile(0, 0, 0)");
+    // A coordinate far outside int is a plain "outside the map", not undefined behaviour.
+    CHECK(ev_ok(h, "world.find('flat').tilemap.getTile(1e30, -1e30)") == -1);
+    CHECK(ev_err(h, "world.find('flat').tilemap.setTile(1e30, 0, 1)").find("3 x 2 map") != std::string::npos);
     m = ev_err(h, "world.spawn({id: 'plain'}).tilemap");
     CHECK(m.find("has no Tilemap component") != std::string::npos);
     // Rows are accepted where a whole component is given (spawn, load), not by the `tiles` field setter: flat numbers only.

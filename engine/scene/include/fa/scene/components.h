@@ -452,6 +452,14 @@ struct Tilemap {
     // dirty range): reads must use the const accessors, see fa/core/typed_array.h
     Json solidTiles = Json::array();  // tile indices that collide (empty = none collide); flags are not part of them
     Json terrains = Json::array();  // autotile rules: terrains painted with tilemap.paint_terrain (fa/scene/autotile.h)
+    ArrayI32 logic;  // M102: optional logic layer, same size and row order as `tiles` (width*height integers, row 0 =
+    // TOP row); 0 = empty, 1..65535 = a meaning (ground, wall, water...); empty array = no logic layer.
+    // Written through set_tilemap_logic(), which counts the change (fa/scene/tilemap.h)
+    Json rules = Json::object();  // M102: rule layers that dress other cells from `logic` (fa/scene/tile_rules.h)
+    Json tileAnimations =
+        Json::array();  // M102: animated tiles, [{tile, frames: [{tile, ms}]}] (fa/scene/tile_rules.h)
+    Json tileShapes =
+        Json::array();  // M102: collision shapes of single tiles, [{tile, shapes}] (fa/scene/tile_rules.h)
     Color color{1, 1, 1, 1};
     std::int32_t layer = -10;
     bool lit = false;              // shaded by Light2D entities and SceneSettings.ambientLight
@@ -468,6 +476,10 @@ struct Tilemap {
     // keeps its list.
     TileEditLog edits;
     std::uint64_t editsArray = 0;
+    // Runtime only: the same for `logic`: the last logic values written by set_tilemap_logic() (TileEdit.oldIndex and
+    // newIndex hold the logic values, not tile indices), and the logic.id() the list belongs to.
+    TileEditLog logicEdits;
+    std::uint64_t logicEditsArray = 0;
     // Runtime only: how often `width` / `height` changed as tilemap_version() saw it (the part of the map's change counter
     // that `tiles.version()` does not count). `sizeSeen` is false until tilemap_version() looked once.
     std::int32_t seenWidth = 0;
@@ -1166,6 +1178,57 @@ struct Timeline {
     float time = 0.0f;      // runtime: seconds into the timeline
     float duration = 0.0f;  // runtime: length of the timeline in seconds; 0 until the document is read
     TimelineRuntime rt;
+};
+
+// ------------------------------------------------------------ dialogue ---
+// One conversation playing in the scene, from a `*.dialogue` document (fa/scene/dialogue.h, docs/DIALOGUE.md). The document says what
+// is said; this component holds where the conversation is, so a saved game resumes it on the same line with the same variables.
+// Every field is plain data and is saved with the scene (`scene.save`): there is no pointer to a parsed document here, the runner
+// (dialogue_runner.h) loads the document by `file` whenever it needs it.
+// DialogueRunner.state: where the conversation is.
+enum class DialogueRunState : std::int32_t { Idle, Line, Choices, Ended };
+struct DialogueDoc;  // a dialogue document (dialogue.h)
+
+// One option of the choice list shown now: the index of the choice in the document's list and whether it can be taken.
+struct DialogueListedChoice {
+    int choice = 0;
+    bool enabled = true;
+};
+
+// What the dialogue runner (dialogue_runner.h) keeps per DialogueRunner at run time. Never serialized. Copying it gives an EMPTY
+// state (a copy loads its document again and, when it was mid-conversation, shows its line again), moving it keeps the state.
+struct DialogueRuntime {
+    DialogueRuntime() = default;
+    DialogueRuntime(const DialogueRuntime&) {}
+    DialogueRuntime& operator=(const DialogueRuntime& o) {
+        if (this != &o) *this = DialogueRuntime();
+        return *this;
+    }
+    DialogueRuntime(DialogueRuntime&&) noexcept = default;
+    DialogueRuntime& operator=(DialogueRuntime&&) noexcept = default;
+
+    std::shared_ptr<const DialogueDoc> doc;  // the version of the document this conversation started (or resumed) with
+    std::string loadedFile;                  // the `file` the document was loaded for
+    bool seen = false;         // the system has looked at this runner (autostart applied, a resumed line shown)
+    bool listedValid = false;  // `listed` is the list of the choices shown now
+    std::vector<DialogueListedChoice> listed;
+};
+
+struct DialogueRunner {
+    std::string file;       // project path of the *.dialogue; changing it ends the conversation that was running
+    std::string startNode;  // node to begin at; "" = the document's `@start`, else the node "start", else the first one
+    bool autostart = false;  // begin by itself when the system first sees this entity active
+    DialogueRunState state = DialogueRunState::
+        Idle;            // runtime: idle (not started), line (waiting for advance), choices (waiting for choose), ended
+    std::string node;    // runtime: the node the conversation is in ("" when idle)
+    std::string lineId;  // runtime: the id of the line or choice list shown now ("" when none)
+    Json cursor = Json::
+        array();  // runtime: the position in the document, as a path of indexes (opaque; dialogue.snapshot has it too)
+    Json variables =
+        Json::object();            // runtime: the values of the `@var` variables, by name; a game may set any of them
+    Json visits = Json::object();  // runtime: how many times each node was entered, by node name (`visits("node")`)
+    Json chosen = Json::array();  // runtime: the ids of the `[once]` choices already taken (they are not offered again)
+    DialogueRuntime rt;
 };
 
 // ------------------------------------------------------------------- 3D ---

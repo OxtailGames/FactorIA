@@ -798,12 +798,61 @@
     eraseTerrain(terrain, cells) { return N.tilePaintTerrain(this.$h, terrainName(terrain, "eraseTerrain"), terrainCells(cells, "eraseTerrain"), 1); }
     // Re-tiles every cell that belongs to a terrain (after writing tiles by hand or changing the rules).
     retile() { return N.tileRetile(this.$h); }
+    // Block editing (the commands tilemap.set_tiles, tilemap.fill, tilemap.stamp, tilemap.copy). `options.layer` is "tiles"
+    // (default) or "logic". Writing calls return {id, layer, changed, outside, previous}: `previous` is what setTiles takes to undo.
+    setTiles(cells, options) {
+      if (!Array.isArray(cells)) throw new Error(`tilemap.setTiles(cells) expects a list of {col, row, tile} (or [col, row, tile]), got ${inspect(cells)}`);
+      const list = cells.map((c, i) => {
+        if (Array.isArray(c) && c.length === 3) return { col: c[0], row: c[1], tile: c[2] };
+        if (c && typeof c === "object") return { col: c.col, row: c.row, tile: c.tile !== undefined ? c.tile : c.value };
+        throw new Error(`tilemap.setTiles: cells[${i}] is ${inspect(c)}, not {col, row, tile} or [col, row, tile]`);
+      });
+      return fa.call("tilemap.set_tiles", Object.assign({ id: N.idOf(this.$h), cells: list }, tileLayerOption(options)));
+    }
+    // `region` is {rect: {col, row, w, h}} or {flood: {col, row, diagonal?}}.
+    fill(value, region, options) {
+      if (typeof value !== "number" || !region || typeof region !== "object")
+        throw new Error(`tilemap.fill(value, {rect} or {flood}) expects a number and {rect: {col, row, w, h}} or {flood: {col, row}}, got ${inspect(value)}, ${inspect(region)}`);
+      return fa.call("tilemap.fill", Object.assign({ id: N.idOf(this.$h), value, rect: region.rect, flood: region.flood }, tileLayerOption(options)));
+    }
+    // `block` is {w, h, tiles} as copy() returns; options {flipX, flipY, rotate: 0|90|180|270, layer}.
+    stamp(col, row, block, options) {
+      if (typeof col !== "number" || typeof row !== "number" || !block || typeof block !== "object")
+        throw new Error(`tilemap.stamp(col, row, block) expects two cell numbers and a block {w, h, tiles}, got ${inspect(col)}, ${inspect(row)}, ${inspect(block)}`);
+      const o = options || {};
+      return fa.call("tilemap.stamp", Object.assign({ id: N.idOf(this.$h), col, row, block, flipX: o.flipX, flipY: o.flipY, rotate: o.rotate }, tileLayerOption(options)));
+    }
+    // Reads {col, row, w, h} as a block {w, h, tiles}.
+    copy(rect, options) {
+      if (!rect || typeof rect !== "object") throw new Error(`tilemap.copy(rect) expects {col, row, w, h}, got ${inspect(rect)}`);
+      return fa.call("tilemap.copy", Object.assign({ id: N.idOf(this.$h), rect }, tileLayerOption(options))).block;
+    }
+    // Rule layers (Tilemap.rules): the commands tilemap.apply_rules and tilemap.check_rules. applyRules(rect?) dresses the map from
+    // its logic layer (rect {col, row, w, h}, default the whole map) and returns {region, changed, outputs: [{target, id, changed,
+    // previous, changes, changesTruncated}]}; checkRules() returns {ok, errors, warnings, semantic, issues: [{severity, pointer, rule, message}]}.
+    applyRules(rect) {
+      if (rect !== undefined && (!rect || typeof rect !== "object"))
+        throw new Error(`tilemap.applyRules(rect?) expects {col, row, w, h} or nothing, got ${inspect(rect)}`);
+      return fa.call("tilemap.apply_rules", Object.assign({ id: N.idOf(this.$h) }, rect ? { rect } : {}));
+    }
+    checkRules() { return fa.call("tilemap.check_rules", { id: N.idOf(this.$h) }); }
+    // The logic layer (Tilemap.logic): 0..65535, 0 = empty or no layer.
+    logicAt(col, row) {
+      if (typeof col !== "number" || typeof row !== "number") throw new Error(`tilemap.logicAt(col, row) expects two cell numbers, got ${inspect(col)}, ${inspect(row)}`);
+      return N.tileLogicAt(this.$h, col, row);
+    }
+    setLogic(col, row, value) {
+      if (typeof col !== "number" || typeof row !== "number" || typeof value !== "number")
+        throw new Error(`tilemap.setLogic(col, row, value) expects three numbers (cell column, cell row, value 0..65535), got ${inspect(col)}, ${inspect(row)}, ${inspect(value)}`);
+      N.tileLogicSet(this.$h, col, row, value);
+    }
     // The name of the terrain the tile at (col, row) belongs to, or null.
     terrainAt(col, row) {
       if (typeof col !== "number" || typeof row !== "number") throw new Error(`tilemap.terrainAt(col, row) expects two cell numbers, got ${inspect(col)}, ${inspect(row)}`);
       return N.tileTerrainAt(this.$h, col, row);
     }
   }
+  const tileLayerOption = (o) => (o && o.layer !== undefined ? { layer: o.layer } : {});
   const terrainName = (t, fn) => {
     if (typeof t !== "string" || !t) throw new Error(`tilemap.${fn}(terrain, cells) expects the name of a terrain of Tilemap.terrains first, got ${inspect(t)}`);
     return t;
@@ -3271,6 +3320,141 @@
     },
   };
 
+  // data.table("items").get("sword") / rows() / query({ where, sort, limit }) / find(column, value) / column(name) / ids() / has(id) / count,
+  // data.get("items", "sword", "price"), data.tables(): the data tables of the project (*.table.json, docs/DATA_TABLES.md) through the
+  // data.* commands. A row is a plain object {column: value} in column order, computed columns evaluated; every call reads the table as it
+  // is now (a table edited on disk is read again, "data.reloaded" {table, path} says when), so a script keeps ids, not rows, across frames.
+  // rows(), find(), where(), column() and count send the whole table (or every match) through the command: in code that runs every frame
+  // keep the ids, or use query({ where, limit }) / get(id), which send only what they ask for. A packaged or Android game reads its
+  // tables from the pack or the APK, which never change: there is no reload there.
+  const dataTableName = (fn, name) => {
+    if (typeof name !== "string" || !name)
+      throw new Error(`${fn}: table is the name of a data table such as "items" (assets/data/items.table.json), but got ${inspect(name)}`);
+    return name;
+  };
+  const dataColumnCheck = (table, fn, rows, column) => {
+    if (typeof column !== "string" || !column)
+      throw new Error(`data.table("${table}").${fn}: column is the name of a column such as "price", but got ${inspect(column)}`);
+    if (rows.length && !Object.prototype.hasOwnProperty.call(rows[0], column)) {
+      const near = didYouMean(column, Object.keys(rows[0]));
+      throw new Error(`data.table("${table}").${fn}: the table has no column "${column}"${near ? ` (did you mean "${near}"?)` : ` (columns: ${Object.keys(rows[0]).join(", ")})`}`);
+    }
+  };
+  const dataSame = (a, b) => (a !== null && typeof a === "object") || (b !== null && typeof b === "object") ? JSON.stringify(a) === JSON.stringify(b) : a === b;
+  const data = {
+    table(name) {
+      dataTableName("data.table(name)", name);
+      const table = fa.call("data.list", { table: name }).table; // throws, listing the tables, when there is none
+      const query = (args) => fa.call("data.query", { table, ...args }).rows;
+      return Object.freeze({
+        name: table,
+        get(id) {
+          if (typeof id !== "string") throw new Error(`data.table("${table}").get(id): id is a row's id such as "sword", but got ${inspect(id)}`);
+          return fa.call("data.get", { table, row: id, orNull: true }).row;
+        },
+        has(id) { return typeof id === "string" && fa.call("data.get", { table, row: id, orNull: true }).row !== null; },
+        ids() { return fa.call("data.list", { table }).ids; },
+        rows() { return query({}); },
+        get count() { return fa.call("data.list", { table }).count; },
+        find(column, value) {
+          const rows = fa.call("data.query", { table, raw: true }).rows; // the file's text, like where and sort see it
+          dataColumnCheck(table, "find(column, value)", rows, column);
+          return rows.find((r) => dataSame(r[column], value)) ?? null;
+        },
+        where(expr) {
+          if (typeof expr !== "string") throw new Error(`data.table("${table}").where(expr): expr is a condition over the columns such as "price > 50 and rarity != 'common'", but got ${inspect(expr)}`);
+          return query({ where: expr });
+        },
+        query(options = {}) {
+          if (!isObj(options) || Array.isArray(options))
+            throw new Error(`data.table("${table}").query(options): options is an object like { where: "price > 50", sort: "-price", limit: 3 }, but got ${inspect(options)}`);
+          const args = {};
+          if (options.where !== undefined) args.where = options.where;
+          if (options.sort !== undefined) args.sort = options.sort;
+          if (options.limit !== undefined) args.limit = options.limit;
+          return query(args);
+        },
+        column(column) {
+          const rows = query({});
+          dataColumnCheck(table, "column(name)", rows, column);
+          return rows.map((r) => r[column]);
+        },
+      });
+    },
+    get(table, row, column) {
+      dataTableName("data.get(table, row, column)", table);
+      if (typeof row !== "string") throw new Error(`data.get(table, row, column): row is a row's id such as "sword", but got ${inspect(row)}`);
+      if (column === undefined) return fa.call("data.get", { table, row }).row;
+      if (typeof column !== "string") throw new Error(`data.get(table, row, column): column is a column's name such as "price", but got ${inspect(column)}`);
+      return fa.call("data.get", { table, row, column }).value;
+    },
+    tables() { return fa.call("data.list").tables; },
+  };
+
+  // dialogue.start(entity?, { file, node, vars }) / advance / choose / stop / state / set / snapshot / resume / on: the conversation
+  // documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands; the events are the game events "dialogue.<name>", so
+  // dialogue.on("line", fn) is world.on("dialogue.line", fn) and not a second path.
+  const DIALOGUE_EVENTS = ["started", "node", "line", "tag", "choices", "chosen", "call", "ended"];
+  function dialogueTarget(entity, what) {
+    if (entity === undefined || entity === null) return {};
+    if (entity instanceof Entity || (typeof entity === "string" && entity)) return { entity: plain(entity) };
+    throw new Error(`${what}: entity is the entity with the DialogueRunner or its id (nothing = the only DialogueRunner of the scene), but got ${inspect(entity)}`);
+  }
+  const dialogue = {
+    start(entity, options) {
+      if (options === undefined && isObj(entity) && !(entity instanceof Entity) && !Array.isArray(entity)) { options = entity; entity = undefined; }  // start({ file })
+      options = options ?? {};
+      if (!isObj(options) || Array.isArray(options))
+        throw new Error(`dialogue.start(entity, options): options is an object like { file: "assets/dialogue/elder.dialogue", node: "start", vars: { gold: 3 } }, but got ${inspect(options)}`);
+      const args = dialogueTarget(entity, "dialogue.start(entity, options)");
+      if (options.file !== undefined) {
+        if (typeof options.file !== "string" || !options.file)
+          throw new Error(`dialogue.start(entity, options): options.file is the path of a document such as "assets/dialogue/elder.dialogue", but got ${inspect(options.file)}`);
+        args.path = options.file;
+      }
+      if (options.node !== undefined) {
+        if (typeof options.node !== "string" || !options.node)
+          throw new Error(`dialogue.start(entity, options): options.node is the name of a node of the document, but got ${inspect(options.node)}`);
+        args.node = options.node;
+      }
+      if (options.vars !== undefined) {
+        if (!isObj(options.vars) || Array.isArray(options.vars))
+          throw new Error(`dialogue.start(entity, options): options.vars is an object { name: value } of declared variables, but got ${inspect(options.vars)}`);
+        args.variables = plain(options.vars);
+      }
+      return fa.call("dialogue.start", args);
+    },
+    advance(entity) { return fa.call("dialogue.advance", dialogueTarget(entity, "dialogue.advance(entity)")); },
+    choose(choice, entity) {
+      const args = dialogueTarget(entity, "dialogue.choose(choice, entity)");
+      if (typeof choice === "number" && Number.isInteger(choice) && choice >= 0) args.index = choice;
+      else if (typeof choice === "string" && choice) args.id = choice;
+      else throw new Error(`dialogue.choose(choice, entity): choice is the position of the option (0 is the first listed) or its line id, but got ${inspect(choice)}`);
+      return fa.call("dialogue.choose", args);
+    },
+    stop(entity) { return fa.call("dialogue.stop", dialogueTarget(entity, "dialogue.stop(entity)")); },
+    state(entity) { return fa.call("dialogue.state", dialogueTarget(entity, "dialogue.state(entity)")); },
+    set(name, value, entity) {
+      if (typeof name !== "string" || !name)
+        throw new Error(`dialogue.set(name, value, entity): name is the declared variable without the $, e.g. "gold", but got ${inspect(name)}`);
+      return fa.call("dialogue.set", { ...dialogueTarget(entity, "dialogue.set(name, value, entity)"), name, value: plain(value) });
+    },
+    snapshot(entity) { return fa.call("dialogue.snapshot", dialogueTarget(entity, "dialogue.snapshot(entity)")).state; },
+    resume(state, entity) {
+      if (!isObj(state) || Array.isArray(state))
+        throw new Error(`dialogue.resume(state, entity): state is what dialogue.snapshot() returned, but got ${inspect(state)}`);
+      return fa.call("dialogue.resume", { ...dialogueTarget(entity, "dialogue.resume(state, entity)"), state: plain(state) });
+    },
+    on(name, fn) {
+      if (!DIALOGUE_EVENTS.includes(name)) {
+        const sug = closest(String(name), DIALOGUE_EVENTS);
+        throw new Error(`dialogue.on(name, fn): unknown event ${inspect(name)}${sug ? ` (did you mean "${sug}"?)` : ""}; use one of ${DIALOGUE_EVENTS.map((n) => `"${n}"`).join(", ")}`);
+      }
+      if (typeof fn !== "function") throw new Error(`dialogue.on("${name}", fn) expects a function, but got ${inspect(fn)}`);
+      return addListener("dialogue." + name, fn, null);
+    },
+  };
+
   // plugins.<plugin>.<function>(...args): the functions of the game's native plugins (factoria.json "plugins",
   // docs/EXTENDING.md). A plugin not built for this platform is undefined; one that failed to load throws why on use.
   const plugins = {};
@@ -4906,7 +5090,7 @@
 
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, game, screen, storage, rng, fa,
-    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
+    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.

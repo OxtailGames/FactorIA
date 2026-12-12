@@ -570,6 +570,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
     world.reset_clock();
+    tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
     input.stop_all_rumble();   // a pad never keeps shaking into the next scene; its own onStart may rumble again
     sceneIssues.clear();
@@ -803,12 +804,22 @@ void Engine::Impl::poll_hot_reload(bool force) {
         auto it = watched.find(path);
         if (it == watched.end() || it->second != t) changed.push_back(path);
     }
+    std::vector<std::string>
+        tableFiles;  // *.table.json files that changed or went away: one read for all of them, after the loop
+    for (const auto& [path, t] : watched)
+        if (now.find(path) == now.end() && ends_with(path, ".table.json")) tableFiles.push_back(path);
     watched = std::move(now);
     for (const std::string& p : changed) {
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
                                              ".gltf", ".glb", ".cube", ".hdr", ".ies"});
+        if (ends_with(
+                p,
+                ".table.json")) {  // data tables are read through the commands, so the editor's assets-only mode keeps them too
+            tableFiles.push_back(p);
+            continue;
+        }
         if (assetsOnly && !renderAsset && !songAsset && !has_ext(p, {".wav", ".ogg", ".mp3", ".qoa"}))
             continue;  // scripts, scenes and locales belong to the host
         if (starts_with(p, "locales/") && has_ext(p, {".json"})) {
@@ -838,6 +849,7 @@ void Engine::Impl::poll_hot_reload(bool force) {
             audio.reload_clip(p);
         }
     }
+    if (!tableFiles.empty() && dataFilesChanged) dataFilesChanged(tableFiles);
 }
 
 // The engine clock of pad rumble: the frame's own duration (real time, not scaled by time.scale: a slow-motion hit-stop does not
@@ -926,6 +938,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::ScriptsFixedUpdate);
             scripts.fixed_update(fdt);
         }
+        // Rule layers (Tilemap.rules): the logic cells the scripts just wrote are dressed now, so this step's physics (which reads the
+        // tiles when it starts) collides with the new tiles. A Tilemap without rules costs one test.
+        tileRules.update(world);
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
@@ -1000,6 +1015,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::Animation);
             update_timeline(world, float(fixedDt * scale), timelineHost);
         }
+        // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
+        // shows again the line a loaded scene was saved on, before the events are dispatched.
+        update_dialogue(world, dialogueHost);
         // Floating origin: the end of the fixed step is where the origin may move, after everything that moves things ran and
         // before the events are dispatched, so a script hears `originShifted` in the step that rebased.
         if (player_features().has(Feature::Terrain)) auto_rebase_origin();
@@ -1088,6 +1106,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
 }
 
 void Engine::Impl::end_of_frame(double dt, bool simulated) {
+    ++endedFrames;
     world.flush();
     apply_scene_change();
     watchTimer += dt;
@@ -1763,7 +1782,20 @@ void Engine::begin_load_trace() {
 
 LoadTrace::Owner Engine::load_trace_owner() const { return impl_->traceOwner; }
 
+void Engine::invalidate_data_tables() { ++impl_->dataGeneration; }
+
 std::vector<std::string> Engine::runtime_command_names() const { return impl_->runtimeCommandNames; }
+
+Json Engine::dialogue_seen(bool clear) {
+    Json out = Json::object();
+    for (const auto& [file, ids] : impl_->dialogueSeen) {  // std::map and std::set: sorted and unique
+        Json list = Json::array();
+        for (const std::string& id : ids) list.push_back(id);
+        out[file] = std::move(list);
+    }
+    if (clear) impl_->dialogueSeen.clear();
+    return out;
+}
 
 Json Engine::loading_report() const {
     if (!impl_->loadTrace) return Json();
@@ -2209,6 +2241,7 @@ std::string Engine::load_scene_json_now(const Json& scene, std::string_view sour
                                                                 : (err.empty() ? "scene load failed" : err);
 }
 World& Engine::world() { return impl_->world; }
+int Engine::update_tile_rules() { return impl_->tileRules.update(impl_->world); }
 Input& Engine::input() { return impl_->input; }
 Audio& Engine::audio() { return impl_->audio; }
 Physics& Engine::physics() { return impl_->physics; }

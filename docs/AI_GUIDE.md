@@ -167,11 +167,11 @@ Good example, a missing scene feature:
 {
   "category": "scene",
   "severity": "minor",
-  "title": "No flip or rotate flags for single tiles",
-  "missing": "A Tilemap tile index always draws the tile upright, so a mirrored slope or a rotated corner needs its own copy in the tileset image.",
-  "workaround": "assets/tiles.png has a mirrored copy of every slope tile; the map uses those indices.",
+  "title": "No tint for single tiles",
+  "missing": "A Tilemap has one color for all its tiles, so a burnt or frozen patch of the floor needs its own Tilemap layer or a recolored copy of the tileset image.",
+  "workaround": "assets/tiles.png has a frozen copy of every floor tile; the map uses those indices.",
   "workaroundFiles": ["assets/tiles.png", "scenes/level1.scene.json"],
-  "suggestion": "Let a tile entry carry flipX, flipY and rotate flags, for example as bits of the tile index."
+  "suggestion": "Let a tile entry carry a tint, for example as bits of the tile index or a second layer of colors."
 }
 ```
 

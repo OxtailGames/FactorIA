@@ -23,6 +23,7 @@ struct CategoryPurpose {
 // category lives here; the test ai_guide_tools_table fails on a category that has none.
 constexpr CategoryPurpose kPurposes[] = {
     {"ai", "AI roles, hooks, extensions and the cost of the AI runs that made a game."},
+    {"data", "Data tables (*.table.json): make, edit, import and export as CSV, and check typed game data."},
     {"anim",
      "2D and 3D animation (clips, tracks, events, state machines, rigs) and 3D inverse kinematics, with their checks."},
     {"api", "Machine-readable lists of the components, commands and scripting API."},

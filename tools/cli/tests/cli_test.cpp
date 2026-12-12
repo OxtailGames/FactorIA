@@ -1398,6 +1398,17 @@ TEST_CASE("commands: with FACTORIA_ROLE=reviewer the list omits scene.save and k
     CHECK(names.count("game.step") == 1);
 }
 
+TEST_CASE("commands: factoria registers the runtime and the authoring commands of one area (data, dialogue)") {
+    // data.get / dialogue.start live in the runtime, data.set / dialogue.check in tools/authoring: a program that registered
+    // only one of the two would answer "unknown command" for half of an area.
+    auto c = run({"commands", "--json"});
+    REQUIRE(c.code == 0);
+    std::set<std::string> names;
+    for (const auto& command : fa::Json::parse(c.out)) names.insert(command["name"].get<std::string>());
+    for (const char* name : {"data.get", "data.set", "data.check", "dialogue.start", "dialogue.check"})
+        CHECK_MESSAGE(names.count(name) == 1, name);
+}
+
 TEST_CASE("call: a factoria started by an AI agent (FACTORIA_CALLER) cannot change the user's AI defaults") {
     namespace stdfs = std::filesystem;
     const ScratchDir scratch("fa_cli_caller_");

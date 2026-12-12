@@ -237,14 +237,20 @@ bool Loader::apply_component(Entity e, const TypeInfo& type, const Json& fieldsI
     Json flattened;
     if (type.name == "Tilemap") {
         const bool rows = tilemap_rows_form(fieldsIn);
-        if (rows) flattened = fieldsIn;
+        const bool logicRows = tilemap_logic_rows_form(fieldsIn);
+        if (rows || logicRows) flattened = fieldsIn;
         const std::vector<TilemapIssue> issues =
             rows ? flatten_tilemap_rows(flattened) : check_tilemap_tiles_json(fieldsIn);
+        // After the tiles: their rows set width and height, which the logic rows must match.
+        const std::vector<TilemapIssue> logicIssues =
+            logicRows ? flatten_tilemap_logic_rows(flattened) : std::vector<TilemapIssue>();
         for (const TilemapIssue& issue : issues) error(ptr + issue.pointer, issue.message, issue.hint);
+        for (const TilemapIssue& issue : logicIssues) error(ptr + issue.pointer, issue.message, issue.hint);
         if (!issues.empty()) {
-            if (!rows) flattened = fieldsIn;
+            if (!rows && !logicRows) flattened = fieldsIn;
             flattened.erase("tiles");  // reported once: not again as a wrong field value
         }
+        if (!logicIssues.empty()) flattened.erase("logic");
     }
     const Json& fields = flattened.is_null() ? fieldsIn : flattened;
     std::vector<std::string> fieldNames;

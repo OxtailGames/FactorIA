@@ -2629,6 +2629,20 @@ NATIVE(bounds) {  // (entity) -> [x, y, w, h] | null
 
 // Tilemap tile access of entity.tilemap: (entity, col, row[, tile]). The array of `tiles` is neither copied to JS nor
 // replaced: one element changes in place (see set_tilemap_tile).
+// A cell coordinate or tile value from a script number: floored and clamped before the cast (a double outside int is
+// undefined behaviour), NaN reads as 0. Far outside any map, so the cell is "outside" and the call says so.
+int cell_arg(double d) {
+    if (!(d == d)) return 0;
+    return static_cast<int>(std::floor(std::clamp(d, -2.0e9, 2.0e9)));
+}
+
+// A tile VALUE from a script number: truncated toward zero (-0.5 is 0, not -1, which would erase the cell; only a cell
+// coordinate floors) and clamped like cell_arg. NaN reads as 0.
+int tile_value_arg(double d) {
+    if (!(d == d)) return 0;
+    return static_cast<int>(std::trunc(std::clamp(d, -2.0e9, 2.0e9)));
+}
+
 Tilemap* script_tilemap(Impl* I, JSContext* ctx, Entity e, JSValue* exc) {
     Tilemap* tm = I->host->world().get<Tilemap>(e);
     if (!tm)
@@ -2644,8 +2658,7 @@ NATIVE(tileGet) {  // (entity, col, row) -> tile value (index + flag bits), -1 =
     JSValue exc = JS_UNDEFINED;
     Tilemap* tm = script_tilemap(I, ctx, e, &exc);
     if (!tm) return exc;
-    const int col = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 1, 0))),
-              row = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 2, 0)));
+    const int col = cell_arg(arg_num(ctx, argc, argv, 1, 0)), row = cell_arg(arg_num(ctx, argc, argv, 2, 0));
     return JS_NewInt32(ctx, tilemap_tile_at(*tm, tilemap_size(*tm), col, row));
 }
 
@@ -2690,8 +2703,8 @@ NATIVE(tileCellToWorld) {  // (entity, col, row) -> [x, y]: the WORLD position o
     JSValue exc = JS_UNDEFINED;
     Tilemap* tm = script_tilemap(I, ctx, e, &exc);
     if (!tm) return exc;
-    const Vec2 local = tilemap_cell_center(*tm, static_cast<int>(std::floor(arg_num(ctx, argc, argv, 1, 0))),
-                                           static_cast<int>(std::floor(arg_num(ctx, argc, argv, 2, 0))));
+    const Vec2 local =
+        tilemap_cell_center(*tm, cell_arg(arg_num(ctx, argc, argv, 1, 0)), cell_arg(arg_num(ctx, argc, argv, 2, 0)));
     const Vec3 w = W.world_matrix(e).transform_point({local.x, local.y, 0.0f});
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(ctx, a, 0, float_to_js(ctx, w.x));
@@ -2707,12 +2720,42 @@ NATIVE(tileSet) {  // (entity, col, row, tile) -> void; throws when outside the 
     if (!tm) return exc;
     const double c = arg_num(ctx, argc, argv, 1, 0), r = arg_num(ctx, argc, argv, 2, 0),
                  v = arg_num(ctx, argc, argv, 3, -1);
-    if (!set_tilemap_tile(*tm, static_cast<int>(std::floor(c)), static_cast<int>(std::floor(r)), static_cast<int>(v))) {
+    if (!set_tilemap_tile(*tm, cell_arg(c), cell_arg(r), tile_value_arg(v))) {
         const TilemapSize size = tilemap_size(*tm);
         return throw_err(
             ctx, std::format("tilemap.setTile({}, {}, {}) failed: the cell must be inside the {} x {} map (0-based, "
                              "row 0 = top) and the tile -1 (empty) or a tile index (plus optional flip flags)",
                              c, r, v, size.width, size.height));
+    }
+    return JS_UNDEFINED;
+}
+
+NATIVE(
+    tileLogicAt) {  // (entity, col, row) -> the logic value (0 when there is no logic layer or the cell is outside the map)
+    SETUP;
+    ENTITY(e, 0);
+    JSValue exc = JS_UNDEFINED;
+    Tilemap* tm = script_tilemap(I, ctx, e, &exc);
+    if (!tm) return exc;
+    const int col = cell_arg(arg_num(ctx, argc, argv, 1, 0)), row = cell_arg(arg_num(ctx, argc, argv, 2, 0));
+    return JS_NewInt32(ctx, tilemap_logic_at(*tm, tilemap_size(*tm), col, row));
+}
+
+NATIVE(tileLogicSet) {  // (entity, col, row, value) -> void; throws when outside the map or the value is not 0..65535
+    SETUP;
+    ENTITY(e, 0);
+    JSValue exc = JS_UNDEFINED;
+    Tilemap* tm = script_tilemap(I, ctx, e, &exc);
+    if (!tm) return exc;
+    const double c = arg_num(ctx, argc, argv, 1, 0), r = arg_num(ctx, argc, argv, 2, 0),
+                 v = arg_num(ctx, argc, argv, 3, 0);
+    if (!(v >= 0 && v <= 65535 && v == std::floor(v)) ||
+        !set_tilemap_logic(*tm, cell_arg(c), cell_arg(r), static_cast<int>(v))) {
+        const TilemapSize size = tilemap_size(*tm);
+        return throw_err(ctx,
+                         std::format("tilemap.setLogic({}, {}, {}) failed: the cell must be inside the {} x {} map "
+                                     "(0-based, row 0 = top) and the value a whole number 0..65535",
+                                     c, r, v, size.width, size.height));
     }
     return JS_UNDEFINED;
 }
@@ -2740,8 +2783,8 @@ NATIVE(tilePaintTerrain) {  // (entity, terrain, [[col,row],...], erase) -> {pai
     std::vector<std::pair<int, int>> cells;
     if (cellsJson.is_array())
         for (const Json& c : cellsJson)
-            if (c.is_array() && c.size() == 2)
-                cells.push_back({int(std::floor(c[0].get<double>())), int(std::floor(c[1].get<double>()))});
+            if (c.is_array() && c.size() == 2 && c[0].is_number() && c[1].is_number())
+                cells.push_back({cell_arg(c[0].get<double>()), cell_arg(c[1].get<double>())});
     auto r = paint_terrain(*tm, arg_str(ctx, argc, argv, 1), cells, arg_num(ctx, argc, argv, 3, 0) != 0);
     if (!r.ok()) return throw_err(ctx, "tilemap.paintTerrain: " + r.error().to_string());
     return I->from_json(terrain_result_json(*r));
@@ -2768,8 +2811,7 @@ NATIVE(tileTerrainAt) {  // (entity, col, row) -> the name of the terrain the ce
     if (!terrains.ok())
         return throw_err(ctx, "tilemap.terrainAt: this tilemap's terrain rules are invalid: " +
                                   terrains.error().to_string());
-    const int col = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 1, 0))),
-              row = static_cast<int>(std::floor(arg_num(ctx, argc, argv, 2, 0)));
+    const int col = cell_arg(arg_num(ctx, argc, argv, 1, 0)), row = cell_arg(arg_num(ctx, argc, argv, 2, 0));
     const TerrainOfTile of = terrain_of_tile(*terrains, tilemap_tile_at(*tm, tilemap_size(*tm), col, row));
     return of.terrain.empty() ? JS_NULL : JS_NewString(ctx, of.terrain.c_str());
 }
@@ -6659,6 +6701,8 @@ const Reg kRegs[] = {
     R(spriteAnimCall, 4),
     R(tileGet, 3),
     R(tileSet, 4),
+    R(tileLogicAt, 3),
+    R(tileLogicSet, 4),
     R(tileDims, 1),
     R(tileCellAt, 3),
     R(tileCellToWorld, 3),

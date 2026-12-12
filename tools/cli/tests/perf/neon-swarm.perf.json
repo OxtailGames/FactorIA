@@ -31,7 +31,7 @@
       "cpuMsAvg": 0.291,
       "cpuMsP95": 0.39,
       "cpuMsMax": 5.42,
-      "peakMemoryMB": 42.9,
+      "peakMemoryMB": 70.8,
       "drawCalls": 7,
       "entities": 20,
       "graphics": "Metal / Apple Paravirtual device"

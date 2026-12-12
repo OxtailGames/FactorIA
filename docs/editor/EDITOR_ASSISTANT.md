@@ -231,7 +231,7 @@ chats, since they are the provider's.
   locks, and neither does a path a command only reads (`scene.load`, `project.test`, an argument the command's schema marks
   `x-fa-path: read`). A path that is a folder (`fs.delete` of `scripts`) locks that folder itself, not the project root. On
   Windows and macOS `Scripts/` and `scripts/` are one folder. A command that fails gives back the folders it took for that
-  call. Locks protect FILES: a change of the live world by a command that is not `scene.*` or `tilemap.set_tile` (anything that does
+  call. Locks protect FILES: a change of the live world by a command that is not `scene.*` or a tile edit (`tilemap.set_tile`, `set_tiles`, `fill`, `stamp`, `paint_terrain`, `retile`) (anything that does
   not name a project file, such as the `game.*` commands while playing) takes no lock and is never refused; it reaches a
   file only when the scene is saved, and that save is a `scene.save` that does lock. Claude Code's own Write / Edit tools and shell commands are not stopped (they do not go through the editor's
   commands), but a file they write takes the lock too when it is free. `limits.folderLocks` (default `true`, `ai.json` or the

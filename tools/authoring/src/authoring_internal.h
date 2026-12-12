@@ -20,12 +20,22 @@ void register_scene_clipboard_commands(
     Engine::Impl& impl);  // scene_clipboard_commands.cpp: scene.copy_entities, scene.paste_entities
 void register_ascii_level_commands(Engine& engine,
                                    Engine::Impl& impl);  // level_commands.cpp: scene.import_ascii, scene.ascii_edit
+void register_map_import_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // map_import_commands.cpp: scene.import_map (Tiled and LDtk maps)
 
 void register_anim_commands(Engine& engine,
                             Engine::Impl& impl);  // anim_commands.cpp (+ anim_view_commands.cpp): anim.*
 void register_timeline_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
+void register_dialogue_authoring_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.check, dialogue.fix_ids, dialogue.restore
+void register_data_authoring_commands(
+    Engine& engine,
+    Engine::Impl&
+        impl);  // data_commands.cpp: data.create, data.set, data.add, data.remove, data.rename_row, data.import_csv, ...
 void register_bones_commands(Engine& engine, Engine::Impl& impl);  // bones_commands.cpp: bones.create, skin.*
 void register_vfx_review_commands(Engine& engine,
                                   Engine::Impl& impl);  // vfx_review_commands.cpp: vfx.check, vfx.budget, vfx.filmstrip

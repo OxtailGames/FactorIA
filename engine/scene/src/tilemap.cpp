@@ -1,10 +1,13 @@
 #include "fa/scene/tilemap.h"
 
 #include "fa/scene/autotile.h"
+#include "fa/scene/tile_rules.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
+#include <limits>
 
 namespace fa {
 
@@ -60,6 +63,14 @@ TilemapSize tilemap_size(const Tilemap& tm) {
     return size;
 }
 
+std::uint64_t tilemap_cell_count(const TilemapSize& size) {
+    return size.empty() ? 0 : std::uint64_t(size.width) * std::uint64_t(size.height);
+}
+
+bool tilemap_cells_ok(const TilemapSize& size) {
+    return !size.empty() && tilemap_cell_count(size) <= std::uint64_t(kMaxTypedArrayElements);
+}
+
 int tilemap_tile_at(const Tilemap& tm, const TilemapSize& size, int col, int row) {
     if (col < 0 || row < 0 || col >= size.width || row >= size.height) return -1;
     const std::size_t i = std::size_t(row) * std::size_t(size.width) + std::size_t(col);
@@ -68,7 +79,7 @@ int tilemap_tile_at(const Tilemap& tm, const TilemapSize& size, int col, int row
 
 bool set_tilemap_tile(Tilemap& tm, int col, int row, int value) {
     const TilemapSize size = tilemap_size(tm);
-    if (size.empty() || col < 0 || row < 0 || col >= size.width || row >= size.height) return false;
+    if (!tilemap_cells_ok(size) || col < 0 || row < 0 || col >= size.width || row >= size.height) return false;
     if (value < -1) return false;
     const int old = tilemap_tile_at(tm, size, col, row);
     const std::size_t i = std::size_t(row) * std::size_t(size.width) + std::size_t(col);
@@ -115,6 +126,57 @@ bool tilemap_edits_since(const Tilemap& tm, const TilemapStamp& stamp, std::span
     // The versions in the list grow strictly: `steps` edits whose first is the step after the stamp and whose last is the
     // current version cover every step exactly once.
     const std::span<const TileEdit> tail(tm.edits.data() + (tm.edits.size() - std::size_t(steps)), std::size_t(steps));
+    if (tail.front().version != stamp.version + 1 || tail.back().version != now.version) return false;
+    edits = tail;
+    return true;
+}
+
+int tilemap_logic_at(const Tilemap& tm, const TilemapSize& size, int col, int row) {
+    if (tm.logic.empty() || col < 0 || row < 0 || col >= size.width || row >= size.height) return 0;
+    const std::size_t i = std::size_t(row) * std::size_t(size.width) + std::size_t(col);
+    return i < tm.logic.size() ? std::as_const(tm.logic)[i] : 0;
+}
+
+bool set_tilemap_logic(Tilemap& tm, int col, int row, int value) {
+    const TilemapSize size = tilemap_size(tm);
+    if (!tilemap_cells_ok(size) || col < 0 || row < 0 || col >= size.width || row >= size.height) return false;
+    if (value < 0 || value > kMaxLogicValue) return false;
+    if (tm.logic.empty() && value == 0) return true;  // already there: there is no layer, every cell reads 0
+    const std::size_t cells = std::size_t(size.width) * std::size_t(size.height);
+    if (tm.logic.size() != cells)
+        tm.logic.resize(cells, 0);  // creates the layer (or repairs its size): a whole-array change
+    const std::size_t i = std::size_t(row) * std::size_t(size.width) + std::size_t(col);
+    const int old = std::as_const(tm.logic)[i];
+    if (old == value) return true;
+    tm.logic.set(i, value);
+    constexpr std::size_t kMaxEdits = 4096;
+    if (tm.logicEditsArray != tm.logic.id()) {
+        tm.logicEdits.clear();
+        tm.logicEditsArray = tm.logic.id();
+    }
+    if (tm.logicEdits.size() >= kMaxEdits)
+        tm.logicEdits.erase(tm.logicEdits.begin(), tm.logicEdits.begin() + std::ptrdiff_t(kMaxEdits / 2));
+    tm.logicEdits.push_back({row * size.width + col, old, value, tm.logic.version()});
+    return true;
+}
+
+std::uint32_t tilemap_logic_version(const Tilemap& tm) { return static_cast<std::uint32_t>(tm.logic.version()); }
+
+TilemapStamp tilemap_logic_stamp(const Tilemap& tm) {
+    return {tm.logic.id(), tm.logic.version(), tm.width, tm.height, tm.logic.size()};
+}
+
+bool tilemap_logic_edits_since(const Tilemap& tm, const TilemapStamp& stamp, std::span<const TileEdit>& edits) {
+    edits = {};
+    const TilemapStamp now = tilemap_logic_stamp(tm);
+    if (stamp.arrayId != now.arrayId || stamp.width != now.width || stamp.height != now.height ||
+        stamp.count != now.count || stamp.version > now.version)
+        return false;
+    const std::uint64_t steps = now.version - stamp.version;
+    if (steps == 0) return true;
+    if (tm.logicEditsArray != now.arrayId || tm.logicEdits.size() < steps) return false;
+    const std::span<const TileEdit> tail(tm.logicEdits.data() + (tm.logicEdits.size() - std::size_t(steps)),
+                                         std::size_t(steps));
     if (tail.front().version != stamp.version + 1 || tail.back().version != now.version) return false;
     edits = tail;
     return true;
@@ -209,7 +271,7 @@ std::vector<TilemapIssue> flatten_tilemap_rows(Json& fields) {
     if (h > 0 && std::int64_t(rows.size()) != h)
         err("/tiles", "tiles has " + std::to_string(rows.size()) + " rows but height is " + std::to_string(h),
             "Make height equal to the number of rows (row 0 is the TOP row), or leave height out.");
-    if (std::int64_t(rows.size()) * expected > std::int64_t(kMaxTypedArrayElements))
+    if (expected > 0 && std::uint64_t(rows.size()) > std::uint64_t(kMaxTypedArrayElements) / std::uint64_t(expected))
         err("/tiles",
             "the map has " + std::to_string(rows.size()) + " x " + std::to_string(expected) + " tiles, more than the " +
                 std::to_string(kMaxTypedArrayElements) + " a Tilemap can hold",
@@ -247,6 +309,84 @@ std::vector<TilemapIssue> flatten_tilemap_rows(Json& fields) {
     return out;
 }
 
+bool tilemap_logic_rows_form(const Json& fields) {
+    if (!fields.is_object()) return false;
+    const auto it = fields.find("logic");
+    return it != fields.end() && it->is_array() && !it->empty() && (*it)[0].is_array();
+}
+
+std::vector<TilemapIssue> flatten_tilemap_logic_rows(Json& fields) {
+    std::vector<TilemapIssue> out;
+    if (!tilemap_logic_rows_form(fields)) return out;
+    const Json& rows = fields["logic"];
+    auto err = [&](std::string pointer, std::string message, std::string hint) {
+        out.push_back({true, std::move(pointer), std::move(message), std::move(hint)});
+    };
+    auto whole = [&](const char* key) -> std::int64_t {
+        const auto it = fields.find(key);
+        return it != fields.end() && it->is_number_integer() ? it->get<std::int64_t>() : 0;
+    };
+    const std::int64_t w = whole("width"), h = whole("height");
+    const std::string hint =
+        "logic is stored flat (row-major, row 0 at the TOP, width*height integers, 0 = empty) with the size of tiles; "
+        "an "
+        "array of rows is converted when it is read, so every row needs the same number of values: pad with 0.";
+    for (std::size_t r = 0; r < rows.size(); ++r)
+        if (!rows[r].is_array()) {
+            err("/logic/" + std::to_string(r),
+                "logic mixes rows (arrays) and single values: entry " + std::to_string(r) + " is " +
+                    describe_json_value(rows[r]),
+                "Use one form: all rows as arrays of integers, or one flat array of width*height integers.");
+            return out;
+        }
+    const std::int64_t expected = w > 0 ? w : std::int64_t(rows[0].size());
+    std::size_t ragged = 0;
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        if (std::int64_t(rows[r].size()) == expected) continue;
+        if (++ragged > kMaxReported) continue;
+        err("/logic/" + std::to_string(r),
+            "row " + std::to_string(r) + " of logic has " + std::to_string(rows[r].size()) +
+                " entries but the map is " + std::to_string(expected) + " cells wide" +
+                (w > 0 ? " (width)" : " (row 0)"),
+            hint);
+    }
+    if (ragged > kMaxReported)
+        err("/logic", "... and " + std::to_string(ragged - kMaxReported) + " more rows with the wrong length", hint);
+    if (h > 0 && std::int64_t(rows.size()) != h)
+        err("/logic", "logic has " + std::to_string(rows.size()) + " rows but height is " + std::to_string(h),
+            "logic has the size of tiles: the same number of rows (row 0 is the TOP row).");
+    if (expected > 0 && std::uint64_t(rows.size()) > std::uint64_t(kMaxTypedArrayElements) / std::uint64_t(expected))
+        err("/logic",
+            "the logic layer has " + std::to_string(rows.size()) + " x " + std::to_string(expected) +
+                " cells, more than the " + std::to_string(kMaxTypedArrayElements) + " a Tilemap can hold",
+            "Split the map into several Tilemap entities.");
+    if (!out.empty()) return out;
+    Json flat = Json::array();
+    flat.get_ref<Json::array_t&>().reserve(std::size_t(rows.size()) * std::size_t(expected));
+    std::size_t bad = 0;
+    for (std::size_t r = 0; r < rows.size(); ++r)
+        for (std::size_t c = 0; c < rows[r].size(); ++c) {
+            const Json& v = rows[r][c];
+            if (!v.is_number() || v.get<double>() != std::floor(v.get<double>())) {
+                if (++bad <= kMaxReported)
+                    err("/logic/" + std::to_string(r) + "/" + std::to_string(c),
+                        "logic value must be an integer, got " + describe_json_value(v),
+                        "Logic values are 0 (empty) and 1..65535.");
+                continue;
+            }
+            const double d = v.get<double>();
+            if (!v.is_number_integer() && std::fabs(d) < 2147483648.0)
+                flat.push_back(std::int64_t(d));
+            else
+                flat.push_back(v);
+        }
+    if (bad > kMaxReported)
+        err("/logic", "... and " + std::to_string(bad - kMaxReported) + " more invalid logic values", "");
+    if (!out.empty()) return out;
+    fields["logic"] = std::move(flat);
+    return out;
+}
+
 void set_tilemap_tiles(Tilemap& tm, const Json& tiles) {
     if (!tiles.is_array()) {
         tm.tiles.clear();
@@ -270,11 +410,20 @@ void set_tilemap_tiles(Tilemap& tm, const Json& tiles) {
     tm.tiles.assign(flat.data(), flat.size());
 }
 
+namespace {
+constexpr float kMaxTilesetAxis =
+    16777216.0f;  // 1 << 24: more tiles across or down than any picture holds, and exact in a float
+}  // namespace
+
 int tileset_columns(const Tilemap& tm, int imageWidth) {
     if (tm.columns > 0) return tm.columns;
     if (imageWidth <= 0 || tm.tileSize.x <= 0) return 0;
     const float usable = float(imageWidth - 2 * std::max(0, tm.margin) + std::max(0, tm.spacing));
-    return std::max(1, static_cast<int>(usable / (tm.tileSize.x + float(std::max(0, tm.spacing)))));
+    // Clamped as a float first: a tileSize of 1e-9 makes billions of columns, and a float above INT_MAX cannot be cast to int.
+    const float across = usable / (tm.tileSize.x + float(std::max(0, tm.spacing)));
+    if (!(across >= 1.0f))
+        return 1;  // NaN (a NaN tileSize set by a script) or less than one tile: casting NaN to int is UB
+    return static_cast<int>(std::min(across, kMaxTilesetAxis));
 }
 
 std::vector<TilemapIssue> check_tilemap(const Tilemap& tm) {
@@ -333,6 +482,32 @@ std::vector<TilemapIssue> check_tilemap(const Tilemap& tm) {
             if (++shown <= kMaxReported) out.push_back(std::move(issue));
     }
 
+    // ---- logic (same size as tiles, values 0..65535), rules, tileAnimations, tileShapes (M102)
+    if (!tm.logic.empty()) {
+        const TilemapSize size = tilemap_size(tm);
+        const std::size_t cells = std::size_t(size.width) * std::size_t(size.height);
+        if (tm.logic.size() != cells)
+            err("/logic",
+                "logic has " + std::to_string(tm.logic.size()) + " entries but the map has " + std::to_string(cells) +
+                    " cells (tiles is " + std::to_string(size.width) + " x " + std::to_string(size.height) + ")",
+                "logic has the size and row order of tiles: width*height integers, row 0 at the TOP. Use [] for no "
+                "logic "
+                "layer.");
+        std::size_t badLogic = 0;
+        for (std::size_t i = 0; i < tm.logic.size(); ++i) {
+            const std::int32_t v = std::as_const(tm.logic)[i];
+            if (v >= 0 && v <= kMaxLogicValue) continue;
+            if (++badLogic <= kMaxReported)
+                err("/logic/" + std::to_string(i), "logic value " + std::to_string(v) + " is out of range",
+                    "Logic values are 0 (empty) and 1..65535 (a meaning you choose, named in rules.values).");
+        }
+        if (badLogic > kMaxReported)
+            err("/logic", "... and " + std::to_string(badLogic - kMaxReported) + " more invalid logic values");
+    }
+    for (TilemapIssue& issue : tile_rules_issues(tm.rules)) out.push_back(std::move(issue));
+    for (TilemapIssue& issue : tile_animations_issues(tm.tileAnimations)) out.push_back(std::move(issue));
+    for (TilemapIssue& issue : tile_shapes_issues(tm.tileShapes, tm.tileSize)) out.push_back(std::move(issue));
+
     // ---- tiles (flat: a file's array of rows was flattened by flatten_tilemap_rows before it got here)
     const ArrayI32& t = tm.tiles;
     const std::int64_t w = tm.width, h = tm.height;
@@ -382,6 +557,18 @@ std::vector<TilemapIssue> check_tilemap(const Tilemap& tm) {
 }
 
 void set_tilemap_grid(Tilemap& tm, int width, int height, const std::vector<int>& tiles) {
+    // The logic layer follows the grid: the cells that exist in both sizes keep their value by column and row.
+    if (!tm.logic.empty()) {
+        const TilemapSize old = tilemap_size(tm);
+        const std::size_t oldCells = std::size_t(std::max(old.width, 0)) * std::size_t(std::max(old.height, 0));
+        std::vector<std::int32_t> logic(std::size_t(std::max(width, 0)) * std::size_t(std::max(height, 0)), 0);
+        if (tm.logic.size() == oldCells)
+            for (int r = 0; r < std::min(old.height, height); ++r)
+                for (int c = 0; c < std::min(old.width, width); ++c)
+                    logic[std::size_t(r) * std::size_t(width) + std::size_t(c)] =
+                        std::as_const(tm.logic)[std::size_t(r) * std::size_t(old.width) + std::size_t(c)];
+        tm.logic.assign(logic.data(), logic.size());
+    }
     tm.width = width;
     tm.height = height;
     static_assert(sizeof(int) == sizeof(std::int32_t));
@@ -442,10 +629,12 @@ Rect tilemap_local_bounds(const Tilemap& tm, const TilemapSize& size) {
 int tileset_tile_count(const Tilemap& tm, int imageWidth, int imageHeight) {
     if (imageWidth <= 0 || imageHeight <= 0 || tm.tileSize.x <= 0 || tm.tileSize.y <= 0) return 0;
     const float usableY = float(imageHeight - 2 * std::max(0, tm.margin) + std::max(0, tm.spacing));
-    const int tilesY = int(usableY / (tm.tileSize.y + float(std::max(0, tm.spacing))));
+    const float down = usableY / (tm.tileSize.y + float(std::max(0, tm.spacing)));
+    const int tilesY = down >= 1.0f ? static_cast<int>(std::min(down, kMaxTilesetAxis)) : 0;  // (NaN: 0)
     const int cols = tileset_columns(tm, imageWidth);
     if (cols <= 0 || tilesY <= 0) return 0;
-    return cols * tilesY;
+    const std::int64_t total = std::int64_t(cols) * std::int64_t(tilesY);  // up to 2^48: saturated, never wrapped
+    return int(std::min<std::int64_t>(total, std::numeric_limits<int>::max()));
 }
 
 }  // namespace fa
