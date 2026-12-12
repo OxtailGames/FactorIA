@@ -141,7 +141,7 @@ jobs:
           done
           ls -l "$out"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: mobile-android-${{ matrix.abi }}
           path: mobile
@@ -156,7 +156,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-android-${{ matrix.abi }}
           path: player-size/
@@ -168,7 +168,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-android-${{ matrix.abi }}-vulkan
           path: player-size-vulkan/
@@ -218,7 +218,7 @@ jobs:
           done
           du -sh "$out"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: mobile-ios-${{ matrix.sdk }}
           path: mobile
@@ -233,7 +233,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-ios-arm64
           path: player-size/
@@ -307,13 +307,13 @@ jobs:
           grep -q "FA-PLAYER-PROFILE:full;" web/factoria_player.wasm
           ! grep -q "FA-PLAYER-PROFILE:playable;" web/factoria_player.wasm
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: web-player
           path: web
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: web-playable-player
           path: web-playable
@@ -326,7 +326,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-web-wasm
           path: player-size/
@@ -446,7 +446,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-${{ matrix.size-platform }}
           path: player-size/
@@ -461,7 +461,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-linux-x64-vulkan
           path: player-size-vulkan/
@@ -821,14 +821,14 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = dev.factoria.smoke
           lipo -info "$app/factoria_player"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ${{ env.PACKAGE_NAME }}
           path: ${{ env.PACKAGE }}
           if-no-files-found: error
           compression-level: 0  # already compressed
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: runner.os == 'Windows'
         with:
           name: FactorIA-windows-x64-setup
@@ -836,7 +836,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: runner.os == 'Linux'
         with:
           name: FactorIA-linux-x64-AppImage
@@ -881,7 +881,7 @@ jobs:
           "$fa" call project.validate '{}' --project "$RUNNER_TEMP/examples-unpacked" --no-graphics | tee "$RUNNER_TEMP/examples-validate.json"
           jq -e '.ok == true' "$RUNNER_TEMP/examples-validate.json" > /dev/null || fail "the unpacked block-push does not validate"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: runner.os == 'Linux'
         with:
           name: FactorIA-examples

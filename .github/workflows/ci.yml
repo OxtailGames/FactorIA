@@ -289,7 +289,7 @@ jobs:
 
       - name: Upload the regenerated ray tracing shader headers
         if: ${{ failure() && steps.rt-headers.outcome == 'failure' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: rt-shader-headers
           path: engine/render/src/shaders/rt/*.rt.h
@@ -298,7 +298,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: linux-test-output
           path: |
@@ -420,7 +420,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: linux-asan-test-output-${{ matrix.shard }}
           path: |
@@ -494,7 +494,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: linux-tsan-test-output
           path: build/**/Testing/**
@@ -565,7 +565,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-linux-x64
           path: player-size/
@@ -579,7 +579,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-linux-x64-vulkan
           path: player-size-vulkan/
@@ -952,7 +952,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-test-output-${{ matrix.shard }}
           path: |
@@ -972,7 +972,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-windows-x64
           path: player-size/
@@ -1086,7 +1086,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: macos-test-output
           path: |
@@ -1105,7 +1105,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-macos-arm64
           path: player-size/
@@ -1149,7 +1149,7 @@ jobs:
 
       - name: Upload the numbers
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: bench-linux
           path: bench-results
@@ -1233,7 +1233,7 @@ jobs:
 
       - name: Upload the baseline
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: bench-baselines-${{ matrix.os }}
           path: bench-baselines
@@ -1320,7 +1320,7 @@ jobs:
 
       - name: Upload the entries
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: perf-baselines-${{ matrix.os }}
           path: perf-baselines
@@ -1485,7 +1485,7 @@ jobs:
           print("slot written into %d slice(s) of %s" % (len(at), name))
           PY
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ios-app
           path: ${{ runner.temp }}/ios-app.tgz
@@ -1546,7 +1546,7 @@ jobs:
 
       - name: Upload simulator logs, screenshot and crash reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ios-smoke
           path: build/ios-smoke
@@ -1648,7 +1648,7 @@ jobs:
 
       - name: Upload the export and the screenshot on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: web-smoke
           path: |
@@ -1667,7 +1667,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-web-wasm
           path: player-size/
@@ -1771,7 +1771,7 @@ jobs:
 
       - name: Upload the export and the screenshot on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: web-playable-smoke
           path: |
@@ -1792,7 +1792,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-web-playable-wasm
           path: player-size/
@@ -1862,7 +1862,7 @@ jobs:
 
       - name: Upload test output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: linux-playable-test-output
           path: |
@@ -1948,7 +1948,7 @@ jobs:
 
       - name: Upload the player size report
         if: ${{ !cancelled() && steps.size.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-android-arm64-v8a
           path: player-size/
@@ -1961,7 +1961,7 @@ jobs:
 
       - name: Upload the Vulkan player size report
         if: ${{ !cancelled() && steps.size-vulkan.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: player-size-android-arm64-v8a-vulkan
           path: player-size-vulkan/
@@ -2247,7 +2247,7 @@ jobs:
           grep -q 'factoria.ads.audience' /tmp/apk-manifest.txt
 
       - name: Upload the debug APK for the emulator job
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ci-game-debug-apk
           path: /tmp/ci-out/ci-game-android/ci-game-debug.apk
@@ -2323,7 +2323,7 @@ jobs:
 
       - name: Upload logcat, screenshot and summary
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: android-smoke
           path: build/android-smoke
@@ -2437,7 +2437,7 @@ jobs:
       # copy it into tools/fuzz/corpus/<target>/ (docs/design/BUILDING_TESTS.md, "Fuzzing").
       - name: Upload the inputs that failed
         if: failure() || steps.fuzz.outputs.status == '1'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: fuzz-crashes
           path: build/fuzz/fuzz-crashes
@@ -2537,7 +2537,7 @@ jobs:
 
       - name: Upload the coverage report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage-report
           path: |
