@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
@@ -89,6 +90,7 @@ struct Rig {
 
 TEST_CASE(
     "MorphWeights.names: drawing the model never writes them, so a script reads the same with and without a renderer") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Rig logic(false);
     REQUIRE(logic.e.renderer() == nullptr);
     logic.e.step(10);

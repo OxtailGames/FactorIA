@@ -8,6 +8,7 @@
 #include <functional>
 #include <string>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_gltf.h"
@@ -222,6 +223,7 @@ TEST_CASE("morph weights: blend_poses blends driven targets and fades a target o
 
 TEST_CASE(
     "morph weights: the Animator writes MorphWeights, adds it once, blends a cross-fade and keeps untouched targets") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Json face = new_anim("Face"), both = new_anim("Both"), none = new_anim("None");
     const std::vector<std::uint8_t> glb = face_glb({}, true, [&](Glb& g, std::vector<Json>& anims) {
         add_rotation(g, face, 0);
@@ -298,6 +300,7 @@ TEST_CASE("morph weights: sampling twice gives the same weights bit for bit") {
 }
 
 TEST_CASE("anim3d: a weights track round-trips through JSON and writes weights when sampled") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     const Json doc = Json::parse(R"({
         "format": "factoria.anim3d/1", "duration": 1, "loop": false,
         "tracks": [
@@ -389,6 +392,7 @@ TEST_CASE("anim3d_from_gltf: weight channels become one weights track per target
 }
 
 TEST_CASE("morph weights: a target that no clip drives any more goes to 0 once, then the game owns it") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
     Json face = new_anim("Face"), none = new_anim("None"), once = new_anim("Once");
     const std::vector<std::uint8_t> glb = face_glb({}, true, [&](Glb& g, std::vector<Json>& anims) {
         add_rotation(g, face, 0);

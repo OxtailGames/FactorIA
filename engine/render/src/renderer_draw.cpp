@@ -2447,9 +2447,9 @@ void Renderer::Impl::fill_prev_models(DrawContext& ctx) {
             // render_scene, so it is the frame it gets its bake back).
             if (useHistory && !mi.morph && !mi.lm.mesh && mi.mesh && !prevMorphs.empty()) {
                 const std::uint64_t bits = mi.entity.bits();
-                for (auto it = prevMorphs.lower_bound({bits, std::uintptr_t(0)});
-                     it != prevMorphs.end() && it->first.first == bits && !mi.morph; ++it) {
-                    const PrevMorph& h = it->second;
+                for (auto pm = prevMorphs.lower_bound({bits, std::uintptr_t(0)});
+                     pm != prevMorphs.end() && pm->first.first == bits && !mi.morph; ++pm) {
+                    const PrevMorph& h = pm->second;
                     mi.morph =
                         (h.frame + 1 == postSerial && h.cur.count > 0) || (h.frame == postSerial && h.prev.count > 0);
                 }
