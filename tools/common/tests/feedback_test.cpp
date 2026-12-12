@@ -549,7 +549,8 @@ TEST_CASE("feedback file: two programs writing at once never lose an entry (an a
     });
     std::thread updater([&] {
         int n = 0;
-        while (adding) {
+        // At least one round: on a slow machine the adder can write every entry before this thread starts.
+        do {
             auto r = update_feedback_file(path, "FB-0001", "open", "", "note " + std::to_string(++n));
             if (!r.ok()) ++failures;
             auto s = set_feedback_share_file(path, "FB-0001", FeedbackShareEdit{});
@@ -558,7 +559,7 @@ TEST_CASE("feedback file: two programs writing at once never lose an entry (an a
             if (!a.ok()) ++failures;
             // The lock is not fair: on a loaded machine this loop could take it again every time and starve the adder. It lets go.
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        } while (adding);
     });
     adder.join();
     updater.join();
