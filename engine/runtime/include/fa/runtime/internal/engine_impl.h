@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <string>
 #include <vector>
@@ -30,6 +31,7 @@
 #include "fa/runtime/tile_rules_runtime.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/scene/camera_geometry.h"
+#include "fa/scene/dialogue_runner.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/timeline.h"
@@ -139,6 +141,29 @@ struct Engine::Impl {
     Audio audio;
     TimelineHost
         timelineHost;  // what timelines play sounds, music and animations with and call commands with (filled by register_timeline_commands)
+    DialogueHost
+        dialogueHost;  // what the dialogue runner loads, translates and listens with (filled by register_dialogue_commands)
+    std::map<std::string, std::set<std::string>>
+        dialogueSeen;  // file -> ids of the lines and choices shown (Engine::dialogue_seen)
+    // The hot reload poll tells register_data_commands which *.table.json files changed on disk (project paths); it reads them again
+    // and sends the game event "data.reloaded". Filled by register_data_commands.
+    std::function<void(const std::vector<std::string>&)> dataFilesChanged;
+    // The data commands look at table files through these (unset: fa::fs). A test sets them to count the calls.
+    struct DataFileProbe {
+        std::function<std::int64_t(const std::string&)> modified_time, file_size;
+        std::function<bool(const std::string&)> exists;
+        // A table file with no time is an asset of an APK (true: read once, never asked again). Elsewhere a file whose time
+        // cannot be read (a failed stat) is looked at again at the next look. Android only by default; a test may set it.
+#if defined(__ANDROID__)
+        bool noTimeAssets = true;
+#else
+        bool noTimeAssets = false;
+#endif
+    } dataProbe;
+    // Engine::invalidate_data_tables bumps it: the next data command looks at every table file again.
+    std::uint64_t dataGeneration = 0;
+    // end_of_frame calls so far (simulated or not): the data commands look at a file once per frame (or per 200 ms)
+    std::uint64_t endedFrames = 0;
     VfxHost vfxHost;  // what the effect system plays sounds and calls commands with (filled by register_vfx_commands)
     ScriptSystem scripts;
     TileRulesRuntime
@@ -451,6 +476,28 @@ void register_vfx_commands(Engine& engine,
 void register_timeline_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.play, .stop, .seek, .state; fills timelineHost
+void register_dialogue_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // dialogue_commands.cpp: dialogue.start, .advance, .choose, ...; fills dialogueHost
+// What a look at a data table file decides (data_commands.cpp; public for tests). `last` is what the previous read saw. Gone: the
+// file is not there any more. On Android (`noTimeAssets`) a file with no time (`mtime` -1: an asset of an APK, which never changes)
+// that was read once is Unchanged, and the data commands do not ask the file system anything about it again (no time, no size,
+// no exists); on the other systems a file with no time is a stat that failed, and it is Reread at every look. Otherwise a new time or size is Reread, and so is a file whose time is within two
+// seconds of now (either side: a clock that is ahead or behind) until its text was found equal once for that time, because file
+// times step ~15 ms on Windows and a second edit of the same size can keep the same time.
+struct DataFileStamp {
+    bool read = false;  // the file was read (well or not) at least once
+    std::int64_t mtime = -1, size = -1;
+    bool contentSeen = false;  // its text was compared with the held version for this time and size and was equal
+};
+enum class DataFileLook { Unchanged, Reread, Gone };
+DataFileLook data_file_look(bool present, std::int64_t mtime, std::int64_t size, std::int64_t nowNs,
+                            const DataFileStamp& last, bool noTimeAssets);
+
+void register_data_commands(
+    Engine& engine,
+    Engine::Impl&
+        impl);  // data_commands.cpp: data.list, data.get, data.query (the tables of docs/DATA_TABLES.md); fills dataFilesChanged
 void register_feel_commands(
     Engine& engine,
     Engine::Impl&

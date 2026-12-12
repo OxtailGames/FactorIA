@@ -804,12 +804,22 @@ void Engine::Impl::poll_hot_reload(bool force) {
         auto it = watched.find(path);
         if (it == watched.end() || it->second != t) changed.push_back(path);
     }
+    std::vector<std::string>
+        tableFiles;  // *.table.json files that changed or went away: one read for all of them, after the loop
+    for (const auto& [path, t] : watched)
+        if (now.find(path) == now.end() && ends_with(path, ".table.json")) tableFiles.push_back(path);
     watched = std::move(now);
     for (const std::string& p : changed) {
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
                                              ".gltf", ".glb", ".cube", ".hdr", ".ies"});
+        if (ends_with(
+                p,
+                ".table.json")) {  // data tables are read through the commands, so the editor's assets-only mode keeps them too
+            tableFiles.push_back(p);
+            continue;
+        }
         if (assetsOnly && !renderAsset && !songAsset && !has_ext(p, {".wav", ".ogg", ".mp3", ".qoa"}))
             continue;  // scripts, scenes and locales belong to the host
         if (starts_with(p, "locales/") && has_ext(p, {".json"})) {
@@ -839,6 +849,7 @@ void Engine::Impl::poll_hot_reload(bool force) {
             audio.reload_clip(p);
         }
     }
+    if (!tableFiles.empty() && dataFilesChanged) dataFilesChanged(tableFiles);
 }
 
 // The engine clock of pad rumble: the frame's own duration (real time, not scaled by time.scale: a slow-motion hit-stop does not
@@ -1004,6 +1015,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::Animation);
             update_timeline(world, float(fixedDt * scale), timelineHost);
         }
+        // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
+        // shows again the line a loaded scene was saved on, before the events are dispatched.
+        update_dialogue(world, dialogueHost);
         // Floating origin: the end of the fixed step is where the origin may move, after everything that moves things ran and
         // before the events are dispatched, so a script hears `originShifted` in the step that rebased.
         if (player_features().has(Feature::Terrain)) auto_rebase_origin();
@@ -1092,6 +1106,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
 }
 
 void Engine::Impl::end_of_frame(double dt, bool simulated) {
+    ++endedFrames;
     world.flush();
     apply_scene_change();
     watchTimer += dt;
@@ -1767,7 +1782,20 @@ void Engine::begin_load_trace() {
 
 LoadTrace::Owner Engine::load_trace_owner() const { return impl_->traceOwner; }
 
+void Engine::invalidate_data_tables() { ++impl_->dataGeneration; }
+
 std::vector<std::string> Engine::runtime_command_names() const { return impl_->runtimeCommandNames; }
+
+Json Engine::dialogue_seen(bool clear) {
+    Json out = Json::object();
+    for (const auto& [file, ids] : impl_->dialogueSeen) {  // std::map and std::set: sorted and unique
+        Json list = Json::array();
+        for (const std::string& id : ids) list.push_back(id);
+        out[file] = std::move(list);
+    }
+    if (clear) impl_->dialogueSeen.clear();
+    return out;
+}
 
 Json Engine::loading_report() const {
     if (!impl_->loadTrace) return Json();

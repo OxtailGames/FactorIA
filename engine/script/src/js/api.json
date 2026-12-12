@@ -3708,6 +3708,224 @@
      ]
     },
     {
+     "kind": "alias",
+     "name": "DataRow",
+     "type": "{ [column: string]: any }",
+     "doc": "One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows)."
+    },
+    {
+     "kind": "interface",
+     "name": "DataTableRows",
+     "doc": "The row type of every data table of the project, by table name: `data.table(\"items\")` returns rows of DataTableRows[\"items\"]. Empty here: `factoria api --dts --project .` (also `factoria validate --fix-types` and a new project) writes one typed entry per table of the project into the game's types/factoria.d.ts, sorted by name, so a game declares nothing itself; a hand-written `declare module \"factoria\" { interface DataTableRows { items: ... } }` for a table the project has is a redeclaration error (TS2717): remove it. A table that does not parse is skipped there with a comment; without an entry a row is DataRow."
+    },
+    {
+     "kind": "interface",
+     "name": "DataQueryOptions",
+     "doc": "What DataTable.query takes.",
+     "members": [
+      {
+       "sig": "where?: string",
+       "doc": "A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4: `price > 50 and rarity != \"common\"`. A column of a `row` column's table is `weapon.damage`. Default: every row."
+      },
+      {
+       "sig": "sort?: string | string[]",
+       "doc": "A column name, or a list of them; a leading - sorts descending (\"-price\"). The order of the file breaks ties."
+      },
+      {
+       "sig": "limit?: number",
+       "doc": "At most this many rows."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "DataTableInfo",
+     "doc": "One table of the project as data.tables() lists it.",
+     "members": [
+      {
+       "sig": "name: string",
+       "doc": "The table's name, the argument of data.table()."
+      },
+      {
+       "sig": "path: string",
+       "doc": "The project path of the *.table.json file."
+      },
+      {
+       "sig": "doc?: string",
+       "doc": "What the table holds (its `doc`)."
+      },
+      {
+       "sig": "rows?: number",
+       "doc": "How many rows it has. Missing when the file cannot be read."
+      },
+      {
+       "sig": "columns?: { name: string; type: string }[]",
+       "doc": "The columns in order, with their types (id, text, int, number, bool, enum, color, asset, row, list, computed)."
+      },
+      {
+       "sig": "error?: string",
+       "doc": "Why the file could not be read (the last good version is still served when there was one)."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "DataTable",
+     "doc": "One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through a command: in code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. A packaged or Android game reads its tables from the pack or the APK, which never change: there is no reload there. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as \"#rrggbb\".",
+     "generics": "Row extends DataRow = DataRow",
+     "members": [
+      {
+       "sig": "readonly name: string",
+       "doc": "The table's name."
+      },
+      {
+       "sig": "readonly count: number",
+       "doc": "How many rows the table has now (reads the list of ids: keep it out of per-frame code on a big table)."
+      },
+      {
+       "sig": "get(id: string): Row | null",
+       "doc": "The row with that id, or null. Text of `localized` columns is in the current language (i18n.language), as far as the string tables have it."
+      },
+      {
+       "sig": "has(id: string): boolean",
+       "doc": "Whether a row has that id."
+      },
+      {
+       "sig": "ids(): string[]",
+       "doc": "Every row id, in file order."
+      },
+      {
+       "sig": "rows(): Row[]",
+       "doc": "Every row, in file order. Sends the whole table: for a big table in per-frame code use `query({ where, limit })`."
+      },
+      {
+       "sig": "find(column: string, value: any): Row | null",
+       "doc": "The first row whose column equals the value (lists and other objects are compared by their content; text of `localized` columns is compared as the file has it, in the default language, like `where` and `sort`), or null. Reads every row: for a big table in per-frame code use `query({ where, limit: 1 })`. A column the table does not have throws with \"did you mean\"."
+      },
+      {
+       "sig": "where(expr: string): Row[]",
+       "doc": "The rows for which the condition is true: `items.where(\"price > 50 and rarity != 'common'\")`. A column that does not exist throws with \"did you mean\"; a condition that cannot be read for a row (a division by zero, a row column that points nowhere) throws naming the row."
+      },
+      {
+       "sig": "query(options?: DataQueryOptions): Row[]",
+       "doc": "Rows filtered by `where`, sorted by `sort` and cut to `limit`: `items.query({ where: \"price > 50\", sort: \"-price\", limit: 3 })`."
+      },
+      {
+       "sig": "column<C extends keyof Row & string>(name: C): Row[C][]",
+       "doc": "Every value of one column, in row order. A column the table does not have throws with \"did you mean\"."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "DataAPI",
+     "doc": "The data tables of the project (*.table.json under assets/, docs/DATA_TABLES.md): typed rows read by name. The same as the data.get, data.query and data.list commands. When a table is edited on disk the game reads it again and sends the game event \"data.reloaded\" {table, path}; a version with an error keeps the old rows and logs the problem.",
+     "members": [
+      {
+       "sig": "table<K extends string>(name: K): DataTable<K extends keyof DataTableRows ? DataTableRows[K] : DataRow>",
+       "doc": "A handle on the table called `name` (its file's name, `items` for assets/data/items.table.json, or the `name` inside it). Throws, listing the tables with \"did you mean\", when there is none, and names both files when two tables have that name."
+      },
+      {
+       "sig": "get(table: string, row: string, column?: string): any",
+       "doc": "One row (an object), or with `column` one cell: `data.get(\"items\", \"sword\", \"price\")`. Throws with \"did you mean\" for a table, row or column that does not exist; DataTable.get answers null for a missing row instead."
+      },
+      {
+       "sig": "tables(): DataTableInfo[]",
+       "doc": "Every table of the project with its file, row count and columns, in the order of the files."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "DialogueState",
+     "doc": "What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, \"Playing a conversation\").",
+     "members": [
+      {
+       "sig": "id: string",
+       "doc": "The entity's id."
+      },
+      {
+       "sig": "file: string",
+       "doc": "The document the runner plays."
+      },
+      {
+       "sig": "state: \"idle\" | \"line\" | \"choices\" | \"ended\"",
+       "doc": "What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended)."
+      },
+      {
+       "sig": "node: string",
+       "doc": "The node it is in."
+      },
+      {
+       "sig": "lineId: string",
+       "doc": "The id of the line it shows."
+      },
+      {
+       "sig": "line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string }",
+       "doc": "The line shown while state is \"line\": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist."
+      },
+      {
+       "sig": "choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[]",
+       "doc": "The options shown while state is \"choices\", the disabled ones too (`reason` says why). Evaluated again against the variables on every call."
+      },
+      {
+       "sig": "variables: Record<string, number | string | boolean>",
+       "doc": "The conversation's variables."
+      },
+      {
+       "sig": "visits: Record<string, number>",
+       "doc": "How many times each node was entered."
+      },
+      {
+       "sig": "chosen: unknown",
+       "doc": "The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "DialogueAPI",
+     "doc": "Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events (\"started\", \"node\", \"line\", \"tag\", \"choices\", \"chosen\", \"call\", \"ended\") are the game events \"dialogue.<name>\" of world.on; they reach scripts in the step after the call.",
+     "members": [
+      {
+       "sig": "start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState",
+       "doc": "Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file })."
+      },
+      {
+       "sig": "advance(entity?: Entity | string): DialogueState",
+       "doc": "Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs."
+      },
+      {
+       "sig": "choose(choice: number | string, entity?: Entity | string): DialogueState",
+       "doc": "Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason."
+      },
+      {
+       "sig": "stop(entity?: Entity | string): DialogueState",
+       "doc": "Ends the conversation where it is, with the event \"ended\" {reason: \"stopped\"}. Its variables stay."
+      },
+      {
+       "sig": "state(entity?: Entity | string): DialogueState",
+       "doc": "What the conversation shows now. A game loaded mid-conversation draws its box from this."
+      },
+      {
+       "sig": "set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState",
+       "doc": "Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`."
+      },
+      {
+       "sig": "snapshot(entity?: Entity | string): object",
+       "doc": "The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene)."
+      },
+      {
+       "sig": "resume(state: object, entity?: Entity | string): DialogueState",
+       "doc": "Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`)."
+      },
+      {
+       "sig": "on(name: \"started\" | \"node\" | \"line\" | \"tag\" | \"choices\" | \"chosen\" | \"call\" | \"ended\", fn: (data: any, source?: Entity | null) => void): () => void",
+       "doc": "Listens to the game event \"dialogue.<name>\" (the data is in docs/DIALOGUE.md, \"Playing a conversation\": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion."
+      }
+     ]
+    },
+    {
      "kind": "interface",
      "name": "UiEvent",
      "doc": "What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).",
@@ -5334,6 +5552,18 @@
      "name": "timeline",
      "type": "TimelineAPI",
      "doc": "Timeline documents (*.timeline.json): tracks on one time line, for a trailer or a cut-scene, played with one call."
+    },
+    {
+     "kind": "const",
+     "name": "data",
+     "type": "DataAPI",
+     "doc": "The data tables of the project (*.table.json): typed rows read by name, with queries."
+    },
+    {
+     "kind": "const",
+     "name": "dialogue",
+     "type": "DialogueAPI",
+     "doc": "Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner."
     },
     {
      "kind": "const",

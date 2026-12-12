@@ -92,6 +92,7 @@ Json play_session_json(const PlaySession& s) {
         j["scriptErrors"] = s.scriptErrors;
         if (s.autoInfo.is_object()) j["auto"] = s.autoInfo;
     }
+    if (s.dialogueSeen.is_object() && !s.dialogueSeen.empty()) j["dialogueSeen"] = s.dialogueSeen;
     if (s.profile.is_object()) j["profile"] = s.profile;
     if (s.loading.is_object()) j["loading"] = s.loading;
     j["inputFile"] = "input.json";

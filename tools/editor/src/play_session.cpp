@@ -24,6 +24,7 @@ void Editor::session_begin() {
     Profiler::get().set_enabled(
         true);  // the session records where the time goes; profile_tick() keeps it on until Stop
     run_.profile.add_memory(engine_->profile_memory());
+    engine_->dialogue_seen(true);  // the dialogue lines shown in this session start counting here
 }
 
 void Editor::session_frame(double dt, std::uint64_t frameBefore) {
@@ -68,6 +69,7 @@ void Editor::session_end() {
                                        {"category", l.category},
                                        {"message", l.message}}));
     s.input = engine_->stop_input_recording();
+    s.dialogueSeen = engine_->dialogue_seen(true);
     auto w = write_play_session(std::string(kPlaySessionsDir) + "/" + s.name, s);
     if (!w.ok()) {
         notify("Could not save the play session: " + w.error().to_string(), 2);

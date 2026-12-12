@@ -362,6 +362,16 @@ with more than 25 such texts lists 25 and sums up the rest with every missing ch
 An AI that adds a language: add the tag to `languages`, create `locales/<tag>.json` with the same keys (or export the
 spreadsheet below), list a font if the script needs one, and run `factoria validate` until it is clean.
 
+### Dialogue keys
+
+A dialogue file (`*.dialogue`, [DIALOGUE.md](DIALOGUE.md)) is translated through these same tables. The text written in the
+file is the default language's text; the translation of a line is the key `dialogue.<file name>.<line id>` (the file name
+without folders and without `.dialogue`, the id written as `#id:...` in the file), so `locales/es.json` holds
+`{"dialogue": {"elder": {"a1f3c9": "Bienvenido."}}}` for `assets/dialogue/elder.dialogue`; the reason of a disabled choice is
+`<id>_why`. `dialogue.fix_ids` writes the ids. `dialogue.check` and `factoria validate` warn about an id that a language
+(other than the default) has no key for (`missing-translation`) and about a key whose line no longer exists
+(`unused-translation`); lines with no written id are not compared. The scene `key` checks above do not apply to these keys.
+
 ## 8. Translators: spreadsheet and XLIFF
 
 A translator needs neither the repository nor JSON. `i18n.export` writes what they read, `i18n.import` puts what they

@@ -3747,6 +3747,266 @@ declare module "factoria" {
   }
 
   /**
+   * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
+   * @since 0.57.0
+   */
+  export type DataRow = { [column: string]: any };
+
+  /**
+   * The row type of every data table of the project, by table name: `data.table("items")` returns rows of DataTableRows["items"]. Empty here: `factoria api --dts --project .` (also `factoria validate --fix-types` and a new project) writes one typed entry per table of the project into the game's types/factoria.d.ts, sorted by name, so a game declares nothing itself; a hand-written `declare module "factoria" { interface DataTableRows { items: ... } }` for a table the project has is a redeclaration error (TS2717): remove it. A table that does not parse is skipped there with a comment; without an entry a row is DataRow.
+   * @since 0.57.0
+   */
+  export interface DataTableRows {
+  }
+
+  /**
+   * What DataTable.query takes.
+   * @since 0.57.0
+   */
+  export interface DataQueryOptions {
+    /**
+     * A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4: `price > 50 and rarity != "common"`. A column of a `row` column's table is `weapon.damage`. Default: every row.
+     * @since 0.57.0
+     */
+    where?: string;
+    /**
+     * A column name, or a list of them; a leading - sorts descending ("-price"). The order of the file breaks ties.
+     * @since 0.57.0
+     */
+    sort?: string | string[];
+    /**
+     * At most this many rows.
+     * @since 0.57.0
+     */
+    limit?: number;
+  }
+
+  /**
+   * One table of the project as data.tables() lists it.
+   * @since 0.57.0
+   */
+  export interface DataTableInfo {
+    /**
+     * The table's name, the argument of data.table().
+     * @since 0.57.0
+     */
+    name: string;
+    /**
+     * The project path of the *.table.json file.
+     * @since 0.57.0
+     */
+    path: string;
+    /**
+     * What the table holds (its `doc`).
+     * @since 0.57.0
+     */
+    doc?: string;
+    /**
+     * How many rows it has. Missing when the file cannot be read.
+     * @since 0.57.0
+     */
+    rows?: number;
+    /**
+     * The columns in order, with their types (id, text, int, number, bool, enum, color, asset, row, list, computed).
+     * @since 0.57.0
+     */
+    columns?: { name: string; type: string }[];
+    /**
+     * Why the file could not be read (the last good version is still served when there was one).
+     * @since 0.57.0
+     */
+    error?: string;
+  }
+
+  /**
+   * One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through a command: in code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. A packaged or Android game reads its tables from the pack or the APK, which never change: there is no reload there. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as "#rrggbb".
+   * @since 0.57.0
+   */
+  export interface DataTable<Row extends DataRow = DataRow> {
+    /**
+     * The table's name.
+     * @since 0.57.0
+     */
+    readonly name: string;
+    /**
+     * How many rows the table has now (reads the list of ids: keep it out of per-frame code on a big table).
+     * @since 0.57.0
+     */
+    readonly count: number;
+    /**
+     * The row with that id, or null. Text of `localized` columns is in the current language (i18n.language), as far as the string tables have it.
+     * @since 0.57.0
+     */
+    get(id: string): Row | null;
+    /**
+     * Whether a row has that id.
+     * @since 0.57.0
+     */
+    has(id: string): boolean;
+    /**
+     * Every row id, in file order.
+     * @since 0.57.0
+     */
+    ids(): string[];
+    /**
+     * Every row, in file order. Sends the whole table: for a big table in per-frame code use `query({ where, limit })`.
+     * @since 0.57.0
+     */
+    rows(): Row[];
+    /**
+     * The first row whose column equals the value (lists and other objects are compared by their content; text of `localized` columns is compared as the file has it, in the default language, like `where` and `sort`), or null. Reads every row: for a big table in per-frame code use `query({ where, limit: 1 })`. A column the table does not have throws with "did you mean".
+     * @since 0.57.0
+     */
+    find(column: string, value: any): Row | null;
+    /**
+     * The rows for which the condition is true: `items.where("price > 50 and rarity != 'common'")`. A column that does not exist throws with "did you mean"; a condition that cannot be read for a row (a division by zero, a row column that points nowhere) throws naming the row.
+     * @since 0.57.0
+     */
+    where(expr: string): Row[];
+    /**
+     * Rows filtered by `where`, sorted by `sort` and cut to `limit`: `items.query({ where: "price > 50", sort: "-price", limit: 3 })`.
+     * @since 0.57.0
+     */
+    query(options?: DataQueryOptions): Row[];
+    /**
+     * Every value of one column, in row order. A column the table does not have throws with "did you mean".
+     * @since 0.57.0
+     */
+    column<C extends keyof Row & string>(name: C): Row[C][];
+  }
+
+  /**
+   * The data tables of the project (*.table.json under assets/, docs/DATA_TABLES.md): typed rows read by name. The same as the data.get, data.query and data.list commands. When a table is edited on disk the game reads it again and sends the game event "data.reloaded" {table, path}; a version with an error keeps the old rows and logs the problem.
+   * @since 0.57.0
+   */
+  export interface DataAPI {
+    /**
+     * A handle on the table called `name` (its file's name, `items` for assets/data/items.table.json, or the `name` inside it). Throws, listing the tables with "did you mean", when there is none, and names both files when two tables have that name.
+     * @since 0.57.0
+     */
+    table<K extends string>(name: K): DataTable<K extends keyof DataTableRows ? DataTableRows[K] : DataRow>;
+    /**
+     * One row (an object), or with `column` one cell: `data.get("items", "sword", "price")`. Throws with "did you mean" for a table, row or column that does not exist; DataTable.get answers null for a missing row instead.
+     * @since 0.57.0
+     */
+    get(table: string, row: string, column?: string): any;
+    /**
+     * Every table of the project with its file, row count and columns, in the order of the files.
+     * @since 0.57.0
+     */
+    tables(): DataTableInfo[];
+  }
+
+  /**
+   * What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, "Playing a conversation").
+   * @since 0.57.0
+   */
+  export interface DialogueState {
+    /**
+     * The entity's id.
+     * @since 0.57.0
+     */
+    id: string;
+    /**
+     * The document the runner plays.
+     * @since 0.57.0
+     */
+    file: string;
+    /**
+     * What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended).
+     * @since 0.57.0
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * The node it is in.
+     * @since 0.57.0
+     */
+    node: string;
+    /**
+     * The id of the line it shows.
+     * @since 0.57.0
+     */
+    lineId: string;
+    /**
+     * The line shown while state is "line": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist.
+     * @since 0.57.0
+     */
+    line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string };
+    /**
+     * The options shown while state is "choices", the disabled ones too (`reason` says why). Evaluated again against the variables on every call.
+     * @since 0.57.0
+     */
+    choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[];
+    /**
+     * The conversation's variables.
+     * @since 0.57.0
+     */
+    variables: Record<string, number | string | boolean>;
+    /**
+     * How many times each node was entered.
+     * @since 0.57.0
+     */
+    visits: Record<string, number>;
+    /**
+     * The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand.
+     * @since 0.57.0
+     */
+    chosen: unknown;
+  }
+
+  /**
+   * Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events ("started", "node", "line", "tag", "choices", "chosen", "call", "ended") are the game events "dialogue.<name>" of world.on; they reach scripts in the step after the call.
+   * @since 0.57.0
+   */
+  export interface DialogueAPI {
+    /**
+     * Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file }).
+     * @since 0.57.0
+     */
+    start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState;
+    /**
+     * Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs.
+     * @since 0.57.0
+     */
+    advance(entity?: Entity | string): DialogueState;
+    /**
+     * Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason.
+     * @since 0.57.0
+     */
+    choose(choice: number | string, entity?: Entity | string): DialogueState;
+    /**
+     * Ends the conversation where it is, with the event "ended" {reason: "stopped"}. Its variables stay.
+     * @since 0.57.0
+     */
+    stop(entity?: Entity | string): DialogueState;
+    /**
+     * What the conversation shows now. A game loaded mid-conversation draws its box from this.
+     * @since 0.57.0
+     */
+    state(entity?: Entity | string): DialogueState;
+    /**
+     * Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`.
+     * @since 0.57.0
+     */
+    set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState;
+    /**
+     * The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene).
+     * @since 0.57.0
+     */
+    snapshot(entity?: Entity | string): object;
+    /**
+     * Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`).
+     * @since 0.57.0
+     */
+    resume(state: object, entity?: Entity | string): DialogueState;
+    /**
+     * Listens to the game event "dialogue.<name>" (the data is in docs/DIALOGUE.md, "Playing a conversation": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion.
+     * @since 0.57.0
+     */
+    on(name: "started" | "node" | "line" | "tag" | "choices" | "chosen" | "call" | "ended", fn: (data: any, source?: Entity | null) => void): () => void;
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -5624,6 +5884,18 @@ declare module "factoria" {
    * @since 0.52.0
    */
   export const timeline: TimelineAPI;
+
+  /**
+   * The data tables of the project (*.table.json): typed rows read by name, with queries.
+   * @since 0.57.0
+   */
+  export const data: DataAPI;
+
+  /**
+   * Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner.
+   * @since 0.57.0
+   */
+  export const dialogue: DialogueAPI;
 
   /**
    * Game UI events and focus, text measurement.
@@ -11706,6 +11978,64 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
+   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
+   * 
+   * Category: UI
+   * @since 0.57.0
+   */
+  export interface DialogueRunnerComponent {
+    /**
+     * Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. (asset path: dialogue)
+     * @since 0.57.0
+     */
+    file: string;
+    /**
+     * Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes.
+     * @since 0.57.0
+     */
+    startNode: string;
+    /**
+     * True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`.
+     * @since 0.57.0
+     */
+    autostart: boolean;
+    /**
+     * Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands.
+     * @since 0.57.0
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * Runtime: the node the conversation is in now; empty while idle.
+     * @since 0.57.0
+     */
+    node: string;
+    /**
+     * Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none.
+     * @since 0.57.0
+     */
+    lineId: string;
+    /**
+     * Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    cursor: any;
+    /**
+     * Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number | text | bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    variables: any;
+    /**
+     * Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    visits: any;
+    /**
+     * Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    chosen: any;
+  }
+  /**
    * A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. The camera is rendered into an image of the size of the rectangle (its aspect follows it; Camera.viewport is ignored) before the frame's UI is drawn, then that image is drawn in the rectangle. Give the camera primary = false, or it also draws in the main view; the camera and the widget must both be active. The background is drawn at `layer`, the picture at `layer` + 1: a widget meant to sit over the picture needs a layer of at least `layer` + 2. Camera.lighting = "studio" lights it with its own key, fill and rim lights, wherever it stands. bloom and colorFilter of the camera's PostProcess are ignored (the frame has one set of post effects). A pointer press, drag, release and the wheel over it are the game event `ui.viewPointer` ({id, phase, x, y, u, v, dx, dy, wheel}; `ui.on("viewPointer", fn)` in scripts) so a script can turn what it shows. It is a widget for hit-testing (it blocks clicks to the world below it) but is not focusable. Costs one more render pass per view per frame, and the image per view: keep it as small as the picture needs (see `resolution`). Defaults: 320 x 240, no background colour.
    * 
    * Category: UI
@@ -13421,6 +13751,7 @@ declare module "factoria" {
     Video: VideoComponent;
     Vfx: VfxComponent;
     Timeline: TimelineComponent;
+    DialogueRunner: DialogueRunnerComponent;
     CameraView: CameraViewComponent;
     Chart: ChartComponent;
     Script: ScriptComponent;
@@ -13495,6 +13826,7 @@ declare module "factoria" {
     Video: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; path?: string; autoplay?: boolean; loop?: boolean; volume?: number; bus?: string; fit?: "contain" | "cover" | "stretch"; tint?: ColorLike; playing?: boolean; time?: number };
     Vfx: { effect?: string; autoplay?: boolean; playing?: boolean; loop?: boolean; autoDestroy?: boolean; speed?: number; time?: number };
     Timeline: { path?: string; autoplay?: boolean; loop?: boolean; speed?: number; playing?: boolean; time?: number };
+    DialogueRunner: { file?: string; startNode?: string; autostart?: boolean; state?: "idle" | "line" | "choices" | "ended"; node?: string; lineId?: string; cursor?: any; variables?: any; visits?: any; chosen?: any };
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };

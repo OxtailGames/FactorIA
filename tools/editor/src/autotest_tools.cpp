@@ -304,6 +304,10 @@ void Editor::at_build_tools_script() {
             timeline_unpose();  // section U2: the Timeline panel, its file and its pose are not carried over
             timeline_ = TimelineUi{};
             showTimeline_ = false;
+            table_ = TableUi{};  // section T5: the Table panel and its file are not carried over
+            showTable_ = false;
+            dialogue_ = DialogueUi{};  // section D3: the Dialogue panel, its file and its buffer are not carried over
+            showDialogue_ = false;
             anim_ = AnimUi{};
             bone_ = BoneUi{};
             terrain_ = TerrainUi{};  // section T3: the terrain tool is not carried over
@@ -533,6 +537,10 @@ void Editor::at_build_tools_script() {
     at_section_V2(at);
     section("M8");
     at_section_M8(at);
+    section("T5");
+    at_section_T5(at);
+    section("D3");
+    at_section_D3(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

@@ -89,7 +89,7 @@ Result<std::string> write_project_typings(const std::string& projectDir) {
             return make_error("Cannot generate typings: " + err,
                               "Run `factoria validate` to see what is wrong with the project.");
         }
-        text = export_typescript(engine.scripts());
+        text = export_typescript(engine.scripts(), projectDir);
         engine.shutdown();
     }
     fs::set_project_root(savedRoot);

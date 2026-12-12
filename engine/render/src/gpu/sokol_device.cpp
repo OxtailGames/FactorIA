@@ -902,6 +902,13 @@ sg_pass to_sg(const PassDesc& p) {
     s.action.stencil.load_action = to_sg(p.stencilLoad);
     if (p.swapchain) {
         s.swapchain = to_sg(*p.swapchain);
+        // A window with no framebuffer yet (the first frame of a window still being sized; no drawable on macOS):
+        // sokol_gfx logs four validation errors for a pass on a 0x0 swapchain, so the pass is skipped instead.
+        if (s.swapchain.width <= 0 || s.swapchain.height <= 0) {
+            s.swapchain =
+                sg_swapchain{};  // an invalid swapchain has every other item zero (sokol's validation checks it)
+            s.swapchain.invalid = true;
+        }
     } else {
         s.attachments.colors[0] = to_sg(p.color);
         s.attachments.colors[1] = to_sg(p.color1);

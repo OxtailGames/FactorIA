@@ -113,6 +113,10 @@
   "card": {
     "continue": "Continue"
   },
+  "dialogueBox": {
+    "continue": "Continue",
+    "noChoices": "Nothing can be chosen right now."
+  },
   "slots": {
     "titleSave": "Save game",
     "titleLoad": "Load game",

@@ -64,8 +64,11 @@ reader:McpServer::handle_message        mcp_jsonrpc
 reader:parse_world_index               text_formats
 reader:parse_rig_doc                   text_formats
 reader:parse_string_table              text_formats
+reader:parse_dialogue                   dialogue
 reader:parse_calendar_date             text_formats
 reader:parse_iso_utc_ms                text_formats
+reader:parse_table                       table
+reader:table_from_csv                   table
 reader:parse_mcp_request_head          mcp_http
 reader:serve_web_detail::parse_request_head serve_web_http
 reader:read_translation_file            translations

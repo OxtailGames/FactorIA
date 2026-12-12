@@ -1179,6 +1179,57 @@ struct Timeline {
     TimelineRuntime rt;
 };
 
+// ------------------------------------------------------------ dialogue ---
+// One conversation playing in the scene, from a `*.dialogue` document (fa/scene/dialogue.h, docs/DIALOGUE.md). The document says what
+// is said; this component holds where the conversation is, so a saved game resumes it on the same line with the same variables.
+// Every field is plain data and is saved with the scene (`scene.save`): there is no pointer to a parsed document here, the runner
+// (dialogue_runner.h) loads the document by `file` whenever it needs it.
+// DialogueRunner.state: where the conversation is.
+enum class DialogueRunState : std::int32_t { Idle, Line, Choices, Ended };
+struct DialogueDoc;  // a dialogue document (dialogue.h)
+
+// One option of the choice list shown now: the index of the choice in the document's list and whether it can be taken.
+struct DialogueListedChoice {
+    int choice = 0;
+    bool enabled = true;
+};
+
+// What the dialogue runner (dialogue_runner.h) keeps per DialogueRunner at run time. Never serialized. Copying it gives an EMPTY
+// state (a copy loads its document again and, when it was mid-conversation, shows its line again), moving it keeps the state.
+struct DialogueRuntime {
+    DialogueRuntime() = default;
+    DialogueRuntime(const DialogueRuntime&) {}
+    DialogueRuntime& operator=(const DialogueRuntime& o) {
+        if (this != &o) *this = DialogueRuntime();
+        return *this;
+    }
+    DialogueRuntime(DialogueRuntime&&) noexcept = default;
+    DialogueRuntime& operator=(DialogueRuntime&&) noexcept = default;
+
+    std::shared_ptr<const DialogueDoc> doc;  // the version of the document this conversation started (or resumed) with
+    std::string loadedFile;                  // the `file` the document was loaded for
+    bool seen = false;         // the system has looked at this runner (autostart applied, a resumed line shown)
+    bool listedValid = false;  // `listed` is the list of the choices shown now
+    std::vector<DialogueListedChoice> listed;
+};
+
+struct DialogueRunner {
+    std::string file;       // project path of the *.dialogue; changing it ends the conversation that was running
+    std::string startNode;  // node to begin at; "" = the document's `@start`, else the node "start", else the first one
+    bool autostart = false;  // begin by itself when the system first sees this entity active
+    DialogueRunState state = DialogueRunState::
+        Idle;            // runtime: idle (not started), line (waiting for advance), choices (waiting for choose), ended
+    std::string node;    // runtime: the node the conversation is in ("" when idle)
+    std::string lineId;  // runtime: the id of the line or choice list shown now ("" when none)
+    Json cursor = Json::
+        array();  // runtime: the position in the document, as a path of indexes (opaque; dialogue.snapshot has it too)
+    Json variables =
+        Json::object();            // runtime: the values of the `@var` variables, by name; a game may set any of them
+    Json visits = Json::object();  // runtime: how many times each node was entered, by node name (`visits("node")`)
+    Json chosen = Json::array();  // runtime: the ids of the `[once]` choices already taken (they are not offered again)
+    DialogueRuntime rt;
+};
+
 // ------------------------------------------------------------------- 3D ---
 // The retro 3D look (M80.4, docs/rendering/RENDERING_RETRO3D.md): the whole-game defaults are SceneSettings.retro3d*, a MeshRenderer overrides
 // them field by field. MeshRenderer.affine and colorDither: inherit = the scene's value, off, on.

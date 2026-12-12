@@ -4633,6 +4633,61 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .runtime_only()
         .read_only();
 
+    r.add<DialogueRunner>(
+         "DialogueRunner",
+         "A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a "
+         "script, with "
+         "nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this "
+         "component holds "
+         "where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "
+         "\"dialogue.line\", \"dialogue.choices\" and \"dialogue.ended\" (no drawing of its own: a script or the UI "
+         "shows "
+         "them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no "
+         "clock "
+         "or random numbers: the same choices always give the same conversation. The commands dialogue.start, "
+         ".advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, \"Playing a "
+         "conversation\"); `autostart` begins it when the scene runs.",
+         "UI")
+        .asset_field(
+            "file", &DialogueRunner::file, "dialogue",
+            "Project path of the dialogue document, e.g. \"assets/dialogue/elder.dialogue\". Changing it ends the "
+            "conversation that was running. A file that is missing or has errors is logged once with the line and "
+            "column of the first problem and nothing plays.")
+        .field("startNode", &DialogueRunner::startNode,
+               "Name of the node to begin at. Empty (default): the document's `@start`, else a node called \"start\", "
+               "else "
+               "the first node. A name that is not in the document is an error that lists the nodes.")
+        .field("autostart", &DialogueRunner::autostart,
+               "True: the conversation begins by itself the first time the system sees this entity active (scene "
+               "start, or "
+               "spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`.")
+        .enum_field(
+            "state", &DialogueRunner::state, {"idle", "line", "choices", "ended"},
+            "Runtime: \"idle\" = not started, \"line\" = a line is shown and the runner waits for `dialogue.advance`, "
+            "\"choices\" = a choice list is shown and it waits for `dialogue.choose`, \"ended\" = the conversation "
+            "reached `end`. Do not assign it: use the commands.")
+        .field("node", &DialogueRunner::node, "Runtime: the node the conversation is in now; empty while idle.")
+        .field("lineId", &DialogueRunner::lineId,
+               "Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, \"Line ids\"); while "
+               "a choice list is shown, the id of its first option; empty when none.")
+        .field("cursor", static_cast<Json DialogueRunner::*>(&DialogueRunner::cursor),
+               "Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved "
+               "so a game "
+               "resumes on the same line, and it only makes sense for the document version it was written with.")
+        .field("variables", static_cast<Json DialogueRunner::*>(&DialogueRunner::variables),
+               "Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number | text | bool}, "
+               "starting at "
+               "the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of "
+               "the "
+               "document read them as `$name`.")
+        .field("visits", static_cast<Json DialogueRunner::*>(&DialogueRunner::visits),
+               "Runtime: how many times each node was entered, a JSON object {node: count}; what `visits(\"node\")` "
+               "answers in a "
+               "condition.")
+        .field(
+            "chosen", static_cast<Json DialogueRunner::*>(&DialogueRunner::chosen),
+            "Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again.");
+
     {
         auto cv = r.add<CameraView>(
             "CameraView",

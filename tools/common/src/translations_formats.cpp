@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 
+#include "fa/core/csv.h"
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 #include "fa/tooling/translations.h"
@@ -13,18 +14,6 @@ namespace fa {
 namespace {
 
 constexpr const char* kBom = "\xEF\xBB\xBF";
-
-// ---- CSV -----------------------------------------------------------------------------------------------------------------------
-
-std::string csv_field(const std::string& text, char delimiter) {
-    if (text.find_first_of(std::string("\"\r\n") + delimiter) == std::string::npos) return text;
-    std::string out = "\"";
-    for (char c : text) {
-        if (c == '"') out += '"';
-        out += c;
-    }
-    return out + "\"";
-}
 
 // ---- XML -----------------------------------------------------------------------------------------------------------------------
 
@@ -311,12 +300,7 @@ struct XliffReader {
 }  // namespace
 
 std::string write_csv(const TranslationSheet& sheet, char delimiter) {
-    const auto row = [&](const std::vector<std::string>& cells) {
-        std::string line;
-        for (std::size_t i = 0; i < cells.size(); ++i)
-            line += (i ? std::string(1, delimiter) : std::string()) + csv_field(cells[i], delimiter);
-        return line + "\r\n";
-    };
+    const auto row = [&](const std::vector<std::string>& cells) { return csv_row(cells, delimiter); };
     std::string out = kBom;
     std::vector<std::string> header{"key", sheet.sourceLanguage};
     header.insert(header.end(), sheet.languages.begin(), sheet.languages.end());
@@ -350,80 +334,23 @@ std::string write_xliff(const TranslationSheet& sheet, std::size_t languageIndex
 }
 
 Result<TranslationFile> read_csv(std::string_view text) {
-    if (starts_with(text, kBom)) text.remove_prefix(3);
     // The delimiter is whatever the header line uses most outside quotes: Excel writes ";" where the decimal separator is ",".
-    std::size_t counts[3] = {0, 0, 0};
-    constexpr char kDelimiters[3] = {',', ';', '\t'};
-    for (std::size_t i = 0, quotes = 0; i < text.size() && text[i] != '\n' && text[i] != '\r'; ++i) {
-        if (text[i] == '"')
-            ++quotes;
-        else if (quotes % 2 == 0)
-            for (int d = 0; d < 3; ++d) counts[d] += text[i] == kDelimiters[d];
-    }
-    const int best = int(std::max_element(counts, counts + 3) - counts);
-    const char delimiter = counts[best] > 0 ? kDelimiters[best] : ',';
-
-    struct Record {
-        std::vector<std::string> cells;
-        std::size_t line = 0;
-    };
-    std::vector<Record> records;
-    Record current;
-    std::string field;
-    bool quoted = false, inQuotes = false;
-    std::size_t line = 1;
-    current.line = 1;
-    const auto end_field = [&] {
-        current.cells.push_back(std::move(field));
-        field.clear();
-        quoted = false;
-    };
-    const auto end_record = [&] {
-        end_field();
-        const bool blank = current.cells.size() == 1 && current.cells[0].empty();
-        if (!blank) records.push_back(std::move(current));
-        current = Record{};
-        current.line = line + 1;
-    };
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (inQuotes) {
-            if (c == '"') {
-                if (i + 1 < text.size() && text[i + 1] == '"') {
-                    field += '"';
-                    ++i;
-                } else {
-                    inQuotes = false;
-                }
-            } else {
-                if (c == '\n') ++line;
-                field += c;
-            }
-        } else if (c == '"' && field.empty() && !quoted) {
-            inQuotes = quoted = true;
-        } else if (c == delimiter) {
-            end_field();
-        } else if (c == '\r' || c == '\n') {
-            if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
-            end_record();
-            ++line;
-            current.line = line;
-        } else {
-            field += c;
-        }
-    }
-    if (inQuotes)
+    CsvOptions options;
+    options.delimiter = '\0';
+    CsvIssue issue;
+    auto parsed = parse_csv(text, options, &issue);
+    if (!parsed.ok())
         return make_error(
-            "row " + std::to_string(current.line) + ": a quoted field never ends",
+            "row " + std::to_string(issue.line) + ": a quoted field never ends",
             "A text with a line break or a comma goes in double quotes, and a quote inside it is written twice (\"\"). "
             "Check the last quote of that row.");
-    if (!field.empty() || !current.cells.empty()) end_record();
+    const std::vector<CsvRow>& records = parsed->rows;
     if (records.empty())
         return make_error("the CSV file is empty", "It needs a header row `key,<languages>` (i18n.export writes one).");
 
     TranslationFile file;
     file.format = "csv";
-    const Record& header = records.front();
+    const CsvRow& header = records.front();
     if (to_lower(trim(header.cells[0])) != "key")
         return make_error("row 1: the first column is called '" + std::string(trim(header.cells[0])) + "', not 'key'",
                           "Keep the header row `key,<languages>` that i18n.export wrote: one column per language, "
@@ -443,7 +370,7 @@ Result<TranslationFile> read_csv(std::string_view text) {
         return make_error("row 1: the header has no language columns",
                           "The header is `key,<languages>`, e.g. key,en,es.");
     for (std::size_t r = 1; r < records.size(); ++r) {
-        const Record& record = records[r];
+        const CsvRow& record = records[r];
         const std::string key(trim(record.cells[0]));
         if (key.empty()) continue;
         for (std::size_t c = header.cells.size(); c < record.cells.size(); ++c)
@@ -455,7 +382,8 @@ Result<TranslationFile> read_csv(std::string_view text) {
                     "A text with a comma must be in double quotes; spreadsheets do that when they save as CSV.");
         for (std::size_t k = 0; k < columns.size(); ++k)
             file.rows[file.languages[k]].push_back(
-                {key, columns[k] < record.cells.size() ? record.cells[columns[k]] : std::string(), record.line});
+                {key, columns[k] < record.cells.size() ? record.cells[columns[k]] : std::string(),
+                 std::size_t(record.line)});
     }
     return file;
 }

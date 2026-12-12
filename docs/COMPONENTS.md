@@ -1414,6 +1414,25 @@ A timeline placed in the scene (docs/animation/ANIMATION_TIMELINE.md): plays the
 
 ## UI
 
+### DialogueRunner
+
+Since 0.57.0.
+
+A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `file` | asset (dialogue) | `""` | Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. |
+| `startNode` | string | `""` | Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes. |
+| `autostart` | bool | `false` | True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`. |
+| `state` | enum: idle \| line \| choices \| ended | `"idle"` | Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands. |
+| `node` | string | `""` | Runtime: the node the conversation is in now; empty while idle. |
+| `lineId` | string | `""` | Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none. |
+| `cursor` | json | `[]` | Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. |
+| `variables` | json | `{}` | Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number \| text \| bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. |
+| `visits` | json | `{}` | Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. |
+| `chosen` | json | `[]` | Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. |
+
 ### CameraView
 
 Since 0.3.0.
@@ -4576,6 +4595,588 @@ The rules are fa::crypto::ed25519_check's: S must be below the group order, R an
 | `file` | string | yes | The signed file. Path the command reads. |
 | `sig` | string | no | The signature file (default <file>.sig). Path the command reads. |
 | `publicKey` | string | yes | The signer's public key as 64 hex characters. |
+
+## data
+
+### `data.add` (modifies state)
+
+Since 0.57.0.
+
+Add one or more rows to a table.
+
+Capabilities: read, writeProject
+
+Adds the row object `row` (or the list `rows`): {column: value}, the id column included; missing cells take the column's default. They go at the end, or right after the row `after`. The table is checked as a whole before it is written: a duplicate id, a missing required cell, a value of the wrong kind or a `row` cell that points at nothing refuse the edit and the file stays as it was; a file of another kind in an `asset` cell is not refused here, data.check reports it. Result: {path, added: [ids], undo}. Example: data.add {"table":"items","row":{"id":"shield","name":"Wooden shield","price":60}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `row` | object | no | One row: {column: value}. |
+| `rows` | array | no | Several rows, in order. |
+| `after` | string | no | The id of the row they go after. Default: the end. |
+
+### `data.add_column` (modifies state)
+
+Since 0.57.0.
+
+Add a column to a table; the rows that exist take its default.
+
+Capabilities: read, writeProject
+
+Adds `column` (an object {name, type, ...settings} as in docs/DATA_TABLES.md, section 3) at the end of the schema, or right after the column `after`. Every existing row takes the column's default (the kind's zero without one); a `required` column with no default is refused, and the refusal lists every row that would lack it. A computed column's expression is checked against the table (unknown names with "did you mean", cycles, a result of the wrong kind). Nothing is written when anything is wrong. Result: {path, column, index, rows, undo}. Example: data.add_column {"table":"items","column":{"name":"weight","type":"number","min":0,"default":1},"after":"price"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | object | yes | The new column: {name, type, ...settings}; the settings of its kind (min, max, values, table, of, expr, default, required, unique, localized, doc). |
+| `after` | string | no | The column it goes after. Default: the end. |
+
+### `data.check`
+
+Since 0.57.0.
+
+Read the tables and list every problem, with file, JSON pointer, row, column, code, message and fix.
+
+Capabilities: read
+
+Checks one table (`table`: file name or path) or, without it, every *.table.json under assets/. Per file: everything parse_table finds (the format, column names and kinds, every cell against its column, duplicate ids, missing required cells, computed expressions: docs/DATA_TABLES.md, "Checks"); against the project: a `row` cell whose row is not in its table, a `row` column that names a missing table, an `asset` cell whose file is missing (error) or of another kind (error; a warning when the engine does not know the file's kind), two files with one name, two tables with one `name`. In a project with languages, a localized column's cell with no translation key (`data.<table>.<id>.<column>`) in a language other than the default one is the warning `missing-localization` (one per cell and language, the first 100 listed; `missingLocalization` counts them all). Result: {ok, files, errors: [{file, pointer, row, column, code, message, hint}], warnings: [...]}; `ok` is true when there are no errors. Read-only. Example: data.check {"table":"items"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | no | One table: its file name without .table.json, or its project path. Without it every table is checked. |
+
+### `data.create` (modifies state)
+
+Since 0.57.0.
+
+Make a data table file (*.table.json) with its columns and, optionally, its rows.
+
+Capabilities: read, writeProject
+
+Writes `path` (under assets/, ending in .table.json) in the format of docs/DATA_TABLES.md: `columns` is the schema (the first column is the `id` column), `rows` the data. Everything is checked with the game's own parser and nothing is written if it is wrong (errors name the JSON pointer, the row, the column and the fix). It refuses to replace a file unless `overwrite` is true, and a file name that another table already has. Result: {path, name, columns, rows, undo}; `undo` is {command, args} for data.restore that puts the file back (or deletes the new one). Example: data.create {"path":"assets/data/items.table.json","columns":[{"name":"id","type":"id"},{"name":"price","type":"int","min":0}],"rows":[{"id":"sword","price":120}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The new table, under assets/, e.g. "assets/data/items.table.json". Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `columns` | array | yes | The schema: column objects {name, type, ...} (docs/DATA_TABLES.md, section 3); the first is the id column. |
+| `rows` | array | no | Rows as objects {column: value}. Default: none. |
+| `name` | string | no | The table's name for fa.data.table("name") and `row` columns. Default: the file name without .table.json. |
+| `doc` | string | no | What the table holds. |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+
+### `data.export_csv` (modifies state)
+
+Since 0.57.0.
+
+Write a table as a CSV file a spreadsheet opens.
+
+Capabilities: read, writeProject
+
+Writes `file` (a .csv path inside the project): the first row holds the column names, then one row per table row; a list cell is its elements joined by `|`, a bool is true or false, a color its #hex (docs/DATA_TABLES.md, section 7). Computed columns are left out unless `includeComputed` is true (then data.import_csv cannot read the file back). The file, and the one it replaces, are at most 8 MiB (the undo holds the whole text): above it the export is refused and writes nothing. The file is written with a byte-order mark and CRLF line ends, which Excel and LibreOffice expect. The table must be valid. Result: {path, file, rows, columns: [names], undo}. Example: data.export_csv {"table":"items","file":"design/items.csv"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `file` | string | yes | The CSV file to write; its name ends in .csv. An existing file is replaced (undo puts it back). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `includeComputed` | boolean | no | Also write the computed columns. Default false. |
+
+## game
+
+### `data.get`
+
+Since 0.57.0.
+
+Read one row of a data table, or one cell of it.
+
+Capabilities: read
+
+Returns {table, row: {column: value, ...}} with the computed columns evaluated, or with `column` {table, row, column, value}. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of the other table's row, a color as "#rrggbb". Text of `localized` columns comes in the language in use unless `raw` is true. A row or column that does not exist is an error with "did you mean" (with `orNull`, a missing row answers row null). Example: data.get {"table":"items","row":"sword","column":"price"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `row` | string | yes | The row's id (the first column). |
+| `column` | string | no | One column: the answer is that cell's value instead of the whole row. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+| `orNull` | boolean | no | True: a row that does not exist answers row null instead of an error. Default false. |
+
+## data
+
+### `data.import_csv` (modifies state)
+
+Since 0.57.0.
+
+Fill a table from a CSV file (a spreadsheet export), replacing or merging its rows.
+
+Capabilities: read, writeProject
+
+Reads `file` (CSV: the first row holds column names; quotes, line breaks in cells, CRLF, a byte-order mark and the delimiters , ; and tab are understood) with the table's schema deciding every type (docs/DATA_TABLES.md, section 7); a cell that does not fit is an error with the CSV line and field. `mode` "replace" makes the CSV's rows the table's rows; "merge" updates the rows whose id is in the CSV (only the columns the CSV has; the others keep their values) and adds the new ones, keeping the rows the CSV lacks. The result is checked as a whole (unique columns, rows that point at nothing) and nothing is written if it is wrong. Result: {path, mode, added, updated, removed, rows, undo}. Example: data.import_csv {"table":"items","file":"design/items.csv","mode":"merge"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `file` | string | yes | The CSV file to read. Path the command reads. |
+| `mode` | string ["replace","merge"] | yes | replace: the CSV's rows become the table's rows. merge: update by id, add new rows, keep the others. |
+
+## game
+
+### `data.list`
+
+Since 0.57.0.
+
+List the data tables of the project, or the row ids of one.
+
+Capabilities: read
+
+Without `table`: every *.table.json under assets/ with its name, file, row count and columns (a table that cannot be read says why). With `table`: its row ids in file order. Tables are named by their file (`items` for assets/data/items.table.json) or by the `name` inside it. Example: data.list {"table": "items"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | no | A table's name. Without it: every table of the project. |
+
+## data
+
+### `data.move_column` (modifies state)
+
+Since 0.57.0.
+
+Change the order of the columns.
+
+Capabilities: read, writeProject
+
+Moves the column `column` to the position `to` (0 is the first; the id column stays there, so it is 1 or more) or right after the column `after`: give one of them. Only the order of the schema changes (the columns of the editor, the CSV and the rows of `data.get`); a computed column must stay after the computed columns it reads. Result: {path, column, index, undo}. Example: data.move_column {"table":"items","column":"weight","after":"id"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The column to move. |
+| `to` | integer | no | Its new position, counted from 0; at least 1. |
+| `after` | string | no | The column it goes after. |
+
+## game
+
+### `data.query`
+
+Since 0.57.0.
+
+Find rows of a data table: filter by a condition, sort, limit.
+
+Capabilities: read
+
+Returns {table, rows: [row objects], count, matched}: the rows for which `where` is true (all without it), sorted by `sort`, the first `limit` of them; `matched` counts before the limit. `where` is an expression over the columns (computed ones too, `weapon.damage` through a row column): price > 50 and rarity != "common". `sort` is a column or a list, "-price" for descending; the order of the file breaks ties. `where` and `sort` see the text of the file, not translations. Example: data.query {"table":"items","where":"price > 50","sort":"-price","limit":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table's name (data.list lists them). |
+| `where` | string | no | A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4. Default: every row. |
+| `sort` | any | no | A column name, or a list of them; a leading - sorts descending. An enum column sorts in the order its values are declared. |
+| `limit` | integer | no | At most this many rows. Default: all. |
+| `raw` | boolean | no | True: localized text columns give the text of the file, not the translation. Default false. |
+
+## data
+
+### `data.remove` (modifies state)
+
+Since 0.57.0.
+
+Remove rows from a table; refused while other tables refer to them, unless forced.
+
+Capabilities: read, writeProject
+
+Removes the row `row` (or the list `rows`) by id. A row that a `row` cell of another table (or of the same table, in a row that stays) points at is not removed: the refusal lists every such cell, so the references can be changed first; `force` removes the rows anyway and leaves those cells pointing at nothing (data.check then lists them). The translations of the removed rows stay in the language files: `orphanKeys` lists them. Result: {path, removed: [ids], dangling: [{file, table, row, column}] (only with force), orphanKeys: [{key, languages}] (only when a language file has some), undo}. Example: data.remove {"table":"items","row":"shield"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `row` | string | no | The id of the row. |
+| `rows` | array | no | The ids of several rows. |
+| `force` | boolean | no | Remove even when other rows refer to them. Default false. |
+
+### `data.remove_column` (modifies state)
+
+Since 0.57.0.
+
+Remove a column and its cells; refused while a computed column reads it, unless forced.
+
+Capabilities: read, writeProject
+
+Removes the column `column` from the schema and its cell from every row. A computed column of this table or of another one (through a `row` column) that reads it makes the call refuse: the error's `data` lists them (`uses`, `count`), so they can be changed first. `force` removes it anyway when only OTHER tables read it and returns them in `broken` (data.check then reports each); a computed column of the same table that reads it still refuses, because the table would not be valid. The id column cannot be removed. The translations of a localized column stay in the language files: `orphanKeys` lists them. Result: {path, column, broken: [{file, table, column}] (only with force), orphanKeys: [{key, languages}], undo}. Example: data.remove_column {"table":"items","column":"weight"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The column to remove. |
+| `force` | boolean | no | Remove even when computed columns of other tables read it. Default false. |
+
+### `data.rename_column` (modifies state)
+
+Since 0.57.0.
+
+Rename a column and everything that reads it: rows, expressions and translations.
+
+Capabilities: read, writeProject
+
+Renames the column `column` to `to`: the schema, the cell of every row, the computed columns of this table whose expression names it and the expressions of OTHER tables that reach it through a `row` column (`weapon.damage` where `weapon` points at this table), and, for a localized column, the keys `data.<table>.<id>.<column>` of every language file of the project. All files are checked before the first is written and none is written when one fails (a language file that already has a key at the new name refuses). The id column can be renamed; it stays the id column. Result: {path, from, to, updated: [files], expressions, localizationKeys, localeFiles, undo}. Example: data.rename_column {"table":"items","column":"price","to":"cost"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The current name. |
+| `to` | string | yes | The new name: letters, digits and `_`, starting with a letter or `_`; not used by another column. |
+
+### `data.rename_row` (modifies state)
+
+Since 0.57.0.
+
+Change a row's id and every reference to it in the project's tables.
+
+Capabilities: read, writeProject
+
+Renames the row `row` to `to`: its id cell, and every `row` cell (also inside list cells) of any table that points at it, the table's own included, are rewritten in the same call; all of the files are checked before the first is written, and none is written when one fails. The localization keys `data.<table>.<id>.<column>` of its localized columns move in every locales/<language>.json of the project in the same write (a language file that already has the new key refuses the rename). Scripts that name the id are not changed: project.graph shows what is left. Result: {path, from, to, updated: [files], references, localizationKeys, localeFiles, undo}. Example: data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `row` | string | yes | The current id. |
+| `to` | string | yes | The new id: letters, digits, `_` and `-`; not used by another row. |
+
+### `data.restore` (modifies state)
+
+Since 0.57.0.
+
+Put table and CSV files back to whole texts, or delete them: the undo and redo of the data.* edits.
+
+Capabilities: read, writeProject
+
+Every command that writes a table or a CSV returns `undo` = {command: "data.restore", args: {files: [{path, text}]}}; calling it writes each `text` (the whole previous file, at most 8 MiB; it is not checked, the file may have had errors) or, when `text` is null, deletes the file (the undo of creating one). Only *.table.json, *.csv and the locales/<language>.json of the languages factoria.json lists are accepted. All of the files are written, or none (a failure puts the already written ones back). Its own result carries the `undo` that goes forward again (redo). Example: data.restore {"files":[{"path":"assets/data/items.table.json","text":null}]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `files` | array | yes | [{path, text}]: text is the whole file, or null to delete it. Up to 100. |
+
+### `data.set` (modifies state)
+
+Since 0.57.0.
+
+Set cells of a table: one cell, or a batch of them.
+
+Capabilities: read, writeProject
+
+Gives the cell at (`row` id, `column`) the `value`, or sets many with `cells`: [{row, column, value}, ...] (not together with row/column/value). `value` is in the column's own kind (a number for `int`, a list for `list`...); null clears the cell, so it takes the column's default again. A computed column cannot be written. The table is checked as a whole before it is written and the file stays as it was when anything is wrong. `table` is the table's file name ("items") or its path. A file of another kind in an `asset` cell is not refused here: data.check reports it. Result: {path, changed, undo}. Example: data.set {"table":"items","row":"sword","column":"price","value":150}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `row` | string | no | The row's id. |
+| `column` | string | no | The column's name. |
+| `value` | any | no | The new value, in the column's kind; null clears the cell. |
+| `cells` | array | no | A batch: [{row, column, value}, ...]; up to 5000. |
+
+### `data.set_column` (modifies state)
+
+Since 0.57.0.
+
+Change a column's settings: type, range, enum values, default, doc, unique, localized...
+
+Capabilities: read, writeProject
+
+`spec` holds the settings to change; the others stay (a null value removes a setting). `name` is not one of them: data.rename_column renames. When `type` changes, only the name, `doc`, `required`, `unique` and `localized` (text only) carry over: write the settings of the new kind in `spec`. It is refused while a cell does not fit the new settings (a value out of the new range, an enum value that is no longer listed, a text in a column that became a number): the error's `data` has `cells`, one {row, pointer, column, why} per cell (up to 100) and `count`. With `convert` true the cells that convert without loss are converted first (a number to text, an int to a number, a number to an int when it is whole, text to an enum when the value is listed) and the rest still refuse. The id column keeps its type. Computed columns of other tables that read this one are not re-evaluated here: data.check does. A localized column that stops being localized (or text) leaves its translations in the language files: `orphanKeys` lists them. Result: {path, column, converted, orphanKeys, undo}. Example: data.set_column {"table":"items","column":"price","spec":{"type":"number","max":9999},"convert":true}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `table` | string | yes | The table: its file name without .table.json ("items"), or its project path. |
+| `column` | string | yes | The column's name. |
+| `spec` | object | yes | The settings to change: type, min, max, values, assetType, table, of, expr, result, default, required, unique, localized, doc. null removes one. |
+| `convert` | boolean | no | Convert the cells that convert without loss to the new type. Default false. |
+
+## assets
+
+### `dialogue.add_node` (modifies state)
+
+Since 0.57.0.
+
+Add a node to a dialogue file, after another node or at the end.
+
+Capabilities: read, writeProject
+
+Inserts the node `node` (a new name) with a blank line between it and its neighbours; the rest of the file stays byte for byte. `text` is the body (or the whole node starting with `== <node>`; default: a body that just ends the conversation); `after` names the node it goes after (default: the end of the file). The new file is parsed and checked like dialogue.set_node: an error the file did not have refuses the write. Result: {path, node, line, endLine, undo}. Example: dialogue.add_node {"path":"assets/dialogue/elder.dialogue","node":"farewell","text":"elder: Goodbye.\n-> end"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | Name of the new node: letters, digits and `_`, starting with a letter or `_`; not `end`. |
+| `text` | string | no | The body of the node, or the whole node starting with `== <node>`. Default: `end`. |
+| `after` | string | no | An existing node: the new one goes right after it. Default: the end of the file. |
+
+## game
+
+### `dialogue.advance` (modifies state)
+
+Since 0.57.0.
+
+Move a conversation on from the line it shows.
+
+Capabilities: read, state
+
+Continues the conversation of `entity` (the only DialogueRunner when not given) after the line it waits on: the next lines, choice lists, jumps and `set`/`call` statements run until the next line or choice list, or the end. An error when the runner shows a choice list (use dialogue.choose) or is not running (dialogue.start). Returns the state like dialogue.state. Example: dialogue.advance {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+## assets
+
+### `dialogue.check`
+
+Since 0.57.0.
+
+Read dialogue files and list every problem, with file, line, column, code, message and fix.
+
+Capabilities: read
+
+Checks one `.dialogue` file (`path`) or, without `path`, every `.dialogue` under assets/. Per file: everything parse_dialogue and check_dialogue find (bad indents, a `->` to a node that is not there, an undeclared variable, an unknown speaker, a duplicate id, an unreachable node, a dead end, a text without an id...: docs/DIALOGUE.md, "Checks"). For the project: two files with the same name (ignoring case) are an error (`stem-collision`); and, as warnings, a line id that a language of `localization.languages` lacks in its table (`missing-translation`), a key `dialogue.<stem>.<id>` of a table whose line does not exist (`unused-translation`) and a recording `assets/voice/<language>/<stem>/<id>.ogg` of a line that does not exist (`orphan-voice`); only ids written in the file count, never the provisional ones. With a `path` the translation and voice checks cover that file only. Per kind and table at most 100 are listed, then one issue says how many were left out. Result: {ok, files: [paths read], errors: [{file, line, column, code, message, hint}], warnings: [...]}; `ok` is true when there are no errors. Read-only. Example: dialogue.check {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | Project path of one dialogue, e.g. "assets/dialogue/elder.dialogue". Without it every .dialogue under assets/ is checked. Path the command reads. |
+
+## game
+
+### `dialogue.choose` (modifies state)
+
+Since 0.57.0.
+
+Take an option of the choice list a conversation shows.
+
+Capabilities: read, state
+
+Takes the option `index` (its position in the list of the last "dialogue.choices" event or dialogue.state, counting the disabled ones) or the option whose text has the line id `id`, then runs the conversation on to its next line, list or end. An index out of range, an unknown id and an option that is listed but disabled are errors that give the valid ones (a disabled option's reason is in the message). Give exactly one of `index` and `id`. Returns the state like dialogue.state. Example: dialogue.choose {"entity":"elder","index":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `index` | integer | no | Position of the option in the list shown (0 is the first listed one). |
+| `id` | string | no | The line id of the option's text (the `id` of an entry of "dialogue.choices"). |
+
+## assets
+
+### `dialogue.cover`
+
+Since 0.57.0.
+
+Which dialogue lines a play session showed and which it never did.
+
+Capabilities: read
+
+Reads the play session `session` (a folder name of play.sessions; default: the newest session that recorded dialogue) and its `dialogueSeen`: {"<dialogue path>": ["<line id>", ...]}, the ids the DialogueRunners showed during the run (play.auto or Play in the editor). Per dialogue file (`path`, or every one under assets/): total texts (spoken lines, choices and disabled reasons, with their ids as dialogue.list shows them), seen, percent, `unseen`: [{id, key, kind, line, node, text}], `unseenNodes` (nodes with texts none of which was shown; a node with no text is not listed, the session only records texts) and `staleSeen` (ids the session has that the file no longer has, not counted; the file changed since; choices and disabled reasons count as texts). The session's paths are matched after normalizing them (and ignoring case on Windows and macOS); `missingFiles` lists the dialogue paths the session recorded that name no file in the project (deleted or renamed since). Read-only. Example: dialogue.cover {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | Session folder name from play.sessions. Default: the newest session that has `dialogueSeen`. |
+| `path` | string | no | Project path of one dialogue. Default: every .dialogue under assets/. Path the command reads. |
+
+### `dialogue.create` (modifies state)
+
+Since 0.57.0.
+
+Create a new dialogue file with a start node (it refuses to overwrite one).
+
+Capabilities: read, writeProject
+
+Writes `path` (a new `.dialogue` file under assets/) with an optional `@speakers` line, an `@start` line when `start` is given, and one node (`start` by default) that just ends the conversation: fill it with dialogue.set_node. Refuses a file that already exists. Result: {path, start, speakers, undo}; `undo` is a dialogue.restore call that deletes the file. Example: dialogue.create {"path":"assets/dialogue/elder.dialogue","speakers":["elder","hero"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The new dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `speakers` | array | no | The names a line may use (written as `@speakers`). Omit to accept any speaker. |
+| `start` | string | no | Name of the first node. Default "start". |
+
+### `dialogue.fix_ids` (modifies state)
+
+Since 0.57.0.
+
+Write the line ids that a dialogue file does not have yet (`#id:...`).
+
+Capabilities: read, writeProject
+
+Gives every spoken line and choice text without a written id its stable id (docs/DIALOGUE.md, "Line ids": a hash of the file name, node, speaker and text) by appending ` #id:<id>` to its line. Nothing else in the file changes: comments, blank lines, order and line ends stay as they are, and ids already written never change, even when their text was edited. Run it again and nothing happens. A file with errors is refused (dialogue.check lists them) and nothing is written. Result: {path, assigned, ids: [{line, id, text}], undo}; `undo` is {command, args} for dialogue.restore that puts the file back (null when nothing was assigned). Example: dialogue.fix_ids {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `dialogue.list`
+
+Since 0.57.0.
+
+List the nodes, texts, speakers and variables of a dialogue file.
+
+Capabilities: read
+
+Reads one `.dialogue` file. Result: {path, start (the node a conversation begins at), speakers, variables: [{name, initial, line}], nodes: [{name, line, endLine, tags: [{name, value}], targets (the nodes its `->` jump to, in order; `-> end` is not one), texts: [{id, key, kind (line, choice, reason), line, speaker, text, explicitId}]}], issues (counts of errors and warnings)}. `line`..`endLine` is the range dialogue.set_node replaces. A text with `explicitId` false shows its provisional id: run dialogue.fix_ids. Read-only. Example: dialogue.list {"path":"assets/dialogue/elder.dialogue"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project path of the dialogue, e.g. "assets/dialogue/elder.dialogue". Path the command reads. |
+
+### `dialogue.remove_node` (modifies state)
+
+Since 0.57.0.
+
+Remove a node (and the comments right above its header) from a dialogue file.
+
+Capabilities: read, writeProject
+
+Deletes the lines of the node and the comment lines right above its header; the rest of the file stays byte for byte. It refuses while a `->` of another node, a `visits("node")` or `@start` names the node, and `references` lists them (line and node): change them first, or pass `force` to remove it anyway (the `->` that point at it then show up as errors of dialogue.check). Result: {path, node, removed (lines), references, undo}. Example: dialogue.remove_node {"path":"assets/dialogue/elder.dialogue","node":"old"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | The node to remove. |
+| `force` | boolean | no | Remove it even when a `->`, `visits()` or `@start` names it. Default false. |
+
+### `dialogue.rename_node` (modifies state)
+
+Since 0.57.0.
+
+Rename a node and every `->`, `visits("...")` and `@start` that names it.
+
+Capabilities: read, writeProject
+
+Changes the name in the header `== from`, in every `-> from`, in every `visits("from")` of an expression and in `@start from`; the rest of the file stays byte for byte. Refuses a `to` that is not a node name, is `end` or is already a node. Texts without a written id have provisional ids that contain the node name: run dialogue.fix_ids first so their ids (and the translations and voice files named after them) do not change. Result: {path, from, to, changes, undo}. Example: dialogue.rename_node {"path":"assets/dialogue/elder.dialogue","from":"start","to":"greeting"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | string | yes | The node's current name. |
+| `to` | string | yes | The new name: letters, digits and `_`, starting with a letter or `_`; not `end`. |
+
+### `dialogue.restore` (modifies state)
+
+Since 0.57.0.
+
+Put a dialogue file back to a whole text, or delete it: the undo and redo of the dialogue.* edits.
+
+Capabilities: read, writeProject
+
+Every command that writes a dialogue returns `undo` = {command: "dialogue.restore", args: {path, text}}; calling it writes `text` (the whole previous file, at most 2 MiB; it is not checked, the file may have had errors) or, when `text` is null, deletes the file (the undo of creating one). Its own result carries the `undo` that goes forward again (redo). Example: dialogue.restore {"path":"assets/dialogue/elder.dialogue","text":null}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `text` | any | yes | The whole text to write, or null to delete the file. |
+
+## game
+
+### `dialogue.resume` (modifies state)
+
+Since 0.57.0.
+
+Put a saved conversation back where it was.
+
+Capabilities: read, state
+
+Restores the DialogueRunner of `entity` from a `state` that dialogue.snapshot returned: file, variables, visit counts, `[once]` record and position. The document is read again and the snapshot is checked against it first (a node, a position or a variable the file no longer has is an error that changes nothing). A conversation that waited on a line or a choice list shows it again with the events "dialogue.line" / "dialogue.choices" (`resumed: true`). Returns the state like dialogue.state. Example: dialogue.resume {"state": {...}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `state` | object | yes | What dialogue.snapshot returned in `state`, unchanged. |
+
+### `dialogue.set` (modifies state)
+
+Since 0.57.0.
+
+Set a variable of a conversation from the game.
+
+Capabilities: read, state
+
+Sets the declared (`@var`) variable `name` of the DialogueRunner of `entity` to `value`, which must be of the variable's kind (number, text or bool): the conditions of the document read it as `$name` from the next statement on, and `dialogue.state` lists the choices again with it. dialogue.start resets the variables, so set them after it (or pass `variables` to it). A name the document does not declare is an error with "did you mean". Returns the state like dialogue.state. Example: dialogue.set {"name":"gold","value":12}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+| `name` | string | yes | The variable, without the `$`. |
+| `value` | any | yes | The new value: a number, a text or a bool, of the kind the document declares. |
+
+## assets
+
+### `dialogue.set_node` (modifies state)
+
+Since 0.57.0.
+
+Replace the text of one node of a dialogue file, keeping the rest of the file byte for byte.
+
+Capabilities: read, writeProject
+
+Replaces the lines `line`..`endLine` of the node (dialogue.list) with `text`: a text that starts with `== <node>` is the whole node; any other text is the body and the node's own header line (with its tags) is kept; the statements of a node start at column 1. Comments above the header, other nodes, blank lines and line ends (LF or CRLF) stay as they are. The new file is parsed and checked: when it has an error the file did not have, or when the text is not exactly one node, nothing is written and `errors` lists the issues. To rename a node use dialogue.rename_node. Result: {path, node, line, endLine, undo}; `undo` is a dialogue.restore call. Example: dialogue.set_node {"path":"assets/dialogue/elder.dialogue","node":"start","text":"elder: Hello.\n-> end"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dialogue file (.dialogue), inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `node` | string | yes | The node to replace. |
+| `text` | string | yes | The new body of the node, or the whole node starting with `== <node>`. |
+
+## game
+
+### `dialogue.snapshot`
+
+Since 0.57.0.
+
+The state of a conversation as plain JSON, to keep in a save slot.
+
+Capabilities: read
+
+Returns {id, state} where `state` is {format, file, startNode, state, node, lineId, cursor, variables, visits, chosen}: exactly what the DialogueRunner component saves with the scene, for a game that keeps its saves itself (storage). dialogue.resume puts it back. Example: dialogue.snapshot {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+### `dialogue.start` (modifies state)
+
+Since 0.57.0.
+
+Start a conversation (a *.dialogue document) from the beginning.
+
+Capabilities: read, state
+
+Begins the conversation of the DialogueRunner of `entity` from scratch: its variables go back to their `@var` first values (those in `variables` replace them), the visit counts and the `[once]` record are emptied, the start node is entered (`node`, else DialogueRunner.startNode, else the document's `@start`) and the conversation runs to its first line or choice list. Events: "dialogue.started", "dialogue.node", "dialogue.line" or "dialogue.choices" (docs/DIALOGUE.md, "Playing a conversation"); they reach scripts in the next step. The file is read now: an error names file, line and column of its first problem. With only `path`, it starts on the runner entity that has that file (one is made when the scene has none). A start the call refuses (a file, node or variable that does not check out) changes nothing: the runner keeps its file, state and variables, and a runner made for the call is removed. Started over a conversation that is running, it first ends that one with "dialogue.ended" {reason: "stopped"}. An error found while the conversation runs (a jump loop, a failing `set`) is not refused: the conversation ends with {reason: "error"} and the message, the runner stays as it is and the returned state has the same message as `error`. Returns the state like dialogue.state. Example: dialogue.start {"entity":"elder","variables":{"gold":3}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the one with `path`, or the only DialogueRunner of the scene. |
+| `path` | string | no | Project path of the document, e.g. "assets/dialogue/elder.dialogue". Replaces DialogueRunner.file of `entity`; without `entity` it picks (or makes) the runner entity of that document. |
+| `node` | string | no | The node to begin at. Default: DialogueRunner.startNode, else the document's @start, else the node `start`, else the first one. |
+| `variables` | object | no | First values that replace the @var ones, {name: value}. Each must be declared in the document and be of its kind (number, text or bool). |
+
+### `dialogue.state`
+
+Since 0.57.0.
+
+What a conversation shows now: its line or choices, variables and visit counts.
+
+Capabilities: read
+
+Returns {id, file, state, node, lineId, variables, visits, chosen} of the DialogueRunner of `entity` (the only one when not given), with `line` {id, key, speaker, speakerId, text, tags, node, voice} while state is "line" and `choices` [{index, id, key, text, enabled, reason, tags}] while it is "choices" (the list is evaluated again against the variables, so it follows a `dialogue.set`; dialogue.choose then means this list). `error` says why a saved position no longer fits the file. Read-only: it changes nothing in the runner (not the visit counts, not the record of what was shown). A game that was loaded mid-conversation draws its box from this. Example: dialogue.state {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
+
+### `dialogue.stop` (modifies state)
+
+Since 0.57.0.
+
+End a conversation where it is.
+
+Capabilities: read, state
+
+Ends the conversation of `entity` (the only DialogueRunner when not given) with the event "dialogue.ended" {reason: "stopped"}; its variables, visit counts and `[once]` record stay (dialogue.start resets them). Nothing happens when it is not running. Returns the state like dialogue.state. Example: dialogue.stop {"entity":"elder"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | The entity (id or name) with the DialogueRunner. Without it: the only DialogueRunner of the scene. |
 
 ## docs
 
@@ -8888,7 +9489,7 @@ A language the kit has no texts for gets the English ones. The "pause" part also
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `parts` | array | no | Which parts to add; default all. Parts and what they copy: core: Shared by every menu: the player's settings saved in storage (scripts/settings.js), the stack of panels that open over each other (scripts/ui/menu_stack.js), read-aloud for focused widgets (scripts/ui/read_aloud.js) and the menu.* strings.; options: The options panel: video, a colour filter, a graphics tab (quality of the screen effects, bloom, grain, vignette, chromatic aberration, outlines, HDR output, and a second page with the graphics preset, the upscaler mode and quality, the render scale, the sharpness and the dynamic resolution, and a third page with the low-latency mode, a fourth with the frame generation, a fifth with ray tracing and a sixth with the retro display: screen mode, scanline and curvature strength, pixel scaling and filter, the game's palette, each row only where this renderer can draw it), audio per bus, controls (rebinding every action of the game) and language, saved between runs (prefabs/ui/options.prefab.json, scripts/ui/options.js). The textSpeed part adds a dialogue "Text speed" row to the audio tab; addOptionsRow() of scripts/ui/options.js adds a row of the game to any tab.; textSpeed: A "Text speed" row in the options panel's audio tab (slow, normal, fast, instant), saved as settings.textSpeed in characters per second; the game's dialogue box reveals a line with Text.visibleCharacters = revealedCharacters(seconds) (scripts/settings.js). Without this part the options prefab has no such row (all parts by default).; credits: The credits panel that lists the software inside the runtime (scripts/ui/credits.js).; shop: The shop panel for in-app purchases (scripts/ui/shop.js) and the behaviour that pauses a level while the store's overlay is open (scripts/store_events.js). Needs the products in factoria.json "platform" (docs/PLATFORM.md).; ageGate: The age gate for a game whose ads reach children and adults (factoria.json platform.ads.audience "mixed"): a neutral birth-year screen (prefabs/ui/age_gate.prefab.json, scripts/ui/age_gate.js) that tells the ad network whether the player is under the age of consent with platform.ads.setUnderAge(). The main menu, when added too, opens it once, before any ad; its tests/age_gate.test.js checks it.; analyticsConsent: The analytics question for a game whose factoria.json has an "analytics" section (docs/ANALYTICS.md): a short screen (prefabs/ui/analytics_consent.prefab.json, scripts/ui/analytics_consent.js) that asks once whether the game may count anonymous usage, and gives the answer to analytics.setConsent(). Nothing is sent before it. The main menu, when added too, opens it on its first run; the Options switch (options part) changes the answer later. tests/analytics_consent.test.js checks it.; main-menu: The title screen: scenes/menu.scene.json (Play, Options, Credits, Quit, with the options and credits panels in it), scripts/main_menu.js, and tests/recipe.test.js, the kit's test, which drives the menu with a gamepad only. Needs core, options and credits. The Shop button and panel, the line that opens the age gate and the line that opens the analytics question are written only when the shop, ageGate and analyticsConsent parts are added too (all parts by default).; pause: The pause menu (prefabs/ui/pause.prefab.json, scripts/pause_menu.js): Resume, Options, Main menu. Put one entity with scripts/pause_menu.js in every level; adds the "pause" action to factoria.json when the game has none.; loading: The loading screen (scenes/loading.scene.json, scripts/loading.js): the main menu's Play button goes through it to the first level, which it loads in the background (scene.load with {async: true}) while it shows the real progress.; keyboard: The on-screen keyboard for a player without a physical one (prefabs/ui/keyboard.prefab.json, scripts/ui/keyboard.js): put one entity with the script in every scene that has a TextField.; slots: Save slots (scripts/slots.js, scripts/ui/slot_screen.js, prefabs/ui/slots.prefab.json, prefabs/ui/slot_dialog.prefab.json, tests/slots.test.js): five named slots and an autosave in storage, each a record with a counter, name, chapter, play time, picture and the game's data, the cloud merge by counter, and the save / load screen with a dialog that names a save (the on-screen keyboard opens for a gamepad player). Needs core and keyboard. The game supplies what is saved and how a slot is loaded: docs/MENUS.md, "Save slots".; dialogue: Subtitles for spoken lines and hints: say(key, {sound, speaker}) in scripts/dialogue.js, drawn by a Captions entity. Its strings are the example lines captions.* (replace them with the game's own).; card: A choice card for events, stories and decisions (scripts/ui/card.js, prefabs/ui/card.prefab.json): a modal panel (Panel.modal) with a title, a wrapped body, choice buttons that each have a detail line, a choice greyed out with its reason, a result stage with Continue, and an option to hold the game clock (game.paused) while it is open. The mouse, the arrows and the pad reach only the card. tests/card.test.js checks it.; cameraRig: The strategy camera for a management or strategy game (scripts/camera_rig.js): put the script on the orthographic camera. Drag pan, keys, screen-edge pan, wheel zoom towards the cursor between zoomMin and zoomMax, and a limit from the bounds() of an entity; it ignores the wheel and drags over the UI. Adds the input actions camera_drag, camera_left, camera_right, camera_up, camera_down, camera_zoom_in and camera_zoom_out to factoria.json when the game has none of that name. tests/camera_rig.test.js checks it. |
+| `parts` | array | no | Which parts to add; default all. Parts and what they copy: core: Shared by every menu: the player's settings saved in storage (scripts/settings.js), the stack of panels that open over each other (scripts/ui/menu_stack.js), read-aloud for focused widgets (scripts/ui/read_aloud.js) and the menu.* strings.; options: The options panel: video, a colour filter, a graphics tab (quality of the screen effects, bloom, grain, vignette, chromatic aberration, outlines, HDR output, and a second page with the graphics preset, the upscaler mode and quality, the render scale, the sharpness and the dynamic resolution, and a third page with the low-latency mode, a fourth with the frame generation, a fifth with ray tracing and a sixth with the retro display: screen mode, scanline and curvature strength, pixel scaling and filter, the game's palette, each row only where this renderer can draw it), audio per bus, controls (rebinding every action of the game) and language, saved between runs (prefabs/ui/options.prefab.json, scripts/ui/options.js). The textSpeed part adds a dialogue "Text speed" row to the audio tab; addOptionsRow() of scripts/ui/options.js adds a row of the game to any tab.; textSpeed: A "Text speed" row in the options panel's audio tab (slow, normal, fast, instant), saved as settings.textSpeed in characters per second; the game's dialogue box reveals a line with Text.visibleCharacters = revealedCharacters(seconds) (scripts/settings.js). Without this part the options prefab has no such row (all parts by default).; credits: The credits panel that lists the software inside the runtime (scripts/ui/credits.js).; shop: The shop panel for in-app purchases (scripts/ui/shop.js) and the behaviour that pauses a level while the store's overlay is open (scripts/store_events.js). Needs the products in factoria.json "platform" (docs/PLATFORM.md).; ageGate: The age gate for a game whose ads reach children and adults (factoria.json platform.ads.audience "mixed"): a neutral birth-year screen (prefabs/ui/age_gate.prefab.json, scripts/ui/age_gate.js) that tells the ad network whether the player is under the age of consent with platform.ads.setUnderAge(). The main menu, when added too, opens it once, before any ad; its tests/age_gate.test.js checks it.; analyticsConsent: The analytics question for a game whose factoria.json has an "analytics" section (docs/ANALYTICS.md): a short screen (prefabs/ui/analytics_consent.prefab.json, scripts/ui/analytics_consent.js) that asks once whether the game may count anonymous usage, and gives the answer to analytics.setConsent(). Nothing is sent before it. The main menu, when added too, opens it on its first run; the Options switch (options part) changes the answer later. tests/analytics_consent.test.js checks it.; main-menu: The title screen: scenes/menu.scene.json (Play, Options, Credits, Quit, with the options and credits panels in it), scripts/main_menu.js, and tests/recipe.test.js, the kit's test, which drives the menu with a gamepad only. Needs core, options and credits. The Shop button and panel, the line that opens the age gate and the line that opens the analytics question are written only when the shop, ageGate and analyticsConsent parts are added too (all parts by default).; pause: The pause menu (prefabs/ui/pause.prefab.json, scripts/pause_menu.js): Resume, Options, Main menu. Put one entity with scripts/pause_menu.js in every level; adds the "pause" action to factoria.json when the game has none.; loading: The loading screen (scenes/loading.scene.json, scripts/loading.js): the main menu's Play button goes through it to the first level, which it loads in the background (scene.load with {async: true}) while it shows the real progress.; keyboard: The on-screen keyboard for a player without a physical one (prefabs/ui/keyboard.prefab.json, scripts/ui/keyboard.js): put one entity with the script in every scene that has a TextField.; slots: Save slots (scripts/slots.js, scripts/ui/slot_screen.js, prefabs/ui/slots.prefab.json, prefabs/ui/slot_dialog.prefab.json, tests/slots.test.js): five named slots and an autosave in storage, each a record with a counter, name, chapter, play time, picture and the game's data, the cloud merge by counter, and the save / load screen with a dialog that names a save (the on-screen keyboard opens for a gamepad player). Needs core and keyboard. The game supplies what is saved and how a slot is loaded: docs/MENUS.md, "Save slots".; dialogue: Subtitles for spoken lines and hints: say(key, {sound, speaker}) in scripts/dialogue.js, drawn by a Captions entity. Its strings are the example lines captions.* (replace them with the game's own).; dialogueBox: The dialogue box for a conversation run by a DialogueRunner (scripts/ui/dialogue_box.js, prefabs/ui/dialogue_box.prefab.json, tests/dialogue_box.test.js): put one entity with the script in every scene that has conversations. It shows the speaker and the line with a typewriter at the player's text speed (all at once when the speed is 0 or reduce motion is on), the first press of Continue completes the line and the second advances, the choices are buttons with the arrows, pad and touch (a disabled one shows its reason, a list in which every option is disabled says so, and a list taller than the screen scrolls), the line's voice clip plays and stops when the player moves on, the line is read aloud with the read-aloud option, and the box closes on dialogue.ended (a conversation that ended with an error shows its message until Continue is pressed). Needs core. tests/dialogue_box.test.js checks it.; card: A choice card for events, stories and decisions (scripts/ui/card.js, prefabs/ui/card.prefab.json): a modal panel (Panel.modal) with a title, a wrapped body, choice buttons that each have a detail line, a choice greyed out with its reason, a result stage with Continue, and an option to hold the game clock (game.paused) while it is open. The mouse, the arrows and the pad reach only the card. tests/card.test.js checks it.; cameraRig: The strategy camera for a management or strategy game (scripts/camera_rig.js): put the script on the orthographic camera. Drag pan, keys, screen-edge pan, wheel zoom towards the cursor between zoomMin and zoomMax, and a limit from the bounds() of an entity; it ignores the wheel and drags over the UI. Adds the input actions camera_drag, camera_left, camera_right, camera_up, camera_down, camera_zoom_in and camera_zoom_out to factoria.json when the game has none of that name. tests/camera_rig.test.js checks it. |
 | `overwrite` | boolean | no | Replace a kit file the game has changed (a file that is the same is left alone). Without it that file is left as it is and listed in `skipped`. String keys the game has are never replaced. Default false. |
 
 ### `project.create` (modifies state)
@@ -8975,10 +9576,10 @@ Who uses what: the files a file uses, the files that use it, unused assets, what
 
 Capabilities: read
 
-Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
+Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
-Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "song", "material", "string"...); the files a .gltf names in its buffers and images ("buffer", "image"), the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
-`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, song or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+`unused` roots: factoria.json and what it names, every script (*.js), and everything under store/. A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
@@ -17052,6 +17653,266 @@ declare module "factoria" {
   }
 
   /**
+   * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
+   * @since 0.57.0
+   */
+  export type DataRow = { [column: string]: any };
+
+  /**
+   * The row type of every data table of the project, by table name: `data.table("items")` returns rows of DataTableRows["items"]. Empty here: `factoria api --dts --project .` (also `factoria validate --fix-types` and a new project) writes one typed entry per table of the project into the game's types/factoria.d.ts, sorted by name, so a game declares nothing itself; a hand-written `declare module "factoria" { interface DataTableRows { items: ... } }` for a table the project has is a redeclaration error (TS2717): remove it. A table that does not parse is skipped there with a comment; without an entry a row is DataRow.
+   * @since 0.57.0
+   */
+  export interface DataTableRows {
+  }
+
+  /**
+   * What DataTable.query takes.
+   * @since 0.57.0
+   */
+  export interface DataQueryOptions {
+    /**
+     * A condition over the row's columns, in the expression language of docs/DIALOGUE.md section 4: `price > 50 and rarity != "common"`. A column of a `row` column's table is `weapon.damage`. Default: every row.
+     * @since 0.57.0
+     */
+    where?: string;
+    /**
+     * A column name, or a list of them; a leading - sorts descending ("-price"). The order of the file breaks ties.
+     * @since 0.57.0
+     */
+    sort?: string | string[];
+    /**
+     * At most this many rows.
+     * @since 0.57.0
+     */
+    limit?: number;
+  }
+
+  /**
+   * One table of the project as data.tables() lists it.
+   * @since 0.57.0
+   */
+  export interface DataTableInfo {
+    /**
+     * The table's name, the argument of data.table().
+     * @since 0.57.0
+     */
+    name: string;
+    /**
+     * The project path of the *.table.json file.
+     * @since 0.57.0
+     */
+    path: string;
+    /**
+     * What the table holds (its `doc`).
+     * @since 0.57.0
+     */
+    doc?: string;
+    /**
+     * How many rows it has. Missing when the file cannot be read.
+     * @since 0.57.0
+     */
+    rows?: number;
+    /**
+     * The columns in order, with their types (id, text, int, number, bool, enum, color, asset, row, list, computed).
+     * @since 0.57.0
+     */
+    columns?: { name: string; type: string }[];
+    /**
+     * Why the file could not be read (the last good version is still served when there was one).
+     * @since 0.57.0
+     */
+    error?: string;
+  }
+
+  /**
+   * One data table (docs/DATA_TABLES.md) as data.table(name) returns it. Every call reads the table as it is now, so a table edited on disk shows its new rows at the next call; keep ids, not rows, across frames. `rows()`, `find`, `where`, `column` and `count` send the whole table (or every match) through a command: in code that runs every frame use `get(id)` or `query({ where, limit })`, which send only what they ask for. A packaged or Android game reads its tables from the pack or the APK, which never change: there is no reload there. Values are typed: numbers, text, bools, lists as arrays, a `row` column as the id of a row of the other table (follow it with that table's get), a color as "#rrggbb".
+   * @since 0.57.0
+   */
+  export interface DataTable<Row extends DataRow = DataRow> {
+    /**
+     * The table's name.
+     * @since 0.57.0
+     */
+    readonly name: string;
+    /**
+     * How many rows the table has now (reads the list of ids: keep it out of per-frame code on a big table).
+     * @since 0.57.0
+     */
+    readonly count: number;
+    /**
+     * The row with that id, or null. Text of `localized` columns is in the current language (i18n.language), as far as the string tables have it.
+     * @since 0.57.0
+     */
+    get(id: string): Row | null;
+    /**
+     * Whether a row has that id.
+     * @since 0.57.0
+     */
+    has(id: string): boolean;
+    /**
+     * Every row id, in file order.
+     * @since 0.57.0
+     */
+    ids(): string[];
+    /**
+     * Every row, in file order. Sends the whole table: for a big table in per-frame code use `query({ where, limit })`.
+     * @since 0.57.0
+     */
+    rows(): Row[];
+    /**
+     * The first row whose column equals the value (lists and other objects are compared by their content; text of `localized` columns is compared as the file has it, in the default language, like `where` and `sort`), or null. Reads every row: for a big table in per-frame code use `query({ where, limit: 1 })`. A column the table does not have throws with "did you mean".
+     * @since 0.57.0
+     */
+    find(column: string, value: any): Row | null;
+    /**
+     * The rows for which the condition is true: `items.where("price > 50 and rarity != 'common'")`. A column that does not exist throws with "did you mean"; a condition that cannot be read for a row (a division by zero, a row column that points nowhere) throws naming the row.
+     * @since 0.57.0
+     */
+    where(expr: string): Row[];
+    /**
+     * Rows filtered by `where`, sorted by `sort` and cut to `limit`: `items.query({ where: "price > 50", sort: "-price", limit: 3 })`.
+     * @since 0.57.0
+     */
+    query(options?: DataQueryOptions): Row[];
+    /**
+     * Every value of one column, in row order. A column the table does not have throws with "did you mean".
+     * @since 0.57.0
+     */
+    column<C extends keyof Row & string>(name: C): Row[C][];
+  }
+
+  /**
+   * The data tables of the project (*.table.json under assets/, docs/DATA_TABLES.md): typed rows read by name. The same as the data.get, data.query and data.list commands. When a table is edited on disk the game reads it again and sends the game event "data.reloaded" {table, path}; a version with an error keeps the old rows and logs the problem.
+   * @since 0.57.0
+   */
+  export interface DataAPI {
+    /**
+     * A handle on the table called `name` (its file's name, `items` for assets/data/items.table.json, or the `name` inside it). Throws, listing the tables with "did you mean", when there is none, and names both files when two tables have that name.
+     * @since 0.57.0
+     */
+    table<K extends string>(name: K): DataTable<K extends keyof DataTableRows ? DataTableRows[K] : DataRow>;
+    /**
+     * One row (an object), or with `column` one cell: `data.get("items", "sword", "price")`. Throws with "did you mean" for a table, row or column that does not exist; DataTable.get answers null for a missing row instead.
+     * @since 0.57.0
+     */
+    get(table: string, row: string, column?: string): any;
+    /**
+     * Every table of the project with its file, row count and columns, in the order of the files.
+     * @since 0.57.0
+     */
+    tables(): DataTableInfo[];
+  }
+
+  /**
+   * What the dialogue calls return: one DialogueRunner as dialogue.state() reports it (docs/DIALOGUE.md, "Playing a conversation").
+   * @since 0.57.0
+   */
+  export interface DialogueState {
+    /**
+     * The entity's id.
+     * @since 0.57.0
+     */
+    id: string;
+    /**
+     * The document the runner plays.
+     * @since 0.57.0
+     */
+    file: string;
+    /**
+     * What the conversation waits on: a line to read, a choice to take, or nothing (not started, or ended).
+     * @since 0.57.0
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * The node it is in.
+     * @since 0.57.0
+     */
+    node: string;
+    /**
+     * The id of the line it shows.
+     * @since 0.57.0
+     */
+    lineId: string;
+    /**
+     * The line shown while state is "line": the text is translated and has its {variables} filled in; `voice` is the path of the clip, or empty when the file does not exist.
+     * @since 0.57.0
+     */
+    line?: { id: string; key: string; speaker: string; speakerId: string; text: string; tags: Record<string, unknown>; node: string; voice: string };
+    /**
+     * The options shown while state is "choices", the disabled ones too (`reason` says why). Evaluated again against the variables on every call.
+     * @since 0.57.0
+     */
+    choices?: { index: number; id: string; key: string; text: string; enabled: boolean; reason: string; tags: Record<string, unknown> }[];
+    /**
+     * The conversation's variables.
+     * @since 0.57.0
+     */
+    variables: Record<string, number | string | boolean>;
+    /**
+     * How many times each node was entered.
+     * @since 0.57.0
+     */
+    visits: Record<string, number>;
+    /**
+     * The record the runner keeps of what was chosen (`[once]` options and the like); keep it with dialogue.snapshot, not by hand.
+     * @since 0.57.0
+     */
+    chosen: unknown;
+  }
+
+  /**
+   * Conversation documents (*.dialogue, docs/DIALOGUE.md). The same as the dialogue.* commands. Every call takes the entity with the DialogueRunner as its last argument (nothing = the only DialogueRunner of the scene). The events ("started", "node", "line", "tag", "choices", "chosen", "call", "ended") are the game events "dialogue.<name>" of world.on; they reach scripts in the step after the call.
+   * @since 0.57.0
+   */
+  export interface DialogueAPI {
+    /**
+     * Starts a conversation from the beginning on the DialogueRunner of `entity` (or the one with `options.file`; one is made when the scene has none). `options.file` replaces DialogueRunner.file, `options.node` replaces the start node, `options.vars` replaces the first values of declared variables. The file is read now: a problem throws with its file, line and column, and a start that fails changes nothing. Also callable as dialogue.start({ file }).
+     * @since 0.57.0
+     */
+    start(entity?: Entity | string, options?: { file?: string; node?: string; vars?: Record<string, number | string | boolean> }): DialogueState;
+    /**
+     * Moves on from the line shown, up to the next line, choice list or the end. Throws while a choice list is shown (use choose) or when nothing runs.
+     * @since 0.57.0
+     */
+    advance(entity?: Entity | string): DialogueState;
+    /**
+     * Takes an option of the choice list shown: a number is its position in the list (0 is the first listed one, disabled ones count), a string is its line id. A disabled or unknown option throws with the valid ones and the reason.
+     * @since 0.57.0
+     */
+    choose(choice: number | string, entity?: Entity | string): DialogueState;
+    /**
+     * Ends the conversation where it is, with the event "ended" {reason: "stopped"}. Its variables stay.
+     * @since 0.57.0
+     */
+    stop(entity?: Entity | string): DialogueState;
+    /**
+     * What the conversation shows now. A game loaded mid-conversation draws its box from this.
+     * @since 0.57.0
+     */
+    state(entity?: Entity | string): DialogueState;
+    /**
+     * Sets a declared (`@var`) variable to a value of its kind. dialogue.start resets variables: set them after it, or pass `options.vars`.
+     * @since 0.57.0
+     */
+    set(name: string, value: number | string | boolean, entity?: Entity | string): DialogueState;
+    /**
+     * The conversation as plain JSON to keep in a save slot (what the DialogueRunner saves with the scene).
+     * @since 0.57.0
+     */
+    snapshot(entity?: Entity | string): object;
+    /**
+     * Puts back what snapshot returned; a snapshot that no longer fits the file throws and changes nothing. A conversation that waited on a line or choices shows them again (events with `resumed: true`).
+     * @since 0.57.0
+     */
+    resume(state: object, entity?: Entity | string): DialogueState;
+    /**
+     * Listens to the game event "dialogue.<name>" (the data is in docs/DIALOGUE.md, "Playing a conversation": every one has `entity` and `file`). Returns the function that stops listening. An unknown name throws with a suggestion.
+     * @since 0.57.0
+     */
+    on(name: "started" | "node" | "line" | "tag" | "choices" | "chosen" | "call" | "ended", fn: (data: any, source?: Entity | null) => void): () => void;
+  }
+
+  /**
    * What a ui.on callback receives: one widget event (Button, Toggle, Slider, TextField, Interactable).
    * @since 0.1.6
    */
@@ -18929,6 +19790,18 @@ declare module "factoria" {
    * @since 0.52.0
    */
   export const timeline: TimelineAPI;
+
+  /**
+   * The data tables of the project (*.table.json): typed rows read by name, with queries.
+   * @since 0.57.0
+   */
+  export const data: DataAPI;
+
+  /**
+   * Conversation documents (*.dialogue): start, advance, choose and listen to a dialogue run by a DialogueRunner.
+   * @since 0.57.0
+   */
+  export const dialogue: DialogueAPI;
 
   /**
    * Game UI events and focus, text measurement.
@@ -25011,6 +25884,64 @@ declare module "factoria" {
     readonly duration: number;
   }
   /**
+   * A conversation playing in the scene (docs/DIALOGUE.md): the document `file` (a *.dialogue written like a script, with nodes, lines with a speaker, choices with conditions, variables and jumps) says what is said, and this component holds where the conversation is, so a saved game resumes it on the same line. The runner raises the game events "dialogue.line", "dialogue.choices" and "dialogue.ended" (no drawing of its own: a script or the UI shows them), and `dialogue.advance` / `dialogue.choose` move it on. Conditions, variables and visit counts use no clock or random numbers: the same choices always give the same conversation. The commands dialogue.start, .advance, .choose, .stop, .state, .set, .snapshot and .resume play it (docs/DIALOGUE.md, "Playing a conversation"); `autostart` begins it when the scene runs.
+   * 
+   * Category: UI
+   * @since 0.57.0
+   */
+  export interface DialogueRunnerComponent {
+    /**
+     * Project path of the dialogue document, e.g. "assets/dialogue/elder.dialogue". Changing it ends the conversation that was running. A file that is missing or has errors is logged once with the line and column of the first problem and nothing plays. (asset path: dialogue)
+     * @since 0.57.0
+     */
+    file: string;
+    /**
+     * Name of the node to begin at. Empty (default): the document's `@start`, else a node called "start", else the first node. A name that is not in the document is an error that lists the nodes.
+     * @since 0.57.0
+     */
+    startNode: string;
+    /**
+     * True: the conversation begins by itself the first time the system sees this entity active (scene start, or spawn); it needs a `file`. False (default): it waits for `dialogue.start` or `fa.dialogue.start()`.
+     * @since 0.57.0
+     */
+    autostart: boolean;
+    /**
+     * Runtime: "idle" = not started, "line" = a line is shown and the runner waits for `dialogue.advance`, "choices" = a choice list is shown and it waits for `dialogue.choose`, "ended" = the conversation reached `end`. Do not assign it: use the commands.
+     * @since 0.57.0
+     */
+    state: "idle" | "line" | "choices" | "ended";
+    /**
+     * Runtime: the node the conversation is in now; empty while idle.
+     * @since 0.57.0
+     */
+    node: string;
+    /**
+     * Runtime: the id of the line shown now (the `#id:` of the text; docs/DIALOGUE.md, "Line ids"); while a choice list is shown, the id of its first option; empty when none.
+     * @since 0.57.0
+     */
+    lineId: string;
+    /**
+     * Runtime: where the runner is inside the node, a JSON array of statement indexes. Opaque: it is saved so a game resumes on the same line, and it only makes sense for the document version it was written with. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    cursor: any;
+    /**
+     * Runtime: the values of the dialogue's `@var` variables as a JSON object {name: number | text | bool}, starting at the declared values. Set one from a game with `dialogue.set` or `fa.dialogue.set()`; the conditions of the document read them as `$name`. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    variables: any;
+    /**
+     * Runtime: how many times each node was entered, a JSON object {node: count}; what `visits("node")` answers in a condition. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    visits: any;
+    /**
+     * Runtime: the ids of the `[once]` choices already taken, a JSON array of text; they are not listed again. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.57.0
+     */
+    chosen: any;
+  }
+  /**
    * A 3D (or 2D) view inside the UI (docs/MENUS.md, "A camera inside the UI"): draws the camera named by `camera` into this entity's rectangle, so an item turning on a stage, a character portrait or a map lives in a menu with the clipping of a ScrollList, the `layer` order, the right-to-left mirroring and the modal Panel of any widget. The camera is rendered into an image of the size of the rectangle (its aspect follows it; Camera.viewport is ignored) before the frame's UI is drawn, then that image is drawn in the rectangle. Give the camera primary = false, or it also draws in the main view; the camera and the widget must both be active. The background is drawn at `layer`, the picture at `layer` + 1: a widget meant to sit over the picture needs a layer of at least `layer` + 2. Camera.lighting = "studio" lights it with its own key, fill and rim lights, wherever it stands. bloom and colorFilter of the camera's PostProcess are ignored (the frame has one set of post effects). A pointer press, drag, release and the wheel over it are the game event `ui.viewPointer` ({id, phase, x, y, u, v, dx, dy, wheel}; `ui.on("viewPointer", fn)` in scripts) so a script can turn what it shows. It is a widget for hit-testing (it blocks clicks to the world below it) but is not focusable. Costs one more render pass per view per frame, and the image per view: keep it as small as the picture needs (see `resolution`). Defaults: 320 x 240, no background colour.
    * 
    * Category: UI
@@ -26726,6 +27657,7 @@ declare module "factoria" {
     Video: VideoComponent;
     Vfx: VfxComponent;
     Timeline: TimelineComponent;
+    DialogueRunner: DialogueRunnerComponent;
     CameraView: CameraViewComponent;
     Chart: ChartComponent;
     Script: ScriptComponent;
@@ -26800,6 +27732,7 @@ declare module "factoria" {
     Video: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; path?: string; autoplay?: boolean; loop?: boolean; volume?: number; bus?: string; fit?: "contain" | "cover" | "stretch"; tint?: ColorLike; playing?: boolean; time?: number };
     Vfx: { effect?: string; autoplay?: boolean; playing?: boolean; loop?: boolean; autoDestroy?: boolean; speed?: number; time?: number };
     Timeline: { path?: string; autoplay?: boolean; loop?: boolean; speed?: number; playing?: boolean; time?: number };
+    DialogueRunner: { file?: string; startNode?: string; autostart?: boolean; state?: "idle" | "line" | "choices" | "ended"; node?: string; lineId?: string; cursor?: any; variables?: any; visits?: any; chosen?: any };
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };

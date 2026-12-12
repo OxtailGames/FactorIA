@@ -15,9 +15,11 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <regex>
 #include <set>
 
+#include "assets_internal.h"
 #include "export_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/json.h"
@@ -1026,6 +1028,16 @@ struct Plan {
     PlayableTarget playableTarget;  // playable: the network the page is made for and whether its package is a zip
 };
 
+// The data tables of the project (docs/DATA_TABLES.md, "Checks"): the error an export gives when one of them has errors.
+std::optional<Error> data_table_error(const Project& p) {
+    std::vector<ValidationIssue> tableErrors, tableWarnings;
+    assets_detail::check_table_documents(generic(p.dir), tableErrors, tableWarnings);
+    if (tableErrors.empty()) return std::nullopt;
+    return Error{"export: the data tables have " + std::to_string(tableErrors.size()) +
+                     " error(s), the first: " + tableErrors[0].to_string(),
+                 "Run `factoria validate` (or data.check) to list them all, fix them, and export again."};
+}
+
 // The options an export works with: platform "playable" builds like web with singleFile forced (export_web writes the page of
 // platforms/web/playable.html instead of shell.html), so everything below sees a one-file web export.
 ExportOptions effective_options(const ExportOptions& requested) {
@@ -1039,7 +1051,7 @@ ExportOptions effective_options(const ExportOptions& requested) {
 
 // With `forExport` the icon of a desktop or iOS export is decoded (it is used right away); a plan alone only checks
 // that its file exists (plan_export runs every few seconds in the editor), with the same error the export would give.
-Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
+Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, bool checkTables = false) {
     Plan plan;
     plan.platform = normalize_export_platform(requested.platform);
     if (plan.platform.empty())
@@ -1077,6 +1089,11 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false) {
                                           forExport ? 0 : options.scriptCheckMaxAgeMs);
         !r.ok())
         return r.error();
+    // Data tables (docs/DATA_TABLES.md, "Checks"): a game that ships a table with a bad cell, a row that points at nothing or a
+    // missing asset fails here, with the same errors as `factoria validate`. Not on the editor's plans (they repeat every few seconds);
+    // a dry run of project.export checks them (`checkTables`).
+    if (forExport || checkTables)
+        if (auto e = data_table_error(p)) return *e;
     // A playable ad runs on the small player: its scenes, prefabs and scripts are read against the feature tables
     // (export_playable_features.cpp). The editor's repeated plan (scriptCheckMaxAgeMs) shows the last result while the files are as
     // they were, so the Export window shows the check before Export; an export always reads them.
@@ -1528,7 +1545,8 @@ Result<ExportPlan> plan_export(const ExportOptions& options) {
 }
 
 Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretScanResult& scan) {
-    auto planned = make_plan(options);
+    // A dry run answers whether the export can run: the data tables count as in a real one (a plan of the editor does not).
+    auto planned = make_plan(options, false, true);
     if (!planned.ok()) return planned.error();
     const Plan& plan = planned.value();
     scan = run_secret_scan(plan.project, scan_output_exclusion(plan.project, plan.outParent, plan.outRoot));
