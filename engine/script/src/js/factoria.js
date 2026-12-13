@@ -658,6 +658,11 @@
         throw new Error(`entity '${this.id}' has no SpriteAnimator component; add one next to a Sprite whose texture has a sheet: entity.add("SpriteAnimator", {clip: "idle"})`);
       return new SpriteAnimatorApi(this.$h);
     }
+    get textReveal() {
+      if (!N.hasComp(this.$h, "Text"))
+        throw new Error(`entity '${this.id}' has no Text component; add one: entity.add("Text", {text: "Hello", revealSpeed: 30})`);
+      return new TextRevealApi(this.$h);
+    }
     get tilemap() {
       if (!N.hasComp(this.$h, "Tilemap"))
         throw new Error(`entity '${this.id}' has no Tilemap component; add one with entity.add("Tilemap", {...}) or build it with scene.place_ascii`);
@@ -757,6 +762,30 @@
     get playing() { return this.component.playing; }
     set playing(v) { this.component.playing = v; }
     get ended() { return this.component.ended; }
+  }
+
+  // ======================================================================================================== text reveal
+  // entity.textReveal: control and follow the timed reveal of a Text (Text.revealSpeed). The Text component holds the state
+  // (revealElapsed); the simulation step (world space) or the UI frame (screen space) advances it.
+  class TextRevealApi {
+    constructor(h) { this.$h = h; }
+    get component() { return viewOf(this.$h, typeOf("Text")); }
+    skip() { return N.textRevealCall(this.$h, "skip"); }
+    restart() { return N.textRevealCall(this.$h, "restart"); }
+    get isRevealing() { return N.textRevealCall(this.$h, "info").revealing; }
+    get progress() { const i = N.textRevealCall(this.$h, "info"); return i.total > 0 ? i.revealed / i.total : 1; }
+    get revealed() { return N.textRevealCall(this.$h, "info").revealed; }
+    get total() { return N.textRevealCall(this.$h, "info").total; }
+    get elapsed() { return N.textRevealCall(this.$h, "info").elapsed; }
+    get duration() { return N.textRevealCall(this.$h, "info").duration; }
+    onEnded(fn) {
+      const id = N.idOf(this.$h);
+      return addListener("textRevealed", (data, source) => { if (data && data.id === id) fn(data, source); }, null);
+    }
+    onChar(fn) {
+      const id = N.idOf(this.$h);
+      return addListener("textRevealChar", (data, source) => { if (data && data.id === id) fn(data, source); }, null);
+    }
   }
 
   // ======================================================================================================== tilemap

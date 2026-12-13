@@ -17,6 +17,7 @@
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
 #include "fa/platform/boot_clock.h"
+#include "fa/render/text_reveal.h"
 #include "fa/runtime/audio_occlusion.h"
 #include "fa/runtime/command_extension.h"
 #include "fa/runtime/ownership_gate.h"
@@ -1006,6 +1007,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             ProfSystemScope prof(ProfSystem::Animation);
             update_sprite_animators(world, float(fixedDt * scale));
             world.particles().update(world, float(fixedDt * scale));
+            // The timed reveal of world-space Text (Text.revealSpeed) runs on the game clock; its events reach the scripts below.
+            update_text_reveal(world, float(fixedDt * scale), RenderSpace::World);
         }
         {
             // Timelines (Timeline components, timeline.play) follow the game clock too. They run after every system that animates a
@@ -1040,6 +1043,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // Text a plugin's platform keyboard returned (api->submit_text), for the field that took it.
         for (const std::string& typed : plugin_take_submitted_text()) ui.submit_text(world, typed);
         ui.update(world, input, design_size(), float(dt), measure());
+        // The timed reveal of screen-space Text (Text.revealSpeed) runs on the frame time like the UI: a dialogue box keeps
+        // typing at time.scale 0. Its events are dispatched with the UI's just below.
+        update_text_reveal(world, float(dt), RenderSpace::Screen);
     }
     {
         ProfSystemScope prof(ProfSystem::ScriptsEvents);

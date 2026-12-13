@@ -46,3 +46,115 @@ Reduce motion. When the player's "reduce motion" is on (`game.accessibility.redu
 [GAME_FEEL.md](../GAME_FEEL.md#accessibility)), `[wave]`, `[shake]` and `[pulse]` stand still: the text is drawn at rest, as if
 it had no such tags. `[rainbow]` and `[fade]` keep their colours but run at a quarter of their speed and never faster than
 one cycle a second. The setting is read every frame, so it applies to text already on screen.
+
+## Revealing text
+
+A `Text` can appear by itself, a character, word or line at a time, with the look of each glyph coming in. Set
+`revealSpeed` above 0 and nothing else is needed: the engine advances the reveal, draws it and tells the script when it ends.
+`revealSpeed` 0 (the default) has no reveal at all, and a text with it draws exactly as it did before these fields existed.
+`Text.visibleCharacters` (a script-driven typewriter, see [TEXT.md](../TEXT.md#typewriter-reveal-textvisiblecharacters)) still
+works and caps the reveal: a character shows when both let it.
+
+| Field | Default | What it does |
+|---|---|---|
+| `revealSpeed` | 0 | units (see `revealBy`) that appear per second; 0 turns the reveal off |
+| `revealBy` | `character` | `character` (a grapheme cluster), `word` or `line` |
+| `revealStyle` | `none` | how a glyph comes in: `none` (it is there, no animation), `fade`, `pop`, `slideUp`, `slideDown` |
+| `revealGlyphDuration` | 0.15 | seconds one glyph takes to go from its start to rest (not used by `none`) |
+| `revealPause` | 0.2 | extra seconds the reveal waits after the end of a sentence |
+| `revealPauseChars` | `.,!?;:` and their CJK forms | the marks that end a sentence; `""` turns pauses off |
+| `revealCharEvents` | false | send `textRevealChar` as characters appear |
+| `revealElapsed` | 0 | seconds into the reveal (saved, see below) |
+
+Units and pauses.
+
+- A character is a grapheme cluster, as in `visibleCharacters`: a letter with its accents, an emoji sequence or an
+  `[icon:name]` picture is one; the tags of `markup` are not characters and take no time.
+- A word is the run up to the next space, and it appears with the spaces that follow it; each ideograph and each kana is a
+  word of its own (the closing marks of CJK text stay with the character before them). A line is the text up to a `\n`; the
+  wrapping of a narrow box does not split it.
+- The `k`-th unit starts at `k / revealSpeed` seconds plus `revealPause` for every earlier unit that ended a sentence. A unit
+  ends a sentence when its last character is one of `revealPauseChars`, with closing quotes and brackets (`" ' ) ] } ` and the
+  typographic ones) allowed after it. `"3.5"` does not pause, and `?!` or `...` pause once, after the last mark. A mark that
+  is not ASCII (`…`, `。`, `！`) pauses wherever it is.
+- The plan is computed from the text alone, never from the layout: the text is still laid out as a whole, so the box, the
+  wrapping and the size `ui.measureText` answers do not change while it appears, and no word jumps to the next line.
+
+How a glyph comes in. A glyph that has not started emits nothing (it is not a quad: `RenderStats.textGlyphs` counts the glyphs
+drawn). From its start it takes `revealGlyphDuration` seconds with progress `p` from 0 to 1, and is then exactly at rest. The look
+is applied after the effect tags above, to the same glyphs, by grapheme cluster:
+
+- `none`: no animation, the glyph is simply there.
+- `fade`: alpha `p`.
+- `pop`: the glyph grows about its own centre with an overshoot (ease-out-back, up to about 1.1 times its size) and its alpha
+  rises to 1 in the first third.
+- `slideUp` / `slideDown`: alpha `p`, and the glyph rises from half an em below its place / sinks from half an em above it,
+  slowing down as it arrives.
+
+Reduce motion. With the player's "reduce motion" on ([GAME_FEEL.md](../GAME_FEEL.md#accessibility)) the reveal still
+progresses and ends at the same time, but `pop`, `slideUp` and `slideDown` become a plain `fade`: no growth, no offset.
+
+Time and state. The reveal advances on the engine clock, never the wall clock, and is the same on every run:
+
+- A world-space `Text` (`space: "world"`) advances in the fixed simulation step with the game's time, so a paused game or
+  `time.scale` 0 freezes it, and a slow motion slows it.
+- A screen-space `Text` (the UI: dialogue boxes, menus) advances with the frame time, which runs when the game is paused or
+  `time.scale` is 0, like the typewriter of the dialogue kit ([DIALOGUE.md](../DIALOGUE.md)).
+- `revealElapsed` is saved with the scene, so a game saved in the middle of a line goes on from there when it loads (the
+  characters announced before the save are not announced again). The rest of the state is not saved: it is rebuilt from
+  the text and `revealElapsed` on the first step.
+- Assigning `text` (or changing the language, which assigns it) restarts the reveal from the first character, and never
+  shows one frame of the whole new text. Assigning the same text again does not restart it: use `restart()`.
+- Setting `revealElapsed` back (for example to 0) replays the reveal, and its events are sent again. A value past the end
+  is the end.
+- In the editor's edit view (no simulation runs) a `Text` with `revealSpeed` above 0 and `revealElapsed` 0 shows nothing, as
+  it would at the first frame of the game; set `revealElapsed` to a large number to see all of it while you work.
+
+Events. They are game events (`world.events().game`), delivered to scripts with the others:
+
+- `textRevealed` `{ id }`: once, when the last glyph is at rest, and after `skip()`.
+- `textRevealChar` `{ id, index, count, char }` when `revealCharEvents` is true: at most one a simulation step. `index` is the
+  number (from 0) of the last character that appeared in the step, `count` how many appeared in it and `char` that last one.
+  Use it for a typing sound: a step that reveals three characters plays one sound, not three.
+
+From a script, `entity.textReveal` controls the reveal of the entity's Text (it throws if the entity has none):
+`skip()` shows the whole text now, `restart()` starts again, `isRevealing`, `progress` (0 to 1), `revealed`, `total`,
+`elapsed` and `duration` read it, and `onEnded(fn)` and `onChar(fn)` listen to the events of this entity only (each returns
+the function that stops listening). Setting `revealElapsed` to a large number from a script is the same as `skip()`.
+There is no script call for the glyph looks themselves: use the effect tags (`[wave]`, `[fade]`, ...) of the text.
+
+A dialogue line that types out, with a short pause after each sentence, a soft pop for each letter, a sound per word, and a
+click to show the rest at once:
+
+```js
+import { Behaviour, input, audio } from "factoria";
+
+export default class DialogueLine extends Behaviour {
+  onStart() {
+    // the Text of this entity sits on a Panel; the box has the size of the whole line from the first frame
+    const text = this.entity.get("Text");
+    text.revealSpeed = 40;            // letters a second
+    text.revealStyle = "pop";
+    text.revealGlyphDuration = 0.12;
+    text.revealPause = 0.25;          // after . , ! ? ; :
+    text.revealCharEvents = true;
+    this.arrow = this.world.find("dialogue_arrow");
+    this.entity.textReveal.onChar((e) => { if (e.char !== " ") audio.play("assets/sfx/type.wav", { volume: 0.4 }); });
+    this.entity.textReveal.onEnded(() => { this.arrow.active = true; });
+  }
+
+  say(line) {
+    this.entity.get("Text").text = line;   // restarts the reveal
+    this.arrow.active = false;
+  }
+
+  onUpdate(dt) {
+    if (!input.pressed("confirm")) return;
+    // a press while it types shows the whole line; a press when it is done goes to the next one
+    if (this.entity.textReveal.isRevealing) this.entity.textReveal.skip();
+    else this.world.emit("dialogue_next", {});
+  }
+}
+```
+
+Slower for a word at a time (`revealBy: "word"`, `revealSpeed: 4`) suits narration, and `"line"` a list of credits or lore.

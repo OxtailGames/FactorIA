@@ -159,6 +159,13 @@ struct QuadEmitter {
 struct TextMotion {
     float time = 0;  // Frame::time
     bool reduceMotion = false;
+    // The timed reveal of the text (Text.revealSpeed, text_reveal.h): null = no reveal, every character is drawn as before.
+    // `revealStart[g]` is the elapsed time grapheme cluster g starts to appear at; a character is `revealDuration` seconds
+    // from hidden to at rest (0 = it is there from its start), looking as `revealStyle` says. The vector outlives the call.
+    const std::vector<float>* revealStart = nullptr;
+    float revealElapsed = 0;
+    float revealDuration = 0;
+    TextRevealStyle revealStyle = TextRevealStyle::None;
 };
 
 // Draws a text layout (text_draw.cpp): all its glyphs as one item of the glyph atlas whatever their colours and weights

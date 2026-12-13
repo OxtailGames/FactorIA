@@ -11,6 +11,7 @@
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
 #include "color_space.h"
+#include "fa/render/text_reveal.h"
 #include "frame.h"
 #include "nine_slice.h"
 #include "render_jobs.h"
@@ -1065,10 +1066,22 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
             m.at(3, 0) = std::round((m.at(3, 0) - ox) * k) / k + ox;
             m.at(3, 1) = std::round((m.at(3, 1) - oy) * k) / k + oy;
         }
-        f.stats->textGlyphs +=
-            emit_text(pick(t.space), m, screen, lay, t.color * textTint, *f.fonts, assets, t.layer,
-                      secondary_key(f, m, false), clip, t.visibleCharacters, textTint,
-                      assets.sprite_material(t.material, t.materialParams), TextMotion{f.time, f.reduceMotion});
+        TextMotion motion{f.time, f.reduceMotion};
+        TextRevealPlan
+            revealPlan;  // the timed reveal (Text.revealSpeed): only while it runs; a finished or plain text has none
+        if (float elapsed = 0; text_reveal_draw_time(t, elapsed)) {
+            revealPlan = text_reveal_plan(t);
+            if (elapsed < revealPlan.end) {
+                motion.revealStart = &revealPlan.start;
+                motion.revealElapsed = elapsed;
+                motion.revealDuration =
+                    t.revealStyle == TextRevealStyle::None ? 0.0f : std::max(0.0f, t.revealGlyphDuration);
+                motion.revealStyle = t.revealStyle;
+            }
+        }
+        f.stats->textGlyphs += emit_text(pick(t.space), m, screen, lay, t.color * textTint, *f.fonts, assets, t.layer,
+                                         secondary_key(f, m, false), clip, t.visibleCharacters, textTint,
+                                         assets.sprite_material(t.material, t.materialParams), motion);
     });
 }
 

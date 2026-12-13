@@ -457,6 +457,11 @@ declare module "factoria" {
      */
     readonly spriteAnimator: SpriteAnimatorAPI;
     /**
+     * Control and follow the timed reveal of this entity's Text (Text.revealSpeed): skip(), restart(), isRevealing, onEnded, onChar. Throws if the entity has no Text; entity.get("Text") answers null instead.
+     * @since unreleased
+     */
+    readonly textReveal: TextRevealAPI;
+    /**
      * Single-tile access to this entity's Tilemap component (getTile, setTile, width, height) and the cell <-> world conversion for both projections (cellAt, cellToWorld). Throws if the entity has no Tilemap; entity.get("Tilemap") answers null instead.
      * @since 0.3.0
      */
@@ -6124,6 +6129,63 @@ declare module "factoria" {
   }
 
   /**
+   * The timed reveal of a Text (entity.textReveal): characters, words or lines appear at Text.revealSpeed per second on the engine clock, in a look chosen by Text.revealStyle, with a pause after sentences. Skip it, restart it, ask if it still runs and hear its end or each step (a blip). Character effects without markup are not exposed: write the tags ([wave], [shake] ...) in `text` and set `markup: true` (docs/text/TEXT_EFFECTS.md). Example: `const box = world.find("dlg_text"); box.get("Text").text = "Wait. [shake]Who goes there?[/shake]"; box.textReveal.onEnded(() => showChoices());`. Assigning `text` restarts the reveal; a Continue button calls `if (box.textReveal.isRevealing) box.textReveal.skip(); else next();`.
+   * @since unreleased
+   */
+  export class TextRevealAPI {
+    /**
+     * Shows the whole text now and sends "textRevealed" (and the last "textRevealChar" with the characters that had not appeared). Returns false when the Text has no reveal (revealSpeed 0).
+     * @since unreleased
+     */
+    skip(): boolean;
+    /**
+     * Starts the reveal again from the first character (the same as assigning the text again). Returns false when the Text has no reveal.
+     * @since unreleased
+     */
+    restart(): boolean;
+    /**
+     * True from the start of a reveal until its last character is at rest (right after `text` changed it is true: the restart is settled by this call). False when revealSpeed is 0.
+     * @since unreleased
+     */
+    readonly isRevealing: boolean;
+    /**
+     * 0..1: the characters that have started over the characters of the text (1 without a reveal).
+     * @since unreleased
+     */
+    readonly progress: number;
+    /**
+     * How many characters (grapheme clusters; tags of `markup` do not count) have started to appear.
+     * @since unreleased
+     */
+    readonly revealed: number;
+    /**
+     * How many characters the text has, counted like `revealed`.
+     * @since unreleased
+     */
+    readonly total: number;
+    /**
+     * Seconds into the reveal (Text.revealElapsed, settled).
+     * @since unreleased
+     */
+    readonly elapsed: number;
+    /**
+     * Seconds the whole reveal takes at the current settings, pauses and the last character's own animation included.
+     * @since unreleased
+     */
+    readonly duration: number;
+    /**
+     * Listens to "textRevealed" of THIS entity's Text: sent once when the last character is at rest or after skip(). Returns the unsubscribe function. world.on("textRevealed", fn) hears every Text.
+     * @since unreleased
+     */
+    onEnded(fn: (data: { id: string }, source: Entity | null) => void): () => void;
+    /**
+     * Listens to "textRevealChar" of THIS entity's Text, sent in each simulation step that reveals characters when Text.revealCharEvents is true: `index` is the number of the last character that appeared, `count` how many appeared in the step, `char` the last one (spaces included: skip them for a blip). Returns the unsubscribe function.
+     * @since unreleased
+     */
+    onChar(fn: (data: { id: string; index: number; count: number; char: string }, source: Entity | null) => void): () => void;
+  }
+
+  /**
    * Reads and writes single tiles of a Tilemap (entity.tilemap) and converts between cells and world points (cellAt, cellToWorld) for square and isometric maps. A write changes one element of `tiles` in place: the array is not copied to the script and back, the renderer reads the tiles directly and 2D physics rebuilds only the colliders of the cells you changed, so digging or opening a door every frame is cheap. Example: `map.tilemap.setTile(12, 7, -1)` empties a cell; `if (map.tilemap.getTile(x, y) === 3) ...`.
    * @since 0.3.0
    */
@@ -7940,6 +8002,46 @@ declare module "factoria" {
      * @since 0.3.0
      */
     visibleCharacters: number;
+    /**
+     * Timed reveal: how many units (`revealBy`: characters, words or lines) appear per second, on the engine clock. 0 (default) = no reveal, the whole text shows. The text is laid out whole and only its drawing is held back, so the box, wrapping and alignment never change while it appears. Changing `text` (a script, a language change) restarts the reveal from the first character; `revealElapsed` is the clock. A screen-space Text runs on the UI's frame time (it keeps going at time.scale 0, like a dialogue box), a world-space Text on the game clock. Also applies while `visibleCharacters` caps the text (the lower of the two shows). entity.textReveal.skip() / restart() and the events "textRevealed" and (revealCharEvents) "textRevealChar" control and follow it. docs/text/TEXT_EFFECTS.md, "Revealing text".
+     * @since unreleased
+     */
+    revealSpeed: number;
+    /**
+     * What one step of the reveal is. character (default): a grapheme cluster, what a reader calls a character (spaces count, tags of `markup` do not, an [icon] is one). word: a run of characters between spaces, with its trailing space; every ideograph and kana is a word of its own. line: a line of the text as written (up to a \n); a line wrapped by maxWidth is still one line. `revealSpeed` counts these units per second.
+     * @since unreleased
+     */
+    revealBy: "character" | "word" | "line";
+    /**
+     * How a character looks while it appears (`revealGlyphDuration` seconds). none (default): it is there from its moment on, an instant typewriter. fade: its alpha rises. pop: it grows from nothing and overshoots its size a little. slideUp: it rises into place from below while it fades in; slideDown: it drops into place from above. With reduce motion on (game.accessibility.reduceMotion) pop and the slides are a plain fade. Drawn after the [wave] / [shake] ... effects, by grapheme cluster, pictures included. Needs revealSpeed > 0.
+     * @since unreleased
+     */
+    revealStyle: "none" | "fade" | "pop" | "slideUp" | "slideDown";
+    /**
+     * Seconds a character takes to go from hidden to at rest with a `revealStyle` other than none (the last character's end is the end of the reveal). Characters of different steps overlap when this is longer than a step.
+     * @since unreleased
+     */
+    revealGlyphDuration: number;
+    /**
+     * Extra seconds the reveal waits after a word that ends in one of `revealPauseChars` (optionally followed by closing quotes or brackets), so a sentence breathes: "Wait." then the pause then the next word. Decimal numbers and abbreviations inside a word ("3.5") do not pause. 0 = never.
+     * @since unreleased
+     */
+    revealPause: number;
+    /**
+     * The characters after which `revealPause` applies (UTF-8). Default: . , ! ? ; : the ellipsis and the ideographic and full-width stops, commas, marks and colons. An ASCII mark pauses only when it ends a word (a space, the end of a line or of the text follows); the others pause wherever they are.
+     * @since unreleased
+     */
+    revealPauseChars: string;
+    /**
+     * true: the game event "textRevealChar" {id, index, count, char} is sent in each simulation step that reveals characters (`index` = the last character's number, `count` = how many appeared in the step, `char` = the last one), so a script can play a blip. false (default): only the end ("textRevealed") is sent.
+     * @since unreleased
+     */
+    revealCharEvents: boolean;
+    /**
+     * Seconds into the reveal, on the engine clock; saved with the scene, so a game saved in the middle of a line shows the same characters when loaded. The system adds the frame's time to it until the text is fully shown. Set it to jump (0 = restart, a large number = show everything; it is clamped to the length of the reveal). Assigning `text` already sets it to 0.
+     * @since unreleased
+     */
+    revealElapsed: number;
     /**
      * Draw order. Higher layers draw on top. Text defaults above sprites.
      */
@@ -14013,7 +14115,7 @@ declare module "factoria" {
     SpriteSkin: { bones?: any; weights?: any; bindPose?: Float32Array; outline?: boolean; outlineDetail?: number };
     IK2D: { target?: EntityLike; chainLength?: number; bend?: "positive" | "negative"; weight?: number; solver?: "twoBone" | "ccd"; groundMask?: number; groundReach?: number; groundOffset?: number; groundRest?: number };
     Shape2D: { shape?: "rectangle" | "circle" | "line" | "triangle" | "diamond" | "polygon" | "star"; size?: Vec2Like; color?: ColorLike; filled?: boolean; thickness?: number; layer?: number; space?: "world" | "screen"; pivot?: Vec2Like; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; sides?: number; points?: number; innerRadius?: number; lit?: boolean; lightLayers?: number; cornerRadius?: number; softness?: number; gradient?: "none" | "linear" | "radial"; color2?: ColorLike; gradientAngle?: number; gradientStops?: any; gradientEase?: "linear" | "smoothstep" | "quadIn" | "quadOut" | "quadInOut" | "cubicIn" | "cubicOut" | "cubicInOut" | "quartIn" | "quartOut" | "quartInOut" | "quintIn" | "quintOut" | "quintInOut" | "sineIn" | "sineOut" | "sineInOut" | "expoIn" | "expoOut" | "expoInOut" | "circIn" | "circOut" | "circInOut"; material?: string; materialParams?: any };
-    Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
+    Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; revealSpeed?: number; revealBy?: "character" | "word" | "line"; revealStyle?: "none" | "fade" | "pop" | "slideUp" | "slideDown"; revealGlyphDuration?: number; revealPause?: number; revealPauseChars?: string; revealCharEvents?: boolean; revealElapsed?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; inheritVelocity?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
