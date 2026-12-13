@@ -91,8 +91,10 @@ slides in from off-screen is not reported as `offscreen`.
 ## Effects on widgets (SpriteFx)
 
 A `SpriteFx` on a UI entity gives its background, image and label an outline, a flash, a gradient, a shine or any other stackable effect
-(on a `UiMeter`, its bar). Children do not inherit it: put the component on each widget. A Toggle's box, a Slider, a Chart, a Video or
-CameraView picture, a Button's icon and the focus ring ignore it. See "Text and UI" in
+(on a `UiMeter`, its bar). Children do not inherit it: put the component on each widget. On a Chart it covers the background and the
+axis labels (not the plot), on a Video or CameraView the background (not the picture), on Captions the background and the lines, on a
+TouchStick or TouchButton the textured background and the button's label (not the disc, the knob or a stick's texture-less back). A
+Toggle's box, a Slider, a Button's icon and the focus ring ignore it. See "Text and UI" in
 [SHADERS_SPRITES.md](shaders/SHADERS_SPRITES.md).
 
 ## Meters

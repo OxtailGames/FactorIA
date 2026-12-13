@@ -162,7 +162,9 @@ int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay,
             fxShared = pack_sprite_fx(*motion.fx, frame, fxRow);
             // An outline, glow or shadow is drawn under its own glyph: with the glyphs one after the other the outline of a letter would
             // cover the body of the one before. So a Text with one of them draws every glyph twice, the layers under all the glyphs first.
-            if ((sprite_fx_mask(*motion.fx, motion.reduceMotion) & (1 | 16 | 128)) != 0) passes = {1, 2}, passCount = 2;
+            // Every effect that draws under the glyph must be in this set (it is the list of quad_fx.glsl's "under the picture" layers).
+            constexpr int kUnderLayers = kSfxOutline | kSfxGlow | kSfxShadow;
+            if ((sprite_fx_mask(*motion.fx, motion.reduceMotion) & kUnderLayers) != 0) passes = {1, 2}, passCount = 2;
         }
         // One glyph quad: with effects, grown by their margin in atlas pixels (the uv continues linearly: outside the glyph's frame the
         // shader sees nothing) and pointing at its texel of the row.

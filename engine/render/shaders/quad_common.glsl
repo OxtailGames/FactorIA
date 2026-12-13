@@ -569,8 +569,12 @@ void main() {
         if (fx_rim.w > 0.5) { frag_color.rgb += rim_color(base.a, mode); }
     } else if (mode > 3.5) {
         if (fa_fx_v > 0.5) {   // M105 SpriteFx on Text: the glyph's coverage as a white picture with the effects of its row, painted by the vertex colour
-            vec4 g = fa_fx_picture();
-            frag_color = vec4(fa_fx_recolor(color.rgb) * g.rgb, color.a * g.a);
+            if (fa_fx_pass == 1) {   // the pass of the layers under the glyphs draws no glyph (fa_fx_apply zeroes its alpha): skip its picture
+                frag_color = vec4(0.0);
+            } else {
+                vec4 g = fa_fx_picture();
+                frag_color = vec4(fa_fx_recolor(color.rgb) * g.rgb, color.a * g.a);
+            }
         } else {
             frag_color = vec4(color.rgb, color.a * texture(sampler2D(tex, smp), uv).r);
         }
