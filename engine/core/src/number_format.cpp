@@ -8,6 +8,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 
 namespace fa {
 
@@ -226,13 +227,15 @@ bool parse_decimal(std::string_view t, double& out) {
     bool neg = false;
     if (i < t.size() && (t[i] == '+' || t[i] == '-')) neg = t[i++] == '-';
     double mant = 0.0;
-    int digits = 0, scale = 0;
+    int digits = 0, significant = 0, scale = 0;
     bool point = false;
     for (; i < t.size(); ++i) {
         const char c = t[i];
         if (c >= '0' && c <= '9') {
             ++digits;
-            if (digits <= 18) {
+            if (significant == 0 && c == '0') {
+                if (point) --scale;  // a leading zero is not a significant digit; after the point it only moves the scale
+            } else if (++significant <= 18) {
                 mant = mant * 10.0 + double(c - '0');
                 if (point) --scale;
             } else if (!point) {
@@ -257,16 +260,28 @@ bool parse_decimal(std::string_view t, double& out) {
     if (i != t.size()) return false;
     // mant * 10^scale in steps of at most 10^250: 10^|scale| alone leaves the double range from |scale| 309 on (inf, or 0 after a
     // division), though "1e-320" is a denormal and "0.000...01e400" is finite. Each power is built by multiplication (no libm pow:
-    // the same digits give the same double everywhere). Rounding is NOT exact: 10^n is exact up to n = 22 and rounded above, the
-    // mantissa keeps 18 digits, and a result that goes through several steps or ends denormal rounds more than once, so it can be
-    // off by an ulp from a correctly rounded strtod. A value past the range saturates: too large is rejected, too small is 0.
+    // the same digits give the same double everywhere), from the exact powers 10^0..10^22 and 10^22 factors. Rounding is NOT
+    // exact: 10^n is rounded above n = 22, the mantissa keeps 18 digits, and a result that goes through several steps or ends
+    // denormal rounds more than once, so it can be a few ulps off a correctly rounded strtod. A value past the range saturates: too large is rejected, too small is 0.
     double v = mant;
     int left = scale < 0 ? -scale : scale;
     while (left > 0 && v != 0.0 && std::isfinite(v)) {
         const int step = std::min(left, 250);
+        static constexpr double kExact[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                                            1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
         double power = 1.0;
-        for (int n = 0; n < step; ++n) power *= 10.0;
-        v = scale < 0 ? v / power : v * power;
+        int n = step;
+        for (; n > 22; n -= 22) power *= 1e22;
+        power *= kExact[n];
+        if (scale < 0) {
+            v /= power;
+        } else {
+            const double up = v * power;
+            // The rounding of the mantissa and of the power can push "1.7976931348623157e308" (DBL_MAX) a few ulps over: a
+            // product within 1e-15 of the limit is the largest double, not an overflow.
+            const double half = std::isfinite(up) ? 0.0 : v * (power * 0.5);
+            v = std::isfinite(up) ? up : (half <= std::numeric_limits<double>::max() * 0.5 * (1.0 + 1e-15) ? std::numeric_limits<double>::max() : up);
+        }
         left -= step;
     }
     if (!std::isfinite(v)) return false;

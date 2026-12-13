@@ -149,7 +149,7 @@ What the command does, file by file; do it by hand when you want to see each fil
 1. **factoria.json.** Start on the menu, and add a `pause` action:
    `"mainScene": "scenes/menu.scene.json"` and, in `input.actions`, `"pause": ["Escape", "P", "GamepadStart"]`.
 2. **Shared scripts.** `scripts/settings.js` keeps the player's settings in `storage` and applies them once per run;
-   `scripts/ui/menu_stack.js` opens panels over each other and goes back.
+   `scripts/ui/menu_stack.js` opens panels over each other and goes back. It also moves them: presets and screen transitions (docs/menus/MENUS_HOW.md, "Motion and screen transitions"); `tests/menu_stack.test.js` checks that.
 3. **Main menu and credits.** `scenes/menu.scene.json`, `scripts/main_menu.js` and `scripts/ui/credits.js`. Put the
    game's name in the `title` Text and its first level in `MainMenu.firstScene`.
 4. **Options.** `prefabs/ui/options.prefab.json` and `scripts/ui/options.js`. The Controls tab lists every action the game has in
@@ -170,7 +170,7 @@ What the command does, file by file; do it by hand when you want to see each fil
    `settings.applyScene()` puts it on every scene that starts. Choosing a quality clears the switches the player touched; a
    switch wins over the quality. The menu scripts call `settings.applyOnce()` when their scene starts, so the choice reaches the
    `PostProcess` components the scene has at that moment: one a script adds or changes later is not touched until the player
-   changes a Graphics setting again (or the game calls `settings.applyScene()` after it). `tests/graphics.test.js` checks it. `tests/menu_stack.test.js` checks the motion and the transitions of the panel stack.
+   changes a Graphics setting again (or the game calls `settings.applyScene()` after it). `tests/graphics.test.js` checks it.
    **Second page: preset and upscaling.** The "Preset and upscaling" button of the tab (`gfx_page`) swaps its content for a second page
    (`quality_section`, with a Back button, `gfx_page_back`; the tab always opens on the first page): a **Preset** row (`gfx_preset_*`:
    Auto, Low, Medium, High, Ultra, Custom), an **Upscaling** row (`gfx_mode_*`: Auto, Stretch, Spatial, Temporal, MetalFX, DLSS, XeSS, FSR), a button

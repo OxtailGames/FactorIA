@@ -175,6 +175,57 @@ TEST_CASE("text reveal: the cached plan follows an edit of the text or of the sp
     CHECK(text_reveal_info(w, e).duration == doctest::Approx(0.2f));
 }
 
+TEST_CASE("text reveal: the cached plan follows every field that shapes it and survives its eviction") {
+    World w;
+    add_text(w, "box", "Hello there. [b]Bold[/b] words!\nSecond line.", 10.0f);
+    const Entity e = find(w, "box");
+    // The cached answer (text_reveal_info) must equal the uncached plan of the same Text, whatever the field changed.
+    const auto same = [&]() {
+        const Text& t = *w.get<Text>(e);
+        const TextRevealPlan plan = text_reveal_plan(t);
+        const TextRevealInfo info = text_reveal_info(w, e);
+        return info.total == plan.clusters() && info.duration == plan.end;
+    };
+    CHECK(same());
+    const int plain = text_reveal_info(w, e).total;
+    w.get<Text>(e)->markup = true;  // the tags are not characters any more
+    CHECK(same());
+    CHECK(text_reveal_info(w, e).total < plain);
+    const float markupEnd = text_reveal_info(w, e).duration;
+    w.get<Text>(e)->revealPauseChars = "";  // no sentence pauses: shorter
+    CHECK(same());
+    CHECK(text_reveal_info(w, e).duration < markupEnd);
+    w.get<Text>(e)->revealPauseChars = ".,!?";
+    CHECK(same());
+    CHECK(text_reveal_info(w, e).duration == doctest::Approx(markupEnd));
+    w.get<Text>(e)->revealPause = 1.0f;
+    CHECK(same());
+    CHECK(text_reveal_info(w, e).duration > markupEnd);
+    w.get<Text>(e)->revealBy = TextRevealUnit::Word;
+    CHECK(same());
+    const float byWord = text_reveal_info(w, e).duration;
+    w.get<Text>(e)->revealBy = TextRevealUnit::Line;
+    CHECK(same());
+    CHECK(text_reveal_info(w, e).duration < byWord);
+    w.get<Text>(e)->revealBy = TextRevealUnit::Character;
+    w.get<Text>(e)->revealStyle = TextRevealStyle::Pop;
+    w.get<Text>(e)->revealGlyphDuration = 0.5f;
+    CHECK(same());
+    const float popEnd = text_reveal_info(w, e).duration;
+    w.get<Text>(e)->revealGlyphDuration = 0.1f;
+    CHECK(same());
+    CHECK(text_reveal_info(w, e).duration < popEnd);
+    // Past 256 different plans the cache starts again: every answer is still the uncached one, also for a plan seen before.
+    for (int i = 0; i < 600; ++i) {
+        w.get<Text>(e)->text = "line number " + std::to_string(i) + " of many";
+        CHECK(same());
+    }
+    w.get<Text>(e)->text = "line number 0 of many";
+    CHECK(same());
+    w.get<Text>(e)->text = "line number 599 of many";
+    CHECK(same());
+}
+
 TEST_CASE("text reveal: world-space and screen-space texts run on their own calls") {
     World w;
     add_text(w, "ui", "abcd", 10.0f, RenderSpace::Screen);

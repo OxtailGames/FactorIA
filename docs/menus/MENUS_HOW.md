@@ -308,7 +308,9 @@ the direct children of the panel appear one after the other (`stagger`):
 | `"none"` | nothing: no UiMotion at all, panels switch at once, as the kit did before | | `"none"` |
 
 A game chooses once for every stack (`MenuStack.motion = "bouncy"` before the scene builds one) or per stack
-(`new MenuStack("main_menu", { motion: "none" })`). A UiMotion a game already put on an element is left as it is.
+(`new MenuStack("main_menu", { motion: "none" })`). The feedback presets never replace a UiMotion a game already put on an element. A
+transition does set two groups of fields of the two panels it plays between, `appear*` of the one that comes in and
+`leave*` and `onLeave` of the one that goes out (they are the transition), and leaves every other field as it is.
 
 **Transitions.** `show(id)`, `back()` and `replace(id)` play one between the two panels: the panel that goes out leaves,
 the one that comes in appears, both at once. The names: `"fade"`, `"slideLeft"`, `"slideRight"`, `"slideUp"`, `"scale"` and
@@ -324,8 +326,13 @@ this.menus.back();                                  // the options panel slides 
 ```
 
 While a transition plays, `menus.transitioning` is `true` and the pointer, the focus and the navigation do nothing (an
-empty modal panel, `menu_transition`, sits above the UI). `back()`, `show()` and `replace()` during one finish it at
+empty modal panel, `menu_transition_<n>`, sits above the UI; every stack ends its own transition, so two stacks do not
+interfere). `back()`, `show()` and `replace()` during one finish it at
 once and then do their work, so a fast double press never waits. The focus a pop gives back is restored when the
 transition ends. With the player's reduce motion on, every transition other than `"none"` is a fade of at most 0.12 s.
-`closeAll()` closes with no transition (resume from the pause menu). A game that wants no motion at all sets
+`closeAll()` closes with no transition (resume from the pause menu). `show(id)` and `replace(id)` throw when no entity has that id, and `back()` throws on an unknown transition name before
+it changes the stack. `closeAll()` and `back()` do nothing while `MenuStack.busy` is true (a panel is waiting for a key press).
+The blocker runs `MenuStack.scriptPath` (`scripts/ui/menu_stack.js`): a game that moves the file sets that path; if the script
+does not run, the engine removes the blocker 0.25 s after the transition would have ended, so the input is never blocked
+longer than that. A game that wants no motion at all sets
 `MenuStack.motion = "none"`.
