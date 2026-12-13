@@ -1638,7 +1638,8 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("revealCharEvents", &Text::revealCharEvents,
                "true: the game event \"textRevealChar\" {id, index, count, char} is sent in each simulation step "
                "that reveals characters (`index` = the last character's number, `count` = how many appeared in the "
-               "step, `char` = the last one), so a script can play a blip. false (default): only the end "
+               "step, `char` = the last one; a screen-space Text runs on frames, so at most one per frame), so a "
+               "script can play a blip. false (default): only the end "
                "(\"textRevealed\") is sent.")
         .field("revealElapsed", &Text::revealElapsed,
                "Seconds into the reveal, on the engine clock; saved with the scene, so a game saved in the middle of "

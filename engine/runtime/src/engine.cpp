@@ -728,6 +728,12 @@ void Engine::Impl::settle_visuals() {
     // does. Time does not move (dt 0), so this fires no frame event and ages no particle; it is the same with and without a renderer.
     update_sprite_animators(world, 0.0f);
     world.particles().update(world, 0.0f);
+    // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
+    // adopts the revealElapsed it was saved with. Not in the editor's edit view: nothing runs there, the text is shown whole.
+    if (!(cfg.editorMode && paused)) {
+        update_text_reveal(world, 0.0f, RenderSpace::World);
+        update_text_reveal(world, 0.0f, RenderSpace::Screen);
+    }
 }
 
 void Engine::set_force_touch(bool on) {

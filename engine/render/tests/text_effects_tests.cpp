@@ -118,9 +118,8 @@ bool same_vertices(const Gathered& a, const Gathered& b) {
 
 }  // namespace
 
-TEST_CASE(
-    "text effects: a text without effect tags gives the same vertices at any time, and tags that are not there change "
-    "nothing") {
+TEST_CASE("text effects: a text without effect tags gives the same vertices at any time, and tags that are not there change "
+          "nothing") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     Rig rig(g);
@@ -135,8 +134,7 @@ TEST_CASE(
     CHECK(a0.stats.textGlyphs == b0.stats.textGlyphs);
 }
 
-TEST_CASE(
-    "text effects: [wave] moves the glyphs of its tag in y with their place in the span, and the rest stay still") {
+TEST_CASE("text effects: [wave] moves the glyphs of its tag in y with their place in the span, and the rest stay still") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     Rig rig(g);
@@ -168,8 +166,7 @@ TEST_CASE(
     CHECK(t0.stats.textGlyphs == 5);
 }
 
-TEST_CASE("text effects: [shake] jitters each glyph within its amplitude, one jump per step, the same every time it is "
-          "drawn") {
+TEST_CASE("text effects: [shake] jitters each glyph within its amplitude, one jump per step, the same every time it is drawn") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     Rig rig(g);
@@ -182,8 +179,8 @@ TEST_CASE("text effects: [shake] jitters each glyph within its amplitude, one ju
     settled(sameStep, shake, rig, 0.09f);
     settled(nextStep, shake, rig, 0.11f);
     REQUIRE(a.quads() == 6);
-    CHECK(same_vertices(a, again));     // the same text at the same time: the same vertices, bit for bit
-    CHECK(same_vertices(a, sameStep));  // inside one step nothing moves
+    CHECK(same_vertices(a, again));      // the same text at the same time: the same vertices, bit for bit
+    CHECK(same_vertices(a, sameStep));   // inside one step nothing moves
     CHECK_FALSE(same_vertices(a, nextStep));
     bool differ = false;
     for (std::size_t q = 0; q < 6; ++q) {
@@ -234,8 +231,7 @@ TEST_CASE("text effects: [rainbow] turns the hue along the span and with the clo
     CHECK(r0.a(0) == 255);
     CHECK(r0.g(1) == doctest::Approx(std::round(0.6 * 255.0)).epsilon(0.02).scale(1.0));  // hue 0.1: green 0.6
     CHECK(r0.g(2) > r0.g(1));
-    CHECK(r1.g(0) ==
-          doctest::Approx(std::round(255.0)).epsilon(0.02).scale(1.0));  // hue 0.5 a second later: cyan, red gone
+    CHECK(r1.g(0) == doctest::Approx(std::round(255.0)).epsilon(0.02).scale(1.0));  // hue 0.5 a second later: cyan, red gone
     CHECK(r1.r(0) == 0);
     CHECK(r1.b(0) == 255);
     // a run colour is multiplied: the hue only lets its own light through
@@ -275,11 +271,8 @@ TEST_CASE("text effects: a combining mark and its base move together, as one cha
     REQUIRE(g.ok);
     Rig rig(g);
     // "b" + U+0301 has no precomposed letter, so the mark is a glyph of its own, shaped after its base
-    const std::string text = "[wave:0.15,0.2,1]b\xCC\x81"
-                             "H[/wave]";
-    Scene plain("b\xCC\x81"
-                "H",
-                false);
+    const std::string text = "[wave:0.15,0.2,1]b\xCC\x81" "H[/wave]";
+    Scene plain("b\xCC\x81" "H", false);
     Scene wave(text);
     Gathered base, t;
     settled(base, plain, rig, 0.0f);
@@ -292,7 +285,7 @@ TEST_CASE("text effects: a combining mark and its base move together, as one cha
     CHECK(lay.quads[2].fxChar != lay.quads[0].fxChar);
     const float dBase = t.cy(0) - base.cy(0), dMark = t.cy(1) - base.cy(1), dNext = t.cy(2) - base.cy(2);
     CHECK(dBase == doctest::Approx(-0.15f * kSize).epsilon(0.001));  // sin(-pi / 2) at the base
-    CHECK(dMark == doctest::Approx(dBase).epsilon(0.001));           // the same offset: never a phase of its own
+    CHECK(dMark == doctest::Approx(dBase).epsilon(0.001));  // the same offset: never a phase of its own
     CHECK(dNext != dBase);
 }
 
@@ -343,8 +336,8 @@ TEST_CASE("text effects: reduce motion freezes wave, shake and pulse and slows r
     settled(fast, rainbow, rig, 1.0f);
     rainbow.feel().systemReduceMotion = true;
     settled(slow, rainbow, rig, 1.0f);
-    CHECK(fast.r(0) == 0);    // hue 0.5: cyan
-    CHECK(slow.r(0) == 255);  // hue 0.125: orange, red kept
+    CHECK(fast.r(0) == 0);                  // hue 0.5: cyan
+    CHECK(slow.r(0) == 255);                // hue 0.125: orange, red kept
     CHECK(slow.g(0) == doctest::Approx(std::round(0.75 * 255.0)).epsilon(0.02).scale(1.0));
     Gathered fadeFast, fadeSlow;
     settled(fadeFast, fade, rig, 0.5f);
@@ -407,6 +400,7 @@ void reveal(Scene& s, TextRevealStyle style, float elapsed, float duration = 0.2
     t.revealStyle = style;
     t.revealGlyphDuration = duration;
     t.revealElapsed = elapsed;
+    t.revealSeen = text_reveal_hash(t.text);  // a step has run: a text no step touched is drawn whole
 }
 
 }  // namespace
@@ -601,4 +595,84 @@ TEST_CASE("text reveal draw: a picture appears with its character") {
     settled(b, s, rig, 0.0f);
     CHECK(b.quads() == 3);
     rig.fonts.set_rich_style({});
+}
+
+TEST_CASE("text reveal draw: a text no step has touched is whole, and hidden once the engine's settle has run") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Scene s("HHHHH", false);
+    Text& t = only_text(s);
+    t.revealSpeed = 10.0f;
+    t.revealStyle = TextRevealStyle::Fade;
+    Gathered whole, hidden;
+    settled(whole, s, rig, 0.0f);
+    CHECK(whole.quads() == 5);  // revealElapsed 0 and no step: the editor's edit view
+    update_text_reveal(s, 0.0f, RenderSpace::World);  // what the engine's settle runs, in both spaces
+    update_text_reveal(s, 0.0f, RenderSpace::Screen);
+    settled(hidden, s, rig, 0.0f);
+    CHECK(hidden.quads() == 0);  // the game starts hidden: the first character is at alpha 0
+}
+
+TEST_CASE(
+    "text reveal draw: the plan's characters are the layout's, for icons, combining marks, CJK and right-to-left") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Image img;
+    img.width = img.height = 8;
+    img.rgba.resize(std::size_t(8 * 8 * 4));
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x) img.set_pixel(x, y, Color{0, 1, 0, 1});
+    REQUIRE(save_png(img, "assets/fx_reveal_icon.png").ok());
+    Rig rig(g);
+    RichTextStyle style;
+    style.icons["dot"] = {"assets/fx_reveal_icon.png", 0, 0, 8, 8};
+    rig.fonts.set_rich_style(style);
+    const std::vector<std::pair<std::string, bool>> texts = {
+        {"H[icon:dot]H", true},
+        {"e\xCC\x81x\xCC\x82 H", false},
+        {"\xE4\xBD\xA0\xE5\xA5\xBD\xE5\x90\x97H", false},
+        {"\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D H", false},
+        {"\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9", false},
+    };
+    for (const auto& [text, markup] : texts) {
+        Scene probe(text, markup);
+        Text& pt = only_text(probe);
+        pt.revealSpeed = 10.0f;
+        const int clusters = text_reveal_plan(pt).clusters();
+        REQUIRE(clusters >= 3);
+        for (int k = 1; k <= clusters; ++k) {
+            Scene revealed(text, markup);
+            reveal(revealed, TextRevealStyle::None, 0.1f * float(k - 1) + 0.05f);  // k characters have started
+            Scene capped(text, markup);
+            only_text(capped).visibleCharacters = k;
+            Gathered a, b;
+            settled(a, revealed, rig, 0.0f);
+            settled(b, capped, rig, 0.0f);
+            CHECK_MESSAGE(same_vertices(a, b), "text '", text, "' with ", k, " of ", clusters, " characters");
+        }
+    }
+    rig.fonts.set_rich_style({});
+}
+
+TEST_CASE("text reveal draw: reveal and visibleCharacters together show the smaller of the two") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Gathered a;
+    Scene more("HHHHH", false);  // 3 have started, 2 are allowed
+    reveal(more, TextRevealStyle::None, 0.25f);
+    only_text(more).visibleCharacters = 2;
+    settled(a, more, rig, 0.0f);
+    CHECK(a.quads() == 2);
+    Scene less("HHHHH", false);  // 1 has started, 4 are allowed
+    reveal(less, TextRevealStyle::None, 0.05f);
+    only_text(less).visibleCharacters = 4;
+    settled(a, less, rig, 0.0f);
+    CHECK(a.quads() == 1);
+    Scene zero("HHHHH", false);  // all revealed, 0 allowed
+    reveal(zero, TextRevealStyle::None, 5.0f);
+    only_text(zero).visibleCharacters = 0;
+    settled(a, zero, rig, 0.0f);
+    CHECK(a.quads() == 0);
 }

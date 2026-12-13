@@ -94,7 +94,8 @@ is applied after the effect tags above, to the same glyphs, by grapheme cluster:
 Reduce motion. With the player's "reduce motion" on ([GAME_FEEL.md](../GAME_FEEL.md#accessibility)) the reveal still
 progresses and ends at the same time, but `pop`, `slideUp` and `slideDown` become a plain `fade`: no growth, no offset.
 
-Time and state. The reveal advances on the engine clock, never the wall clock, and is the same on every run:
+Time and state. The reveal advances on the engine clock, never the wall clock. It is the same on every run for a world-space
+`Text` (it runs in the fixed step) and, for a screen-space `Text`, for the same sequence of frame times:
 
 - A world-space `Text` (`space: "world"`) advances in the fixed simulation step with the game's time, so a paused game or
   `time.scale` 0 freezes it, and a slow motion slows it.
@@ -103,19 +104,23 @@ Time and state. The reveal advances on the engine clock, never the wall clock, a
 - `revealElapsed` is saved with the scene, so a game saved in the middle of a line goes on from there when it loads (the
   characters announced before the save are not announced again). The rest of the state is not saved: it is rebuilt from
   the text and `revealElapsed` on the first step.
+- A text of one character or none ends 0.001 s after it starts (`textReveal.duration` says so), so a saved `revealElapsed`
+  above 0 always means "started" and a loaded scene never announces a reveal that had ended.
 - Assigning `text` (or changing the language, which assigns it) restarts the reveal from the first character, and never
   shows one frame of the whole new text. Assigning the same text again does not restart it: use `restart()`.
 - Setting `revealElapsed` back (for example to 0) replays the reveal, and its events are sent again. A value past the end
   is the end.
-- In the editor's edit view (no simulation runs) a `Text` with `revealSpeed` above 0 and `revealElapsed` 0 shows nothing, as
-  it would at the first frame of the game; set `revealElapsed` to a large number to see all of it while you work.
+- In the editor's edit view (no simulation runs) a `Text` is shown whole, however `revealSpeed` is set. In the game, a
+  `Text` no step has touched yet is drawn whole too, but the engine settles every scene load and every new `Text` before
+  its first draw, so the reveal starts hidden and never flashes the whole line. Do not save a large `revealElapsed` to see
+  the text: a saved `revealElapsed` above 0 is where the game goes on from.
 
 Events. They are game events (`world.events().game`), delivered to scripts with the others:
 
 - `textRevealed` `{ id }`: once, when the last glyph is at rest, and after `skip()`.
-- `textRevealChar` `{ id, index, count, char }` when `revealCharEvents` is true: at most one a simulation step. `index` is the
+- `textRevealChar` `{ id, index, count, char }` when `revealCharEvents` is true: at most one a simulation step for a world-space `Text` and one a frame for a screen-space one. `index` is the
   number (from 0) of the last character that appeared in the step, `count` how many appeared in it and `char` that last one.
-  Use it for a typing sound: a step that reveals three characters plays one sound, not three.
+  Use it for a typing sound: a step or frame that reveals three characters plays one sound, not three.
 
 From a script, `entity.textReveal` controls the reveal of the entity's Text (it throws if the entity has none):
 `skip()` shows the whole text now, `restart()` starts again, `isRevealing`, `progress` (0 to 1), `revealed`, `total`,

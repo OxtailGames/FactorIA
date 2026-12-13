@@ -13,7 +13,8 @@ namespace fa {
 namespace {
 
 bool is_space(char32_t c) {
-    return c == U' ' || c == U'\t' || c == U'\n' || c == U'\r' || c == 0xA0 || c == 0x3000 || (c >= 0x2000 && c <= 0x200A);
+    return c == U' ' || c == U'\t' || c == U'\n' || c == U'\r' || c == 0xA0 || c == 0x3000 ||
+           (c >= 0x2000 && c <= 0x200A);
 }
 // Ideographs and kana: each is a word of its own (they are written without spaces).
 bool is_ideograph(char32_t c) {
@@ -21,10 +22,21 @@ bool is_ideograph(char32_t c) {
            (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3FFFF);
 }
 // Marks written after an ideograph that stay with it as one word.
-bool is_cjk_mark(char32_t c) { return (c >= 0x3001 && c <= 0x3003) || (c >= 0x3008 && c <= 0x3011) || (c >= 0xFF01 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20); }
+bool is_cjk_mark(char32_t c) {
+    return (c >= 0x3001 && c <= 0x3003) || (c >= 0x3008 && c <= 0x3011) || (c >= 0xFF01 && c <= 0xFF0F) ||
+           (c >= 0xFF1A && c <= 0xFF20);
+}
 bool is_closer(char32_t c) {
     switch (c) {
-        case U'"': case U'\'': case U')': case U']': case U'}': case 0xBB: case 0x2019: case 0x201D: case 0x203A: return true;
+        case U'"':
+        case U'\'':
+        case U')':
+        case U']':
+        case U'}':
+        case 0xBB:
+        case 0x2019:
+        case 0x201D:
+        case 0x203A: return true;
         default: return false;
     }
 }
@@ -44,6 +56,12 @@ std::string TextRevealPlan::cluster_text(int c) const {
     return out;
 }
 
+namespace {
+// Every plan ends after a little time, also a text of one character or none: a saved `revealElapsed` of 0 then always means "not
+// started", never "ended", so a loaded scene does not send "textRevealed" again for a text that had ended.
+constexpr float kMinEnd = 0.001f;
+}  // namespace
+
 std::uint64_t text_reveal_hash(const std::string& text) {
     std::uint64_t h = 1469598103934665603ull;
     for (unsigned char c : text) {
@@ -55,6 +73,7 @@ std::uint64_t text_reveal_hash(const std::string& text) {
 
 TextRevealPlan text_reveal_plan(const Text& t) {
     TextRevealPlan plan;
+    plan.end = kMinEnd;
     plan.text = utf8_decode(t.text);
     if (t.markup) plan.text = parse_markup(plan.text).text;
     const std::vector<std::uint32_t> g = render::grapheme_index(plan.text);
@@ -81,7 +100,8 @@ TextRevealPlan text_reveal_plan(const Text& t) {
         if (cp(c) > 0x7F && is_pause(c)) pauseAfter[c] = !(c + 1 < n && cp(c + 1) > 0x7F && is_pause(c + 1));
         if (c + 1 == n || ws[c + 1]) {
             bool has = false;
-            for (std::size_t r = c + 1; r-- > 0 && !ws[r] && (is_pause(r) || is_closer(cp(r)));) has = has || is_pause(r);
+            for (std::size_t r = c + 1; r-- > 0 && !ws[r] && (is_pause(r) || is_closer(cp(r)));)
+                has = has || is_pause(r);
             if (has) pauseAfter[c] = 1;
         }
     }
@@ -94,7 +114,8 @@ TextRevealPlan text_reveal_plan(const Text& t) {
             switch (t.revealBy) {
                 case TextRevealUnit::Character: begin = true; break;
                 case TextRevealUnit::Word:
-                    begin = !ws[c] && (ws[c - 1] || (is_ideograph(cp(c)) || (is_ideograph(cp(c - 1)) && !is_cjk_mark(cp(c)))));
+                    begin = !ws[c] &&
+                            (ws[c - 1] || (is_ideograph(cp(c)) || (is_ideograph(cp(c - 1)) && !is_cjk_mark(cp(c)))));
                     break;
                 case TextRevealUnit::Line: begin = hasNewline[c - 1] != 0; break;
             }
@@ -115,10 +136,11 @@ TextRevealPlan text_reveal_plan(const Text& t) {
             if (last > from && pauseAfter[last - 1]) pausesBefore += 1;
         }
     }
-    const double dur = t.revealStyle != TextRevealStyle::None && t.revealGlyphDuration > 0 && std::isfinite(t.revealGlyphDuration)
-                           ? double(t.revealGlyphDuration)
-                           : 0.0;
-    plan.end = float(double(plan.start.back()) + dur);
+    const double dur =
+        t.revealStyle != TextRevealStyle::None && t.revealGlyphDuration > 0 && std::isfinite(t.revealGlyphDuration)
+            ? double(t.revealGlyphDuration)
+            : 0.0;
+    plan.end = std::max(kMinEnd, float(double(plan.start.back()) + dur));
     return plan;
 }
 
@@ -142,6 +164,8 @@ TextGlyphReveal text_reveal_glyph(TextRevealStyle style, float progress, bool re
 
 bool text_reveal_draw_time(const Text& t, float& elapsed) {
     if (!(t.revealSpeed > 0)) return false;
+    // No step has touched this Text (the editor's edit view runs none, a picture drawn outside the engine): the whole text.
+    if (t.revealSeen == 0 && !(t.revealElapsed > 0)) return false;
     const std::uint64_t h = text_reveal_hash(t.text);
     const bool changed = t.revealSeen != 0 && t.revealSeen != h;
     elapsed = changed || !std::isfinite(t.revealElapsed) ? 0.0f : std::max(0.0f, t.revealElapsed);
@@ -225,7 +249,7 @@ TextRevealInfo text_reveal_info(World& world, Entity e) {
 bool text_reveal_skip(World& world, Entity e) {
     Text* t = world.get<Text>(e);
     if (!t || !(t->revealSpeed > 0)) return false;
-    step(world, e, *t, 0.0f);  // a pending restart first
+    step(world, e, *t, 0.0f);   // a pending restart first
     t->revealElapsed = 1.0e9f;  // clamped to the end by the step
     step(world, e, *t, 0.0f);
     return true;

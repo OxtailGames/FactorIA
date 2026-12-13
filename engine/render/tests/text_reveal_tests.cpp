@@ -16,7 +16,8 @@ using namespace fa::test;
 
 namespace {
 
-Text& add_text(World& w, const char* id, const std::string& text, float speed, RenderSpace space = RenderSpace::Screen) {
+Text& add_text(World& w, const char* id, const std::string& text, float speed,
+               RenderSpace space = RenderSpace::Screen) {
     Entity e = make(w, id);
     Text& t = w.add<Text>(e);
     t.text = text;
@@ -58,7 +59,7 @@ TEST_CASE("text reveal: a character appears every 1 / revealSpeed seconds, and t
     t.revealGlyphDuration = 0.3f;
     CHECK(text_reveal_plan(t).end == doctest::Approx(0.7f));  // the last character's own animation counts
     t.text = "";
-    CHECK(text_reveal_plan(t).end == 0.0f);
+    CHECK(text_reveal_plan(t).end == doctest::Approx(0.001f));  // never 0: a saved 0 means "not started"
 }
 
 TEST_CASE("text reveal: words and lines reveal together with their spaces; tags are not characters") {
@@ -69,17 +70,17 @@ TEST_CASE("text reveal: words and lines reveal together with their spaces; tags 
     t.revealBy = TextRevealUnit::Word;
     TextRevealPlan p = text_reveal_plan(t);
     REQUIRE(p.clusters() == 12);
-    CHECK(p.start[0] == p.start[1]);                   // "ab" and its space
+    CHECK(p.start[0] == p.start[1]);  // "ab" and its space
     CHECK(p.start[2] == p.start[0]);
-    CHECK(p.start[3] == doctest::Approx(0.5f));        // "cd"
+    CHECK(p.start[3] == doctest::Approx(0.5f));  // "cd"
     CHECK(p.start[5] == p.start[3]);
-    CHECK(p.start[7] == doctest::Approx(1.0f));        // "ef" (after two spaces)
-    CHECK(p.start[10] == doctest::Approx(1.5f));       // "gh" after the line break
+    CHECK(p.start[7] == doctest::Approx(1.0f));   // "ef" (after two spaces)
+    CHECK(p.start[10] == doctest::Approx(1.5f));  // "gh" after the line break
     t.revealBy = TextRevealUnit::Line;
     p = text_reveal_plan(t);
     CHECK(p.start[0] == 0.0f);
-    CHECK(p.start[9] == 0.0f);                         // the line break belongs to its line
-    CHECK(p.start[10] == doctest::Approx(0.5f));       // the second line
+    CHECK(p.start[9] == 0.0f);                    // the line break belongs to its line
+    CHECK(p.start[10] == doctest::Approx(0.5f));  // the second line
     // every ideograph is a word
     t.text = "\xE4\xBD\xA0\xE5\xA5\xBD\xE5\x90\x97";
     t.revealBy = TextRevealUnit::Word;
@@ -109,14 +110,14 @@ TEST_CASE("text reveal: a sentence pauses, a decimal point does not, closing quo
     // words: "Wait. " "3.5 " "\"No!\" " "ok"; a pause after the first and the third
     REQUIRE(p.clusters() == 18);
     CHECK(p.start[0] == 0.0f);
-    CHECK(p.start[6] == doctest::Approx(0.1f + 1.0f));        // "3.5": one word later, plus the pause
-    CHECK(p.start[10] == doctest::Approx(0.2f + 1.0f));       // no pause after "3.5"
-    CHECK(p.start[16] == doctest::Approx(0.3f + 2.0f));       // after "No!" in its quotes
+    CHECK(p.start[6] == doctest::Approx(0.1f + 1.0f));   // "3.5": one word later, plus the pause
+    CHECK(p.start[10] == doctest::Approx(0.2f + 1.0f));  // no pause after "3.5"
+    CHECK(p.start[16] == doctest::Approx(0.3f + 2.0f));  // after "No!" in its quotes
     t.revealBy = TextRevealUnit::Character;
     t.revealPause = 0.5f;
     t.text = "A?! B";
     const TextRevealPlan c = text_reveal_plan(t);
-    CHECK(c.start[2] == doctest::Approx(0.2f));  // "!" comes straight after "?"
+    CHECK(c.start[2] == doctest::Approx(0.2f));         // "!" comes straight after "?"
     CHECK(c.start[3] == doctest::Approx(0.3f + 0.5f));  // the space waits once, after the last mark
     CHECK(c.start[4] == doctest::Approx(0.4f + 0.5f));
     // revealPauseChars chooses the marks; "" turns the pauses off
@@ -280,4 +281,41 @@ TEST_CASE("text reveal: the look of a character: fade, pop with overshoot, slide
         CHECK(r.dy == 0.0f);
         CHECK(r.alpha == doctest::Approx(0.4f));
     }
+}
+
+TEST_CASE(
+    "text reveal: a text of one character, or none, that ended before a save does not announce its end again on load") {
+    for (const char* text : {"A", ""}) {
+        World a;
+        add_text(a, "box", text, 10.0f);
+        update_text_reveal(a, 0.0f, RenderSpace::Screen);  // the settle before the first draw
+        CHECK(count_events(take_events(a), "textRevealed") == 0);
+        update_text_reveal(a, 0.5f, RenderSpace::Screen);
+        CHECK(count_events(take_events(a), "textRevealed") == 1);
+        const Json saved = save_scene(a);
+        World b;
+        load_scene(b, saved, "reveal");
+        update_text_reveal(b, 0.0f, RenderSpace::Screen);
+        update_text_reveal(b, 0.5f, RenderSpace::Screen);
+        CHECK(take_events(b).empty());
+        CHECK_FALSE(text_reveal_info(b, find(b, "box")).revealing);
+    }
+}
+
+TEST_CASE("text reveal: a text no step has touched is drawn whole, a restarted one is not") {
+    Text t;
+    t.text = "Hello";
+    t.revealSpeed = 10.0f;
+    float elapsed = -1;
+    CHECK_FALSE(text_reveal_draw_time(t, elapsed));  // the editor's edit view: no step ever runs
+    t.revealElapsed = 0.2f;                          // a saved scene: goes on from there
+    CHECK(text_reveal_draw_time(t, elapsed));
+    CHECK(elapsed == doctest::Approx(0.2f));
+    World w;
+    add_text(w, "box", "Hello", 10.0f);
+    Text* live = w.get<Text>(find(w, "box"));
+    CHECK_FALSE(text_reveal_draw_time(*live, elapsed));
+    update_text_reveal(w, 0.0f, RenderSpace::Screen);  // the settle of the engine: hidden from the first draw on
+    CHECK(text_reveal_draw_time(*live, elapsed));
+    CHECK(elapsed == 0.0f);
 }

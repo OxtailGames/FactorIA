@@ -18,9 +18,11 @@
 namespace fa {
 
 struct TextRevealPlan {
-    std::vector<float> start;  // per grapheme cluster (tags of `markup` not counted): the elapsed time its reveal starts at
-    float end = 0;             // the elapsed time the last character is at rest (0 for a text with no character)
-    std::u32string text;       // the characters the clusters are made of (markup tags removed)
+    std::vector<float>
+        start;  // per grapheme cluster (tags of `markup` not counted): the elapsed time its reveal starts at
+    float end =
+        0;  // the elapsed time the last character is at rest (at least 0.001: a text with one character or none ends then)
+    std::u32string text;               // the characters the clusters are made of (markup tags removed)
     std::vector<std::uint32_t> first;  // per cluster: index in `text` of its first code point
     int clusters() const { return int(start.size()); }
     // How many clusters have started at `elapsed` (their start <= elapsed).
@@ -44,7 +46,8 @@ struct TextGlyphReveal {
 };
 TextGlyphReveal text_reveal_glyph(TextRevealStyle style, float progress, bool reduceMotion);
 
-// The elapsed time the renderer draws `t` at: false when the text is drawn whole (no reveal, or it has ended). A text whose
+// The elapsed time the renderer draws `t` at: false when the text is drawn whole (no reveal, it has ended, or no step has
+// touched it yet: the editor's edit view, a picture drawn outside the engine). A text whose
 // `text` changed since the last step starts again from 0, so the frame between the change and the next step never shows it whole.
 bool text_reveal_draw_time(const Text& t, float& elapsed);
 
@@ -55,8 +58,8 @@ bool text_reveal_draw_time(const Text& t, float& elapsed);
 void update_text_reveal(World& world, float dt, RenderSpace space);
 
 struct TextRevealInfo {
-    bool enabled = false;   // Text.revealSpeed > 0
-    bool revealing = false; // enabled and not at the end yet
+    bool enabled = false;    // Text.revealSpeed > 0
+    bool revealing = false;  // enabled and not at the end yet
     float elapsed = 0, duration = 0;
     int revealed = 0, total = 0;  // characters started, characters in the text
 };
