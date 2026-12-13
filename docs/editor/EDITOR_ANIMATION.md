@@ -344,7 +344,7 @@ view, with no Play, no change to the saved scene, no undo step and no changed ma
 - **Text, Preview reveal.** A `Text` with `revealSpeed` above 0 has **Preview reveal**: the text is typed out with its reveal
   settings (`revealBy`, `revealStyle`, pauses), held whole for 0.4 s, and the edit view shows the whole text again. It writes
   `revealElapsed` and the renderer's reveal state for the time it plays and restores them when it ends, is stopped, or a command
-  is about to read the Text (a save, a snapshot, an edit, Play, an undo): the saved scene never holds a preview's
+  is about to read the Text (a save, a snapshot, a copy, an edit, a command of the console or of the AI / MCP tools that is not read-only or reads entities, Play, an undo, closing the project): the saved scene never holds a preview's
   `revealElapsed`.
 - **Reduce motion** is not applied to the previews: they show the authored transition. Play shows what a player with reduce motion
   on sees.
@@ -363,4 +363,4 @@ view, with no Play, no change to the saved scene, no undo step and no changed ma
 **Autotest.** Section U3 of `fa_editor_autotest` selects a button with a `UiMotion`, clicks Preview and checks that the element is
 posed, the scene is not marked changed, no undo step was added and its Transform is the authored one; a second click and a new
 selection put it back. It does the same with Preview all appear on a panel with two rows, and with Preview reveal on a Text
-(mid-preview `Text.revealElapsed` is above 0, at the end it is back to the scene's own value, and a save stops it before writing).
+(mid-preview `Text.revealElapsed` is above 0, a second click, a Copy, a command that writes files and a save each stop it before they read the Text, the pasted copy and the saved file hold the scene's own value, and a short reveal ends by itself), and checks that View > Animate effects in edit view sets the renderer's fx clock.
