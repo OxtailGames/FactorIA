@@ -468,7 +468,8 @@ TEST_CASE("rt scene: the records and the instances (transform, mask, customIndex
     CHECK((u.record.flags & render::kRtFlagCastsShadow) == 0);
     // the blended list: after the opaque ones, in the blended class.
     const auto& gl = fi[3];
-    CHECK(gl.record.albedo[0] == doctest::Approx(0.214041f));  // tint 0.5 in linear light multiplies the albedo; its alpha does not
+    CHECK(gl.record.albedo[0] ==
+          doctest::Approx(0.214041f));  // tint 0.5 in linear light multiplies the albedo; its alpha does not
     CHECK(gl.record.albedo[3] == doctest::Approx(1.0f));
     CHECK(gl.entityId == 13);
     CHECK(gl.instance.mask == (render::kRtMaskBlended | render::kRtMaskCastsShadow));
