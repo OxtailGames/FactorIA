@@ -3,6 +3,7 @@
 // errors teach with a JSON pointer, and a refused call writes nothing.
 #include <doctest.h>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -10,6 +11,7 @@
 
 #include "fa/authoring/authoring.h"
 #include "fa/core/fs.h"
+#include "fa/core/image_float.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
@@ -50,7 +52,8 @@ struct Project {
     ]},
     {"id": "crowd", "name": "crowd", "components": {"Transform": {"position": [200, 0, 0]}}, "children": [
       {"id": "red", "name": "red", "components": {"Transform": {}, "MeshRenderer": {"mesh": "cube", "tint": [1, 0, 0, 1]}}},
-      {"id": "blue", "name": "blue", "components": {"Transform": {"position": [3, 0, 0]}, "MeshRenderer": {"mesh": "cube", "color": [1, 1, 1, 1], "tint": [0, 0, 0.5, 1]}}}
+      {"id": "blue", "name": "blue", "components": {"Transform": {"position": [3, 0, 0]}, "MeshRenderer": {"mesh": "cube", "color": [1, 1, 1, 1], "tint": [0, 0, 0.5, 1]}}},
+      {"id": "mix", "name": "mix", "components": {"Transform": {"position": [6, 0, 0]}, "MeshRenderer": {"mesh": "cube", "color": [0.5, 0.8, 1, 1], "tint": [0.5, 0.25, 1, 1]}}}
     ]},
     {"id": "empty", "name": "empty", "components": {"Transform": {}}}
   ]
@@ -218,18 +221,43 @@ TEST_CASE("world.bake_hlod: the tint is baked into the material colour and diffe
     REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
     const Json r =
         call(e, "world.bake_hlod", Json::object({{"entity", "crowd"}, {"out", "assets/hlod/crowd.glb"}, {"ratio", 1}}));
-    CHECK(r["meshes"] == 2);
-    CHECK(r["submeshes"] == 2);  // one material per tint
+    CHECK(r["meshes"] == 3);
+    CHECK(r["submeshes"] == 3);  // one material per tint
     auto g = read_gltf_mesh("assets/hlod/crowd.glb");
     REQUIRE_MESSAGE(g.ok(), (g.ok() ? std::string() : g.error().message));
-    bool red = false, blue = false;
+    bool red = false, blue = false, mixed = false;
     for (const MeshSubmesh& sm : g.value().data.submeshes) {
         const Color& c = sm.material.color;
+        // color * tint (gamma scene: the sRGB values multiplied): (0.25, 0.2, 1)
+        if (std::abs(c.r - 0.25f) < 0.01f && std::abs(c.g - 0.2f) < 0.01f && std::abs(c.b - 1.0f) < 0.01f) mixed = true;
         if (c.r > 0.9f && c.g < 0.1f && c.b < 0.1f) red = true;                 // white * tint (1, 0, 0)
         if (c.r < 0.1f && c.g < 0.1f && c.b > 0.4f && c.b < 0.6f) blue = true;  // white * tint (0, 0, 0.5)
     }
     CHECK(red);
     CHECK(blue);
+    CHECK(mixed);
+}
+
+TEST_CASE("world.bake_hlod: in a linear scene the tint is multiplied in linear light and written back as sRGB") {
+    Project p;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    e.world().settings().colorSpace = ColorSpace::Linear;
+    call(e, "world.bake_hlod", Json::object({{"entity", "crowd"}, {"out", "assets/hlod/crowd_lin.glb"}, {"ratio", 1}}));
+    auto g = read_gltf_mesh("assets/hlod/crowd_lin.glb");
+    REQUIRE_MESSAGE(g.ok(), (g.ok() ? std::string() : g.error().message));
+    const float er = linear_to_srgb(srgb_to_linear(0.5f) * srgb_to_linear(0.5f));
+    const float eg = linear_to_srgb(srgb_to_linear(0.8f) * srgb_to_linear(0.25f));
+    bool found = false, white = false;
+    for (const MeshSubmesh& sm : g.value().data.submeshes) {
+        const Color& c = sm.material.color;
+        if (std::abs(c.r - er) < 0.01f && std::abs(c.g - eg) < 0.01f && std::abs(c.b - 1.0f) < 0.01f) found = true;
+        if (std::abs(c.r - 1.0f) < 0.001f && std::abs(c.g) < 0.001f)
+            white = true;  // the red tint (1, 0, 0) keeps its colour exactly
+    }
+    CHECK(found);
+    CHECK(white);
 }
 
 TEST_CASE("world.bake_hlod: under a LodGroup only child 0 is merged, and the entity's own MeshRenderer is left out") {

@@ -480,7 +480,10 @@ static_assert(VIEW_mesh_fa_morph_tex == kMorphView,
 mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Animator* a, int skin, int morphBase,
                                int prevMorphBase = -1) {
     mesh_fa_skin_t u{};
-    u.fa_skin_info[0] = a ? float(skin_texel_offset(*a, skin)) : 0.0f;
+    // The offset from skin 0's palette to this skin's, read from the bases placed once per frame (upload_skin_palettes) instead of summing
+    // the palettes before it on every draw; an animator drawn in bind pose (no base) reads nothing, so its offset is 0.
+    const int base0 = a ? ctx.skin_base(*a, 0) : -1, baseSkin = a ? ctx.skin_base(*a, skin) : -1;
+    u.fa_skin_info[0] = base0 >= 0 && baseSkin >= 0 ? float(baseSkin - base0) : 0.0f;
     u.fa_skin_info[1] = float(morphBase);
     u.fa_skin_info[2] = morphBase >= 0 ? float(prevMorphBase) : -1.0f;
     u.fa_skin_info[3] = a ? float(ctx.skin_base(*a, 0)) : -1.0f;
@@ -515,7 +518,7 @@ int palette_row_cap(int capSet, int maxSide) {
 }
 
 // The rows of a palette image that holds `texels` RGBA32F texels: whole rows, kMaxSkinJoints * 3 texels more than the last palette ends (a joint
-// index the weights ignore may point past its palette: it reads zeros), rounded up to 16 rows so that the pooled image is not made again for
+// index the weights ignore may point past its palette: it reads zeros after the last palette, the next palette's first texels before it; weight 0 either way), rounded up to 16 rows so that the pooled image is not made again for
 // every skinned draw that comes or goes, at most `rowCap` (an image full to its cap has less pad: only the last palette is affected, and
 // such an index is a model whose weights are zero there).
 int palette_rows(std::size_t texels, int rowCap) {
@@ -1554,6 +1557,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         // both, as rt_scene.cpp does for its albedo). A value per instance (write_instance_rows), not part of the batch key.
         if (sm.mr) mi.tint = to_scene(Color{sm.mr->tint.r, sm.mr->tint.g, sm.mr->tint.b, 1.0f}, fr.linear);
         mi.anim = sm.anim;
+        mi.skinLayout =
+            skin_layout_key(sm.anim);  // once here: the sort comparators read it (O(skins) each call otherwise)
         mi.morphW = sm.morphW;
         mi.morph = sm.morph;
         mi.bmin = sm.bmin;
@@ -2623,17 +2628,20 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
         for (const SubMesh& part : mi.mesh->parts)
             if (part.skinVb.id) lastSlot = std::max(lastSlot, skin_slot(*mi.anim, part.skin));
         const int skins = lastSlot + 1;
+        int lastOffset = 0;  // skin_texel_offset(lastSlot), summed once
+        for (int sk = 0; sk < lastSlot; ++sk) lastOffset += skin_palette_texels(palette_of(*mi.anim, sk).size());
         const std::size_t first = texels.size() / 4,
-                          total = std::size_t(skin_texel_offset(*mi.anim, lastSlot) +
-                                              skin_palette_texels(palette_of(*mi.anim, lastSlot).size()));
+                          total = std::size_t(lastOffset + skin_palette_texels(palette_of(*mi.anim, lastSlot).size()));
         if (!canSample || first + total > maxTexels) {
             clipped = true;
             continue;
         }
         texels.resize(texels.size() + total * 4);
-        for (int skin = 0; skin < skins; ++skin)
-            pack_palette_texels(prev_palette(ctx, mi, skin),
-                                texels.data() + (first + std::size_t(skin_texel_offset(*mi.anim, skin))) * 4);
+        int offset = 0;
+        for (int skin = 0; skin < skins; ++skin) {
+            pack_palette_texels(prev_palette(ctx, mi, skin), texels.data() + (first + std::size_t(offset)) * 4);
+            offset += skin_palette_texels(palette_of(*mi.anim, skin).size());
+        }
         ctx.prevPalBase[prev_palette_key(i)] = int(first);
     }
     if (clipped && !warnedPrevPalette) {
@@ -2729,10 +2737,11 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
                 continue;
             }
             texels.resize(texels.size() + total * 4);
+            std::size_t at = first;
             for (int skin = 0; skin < skins; ++skin) {
-                const std::size_t at = first + std::size_t(skin_texel_offset(*mi.anim, skin));
                 pack_palette_texels(palette_of(*mi.anim, skin), texels.data() + at * 4);
                 ctx.skinPalBase[skin_palette_key(*mi.anim, skin)] = int(at);
+                at += std::size_t(skin_palette_texels(palette_of(*mi.anim, skin).size()));
             }
         }
     }

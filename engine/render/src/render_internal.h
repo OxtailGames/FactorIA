@@ -182,7 +182,7 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 // the joint count: a skin has up to kMaxSkinJoints joints (128; a model with more is drawn in bind pose). Each image is a stream of texels in rows
 // of kPrevPaletteWidth: a joint is 3 texels (the three rows of its 3x4 matrix) and a palette is 3 texels per joint of its skin (M115.1: a 2-joint
 // skin takes 6 texels, not the 384 of kMaxSkinJoints; skin_palette_texels in mesh_batch.h; the image ends with up to kPrevPaletteTexels texels of
-// zeros (none when it is full to its row cap), so that a joint index the weights ignore reads zeros). There are two images per camera job and frame, each at most
+// zeros (none when it is full to its row cap), so that a joint index the weights ignore past the last palette reads zeros; past an earlier palette's end it reads the first texels of the next one, which 0 times a finite value makes harmless). There are two images per camera job and frame, each at most
 // kPrevPaletteMaxRows rows (16 MiB: 1M texels, never more rows than the device's largest 2D texture, palette_row_cap):
 //  - the CURRENT palettes (block fa_skin_common: view 30, sampler 11), one per skin of every skinned animator the job draws, shared by the
 //    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase), the skins of an
