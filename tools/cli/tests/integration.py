@@ -36,7 +36,9 @@ def check(cond, what):
 def run(args, cwd=None, env=None, timeout=180, stdin=None):
     e = dict(os.environ)
     e.update(env or {})
-    p = subprocess.run([FACTORIA] + args, cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout, input=stdin)
+    # factoria writes UTF-8 (docs and defaults hold CJK punctuation); Windows would decode the pipe with its ANSI code page.
+    p = subprocess.run([FACTORIA] + args, cwd=cwd, env=e, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=timeout, input=stdin)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -59,7 +61,7 @@ def is_png(path):
 class Mcp:
     def __init__(self, args, cwd):
         self.p = subprocess.Popen([FACTORIA] + args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True)
+                                  stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         self.n = 0
         self.stray = []
 
