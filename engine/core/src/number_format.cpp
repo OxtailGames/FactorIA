@@ -234,7 +234,8 @@ bool parse_decimal(std::string_view t, double& out) {
         if (c >= '0' && c <= '9') {
             ++digits;
             if (significant == 0 && c == '0') {
-                if (point) --scale;  // a leading zero is not a significant digit; after the point it only moves the scale
+                if (point)
+                    --scale;  // a leading zero is not a significant digit; after the point it only moves the scale
             } else if (++significant <= 18) {
                 mant = mant * 10.0 + double(c - '0');
                 if (point) --scale;
@@ -280,7 +281,10 @@ bool parse_decimal(std::string_view t, double& out) {
             // The rounding of the mantissa and of the power can push "1.7976931348623157e308" (DBL_MAX) a few ulps over: a
             // product within 1e-15 of the limit is the largest double, not an overflow.
             const double half = std::isfinite(up) ? 0.0 : v * (power * 0.5);
-            v = std::isfinite(up) ? up : (half <= std::numeric_limits<double>::max() * 0.5 * (1.0 + 1e-15) ? std::numeric_limits<double>::max() : up);
+            v = std::isfinite(up) ? up
+                                  : (half <= std::numeric_limits<double>::max() * 0.5 * (1.0 + 1e-15)
+                                         ? std::numeric_limits<double>::max()
+                                         : up);
         }
         left -= step;
     }

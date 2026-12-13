@@ -179,6 +179,7 @@ TEST_CASE("text reveal: the cached plan follows every field that shapes it and s
     World w;
     add_text(w, "box", "Hello there. [b]Bold[/b] words!\nSecond line.", 10.0f);
     const Entity e = find(w, "box");
+    w.get<Text>(e)->revealPause = 0.2f;
     // The cached answer (text_reveal_info) must equal the uncached plan of the same Text, whatever the field changed.
     const auto same = [&]() {
         const Text& t = *w.get<Text>(e);

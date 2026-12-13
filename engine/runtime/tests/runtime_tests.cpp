@@ -1692,7 +1692,8 @@ TEST_CASE("engine: the editor's paused edit view shows a revealing Text whole, a
     e.shutdown();
 }
 
-TEST_CASE("engine: a stepped frame of the editor's paused edit view settles a revealing Text without moving it when the game clock is frozen") {
+TEST_CASE("engine: a stepped frame of the editor's paused edit view settles a revealing Text without moving it when "
+          "the game clock is frozen") {
     // time.scale 0: the step does not advance a world-space Text, only settles it (the fixed step updates it with dt 0, and
     // Engine::step settles first as well: removing either one still leaves the other, so this guards the pair, not one call).
     const char* scene = R"({

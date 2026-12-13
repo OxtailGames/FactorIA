@@ -198,9 +198,9 @@ test("closeAll in the middle of a transition ends it, closes the panels and give
   game.step(30);
   const clicks = [];
   ui.on("click", (e) => clicks.push(e.id));
-  game.click("play");
+  game.click("credits_button");
   game.step(1);
-  expect(clicks).toContain("play");
+  expect(clicks).toContain("credits_button");
 });
 
 test("closeAll does nothing while a panel captures input (MenuStack.busy), like back()", () => {
@@ -234,8 +234,8 @@ test("a scene change in the middle of a transition does not leave the input bloc
   const fresh = new MenuStack("main_menu");
   const clicks = [];
   ui.on("click", (e) => clicks.push(e.id));
-  game.click("play");
+  game.click("credits_button");
   game.step(1);
-  expect(clicks).toContain("play");
+  expect(clicks).toContain("credits_button");
   expect(fresh.transitioning).toBe(false);
 });
