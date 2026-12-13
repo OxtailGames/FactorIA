@@ -271,7 +271,9 @@ TEST_CASE("SpriteFx on Text: reduce motion removes the sway and the clock moves 
         return g.render(w);
     };
     const Image none = render(false, true, 0.3), reduced = render(true, true, 0.3);
-    CHECK(diff_images(none, reduced, 2.0f / 255.0f).maxError < 0.05);  // no sway, no wobble
+    // No sway, no wobble. The effect quads are drawn grown by the effect margin, so a glyph edge may be resampled a little
+    // differently (0.07 on GL/llvmpipe, 0 on Metal); a 6 px sway or a 3 px wobble moves whole stems, a difference near 1.
+    CHECK(diff_images(none, reduced, 2.0f / 255.0f).maxError < 0.25);
     const Image a = render(true, false, 0.1), b = render(true, false, 0.55);
     CHECK(diff_images(a, b, 2.0f / 255.0f).meanError > 0.001);              // played: the glyphs move with the clock
     CHECK(diff_images(render(true, false, 0.1), a, 0.0f).maxError == 0.0);  // and the same time is the same frame
