@@ -48,6 +48,10 @@ struct Project {
       {"id": "near", "name": "near", "components": {"Transform": {}, "MeshRenderer": {"mesh": "sphere"}}},
       {"id": "far", "name": "far", "components": {"Transform": {"position": [0, 0, 20]}, "MeshRenderer": {"mesh": "cube"}}}
     ]},
+    {"id": "crowd", "name": "crowd", "components": {"Transform": {"position": [200, 0, 0]}}, "children": [
+      {"id": "red", "name": "red", "components": {"Transform": {}, "MeshRenderer": {"mesh": "cube", "tint": [1, 0, 0, 1]}}},
+      {"id": "blue", "name": "blue", "components": {"Transform": {"position": [3, 0, 0]}, "MeshRenderer": {"mesh": "cube", "color": [1, 1, 1, 1], "tint": [0, 0, 0.5, 1]}}}
+    ]},
     {"id": "empty", "name": "empty", "components": {"Transform": {}}}
   ]
 })");
@@ -204,6 +208,28 @@ TEST_CASE(
     // without `apply` the same entity bakes (the children are merged), and the cell with ONE child accepts `apply`
     call(e, "world.bake_hlod", Json::object({{"entity", "block"}, {"out", "assets/hlod/block.glb"}}));
     CHECK(stdfs::exists(p.dir / "assets/hlod/block.glb"));
+}
+
+TEST_CASE("world.bake_hlod: the tint is baked into the material colour and different tints are not merged into one "
+          "material") {
+    Project p;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Json r =
+        call(e, "world.bake_hlod", Json::object({{"entity", "crowd"}, {"out", "assets/hlod/crowd.glb"}, {"ratio", 1}}));
+    CHECK(r["meshes"] == 2);
+    CHECK(r["submeshes"] == 2);  // one material per tint
+    auto g = read_gltf_mesh("assets/hlod/crowd.glb");
+    REQUIRE_MESSAGE(g.ok(), (g.ok() ? std::string() : g.error().message));
+    bool red = false, blue = false;
+    for (const MeshSubmesh& sm : g.value().data.submeshes) {
+        const Color& c = sm.material.color;
+        if (c.r > 0.9f && c.g < 0.1f && c.b < 0.1f) red = true;                 // white * tint (1, 0, 0)
+        if (c.r < 0.1f && c.g < 0.1f && c.b > 0.4f && c.b < 0.6f) blue = true;  // white * tint (0, 0, 0.5)
+    }
+    CHECK(red);
+    CHECK(blue);
 }
 
 TEST_CASE("world.bake_hlod: under a LodGroup only child 0 is merged, and the entity's own MeshRenderer is left out") {
