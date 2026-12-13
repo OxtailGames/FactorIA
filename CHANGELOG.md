@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.57](chang
 
 ## Unreleased
 
+- Instanced skinning (M115.1): animated models that share a mesh file, LOD level and material draw in one call per part and pass, each in its own pose, tint and previous pose (motion vectors), in shadows and ray tracing, on every backend. The joint palettes are 3 texels a joint (a skin of 2 joints no longer takes the space of 128) and an entity that blends morph targets, has a lightmap or draws from a material's `buffers` still draws alone. A crowd of one model no longer costs a draw call per character (docs/animation/ANIMATION_3D.md, "Many characters of one model").
 - `MeshRenderer.tint`: an RGB color multiplied into the base color per entity that does not split instanced batches (unlike `color`), also in the ray-traced albedo, lightmap bakes and HLOD merges.
 
 ## 0.58.0

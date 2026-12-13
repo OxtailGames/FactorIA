@@ -22,14 +22,12 @@ namespace fa::render {
 constexpr std::size_t kParallelMeshes = 256;
 constexpr std::size_t kMeshGrain = 64;
 
-// The palette of glTF skin `skin` of an animator (a part is drawn with its own skin's); skin 0 when it has none for it.
-inline const std::vector<Mat4>& palette_of(const Animator& a, int skin) {
-    return skin > 0 && std::size_t(skin) < a.skinPalettes.size() ? a.skinPalettes[std::size_t(skin)] : a.palette;
-}
+// (palette_of, the palette of glTF skin `skin` of an animator, lives in mesh_batch.h with the rest of the skin layout.)
 
 // The culling box of `mesh` as `mr` is drawn: the mesh's own, or, for a skinned mesh whose Animator has a pose, the box of
 // every skinned part carried by the joints of its own skin, joined with the rest. `anim` is set when the mesh is drawn
-// deformed by that Animator's palette (such an item is never batched with another).
+// deformed by that Animator's palette (such an item shares a batch with the others of its mesh and material, unless it also blends
+// morph targets).
 // Morph targets (M108.1): when `morphed` is given, it is set when a part with morph targets on the GPU (SubMesh::morphView) blends one
 // (a resolved weight other than 0: from `morphW`, the entity's MorphWeights, through the names, or the part's default weights when it has
 // none; morph.h, morph_weight_sum): that part's box grows by the sum of the |weights| times its longest delta on every side, before the joints carry it.

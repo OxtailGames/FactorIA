@@ -16,9 +16,9 @@ Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests 
   headless runs are deterministic. The variable-rate render step never advances animation.
 - **What the renderer reads:** `Animator::skinPalettes` (components.h), a runtime-only vector with one palette per skin (`palette` is skin 0; the importer adds "rigid" skins for meshes that follow animated nodes), one matrix per joint,
   `jointGlobal * inverseBind` in the glTF's model space (vertices of a skinned mesh are not transformed by their node). The renderer
-  (`renderer_draw.cpp`) writes it into the current-palette image (`fa_pal_tex`, view slot 30: 128 joints x 3 texels, the rows of a 3x4 matrix; the first texel of the palette of skin 0 is in the instance's 4th matrix row and the `fa_skin` uniform holds the offset of the part's skin from it, see ARCHITECTURE_RENDERING_TEMPORAL.md, "Instance data") and draws with the
+  (`renderer_draw.cpp`) writes it into the current-palette image (`fa_pal_tex`, view slot 30: 3 texels a joint, the rows of a 3x4 matrix; the first texel of the palette of skin 0 is in the instance's 4th matrix row and the `fa_skin` uniform holds the offset of the part's skin from it, see ARCHITECTURE_RENDERING_TEMPORAL.md, "Instance data") and draws with the
   skinned programs of the mesh template (`mesh_skin`, `shadow_skin`: only the vertex stage differs, the lighting code is
-  shared). Skinned items carry the Animator pointer in their material key so they never join an instanced batch, and their
+  shared). Skinned items of one mesh asset share a batch whatever their Animator (each instance carries the base of its own palette, `mesh_batch.h`: `skin_layout_key`, `alone_in_batch`; the ones that blend morph targets, have a lightmap or draw from a material's buffers stay alone), and their
   culling box is `skinned_bounds` (the bind box carried by every joint, joined).
 - **Morph targets (M108.1, `engine/render/src/morph.h`).** A glTF part with targets keeps them as `MorphData` (`SubMesh::morph`);
   the upload packs its deltas into one RGBA32F image per part (`fa_morph_tex`, vertex view 31, read through the palette's nearest

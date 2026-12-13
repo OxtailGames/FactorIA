@@ -600,12 +600,10 @@ struct Renderer::Impl {
     // Tests (RendererTestAccess::force_no_velocity_target): behave as a GPU that cannot render to RG16F.
     bool noVelocityTarget = false;
     // Tests (RendererTestAccess::force_no_palette_sampling / set_palette_row_cap): behave as a GPU that cannot sample RGBA32F in the vertex stage,
-    // and as one whose palette images hold only `paletteRowCap` rows (kPrevPaletteMaxRows: the real limit, 2730 skinned palettes). Both limit the
+    // and as one whose palette images hold only `paletteRowCap` rows (kPrevPaletteMaxRows: the real limit, 1024 rows of 1024 texels, at 3 texels a joint). Both limit the
     // current palettes (upload_skin_palettes: the draws past them are in bind pose) and the previous ones (upload_prev_palettes: sentinel vectors).
     bool noPaletteSampling = false;
     int paletteRowCap = kPrevPaletteMaxRows;
-    // Tests (RendererTestAccess::set_instance_tint): MeshItem::tint of the entities named here (entity bits), until the component carries one.
-    std::unordered_map<std::uint64_t, Color> testTints;
     void fill_prev_models(DrawContext& ctx);
     void fill_quad_motion(DrawContext& ctx);
     void keep_prev_palette(const MeshItem& mi);

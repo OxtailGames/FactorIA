@@ -230,7 +230,7 @@ TEST_CASE("velocity: the layout of the previous model's attributes follows the s
     CHECK(prepass_prev_attr(true, true, e) == -1);
     buf.bufferInst = true;
     CHECK(prepass_prev_attr(true, true, buf) == -1);
-    // The previous palette is an image of 384 texels a skinned draw (the 128 joints of the loader, 3 texels each), in rows of the same width as
+    // The previous palette is an image of 3 texels a joint (at most 384 a skin: the 128 joints of the loader), in rows of the same width as
     // the light data image whose pool writes it, and the shader reads texel t at (t & 1023, t >> 10).
     CHECK(kPrevPaletteTexels == 3 * kMaxSkinJoints);
     CHECK(kPrevPaletteWidth == 1024);
@@ -946,10 +946,11 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     Own o(g);
     REQUIRE_MESSAGE(o.ok, o.error);
     World w;
-    const int count = 8;
-    const Entity cam = add_camera(w, {0, 1, 16});
-    const std::vector<Entity> rigs = add_rig_row(w, count, -7.0f);
-    // One row of 1024 texels holds two of the 384-texel palettes (the engine's limit is 1024 rows: 2730 draws; the test hook cuts it to one).
+    const int count = 12, fit = 8;
+    const Entity cam = add_camera(w, {0, 1, 20});
+    const std::vector<Entity> rigs = add_rig_row(w, count, -11.0f);
+    // One row of 1024 texels holds eight of the 120-texel palettes of the 40 joints (the engine's limit is 1024 rows: 8738 draws of this
+    // rig; the test hook cuts it to one row). The twelve are one batch: each instance carries its own base, -1 for the four past the row.
     RendererTestAccess::set_palette_row_cap(o.r, 1);
     update_animators(w, 0.0f);
     o.frame(w);
@@ -959,15 +960,15 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     const Vel v = read_vel(o);
     int real = 0, sentinel = 0;
     for (int i = 0; i < count; ++i) {
-        const Vec3 at{-7.0f + 2.0f * float(i) + 1.0f, 1.0f, -0.25f};  // the column slid 1 m to the right
+        const Vec3 at{-11.0f + 2.0f * float(i) + 1.0f, 1.0f, -0.25f};  // the column slid 1 m to the right
         int x, y;
         pixel_of(vp, at, x, y);
         CAPTURE(i);
-        // The current palettes have the same row cap: the draws past it are in their bind pose (the column where it was), the first two
+        // The current palettes have the same row cap: the draws past it are in their bind pose (the column where it was), the first eight
         // where the pose puts it.
         int rx, ry;
-        pixel_of(vp, {-7.0f + 2.0f * float(i), 1.0f, -0.25f}, rx, ry);
-        if (i < 2)
+        pixel_of(vp, {-11.0f + 2.0f * float(i), 1.0f, -0.25f}, rx, ry);
+        if (i < fit)
             CHECK(picture.pixel(x, y).r > 0.5f);
         else
             CHECK(picture.pixel(rx, ry).r > 0.5f);
@@ -979,17 +980,17 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
             CHECK(v.at(x, y).x == doctest::Approx(want.x).epsilon(0.0).scale(1.0).epsilon(0.003));
         }
     }
-    CHECK(real == 2);
-    CHECK(sentinel == 6);
+    CHECK(real == fit);
+    CHECK(sentinel == count - fit);
     CHECK(warnings.count("skinned draws in one camera's frame") == 1);
-    CHECK(warnings.count("2 skinned draws") == 1);
+    CHECK(warnings.count("More than 341 joints of skinned draws") == 1);    // 1024 texels a row, 3 a joint
     CHECK(warnings.count("skinned animators in one camera's frame") == 1);  // the current palettes, once as well
-    // The engine's own limit (1024 rows: 2730 draws) holds all eight: every one has its vector, and nothing is warned.
+    // The engine's own limit (1024 rows) holds all twelve: every one has its vector, and nothing is warned.
     Own full(g);
     REQUIRE_MESSAGE(full.ok, full.error);
     World w2;
-    const Entity cam2 = add_camera(w2, {0, 1, 16});
-    add_rig_row(w2, count, -7.0f);
+    const Entity cam2 = add_camera(w2, {0, 1, 20});
+    add_rig_row(w2, count, -11.0f);
     update_animators(w2, 0.0f);
     full.frame(w2);
     update_animators(w2, 0.6f);
@@ -998,7 +999,7 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     int real2 = 0;
     for (int i = 0; i < count; ++i) {
         int x, y;
-        pixel_of(matrix_of(full, cam2), {-7.0f + 2.0f * float(i) + 1.0f, 1.0f, -0.25f}, x, y);
+        pixel_of(matrix_of(full, cam2), {-11.0f + 2.0f * float(i) + 1.0f, 1.0f, -0.25f}, x, y);
         real2 += all.none(x, y) ? 0 : 1;
     }
     CHECK(real2 == count);
@@ -1013,11 +1014,10 @@ TEST_CASE("velocity: frames that alternate between few and many skins make the p
     REQUIRE_MESSAGE(o.ok, o.error);
     World few, many;
     add_camera(few, {0, 1, 16});
-    add_camera(many, {0, 1, 60});
+    add_camera(many, {0, 1, 80});
     add_rig_row(few, 1, 0.0f);
-    add_rig_row(
-        many, 60,
-        -60.0f);  // 60 palettes of 384 texels: more than 16 rows of 1024 (the rounding of the image), so a bigger image
+    // 140 palettes of 120 texels (a grid of 14 x 10 columns): more than 16 rows of 1024 (the rounding of the image), so a bigger image
+    for (int i = 0; i < 140; ++i) add_rig(many, "Slide", {-26.0f + 4.0f * float(i % 14), 0, -4.0f * float(i / 14)});
     for (World* w : {&few, &many}) update_animators(*w, 0.0f);
     o.frame(few);
     const std::size_t afterFew = RendererTestAccess::palette_image_allocs(o.r);
@@ -1031,6 +1031,59 @@ TEST_CASE("velocity: frames that alternate between few and many skins make the p
     }
     CHECK(RendererTestAccess::palette_image_allocs(o.r) ==
           afterBoth);  // no image made again, whatever the frame's skin count
+}
+
+TEST_CASE("velocity: characters of one batch, each with two skins, read their own previous palettes at their own "
+          "skin's offset") {
+    // Two entities of a model of two skins (assets/two_skins.gltf: the Left column is skin 0 and slides +0.5 m, the Right one is skin 1 and slides
+    // -0.5 m, at t = 0.5) are one batch. The first slides between the frames, the second is frozen in the slid pose: the instance of each
+    // carries the base of its own previous palettes, and each part adds the offset of its skin, so the four columns have four motions.
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo("engine/render/tests/data/skinned_two_skins.gltf", "assets/two_skins.gltf");
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World w;
+    const Entity cam = add_camera(w, {0, 1, 10});
+    Entity rigs[2];
+    for (int i = 0; i < 2; ++i) {
+        rigs[i] = make(w, "rig", {i == 0 ? -3.0f : 3.0f, 0, 0});
+        auto& m = w.add<MeshRenderer>(rigs[i]);
+        m.mesh = "assets/two_skins.gltf";
+        m.unlit = true;
+        m.color = Color::white();
+        w.add<Animator>(rigs[i]).clip = "Slide";
+    }
+    update_animators(w, 0.0f);
+    Animator& frozen = *w.get<Animator>(rigs[1]);
+    frozen.time = 0.6f;  // a seek: the pose is evaluated again, slid
+    frozen.speed = 0.0f;
+    update_animators(w, 0.0f);
+    REQUIRE(w.get<Animator>(rigs[0])->skinPalettes.size() == 2);
+    REQUIRE(frozen.skinPalettes.size() == 2);
+    o.frame(w);
+    o.frame(w);
+    update_animators(w, 0.6f);  // the first one slides, the second stays
+    o.frame(w);
+    CHECK(o.r.stats().meshBatches == 1);
+    const Mat4 vp = matrix_of(o, cam);
+    const Vel v = read_vel(o);
+    struct Column {
+        Vec3 at, moved;
+    };
+    const Column columns[] = {{{-3.5f, 1.0f, -0.25f}, {0.5f, 0, 0}},   // the first entity, Left (skin 0)
+                              {{-2.5f, 1.0f, -0.25f}, {-0.5f, 0, 0}},  // the first entity, Right (skin 1)
+                              {{2.5f, 1.0f, -0.25f}, {0, 0, 0}},       // the second entity, Left: frozen
+                              {{3.5f, 1.0f, -0.25f}, {0, 0, 0}}};      // the second entity, Right: frozen
+    for (const Column& c : columns) {
+        CAPTURE(c.at.x);
+        int x, y;
+        pixel_of(vp, c.at, x, y);
+        REQUIRE_FALSE(v.none(x, y));
+        const Vec2 want = front_face_motion(vp, c.moved, c.at);
+        CHECK(v.at(x, y).x == doctest::Approx(want.x).epsilon(0.0).scale(1.0).epsilon(0.003));
+        CHECK(v.at(x, y).y == doctest::Approx(want.y).epsilon(0.0).scale(1.0).epsilon(0.003));
+    }
 }
 
 TEST_CASE("velocity: two cameras with skinned meshes each read their own previous palettes") {

@@ -270,36 +270,60 @@ TEST_CASE("sort key: NaN and signed zero in a value order and batch as the compa
     }
 }
 
-TEST_CASE("sort key: a skinned item (a real Animator) is ranked by its entity and never shares a batch") {
+TEST_CASE(
+    "sort key: skinned items with the same mesh share a batch whatever their Animator, unless they blend morphs, are "
+    "lightmapped or have another palette layout") {
     Pool pool;
     MeshAsset& skinned = pool.meshes.emplace_back();
     skinned.key = "rig";
     skinned.bmin = {-1, -1, -1};
     skinned.bmax = {1, 1, 1};
     skinned.parts.emplace_back().skinVb.id = 7;  // a part with a skin buffer: drawn deformed
-    std::array<Animator, 3> anims;               // an Animator belongs to one entity
+    std::array<Animator, 5> anims;               // an Animator belongs to one entity
     for (Animator& a : anims) a.palette = {Mat4::identity()};
-    std::vector<MeshItem> items(4);
+    anims[3].skinPalettes = {
+        {Mat4::identity()}, {Mat4::identity(), Mat4::identity()}, {Mat4::identity()}};  // three skins
+    anims[4].skinPalettes = {{Mat4::identity()}, {Mat4::identity(), Mat4::identity()}, {Mat4::identity()}};
+    std::vector<MeshItem> items(6);
     MeshRenderer& r = pool.renderers.emplace_back();
     for (std::size_t i = 0; i < items.size(); ++i) {
         MeshItem& it = items[i];
         it.mr = &r;
         it.mesh = &skinned;
         it.entity = Entity::from_bits(10 + i);
-        const Animator* animator = i < 3 ? &anims[i] : nullptr;  // item 3: the same mesh, unskinned
+        const Animator* animator = i < 5 ? &anims[i] : nullptr;  // item 5: the same mesh, unskinned
         mesh_cull_bounds(skinned, animator, it.bmin, it.bmax, it.anim);
         CHECK((it.anim != nullptr) == (animator != nullptr));
     }
     std::vector<MeshItem> keyed = items;
     SortKeyTable table;
     REQUIRE(key_all(keyed, table));
-    CHECK(keyed[0].sortKey != keyed[1].sortKey);  // two skinned entities: two ranks, so two batches
-    CHECK(keyed[0].sortKey != keyed[3].sortKey);  // skinned and not
+    CHECK(keyed[0].sortKey ==
+          keyed[1].sortKey);  // two skinned entities: one rank, so one batch (the palettes are per instance)
+    CHECK(keyed[0].sortKey == keyed[2].sortKey);
+    CHECK(keyed[0].sortKey != keyed[3].sortKey);  // a palette layout of three skins: fa_skin_info.x of the part differs
+    CHECK(keyed[3].sortKey == keyed[4].sortKey);  // the same layout: one batch
+    CHECK(keyed[0].sortKey != keyed[5].sortKey);  // skinned and not
     CHECK(same(run(keyed), run(items)));
-    CHECK(run(keyed).batches.size() == 4);
-    std::uint64_t key = 0;  // the camera's own look-up of the same item
+    CHECK(run(keyed).batches.size() == 3);  // {0, 1, 2}, {3, 4}, {5}
+    std::uint64_t key = 0;                  // the camera's own look-up of the same item
     REQUIRE(table.key_of(fields_of(keyed[1]), key));
     CHECK(key == keyed[1].sortKey);
+
+    // A skinned item that blends morph targets or has a lightmap stays alone in its batch: its header or page rectangle is per draw.
+    std::vector<MeshItem> alone = {items[0], items[1], items[2], items[0]};
+    alone[1].morph = true;
+    alone[2].morph = true;
+    const MeshLightmap lightmap;
+    alone[3].lm.mesh = &lightmap;
+    for (std::size_t i = 0; i < alone.size(); ++i) alone[i].entity = Entity::from_bits(100 + i);
+    std::vector<MeshItem> keyedAlone = alone;
+    SortKeyTable tableAlone;
+    REQUIRE(key_all(keyedAlone, tableAlone));
+    CHECK(keyedAlone[1].sortKey != keyedAlone[2].sortKey);
+    CHECK(keyedAlone[0].sortKey != keyedAlone[1].sortKey);
+    CHECK(same(run(keyedAlone), run(alone)));
+    CHECK(run(keyedAlone).batches.size() == 4);
 }
 
 TEST_CASE("sort key: the cost of one build over 2000 items (reported, never asserted)") {

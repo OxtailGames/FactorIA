@@ -1,0 +1,1562 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "make_skinned_two_skins.py"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    1,
+    129,
+    130
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "Left",
+   "mesh": 0,
+   "skin": 0
+  },
+  {
+   "name": "LeftRoot",
+   "children": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78,
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98,
+    99,
+    100,
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107,
+    108,
+    109,
+    110,
+    111,
+    112,
+    113,
+    114,
+    115,
+    116,
+    117,
+    118,
+    119,
+    120,
+    121,
+    122,
+    123,
+    124,
+    125,
+    126,
+    127,
+    128
+   ]
+  },
+  {
+   "name": "LeftJoint0"
+  },
+  {
+   "name": "LeftJoint1"
+  },
+  {
+   "name": "LeftJoint2"
+  },
+  {
+   "name": "LeftJoint3"
+  },
+  {
+   "name": "LeftJoint4"
+  },
+  {
+   "name": "LeftJoint5"
+  },
+  {
+   "name": "LeftJoint6"
+  },
+  {
+   "name": "LeftJoint7"
+  },
+  {
+   "name": "LeftJoint8"
+  },
+  {
+   "name": "LeftJoint9"
+  },
+  {
+   "name": "LeftJoint10"
+  },
+  {
+   "name": "LeftJoint11"
+  },
+  {
+   "name": "LeftJoint12"
+  },
+  {
+   "name": "LeftJoint13"
+  },
+  {
+   "name": "LeftJoint14"
+  },
+  {
+   "name": "LeftJoint15"
+  },
+  {
+   "name": "LeftJoint16"
+  },
+  {
+   "name": "LeftJoint17"
+  },
+  {
+   "name": "LeftJoint18"
+  },
+  {
+   "name": "LeftJoint19"
+  },
+  {
+   "name": "LeftJoint20"
+  },
+  {
+   "name": "LeftJoint21"
+  },
+  {
+   "name": "LeftJoint22"
+  },
+  {
+   "name": "LeftJoint23"
+  },
+  {
+   "name": "LeftJoint24"
+  },
+  {
+   "name": "LeftJoint25"
+  },
+  {
+   "name": "LeftJoint26"
+  },
+  {
+   "name": "LeftJoint27"
+  },
+  {
+   "name": "LeftJoint28"
+  },
+  {
+   "name": "LeftJoint29"
+  },
+  {
+   "name": "LeftJoint30"
+  },
+  {
+   "name": "LeftJoint31"
+  },
+  {
+   "name": "LeftJoint32"
+  },
+  {
+   "name": "LeftJoint33"
+  },
+  {
+   "name": "LeftJoint34"
+  },
+  {
+   "name": "LeftJoint35"
+  },
+  {
+   "name": "LeftJoint36"
+  },
+  {
+   "name": "LeftJoint37"
+  },
+  {
+   "name": "LeftJoint38"
+  },
+  {
+   "name": "LeftJoint39"
+  },
+  {
+   "name": "LeftJoint40"
+  },
+  {
+   "name": "LeftJoint41"
+  },
+  {
+   "name": "LeftJoint42"
+  },
+  {
+   "name": "LeftJoint43"
+  },
+  {
+   "name": "LeftJoint44"
+  },
+  {
+   "name": "LeftJoint45"
+  },
+  {
+   "name": "LeftJoint46"
+  },
+  {
+   "name": "LeftJoint47"
+  },
+  {
+   "name": "LeftJoint48"
+  },
+  {
+   "name": "LeftJoint49"
+  },
+  {
+   "name": "LeftJoint50"
+  },
+  {
+   "name": "LeftJoint51"
+  },
+  {
+   "name": "LeftJoint52"
+  },
+  {
+   "name": "LeftJoint53"
+  },
+  {
+   "name": "LeftJoint54"
+  },
+  {
+   "name": "LeftJoint55"
+  },
+  {
+   "name": "LeftJoint56"
+  },
+  {
+   "name": "LeftJoint57"
+  },
+  {
+   "name": "LeftJoint58"
+  },
+  {
+   "name": "LeftJoint59"
+  },
+  {
+   "name": "LeftJoint60"
+  },
+  {
+   "name": "LeftJoint61"
+  },
+  {
+   "name": "LeftJoint62"
+  },
+  {
+   "name": "LeftJoint63"
+  },
+  {
+   "name": "LeftJoint64"
+  },
+  {
+   "name": "LeftJoint65"
+  },
+  {
+   "name": "LeftJoint66"
+  },
+  {
+   "name": "LeftJoint67"
+  },
+  {
+   "name": "LeftJoint68"
+  },
+  {
+   "name": "LeftJoint69"
+  },
+  {
+   "name": "LeftJoint70"
+  },
+  {
+   "name": "LeftJoint71"
+  },
+  {
+   "name": "LeftJoint72"
+  },
+  {
+   "name": "LeftJoint73"
+  },
+  {
+   "name": "LeftJoint74"
+  },
+  {
+   "name": "LeftJoint75"
+  },
+  {
+   "name": "LeftJoint76"
+  },
+  {
+   "name": "LeftJoint77"
+  },
+  {
+   "name": "LeftJoint78"
+  },
+  {
+   "name": "LeftJoint79"
+  },
+  {
+   "name": "LeftJoint80"
+  },
+  {
+   "name": "LeftJoint81"
+  },
+  {
+   "name": "LeftJoint82"
+  },
+  {
+   "name": "LeftJoint83"
+  },
+  {
+   "name": "LeftJoint84"
+  },
+  {
+   "name": "LeftJoint85"
+  },
+  {
+   "name": "LeftJoint86"
+  },
+  {
+   "name": "LeftJoint87"
+  },
+  {
+   "name": "LeftJoint88"
+  },
+  {
+   "name": "LeftJoint89"
+  },
+  {
+   "name": "LeftJoint90"
+  },
+  {
+   "name": "LeftJoint91"
+  },
+  {
+   "name": "LeftJoint92"
+  },
+  {
+   "name": "LeftJoint93"
+  },
+  {
+   "name": "LeftJoint94"
+  },
+  {
+   "name": "LeftJoint95"
+  },
+  {
+   "name": "LeftJoint96"
+  },
+  {
+   "name": "LeftJoint97"
+  },
+  {
+   "name": "LeftJoint98"
+  },
+  {
+   "name": "LeftJoint99"
+  },
+  {
+   "name": "LeftJoint100"
+  },
+  {
+   "name": "LeftJoint101"
+  },
+  {
+   "name": "LeftJoint102"
+  },
+  {
+   "name": "LeftJoint103"
+  },
+  {
+   "name": "LeftJoint104"
+  },
+  {
+   "name": "LeftJoint105"
+  },
+  {
+   "name": "LeftJoint106"
+  },
+  {
+   "name": "LeftJoint107"
+  },
+  {
+   "name": "LeftJoint108"
+  },
+  {
+   "name": "LeftJoint109"
+  },
+  {
+   "name": "LeftJoint110"
+  },
+  {
+   "name": "LeftJoint111"
+  },
+  {
+   "name": "LeftJoint112"
+  },
+  {
+   "name": "LeftJoint113"
+  },
+  {
+   "name": "LeftJoint114"
+  },
+  {
+   "name": "LeftJoint115"
+  },
+  {
+   "name": "LeftJoint116"
+  },
+  {
+   "name": "LeftJoint117"
+  },
+  {
+   "name": "LeftJoint118"
+  },
+  {
+   "name": "LeftJoint119"
+  },
+  {
+   "name": "LeftJoint120"
+  },
+  {
+   "name": "LeftJoint121"
+  },
+  {
+   "name": "LeftJoint122"
+  },
+  {
+   "name": "LeftJoint123"
+  },
+  {
+   "name": "LeftJoint124"
+  },
+  {
+   "name": "LeftJoint125"
+  },
+  {
+   "name": "LeftTip",
+   "translation": [
+    0,
+    1,
+    0
+   ]
+  },
+  {
+   "name": "Right",
+   "mesh": 1,
+   "skin": 1
+  },
+  {
+   "name": "RightRoot",
+   "children": [
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    137,
+    138,
+    139,
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    146,
+    147,
+    148,
+    149,
+    150,
+    151,
+    152,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160,
+    161,
+    162,
+    163,
+    164,
+    165,
+    166,
+    167,
+    168,
+    169,
+    170,
+    171,
+    172,
+    173,
+    174,
+    175,
+    176,
+    177,
+    178,
+    179,
+    180,
+    181,
+    182,
+    183,
+    184,
+    185,
+    186,
+    187,
+    188,
+    189,
+    190,
+    191,
+    192,
+    193,
+    194,
+    195,
+    196,
+    197,
+    198,
+    199,
+    200,
+    201,
+    202,
+    203,
+    204,
+    205,
+    206,
+    207,
+    208,
+    209,
+    210,
+    211,
+    212,
+    213,
+    214,
+    215,
+    216,
+    217,
+    218,
+    219,
+    220,
+    221,
+    222,
+    223,
+    224,
+    225,
+    226,
+    227,
+    228,
+    229,
+    230,
+    231,
+    232,
+    233,
+    234,
+    235,
+    236,
+    237,
+    238,
+    239,
+    240,
+    241,
+    242,
+    243,
+    244,
+    245,
+    246,
+    247,
+    248,
+    249,
+    250,
+    251,
+    252,
+    253,
+    254,
+    255,
+    256,
+    257
+   ]
+  },
+  {
+   "name": "RightJoint0"
+  },
+  {
+   "name": "RightJoint1"
+  },
+  {
+   "name": "RightJoint2"
+  },
+  {
+   "name": "RightJoint3"
+  },
+  {
+   "name": "RightJoint4"
+  },
+  {
+   "name": "RightJoint5"
+  },
+  {
+   "name": "RightJoint6"
+  },
+  {
+   "name": "RightJoint7"
+  },
+  {
+   "name": "RightJoint8"
+  },
+  {
+   "name": "RightJoint9"
+  },
+  {
+   "name": "RightJoint10"
+  },
+  {
+   "name": "RightJoint11"
+  },
+  {
+   "name": "RightJoint12"
+  },
+  {
+   "name": "RightJoint13"
+  },
+  {
+   "name": "RightJoint14"
+  },
+  {
+   "name": "RightJoint15"
+  },
+  {
+   "name": "RightJoint16"
+  },
+  {
+   "name": "RightJoint17"
+  },
+  {
+   "name": "RightJoint18"
+  },
+  {
+   "name": "RightJoint19"
+  },
+  {
+   "name": "RightJoint20"
+  },
+  {
+   "name": "RightJoint21"
+  },
+  {
+   "name": "RightJoint22"
+  },
+  {
+   "name": "RightJoint23"
+  },
+  {
+   "name": "RightJoint24"
+  },
+  {
+   "name": "RightJoint25"
+  },
+  {
+   "name": "RightJoint26"
+  },
+  {
+   "name": "RightJoint27"
+  },
+  {
+   "name": "RightJoint28"
+  },
+  {
+   "name": "RightJoint29"
+  },
+  {
+   "name": "RightJoint30"
+  },
+  {
+   "name": "RightJoint31"
+  },
+  {
+   "name": "RightJoint32"
+  },
+  {
+   "name": "RightJoint33"
+  },
+  {
+   "name": "RightJoint34"
+  },
+  {
+   "name": "RightJoint35"
+  },
+  {
+   "name": "RightJoint36"
+  },
+  {
+   "name": "RightJoint37"
+  },
+  {
+   "name": "RightJoint38"
+  },
+  {
+   "name": "RightJoint39"
+  },
+  {
+   "name": "RightJoint40"
+  },
+  {
+   "name": "RightJoint41"
+  },
+  {
+   "name": "RightJoint42"
+  },
+  {
+   "name": "RightJoint43"
+  },
+  {
+   "name": "RightJoint44"
+  },
+  {
+   "name": "RightJoint45"
+  },
+  {
+   "name": "RightJoint46"
+  },
+  {
+   "name": "RightJoint47"
+  },
+  {
+   "name": "RightJoint48"
+  },
+  {
+   "name": "RightJoint49"
+  },
+  {
+   "name": "RightJoint50"
+  },
+  {
+   "name": "RightJoint51"
+  },
+  {
+   "name": "RightJoint52"
+  },
+  {
+   "name": "RightJoint53"
+  },
+  {
+   "name": "RightJoint54"
+  },
+  {
+   "name": "RightJoint55"
+  },
+  {
+   "name": "RightJoint56"
+  },
+  {
+   "name": "RightJoint57"
+  },
+  {
+   "name": "RightJoint58"
+  },
+  {
+   "name": "RightJoint59"
+  },
+  {
+   "name": "RightJoint60"
+  },
+  {
+   "name": "RightJoint61"
+  },
+  {
+   "name": "RightJoint62"
+  },
+  {
+   "name": "RightJoint63"
+  },
+  {
+   "name": "RightJoint64"
+  },
+  {
+   "name": "RightJoint65"
+  },
+  {
+   "name": "RightJoint66"
+  },
+  {
+   "name": "RightJoint67"
+  },
+  {
+   "name": "RightJoint68"
+  },
+  {
+   "name": "RightJoint69"
+  },
+  {
+   "name": "RightJoint70"
+  },
+  {
+   "name": "RightJoint71"
+  },
+  {
+   "name": "RightJoint72"
+  },
+  {
+   "name": "RightJoint73"
+  },
+  {
+   "name": "RightJoint74"
+  },
+  {
+   "name": "RightJoint75"
+  },
+  {
+   "name": "RightJoint76"
+  },
+  {
+   "name": "RightJoint77"
+  },
+  {
+   "name": "RightJoint78"
+  },
+  {
+   "name": "RightJoint79"
+  },
+  {
+   "name": "RightJoint80"
+  },
+  {
+   "name": "RightJoint81"
+  },
+  {
+   "name": "RightJoint82"
+  },
+  {
+   "name": "RightJoint83"
+  },
+  {
+   "name": "RightJoint84"
+  },
+  {
+   "name": "RightJoint85"
+  },
+  {
+   "name": "RightJoint86"
+  },
+  {
+   "name": "RightJoint87"
+  },
+  {
+   "name": "RightJoint88"
+  },
+  {
+   "name": "RightJoint89"
+  },
+  {
+   "name": "RightJoint90"
+  },
+  {
+   "name": "RightJoint91"
+  },
+  {
+   "name": "RightJoint92"
+  },
+  {
+   "name": "RightJoint93"
+  },
+  {
+   "name": "RightJoint94"
+  },
+  {
+   "name": "RightJoint95"
+  },
+  {
+   "name": "RightJoint96"
+  },
+  {
+   "name": "RightJoint97"
+  },
+  {
+   "name": "RightJoint98"
+  },
+  {
+   "name": "RightJoint99"
+  },
+  {
+   "name": "RightJoint100"
+  },
+  {
+   "name": "RightJoint101"
+  },
+  {
+   "name": "RightJoint102"
+  },
+  {
+   "name": "RightJoint103"
+  },
+  {
+   "name": "RightJoint104"
+  },
+  {
+   "name": "RightJoint105"
+  },
+  {
+   "name": "RightJoint106"
+  },
+  {
+   "name": "RightJoint107"
+  },
+  {
+   "name": "RightJoint108"
+  },
+  {
+   "name": "RightJoint109"
+  },
+  {
+   "name": "RightJoint110"
+  },
+  {
+   "name": "RightJoint111"
+  },
+  {
+   "name": "RightJoint112"
+  },
+  {
+   "name": "RightJoint113"
+  },
+  {
+   "name": "RightJoint114"
+  },
+  {
+   "name": "RightJoint115"
+  },
+  {
+   "name": "RightJoint116"
+  },
+  {
+   "name": "RightJoint117"
+  },
+  {
+   "name": "RightJoint118"
+  },
+  {
+   "name": "RightJoint119"
+  },
+  {
+   "name": "RightJoint120"
+  },
+  {
+   "name": "RightJoint121"
+  },
+  {
+   "name": "RightJoint122"
+  },
+  {
+   "name": "RightJoint123"
+  },
+  {
+   "name": "RightJoint124"
+  },
+  {
+   "name": "RightJoint125"
+  },
+  {
+   "name": "RightTip",
+   "translation": [
+    0,
+    1,
+    0
+   ]
+  }
+ ],
+ "meshes": [
+  {
+   "name": "Left",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 3,
+      "JOINTS_0": 4,
+      "WEIGHTS_0": 5
+     },
+     "indices": 0
+    }
+   ]
+  },
+  {
+   "name": "Right",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 7,
+      "JOINTS_0": 8,
+      "WEIGHTS_0": 9
+     },
+     "indices": 0
+    }
+   ]
+  }
+ ],
+ "skins": [
+  {
+   "name": "LeftRig",
+   "joints": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78,
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98,
+    99,
+    100,
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107,
+    108,
+    109,
+    110,
+    111,
+    112,
+    113,
+    114,
+    115,
+    116,
+    117,
+    118,
+    119,
+    120,
+    121,
+    122,
+    123,
+    124,
+    125,
+    126,
+    127,
+    128
+   ],
+   "inverseBindMatrices": 1,
+   "skeleton": 1
+  },
+  {
+   "name": "RightRig",
+   "joints": [
+    130,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    137,
+    138,
+    139,
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    146,
+    147,
+    148,
+    149,
+    150,
+    151,
+    152,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160,
+    161,
+    162,
+    163,
+    164,
+    165,
+    166,
+    167,
+    168,
+    169,
+    170,
+    171,
+    172,
+    173,
+    174,
+    175,
+    176,
+    177,
+    178,
+    179,
+    180,
+    181,
+    182,
+    183,
+    184,
+    185,
+    186,
+    187,
+    188,
+    189,
+    190,
+    191,
+    192,
+    193,
+    194,
+    195,
+    196,
+    197,
+    198,
+    199,
+    200,
+    201,
+    202,
+    203,
+    204,
+    205,
+    206,
+    207,
+    208,
+    209,
+    210,
+    211,
+    212,
+    213,
+    214,
+    215,
+    216,
+    217,
+    218,
+    219,
+    220,
+    221,
+    222,
+    223,
+    224,
+    225,
+    226,
+    227,
+    228,
+    229,
+    230,
+    231,
+    232,
+    233,
+    234,
+    235,
+    236,
+    237,
+    238,
+    239,
+    240,
+    241,
+    242,
+    243,
+    244,
+    245,
+    246,
+    247,
+    248,
+    249,
+    250,
+    251,
+    252,
+    253,
+    254,
+    255,
+    256,
+    257
+   ],
+   "inverseBindMatrices": 1,
+   "skeleton": 130
+  }
+ ],
+ "animations": [
+  {
+   "name": "Slide",
+   "samplers": [
+    {
+     "input": 2,
+     "output": 6,
+     "interpolation": "STEP"
+    },
+    {
+     "input": 2,
+     "output": 10,
+     "interpolation": "STEP"
+    }
+   ],
+   "channels": [
+    {
+     "sampler": 0,
+     "target": {
+      "node": 1,
+      "path": "translation"
+     }
+    },
+    {
+     "sampler": 1,
+     "target": {
+      "node": 130,
+      "path": "translation"
+     }
+    }
+   ]
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 96,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 96,
+   "byteLength": 8192
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8288,
+   "byteLength": 12
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8300,
+   "byteLength": 144,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8444,
+   "byteLength": 48,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8492,
+   "byteLength": 192,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8684,
+   "byteLength": 36
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8720,
+   "byteLength": 144,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8864,
+   "byteLength": 48,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8912,
+   "byteLength": 192,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 9104,
+   "byteLength": 36
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5123,
+   "count": 48,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 128,
+   "type": "MAT4"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 3,
+   "type": "SCALAR",
+   "min": [
+    0
+   ],
+   "max": [
+    1
+   ]
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 12,
+   "type": "VEC3",
+   "min": [
+    -1.25,
+    0,
+    -0.25
+   ],
+   "max": [
+    -0.75,
+    2,
+    0.25
+   ]
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5121,
+   "count": 12,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 12,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 3,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 12,
+   "type": "VEC3",
+   "min": [
+    0.75,
+    0,
+    -0.25
+   ],
+   "max": [
+    1.25,
+    2,
+    0.25
+   ]
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5121,
+   "count": 12,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 12,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 3,
+   "type": "VEC3"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 9140,
+   "uri": "data:application/octet-stream;base64,AAABAAUAAAAFAAQAAQACAAYAAQAGAAUAAgADAAcAAgAHAAYAAwAAAAQAAwAEAAcABAAFAAkABAAJAAgABQAGAAoABQAKAAkABgAHAAsABgALAAoABwAEAAgABwAIAAsAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AAAAAAAAgD8AAAAAAAAAPwAAgD8AAKC/AAAAAAAAgL4AAEC/AAAAAAAAgL4AAEC/AAAAAAAAgD4AAKC/AAAAAAAAgD4AAKC/AACAPwAAgL4AAEC/AACAPwAAgL4AAEC/AACAPwAAgD4AAKC/AACAPwAAgD4AAKC/AAAAQAAAgL4AAEC/AAAAQAAAgL4AAEC/AAAAQAAAgD4AAKC/AAAAQAAAgD4AAAAAAAAAAAAAAAAAAAAAAH8AAAB/AAAAfwAAAH8AAH8AAAB/AAAAfwAAAH8AAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAPwAAAD8AAAAAAAAAAAAAAD8AAAA/AAAAAAAAAAAAAAA/AAAAPwAAAAAAAAAAAAAAPwAAAD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAEA/AAAAAAAAgL4AAKA/AAAAAAAAgL4AAKA/AAAAAAAAgD4AAEA/AAAAAAAAgD4AAEA/AACAPwAAgL4AAKA/AACAPwAAgL4AAKA/AACAPwAAgD4AAEA/AACAPwAAgD4AAEA/AAAAQAAAgL4AAKA/AAAAQAAAgL4AAKA/AAAAQAAAgD4AAEA/AAAAQAAAgD4AAAAAAAAAAAAAAAAAAAAAAH8AAAB/AAAAfwAAAH8AAH8AAAB/AAAAfwAAAH8AAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAPwAAAD8AAAAAAAAAAAAAAD8AAAA/AAAAAAAAAAAAAAA/AAAAPwAAAAAAAAAAAAAAPwAAAD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC/AAAAAAAAAAAAAIC/AAAAAAAAAAA="
+  }
+ ]
+}

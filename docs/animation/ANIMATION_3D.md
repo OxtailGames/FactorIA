@@ -81,6 +81,20 @@ modification time). The pose is the same on every platform: sampling uses `+ - *
 bones. A 3D clip is made, edited and previewed with the commands below, and the editor's Animation panel edits it too: its dopesheet,
 the rotation gizmo and the IK handles in a 3D viewport of the posed model are these commands (see [EDITOR.md](../EDITOR.md), "Animation panel", "3D bone clips").
 
+### Many characters of one model
+
+Skinned entities that show the same model (the same mesh file and LOD level, material, `materialParams`, `materialColors` and
+`MeshRenderer.color`) are one batch: one draw call per part and pass (colour, shadows, depth prepass, G-buffer), each character in
+its own pose, whatever its Animator, clip or time. The joints of every character go into one buffer that the GPU reads on every
+backend, and the motion vectors read each character's previous pose. Use `MeshRenderer.tint` (an RGB multiplied into the base color; its alpha is ignored) to vary a crowd
+without splitting its batch: the tint is a value of each character, not part of the batch.
+
+What is not shared: an entity that blends morph targets, one with a baked lightmap, one drawn from a material's `buffers`, and models
+whose skins have different joint counts. Each LOD level (and each cross-fade) is its own batch. Every character costs its joints each
+frame, 3 texels (48 bytes) a joint per camera, in an image of 1024 x 1024 texels (fewer rows on a GPU with a smaller texture limit,
+128 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
+log warns once, each character whole, never half of its skins.
+
 ### Commands for 3D clips
 
 | Command | What it does |
@@ -163,9 +177,7 @@ face.weights = [0.8, 0];           // assign the whole array: weights is a copy
 The GPU blends the targets in the vertex stage, with or without a skin (the shape is blended before the joints move it), on every
 backend. Per mesh it blends the targets with the largest weights, at most the preset's `maxActiveMorphTargets` (4, 8 and 16 on Low,
 Medium and High; 64, all of them, on Ultra). A weight that is not a number counts as 0. An entity whose weights are all 0 costs what
-a plain mesh costs; one that blends is drawn on its own (never instanced with others).
-
-Use `MeshRenderer.tint` to vary a crowd without splitting its batch.
+a plain mesh costs; one that blends is drawn on its own: it never shares a draw with another entity (see "Many characters of one model" above for what does).
 
 Every pass draws the blended shape: the main pass and subsurface scattering, the shadows it casts, the depth prepass, the thin
 G-buffer, the debug views, the parts whose glTF material has `alphaMode` `MASK` (cut-outs such as eyelashes), and the parts drawn with a

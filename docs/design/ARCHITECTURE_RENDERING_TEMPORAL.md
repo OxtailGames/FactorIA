@@ -129,11 +129,18 @@ not part of the batch key) as `0xFFFFFF - 0xRRGGBB` in an exact float, so that 0
 (`set_instance_extra`, `instance_palette_base`, ...) is the one place that knows the layout; `DrawContext::write_instance_rows` fills
 the rows after the palettes are placed (`upload_instances`), in the order `build_batches` filled the matrices. The shaders read them in
 `FA_INST_SKIN_BASE`, `FA_INST_PREV_BASE` and `FA_INST_TINT` (`mesh_common.glsl`); `fa_skin_matrix` and `fa_prev_skin_matrix` add
-`fa_skin_info.x`, the offset of the part's skin from skin 0 (`skin_slot * 384` texels). The tint multiplies the vertex colour inside
+`fa_skin_info.x`, the offset of the part's skin from skin 0 (`skin_texel_offset`: the texels of the palettes of the skins before it). The tint multiplies the vertex colour inside
 `fa_vertex_data` (a global `fa_inst_tint`, set by `fa_inst_begin`, no new varying), so `vertex()`, the standard surface and every
 custom surface that reads `i.vertex_color` get it; a full shader has `fa_inst_tint` available and applies it itself. A material with
 `buffers` (`FA_BUFFER_INST`) points the instance attributes at its own vertex buffer, so there the base is `fa_skin_info.w`, the
 previous base is -1 and the tint is white.
+
+What the batch key holds for a skinned item (`material_key`, `SortKeyTable::Rest`, `mesh_batch.cpp`): not the Animator or the entity, but
+`skin_layout_key` (the sizes of the palettes of every skin but the last, because `fa_skin_info.x` is one uniform per draw: items whose
+parts sit at other offsets cannot share), so the characters of one model, any pose, are one batch. `alone_in_batch` keeps three kinds of
+item out of any shared batch: one that blends morph targets (the morph header is per draw), one with a lightmap, and one whose material has
+`buffers` (they read `fa_skin_info.w`, one value per draw). `MeshRenderer.tint` becomes `MeshItem::tint` in `gather_meshes`, converted like
+`color` (`to_scene`; `rt_scene.cpp` multiplies the same tint into the traced albedo); each LOD level is its own batch because its mesh is.
 
 ### Who writes the velocity (M76-P1a)
 
@@ -168,13 +175,12 @@ The readers of the image: the temporal antialiasing and the temporal upscaler (r
   (`Impl::prevPalettes`: one per skin of its Animator, the palette of the last frame it was drawn in, swapped with the current one each
   frame so the vectors keep their capacity; the same keying and lifetime as `prevModels`, pruned with it). The **current** palette is an
   RGBA32F image too (M82: it was a 192-vec4 vertex uniform array; block `fa_skin_common`, view slot 30, `fa_skin_matrix`; the `fa_skin` uniform block
-  holds one `vec4`; since M115.1 the first texel of the palette of skin 0 is not in it but in the instance's 4th matrix row, `m0.w`, and `fa_skin_info.x` is the offset in texels of the part's skin from it, `skin_slot * 384`; a base of -1 = bind pose, which is also what an Animator that did not fit the image
+  holds one `vec4`; since M115.1 the first texel of the palette of skin 0 is not in it but in the instance's 4th matrix row, `m0.w`, and `fa_skin_info.x` is the offset in texels of the part's skin from it (`skin_texel_offset`); a base of -1 = bind pose, which is also what an Animator that did not fit the image
   draws, with one warning, `warnedSkinPalette`; all the skins of an Animator are placed together, or none is); the **previous** one is an
-  RGBA32F image read in the vertex stage with `texelFetch` (view slot 29, nearest sampler 11 shared with the current one, block `fa_prev_palette`): 3 texels per joint, all
-  `kPrevPaletteTexels` (384, the 128 joints of `kMaxSkinJoints`) of a palette padded with identity, one palette after the other as a stream of texels, texel `t` at
+  RGBA32F image read in the vertex stage with `texelFetch` (view slot 29, nearest sampler 11 shared with the current one, block `fa_prev_palette`): 3 texels per joint, a palette of its skin's own joints (`skin_palette_texels`, at most `kPrevPaletteTexels` = 384, the 128 joints of `kMaxSkinJoints`; a skin of 2 joints takes 6 texels), one palette after the other as a stream of texels, texel `t` at
   `(t & 1023, t >> 10)`. `upload_prev_palettes` (called by `upload_instances`) writes the stream of every skinned batch of the frame with
   `Gpu::write_palette_image` (one image per camera job and frame, from a pool of its own that restarts with the transient buffers: the frame graph runs after every job has uploaded, so a second camera must not overwrite the first one's texels; the format and width of the light data, rows rounded up to 16 so the images are not made again for every skinned draw that comes or goes) before the frame graph runs, and the first texel of the palette of skin 0 goes to the instance's `m1.w`
-  (`fa_vel_on.z` and `.w` no longer carry it; one previous palette per skin of each visible skinned item, all the skins together). So there is no joint limit beyond the skin's own 128: the 40-joint and 64-joint fixtures of
+  (`fa_vel_on.z` and `.w` no longer carry it). The previous palettes are per visible skinned item, laid out like the current ones (the same `skin_texel_offset`, because `fa_skin_info.x` is one value for both images) but only up to the last skin a part of the item's mesh uses: the importer can add tens of rigid skins to a character, and a mesh that draws none of the last ones does not pay for them (a skin before the last one that no part uses still takes its texels, zeros). The current image keeps every skin of the Animator, which the items and LOD levels of one Animator share. Both images end with up to `kPrevPaletteTexels` zero texels (`palette_rows`: none when the image is full to its row cap), so a joint index past the last palette's end (a weight of 0) reads zeros, and the rows of a camera job never exceed the device's largest 2D texture (`palette_row_cap`: below 1024 rows on a GPU with a smaller limit; kPrevPaletteWidth is below the 2048 every backend guarantees). So there is no joint limit beyond the skin's own 128: the 40-joint and 64-joint fixtures of
   the tests have real vectors. The program reads the texture only in the previous-model run (`fa_prev_model()` is called inside
   `if (want_prev)`, so a draw with no velocity never fetches). A frame that asks for no velocity does not upload any of this: the
   prepass is the same as before (tested bit for bit). The image needs RGBA32F **sampling** (`sg_query_pixelformat`; every GPU backend of the
@@ -268,8 +274,8 @@ The readers of the image: the temporal antialiasing and the temporal upscaler (r
 - **The probe.** `velocity_probe_pass` (tests and the debug view) reads the image with the debug view `prepass_view` mode 4, which is
   **test-only**: it returns the raw RG16F values; the GL row flip of the read-back is the one of `Device::read_image_rgba8` (reasoned, not measured on GL).
 - **Cost.** With the image: 4 bytes per pixel of the prepass (RG16F) plus 48 bytes per drawn opaque instance per frame, one
-  `unordered_map` entry per visible entity (a lookup per item per frame) and, per skinned entity, 384 texels x 16 bytes = 6 KB of previous
-  palette (and as much of the current one) written into the palette image each frame (a skin of 2 joints costs the same as one of 128: the palette is padded to 128), plus a copy of the current one kept
+  `unordered_map` entry per visible entity (a lookup per item per frame) and, per skinned entity, 3 texels x 16 bytes = 48 bytes a joint of previous
+  palette (and as much of the current one) written into the palette image each frame (a skin of 2 joints takes 6 texels, one of 128 takes 384), plus a copy of the current one kept
   for the next frame. The whole image is uploaded, not only the palettes: its rows are rounded up to 16 (a floor of 256 KB for each of the two images of a camera that draws skinned meshes with motion vectors) and a pool slot keeps the most rows it was asked for, so the image is made again only when a frame needs more rows than any before. Without it: the prepass programs read three more vertex attributes (a dummy buffer is bound, nothing is fetched from a
   real one), the vertex shader tests a uniform (`fa_vel_on`) and a skinned program binds a 1 x 1 white texture it never reads; the fragment shader
   has a second output that a pipeline without `color1` drops.

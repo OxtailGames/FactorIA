@@ -315,7 +315,7 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
 @end
 
 // The joint palette of a skinned draw is read from an RGBA32F image with texelFetch in the vertex stage (view 30, sampler 11): a joint is
-// three texels (the three rows of its 3x4 skinning matrix) and a palette is 128 joints (384 texels), unused joints the identity. The image holds
+// three texels (the three rows of its 3x4 skinning matrix) and a palette is 3 texels per joint of its skin (at most 128 joints). The image holds
 // the palettes of the frame one after the other as a stream of texels in rows of 1024; the first texel of an instance's palette (texel t is at
 // (t & 1023, t >> 10)) is in its own instance data (FA_INST_SKIN_BASE: the 4th row of the instance matrix), -1 when it has none (the part is
 // drawn in its bind pose), and fa_skin_info.x is the offset of the palette of the part's skin from it. The uniform is a single vec4, so the
@@ -356,7 +356,7 @@ mat4 fa_skin_matrix(vec4 joints, vec4 weights, int base) {
 
 // The palette of the frame before for the motion vectors (M76-P1c), read by prepass_vs_skin only (vertex stage, view 29, sampler 11 of
 // fa_skin_common, read with texelFetch through a nearest sampler). One RGBA32F image of 1024-texel rows that holds a stream of texels: a joint
-// is three texels (the three rows of its 3x4 matrix, as fa_skin), a palette is 128 joints (384 texels) and starts at texel `base` of the stream
+// is three texels (the three rows of its 3x4 matrix, as fa_skin), a palette is 3 texels per joint and starts at texel `base` of the stream
 // (FA_INST_PREV_BASE: the 4th row of the instance matrix, plus fa_skin_info.x for the part's skin). `base` -> texel t is at
 // (t & 1023, t >> 10). Included after fa_skin_common (it declares the sampler).
 @block fa_prev_palette

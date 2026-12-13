@@ -27,6 +27,45 @@ inline constexpr std::uint64_t kTerrainSortKey = ~std::uint64_t(0);
 // them over grouped by mesh, so the stable sort by (key, lod fade) leaves each mesh and fade step together as one draw.
 inline constexpr std::uint64_t kFoliageSortKey = ~std::uint64_t(0) - 1;
 
+// ---- Skin palettes (M115.1) ----
+// The palette of glTF skin `skin` of an animator (a part is drawn with its own skin's); skin 0 when it has none for it.
+inline const std::vector<Mat4>& palette_of(const Animator& a, int skin) {
+    return skin > 0 && std::size_t(skin) < a.skinPalettes.size() ? a.skinPalettes[std::size_t(skin)] : a.palette;
+}
+// The index of the palette `palette_of` answers for skin `skin` of `a` (skin 0 when the animator has no such skin).
+inline int skin_slot(const Animator& a, int skin) {
+    return skin > 0 && std::size_t(skin) < a.skinPalettes.size() ? skin : 0;
+}
+// The palettes of an animator are placed one after the other in the palette image, each 3 texels per joint (a joint is the three rows of its 3x4
+// matrix; at least one joint, at most kMaxSkinJoints): a 2-joint skin takes 6 texels, not the 384 of 128 joints.
+inline int skin_palette_texels(std::size_t paletteSize) {
+    return 3 * int(std::clamp<std::size_t>(paletteSize, 1, std::size_t(kMaxSkinJoints)));
+}
+// The texels from the first palette of the animator (skin 0's) to the one of `skin`: what fa_skin_info.x of a draw holds.
+inline int skin_texel_offset(const Animator& a, int skin) {
+    int offset = 0;
+    for (int s = 0, end = skin_slot(a, skin); s < end; ++s) offset += skin_palette_texels(palette_of(a, s).size());
+    return offset;
+}
+// All the palettes of the animator together (its skins: at least one).
+inline int animator_palette_texels(const Animator& a) {
+    int total = 0;
+    for (int s = 0, n = int(std::max<std::size_t>(1, a.skinPalettes.size())); s < n; ++s)
+        total += skin_palette_texels(palette_of(a, s).size());
+    return total;
+}
+// What the skinned items of one batch must agree on besides their mesh and material: the skins' offsets in the palette (the draw's uniform has
+// ONE fa_skin_info.x for all of them). 0 = not skinned; 1 = one palette (every offset 0, whatever its joint count); else a hash of the palette
+// sizes (the offsets). Two entities of one mesh share a batch when their keys are equal; with different layouts they get separate batches.
+inline std::uint64_t skin_layout_key(const Animator* a) {
+    if (!a) return 0;
+    if (a->skinPalettes.size() <= 1) return 1;
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (std::size_t s = 0; s + 1 < a->skinPalettes.size(); ++s)  // the last palette's size changes no offset
+        h = (h ^ std::uint64_t(skin_palette_texels(palette_of(*a, int(s)).size()))) * 0x100000001b3ull;
+    return h | 2;  // never 0 or 1
+}
+
 // One MeshRenderer entity, gathered for this frame.
 struct MeshItem {
     MeshAsset* mesh = nullptr;
@@ -46,8 +85,10 @@ struct MeshItem {
     // the instance matrix (render_internal.h, set_instance_extra), so it is NOT part of the batch key: items that differ only in it share a
     // draw. White (the default) changes nothing. Eight bits per channel.
     Color tint{1, 1, 1, 1};
-    const Animator* anim =
-        nullptr;  // set when the mesh is drawn skinned by this Animator's palette: never batched with another
+    // Set when the mesh is drawn skinned by this Animator's palette. Entities that differ only in their Animator share a batch (M115.1:
+    // the instance matrix carries each one's palette; see skin_layout_key for what must agree), except a skinned item that blends morph
+    // targets or has a lightmap, or draws from a material's buffers: those stay alone.
+    const Animator* anim = nullptr;
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
     bool morph = false;  // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // model-space bounds used for culling (the mesh's, or the skinned ones)
@@ -140,11 +181,16 @@ struct SortFields {
     const MaterialAsset* material = nullptr;
     std::size_t paramsHash = 0, colorsHash = 0;
     Color flash{0, 0, 0, 0};
-    bool lightmapped =
-        false;  // a batch of its own, like a skinned one: its entity is part of what the batches differ by
+    bool lightmapped = false;  // a batch of its own (alone_in_batch): its entity is part of what the batches differ by
     std::uint64_t probeKey = 0;  // probe_light_key: items with other light probe SH are other batches
-    bool morph = false;          // blends morph targets (M108.1): a batch of its own, like a skinned one
+    bool morph = false;          // blends morph targets (M108.1): the morph header is per draw, so a batch of its own
 };
+// An item that is alone in its batch, whatever it shares with others: a lightmapped one (its page rectangle is per draw), one that blends morph
+// targets (its header is per draw), and a skinned one drawn from a material's buffers (its instances carry no palette base: the draw reads
+// fa_skin_info.w, one value per draw). Every other skinned item shares: the palette bases are per instance (M115.1).
+inline bool alone_in_batch(const SortFields& f) {
+    return f.lightmapped || f.morph || (f.anim && f.material && !f.material->buffers.empty());
+}
 inline SortFields fields_of(const MeshItem& m) {
     return {m.mesh,       m.tex,   m.normalTex,          m.mr,       m.entity, m.anim, m.material, m.paramsHash,
             m.colorsHash, m.flash, m.lm.mesh != nullptr, m.probeKey, m.morph};
@@ -204,7 +250,8 @@ private:
         bool unlit = false, receiveShadows = true;
         int decalRecv = 1;              // decal_recv()
         std::array<float, 3> uvNormal;  // uvScale x, y, normalScale
-        std::uint64_t skinEntity = 0;   // Entity::bits() of a skinned item, else 0
+        std::uint64_t skinEntity = 0;   // Entity::bits() of an item that is alone in its batch (alone_in_batch), else 0
+        std::uint64_t skinLayout = 0;   // skin_layout_key of the item's Animator (0 = not skinned)
         std::uint64_t probeKey = 0;     // SortFields::probeKey
         std::string_view material;      // by name
         std::size_t paramsHash = 0, colorsHash = 0;

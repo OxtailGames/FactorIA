@@ -180,15 +180,18 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 }
 // Joint palettes are read from RGBA32F images by the vertex stage with texelFetch (shaders/mesh_common.glsl), so no vertex uniform limits
 // the joint count: a skin has up to kMaxSkinJoints joints (128; a model with more is drawn in bind pose). Each image is a stream of texels in rows
-// of kPrevPaletteWidth: a joint is 3 texels (the three rows of its 3x4 matrix), a palette is kPrevPaletteTexels (all kMaxSkinJoints joints, the
-// unused ones the identity, so a joint index the weights ignore still reads a matrix). There are two images per camera job and frame, each at
-// most kPrevPaletteMaxRows rows (16 MiB: 2730 palettes):
+// of kPrevPaletteWidth: a joint is 3 texels (the three rows of its 3x4 matrix) and a palette is 3 texels per joint of its skin (M115.1: a 2-joint
+// skin takes 6 texels, not the 384 of kMaxSkinJoints; skin_palette_texels in mesh_batch.h; the image ends with up to kPrevPaletteTexels texels of
+// zeros (none when it is full to its row cap), so that a joint index the weights ignore reads zeros). There are two images per camera job and frame, each at most
+// kPrevPaletteMaxRows rows (16 MiB: 1M texels, never more rows than the device's largest 2D texture, palette_row_cap):
 //  - the CURRENT palettes (block fa_skin_common: view 30, sampler 11), one per skin of every skinned animator the job draws, shared by the
-//    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase): the
-//    first texel of the palette of skin 0 is in the INSTANCE row (m0.w, see above) and fa_skin_info.x of the draw's uniform block fa_skin is
-//    the offset of the part's skin from it (a base of -1 = none: the draw is in bind pose, one warning when the image is full);
-//  - the PREVIOUS palettes of the motion vectors (M76-P1c; block fa_prev_palette: view 29, sampler 11), one per skinned draw of the prepass
-//    (Impl::upload_prev_palettes); the draws past the rows get no palette and their fragments write the sentinel (one warning).
+//    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase), the skins of an
+//    animator one after the other: the first texel of the palette of skin 0 is in the INSTANCE row (m0.w, see above) and fa_skin_info.x of the
+//    draw's uniform block is the offset of the part's skin from it (skin_texel_offset; base -1 = none: bind pose, one warning when the image is full);
+//  - the PREVIOUS palettes of the motion vectors (M76-P1c; block fa_prev_palette: view 29, sampler 11), one run per visible skinned item of
+//    the prepass, laid out like the current ones (the same offsets, fa_skin_info.x serves both) but only up to the last skin a part of the
+//    mesh uses (Impl::upload_prev_palettes); the draws past the rows get no palette and their fragments
+//    write the sentinel (one warning).
 // Both come from Gpu::write_palette_image (the frame graph runs after every job has uploaded, so each camera keeps its own).
 // Slot table: vertex views 29 and 30 and vertex sampler 11 belong to fa_prev_palette and fa_skin_common (vertex-stage slots, so none of the
 // fragment-stage rows of kMeshFragmentViews below uses them), and sampler 11 was the last free one of the 12 sokol has: the next vertex-stage
@@ -196,8 +199,7 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 constexpr int kPrevPaletteWidth = 1024, kPrevPaletteMaxRows = 1024;
 // Skinning: a skinned part has a third vertex buffer (vertex buffer 2) of SkinVertex, and the draw reads its joint palette from the image above.
 constexpr int kMaxSkinJoints = 128;
-constexpr int kPrevPaletteTexels =
-    3 * kMaxSkinJoints;  // one palette in the images (the same size for the current and the previous ones)
+constexpr int kPrevPaletteTexels = 3 * kMaxSkinJoints;  // the largest palette (a skin of kMaxSkinJoints joints)
 struct SkinVertex {
     std::uint8_t joints[4];
     float weights[4];
