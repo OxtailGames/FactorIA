@@ -173,6 +173,7 @@ const std::vector<std::string>& provided_names() {
         // vertex stage
         "fa_position", "fa_normal", "fa_texcoord0", "fa_tangent", "fa_color", "fa_model", "fa_view_proj", "fa_light_vp",
         "fa_uv_scale", "fa_world_position", "fa_world_direction", "fa_shadow_coord", "fa_instance_index",
+        "fa_inst_tint",
         // fragment stage
         "fa_frag_color", "fa_tex", "fa_smp", "fa_base_sample", "fa_base_color", "fa_camera_pos", "fa_ambient",
         "fa_emissive", "fa_env_sky", "fa_env_horizon", "fa_shadow", "fa_light_count", "fa_light",

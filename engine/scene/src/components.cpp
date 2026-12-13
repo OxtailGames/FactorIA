@@ -2161,6 +2161,13 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .field("normalScale", &MeshRenderer::normalScale, "How strong the normal map is: 0 = flat, 1 = as authored.")
         .range(0, 4)
         .field("color", &MeshRenderer::color, "Base color, multiplied with the texture.")
+        .field(
+            "tint", &MeshRenderer::tint,
+            "Per-entity color [r,g,b,a] multiplied into the material's base color (after `color`, the texture and "
+            "the glTF material). Default white = no change. Only r, g and b are used: the alpha is ignored (`color`'s "
+            "alpha does the transparency). Unlike `color`, a different tint does not split instanced batches: many "
+            "entities with the same mesh, material and color but different tints still draw in one call, skinned "
+            "ones included, so this is the field for varying a crowd. The ray-traced reflections and GI use it too.")
         .field("metallic", &MeshRenderer::metallic,
                "0 = plastic/stone, 1 = metal. glTF models use their own metallic value and metallicRoughnessTexture "
                "instead.")

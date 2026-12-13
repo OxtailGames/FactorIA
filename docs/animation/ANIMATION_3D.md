@@ -165,6 +165,8 @@ backend. Per mesh it blends the targets with the largest weights, at most the pr
 Medium and High; 64, all of them, on Ultra). A weight that is not a number counts as 0. An entity whose weights are all 0 costs what
 a plain mesh costs; one that blends is drawn on its own: it never shares a draw with another entity (a skinned model that does not blend does, see "Many characters" in docs/ai-guide/AI_GUIDE_RECIPES_UI_ASSETS.md, 9.25.1).
 
+Use `MeshRenderer.tint` to vary a crowd without splitting its batch.
+
 Every pass draws the blended shape: the main pass and subsurface scattering, the shadows it casts, the depth prepass, the thin
 G-buffer, the debug views, the parts whose glTF material has `alphaMode` `MASK` (cut-outs such as eyelashes), and the parts drawn with a
 custom material (`MeshRenderer.material`, a tooling material; `vertex()` sees the blended shape) or placed by mesh buffers. The motion vectors

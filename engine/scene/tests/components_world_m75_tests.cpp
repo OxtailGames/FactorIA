@@ -338,3 +338,30 @@ TEST_CASE("m75 world: screenSize entries of lods are checked against 0..1") {
     CHECK(has(text, "error /entities/0/components/MeshRenderer/lods/0/screenSize"));
     CHECK(has(text, "error /entities/0/components/MeshRenderer/lods/1/screenSize"));
 }
+
+TEST_CASE("MeshRenderer.tint: white by default, saved and loaded, white in an old scene") {
+    ensure_builtin_components();
+    const MeshRenderer def;
+    CHECK(def.tint.r == 1.0f);
+    CHECK(def.tint.g == 1.0f);
+    CHECK(def.tint.b == 1.0f);
+
+    World old;
+    const Json oldScene = Json::parse(R"({"format":"factoria.scene/1","entities":[
+      {"id":"a","components":{"MeshRenderer":{"mesh":"cube"}}}]})");
+    REQUIRE(load_scene(old, oldScene, "old.scene.json").ok());
+    CHECK(old.get<MeshRenderer>(old.find("a"))->tint.g == 1.0f);
+
+    World w;
+    const Json scene = Json::parse(R"({"format":"factoria.scene/1","entities":[
+      {"id":"a","components":{"MeshRenderer":{"mesh":"cube","tint":[0.25,0.5,0.75,1]}}}]})");
+    REQUIRE(load_scene(w, scene, "new.scene.json").ok());
+    const Json saved = save_scene(w);
+    World again;
+    REQUIRE(load_scene(again, saved, "again.scene.json").ok());
+    const MeshRenderer* mr = again.get<MeshRenderer>(again.find("a"));
+    REQUIRE(mr != nullptr);
+    CHECK(mr->tint.r == doctest::Approx(0.25f));
+    CHECK(mr->tint.g == doctest::Approx(0.5f));
+    CHECK(mr->tint.b == doctest::Approx(0.75f));
+}
