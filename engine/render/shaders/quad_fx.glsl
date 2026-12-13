@@ -18,6 +18,14 @@
 // that sample, with the colour split, the palette swap and the hue shift (so the lights and a material's fragment() see the recoloured
 // texture); fa_fx_apply() colours and draws around the finished colour. No loop has a constant bound: the rings and taps come from
 // the row, so a compiler (fxc above all) keeps loops instead of unrolling a hundred texture reads into every sprite program.
+//
+// Time: the shader never sees the clock. The CPU reduces every rate x game time in double and packs the phase (a fraction of a cycle, or
+// a step number modulo 1024) into the section of the effect, so the effects are as exact at ten hours as at the start.
+//
+// Text glyphs (mode 4): the texel at fa_fx_v is a pointer (first value negative) to the glyph's own frame in the atlas, to its noise cell
+// and to its pass, and says how far back the shared row of the Text is; the effects then run on the glyph's box (so an outline never
+// reads the neighbouring glyph) with the coverage in the red channel of the atlas as the alpha of a white picture. Pass 1 draws only the
+// layers under the glyph and pass 2 only the glyph, so the outline of a letter never lies over the one before.
 @block fa_fx_code
 layout(binding=30) uniform texture2D fa_fx_tex;
 layout(binding=11) uniform sampler fa_fx_smp;
@@ -34,7 +42,10 @@ vec2 fa_fx_p;
 int fa_fx_mask;
 int fa_fx_pal_t;     // the first pair of the palette swap
 vec2 fa_fx_lo, fa_fx_hi, fa_fx_upp, fa_fx_cell;
-float fa_fx_grain, fa_fx_time;
+float fa_fx_grain;
+int fa_fx_pass;       // a glyph: 0 all, 1 only the layers under the glyph (outline, glow, shadow), 2 only the glyph (sprite_fx.h, append_sprite_fx_glyph)
+bool fa_fx_glyph;    // the quad is a Text glyph (mode 4): the picture is the coverage in the red channel of the glyph atlas, rgb white
+vec2 fa_fx_ddx, fa_fx_ddy;   // the derivatives of the undistorted uv, taken by main() before any branch (the lit reads use them, see there)
 vec4 fa_fx_outl_a, fa_fx_outl_b, fa_fx_inner_a, fa_fx_inner_b, fa_fx_flash_a, fa_fx_shine_a, fa_fx_shine_b, fa_fx_glow_a, fa_fx_glow_b;
 vec4 fa_fx_dis_a, fa_fx_dis_b, fa_fx_burn_a, fa_fx_burn_b, fa_fx_burn_c, fa_fx_shad_a, fa_fx_shad_b;
 vec4 fa_fx_glitch, fa_fx_split, fa_fx_wave, fa_fx_wob, fa_fx_pix, fa_fx_hue, fa_fx_pal_h, fa_fx_holo_a, fa_fx_holo_b;
@@ -42,7 +53,8 @@ vec4 fa_fx_grad_a, fa_fx_grad_b, fa_fx_wind;
 
 // The alpha of the picture at uv `p`; 0 outside the frame.
 float fa_fx_a(vec2 p, vec2 lo, vec2 hi) {
-    float a = textureLod(sampler2D(tex, smp), clamp(p, lo, hi), 0.0).a;
+    vec4 t = textureLod(sampler2D(tex, smp), clamp(p, lo, hi), 0.0);
+    float a = fa_fx_glyph ? t.r : t.a;
     return (p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y) ? a : 0.0;
 }
 
@@ -55,11 +67,12 @@ vec2 fa_fx_dir(int i, float r) {
     return d;
 }
 
-// The largest (or, with `lowest`, the smallest) alpha on `rings` rings up to `w` pixels from `p`.
+// The largest (or, with `lowest`, the smallest) alpha on `rings` rings up to `w` pixels from `p`. From a width of one pixel the first ring
+// lies at exactly one pixel (the 8 neighbours: a ring on a pixel boundary would read half of two texels) and the others spread up to `w`.
 float fa_fx_ring(vec2 p, vec2 lo, vec2 hi, vec2 upp, float w, int rings, bool lowest) {
     float m = lowest ? 1.0 : 0.0;
     for (int k = 1; k <= rings; ++k) {
-        float r = w * float(k) / float(rings);
+        float r = (w >= 1.0 && rings > 1) ? mix(1.0, w, float(k - 1) / float(rings - 1)) : w * float(k) / float(rings);
         for (int i = 0; i < 8; ++i) {
             float a = fa_fx_a(p + fa_fx_dir(i + i / 4, r) * r * upp, lo, hi);
             m = lowest ? min(m, a) : max(m, a);
@@ -106,17 +119,28 @@ float fa_fx_noise2(vec2 p) {
 void fa_fx_begin() {
     int t = int(fa_fx_v + 0.5);
     vec4 h0 = fa_fx_texel(t);
+    // A Text glyph does not point at the row but at a pointer texel (a negative first value: a mask is never negative) = (minus the distance
+    // back to the shared row of its Text, cell x, cell y, 0), then its own frame in the atlas = (lo u, lo v, hi u, hi v).
+    fa_fx_glyph = h0.x < -0.5;
+    vec4 gframe = vec4(0.0);
+    vec2 gcell = vec2(0.0);
+    if (fa_fx_glyph) {
+        gframe = fa_fx_texel(t + 1);
+        gcell = h0.yz;
+        fa_fx_pass = int(h0.w + 0.5);
+        t += int(h0.x - 0.5);
+        h0 = fa_fx_texel(t);
+    }
     vec4 h1 = fa_fx_texel(t + 1);
     vec4 h2 = fa_fx_texel(t + 2);
     t += 3;
     int mask = int(h0.x + 0.5);
     fa_fx_mask = mask;
     fa_fx_grain = h0.z;
-    fa_fx_time = h0.w;
     fa_fx_upp = h2.xy;
-    vec2 cell = vec2(0.0);
-    vec2 lo = h1.xy;
-    vec2 hi = h1.zw;
+    vec2 cell = gcell;
+    vec2 lo = fa_fx_glyph ? gframe.xy : h1.xy;
+    vec2 hi = fa_fx_glyph ? gframe.zw : h1.zw;
     if (h0.y > 0.5) {   // a tile grid: the cell of this pixel
         cell = floor((uv - h1.xy) / h1.zw + 1e-4);
         lo = h1.xy + cell * h1.zw;
@@ -151,26 +175,26 @@ void fa_fx_begin() {
         vec2 upp = fa_fx_upp;
         vec2 p = uv;
         vec2 fr = (uv - lo) / max(hi - lo, vec2(1e-6));
-        float T = fa_fx_time;
+        // The clocks are phases the CPU reduced in double (sprite_fx.cpp): a float of the game time stops resolving a frame after hours.
         if ((mask & 2048) != 0) {   // wobble: squash and stretch about the middle of the frame, the area kept
-            float sc = 1.0 + fa_fx_wob.x * sin(6.2831853 * fa_fx_wob.y * T);
+            float sc = 1.0 + fa_fx_wob.x * sin(6.2831853 * fa_fx_wob.y);
             vec2 mid = 0.5 * (lo + hi);
             p = mid + (p - mid) * vec2(1.0 / sc, sc);
         }
         if ((mask & 131072) != 0) {   // wind: the bend grows with the square of the height over the base
             float hg = clamp(fa_fx_wind.w > 0.5 ? 1.0 - fr.y : fr.y, 0.0, 1.0);
-            float sway = sin(6.2831853 * fa_fx_wind.y * T + world_xy.x * 0.05);
+            float sway = sin(6.2831853 * fa_fx_wind.y);
             p.x -= (fa_fx_wind.x * sway + fa_fx_wind.z) * hg * hg * upp.x;
         }
         if ((mask & 1024) != 0) {   // wave
             vec2 q = (p - lo) / upp;
             float k = 6.2831853 / max(fa_fx_wave.z, 1.0);
-            float ph = 6.2831853 * fa_fx_wave.w * T;
+            float ph = 6.2831853 * fa_fx_wave.w;
             p += vec2(fa_fx_wave.x * sin(q.y * k + ph), fa_fx_wave.y * sin(q.x * k + ph)) * upp;
         }
         if ((mask & 256) != 0) {   // glitch: bands that jump, picked by a hash of the band and of the step of the clock
             float band = mod(floor((p.y - lo.y) / (upp.y * fa_fx_glitch.y)), 4096.0);
-            float stp = mod(floor(T * fa_fx_glitch.w), 1024.0);
+            float stp = fa_fx_glitch.w;
             float torn = fa_fx_hash(vec2(band, stp));
             float jump = fa_fx_hash(vec2(band + 37.0, stp + 11.0)) * 2.0 - 1.0;
             if (torn < fa_fx_glitch.x) { p.x += jump * fa_fx_glitch.z * upp.x; }
@@ -189,6 +213,7 @@ void fa_fx_begin() {
 // tex_color at mip level 0: the effects branch per pixel, so no derivatives (the texture of a sprite has no mips anyway).
 vec4 fa_fx_tex_color(vec2 p) {
     vec4 t = textureLod(sampler2D(tex, smp), p, 0.0);
+    if (fa_fx_glyph) { return vec4(1.0, 1.0, 1.0, t.r); }   // a glyph: white, the coverage in the alpha; the vertex colour paints it
     return vec4(fa_tex_fix(t.rgb, xform.y), t.a);
 }
 
@@ -196,6 +221,29 @@ vec4 fa_fx_tex_color(vec2 p) {
 bool fa_fx_in(vec2 p) {
     vec2 e = fa_fx_upp * 0.01;
     return p.x >= fa_fx_lo.x - e.x && p.y >= fa_fx_lo.y - e.y && p.x <= fa_fx_hi.x + e.x && p.y <= fa_fx_hi.y + e.y;
+}
+
+// The palette swap and the hue shift of the row on a colour (scene space): the texture's for a sprite, the vertex colour for a glyph.
+vec3 fa_fx_recolor(vec3 c) {
+    int mask = fa_fx_mask;
+    if ((mask & 16384) != 0) {   // palette swap: the colours are compared in sRGB, the pairs come from the row
+        vec3 ts = xform.x > 0.5 ? fa_linear_to_srgb(max(c, vec3(0.0))) : c;
+        float tol = fa_fx_pal_h.y;
+        vec3 res = c;
+        int n = int(fa_fx_pal_h.z + 0.5);
+        for (int i = 0; i < n; ++i) {
+            vec4 from = fa_fx_texel(fa_fx_pal_t + 2 * i);
+            vec4 to = fa_fx_texel(fa_fx_pal_t + 2 * i + 1);
+            float w = 1.0 - smoothstep(0.5 * tol, tol, distance(ts, from.rgb));
+            res = mix(res, scene_rgb(to.rgb), w * to.a * fa_fx_pal_h.x);
+        }
+        c = res;
+    }
+    if ((mask & 8192) != 0) {   // hue shift: a turn about the grey axis (Rodrigues), which the turn of a saturated colour can push below 0
+        vec3 k = vec3(0.57735027);
+        c = max(c * fa_fx_hue.x + cross(k, c) * fa_fx_hue.y + k * (dot(k, c) * (1.0 - fa_fx_hue.x)), vec3(0.0));
+    }
+    return c;
 }
 
 // The picture of the sprite at fa_fx_p, in the scene's colour space, straight alpha, nothing outside the frame: the texture with the colour
@@ -215,23 +263,7 @@ vec4 fa_fx_picture() {
         vec3 pm = vec3(tr.r * tr.a, t.g * t.a, tb.b * tb.a);
         t = vec4(a > 1e-5 ? pm / a : t.rgb, a);
     }
-    if ((mask & 16384) != 0) {   // palette swap: the colours are compared in sRGB, the pairs come from the row
-        vec3 ts = xform.x > 0.5 ? fa_linear_to_srgb(max(t.rgb, vec3(0.0))) : t.rgb;
-        float tol = fa_fx_pal_h.y;
-        vec3 res = t.rgb;
-        int n = int(fa_fx_pal_h.z + 0.5);
-        for (int i = 0; i < n; ++i) {
-            vec4 from = fa_fx_texel(fa_fx_pal_t + 2 * i);
-            vec4 to = fa_fx_texel(fa_fx_pal_t + 2 * i + 1);
-            float w = 1.0 - smoothstep(0.5 * tol, tol, distance(ts, from.rgb));
-            res = mix(res, scene_rgb(to.rgb), w * to.a * fa_fx_pal_h.x);
-        }
-        t.rgb = res;
-    }
-    if ((mask & 8192) != 0) {   // hue shift: a turn about the grey axis (Rodrigues)
-        vec3 k = vec3(0.57735027);
-        t.rgb = t.rgb * fa_fx_hue.x + cross(k, t.rgb) * fa_fx_hue.y + k * (dot(k, t.rgb) * (1.0 - fa_fx_hue.x));
-    }
+    if (!fa_fx_glyph) { t.rgb = fa_fx_recolor(t.rgb); }   // a glyph is white: main() recolours its vertex colour instead
     return t;
 }
 
@@ -250,7 +282,6 @@ vec4 fa_fx_apply(vec4 c) {
     vec2 fr = (p - lo) / max(hi - lo, vec2(1e-6));   // 0..1 across the frame (in the picture's own axes)
     vec2 elo = lo - upp * 0.01;                       // the frame, a hair wider: a pixel on its edge is inside
     vec2 ehi = hi + upp * 0.01;
-    float T = fa_fx_time;
 
     bool inside = p.x >= elo.x && p.y >= elo.y && p.x <= ehi.x && p.y <= ehi.y;
     if (!inside && (mask & 512) != 0) {   // the fringes of a colour split lie where only a shifted copy of a channel is in the frame
@@ -301,9 +332,9 @@ vec4 fa_fx_apply(vec4 c) {
     }
     if ((mask & 32768) != 0) {   // hologram: a tinted projection with scanlines (the second half of each line is dark) and a flicker
         float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
-        float ln = fract((p.y - lo.y) / (upp.y * fa_fx_holo_b.x) + fa_fx_holo_b.z * T);
+        float ln = fract((p.y - lo.y) / (upp.y * fa_fx_holo_b.x) + fa_fx_holo_b.z);   // z: the scroll's phase, reduced on the CPU
         float dark = step(0.5, ln);
-        float fl = 1.0 - fa_fx_holo_b.y * fa_fx_hash(vec2(mod(floor(T * 24.0), 1024.0), 7.0));
+        float fl = 1.0 - fa_fx_holo_b.y * fa_fx_hash(vec2(fa_fx_holo_b.w, 7.0));       // w: the step of the flicker clock (24 a second)
         vec3 hc = scene_rgb(fa_fx_holo_a.rgb) * (0.25 + 1.1 * lum) * (1.0 - 0.45 * dark) * fl;
         rgb = mix(rgb, hc, fa_fx_holo_a.w);
         alpha *= mix(1.0, 0.9 - 0.4 * dark, fa_fx_holo_a.w);
@@ -325,7 +356,7 @@ vec4 fa_fx_apply(vec4 c) {
     }
 
     // Under the picture, from the bottom: shadow, glow, outline. Premultiplied, each laid over what is below it.
-    float k = color.a * fade;
+    float k = fa_fx_pass == 2 ? 0.0 : color.a * fade;   // the glyph's own pass has no under layers
     vec4 acc = vec4(0.0);
     if ((mask & 128) != 0) {
         vec2 o = fa_fx_shad_b.xy * upp;
@@ -346,6 +377,7 @@ vec4 fa_fx_apply(vec4 c) {
         float cov = fa_fx_ring(p, elo, ehi, upp, fa_fx_outl_b.x, int(fa_fx_outl_b.y + 0.5), false) * (1.0 - a0) * fa_fx_outl_a.w * k;
         acc = vec4(scene_rgb(fa_fx_outl_a.rgb) * cov, cov) + acc * (1.0 - cov);
     }
+    if (fa_fx_pass == 1) { alpha = 0.0; }   // the under layers' pass draws no glyph: the next pass lays it over them
     acc = vec4(rgb * alpha, alpha) + acc * (1.0 - alpha);
     return vec4(acc.a > 1e-5 ? acc.rgb / acc.a : rgb, acc.a);
 }

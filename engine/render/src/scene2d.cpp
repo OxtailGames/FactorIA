@@ -522,7 +522,8 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
             frame.uvPerPx[1] = std::abs(hi.y - lo.y) / pxH;
             frame.flipX = s.flipX;
             frame.flipY = s.flipY;
-            frame.time = f.time;
+            frame.time = f.clock;
+            frame.worldX = notes.pos.x;
             frame.reduceMotion = f.reduceMotion;
             std::vector<float> row;
             if (const int n = pack_sprite_fx(*sfx, frame, row)) {
@@ -891,7 +892,8 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
             frame.size[1] = th / texH;
             frame.uvPerPx[0] = 1.0f / texW;
             frame.uvPerPx[1] = 1.0f / texH;
-            frame.time = f.time;
+            frame.time = f.clock;
+            frame.worldX = m.translation().x;
             frame.reduceMotion = f.reduceMotion;
             std::vector<float> row;
             if (const int n = pack_sprite_fx(*sfx, frame, row)) list.set_sprite_fx(row.data(), n);
@@ -1123,6 +1125,9 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
             m.at(3, 1) = std::round((m.at(3, 1) - oy) * k) / k + oy;
         }
         TextMotion motion{f.time, f.reduceMotion};
+        motion.fx = world.get<SpriteFx>(e);
+        motion.fxClock = f.clock;
+        motion.fxWorldX = m.translation().x;
         TextRevealPlan
             revealPlan;  // the timed reveal (Text.revealSpeed): only while it runs; a finished or plain text has none
         if (float elapsed = 0; text_reveal_draw_time(t, elapsed)) {

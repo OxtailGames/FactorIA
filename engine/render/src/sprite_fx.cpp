@@ -27,9 +27,17 @@ void put_rgba(std::vector<float>& out, const Color& c, float a) { put(out, c.r, 
 float clamp_to(float v, float lo, float hi) { return std::clamp(finite_or(v, 0.0f), lo, hi); }
 constexpr float kPi = 3.14159265358979f;
 
-// The rings the shader walks for a width: one up to 1.5 pixels (its 8 neighbours at the width), two up to 3, then three. A loop bound the
-// table carries, so nothing unrolls it.
-float rings_of(float width) { return width <= 1.5f ? 1.0f : width <= 3.0f ? 2.0f : 3.0f; }
+// The rings the shader walks for a width: one up to a pixel (its 8 neighbours at the width), two up to 3, then three. From a width of 1 the
+// first ring lies at exactly one pixel and the last at the width (quad_fx.glsl, fa_fx_ring). A loop bound the table carries, so nothing
+// unrolls it.
+float rings_of(float width) { return width <= 1.0f ? 1.0f : width <= 3.0f ? 2.0f : 3.0f; }
+
+// The part of a clock in cycles: `rate` cycles a second at `time` seconds, reduced in double to 0..1 (a float of the game time would not
+// resolve a frame after hours).
+float cycles_of(double rate, double time) {
+    const double c = rate * time;
+    return float(c - std::floor(c));
+}
 // The glow's rings: a ring about every 1.5 pixels of radius, at least 2 and at most 6.
 float glow_rings_of(float radius) { return std::clamp(std::ceil(radius / 1.5f), 2.0f, 6.0f); }
 
@@ -105,9 +113,10 @@ float sprite_fx_margin_px(const SpriteFx& fx, float frameW, float frameH, bool r
     if (mask & kSfxWave)
         warp += std::max(px_of(std::fabs(finite_or(fx.waveAmplitude.x, 0.0f))),
                          px_of(std::fabs(finite_or(fx.waveAmplitude.y, 0.0f))));
-    if (mask & kSfxWind)
-        warp += std::min(kSpriteFxMaxPixels, px_of(std::fabs(finite_or(fx.windStrength, 0.0f))) +
-                                                 px_of(std::fabs(finite_or(fx.windLean, 0.0f))));
+    if (mask & kSfxWind)  // reduce motion: no sway, only the lean
+        warp +=
+            std::min(kSpriteFxMaxPixels, (reduceMotion ? 0.0f : px_of(std::fabs(finite_or(fx.windStrength, 0.0f)))) +
+                                             px_of(std::fabs(finite_or(fx.windLean, 0.0f))));
     if (mask & kSfxWobble) {
         // The picture grows by 1 / (1 - amount) at the most, about its centre.
         const float a = std::clamp(finite_or(fx.wobbleAmount, 0.0f), 0.0f, 0.5f);
@@ -124,9 +133,10 @@ int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<floa
     const std::size_t first = out.size();
     out.reserve(first + std::size_t(kSpriteFxMaxTexels) * 4);
     const float noise = std::clamp(finite_or(fx.noiseScale, 4.0f), 0.5f, kSpriteFxMaxPixels);
-    // The clock of the moving effects: the game time, or 0 with reduce motion (they stand at the pose of time 0).
-    put(out, float(mask), fr.grid ? 1.0f : 0.0f, noise,
-        fr.reduceMotion ? 0.0f : std::max(finite_or(fr.time, 0.0f), 0.0f));
+    // The clock of the moving effects: the game time, or 0 with reduce motion (they stand at the pose of time 0). The shader never sees the
+    // time: each moving effect carries its own phase, reduced here in double (see the sections).
+    const double clock = fr.reduceMotion || !std::isfinite(fr.time) ? 0.0 : std::max(fr.time, 0.0);
+    put(out, float(mask), fr.grid ? 1.0f : 0.0f, noise, 0);
     if (fr.grid)
         put(out, fr.origin[0], fr.origin[1], fr.stride[0], fr.stride[1]);
     else
@@ -175,7 +185,7 @@ int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<floa
     // ---- part 2, in bit order
     if (mask & kSfxGlitch)
         put(out, std::clamp(fx.glitchAmount, 0.0f, 1.0f), clamp_to(fx.glitchBandHeight, 1.0f, kSpriteFxMaxPixels),
-            px_of(fx.glitchShift), clamp_to(fx.glitchSpeed, 0.0f, 60.0f));
+            px_of(fx.glitchShift), float(std::fmod(std::floor(clamp_to(fx.glitchSpeed, 0.0f, 60.0f) * clock), 1024.0)));
     if (mask & kSfxColorSplit) {
         float du, dv;
         uv_direction(fx.colorSplitAngle, fr.flipX, fr.flipY, du, dv);
@@ -185,8 +195,9 @@ int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<floa
     if (mask & kSfxWave)
         put(out, clamp_to(fx.waveAmplitude.x, -kSpriteFxMaxPixels, kSpriteFxMaxPixels),
             clamp_to(fx.waveAmplitude.y, -kSpriteFxMaxPixels, kSpriteFxMaxPixels),
-            clamp_to(fx.waveLength, 2.0f, 256.0f), clamp_to(fx.waveSpeed, -20.0f, 20.0f));
-    if (mask & kSfxWobble) put(out, clamp_to(fx.wobbleAmount, 0.0f, 0.5f), clamp_to(fx.wobbleSpeed, 0.0f, 20.0f), 0, 0);
+            clamp_to(fx.waveLength, 2.0f, 256.0f), cycles_of(clamp_to(fx.waveSpeed, -20.0f, 20.0f), clock));
+    if (mask & kSfxWobble)
+        put(out, clamp_to(fx.wobbleAmount, 0.0f, 0.5f), cycles_of(clamp_to(fx.wobbleSpeed, 0.0f, 20.0f), clock), 0, 0);
     if (mask & kSfxPixelate) put(out, clamp_to(fx.pixelateSize, 1.0f, kSpriteFxMaxPixels), 0, 0, 0);
     if (mask & kSfxHue) {
         const float rad = std::fmod(finite_or(fx.hueShift, 0.0f), 360.0f) * kPi / 180.0f;
@@ -208,7 +219,8 @@ int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<floa
         // Reduce motion: no flicker and the lines do not crawl.
         put(out, clamp_to(fx.hologramLineSize, 1.0f, kSpriteFxMaxPixels),
             fr.reduceMotion ? 0.0f : std::clamp(finite_or(fx.hologramFlicker, 0.0f), 0.0f, 1.0f),
-            fr.reduceMotion ? 0.0f : clamp_to(fx.hologramScroll, -20.0f, 20.0f), 0);
+            cycles_of(clamp_to(fx.hologramScroll, -20.0f, 20.0f), clock),
+            float(std::fmod(std::floor(clock * 24.0), 1024.0)));
     }
     if (mask & kSfxGradient) {
         float du, dv;
@@ -220,11 +232,25 @@ int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<floa
         // The picture moves along +u by `strength` at the top; a flipped sprite has its u reversed. Its top is where v is lowest, unless
         // flipped upside down.
         const float su = fr.flipX ? -1.0f : 1.0f;
-        put(out, clamp_to(fx.windStrength, -kSpriteFxMaxPixels, kSpriteFxMaxPixels) * su,
-            clamp_to(fx.windSpeed, 0.0f, 20.0f), clamp_to(fx.windLean, -kSpriteFxMaxPixels, kSpriteFxMaxPixels) * su,
-            fr.flipY ? 0.0f : 1.0f);
+        // The sway's phase (in cycles): the speed on the clock, plus a fixed offset of the entity's x so a row of plants does not sway as
+        // one. Reduce motion: no sway at all (the lean stays).
+        const double phase =
+            double(clamp_to(fx.windSpeed, 0.0f, 20.0f)) * clock + double(fr.worldX) * kSpriteFxWindPhasePerUnit;
+        const float strength =
+            fr.reduceMotion ? 0.0f : clamp_to(fx.windStrength, -kSpriteFxMaxPixels, kSpriteFxMaxPixels);
+        put(out, strength * su, cycles_of(1.0, phase),
+            clamp_to(fx.windLean, -kSpriteFxMaxPixels, kSpriteFxMaxPixels) * su, fr.flipY ? 0.0f : 1.0f);
     }
     return int((out.size() - first) / 4);
+}
+
+int append_sprite_fx_glyph(std::vector<float>& out, int glyph, int pass, const float lo[2], const float hi[2]) {
+    const int rel = int(out.size() / 4);
+    // Minus the distance back to the row: a mask is never negative, so a negative first value is how the shader tells a glyph. The noise
+    // cell makes the dissolve of one letter differ from the next.
+    put(out, -float(rel), float(glyph & 1023), float(glyph >> 10), float(pass));
+    put(out, std::min(lo[0], hi[0]), std::min(lo[1], hi[1]), std::max(lo[0], hi[0]), std::max(lo[1], hi[1]));
+    return rel;
 }
 
 }  // namespace fa::render

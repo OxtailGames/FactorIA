@@ -65,7 +65,8 @@ struct Vertex2D {
     float halfW = 0,
           halfH =
               0;  // kModeShape: half size of the shape's box in local units. halfH of a textured or lit quad (modes 0,
-                  // 5, 6): the first texel of its SpriteFx row in the table of the frame, 0 = none (QuadList::flatten)
+    // 5, 6): the first texel of its SpriteFx row in the table of the frame, 0 = none (QuadList::flatten). A glyph
+    // (mode 4) of an item with a row: its pointer texel, relative to the row's first (the flatten adds the row's place)
     std::uint16_t radius = 0,
                   softness = 0;  // kModeShape: corner radius and soft edge width in local units, as IEEE half floats
 };

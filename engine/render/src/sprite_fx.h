@@ -62,6 +62,10 @@ constexpr float kSpriteFxMaxMargin = 160.0f;
 constexpr int kSpriteFxWidth = 1024, kSpriteFxMaxRows = 256;
 constexpr std::size_t kSpriteFxMaxTexelCount = std::size_t(kSpriteFxWidth) * std::size_t(kSpriteFxMaxRows);
 
+// The wind sway of an entity starts this many cycles later per unit of its origin's x (world units, or pixels for a screen-space one):
+// plants a unit apart sway 7 degrees out of phase, a 50 unit field covers a whole cycle.
+constexpr double kSpriteFxWindPhasePerUnit = 0.02;
+
 // What the effects of an entity work on: the frame of the picture they see (the outer effects stop at its edge, so the neighbours of
 // a packed atlas never bleed in).
 struct SpriteFxFrame {
@@ -74,7 +78,10 @@ struct SpriteFxFrame {
     float size[2] = {1, 1};
     float uvPerPx[2] = {1, 1};  // the uv width of one texture pixel
     bool flipX = false, flipY = false;
-    float time = 0.0f;  // the clock of the moving effects (Frame::time)
+    double time =
+        0.0;  // the clock of the moving effects in seconds (Frame::clock: a double, the phases are reduced from it)
+    float worldX =
+        0.0f;  // x of the entity's origin in the units of its space: offsets the phase of the wind sway (kSpriteFxWindPhasePerUnit)
     bool reduceMotion =
         false;  // the game feel's reduce motion: glitch is off, the clocks of the other moving effects stand at 0
 };
@@ -85,6 +92,14 @@ int sprite_fx_mask(const SpriteFx& fx, bool reduceMotion = false);
 // of the ones that move the picture, plus the growth of a wobble of a frame of `frameW` x `frameH` texture pixels, rounded up to a whole
 // pixel and one more: the margin to add around the quad (a sprite whose quad cannot grow clips them).
 float sprite_fx_margin_px(const SpriteFx& fx, float frameW, float frameH, bool reduceMotion = false);
+// A Text's glyph quads share the row of the Text (pack_sprite_fx, the frame of the row is not read) and each has two more texels after
+// it: a pointer = (minus its distance back to the row, the glyph's noise cell x and y, the pass) and its frame in the atlas, the pixel
+// box of the glyph (`lo`..`hi`, uv). The pass is 0 = the glyph with all its effects, 1 = only what is drawn under the glyph (outline,
+// glow, shadow), 2 = only the glyph itself: a Text with outer effects draws every glyph's under layers first and the glyphs after
+// them, so the outline of a letter never covers its neighbour. Appends the two texels of glyph number `glyph` (0, 1, ... the same in
+// both passes: it picks the noise cell) to `out`, which holds the row from its first texel, and returns the number to write in the
+// quad's Vertex2D::halfH: its pointer texel, relative to the row's first (QuadList::flatten makes it absolute).
+int append_sprite_fx_glyph(std::vector<float>& out, int glyph, int pass, const float lo[2], const float hi[2]);
 // Appends the row of `fx` for `frame` to `out` (4 floats per texel) and returns its number of texels; 0 and nothing appended when no
 // effect is active.
 int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& frame, std::vector<float>& out);

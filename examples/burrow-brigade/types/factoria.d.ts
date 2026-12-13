@@ -7343,7 +7343,7 @@ declare module "factoria" {
     reactive: number;
   }
   /**
-   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape). Not drawn on Text or UI widgets yet.
+   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape; the wind keeps only its windLean). Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas (about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, rotation, shake) combine with the component; hue shift does nothing to the white of a default Text and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's layers under it first, then the glyphs, so an outline never covers the letter before it. UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on each entity. A Toggle's box, a Slider, a Chart, a Video or CameraView picture, a Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects.
    * 
    * Category: 2D
    * @since unreleased
@@ -7541,12 +7541,12 @@ declare module "factoria" {
      */
     wobbleSpeed: number;
     /**
-     * Pixelate: the picture is read in square blocks of this many texture pixels (whole blocks from its lower-left corner of the region). Active above 1; 0 or 1 = off. At most 64.
+     * Pixelate: the picture is read in square blocks of this many texture pixels (whole blocks from its min-uv corner of the region: the top-left of an unflipped sprite). Active above 1; 0 or 1 = off. At most 64. The fringes of colour split are read from the pixelated picture too, but they are not pixelated again: they keep their own offset.
      * @since unreleased
      */
     pixelateSize: number;
     /**
-     * Hue shift: turns every colour of the texture round the colour wheel by this many degrees (180 = opposite hue, grey stays grey, brightness is kept). 0 = off. Applied to the texture before the lights and the sprite material.
+     * Hue shift: turns every colour of the texture round the colour wheel by this many degrees (180 = opposite hue, grey stays grey, the average of r, g and b is kept; a channel that would turn negative is set to 0, so a saturated colour at 45 or 60 degrees loses a little). 0 = off. Applied to the texture before the lights and the sprite material.
      * @since unreleased
      */
     hueShift: number;
@@ -7561,7 +7561,7 @@ declare module "factoria" {
      */
     paletteTolerance: number;
     /**
-     * Palette swap, pair 0: the colour to find in the texture (sRGB). Alpha 0 (default) = this pair is unused.
+     * Palette swap, pair 0: the colour to find in the texture (sRGB). Alpha 0 (default) = this pair is unused. A pair whose To colour has alpha 0 is ignored too (it would replace nothing).
      * @since unreleased
      */
     get paletteFrom0(): Color;
@@ -7657,12 +7657,12 @@ declare module "factoria" {
      */
     gradientAngle: number;
     /**
-     * Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase follows the world x of the pixel, so a row of plants sways as a wave. 0 and windLean 0 = off. At most 64. Needs the margin around the quad.
+     * Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase follows the x of the entity's origin (0.02 of a sway per world unit: plants 25 units apart sway in opposite phases), so a row of plants sways as a wave. 0 and windLean 0 = off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all (only windLean stays).
      * @since unreleased
      */
     windStrength: number;
     /**
-     * Wind sway: sways per second. Stands still while reduceMotion is on.
+     * Wind sway: sways per second. Stands still while reduceMotion is on (the sway is off, only windLean stays).
      * @since unreleased
      */
     windSpeed: number;

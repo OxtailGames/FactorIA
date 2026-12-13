@@ -3,11 +3,13 @@
 // [rainbow], [fade]) are evaluated here, per glyph, on the CPU: they change the vertices, never the layout, the item count or
 // the shader.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
 #include "fa/render/text_reveal.h"
 #include "frame.h"
+#include "sprite_fx.h"
 
 namespace fa::render {
 
@@ -143,26 +145,70 @@ int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay,
         list.set_material(material);
         QuadEmitter em{list, m, screen, pack_color(color), kModeGlyph, 0};
         const std::uint32_t base = em.color;
-        for (const TextQuad& q : lay.quads) {
-            if (!shown(q.grapheme)) continue;
-            Color own = color;  // the Text's colour, or the run's RGB with the Text's opacity
-            const bool run = q.color != 0 && std::size_t(q.color) <= lay.palette.size();
-            if (run) {
-                const Color& c = lay.palette[std::size_t(q.color) - 1];
-                own = Color{c.r * tint.r, c.g * tint.g, c.b * tint.b, c.a * color.a};
-            }
-            if (q.fx == 0 && at_rest(q.grapheme)) {
-                em.color = run ? pack_color(own) : base;
-                em.rect(q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1);
-                continue;
-            }
-            GlyphFx g = glyph_fx(lay, q.fx, q.fxChar, motion);
-            reveal_fx(q.grapheme, g);
-            em.color = pack_color(Color{own.r * g.r, own.g * g.g, own.b * g.b, own.a * g.a});
-            float x0, y0, x1, y1;
-            moved_rect(g, q.x0, q.y0, q.x1, q.y1, x0, y0, x1, y1);
-            em.rect(x0, y0, x1, y1, q.u0, q.v0, q.u1, q.v1);
+        // SpriteFx on the Text (M105): one row for the whole text, then two texels per glyph (the glyph's own frame in the atlas, so an
+        // outline never reaches into the neighbouring glyph of the atlas). The quads of a glyph grow by the reach of the effects.
+        std::vector<float> fxRow;
+        int fxShared = 0, fxGlyphs = 0, fxPass = 0;
+        std::array<int, 2> passes{
+            0, 0};  // the passes drawn, in order: 0 alone, or 1 (the layers under the glyphs) then 2 (the glyphs)
+        int passCount = 1;
+        const float atlasPx = float(std::max(1, fonts.atlas_size()));
+        if (motion.fx && sprite_fx_mask(*motion.fx, motion.reduceMotion) != 0) {
+            SpriteFxFrame frame;  // the frame of the row is not read: each glyph carries its own
+            frame.uvPerPx[0] = frame.uvPerPx[1] = 1.0f / atlasPx;
+            frame.time = motion.fxClock;
+            frame.worldX = motion.fxWorldX;
+            frame.reduceMotion = motion.reduceMotion;
+            fxShared = pack_sprite_fx(*motion.fx, frame, fxRow);
+            // An outline, glow or shadow is drawn under its own glyph: with the glyphs one after the other the outline of a letter would
+            // cover the body of the one before. So a Text with one of them draws every glyph twice, the layers under all the glyphs first.
+            if ((sprite_fx_mask(*motion.fx, motion.reduceMotion) & (1 | 16 | 128)) != 0) passes = {1, 2}, passCount = 2;
         }
+        // One glyph quad: with effects, grown by their margin in atlas pixels (the uv continues linearly: outside the glyph's frame the
+        // shader sees nothing) and pointing at its texel of the row.
+        const auto glyph_rect = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
+            if (fxShared == 0 || !(u1 - u0 > 1e-9f) || !(v1 - v0 > 1e-9f)) {
+                em.fxRow = 0;
+                if (fxPass != 1) em.rect(x0, y0, x1, y1, u0, v0, u1, v1);  // nothing is under a glyph that has no frame
+                return;
+            }
+            const float lo[2] = {u0, v0}, hi[2] = {u1, v1};
+            em.fxRow = float(append_sprite_fx_glyph(fxRow, fxGlyphs++, fxPass, lo, hi));
+            const float margin =
+                sprite_fx_margin_px(*motion.fx, (u1 - u0) * atlasPx, (v1 - v0) * atlasPx, motion.reduceMotion);
+            if (margin <= 0.0f) {
+                em.rect(x0, y0, x1, y1, u0, v0, u1, v1);
+                return;
+            }
+            const float mu = margin / atlasPx;                                   // the margin in uv
+            const float sx = (x1 - x0) / (u1 - u0), sy = (y1 - y0) / (v1 - v0);  // local units per uv
+            em.rect(x0 - mu * sx, y0 - mu * sy, x1 + mu * sx, y1 + mu * sy, u0 - mu, v0 - mu, u1 + mu, v1 + mu);
+        };
+        for (int pi = 0; pi < passCount; ++pi) {
+            fxPass = passes[std::size_t(pi)];
+            fxGlyphs = 0;
+            for (const TextQuad& q : lay.quads) {
+                if (!shown(q.grapheme)) continue;
+                Color own = color;  // the Text's colour, or the run's RGB with the Text's opacity
+                const bool run = q.color != 0 && std::size_t(q.color) <= lay.palette.size();
+                if (run) {
+                    const Color& c = lay.palette[std::size_t(q.color) - 1];
+                    own = Color{c.r * tint.r, c.g * tint.g, c.b * tint.b, c.a * color.a};
+                }
+                if (q.fx == 0 && at_rest(q.grapheme)) {
+                    em.color = run ? pack_color(own) : base;
+                    glyph_rect(q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1);
+                    continue;
+                }
+                GlyphFx g = glyph_fx(lay, q.fx, q.fxChar, motion);
+                reveal_fx(q.grapheme, g);
+                em.color = pack_color(Color{own.r * g.r, own.g * g.g, own.b * g.b, own.a * g.a});
+                float x0, y0, x1, y1;
+                moved_rect(g, q.x0, q.y0, q.x1, q.y1, x0, y0, x1, y1);
+                glyph_rect(x0, y0, x1, y1, q.u0, q.v0, q.u1, q.v1);
+            }
+        }
+        if (fxShared != 0 && fxGlyphs > 0) list.set_sprite_fx(fxRow.data(), int(fxRow.size() / 4));
         list.end_item();
     }
     // The pictures: tinted by the opacity and the Tint only. Items of one texture merge into one batch when they follow each other.
