@@ -218,7 +218,7 @@ Makes this entity follow the state of an Interactable with no script. Show: the 
 
 ## NumberCounter
 
-Not released yet (on main after 0.59.0).
+Since 0.60.0.
 
 Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real time, also at time.scale 0), from the number it showed to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the middle of a count restarts from the number shown. It works on a screen-space Text and on a world-space one (it needs no canvas). With the player's reduce-motion setting on the number jumps to `value`. A Text with a `key` has its text overwritten by the translation: do not combine them. A scene saved mid-count holds the final formatted text, never a half-counted number (docs/UI.md, "Counting numbers").
 
@@ -501,7 +501,7 @@ On-screen analog stick for phones and tablets (docs/MOBILE.md): a disc in `color
 
 ## UiMeter
 
-Not released yet (on main after 0.59.0).
+Since 0.60.0.
 
 A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game needs no tween code (docs/UI.md, "Meters"). Set `value` between `min` and `max` (a script writes `meter.value = hp`). When the value DROPS the fill snaps to the new value and the lost part stays as a trail segment in `trailColor`, which waits `trailDelay` seconds and then shrinks at `trailSpeed` (fraction of the bar per second) until it is gone. When the value RISES the fill stays and the gained part shows at once in `gainColor`; after `trailDelay` the fill grows over it at `trailSpeed`. With the player's reduce-motion setting on, the segment shows the change for `trailDelay` seconds and then ends at once (it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same picture). A non-finite `value` draws an empty bar. Default size 240 x 24.
 
@@ -535,7 +535,7 @@ A display-only bar (health, energy, progress) with a trailing segment: the engin
 
 ## UiMotion
 
-Not released yet (on main after 0.59.0).
+Since 0.60.0.
 
 Declared transitions of a UI element: the engine plays them, a game needs no tweens. Seven transitions: appear (plays when the element becomes active: the scene loads or it is set active), leave (plays when `leaving` is set to true, then `onLeave` hides or destroys it), hover, press, focus and disabled (follow the state of the Button, Toggle, Slider, TextField or Interactable on the same entity; priority disabled, pressed, hover, focused like Interactable.state) and valueChanged (a toggle or slider value changed). Each has a preset (fade, scale, pop, slideUp / slideDown / slideLeft / slideRight, bounce, shake, pulse), a duration and delay in seconds, an easing (a tween easing name such as "quadOut" or "backOut"; "" = the preset's own; ignored by bounce, shake and pulse, which play once and return to rest) and an amount (0 = the preset's default). The effect is a movement, a scale and an alpha on top of the element's Transform and Tint: the authored values never change and a scene saved mid-transition holds them. A Button, Toggle, Slider or TextField with a hover, press or disabled transition does not get the old instant brighten, darken or half alpha for that state. `stagger` delays the appear of the children one after another. With the player's reduce-motion setting on (docs/GAME_FEEL.md) slide, scale, pop, bounce, shake and pulse appear and leave as a short fade and do nothing for the other states. Details and an example: docs/UI.md, "Motion".
 

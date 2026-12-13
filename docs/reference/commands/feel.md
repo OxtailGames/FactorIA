@@ -53,7 +53,7 @@ The same as `entity.flash(opts)`. The entity's own colour, material and Transfor
 
 ## `feel.floatingText` (modifies state)
 
-Not released yet (on main after 0.59.0).
+Since 0.60.0.
 
 Shows a floating label (damage number, pickup, "+50 gold") that moves for a moment: preset rise, arc or critical.
 
