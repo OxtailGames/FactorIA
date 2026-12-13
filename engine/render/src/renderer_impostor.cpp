@@ -367,6 +367,7 @@ void ImpostorRenderer::make_item(MeshItem& item, ImpostorDraws& draws, const Imp
     item.tex = nullptr;
     item.normalTex = nullptr;
     item.anim = nullptr;
+    item.skinLayout = 0;  // not skinned any more (the key is cached next to anim)
     item.morph = false;
     item.morphW = nullptr;
     item.lm = {};

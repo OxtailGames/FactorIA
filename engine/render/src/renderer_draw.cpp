@@ -518,9 +518,9 @@ int palette_row_cap(int capSet, int maxSide) {
 }
 
 // The rows of a palette image that holds `texels` RGBA32F texels: whole rows, kMaxSkinJoints * 3 texels more than the last palette ends (a joint
-// index the weights ignore may point past its palette: it reads zeros after the last palette, the next palette's first texels before it; weight 0 either way), rounded up to 16 rows so that the pooled image is not made again for
-// every skinned draw that comes or goes, at most `rowCap` (an image full to its cap has less pad: only the last palette is affected, and
-// such an index is a model whose weights are zero there).
+// index the weights ignore may point past its palette: it reads zeros after the last palette, the next palette's first texels before it;
+// weight 0 either way), rounded up to 16 rows so that the pooled image is not made again for every skinned draw that comes or goes, at
+// most `rowCap` (an image full to its cap has less pad: only the last palette is affected).
 int palette_rows(std::size_t texels, int rowCap) {
     const std::size_t padded = texels + std::size_t(kPrevPaletteTexels);
     return std::min(
@@ -1709,6 +1709,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             item.lm = {};  // another mesh: the entity was baked for the one the manifest names
             mesh_cull_bounds(*item.mesh, world.get<Animator>(item.entity), item.bmin, item.bmax, item.anim, item.morphW,
                              &item.morph);
+            item.skinLayout =
+                skin_layout_key(item.anim);  // anim may have just been cleared: keep the cached key in step
             return true;
         };
         // Puts the level `level` (or the impostor's card, kImpostorLevel) into `item` and says whether the result is blended.
