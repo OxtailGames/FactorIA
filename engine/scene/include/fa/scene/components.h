@@ -224,18 +224,16 @@ struct SpriteAnimator {
     bool loop = true;  // alias kept for old scenes: false = once; true (default) = no opinion (see loopMode)
     SpriteLoopMode loopMode = SpriteLoopMode::Inherit;  // inherit: the clip's own loop flag (or `loop`); loop; once
     bool playing = true;
-    float time = 0.0f;       // runtime, not reflected and never saved: elapsed time in the current clip (seconds)
-    std::int32_t frame = 0;  // runtime, not reflected and never saved: current frame index
+    float time = 0.0f;       // runtime: elapsed time in the current clip (seconds)
+    std::int32_t frame = 0;  // runtime: current frame index
     std::string clip;        // name of a clip of the texture's sheet entry; "" = the numeric fields alone
     SpriteAnimMode mode = SpriteAnimMode::Forward;
     bool sheetPivot =
         true;  // the sheet's / clip's pivot sets the pivot of a Sprite whose own pivot is the default centre
     Json events =
-        Json::array();  // frame events: [{"clip": "attack", "frame": 9, "name": "hit", "feel": {"action": "hitStop"}}]
-    bool ended =
-        false;  // runtime, not reflected and never saved: a non-looping clip reached its end and sent clipEnded
-    std::string
-        playedClip;  // runtime, not reflected and never saved: the clip `time` belongs to (a change of `clip` restarts the animation)
+        Json::array();   // frame events: [{"clip": "attack", "frame": 9, "name": "hit", "feel": {"action": "hitStop"}}]
+    bool ended = false;  // runtime: a non-looping clip reached its end and sent clipEnded
+    std::string playedClip;  // runtime: the clip `time` belongs to (a change of `clip` restarts the animation)
     std::int32_t eventStep =
         -1;  // runtime, not reflected: the last step of the pass whose frame events ran (-1 = none yet)
 };
@@ -502,9 +500,7 @@ struct Parallax {
     bool repeatX = false;     // Sprite only: tile the sprite endlessly along world x so the background never ends
     bool repeatY = false;     // Sprite only: same along world y
     Vec2 repeatSize{0, 0};    // distance between repeats; 0 = the sprite's own size on that axis
-    Vec2 offset{
-        0,
-        0};  // runtime, not reflected and never saved: the shift applied to the drawing this frame (written by the renderer)
+    Vec2 offset{0, 0};        // runtime: the shift applied to the drawing this frame (written by the renderer)
 };
 
 // Render interpolation of one entity (fa/scene/interpolation.h): whether it is DRAWN at the pose between the last two fixed steps
@@ -736,9 +732,9 @@ struct UiControl : UiBox {
     Json keyArgs = Json::object();  // values of the key's {placeholders} (and `count` of a plural entry): {"price": 40}
     bool interactable = true;       // false: drawn at half alpha, never hovered, focused or clicked
     bool autoFocus = false;         // takes focus when nothing is focused
-    bool focused = false;           // runtime, not reflected and never saved: has keyboard / gamepad focus
-    bool hovered = false;           // runtime, not reflected and never saved: the pointer is over it
-    bool pressed = false;           // runtime, not reflected and never saved: the pointer is held down on it
+    bool focused = false;           // runtime: has keyboard / gamepad focus
+    bool hovered = false;           // runtime: the pointer is over it
+    bool pressed = false;           // runtime: the pointer is held down on it
 };
 
 // Container that groups children and can lay them out in a row, a column or a grid.
@@ -757,7 +753,7 @@ struct Panel : UiBox {
     bool modal = false;        // while active: only the widgets inside it get the pointer, the wheel and navigation
     bool wheelPassThrough = false;  // modal only: the wheel is left to scripts (input.mouse.wheel) instead of consumed
     UiLayout fallbackLayout = UiLayout::None;  // layout used instead of `layout` when that would not fit the screen
-    bool usingFallback = false;  // runtime, not reflected and never saved: laid out with fallbackLayout right now
+    bool usingFallback = false;                // runtime: laid out with fallbackLayout right now
 };
 
 struct Button : UiControl {
@@ -836,12 +832,11 @@ struct Interactable {
         kNullEntity;  // slider: entity whose scale along the axis becomes the fraction 0..1 (pivot at the track start)
     std::string label;  // accessibility label; "" = the text of the first Text among the entity and its children
     std::string key;    // localization key written into `label` ("" = none)
-    Json keyArgs = Json::object();  // values of the key's {placeholders}
-    bool focused = false;           // runtime, not reflected and never saved: has keyboard / gamepad focus
-    bool hovered = false;           // runtime, not reflected and never saved: the pointer is over it
-    bool pressed = false;           // runtime, not reflected and never saved: the pointer is held down on it
-    InteractableState state =
-        InteractableState::Normal;  // runtime, not reflected and never saved: the one state the visuals show
+    Json keyArgs = Json::object();                        // values of the key's {placeholders}
+    bool focused = false;                                 // runtime: has keyboard / gamepad focus
+    bool hovered = false;                                 // runtime: the pointer is over it
+    bool pressed = false;                                 // runtime: the pointer is held down on it
+    InteractableState state = InteractableState::Normal;  // runtime: the one state the visuals show
 };
 
 // What a child of an Interactable does with its state, with no script: Show (the entity is active only while `when` holds) or
@@ -920,8 +915,7 @@ struct UiMotion {
     float stagger =
         0.0f;  // seconds between the `appear` of this element's children that have a UiMotion, in sibling order
     UiMotionOnLeave onLeave = UiMotionOnLeave::Hide;
-    bool leaving =
-        false;  // runtime, not reflected and never saved: set it to true to play `leave`, then `onLeave` happens
+    bool leaving = false;  // runtime: set it to true to play `leave`, then `onLeave` happens
 };
 
 // ---- UiMeter: a display-only bar with a trailing segment (the UI module animates it, engine/ui/src/meter.cpp)
@@ -942,14 +936,13 @@ struct UiMeter : UiBox {
     std::int32_t segments = 0;  // > 1: tick marks that divide the bar into this many equal parts; 0 = none
     Color segmentColor{0, 0, 0, 0.6f};
     float padding = 2.0f;  // UI units between the box edge and the bar
-    // The animation state (not reflected, never saved):
-    float shownFill = 0.0f;  // runtime, not reflected and never saved: fraction (0..1) the solid fill shows
-    float shownOther =
-        0.0f;  // runtime, not reflected and never saved: the far end of the trail or gain segment (fraction 0..1)
-    float shownLast = 0.0f;     // runtime, not reflected and never saved: the fraction `value` had last frame
-    float shownWait = 0.0f;     // runtime, not reflected and never saved: delay still to wait (seconds)
-    bool shownGaining = false;  // runtime, not reflected and never saved: the segment is a gain (else a loss)
-    bool shownStarted = false;  // runtime, not reflected and never saved: the first update happened
+    // The animation state (runtime only: not reflected, never saved):
+    float shownFill = 0.0f;     // fraction (0..1) the solid fill shows
+    float shownOther = 0.0f;    // the far end of the trail or gain segment (fraction 0..1)
+    float shownLast = 0.0f;     // the fraction `value` had last frame
+    float shownWait = 0.0f;     // delay still to wait (seconds)
+    bool shownGaining = false;  // the segment is a gain (else a loss)
+    bool shownStarted = false;  // the first update happened
     UiMeter() {
         size = {240, 24};
         color = {0.05f, 0.05f, 0.07f, 0.85f};
@@ -968,35 +961,30 @@ struct NumberCounter {
     std::string suffix;
     bool thousandsSeparator =
         false;  // true: written in the current language's number format (grouped); false: plain digits
-    // The count state (not reflected, never saved):
-    double shown = 0.0;     // runtime, not reflected and never saved: the number shown now
-    double from = 0.0;      // runtime, not reflected and never saved: the number the count started from
-    double target = 0.0;    // runtime, not reflected and never saved: the `value` seen last frame
-    float elapsed = 0.0f;   // runtime, not reflected and never saved: seconds into the count
-    bool counting = false;  // runtime, not reflected and never saved: a count is running
-    bool started =
-        false;  // runtime, not reflected and never saved: the first update happened (the first value is written at once)
-    std::string
-        finalText;  // runtime, not reflected and never saved: Text.text for `value` itself (a saved scene holds this, never a mid-count number)
+    // The count state (runtime only: not reflected, never saved):
+    double shown = 0.0;     // the number shown now
+    double from = 0.0;      // the number the count started from
+    double target = 0.0;    // the `value` seen last frame
+    float elapsed = 0.0f;   // seconds into the count
+    bool counting = false;  // a count is running
+    bool started = false;   // the first update happened (the first value is written at once)
+    std::string finalText;  // Text.text for `value` itself (a saved scene holds this, never a mid-count number)
 };
 
 struct TextField : UiControl {
     std::string text;
     std::string placeholder;
     std::int32_t maxLength = 64;  // code points; 0 = unlimited
-    bool caret = false;  // runtime, not reflected and never saved: the caret is in the visible half of its blink
+    bool caret = false;           // runtime: the caret is in the visible half of its blink
     // The editing contract (M98.6): code-point indices into `text`. selectionStart == selectionEnd means no selection.
     std::int32_t caretIndex = 0;
     std::int32_t selectionStart = 0, selectionEnd = 0;
-    std::string
-        composition;  // runtime, not reflected and never saved: the IME's pre-edit string while the player is composing in this field, UTF-8
-    std::int32_t compositionCaret =
-        0;  // runtime, not reflected and never saved: the IME's caret inside `composition`, in code points
-    // runtime, not reflected and never saved: code points from compositionCaret the IME is converting (0 = none)
+    std::string composition;  // runtime: the IME's pre-edit string while the player is composing in this field, UTF-8
+    std::int32_t compositionCaret = 0;  // runtime: the IME's caret inside `composition`, in code points
+    // runtime: code points from compositionCaret the IME is converting (0 = none)
     std::int32_t compositionSelection = 0;
     bool password = false;  // draws every character as '*', and Copy / Cut do nothing
-    float scrollX =
-        0.0f;  // runtime, not reflected and never saved: how many UI units the text is scrolled to the left (keeps the caret in view)
+    float scrollX = 0.0f;   // runtime: how many UI units the text is scrolled to the left (keeps the caret in view)
     TextField() { size = {320, 48}; }
     // Puts caretIndex, selectionStart and selectionEnd inside 0..(code points of `text`). Called by the UI every frame, so a
     // scene that was loaded with a wrong index, or a script that shortened `text`, never leaves one outside. The usual state
@@ -1015,7 +1003,7 @@ struct TextField : UiControl {
 struct ScrollList : UiBox {
     float spacing = 8.0f;
     Vec4 padding{8, 8, 8, 8};
-    float scroll = 0.0f;        // runtime, not reflected and never saved: pixels scrolled from the top
+    float scroll = 0.0f;        // runtime: pixels scrolled from the top
     float scrollSpeed = 40.0f;  // pixels per mouse-wheel notch
     bool fill = false;          // inside a column Panel: take the height the other children leave
     bool shrink = false;        // inside a column Panel: as tall as the content, up to the room the others leave
@@ -1052,9 +1040,9 @@ struct TouchStick : UiBox {
     TouchStickSide stick = TouchStickSide::Left;
     Color knobColor{1, 1, 1, 0.6f};
     bool touchOnly = true;  // drawn and active only while the player uses touch
-    Vec2 value{0, 0};       // runtime, not reflected and never saved: the finger's offset, length <= 1, +Y up
-    bool pressed = false;   // runtime, not reflected and never saved: a finger holds it
-    bool shown = false;     // runtime, not reflected and never saved: drawn this frame
+    Vec2 value{0, 0};       // runtime: the finger's offset, length <= 1, +Y up
+    bool pressed = false;   // runtime: a finger holds it
+    bool shown = false;     // runtime: drawn this frame
     TouchStick() {
         size = {200, 200};
         safeArea = true;
@@ -1076,8 +1064,8 @@ struct TouchButton : UiBox {
     bool bold = false;          // true: the whole label is bold
     Color textColor{1, 1, 1, 0.9f};
     bool touchOnly = true;
-    bool pressed = false;  // runtime, not reflected and never saved: a finger holds it
-    bool shown = false;    // runtime, not reflected and never saved: drawn this frame
+    bool pressed = false;  // runtime: a finger holds it
+    bool shown = false;    // runtime: drawn this frame
     TouchButton() {
         size = {96, 96};
         safeArea = true;
@@ -1096,9 +1084,8 @@ struct Captions : UiBox {
     Color textColor{1, 1, 1, 1};
     Color speakerColor{1.0f, 0.82f, 0.35f, 1};
     Align align = Align::Center;
-    float spacing = 4.0f;  // gap between lines
-    Json lines = Json::
-        array();  // runtime, not reflected and never saved: [{text, speaker}] drawn now, oldest first (written by the engine)
+    float spacing = 4.0f;        // gap between lines
+    Json lines = Json::array();  // runtime: [{text, speaker}] drawn now, oldest first (written by the engine)
     Captions() {
         size = {960, 180};
         anchor = {0.5f, 1.0f};
@@ -1137,8 +1124,8 @@ struct Chart : UiBox {
     std::string font;
     float fontSize = 14.0f;
     Color textColor{1, 1, 1, 0.7f};
-    std::int32_t hoverIndex = -1;   // runtime, not reflected and never saved: the sample under the pointer, -1 = none
-    std::int32_t hoverSeries = -1;  // runtime, not reflected and never saved: its series, -1 = none
+    std::int32_t hoverIndex = -1;   // runtime: the sample under the pointer, -1 = none
+    std::int32_t hoverSeries = -1;  // runtime: its series, -1 = none
     Chart() {
         size = {480, 200};
         color = {0, 0, 0, 0.35f};
@@ -1196,11 +1183,10 @@ struct Video : UiBox {
     std::string bus = "sfx";  // mixer bus of the sound: "sfx", "music" or "ui"
     VideoFit fit = VideoFit::Contain;
     Color tint{1, 1, 1, 1};  // multiplied with the picture (alpha < 1 fades the video over what is below)
-    bool playing =
-        false;  // runtime, not reflected and never saved: advancing; set true to play (or restart after the end), false to pause
-    bool ended = false;     // runtime, not reflected and never saved: reached the end of the file (never while `loop`)
-    float time = 0.0f;      // runtime, not reflected and never saved: seconds into the video (assignable: seek)
-    float duration = 0.0f;  // runtime, not reflected and never saved: length in seconds; 0 until the file is open
+    bool playing = false;    // runtime: advancing; set true to play (or restart after the end), false to pause
+    bool ended = false;      // runtime: reached the end of the file (never while `loop`)
+    float time = 0.0f;       // runtime: seconds into the video (assignable: seek)
+    float duration = 0.0f;   // runtime: length in seconds; 0 until the file is open
     VideoRuntime rt;
     Video() {
         size = {640, 360};
@@ -1252,14 +1238,12 @@ struct VfxRuntime {
 struct Vfx {
     std::string effect;    // project path of the *.vfx.json; changing it starts that effect from the beginning
     bool autoplay = true;  // start by itself when the system first sees this entity
-    bool playing =
-        false;  // runtime, not reflected and never saved: advancing; set true to start (from the start when it had ended), false to pause
-    bool loop = false;         // start again when the effect ends
+    bool playing = false;  // runtime: advancing; set true to start (from the start when it had ended), false to pause
+    bool loop = false;     // start again when the effect ends
     bool autoDestroy = false;  // remove this entity when the effect has ended and its emitters have emptied
     float speed = 1.0f;        // 1 = as written, 2 = twice as fast; scales the timeline, not the particles' own motion
-    float time = 0.0f;         // runtime, not reflected and never saved: seconds into the effect
-    float duration =
-        0.0f;  // runtime, not reflected and never saved: length of the effect in seconds; 0 until the document is read
+    float time = 0.0f;         // runtime: seconds into the effect
+    float duration = 0.0f;     // runtime: length of the effect in seconds; 0 until the document is read
     VfxRuntime rt;
 };
 
@@ -1307,11 +1291,9 @@ struct Timeline {
     bool autoplay = false;  // start by itself when the system first sees this entity
     bool loop = false;      // start again when the timeline ends
     float speed = 1.0f;     // 1 = as written, 2 = twice as fast
-    bool playing =
-        false;  // runtime, not reflected and never saved: advancing; set true to start (from the start when it had ended), false to pause
-    float time = 0.0f;  // runtime, not reflected and never saved: seconds into the timeline
-    float duration =
-        0.0f;  // runtime, not reflected and never saved: length of the timeline in seconds; 0 until the document is read
+    bool playing = false;   // runtime: advancing; set true to start (from the start when it had ended), false to pause
+    float time = 0.0f;      // runtime: seconds into the timeline
+    float duration = 0.0f;  // runtime: length of the timeline in seconds; 0 until the document is read
     TimelineRuntime rt;
 };
 
@@ -1354,18 +1336,15 @@ struct DialogueRunner {
     std::string startNode;  // node to begin at; "" = the document's `@start`, else the node "start", else the first one
     bool autostart = false;  // begin by itself when the system first sees this entity active
     DialogueRunState state = DialogueRunState::
-        Idle;  // runtime, not reflected and never saved: idle (not started), line (waiting for advance), choices (waiting for choose), ended
-    std::string node;  // runtime, not reflected and never saved: the node the conversation is in ("" when idle)
-    std::string
-        lineId;  // runtime, not reflected and never saved: the id of the line or choice list shown now ("" when none)
+        Idle;            // runtime: idle (not started), line (waiting for advance), choices (waiting for choose), ended
+    std::string node;    // runtime: the node the conversation is in ("" when idle)
+    std::string lineId;  // runtime: the id of the line or choice list shown now ("" when none)
     Json cursor = Json::
-        array();  // runtime, not reflected and never saved: the position in the document, as a path of indexes (opaque; dialogue.snapshot has it too)
-    Json variables = Json::
-        object();  // runtime, not reflected and never saved: the values of the `@var` variables, by name; a game may set any of them
-    Json visits = Json::
-        object();  // runtime, not reflected and never saved: how many times each node was entered, by node name (`visits("node")`)
-    Json chosen = Json::
-        array();  // runtime, not reflected and never saved: the ids of the `[once]` choices already taken (they are not offered again)
+        array();  // runtime: the position in the document, as a path of indexes (opaque; dialogue.snapshot has it too)
+    Json variables =
+        Json::object();            // runtime: the values of the `@var` variables, by name; a game may set any of them
+    Json visits = Json::object();  // runtime: how many times each node was entered, by node name (`visits("node")`)
+    Json chosen = Json::array();  // runtime: the ids of the `[once]` choices already taken (they are not offered again)
     DialogueRuntime rt;
 };
 
@@ -1646,11 +1625,11 @@ struct Animator {
     Json states =
         Json::object();  // state machine: {"idle": {"clip": "Idle", "loop": true, "speed": 1, "onEnter": "event"}}
     Json transitions =
-        Json::array();            // state machine: [{"from": "idle", "to": "run", "when": "speed > 0.1", "fade": 0.2}]
-    Json events = Json::array();  // clip events: [{"clip": "Walk", "time": 0.3, "name": "footstep"}]
-    std::string state;            // state machine: current state ("" = the first state of `states`)
-    float time = 0.0f;  // runtime, not reflected and never saved: seconds into the current clip (assignable: seek)
-    Json values = Json::object();  // runtime, not reflected and never saved: current value of every parameter
+        Json::array();             // state machine: [{"from": "idle", "to": "run", "when": "speed > 0.1", "fade": 0.2}]
+    Json events = Json::array();   // clip events: [{"clip": "Walk", "time": 0.3, "name": "footstep"}]
+    std::string state;             // state machine: current state ("" = the first state of `states`)
+    float time = 0.0f;             // runtime: seconds into the current clip (assignable: seek)
+    Json values = Json::object();  // runtime: current value of every parameter
     // Runtime, not reflected. The renderer reads `palette`: one skinning matrix per joint of skin 0 (jointGlobal *
     // inverseBind, in the glTF's model space); empty while there is no skin. Written by update_animators (animation.h).
     std::vector<Mat4> palette;
@@ -1700,8 +1679,7 @@ struct IK3D {
         0.1f;  // foot placement: seconds the pelvis and the feet take to settle on a new height (0 = at once)
     float maxPelvisDrop = 0.4f;   // foot placement: the most the pelvis goes down, model units
     float maxPelvisRise = 0.15f;  // foot placement: the most the pelvis goes up, model units
-    Json status = Json::
-        array();  // runtime, not reflected and never saved: one object per solver {name, type, active, reached, error, ...}
+    Json status = Json::array();  // runtime: one object per solver {name, type, active, reached, error, ...}
     IK3DRuntime rt;
 };
 
@@ -1760,12 +1738,10 @@ struct Joint2D {
     bool enableSpring = false;    // revolute, prismatic, distance: soft constraint along the free axis
     float springHertz = 0.0f;     // spring stiffness in cycles per second; weld: 0 = rigid, above 0 = soft
     float dampingRatio = 0.0f;    // 0 = bounces forever, 1 = no overshoot
-    Vec2 reactionForce{
-        0, 0};  // runtime, not reflected and never saved: force the joint applies to hold the bodies together
-    float reactionTorque = 0.0f;  // runtime, not reflected and never saved: torque the joint applies
-    float angle = 0.0f;  // runtime, not reflected and never saved: revolute and weld: current joint angle in degrees
-    float translation =
-        0.0f;  // runtime, not reflected and never saved: prismatic: slide position; distance: current length (world units)
+    Vec2 reactionForce{0, 0};     // runtime: force the joint applies to hold the bodies together
+    float reactionTorque = 0.0f;  // runtime: torque the joint applies
+    float angle = 0.0f;           // runtime: revolute and weld: current joint angle in degrees
+    float translation = 0.0f;     // runtime: prismatic: slide position; distance: current length (world units)
 };
 
 // Simple 3D physics for arcade games: spheres and oriented boxes (they follow the entity's world rotation), automatic
@@ -1840,9 +1816,8 @@ struct Joint3D {
     float maxMotorTorque = 10.0f;   // N*m the motor may apply
     bool collideConnected = false;  // false: the two joined bodies do not collide with each other
     float damping = 0.0f;           // resistance to the relative turning of the two bodies (1/s); 0 = free
-    float angle = 0.0f;  // runtime, not reflected and never saved: current hinge angle in degrees (read only)
-    bool stalled =
-        false;  // runtime, not reflected and never saved: the motor cannot turn the joint (something blocks it); read only
+    float angle = 0.0f;             // runtime: current hinge angle in degrees (read only)
+    bool stalled = false;           // runtime: the motor cannot turn the joint (something blocks it); read only
 };
 
 // Kinematic capsule that moves and slides: walks along floors, up steps and slopes, stops at walls, pushes dynamic
@@ -1862,9 +1837,8 @@ struct CharacterController3D {
     bool applyWeight = true;         // press on the dynamic body below with mass * gravity (at its feet)
     float mass = 70.0f;              // kg, the weight applied when applyWeight is on
     float pushStrength = 1.0f;       // scale of the speed given to the free dynamic bodies it walks into (0 = none)
-    bool isGrounded =
-        false;  // runtime, not reflected and never saved: standing on walkable ground after the last move (read only)
-    Vec3 groundNormal{0, 1, 0};  // runtime, not reflected and never saved: normal of that ground (read only)
+    bool isGrounded = false;         // runtime: standing on walkable ground after the last move (read only)
+    Vec3 groundNormal{0, 1, 0};      // runtime: normal of that ground (read only)
 };
 
 // A navigation mesh baked from the static 3D colliders inside a box around the entity: walkable cells for path finding
@@ -1880,10 +1854,8 @@ struct NavMesh3D {
     float maxSlope = 45.0f;    // steepest walkable slope, degrees
     bool autoBake = true;      // bake when the scene loads and again when static colliders change
     bool enabled = true;       // false: ignored by nav.find_path
-    std::int32_t walkableCells =
-        0;  // runtime, not reflected and never saved: walkable cells after the last bake (read only)
-    std::int32_t regions =
-        0;  // runtime, not reflected and never saved: separate walkable areas after the last bake (read only)
+    std::int32_t walkableCells = 0;  // runtime: walkable cells after the last bake (read only)
+    std::int32_t regions = 0;        // runtime: separate walkable areas after the last bake (read only)
 };
 
 // An off-mesh link of the NavMesh3D: a jump, a climb, a ladder or a drop that the walkable cells do not join. The link
@@ -1912,10 +1884,9 @@ struct AudioSource {
     float pitch = 1.0f;   // playback rate multiplier
     bool loop = false;
     bool playOnStart = false;  // start when the entity is spawned / scene loads
-    bool playing =
-        false;  // runtime, not reflected and never saved: true while a voice is playing; set true to play, false to stop
-    bool spatial = false;                         // pan/attenuate relative to the AudioListener
-    float range = 800.0f;                         // spatial: distance where volume reaches 0 (world units)
+    bool playing = false;      // runtime: true while a voice is playing; set true to play, false to stop
+    bool spatial = false;      // pan/attenuate relative to the AudioListener
+    float range = 800.0f;      // spatial: distance where volume reaches 0 (world units)
     AudioRolloff rolloff = AudioRolloff::Linear;  // spatial: the fall-off curve between refDistance and range
     float refDistance =
         0.0f;  // spatial: distance up to which the sound is at full volume (0: linear starts at 0, the others use range / 20)
@@ -1966,14 +1937,13 @@ struct MusicPlayer {
     float transitionFade = 0.05f;  // seconds of the equal-power crossfade at a section jump
     float crossfadeBars = 2.0f;    // length of a crossfade to another song, in bars of the outgoing song
     bool playing =
-        false;  // runtime, not reflected and never saved: the song is sounding (or waiting for its quantized start); set true to play, false to stop
-    bool ready = false;  // runtime, not reflected and never saved: the song is rendered or loaded; false while it loads
-    std::string section;   // runtime, not reflected and never saved: the section being played
-    std::int32_t bar = 0;  // runtime, not reflected and never saved: bar of the song being played (1-based)
-    std::int32_t beat =
-        0;  // runtime, not reflected and never saved: beat of the bar (1-based; in 6/8 a beat is a dotted quarter)
-    float tempo = 0.0f;  // runtime, not reflected and never saved: quarter notes per minute of the song being played
-    std::string activeMode;  // runtime, not reflected and never saved: "live" or "stems", what `mode` resolved to
+        false;  // runtime: the song is sounding (or waiting for its quantized start); set true to play, false to stop
+    bool ready = false;      // runtime: the song is rendered or loaded; false while it loads
+    std::string section;     // runtime: the section being played
+    std::int32_t bar = 0;    // runtime: bar of the song being played (1-based)
+    std::int32_t beat = 0;   // runtime: beat of the bar (1-based; in 6/8 a beat is a dotted quarter)
+    float tempo = 0.0f;      // runtime: quarter notes per minute of the song being played
+    std::string activeMode;  // runtime: "live" or "stems", what `mode` resolved to
 };
 
 // The listener for spatial audio (usually on the camera). If none exists,

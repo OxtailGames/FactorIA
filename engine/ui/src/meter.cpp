@@ -24,25 +24,23 @@ float fraction_of(const UiMeter& m) {
     return std::clamp((m.value - lo) / (hi - lo), 0.0f, 1.0f);
 }
 
-// Removes the sign of a "-0" / "-0.00": a number that rounds to zero is not negative.
-void strip_negative_zero(std::string& s) {
-    if (s.empty() || s[0] != '-') return;
-    for (const char ch : s)
-        if (ch >= '1' && ch <= '9') return;
-    s.erase(0, 1);
+// The plain text of `v` with `decimals` digits: rounded like format_number (a tie goes away from zero, 0.125 -> "0.13"), ASCII digits
+// and a "." with no grouping, never "-0". format_number drops a "-0" itself.
+std::string plain_number(double v, int decimals) {
+    double scale = 1;
+    for (int i = 0; i < decimals; ++i) scale *= 10;
+    if (std::fabs(v) * scale < 1e15) v = std::round(v * scale) / scale;
+    std::array<char, 400> buf{};
+    const auto r = std::to_chars(buf.data(), buf.data() + buf.size(), v, std::chars_format::fixed, decimals);
+    std::string s(buf.data(), r.ec == std::errc() ? r.ptr : buf.data());
+    if (s.size() > 1 && s[0] == '-' && std::all_of(s.begin() + 1, s.end(), [](char c) { return c == '0' || c == '.'; }))
+        s.erase(0, 1);
+    return s;
 }
 
 std::string format_counter(const NumberCounter& c, double v, const std::string& language) {
     const int decimals = std::clamp<int>(c.decimals, 0, 9);
-    std::string num;
-    if (c.thousandsSeparator) {
-        num = format_number(v, decimals, language);
-    } else {
-        std::array<char, 400> buf{};
-        const auto r = std::to_chars(buf.data(), buf.data() + buf.size(), v, std::chars_format::fixed, decimals);
-        num.assign(buf.data(), r.ec == std::errc() ? r.ptr : buf.data());
-    }
-    strip_negative_zero(num);
+    const std::string num = c.thousandsSeparator ? format_number(v, decimals, language) : plain_number(v, decimals);
     return c.prefix + num + c.suffix;
 }
 

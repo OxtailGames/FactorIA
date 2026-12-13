@@ -3,6 +3,7 @@
 
 #include <cmath>
 
+#include "fa/core/number_format.h"
 #include "fa/scene/serialize.h"
 #include "fa/ui/ui.h"
 
@@ -217,6 +218,71 @@ TEST_CASE("ui counter: decimals, prefix, suffix, separator and negative numbers"
     c.nc().decimals = 1;
     c.t.frame();
     CHECK(c.text() == "$0.0 pts");
+}
+
+TEST_CASE("ui counter: negative numbers keep their sign in every language and ties round like format_number") {
+    CounterCase c;
+    c.nc().duration = 0.0f;
+    c.nc().thousandsSeparator = true;
+    for (const char* lang : {"ar", "fa", "es", "en"}) {
+        c.t.w.set_language(lang);
+        c.nc().value = -5.0f;
+        c.t.frame();
+        CAPTURE(lang);
+        CHECK(c.text() == format_number(-5.0, 0, lang));
+        CHECK(c.text().rfind("-", 0) == 0);  // the minus is there, whichever digits follow
+    }
+    c.t.w.set_language("");
+    for (const bool grouped : {false, true}) {
+        c.nc().thousandsSeparator = grouped;
+        c.nc().decimals = 2;
+        c.nc().value = 0.125f;  // exact in a float: a tie
+        c.t.frame();
+        CHECK(c.text() == "0.13");
+        c.nc().value = -0.125f;
+        c.t.frame();
+        CHECK(c.text() == "-0.13");
+        c.nc().decimals = 0;
+        c.nc().value = 2.5f;
+        c.t.frame();
+        CHECK(c.text() == "3");
+    }
+}
+
+TEST_CASE("ui meter and counter: an inactive entity does not update") {
+    MeterCase c;
+    c.meter().value = 0.4f;
+    c.t.w.set_active(c.e, false);
+    c.t.frame(20);
+    CHECK(c.meter().shownFill == doctest::Approx(1.0f));  // untouched
+    c.t.w.set_active(c.e, true);
+    c.t.frame();
+    CHECK(c.meter().shownFill == doctest::Approx(0.4f));
+    CounterCase n;
+    n.nc().value = 7;
+    n.t.frame();
+    n.t.w.set_active(n.e, false);
+    n.nc().value = 70;
+    n.t.frame(20);
+    CHECK(n.text() == "7");
+}
+
+TEST_CASE("ui meter and counter: settle_motion finishes the trail and the count") {
+    MeterCase c;
+    Entity n = c.t.w.create("n", "n");
+    c.t.w.add<Text>(n);
+    NumberCounter& nc = c.t.w.add<NumberCounter>(n);
+    nc.duration = 5.0f;
+    c.t.frame();  // first update: shows 0
+    nc.value = 100;
+    c.meter().value = 0.2f;
+    c.t.frame();
+    CHECK(c.meter().shownOther > 0.2f);
+    CHECK(c.t.w.get<Text>(n)->text != "100");
+    c.t.ui.settle_motion(c.t.w);
+    CHECK(c.meter().shownOther == doctest::Approx(0.2f));
+    CHECK(c.meter().shownFill == doctest::Approx(0.2f));
+    CHECK(c.t.w.get<Text>(n)->text == "100");
 }
 
 TEST_CASE("ui counter: reduce motion and a zero duration jump to the target") {

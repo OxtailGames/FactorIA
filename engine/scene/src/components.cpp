@@ -4378,7 +4378,9 @@ static void register_audio_to_ui(TypeRegistry& r) {
             "(it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. "
             "The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored "
             "fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it "
-            "takes the pointer (it blocks clicks to the world below). Default size 240 x 24.",
+            "takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It "
+            "animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same "
+            "picture). A non-finite `value` draws an empty bar. Default size 240 x 24.",
             "UI");
         ui_box_fields(meter)
             .field("value", &UiMeter::value,
@@ -4414,7 +4416,8 @@ static void register_audio_to_ui(TypeRegistry& r) {
         auto counter = r.add<NumberCounter>(
             "NumberCounter",
             "Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and "
-            "the engine writes prefix + the number + suffix into Text.text every frame, from the number it showed "
+            "the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real "
+            "time, also at time.scale 0), from the number it showed "
             "to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a "
             "scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the "
             "middle of a count restarts from the number shown. It works on a screen-space Text and on a "

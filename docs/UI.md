@@ -109,8 +109,11 @@ world.find("hp").set("UiMeter.value", hp);   // a field write is all a script ne
 - `direction` is `leftToRight`, `rightToLeft`, `bottomToTop` or `topToBottom` (the side the fill starts from); a right-to-left
   language mirrors the two horizontal ones unless `mirror` is false.
 - `segments` (more than 1) draws that many equal parts with tick marks in `segmentColor`.
-- The first value shows at once: a scene never animates when it loads. The segment moves linearly on the engine clock (the
-  frame's dt), so the same dt sequence always gives the same picture.
+- The first value shows at once: a scene never animates when it loads. The segment moves linearly on the UI's frame time
+  (real time, so it also moves at `time.scale` 0), and the same dt sequence always gives the same picture. The editor animates it
+  in edit mode too.
+- Like every widget a meter takes the pointer: it hides hover and clicks from a Button under it that has an equal or lower
+  `layer` (give the bar a lower `layer`, or put it away from buttons). A `value` that is NaN or infinite (+inf too) draws an empty bar: write a finite number.
 - Reduce motion ([GAME_FEEL.md](GAME_FEEL.md), "Accessibility"): the segment still shows the change for `trailDelay` seconds,
   then ends at once. Nothing slides.
 - The animation state is not reflected and never saved: a scene saved mid-animation (`scene.save`, the editor) holds the authored
@@ -140,6 +143,10 @@ world.find("score").set("NumberCounter.value", score);   // counts up from the n
   in Spanish). Neither depends on the machine's locale. A number that rounds to zero is written without a minus sign.
 - `value` is a float: whole numbers are exact up to 16,777,216.
 - Reduce motion: the number jumps to `value`.
+- The count runs on the UI's frame time (real time, also at `time.scale` 0): the same dt sequence gives the same numbers. The editor
+  counts in edit mode too. A `value` that is NaN or infinite shows as 0.
+- A prefab instance with a `Text` and a `NumberCounter` saves the shown `Text.text` as an override of the prefab's text; the
+  counter rewrites it every frame, so that override is harmless.
 - Saving: while a count runs `Text.text` holds a half-counted number, but a scene saved then (`scene.save`, the editor) writes the
   final formatted text, so loading it shows the target and the counter never counts from a stale number.
 - It works on a screen-space and on a world-space `Text` (a floating score above a unit): the counters run with the UI update
