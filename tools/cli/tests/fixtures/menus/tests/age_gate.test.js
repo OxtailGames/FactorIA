@@ -6,6 +6,7 @@ import { test, expect, game } from "factoria:test";
 import { world, ui, storage, platform } from "factoria";
 import { MenuStack } from "../scripts/ui/menu_stack.js";
 import { openAgeGate, isUnderAge } from "../scripts/ui/age_gate.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 const pad = game.gamepad(0);
 

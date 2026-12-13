@@ -78,6 +78,11 @@ With the player's reduce-motion setting on ([GAME_FEEL.md](GAME_FEEL.md), "Acces
 `shake` or `pulse` on `appear` or `leave` plays as a fade of at most 0.15 s, and on `hover`, `press`, `focus`, `disabled` and
 `valueChanged` it does nothing, and the element keeps its instant hover, press and disabled look. `fade` is never changed.
 
+### In the menu kit
+
+The kit's `MenuStack` puts a `UiMotion` on its panels and buttons and plays a transition between panels
+([MENUS_HOW.md](menus/MENUS_HOW.md), "Motion and screen transitions").
+
 ### Checking the layout
 
 `ui.check_layout` measures where every transition ends: it finishes the running ones before it reads the rectangles, so a panel that
