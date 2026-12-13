@@ -299,7 +299,7 @@ picking colours by eye and keep the same PNG files.
 ### What changes in a linear scene
 
 - **Colours you pick are converted for you** (they stay sRGB values in the scene file): sprite, shape, tilemap, text and mesh
-  tints, `MeshRenderer.color` and `emissive`, a model's `materialColors`, light and ambient colours, fog, sky and horizon, the
+  tints, `MeshRenderer.color`, `tint` and `emissive`, a model's `materialColors`, light and ambient colours, fog, sky and horizon, the
   camera's clear colour, particle colours, gradient and flash colours. The colours a glTF model carries are already linear and are
   not converted. Alpha is coverage, not light: it is never converted.
 - **Colour textures are read as sRGB:** sprites, tilemaps, particles, text, albedo and emissive maps. The GPU decodes the texels

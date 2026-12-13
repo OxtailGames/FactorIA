@@ -227,6 +227,10 @@ Result<Plan> make_plan(World& world, const std::string& scene, const Options& op
         pm.mesh = mr.mesh.empty() ? std::string("cube") : mr.mesh;
         pm.world = world.world_matrix(e);
         pm.albedo = scene_rgb(mr.color, linear);
+        {  // MeshRenderer.tint multiplies the base colour like `color` (rgb only), as the renderer and the ray tracer do
+            const Vec3 t = scene_rgb(mr.tint, linear);
+            pm.albedo = {pm.albedo.x * t.x, pm.albedo.y * t.y, pm.albedo.z * t.z};
+        }
         pm.albedo = {std::min(pm.albedo.x, 1.0f), std::min(pm.albedo.y, 1.0f), std::min(pm.albedo.z, 1.0f)};
         const float strength = std::isfinite(mr.emissiveStrength) ? std::max(0.0f, mr.emissiveStrength) : 0.0f;
         pm.emissive = scene_rgb(mr.emissive, linear) * strength;

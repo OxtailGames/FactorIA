@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.57](chang
 
 ## Unreleased
 
-- `MeshRenderer.tint`: an RGB color multiplied into the base color per entity that does not split instanced batches (unlike `color`), also in the ray-traced albedo.
+- `MeshRenderer.tint`: an RGB color multiplied into the base color per entity that does not split instanced batches (unlike `color`), also in the ray-traced albedo, lightmap bakes and HLOD merges.
 
 ## 0.58.0
 
