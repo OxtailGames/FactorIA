@@ -1592,6 +1592,20 @@ TEST_CASE("SpriteFx: a hue shift turns the texture's colours about the grey axis
     near(tinted.pixel(160, 90), 0.8f, 0.7f, 0.9f);
 }
 
+// A turn that would take a channel under zero (red by 45 or 60 degrees leaves blue negative) clamps it to zero, so the colour is always
+// in range; the average of r, g and b is the one the turn keeps where nothing is clamped.
+TEST_CASE("SpriteFx: a hue shift of 45 and 60 degrees clamps the channel that would be negative") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    const Image sixty = quad_frame(g, [](SpriteFx& fx) { fx.hueShift = 60.0f; });
+    near(sixty.pixel(144, 74), 2.0f / 3.0f, 2.0f / 3.0f, 0.0f);  // red: blue would be -1/3
+    near(sixty.pixel(176, 74), 0.0f, 2.0f / 3.0f, 2.0f / 3.0f);  // green: red would be -1/3
+    const Image fortyFive = quad_frame(g, [](SpriteFx& fx) { fx.hueShift = 45.0f; });
+    near(fortyFive.pixel(144, 74), 0.805f, 0.506f, 0.0f);  // red: blue would be -0.31
+    near(fortyFive.pixel(176, 74), 0.0f, 0.805f, 0.506f);  // green: red would be -0.31
+}
+
 TEST_CASE("SpriteFx: a palette swap changes the colours near each From, as far as its tolerance and amount say") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

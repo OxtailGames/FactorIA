@@ -225,9 +225,9 @@ void main() {
     color2 = color2_0;
     shape_half = shape_half0;
     shape_rs = shape_rs0;
-    // Only the plain picture modes (0, 5, 6) carry a SpriteFx row, in the vertex's halfH (the second of shape_half0).
+    // Only the picture modes (0, 5, 6) and the glyphs (4) carry a SpriteFx row, in the vertex's halfH (the second of shape_half0).
     float fx_mode = mod(params0.x, 8.0);
-    fa_fx_v = (fx_mode < 0.5 || (fx_mode > 4.5 && fx_mode < 6.5)) ? shape_half0.y : 0.0;
+    fa_fx_v = (fx_mode < 0.5 || (fx_mode > 3.5 && fx_mode < 6.5)) ? shape_half0.y : 0.0;
 }
 @end
 
@@ -410,7 +410,7 @@ vec3 lit_color(vec4 base, float mode) {
     vec3 n = vec3(0.0, 0.0, 1.0);
     bool use_normal = lit.y > 0.5;
     if (use_normal) {
-        vec3 s = fa_tex_fix(texture(sampler2D(normal_tex, smp), fa_fx_p * normal_uv.xy + normal_uv.zw).xyz, xform.z) * 2.0 - 1.0;
+        vec3 s = fa_tex_fix(textureGrad(sampler2D(normal_tex, smp), fa_fx_p * normal_uv.xy + normal_uv.zw, fa_fx_ddx * normal_uv.xy, fa_fx_ddy * normal_uv.xy).xyz, xform.z) * 2.0 - 1.0;
         float a = params.y;
         vec2 t = vec2(cos(a), sin(a));
         vec2 b = vec2(-t.y, t.x) * (mode > 5.5 ? -1.0 : 1.0);
@@ -452,10 +452,10 @@ vec3 lit_color(vec4 base, float mode) {
 // own contribution where the edge faces it. Only the first 16 lights are read, as in the per-pixel path.
 vec3 rim_color(float a0, float mode) {
     vec2 w = fx_rim_uv.xy;
-    float al = texture(sampler2D(tex, smp), fa_fx_p - vec2(w.x, 0.0)).a;
-    float ar = texture(sampler2D(tex, smp), fa_fx_p + vec2(w.x, 0.0)).a;
-    float au = texture(sampler2D(tex, smp), fa_fx_p - vec2(0.0, w.y)).a;
-    float ad = texture(sampler2D(tex, smp), fa_fx_p + vec2(0.0, w.y)).a;
+    float al = textureGrad(sampler2D(tex, smp), fa_fx_p - vec2(w.x, 0.0), fa_fx_ddx, fa_fx_ddy).a;
+    float ar = textureGrad(sampler2D(tex, smp), fa_fx_p + vec2(w.x, 0.0), fa_fx_ddx, fa_fx_ddy).a;
+    float au = textureGrad(sampler2D(tex, smp), fa_fx_p - vec2(0.0, w.y), fa_fx_ddx, fa_fx_ddy).a;
+    float ad = textureGrad(sampler2D(tex, smp), fa_fx_p + vec2(0.0, w.y), fa_fx_ddx, fa_fx_ddy).a;
     float edge = a0 * (1.0 - min(min(al, ar), min(au, ad)));
     // Outward in the picture's (right, up) axes; v runs down.
     vec2 o = vec2(al - ar, ad - au);
@@ -543,6 +543,12 @@ vec4 shape_color() {
 void main() {
     // M105 SpriteFx: the row of this quad (if any) decoded, and the place its picture is read at (distorting effects move it; uv itself
     // otherwise). The texture, the normal map, the rim and the emissive map are read there, so the lights follow the moved picture.
+    // The lit reads (normal map, rim, emissive map) use the derivatives of the undistorted uv (textureGrad), taken here where the flow is
+    // uniform: the distorted fa_fx_p jumps at the blocks of a pixelate and the bands of a glitch, which would pick a wrong mip there.
+    fa_fx_ddx = dFdx(uv);
+    fa_fx_ddy = dFdy(uv);
+    fa_fx_glyph = false;
+    fa_fx_pass = 0;
     if (fa_fx_v > 0.5) { fa_fx_begin(); } else { fa_fx_p = uv; }
     float mode = params.x;
     bool flash = mode > 31.5;
@@ -562,7 +568,12 @@ void main() {
         frag_color = vec4(lit_color(base, mode), base.a);
         if (fx_rim.w > 0.5) { frag_color.rgb += rim_color(base.a, mode); }
     } else if (mode > 3.5) {
-        frag_color = vec4(color.rgb, color.a * texture(sampler2D(tex, smp), uv).r);
+        if (fa_fx_v > 0.5) {   // M105 SpriteFx on Text: the glyph's coverage as a white picture with the effects of its row, painted by the vertex colour
+            vec4 g = fa_fx_picture();
+            frag_color = vec4(fa_fx_recolor(color.rgb) * g.rgb, color.a * g.a);
+        } else {
+            frag_color = vec4(color.rgb, color.a * texture(sampler2D(tex, smp), uv).r);
+        }
     } else {
         float d = length(uv);
         float aa = max(fwidth(d), 1e-4);
@@ -583,7 +594,7 @@ void main() {
     if (fx_emit.w > 0.5) {
         vec3 e = fx_emit.rgb;
         if (fx_emit.w > 1.5) {
-            e *= fa_tex_fix(texture(sampler2D(fx_emissive_tex, smp), fa_fx_p * fx_emit_uv.xy + fx_emit_uv.zw).rgb, fx_emit.w - 2.0);
+            e *= fa_tex_fix(textureGrad(sampler2D(fx_emissive_tex, smp), fa_fx_p * fx_emit_uv.xy + fx_emit_uv.zw, fa_fx_ddx * fx_emit_uv.xy, fa_fx_ddy * fx_emit_uv.xy).rgb, fx_emit.w - 2.0);
         }
         frag_color.rgb += e;
     }

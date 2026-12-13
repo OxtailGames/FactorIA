@@ -2062,7 +2062,7 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
     fr.targetH = targetH;
     fr.dt = dt;
     fr.time = float(world.time());
-    fr.fxTime = fxClock >= 0.0 ? float(fxClock) : fr.time;
+    fr.clock = fxClock >= 0.0 ? fxClock : world.time();  // Renderer::set_fx_clock: the editor's edit view moves SpriteFx on its own clock
     fr.stats = &stats;
     fr.assets = assets.get();
     fr.compute = compute;

@@ -124,6 +124,9 @@ inline bool needs_restream(const QuadItem& it) {
 inline Vertex2D stream_vertex(const QuadItem& it, Vertex2D v, std::uint32_t fxRow) {
     if (fxRow != 0 && (int(v.mode) == kModeTextured || int(v.mode) == kModeLit || int(v.mode) == kModeLit + 1))
         v.halfH = float(fxRow);
+    // A glyph names its own texel of the row (emit_text wrote it relative to the row's first); an item whose row was dropped has none.
+    if (int(v.mode) == kModeGlyph && it.fxTexels != 0)
+        v.halfH = fxRow != 0 && v.halfH != 0.0f ? float(fxRow) + v.halfH : 0.0f;
     if (it.use && it.use->error) v.color = (v.color & 0xFF000000u) | kErrorRgb;
     if (it.lit && (v.mode < float(kModeLit) || v.mode == float(kModeShape))) v.mode += 16.0f;
     if (it.blend == BlendMode::Multiply) v.mode += 8.0f;
@@ -297,7 +300,9 @@ void QuadEmitter::rect(float x0, float y0, float x1, float y1, float u0, float v
 void QuadEmitter::rect_uv(float x0, float y0, float x1, float y1, const Vec2 (&uv)[4]) const {
     auto v = [&](float x, float y, Vec2 t) {
         Vec3 p = xf(x, y);
-        return Vertex2D{p.x, p.y, p.z, t.x, t.y, color, mode, aux};
+        Vertex2D out{p.x, p.y, p.z, t.x, t.y, color, mode, aux};
+        out.halfH = fxRow;
+        return out;
     };
     list.quad(v(x0, y1, uv[0]), v(x0, y0, uv[1]), v(x1, y0, uv[2]), v(x1, y1, uv[3]));
 }

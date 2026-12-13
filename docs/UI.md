@@ -91,6 +91,13 @@ The kit's `MenuStack` puts a `UiMotion` on its panels and buttons and plays a tr
 `ui.check_layout` measures where every transition ends: it finishes the running ones before it reads the rectangles, so a panel that
 slides in from off-screen is not reported as `offscreen`.
 
+## Effects on widgets (SpriteFx)
+
+A `SpriteFx` on a UI entity gives its background, image and label an outline, a flash, a gradient, a shine or any other stackable effect
+(on a `UiMeter`, its bar). Children do not inherit it: put the component on each widget. A Toggle's box, a Slider, a Chart, a Video or
+CameraView picture, a Button's icon and the focus ring ignore it. See "Text and UI" in
+[SHADERS_SPRITES.md](shaders/SHADERS_SPRITES.md).
+
 ## Meters
 
 `UiMeter` is a display-only bar: health, energy, progress, a cooldown. The player cannot drag it (a `Slider` is for that). It is a
