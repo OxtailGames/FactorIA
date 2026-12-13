@@ -348,6 +348,39 @@ TEST_CASE("lod render: skinned characters of two levels are one batch per level,
     g.renderer.clear_asset_cache();
 }
 
+TEST_CASE(
+    "lod render: the far level of a skinned character that is not skinned batches with a static mesh of its own") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    REQUIRE(fs::write_text(
+                "assets/rig_lod.gltf",
+                [] {
+                    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf",
+                                     std::ios::binary);
+                    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                }())
+                .ok());
+    World w;
+    add_camera(w, {0, 1, 12});
+    Entity rig = make(w, "rig", {-1.5f, 0, -20.0f});  // past the distance of its far level: a plain cube
+    auto& m = w.add<MeshRenderer>(rig);
+    m.mesh = "assets/rig_lod.gltf";
+    m.lods = Json::array({Json{{"mesh", "cube"}, {"distance", 20}}});
+    m.unlit = true;
+    auto& a = w.add<Animator>(rig);
+    a.model = "assets/rig_lod.gltf";
+    a.clip = "Bend";
+    Entity stat = make(w, "static", {1.5f, 0, -20.0f});
+    auto& sm = w.add<MeshRenderer>(stat);
+    sm.mesh = "cube";
+    sm.unlit = true;
+    update_animators(w, 0.0f);
+    g.render(w);
+    CHECK(g.renderer.stats().meshes == 2);
+    CHECK(g.renderer.stats().meshBatches == 1);  // the cube level of the character and the static cube are one batch
+    g.renderer.clear_asset_cache();
+}
+
 TEST_CASE("lod render: a split-screen camera picks the level of its own distance") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
