@@ -171,18 +171,24 @@ int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay,
         const auto glyph_rect = [&](float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
             if (fxShared == 0 || !(u1 - u0 > 1e-9f) || !(v1 - v0 > 1e-9f)) {
                 em.fxRow = 0;
+                em.aux = em.halfW = 0.0f;
                 if (fxPass != 1) em.rect(x0, y0, x1, y1, u0, v0, u1, v1);  // nothing is under a glyph that has no frame
                 return;
             }
             const float lo[2] = {u0, v0}, hi[2] = {u1, v1};
             em.fxRow = float(append_sprite_fx_glyph(fxRow, fxGlyphs++, fxPass, lo, hi));
+            // If the row is dropped at the cap, QuadList::flatten blanks the quads of the layers under the glyphs (aux -1) and shrinks the
+            // others back to the glyph's frame (aux, halfW: the share of the grown quad that is margin along u and v).
+            em.aux = fxPass == 1 ? -1.0f : 0.0f;
+            em.halfW = 0.0f;
             const float margin =
                 sprite_fx_margin_px(*motion.fx, (u1 - u0) * atlasPx, (v1 - v0) * atlasPx, motion.reduceMotion);
             if (margin <= 0.0f) {
                 em.rect(x0, y0, x1, y1, u0, v0, u1, v1);
                 return;
             }
-            const float mu = margin / atlasPx;                                   // the margin in uv
+            const float mu = margin / atlasPx;  // the margin in uv
+            if (fxPass != 1) em.aux = mu / ((u1 - u0) + 2.0f * mu), em.halfW = mu / ((v1 - v0) + 2.0f * mu);
             const float sx = (x1 - x0) / (u1 - u0), sy = (y1 - y0) / (v1 - v0);  // local units per uv
             em.rect(x0 - mu * sx, y0 - mu * sy, x1 + mu * sx, y1 + mu * sy, u0 - mu, v0 - mu, u1 + mu, v1 + mu);
         };

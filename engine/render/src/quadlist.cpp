@@ -125,8 +125,11 @@ inline Vertex2D stream_vertex(const QuadItem& it, Vertex2D v, std::uint32_t fxRo
     if (fxRow != 0 && (int(v.mode) == kModeTextured || int(v.mode) == kModeLit || int(v.mode) == kModeLit + 1))
         v.halfH = float(fxRow);
     // A glyph names its own texel of the row (emit_text wrote it relative to the row's first); an item whose row was dropped has none.
-    if (int(v.mode) == kModeGlyph && it.fxTexels != 0)
+    if (int(v.mode) == kModeGlyph && it.fxTexels != 0) {
         v.halfH = fxRow != 0 && v.halfH != 0.0f ? float(fxRow) + v.halfH : 0.0f;
+        // aux and halfW hold what drop_glyph_effects() needs if the row is dropped (emit_text); with a row they mean nothing.
+        if (fxRow != 0) v.aux = v.halfW = 0.0f;
+    }
     if (it.use && it.use->error) v.color = (v.color & 0xFF000000u) | kErrorRgb;
     if (it.lit && (v.mode < float(kModeLit) || v.mode == float(kModeShape))) v.mode += 16.0f;
     if (it.blend == BlendMode::Multiply) v.mode += 8.0f;
@@ -176,6 +179,7 @@ void QuadList::flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batch
         }
     }
     auto fx_row = [&](std::size_t i) { return fxStarts_.empty() ? 0u : fxStarts_[i]; };
+    const std::size_t outBase = out.size();
 
     std::size_t total = 0;
     for (const QuadItem& it : items) total += std::size_t(it.quadCount) * 4;
@@ -219,6 +223,42 @@ void QuadList::flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batch
                 v = stop;
             }
         });
+    }
+
+    // A Text whose row was dropped is drawn with no effects at all: its quads under the glyphs (aux < 0) draw nothing and the quads of
+    // the glyphs, grown by the reach of the effects, go back to their glyph's own frame (aux, halfW: the share of the grown quad that is
+    // margin, along u and along v), so the atlas neighbours the margin would show are not drawn.
+    {
+        std::size_t first = outBase;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const QuadItem& it = items[i];
+            const std::size_t n = std::size_t(it.quadCount) * 4;
+            if (it.fxTexels != 0 && fx_row(i) == 0) {
+                for (std::size_t k = first; k + 4 <= first + n; k += 4) {
+                    Vertex2D* q = out.data() + k;  // top-left, bottom-left, bottom-right, top-right
+                    if (int(q[0].mode) != kModeGlyph) continue;
+                    if (q[0].aux < 0.0f) {
+                        for (int c = 0; c < 4; ++c) q[c].color &= 0x00FFFFFFu;
+                    } else if (q[0].aux > 0.0f || q[0].halfW > 0.0f) {
+                        const Vertex2D tl = q[0], bl = q[1], tr = q[3];
+                        const float fx = q[0].aux, fy = q[0].halfW;
+                        const auto at = [&](float s, float t, Vertex2D& o) {
+                            o.x = tl.x + s * (tr.x - tl.x) + t * (bl.x - tl.x);
+                            o.y = tl.y + s * (tr.y - tl.y) + t * (bl.y - tl.y);
+                            o.z = tl.z + s * (tr.z - tl.z) + t * (bl.z - tl.z);
+                            o.u = tl.u + s * (tr.u - tl.u) + t * (bl.u - tl.u);
+                            o.v = tl.v + s * (tr.v - tl.v) + t * (bl.v - tl.v);
+                        };
+                        at(fx, fy, q[0]);
+                        at(fx, 1.0f - fy, q[1]);
+                        at(1.0f - fx, 1.0f - fy, q[2]);
+                        at(1.0f - fx, fy, q[3]);
+                    }
+                    for (int c = 0; c < 4; ++c) q[c].aux = q[c].halfW = 0.0f;
+                }
+            }
+            first += n;
+        }
     }
 
     if (instOut) {
@@ -302,6 +342,7 @@ void QuadEmitter::rect_uv(float x0, float y0, float x1, float y1, const Vec2 (&u
         Vec3 p = xf(x, y);
         Vertex2D out{p.x, p.y, p.z, t.x, t.y, color, mode, aux};
         out.halfH = fxRow;
+        out.halfW = halfW;
         return out;
     };
     list.quad(v(x0, y1, uv[0]), v(x0, y0, uv[1]), v(x1, y0, uv[2]), v(x1, y1, uv[3]));

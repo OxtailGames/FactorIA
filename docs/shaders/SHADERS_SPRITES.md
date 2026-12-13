@@ -267,7 +267,7 @@ or a tween can animate it (a clip track on `SpriteFx.dissolveAmount`, for one).
 | Palette swap | `paletteAmount`, `paletteTolerance`, `paletteFrom0..3`, `paletteTo0..3` | Up to four pairs: the texture colours within `paletteTolerance` (0..1, sRGB distance, edges soft) of `paletteFromN` become `paletteToN` (`paletteToN.a` scales that pair), `paletteAmount` 0..1 mixes the result in. A pair whose From or To has alpha 0 is unused; each pixel is compared with its original colour, so pairs never chain. |
 | Hologram | `hologramAmount`, `hologramColor`, `hologramLineSize`, `hologramFlicker`, `hologramScroll` | The picture becomes a tinted projection: brightness in `hologramColor`, dark scanlines `hologramLineSize` pixels tall, a flicker of up to `hologramFlicker` and lines crawling `hologramScroll` lines a second. |
 | Gradient fill | `gradientAmount`, `gradientColorA`, `gradientColorB`, `gradientAngle` | The colour is mixed towards a ramp from A to B across the picture along `gradientAngle` degrees (90 = B at the top); alpha is untouched. |
-| Wind sway | `windStrength`, `windSpeed`, `windLean` | The top of the sprite bends sideways by `windLean` pixels plus up to `windStrength` swaying `windSpeed` times a second, in proportion to the square of the height over the base (the bottom stays); positive is towards +x. The phase comes from the x of the entity's origin, 0.02 of a sway per world unit (25 units apart sway in opposite phases), so a row of plants sways as a wave. An entity that moves in x also changes its sway frequency: moving at `v` units a second adds `0.02 * v` sways a second to `windSpeed`. |
+| Wind sway | `windStrength`, `windSpeed`, `windLean` | The top of the sprite bends sideways by `windLean` pixels plus up to `windStrength` swaying `windSpeed` times a second, in proportion to the square of the height over the base (the bottom stays); positive is towards +x. The phase adds 0.02 of a sway per unit of x (25 units apart sway in opposite phases), so a row of plants sways as a wave. The x is: for a sprite or tilemap, the x of the entity's origin in world units; for a UI widget, the x of its rectangle in UI units; for a Text, the x of its matrix after the pixel snapping (the same for every glyph). Whatever moves in x also changes its sway frequency: moving at `v` of those units a second adds `0.02 * v` sways a second to `windSpeed` (a Text moves in the steps of the snapping). |
 
 Lengths (widths, radius, offsets, `noiseScale`) are in **texture pixels**: a sprite drawn at twice its texture size has an outline twice
 as thick on the screen, and a 1 pixel outline of pixel art is one texel wide at any zoom. The effects look only inside the sprite's
@@ -313,10 +313,12 @@ letter, and the dissolve noise differs from letter to letter. Lengths are in pix
 `fontSize` (a glyph raster is made at its screen size). The quad of every glyph grows by the reach of the distortions and of the outer
 effects, so an outline is not cut and a wave or a wobble can move a letter. The per-glyph effects of the markup (colour, offset, rotation,
 shake, see [TEXT_EFFECTS.md](../text/TEXT_EFFECTS.md)) and the reveal combine with the component: they place and colour the glyph, the
-component then draws it. The pictures of a rich text (its inline icons) do not get the Text's effect: they are drawn as they always were, only the glyphs take it. A default Text is white, so the hue shift has nothing to turn (it turns the colour of the markup's runs and of
+component then draws it. A default Text is white, so the hue shift has nothing to turn (it turns the colour of the markup's runs and of
 `Text.color`); a palette swap compares the Text's colour with its From colours. A Text with an outline, glow or shadow draws each glyph twice
 (the layers under all the glyphs first, then the glyphs), so the outline of a letter never covers the one before it; the draw calls do not
 change: a Text with `SpriteFx` batches with the others of its layer and texture, whatever their values.
+
+The pictures of a rich text (its inline icons) do not get the Text's effect: they are drawn as they always were, only the glyphs take it.
 
 **UI.** A `SpriteFx` on a UI entity applies to its own **background and image** (`UiBox`, `Panel`, `Button`, the back of a meter ...,
 colour, texture and 9-slice) and to its **label** (the Button's text and every other widget's text), each with its own frame (the box,

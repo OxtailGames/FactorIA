@@ -147,6 +147,7 @@ struct QuadEmitter {
     bool flipY = false;
     std::uint32_t color = 0xFFFFFFFFu;
     float mode = 0, aux = 0;
+    float halfW = 0;  // Vertex2D::halfW of the quads (a glyph's grown quad: the share of margin along v, see emit_text)
     float fxRow =
         0;  // Vertex2D::halfH of the quads: the glyph's texel of a SpriteFx row (emit_text), relative to the item's row
 

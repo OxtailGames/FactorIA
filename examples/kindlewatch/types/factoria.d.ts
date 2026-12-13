@@ -7657,7 +7657,7 @@ declare module "factoria" {
      */
     gradientAngle: number;
     /**
-     * Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase follows the x of the entity's origin (0.02 of a sway per world unit: plants 25 units apart sway in opposite phases), so a row of plants sways as a wave (an entity moving in x at v units a second adds 0.02 * v sways a second to windSpeed). 0 and windLean 0 = off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all (only windLean stays).
+     * Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase adds 0.02 of a sway per unit of x (25 units apart sway in opposite phases), so a row of plants sways as a wave. The x is the entity's origin in world units for a sprite or tilemap, the widget's rectangle in UI units for a UI widget, and the pixel-snapped matrix for a Text. Whatever moves in x at v of those units a second adds 0.02 * v sways a second to windSpeed. 0 and windLean 0 = off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all (only windLean stays).
      * @since unreleased
      */
     windStrength: number;

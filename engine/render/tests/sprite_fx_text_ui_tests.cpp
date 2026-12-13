@@ -595,6 +595,7 @@ TEST_CASE("SpriteFx on Text: a long Text past the cap of the table is drawn plai
         World w;
         camera(w);
         const Entity e = put_text(w, text, 4, 4, 6);
+        w.get<Text>(e)->color.a = 0.5f;  // a glyph drawn twice would show as a brighter one
         if (outline) {
             SpriteFx& fx = w.add<SpriteFx>(e);  // 400 glyphs x 2 texels x 2 passes: 1600 texels, past the 1023 that fit
             fx.outlineWidth = 1.0f;
@@ -607,8 +608,16 @@ TEST_CASE("SpriteFx on Text: a long Text past the cap of the table is drawn plai
     CHECK(count_where(over, 0, 0, 320, 180, is_reddish) == 0);  // no outline: the Text lost every effect
     const Box p = lit_box(plain), o = lit_box(over);
     REQUIRE(p.any());
-    CHECK(o.n >= p.n * 9 / 10);  // and it is still there, every glyph
-    CHECK(o.n <= p.n * 13 / 10);
+    CHECK(o.n == p.n);  // every glyph, none twice
+    double sumPlain = 0, sumOver = 0;
+    for (int y = 0; y < 180; ++y)
+        for (int x = 0; x < 320; ++x) {
+            const Color a = plain.pixel(x, y), b = over.pixel(x, y);
+            sumPlain += a.r + a.g + a.b;
+            sumOver += b.r + b.g + b.b;
+        }
+    CHECK(sumOver == doctest::Approx(sumPlain).epsilon(0.01));
+    CHECK(diff_images(plain, over, 2.0f / 255.0f).maxError < 0.01);
     render(true);
     CHECK(log.count("Too many things with SpriteFx") == 1);
 }
