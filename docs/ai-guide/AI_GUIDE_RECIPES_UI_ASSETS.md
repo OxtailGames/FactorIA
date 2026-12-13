@@ -355,7 +355,15 @@ Animation runs in the fixed step, so headless tests and replays match (`game.ste
 `hero.animator.state` / `.time`). `import { tween, ease } from "factoria"` moves any number, vector or color over time
 (2D and 3D): `tween(panel.position, { x: 0 }, { duration: 0.4, ease: "backOut" })`, `await tween(...).finished`.
 The model is drawn deformed on the GPU (up to 128 joints per skin; more joints = bind pose plus a warning), shadows included.
-Each animated model is its own draw call, so keep crowds of animated characters modest.
+Animated entities that show the same model (the same mesh file and LOD level, material and `MeshRenderer.color`) are drawn
+together: one draw call per part and pass for all of them, shadows and the depth prepass included, each in its own pose
+(its joints are read from a buffer on every backend). A crowd of one model costs about what one character costs on the
+draw side; what grows is the joints it uploads each frame (48 bytes a joint per character, per camera) and the vertices it
+skins. What does not share a draw: an entity that blends morph targets (`MorphWeights` with weights), one with a baked
+lightmap, one whose custom material reads buffers, entities on another LOD level or mid cross-fade, and models whose skins
+have different joint counts (they are different models in practice). A character past the joints that fit in a camera's
+palette image (1M texels, 349 000 joints, fewer on a GPU with a small texture limit; 3 texels a joint) is drawn in its
+bind pose with one warning: use models with fewer joints before drawing fewer characters.
 
 ### 9.25.2 Building a character in parts, and animating it with commands
 

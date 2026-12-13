@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.58.0",
-  "template": "7277defae64fb0d735fde4788178600ac8bf6eb52fab7cdcdfb838aa3f625125",
+  "template": "9b09e70fe1827575aa806ca5f9a80f7b07c978fa514d3a4ed4fd6d5e16c15463",
   "slang": "glsl430",
   "params": [
     "offset"

@@ -12,7 +12,11 @@
 #include <string>
 #include <vector>
 
+#include <fstream>
+#include <iterator>
+
 #include "fa/core/log.h"
+#include "fa/scene/animation.h"
 #include "renderer_lod.h"
 
 using namespace fa;
@@ -294,6 +298,52 @@ TEST_CASE("lod render: instanced draws split per level, and only a fading entity
     for (int i = 0; i < 4; ++i) g.render(w, dt);
     CHECK(g.renderer.stats().meshes == 4);
     CHECK(g.renderer.stats().meshBatches == 2);  // the cubes and the sphere: a batch per level
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("lod render: skinned characters of two levels are one batch per level, and each is in its own pose") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // Two files of the same rig: the far level is another mesh asset (so another batch) of the same skeleton, played by the same Animator.
+    for (const char* asset : {"assets/rig_near.gltf", "assets/rig_far.gltf"}) {
+        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        REQUIRE(fs::write_text(asset, text).ok());
+    }
+    auto scene = [&](World& w, int nearCount, int farCount) {
+        add_camera(w, {0, 1, 12});
+        int n = 0;
+        for (int i = 0; i < nearCount + farCount; ++i) {
+            const bool far = i >= nearCount;
+            Entity e = make(w, "rig", {float(far ? i - nearCount : i) * 3.0f - 3.0f, 0, far ? -20.0f : 0.0f});
+            auto& m = w.add<MeshRenderer>(e);
+            m.mesh = "assets/rig_near.gltf";
+            m.lods = Json::array({Json{{"mesh", "assets/rig_far.gltf"}, {"distance", 20}}});
+            m.unlit = true;
+            auto& a = w.add<Animator>(e);
+            a.model = "assets/rig_near.gltf";
+            a.clip = n++ % 2 ? "Slide" : "Bend";
+        }
+        update_animators(w, 0.0f);
+        int k = 0;
+        w.each<Animator>([&](Entity, Animator& a) {
+            a.speed = 0.0f;
+            a.time = 0.4f + 0.1f * float(k++ % 4);
+        });
+        update_animators(w, 0.0f);
+    };
+    World one;
+    scene(one, 1, 1);
+    g.render(one);
+    const int pairCalls = g.renderer.stats().drawCalls;
+    CHECK(g.renderer.stats().meshes == 2);
+    CHECK(g.renderer.stats().meshBatches == 2);
+    World many;
+    scene(many, 3, 3);
+    g.render(many);
+    CHECK(g.renderer.stats().meshes == 6);
+    CHECK(g.renderer.stats().meshBatches == 2);  // the three near characters, and the three far ones
+    CHECK(g.renderer.stats().drawCalls == pairCalls);
     g.renderer.clear_asset_cache();
 }
 

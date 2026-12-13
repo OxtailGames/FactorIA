@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -649,12 +650,179 @@ TEST_CASE("3D GPU skinning: bind pose, a clip at a known time, a cross-fade, sha
     Image fade = g.render(w);
     CHECK(diff_images(bend, fade, 4.0f / 255.0f).meanError > 0.002);
     expect_golden(fade, "3d_skinned_crossfade");
-    // Skinned meshes are never instanced together (each has its own palette): two rigs are two batches.
+    // Skinned meshes of one asset are instanced together (each instance carries the base of its own palette): two rigs are one batch, and
+    // one more draw call than none for the second one.
+    const int oneRigCalls = g.renderer.stats().drawCalls;
     add_rig(w, {2, 0, 0}, "Bend");
     update_animators(w, 0.1f);
     g.render(w);
     CHECK(g.renderer.stats().meshes == 3);
-    CHECK(g.renderer.stats().meshBatches == 3);  // the floor and the two rigs
+    CHECK(g.renderer.stats().meshBatches == 2);  // the floor and the two rigs
+    CHECK(g.renderer.stats().drawCalls == oneRigCalls);
+}
+
+namespace {
+void install_data_file(const char* file, const char* asset) {
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/" + file, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(fs::write_text(asset, text).ok());
+}
+// How many of the pixels where `solo` differs from `empty` (the entity, and its shadow) are not what `all` shows: the entity drawn in a
+// batch with the others is the one drawn alone. `covered` is the number of those pixels.
+int pixels_unlike_solo(const Image& all, const Image& solo, const Image& empty, int& covered) {
+    REQUIRE(all.rgba.size() == solo.rgba.size());
+    REQUIRE(all.rgba.size() == empty.rgba.size());
+    int wrong = 0;
+    covered = 0;
+    for (std::size_t i = 0; i < all.rgba.size(); i += 4) {
+        int fromEmpty = 0, fromAll = 0;
+        for (std::size_t c = 0; c < 3; ++c) {
+            fromEmpty = std::max(fromEmpty, std::abs(int(solo.rgba[i + c]) - int(empty.rgba[i + c])));
+            fromAll = std::max(fromAll, std::abs(int(solo.rgba[i + c]) - int(all.rgba[i + c])));
+        }
+        if (fromEmpty <= 3) continue;
+        ++covered;
+        wrong += fromAll > 3 ? 1 : 0;
+    }
+    return wrong;
+}
+struct RigPose {
+    const char* clip;
+    float time;
+};
+// Five characters of one model 4 m apart, each seeked to its own clip time (an animator that does not play: the pose stays), the ones in
+// `which` only. `sun` casts shadows on the floor.
+void build_rig_row(World& w, const std::vector<int>& which, bool shadows) {
+    static const RigPose poses[5] = {{"Bend", 0.3f}, {"Slide", 0.6f}, {"Bend", 0.9f}, {"Bend", 0.0f}, {"Slide", 0.2f}};
+    add_camera(w, {0, 1.5f, 12}, {0, 1, 0});
+    Entity sun = add_light(w, LightType::Directional, {0, 5, 0}, {-55, 25, 0}, 1.0f);
+    w.get<Light>(sun)->castShadows = shadows;
+    add_mesh(w, "plane", {0, -0.01f, 0}, Color::hex(0x909090), {30, 1, 30});
+    std::vector<Entity> rigs;
+    for (int k : which) rigs.push_back(add_rig(w, {-8.0f + 4.0f * float(k), 0, 0}, poses[k].clip));
+    update_animators(w, 0.0f);
+    for (std::size_t i = 0; i < rigs.size(); ++i) {
+        Animator& a = *w.get<Animator>(rigs[i]);
+        a.speed = 0.0f;
+        a.time = poses[which[i]].time;
+    }
+    update_animators(w, 0.0f);  // a seek: the pose is evaluated again
+}
+}  // namespace
+
+TEST_CASE("3D GPU skinning: characters that share a mesh are one batch and one draw call, each in its own pose, shadows "
+          "included") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_data_file("skinned_two_bone.gltf", "assets/rig.gltf");
+    for (const bool shadows : {false, true}) {
+        CAPTURE(shadows);
+        auto draw = [&](const std::vector<int>& which, RenderStats* stats) {
+            World w;
+            build_rig_row(w, which, shadows);
+            Image img = g.render(w);
+            if (stats) *stats = g.renderer.stats();
+            return img;
+        };
+        RenderStats none, solo, all;
+        const Image empty = draw({}, &none);
+        const Image batched = draw({0, 1, 2, 3, 4}, &all);
+        // Five characters, five poses: the floor's batch and ONE batch for them, the same number of draws as for a single character.
+        CHECK(all.meshes == 6);
+        CHECK(all.meshBatches == 2);
+        for (int k = 0; k < 5; ++k) {
+            CAPTURE(k);
+            const Image alone = draw({k}, &solo);
+            CHECK(solo.meshBatches == 2);
+            CHECK(all.drawCalls == solo.drawCalls);
+            int covered = 0;
+            const int wrong = pixels_unlike_solo(batched, alone, empty, covered);
+            CHECK(covered > 40);  // the character is on the picture
+            CHECK(wrong == 0);
+            if (k > 0) CHECK(diff_images(alone, draw({0}, nullptr), 1.0f / 255.0f).meanError > 1e-5);  // the poses differ
+        }
+        if (shadows) {
+            // The shadows are the posed ones: switching them off changes the picture where the characters stand.
+            World w;
+            build_rig_row(w, {0, 1, 2, 3, 4}, false);
+            CHECK(diff_images(batched, g.render(w), 2.0f / 255.0f).meanError > 1e-4);
+        }
+        CHECK(none.meshBatches == 1);
+    }
+}
+
+TEST_CASE("3D GPU skinning: a model of two skins with two Animators keeps each skin's palette offset, and a full image "
+          "places an Animator whole or not at all") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_data_file("skinned_two_skins.gltf", "assets/two_skins.gltf");
+    // "Slide" (STEP) moves the Left column (skin 0) +0.5 m along x and the Right column (skin 1) -0.5 m from t = 0.5 on.
+    // Two entities at x = -3 and x = 3; the first stays in the bind pose, the second is slid; so the columns are at
+    //   first : -4 and -2 (bind),  second : 2.5 (Left, +0.5) and 3.5 (Right, -0.5).
+    auto make_world = [&](World& w, float firstTime, float secondTime) {
+        add_camera(w, {0, 1, 12}, {0, 1, 0});
+        add_light(w, LightType::Directional, {0, 5, 0}, {-55, 25, 0}, 1.0f);
+        Entity e[2];
+        for (int i = 0; i < 2; ++i) {
+            e[i] = make(w, "two skins", {i == 0 ? -3.0f : 3.0f, 0, 0});
+            auto& m = w.add<MeshRenderer>(e[i]);
+            m.mesh = "assets/two_skins.gltf";
+            m.color = Color{1, 0, 0, 1};
+            m.unlit = true;
+            w.add<Animator>(e[i]).clip = "Slide";
+        }
+        update_animators(w, 0.0f);
+        const float times[2] = {firstTime, secondTime};
+        for (int i = 0; i < 2; ++i) {
+            Animator& a = *w.get<Animator>(e[i]);
+            a.speed = 0.0f;
+            a.time = times[i];
+        }
+        update_animators(w, 0.0f);
+    };
+    const float tanHalf = std::tan(radians(30.0f)), pixelsPerMetre = 160.0f / (12.0f * tanHalf * (320.0f / 180.0f));
+    auto red_at = [&](const Image& img, float x) {
+        const Color c = img.pixel(int(std::lround(160.0f + x * pixelsPerMetre)), 90);
+        return c.r > 0.55f && c.g < 0.3f && c.b < 0.3f;
+    };
+    clear_recent_logs();
+    World w;
+    make_world(w, 0.0f, 0.6f);
+    const Image img = g.render(w);
+    CHECK(error_count() == 0);
+    // Both Animators in one batch (and the sky and nothing else): the skin of each part reads its own palette.
+    CHECK(g.renderer.stats().meshes == 2);
+    CHECK(g.renderer.stats().meshBatches == 1);
+    for (const float x : {-4.0f, -2.0f, 2.5f, 3.5f}) {
+        CAPTURE(x);
+        CHECK(red_at(img, x));
+    }
+    for (const float x : {2.0f, 4.0f, -3.0f, 0.0f}) {  // where the second entity's columns would be in the bind pose, and the gaps
+        CAPTURE(x);
+        CHECK_FALSE(red_at(img, x));
+    }
+    // The image holds one row of 1024 texels: an Animator of two skins of 128 joints takes 768, so one fits, and the second is whole in its
+    // bind pose, never one skin posed and one not. Both are slid here (t = 0.6): their columns are at -3.5 and -2.5, and at 2.5 and 3.5.
+    struct Restore {
+        Renderer& r;
+        ~Restore() { RendererTestAccess::set_palette_row_cap(r, fa::render::kPrevPaletteMaxRows); }
+    } restore{g.renderer};
+    RendererTestAccess::set_palette_row_cap(g.renderer, 1);
+    World full;
+    make_world(full, 0.6f, 0.6f);
+    clear_recent_logs();
+    const Image cut = g.render(full);
+    CHECK(g.renderer.stats().meshBatches == 1);
+    // x of the columns of an entity at `at` when slid and in the bind pose
+    auto posed = [&](const Image& i, float at) { return red_at(i, at - 0.5f) && red_at(i, at + 0.5f); };
+    auto bind = [&](const Image& i, float at) { return red_at(i, at - 1.0f) && red_at(i, at + 1.0f); };
+    const bool firstPosed = posed(cut, -3.0f), secondPosed = posed(cut, 3.0f);
+    const bool firstBind = bind(cut, -3.0f), secondBind = bind(cut, 3.0f);
+    CHECK((firstPosed != secondPosed));  // one Animator got its palettes
+    CHECK((firstBind != secondBind));    // the other is in the bind pose, both of its columns
+    CHECK(firstPosed == !firstBind);
+    CHECK(secondPosed == !secondBind);
+    CHECK(error_count() == 0);  // a warning is not an error
 }
 
 TEST_CASE("3D GPU skinning: a skin of 100 and of 128 joints draws the picture of the two-joint rig (M82: the palette "

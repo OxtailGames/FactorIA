@@ -163,7 +163,7 @@ face.weights = [0.8, 0];           // assign the whole array: weights is a copy
 The GPU blends the targets in the vertex stage, with or without a skin (the shape is blended before the joints move it), on every
 backend. Per mesh it blends the targets with the largest weights, at most the preset's `maxActiveMorphTargets` (4, 8 and 16 on Low,
 Medium and High; 64, all of them, on Ultra). A weight that is not a number counts as 0. An entity whose weights are all 0 costs what
-a plain mesh costs; one that blends is drawn on its own (never instanced with others).
+a plain mesh costs; one that blends is drawn on its own: it never shares a draw with another entity (a skinned model that does not blend does, see "Many characters" in docs/ai-guide/AI_GUIDE_RECIPES_UI_ASSETS.md, 9.25.1).
 
 Every pass draws the blended shape: the main pass and subsurface scattering, the shadows it casts, the depth prepass, the thin
 G-buffer, the debug views, the parts whose glTF material has `alphaMode` `MASK` (cut-outs such as eyelashes), and the parts drawn with a
