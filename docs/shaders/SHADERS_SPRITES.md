@@ -234,3 +234,47 @@ void fragment(in QuadInput i, inout QuadSurface s) {
 ```
 
 `fa_target.xy` is one pixel in `screen_uv` units. The pane draws only where the sprite has alpha, so a round `texture` makes a round lens. A camera that moves needs no care: `fa_world_to_uv` follows it.
+
+## Built-in effects (SpriteFx)
+
+Common effects need no material: add the `SpriteFx` component to an entity with a `Sprite` (or a `Tilemap`) and set the ones you
+want. Every effect is off at its default (an amount or a width of 0, a shadow colour with alpha 0), the effects stack, and an entity
+with none active costs nothing: sprites with different `SpriteFx` values still draw in the same batches and draw calls, because the
+values go to a table the shader reads, not into the batch key. Every field is a plain number, colour or vector, so a script, a clip
+or a tween can animate it (a clip track on `SpriteFx.dissolveAmount`, for one).
+
+```json
+{ "Sprite": { "texture": "hero.png", "size": [32, 32] },
+  "SpriteFx": { "outlineWidth": 1, "outlineColor": [0, 0, 0, 1], "shineProgress": 0.4 } }
+```
+
+| Effect | Fields | What it does |
+|---|---|---|
+| Outline | `outlineWidth`, `outlineColor` | A line around the silhouette, `outlineWidth` texture pixels wide. Outside the picture: the quad grows to hold it. |
+| Inner outline | `innerOutlineWidth`, `innerOutlineColor` | A line inside the silhouette along its edge (and along the edge of the frame). |
+| Hit flash | `flashAmount`, `flashColor` | Mixes the colour towards `flashColor`, keeping the alpha. It stacks with `feel.flash` (GAME_FEEL.md), which stays as it is. |
+| Shine | `shineProgress`, `shineWidth`, `shineAngle`, `shineColor` | A band across the picture at `shineAngle` degrees; `shineProgress` 0..1 sweeps it from one side to the other (off at 0 and at 1). |
+| Glow | `glowAmount`, `glowColor`, `glowRadius` | A halo of `glowRadius` pixels around the silhouette, drawn under the picture. |
+| Dissolve | `dissolveAmount`, `dissolveEdgeWidth`, `dissolveEdgeColor`, `noiseScale` | The picture is eaten away by a noise; `dissolveAmount` 0 whole, 1 gone, with an edge of `dissolveEdgeColor`. |
+| Burn | `burnAmount`, `burnAngle`, `burnEdgeWidth`, `burnEdgeColor`, `burnCharColor`, `noiseScale` | A ragged front travelling along `burnAngle`, an edge colour on it and a char colour behind it. |
+| Drop shadow | `shadowColor`, `shadowOffset`, `shadowSoftness` | The silhouette in `shadowColor` moved by `shadowOffset` pixels (y up), under the picture and any outline or glow. |
+
+Lengths (widths, radius, offsets, `noiseScale`) are in **texture pixels**: a sprite drawn at twice its texture size has an outline twice
+as thick on the screen, and a 1 pixel outline of pixel art is one texel wide at any zoom. The effects look only inside the sprite's
+frame (the `Sprite.region`, the tile of a `Tilemap`), so the neighbours of an atlas never bleed into an outline. The noise of the
+dissolve and the burn is the same in every frame and on every machine (a hash of the pixel, no texture).
+
+- **On a custom material.** The effects stack on a sprite with `material`: the material's `fragment()` runs first and the effects work
+  on what it left in `s.color`, before the item's `flash`, the multiply conversion and the fog. A material needs no change.
+- **What grows.** The outer effects (outline, glow, shadow) need room around the picture: a plain sprite rectangle grows by their reach
+  (the quad only, the `Sprite.size` and the collider are untouched). A 9-slice sprite (`slice`), a mesh sprite (`meshColumns`), a skinned
+  sprite, a sprite drawn from buffers (`instances`) and the tiles of a `Tilemap` keep their quad, so their outline, glow and shadow are
+  clipped at its edge: the other effects work as everywhere.
+- **Tilemap.** The effects work per tile (the whole map shares the values), never past the tile's own edge.
+- **Cost.** An outline or a glow reads the texture 24 to 48 times a pixel, a shadow 9, a dissolve or a burn none: keep the glow radius
+  small on many sprites. At most about 4 MiB of effect rows are made a frame (tens of thousands of sprites with
+  two or three effects each); the sprites past the cap are drawn without effects, with one warning in the log.
+- The outline, glow and shadow are multiplied by the alpha of `Sprite.color` and fade out as `dissolveAmount` or `burnAmount` reaches 1.
+- Only `Sprite` and `Tilemap` read the component for now; on any other entity it does nothing.
+
+The design (repository only, not in the binary): [ARCHITECTURE_RENDERING_SPRITEFX.md](../design/ARCHITECTURE_RENDERING_SPRITEFX.md).

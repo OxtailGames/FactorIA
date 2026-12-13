@@ -43,8 +43,8 @@ generated top file with the built-in source modulo the user block; the render te
   sprite; `"pbr"`/`"unlit"` and `doubleSided` mean nothing to a sprite and are ignored.
 - **Tooling.** `generate_material_shader` sets `GeneratedShader::kind`, includes `quad_common.glsl`, defines
   `FA_MATERIAL` (and `FA_HAS_VERTEX`) and lists the programs `quad`, `quad_plain`; the cache key, the twin's `template`
-  and the compile all use the hash of the kind (the sprite one covers `color_space.glsl`, `light_cookie.glsl`, `light_shadow.glsl` and
-  `quad_common.glsl`). The error hints name `fragment()`, `QuadInput` and its fields. Export writes
+  and the compile all use the hash of the kind (the sprite one covers `color_space.glsl`, `light_cookie.glsl`, `light_shadow.glsl`,
+  `quad_common.glsl` and `quad_fx.glsl`). The error hints name `fragment()`, `QuadInput` and its fields. Export writes
   `<name>.material.json.<dialect>.shader` as for any kind.
 - **Names.** The unprefixed names of the 2D program (vertex inputs, varyings, textures, samplers, uniform blocks and their
   members, helper functions) share one flat namespace with the params, so `parse_material` refuses a sprite param or texture

@@ -21,6 +21,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [SpringBones2D](components/2d.md#springbones2d): Secondary motion for a chain of Bone2D entities (docs/ANIMATION.md, "Bones and IK"): a tail, a scarf, hair or an antenna swings after the character without a clip. _Since 0.48.0._
 - [Sprite](components/2d.md#sprite): Draws a textured (or solid color) quad.
 - [SpriteAnimator](components/2d.md#spriteanimator): Flipbook animation over a grid sprite sheet.
+- [SpriteFx](components/2d.md#spritefx): Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn and drop shadow, all in the one pass the sprite is drawn in (no extra draw call, no render target). _Not released yet._
 - [SpriteSkin](components/2d.md#spriteskin): Deforms the Sprite on the same entity with bones (docs/ANIMATION.md, "Bones and IK"): each vertex of the sprite's 2D mesh follows up to 4 bones, so one picture bends at an elbow or a tail without cutting it in pieces. _Since 0.7.0._
 - [Text](components/2d.md#text): Draws a string with a TrueType font (or the built-in font).
 - [Tilemap](components/2d.md#tilemap): A grid of tiles drawn from a tileset texture; tile index -1 is empty.

@@ -43,17 +43,20 @@ void QuadList::append(QuadList& part) {
     const std::uint32_t base = std::uint32_t(raw.size());
     const std::uint32_t instBase = std::uint32_t(inst.size());
     const std::uint32_t fxBase = std::uint32_t(effects.size());
+    const std::uint32_t spriteFxBase = std::uint32_t(spriteFx.size() / 4);
     items.reserve(items.size() + part.items.size());
     for (QuadItem it : part.items) {
         it.firstVert += base;
         it.instFirst += instBase;
         if (it.effect) it.effect += fxBase;
+        if (it.fxTexels) it.fxFirst += spriteFxBase;
         it.seq = seq_++;  // the part's items keep their order among themselves and come after this list's
         items.push_back(it);
     }
     raw.insert(raw.end(), part.raw.begin(), part.raw.end());
     inst.insert(inst.end(), part.inst.begin(), part.inst.end());
     effects.insert(effects.end(), part.effects.begin(), part.effects.end());
+    spriteFx.insert(spriteFx.end(), part.spriteFx.begin(), part.spriteFx.end());
     part.clear();
 }
 
@@ -79,6 +82,11 @@ std::size_t QuadList::append_items(const QuadList& src, std::size_t firstItem, s
         if (it.effect) {  // the item's effect is copied along
             effects.push_back(src.effects[it.effect - 1]);
             it.effect = std::uint32_t(effects.size());
+        }
+        if (it.fxTexels) {  // and its SpriteFx row
+            const float* row = src.spriteFx.data() + std::size_t(it.fxFirst) * 4;
+            it.fxFirst = std::uint32_t(spriteFx.size() / 4);
+            spriteFx.insert(spriteFx.end(), row, row + std::size_t(it.fxTexels) * 4);
         }
         items.push_back(it);
     }
@@ -109,10 +117,13 @@ constexpr std::size_t kCopyGrain = 8192;
 constexpr std::uint32_t kErrorRgb = 0x00FF00FFu;  // 0xAABBGGRR: red and blue
 
 inline bool needs_restream(const QuadItem& it) {
-    return it.lit || it.blend == BlendMode::Multiply || it.flash != 0 || (it.use && it.use->error);
+    return it.lit || it.blend == BlendMode::Multiply || it.flash != 0 || (it.use && it.use->error) || it.fxTexels != 0;
 }
 
-inline Vertex2D stream_vertex(const QuadItem& it, Vertex2D v) {
+// `fxRow`: the first texel of the item's SpriteFx row in the table of the frame (0 = none), written to the quads of the modes that read it.
+inline Vertex2D stream_vertex(const QuadItem& it, Vertex2D v, std::uint32_t fxRow) {
+    if (fxRow != 0 && (int(v.mode) == kModeTextured || int(v.mode) == kModeLit || int(v.mode) == kModeLit + 1))
+        v.halfH = float(fxRow);
     if (it.use && it.use->error) v.color = (v.color & 0xFF000000u) | kErrorRgb;
     if (it.lit && (v.mode < float(kModeLit) || v.mode == float(kModeShape))) v.mode += 16.0f;
     if (it.blend == BlendMode::Multiply) v.mode += 8.0f;
@@ -129,7 +140,7 @@ inline Vertex2D stream_vertex(const QuadItem& it, Vertex2D v) {
 }  // namespace
 
 void QuadList::flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batches, std::vector<float>* instOut,
-                       std::vector<float>* motionOut) {
+                       std::vector<float>* motionOut, SpriteFxStream* fxOut) {
     // seq is unique within a list and a NaN secondary key counts as +infinity (order_float), so the order is total:
     // any correct sort gives this one.
     rjobs::stable_sort(
@@ -142,17 +153,40 @@ void QuadList::flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batch
         },
         kParallelSortItems, kSortGrain);
 
+    // The SpriteFx rows of the items, into the table of the frame, in item order: the index of each in fxStarts_. A row past the cap is
+    // dropped (its item draws without effects), the rest keep theirs: the same rows are dropped whatever the thread count.
+    fxStarts_.clear();
+    if (fxOut) {
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const QuadItem& it = items[i];
+            if (it.fxTexels == 0) continue;
+            if (fxStarts_.empty()) fxStarts_.assign(items.size(), 0);
+            if (fxOut->texels.empty()) fxOut->texels.assign(4, 0.0f);  // texel 0: no row
+            const std::size_t at = fxOut->texels.size() / 4;
+            if (at + it.fxTexels > fxOut->capTexels) {
+                fxOut->clipped = true;
+                continue;
+            }
+            const float* row = spriteFx.data() + std::size_t(it.fxFirst) * 4;
+            fxOut->texels.insert(fxOut->texels.end(), row, row + std::size_t(it.fxTexels) * 4);
+            fxStarts_[i] = std::uint32_t(at);
+        }
+    }
+    auto fx_row = [&](std::size_t i) { return fxStarts_.empty() ? 0u : fxStarts_[i]; };
+
     std::size_t total = 0;
     for (const QuadItem& it : items) total += std::size_t(it.quadCount) * 4;
     const std::size_t base = out.size();
     const rjobs::Split copySplit = rjobs::split(total, kCopyGrain, kParallelCopyVerts);
     if (copySplit.chunks <= 1) {
         // One chunk (a small list, or no worker): appended in order, nothing else allocated.
-        for (const QuadItem& it : items) {
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const QuadItem& it = items[i];
             const Vertex2D* src = raw.data() + it.firstVert;
             const std::size_t n = std::size_t(it.quadCount) * 4;
             if (needs_restream(it)) {
-                for (std::size_t k = 0; k < n; ++k) out.push_back(stream_vertex(it, src[k]));
+                const std::uint32_t row = fx_row(i);
+                for (std::size_t k = 0; k < n; ++k) out.push_back(stream_vertex(it, src[k], row));
             } else {
                 out.insert(out.end(), src, src + n);
             }
@@ -174,7 +208,8 @@ void QuadList::flatten(std::vector<Vertex2D>& out, std::vector<QuadBatch>& batch
                 const Vertex2D* src = raw.data() + it.firstVert + (v - offsets_[i]);
                 Vertex2D* dst = out.data() + base + v;
                 if (needs_restream(it)) {
-                    for (std::size_t k = 0, n = stop - v; k < n; ++k) dst[k] = stream_vertex(it, src[k]);
+                    const std::uint32_t row = fx_row(i);
+                    for (std::size_t k = 0, n = stop - v; k < n; ++k) dst[k] = stream_vertex(it, src[k], row);
                 } else {
                     std::copy(src, src + (stop - v), dst);
                 }

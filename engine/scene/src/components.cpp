@@ -782,6 +782,137 @@ static void register_core_and_2d(TypeRegistry& r) {
             "Nothing changes without a temporal effect.")
         .range(-1, 1);
 
+    r.add<SpriteFx>("SpriteFx",
+                    "Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same "
+                    "entity: outer and inner outline, "
+                    "hit flash, shine sweep, glow, dissolve, burn and drop shadow, all in the one pass the sprite is "
+                    "drawn in (no extra draw "
+                    "call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a "
+                    "script animates it; "
+                    "an effect is active only while its amount or width is above 0 (see each field), so a fresh "
+                    "component at its defaults "
+                    "draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they "
+                    "compose in a fixed order "
+                    "(dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, "
+                    "and the shadow, glow "
+                    "and outer outline are drawn under it). The values are per entity and do not split batches: 50 "
+                    "sprites with different "
+                    "effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region "
+                    "(1 = one pixel of its "
+                    "image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), "
+                    "directions in degrees "
+                    "in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer "
+                    "effects (outlineWidth, "
+                    "glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a "
+                    "Sprite with a 9-slice, a "
+                    "mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the "
+                    "quad's edge. They also "
+                    "work with a custom sprite material (the effects run after the material's fragment()). A Tilemap "
+                    "applies the effects "
+                    "to each tile on its own (the noise of dissolve and burn differs from tile to tile). Not drawn on "
+                    "Text or UI widgets "
+                    "(part 2 of the effects family covers them).",
+                    "2D")
+        .field("outlineWidth", &SpriteFx::outlineWidth,
+               "Outer outline: width in texture pixels of a line drawn around the silhouette of the picture (where its "
+               "alpha is "
+               "above 0), outside it. 0 = no outline. At most 64. Needs the margin around the quad (see the "
+               "component's doc).")
+        .range(0, 64)
+        .field("outlineColor", &SpriteFx::outlineColor,
+               "Colour of the outer outline; its alpha is the outline's opacity. Accepts [r,g,b,a], \"#rrggbb\" or a "
+               "name.")
+        .field("innerOutlineWidth", &SpriteFx::innerOutlineWidth,
+               "Inner outline: width in texture pixels of a line inside the silhouette, along its edge and along the "
+               "edge of the "
+               "sprite's region (a sprite whose image fills the region gets a border). 0 = none. At most 64.")
+        .range(0, 64)
+        .field("innerOutlineColor", &SpriteFx::innerOutlineColor,
+               "Colour of the inner outline; its alpha is the line's opacity.")
+        .field("flashAmount", &SpriteFx::flashAmount,
+               "Hit flash: how far the colour of every pixel moves towards flashColor, 0 (none) to 1 (flat "
+               "flashColor); the alpha "
+               "of the picture is kept. Separate from the `flash` of the game-feel helpers, and the two stack.")
+        .range(0, 1)
+        .field("flashColor", &SpriteFx::flashColor,
+               "Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash).")
+        .field("shineProgress", &SpriteFx::shineProgress,
+               "Shine: where the bright band is on its sweep across the picture, 0 (just before the first edge) to 1 "
+               "(just past "
+               "the last). The shine is drawn only while this is strictly between 0 and 1, so animate it from 0 to 1 "
+               "for one "
+               "sweep and the value 0 (default) draws nothing.")
+        .range(0, 1)
+        .field("shineWidth", &SpriteFx::shineWidth,
+               "Shine: width of the band as a fraction of the picture along the sweep, 0 to 1. 0 = no shine.")
+        .range(0, 1)
+        .field("shineAngle", &SpriteFx::shineAngle,
+               "Shine: direction the band travels, in degrees in the sprite's own axes (0 = to the right, 90 = "
+               "upwards); the band "
+               "is perpendicular to it.")
+        .field("shineColor", &SpriteFx::shineColor,
+               "Shine: colour of the band; its alpha is the strength at the middle of the band (the colour moves "
+               "towards it by "
+               "that much).")
+        .field("glowAmount", &SpriteFx::glowAmount,
+               "Glow: brightness of a soft halo around the silhouette, 0 (none) to 1 (full colour at the edge). Needs "
+               "the margin "
+               "around the quad (see the component's doc).")
+        .range(0, 1)
+        .field("glowColor", &SpriteFx::glowColor, "Glow colour; its alpha multiplies the amount.")
+        .field("glowRadius", &SpriteFx::glowRadius,
+               "Glow: how far the halo reaches from the silhouette, in texture pixels. At most 64.")
+        .range(0, 64)
+        .field("dissolveAmount", &SpriteFx::dissolveAmount,
+               "Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the "
+               "order of a "
+               "fixed noise pattern that follows the sprite (same every frame and on every machine). The outline, glow "
+               "and "
+               "shadow fade out with it.")
+        .range(0, 1)
+        .field("dissolveEdgeWidth", &SpriteFx::dissolveEdgeWidth,
+               "Dissolve: width of the coloured edge that burns along the pixels about to vanish, as a share of the "
+               "noise range "
+               "(0 = no edge, 0.1 default, up to 1).")
+        .range(0, 1)
+        .field("dissolveEdgeColor", &SpriteFx::dissolveEdgeColor,
+               "Dissolve: colour of that edge; its alpha is the edge's opacity.")
+        .field("burnAmount", &SpriteFx::burnAmount,
+               "Burn: how far the burning front has travelled across the picture along burnAngle, 0 (not started) to 1 "
+               "(all "
+               "burnt away). The front is ragged by a fixed noise pattern; behind it nothing is left, at it a glowing "
+               "edge shows "
+               "and ahead of it the picture chars. The outline, glow and shadow fade out with it.")
+        .range(0, 1)
+        .field("burnEdgeWidth", &SpriteFx::burnEdgeWidth,
+               "Burn: width of the glowing edge as a fraction of the picture along the front (0 = no edge). The "
+               "charred zone ahead "
+               "of it is twice as wide.")
+        .range(0, 1)
+        .field(
+            "burnAngle", &SpriteFx::burnAngle,
+            "Burn: direction the front travels, in degrees in the sprite's own axes (90 = upwards, 0 = to the right).")
+        .field("burnEdgeColor", &SpriteFx::burnEdgeColor,
+               "Burn: colour of the glowing edge; its alpha is the edge's opacity.")
+        .field("burnCharColor", &SpriteFx::burnCharColor,
+               "Burn: colour the picture turns to ahead of the front (charred); its alpha is how strongly.")
+        .field("noiseScale", &SpriteFx::noiseScale,
+               "Size of one cell of the noise pattern of dissolve and burn, in texture pixels (1 = grainy, 8 = "
+               "blotchy). At least "
+               "0.5.")
+        .range(0.5, 64)
+        .field("shadowColor", &SpriteFx::shadowColor,
+               "Drop shadow: colour of the silhouette copy drawn under the picture; its alpha is the shadow's opacity "
+               "and 0 "
+               "(default) = no shadow. Needs the margin around the quad (see the component's doc).")
+        .field("shadowOffset", &SpriteFx::shadowOffset,
+               "Drop shadow: [x, y] distance of the shadow from the picture in texture pixels, in the sprite's own "
+               "axes (+x right, "
+               "+y up), so the default [2, -2] drops it down and to the right. At most 64 on each axis.")
+        .field("shadowSoftness", &SpriteFx::shadowSoftness,
+               "Drop shadow: how far its edge is blurred, in texture pixels (0 = sharp). At most 16.")
+        .range(0, 16);
+
     r.add<Tint>(
          "Tint",
          "Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, "

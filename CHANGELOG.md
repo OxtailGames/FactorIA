@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.58](chang
 
 ## Unreleased
 
+- Stackable 2D effects, part 1: the `SpriteFx` component gives a `Sprite` or a `Tilemap` an outline, an inner outline, a hit flash, a shine sweep, a glow, a dissolve and a burn with edge colours, and a drop shadow, in one pass, stacked on any sprite material, with every number animatable from scripts and clips. Sprites with different effects still draw in the same batches (docs/shaders/SHADERS_SPRITES.md, "Built-in effects (SpriteFx)").
 - Rich text effect tags: `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` (each closable, nestable, with optional numeric parameters) animate the glyphs of a `Text` with `markup: true` (docs/TEXT.md, "Character effects").
 
 ## 0.59.0

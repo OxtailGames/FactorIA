@@ -208,6 +208,49 @@ struct Sprite {
         -1.0f;  // -1 = by blend (Additive 1, others 0); 0..1 (M76): trusted over the history of the temporal antialiasing / upscaler
 };
 
+// Stackable effects of the engine's own sprite shader (M105): outline, hit flash, shine, glow, dissolve, burn, drop shadow. On the same
+// entity as a Sprite or a Tilemap. Every field is a flat float, colour or vector (so a clip, a tween or a script animates it), and an
+// effect is active only while its amount / width is above 0 (shadowColor: its alpha, shineProgress: strictly between 0 and 1): a
+// component at its defaults costs nothing. The renderer packs the active effects of an entity into a per-frame table (the
+// renderer's sprite_fx.h), so entities with different values still share their batches. Part 2 of the family (glitch, colour split,
+// wave, wobble, pixelate, hue and palette swap, hologram, gradient, wind) adds its fields after these.
+struct SpriteFx {
+    // Outer outline: a line around the picture's silhouette, `outlineWidth` texture pixels wide.
+    float outlineWidth = 0.0f;
+    Color outlineColor{0, 0, 0, 1};
+    // Inner outline: a line inside the silhouette, along its edge (and along the edge of the frame).
+    float innerOutlineWidth = 0.0f;
+    Color innerOutlineColor{1, 1, 1, 1};
+    // Hit flash: the picture's colour moves towards flashColor by flashAmount, its alpha is kept.
+    float flashAmount = 0.0f;
+    Color flashColor{1, 1, 1, 1};
+    // Shine: a bright band that sweeps across the picture as shineProgress goes from 0 to 1.
+    float shineProgress = 0.0f;
+    float shineWidth = 0.25f;
+    float shineAngle = 30.0f;
+    Color shineColor{1, 1, 1, 0.8f};
+    // Glow: a soft halo around the silhouette.
+    float glowAmount = 0.0f;
+    Color glowColor{1, 0.9f, 0.4f, 1};
+    float glowRadius = 4.0f;
+    // Dissolve: noise-driven disappearance, with a coloured edge.
+    float dissolveAmount = 0.0f;
+    float dissolveEdgeWidth = 0.1f;
+    Color dissolveEdgeColor{1, 0.5f, 0.1f, 1};
+    // Burn: a front that eats the picture along burnAngle, a glowing edge and a charred zone ahead of it.
+    float burnAmount = 0.0f;
+    float burnEdgeWidth = 0.08f;
+    float burnAngle = 90.0f;
+    Color burnEdgeColor{1, 0.45f, 0.05f, 1};
+    Color burnCharColor{0.05f, 0.03f, 0.02f, 1};
+    // Size of one cell of the noise of dissolve and burn, in texture pixels.
+    float noiseScale = 4.0f;
+    // Drop shadow: the silhouette, moved by shadowOffset texture pixels and tinted with shadowColor, under the picture.
+    Color shadowColor{0, 0, 0, 0};
+    Vec2 shadowOffset{2, -2};
+    float shadowSoftness = 1.0f;
+};
+
 // How a SpriteAnimator walks its frames: forward (first to last), reverse (last to first), pingpong (first to last and back).
 enum class SpriteAnimMode : std::int32_t { Forward, Reverse, PingPong };
 enum class SpriteLoopMode : std::int32_t { Inherit, Loop, Once };

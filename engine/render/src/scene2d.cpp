@@ -17,6 +17,7 @@
 #include "render_scene.h"
 #include "scene2d.h"
 #include "sprite_buffer_draw.h"
+#include "sprite_fx.h"
 #include "water2d.h"
 
 namespace fa::render {
@@ -498,6 +499,34 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     const bool buffered = prep.instances > 0;
     if (buffered) list.set_buffer_draw(prep.instances);
     if (const auto flash = inherited_flash(world, f, e)) list.set_flash(pack_color(*flash));
+    // SpriteFx (M105): the row of the active effects, over the frame of the picture the sprite shows. A plain rectangle grows by the
+    // reach of the outer effects (outline, glow, shadow); the other shapes (9-slice, mesh, skin, buffers) keep their quad and clip them.
+    float fxPadX = 0.0f, fxPadY = 0.0f;  // world units around the plain rectangle
+    if (const SpriteFx* sfx = world.get<SpriteFx>(e)) {
+        if (sprite_fx_mask(*sfx) != 0) {
+            SpriteFxFrame frame;
+            const bool textured = !s.texture.empty();
+            const Vec2 lo = textured ? tex->uv(r.x, r.y) : Vec2{0.0f, 0.0f};
+            const Vec2 hi = textured ? tex->uv(r.x + r.w, r.y + r.h) : Vec2{1.0f, 1.0f};
+            const float pxW = textured ? r.w : std::max(std::abs(size.x), 1e-3f);
+            const float pxH = textured ? r.h : std::max(std::abs(size.y), 1e-3f);
+            frame.lo[0] = lo.x;
+            frame.lo[1] = lo.y;
+            frame.hi[0] = hi.x;
+            frame.hi[1] = hi.y;
+            frame.uvPerPx[0] = std::abs(hi.x - lo.x) / pxW;
+            frame.uvPerPx[1] = std::abs(hi.y - lo.y) / pxH;
+            frame.flipX = s.flipX;
+            frame.flipY = s.flipY;
+            std::vector<float> row;
+            if (const int n = pack_sprite_fx(*sfx, frame, row)) {
+                list.set_sprite_fx(row.data(), n);
+                const float margin = sprite_fx_margin_px(*sfx);
+                fxPadX = margin * std::abs(size.x) / pxW;
+                fxPadY = margin * std::abs(size.y) / pxH;
+            }
+        }
+    }
     const bool nine =
         !buffered && !s.texture.empty() && (s.slice.x > 0 || s.slice.y > 0 || s.slice.z > 0 || s.slice.w > 0);
     const Vec2 spritePivot = prep.pivot;
@@ -611,6 +640,14 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
         }
         if (s.flipX) std::swap(u0, u1);
         if (s.flipY) std::swap(v0, v1);
+        if (fxPadX > 0.0f || fxPadY > 0.0f) {
+            // Room for the outer effects: the rectangle grows and the uvs go on linearly past the frame (the shader masks what is
+            // outside it, so what the neighbours of an atlas hold is never drawn).
+            const float w = bx1 - bx0, h = by1 - by0;
+            const float du = (u1 - u0) * fxPadX / w, dv = (v1 - v0) * fxPadY / h;
+            em.rect(bx0 - fxPadX, by0 - fxPadY, bx1 + fxPadX, by1 + fxPadY, u0 - du, v0 - dv, u1 + du, v1 + dv);
+            return;
+        }
         em.rect(bx0, by0, bx1, by1, u0, v0, u1, v1);
     };
 
@@ -836,6 +873,21 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
         list.set_material(assets.sprite_material(tm.material, tm.materialParams));
         list.set_motion_source(e.bits(), m);  // M76-P1d: a map moved by its Transform has its own velocity
         float texW = float(std::max(1, tex->width)), texH = float(std::max(1, tex->height));
+        if (const SpriteFx* sfx = world.get<SpriteFx>(e)) {
+            // SpriteFx on a map: the effects work on each tile (its cell of the tileset), never past the tile's edge.
+            SpriteFxFrame frame;
+            frame.grid = true;
+            frame.origin[0] = float(tm.margin) / texW;
+            frame.origin[1] = float(tm.margin) / texH;
+            frame.stride[0] = (tw + float(tm.spacing)) / texW;
+            frame.stride[1] = (th + float(tm.spacing)) / texH;
+            frame.size[0] = tw / texW;
+            frame.size[1] = th / texH;
+            frame.uvPerPx[0] = 1.0f / texW;
+            frame.uvPerPx[1] = 1.0f / texH;
+            std::vector<float> row;
+            if (const int n = pack_sprite_fx(*sfx, frame, row)) list.set_sprite_fx(row.data(), n);
+        }
         bool cull = !f.cam.perspective;
         Rect view = f.cam.visible;
         view.x -= 1;

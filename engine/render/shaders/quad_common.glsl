@@ -107,6 +107,7 @@ flat out vec4 fa_inst_v1;
 flat out vec4 fa_inst_v2;
 #endif
 #endif
+flat out float fa_fx_v;   // M105: the first texel of the SpriteFx row of this quad in fa_fx_tex (quad_fx.glsl), 0 = none
 @end
 
 @block fa_inst_in
@@ -125,11 +126,13 @@ flat in vec4 fa_inst_v1;
 flat in vec4 fa_inst_v2;
 #endif
 #endif
+flat in float fa_fx_v;
 @end
 
 @include light_shadow.glsl
 @include light_cookie.glsl
 @include color_space.glsl
+@include quad_fx.glsl
 
 @vs vs
 layout(binding=0) uniform vs_params {
@@ -219,6 +222,9 @@ void main() {
     color2 = color2_0;
     shape_half = shape_half0;
     shape_rs = shape_rs0;
+    // Only the plain picture modes (0, 5, 6) carry a SpriteFx row, in the vertex's halfH (the second of shape_half0).
+    float fx_mode = mod(params0.x, 8.0);
+    fa_fx_v = (fx_mode < 0.5 || (fx_mode > 4.5 && fx_mode < 6.5)) ? shape_half0.y : 0.0;
 }
 @end
 
@@ -354,7 +360,7 @@ layout(binding=13) uniform texture2D fx_cookie_tex;     // M74: the cookie atlas
 layout(binding=14) uniform texture2D fx_gi_tex;         // M74-P3b: the irradiance of the GI cascades (a 1x1 white image without them)
 layout(binding=15) uniform texture2D fa_scene_tex; // fa_scene_color(): the picture drawn so far (declared by the program only when the snippet calls it)
 // Fragment-stage texture views of `fs` at most: tex, normal_tex, light_tex, shadow_tex (4) + a sprite material's own textures (4,
-// kMaxMaterialTextures) + fx_emissive_tex, fx_cookie_tex, fx_gi_tex, fa_scene_tex (4) = 12, under the 16 GLES3 / WebGL2 guarantee (the
+// kMaxMaterialTextures) + fx_emissive_tex, fx_cookie_tex, fx_gi_tex, fa_scene_tex, fa_fx_tex (5) = 13, under the 16 GLES3 / WebGL2 guarantee (the
 // vertex copies of the material's textures, views 8-11, belong to the vertex stage). fs_plain declares fewer.
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform sampler light_smp;      // bilinear: the light buffer may be smaller than the target
@@ -378,6 +384,7 @@ out vec4 frag_color;
 @include_block color_space
 
 @include_block fa_quad_fs_common
+@include_block fa_fx_code
 
 // The cookie of light i at the world offset `d` (world - light) of a point light: 1 without one.
 float cookie_att(int i, vec2 d) {
@@ -582,6 +589,7 @@ void main() {
     fa_inst_load();
     fragment(fa_in, fa_surf);
     frag_color = fa_surf.color;
+    if (fa_fx_v > 0.5) { frag_color = fa_fx_apply(frag_color); }   // M105 SpriteFx: stacks on whatever the material made
     if (flash) frag_color.rgb = mix(frag_color.rgb, scene_rgb(color2.rgb), color2.a);
     if (mul) frag_color = vec4(mix(vec3(1.0), frag_color.rgb, frag_color.a), 1.0);
     if (fog_col.w > 0.0 || fog_b.y > 0.0) {
