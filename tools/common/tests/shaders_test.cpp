@@ -3489,6 +3489,11 @@ TEST_CASE("full material: the file is checked without a compiler, each problem a
             unknown = unknown || i.message.find("is not a name a full shader may use") != std::string::npos;
         CHECK_FALSE(unknown);
     }
+    // M115.1: fa_inst_tint (the instance tint, vertex stage) is a documented name; its neighbour typo is not
+    const std::string tinted = replace_in(kFullShader, "v_normal = fa_normal;", "v_normal = fa_normal * fa_inst_tint;");
+    for (const ShaderIssue& i : errors_of(tinted)) INFO(i.message);
+    CHECK(errors_of(tinted).empty());
+    CHECK(has(errors_of(replace_in(tinted, "fa_inst_tint", "fa_inst_tin")), 10, "did you mean `fa_inst_tint`?"));
     // FA_PASS_<NAME> of a pass the material declares is a define; of a pass it does not, a typo
     for (const ShaderIssue& i :
          errors_of(replace_in(kFullShader, "#ifdef FA_PASS_OUTLINE\n    p +=", "#ifdef FA_PASS_BODY\n    p +=")))
@@ -3654,6 +3659,22 @@ TEST_CASE("real sokol-shdc: a full shader at the varying limit (12 slots) with i
     REQUIRE(refused.ok());
     REQUIRE_FALSE(refused->ok);
     CHECK(refused->errors[0].message.find("13 varying vec4 slots, at most 12") != std::string::npos);
+}
+
+TEST_CASE(
+    "real sokol-shdc: a full shader that multiplies fa_inst_tint into its vertex colour compiles to every dialect") {
+    SetupContext context;
+    if (!real_tool(context)) return;
+    FullProject p(replace_in(kFullShader, "v_normal = fa_normal;", "v_normal = fa_normal * fa_inst_tint;"));
+    ShaderCompileOptions options;
+    options.setup = context;
+    options.useCache = false;
+    auto r = compile_material(p.str(), "materials/ring.material.json", options);
+    REQUIRE(r.ok());
+    const std::string why = r->errors.empty() ? std::string() : r->errors[0].to_string();
+    INFO(why);
+    REQUIRE(r->ok);
+    CHECK(r->twins.size() == 6);
 }
 
 TEST_CASE("real sokol-shdc: an error of a full shader is mapped to the line of the user's file, in each stage") {

@@ -119,6 +119,22 @@ see "Who writes the velocity"), and the data they keep from one frame to the nex
   hashes of the mesh and full templates changed, so the committed fixture twins were made again (`FA_UPDATE_FIXTURES=1`).
 - **Off is the same picture.** A camera without a jitter has `mipBias` 0 and `texture(s, uv, 0.0)` samples as `texture(s, uv)`.
 
+### Instance data (M115.1)
+
+The per-instance `Mat4` of the instance vertex buffer (vertex buffer 1, `fa_inst_m0..m3`, 64 bytes) has a free 4th row (the model is
+affine and the shaders build it with a 0 0 0 1 row, whatever the buffer holds). It carries what differs between the entities of one
+batch, so that a batch can hold many of them: `m0.w` = the first texel of the current joint palette (skin 0 of the Animator; -1 = none),
+`m1.w` = the same for the previous palette of the motion vectors (-1 = none), `m2.w` = the tint (`MeshItem::tint`, white when unset;
+not part of the batch key) as `0xFFFFFF - 0xRRGGBB` in an exact float, so that 0 = white, and `m3.w` is not read. `render_internal.h`
+(`set_instance_extra`, `instance_palette_base`, ...) is the one place that knows the layout; `DrawContext::write_instance_rows` fills
+the rows after the palettes are placed (`upload_instances`), in the order `build_batches` filled the matrices. The shaders read them in
+`FA_INST_SKIN_BASE`, `FA_INST_PREV_BASE` and `FA_INST_TINT` (`mesh_common.glsl`); `fa_skin_matrix` and `fa_prev_skin_matrix` add
+`fa_skin_info.x`, the offset of the part's skin from skin 0 (`skin_slot * 384` texels). The tint multiplies the vertex colour inside
+`fa_vertex_data` (a global `fa_inst_tint`, set by `fa_inst_begin`, no new varying), so `vertex()`, the standard surface and every
+custom surface that reads `i.vertex_color` get it; a full shader has `fa_inst_tint` available and applies it itself. A material with
+`buffers` (`FA_BUFFER_INST`) points the instance attributes at its own vertex buffer, so there the base is `fa_skin_info.w`, the
+previous base is -1 and the tint is white.
+
 ### Who writes the velocity (M76-P1a)
 
 The readers of the image: the temporal antialiasing and the temporal upscaler (renderer_taa), and since M76-P1e the per-object motion blur
@@ -152,19 +168,19 @@ The readers of the image: the temporal antialiasing and the temporal upscaler (r
   (`Impl::prevPalettes`: one per skin of its Animator, the palette of the last frame it was drawn in, swapped with the current one each
   frame so the vectors keep their capacity; the same keying and lifetime as `prevModels`, pruned with it). The **current** palette is an
   RGBA32F image too (M82: it was a 192-vec4 vertex uniform array; block `fa_skin_common`, view slot 30, `fa_skin_matrix`; the `fa_skin` uniform block
-  holds one `vec4`, `fa_skin_info.x` = the first texel of the skin's palette, -1 = bind pose, which is also what a skin that did not fit the image
-  draws, with one warning, `warnedSkinPalette`); the **previous** one is an
+  holds one `vec4`; since M115.1 the first texel of the palette of skin 0 is not in it but in the instance's 4th matrix row, `m0.w`, and `fa_skin_info.x` is the offset in texels of the part's skin from it, `skin_slot * 384`; a base of -1 = bind pose, which is also what an Animator that did not fit the image
+  draws, with one warning, `warnedSkinPalette`; all the skins of an Animator are placed together, or none is); the **previous** one is an
   RGBA32F image read in the vertex stage with `texelFetch` (view slot 29, nearest sampler 11 shared with the current one, block `fa_prev_palette`): 3 texels per joint, all
   `kPrevPaletteTexels` (384, the 128 joints of `kMaxSkinJoints`) of a palette padded with identity, one palette after the other as a stream of texels, texel `t` at
   `(t & 1023, t >> 10)`. `upload_prev_palettes` (called by `upload_instances`) writes the stream of every skinned batch of the frame with
-  `Gpu::write_palette_image` (one image per camera job and frame, from a pool of its own that restarts with the transient buffers: the frame graph runs after every job has uploaded, so a second camera must not overwrite the first one's texels; the format and width of the light data, rows rounded up to 16 so the images are not made again for every skinned draw that comes or goes) before the frame graph runs, and the draw passes
-  the first texel of its palette in `fa_vel_on.w`. So there is no joint limit beyond the skin's own 128: the 40-joint and 64-joint fixtures of
+  `Gpu::write_palette_image` (one image per camera job and frame, from a pool of its own that restarts with the transient buffers: the frame graph runs after every job has uploaded, so a second camera must not overwrite the first one's texels; the format and width of the light data, rows rounded up to 16 so the images are not made again for every skinned draw that comes or goes) before the frame graph runs, and the first texel of the palette of skin 0 goes to the instance's `m1.w`
+  (`fa_vel_on.z` and `.w` no longer carry it; one previous palette per skin of each visible skinned item, all the skins together). So there is no joint limit beyond the skin's own 128: the 40-joint and 64-joint fixtures of
   the tests have real vectors. The program reads the texture only in the previous-model run (`fa_prev_model()` is called inside
   `if (want_prev)`, so a draw with no velocity never fetches). A frame that asks for no velocity does not upload any of this: the
   prepass is the same as before (tested bit for bit). The image needs RGBA32F **sampling** (`sg_query_pixelformat`; every GPU backend of the
   engine has it: GLES3 and WebGL2 vertex texture fetch of an unfilterable float texture is core, D3D11 and Metal sample it in the vertex stage,
   and it is the format of the light data image the engine already reads that way). Where it cannot be sampled, and for the more than
-  `kPrevPaletteMaxRows` rows a frame of 2730 skinned palettes would need, the skinned draw writes the sentinel (`fa_vel_on.z` = 0) and one warning is
+  `kPrevPaletteMaxRows` rows a frame of 2730 skinned palettes would need, the skinned draw writes the sentinel (`m1.w` = -1) and one warning is
   logged (`warnedPrevPalette`). Palettes are in model space, so the origin shift does not touch them; a cut, an entity not drawn in the frame
   before or a change of the joint count uses the current palette as the previous one (no motion of its own). The prepass's `prepass_prev_attr` for
   a skinned program starts after the joints and weights (`kExtraAttrBaseSkinned`, 11).

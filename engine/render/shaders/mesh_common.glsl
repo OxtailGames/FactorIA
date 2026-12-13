@@ -198,6 +198,7 @@ layout(location=FA_X_BASE+FA_NINST+FA_NUV1) in vec4 fa_attr_color1;
 #endif
 
 void fa_inst_begin() {
+    fa_inst_tint = FA_INST_TINT;
 #if FA_NINST == 1
     fa_instance_unpack(fa_inst_d0, vec4(0.0), vec4(0.0));
 #elif FA_NINST == 2
@@ -260,9 +261,29 @@ layout(binding=6) uniform fa_inst_base {
     mat4 fa_base_model;
 };
 #define FA_INST_MODEL fa_base_model
+// The instance's own skin and tint are not in its attributes here (they point at the mesh's vertex buffer): a skinned part is posed by the
+// palette of skin 0 whose first texel the draw's uniform block fa_skin holds in w (the same pose for every instance), with no previous
+// palette (no motion of its own) and no tint.
+#define FA_INST_SKIN_BASE int(fa_skin_info.w)
+#define FA_INST_PREV_BASE (-1)
+#define FA_INST_TINT vec3(1.0)
 #else
-#define FA_INST_MODEL mat4(fa_inst_m0, fa_inst_m1, fa_inst_m2, fa_inst_m3)
+// The 4th row of the per-instance matrix is not the model's (render_internal.h, "The 4th row of the per-instance Mat4"): the matrix is built
+// with 0 0 0 1 there, and the row carries the instance's palette base (m0.w), previous palette base (m1.w) and tint (m2.w, the complement of
+// 0xRRGGBB as an exact float, so 0 = white).
+#define FA_INST_MODEL mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0))
+#define FA_INST_SKIN_BASE int(fa_inst_m0.w)
+#define FA_INST_PREV_BASE int(fa_inst_m1.w)
+#define FA_INST_TINT fa_decode_tint(fa_inst_m2.w)
 #endif
+// The tint of the instance being drawn (fa_inst_begin() sets it; white until then and for a draw from buffers), multiplied into the vertex
+// colour of fa_vertex_data, so vertex() sees it in v.color and the standard surface (fa_base_color * i.vertex_color) applies it.
+vec3 fa_inst_tint = vec3(1.0);
+vec3 fa_decode_tint(float enc) {
+    if (enc < 0.5) return vec3(1.0);
+    int c = 16777215 - clamp(int(enc), 0, 16777215);
+    return vec3(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)) / 255.0;
+}
 @include_block fa_inst_flags
 @include_block fa_types
 #ifdef FA_PREPASS_VS
@@ -287,7 +308,7 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
     v.world_normal = (cross(c1, c2) * normal.x + cross(c2, c0) * normal.y + cross(c0, c1) * normal.z) * s;
     v.world_tangent = vec4(c0 * tangent.x + c1 * tangent.y + c2 * tangent.z, tangent.w * s);
     v.uv = texcoord0 * fa_uv_scale.xy;
-    v.color = color;
+    v.color = vec4(color.rgb * fa_inst_tint, color.a);
     v.object_pos = position;
     return v;
 }
@@ -295,14 +316,16 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
 
 // The joint palette of a skinned draw is read from an RGBA32F image with texelFetch in the vertex stage (view 30, sampler 11): a joint is
 // three texels (the three rows of its 3x4 skinning matrix) and a palette is 128 joints (384 texels), unused joints the identity. The image holds
-// the palettes of the frame one after the other as a stream of texels in rows of 1024; fa_skin_info.x is the first texel of this draw's palette
-// (texel t is at (t & 1023, t >> 10)), or -1 when the draw has none (the part is drawn in its bind pose). The uniform is a single vec4, so the
+// the palettes of the frame one after the other as a stream of texels in rows of 1024; the first texel of an instance's palette (texel t is at
+// (t & 1023, t >> 10)) is in its own instance data (FA_INST_SKIN_BASE: the 4th row of the instance matrix), -1 when it has none (the part is
+// drawn in its bind pose), and fa_skin_info.x is the offset of the palette of the part's skin from it. The uniform is a single vec4, so the
 // number of joints is not limited by the vertex uniforms of GLES3 / WebGL2. Sampler 11 is shared with fa_prev_palette (the previous palette
 // of the motion vectors, view 29).
 @block fa_skin_common
 layout(binding=3) uniform fa_skin {
-    vec4 fa_skin_info;          // x = first texel of the palette in fa_pal_tex, y = of the morph header (-1: none),
-                                // z = of the previous frame's morph header (-1: the same weights as this frame's)
+    vec4 fa_skin_info;          // x = texels from the instance's first palette (skin 0) to the part's skin's, y = first texel of the morph
+                                // header in fa_pal_tex (-1: none), z = of the previous frame's morph header (-1: the same weights as this
+                                // frame's), w = the first texel of skin 0's palette for a draw from buffers (FA_BUFFER_INST: no per-instance data)
 };
 layout(binding=30) uniform texture2D fa_pal_tex;
 layout(binding=11) uniform sampler fa_pal_smp;
@@ -313,9 +336,11 @@ vec4 fa_pal_texel(int t) {
 }
 
 // The blend of up to four joint matrices (joint indices are bytes, normalized: x255; a byte past the last joint reads the last one).
-mat4 fa_skin_matrix(vec4 joints, vec4 weights) {
-    int base = int(fa_skin_info.x);
+// `base` is the first texel of the instance's palette of skin 0 (FA_INST_SKIN_BASE: its own, per instance; -1 = none), and the draw's part
+// adds fa_skin_info.x, the offset of the palette of its skin from that one (0 for skin 0).
+mat4 fa_skin_matrix(vec4 joints, vec4 weights, int base) {
     if (base < 0) return mat4(1.0);
+    base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
         int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
@@ -332,7 +357,8 @@ mat4 fa_skin_matrix(vec4 joints, vec4 weights) {
 // The palette of the frame before for the motion vectors (M76-P1c), read by prepass_vs_skin only (vertex stage, view 29, sampler 11 of
 // fa_skin_common, read with texelFetch through a nearest sampler). One RGBA32F image of 1024-texel rows that holds a stream of texels: a joint
 // is three texels (the three rows of its 3x4 matrix, as fa_skin), a palette is 128 joints (384 texels) and starts at texel `base` of the stream
-// (fa_vel_on.w), so no uniform is used. `base` -> texel t is at (t & 1023, t >> 10). Included after fa_skin_common (it declares the sampler).
+// (FA_INST_PREV_BASE: the 4th row of the instance matrix, plus fa_skin_info.x for the part's skin). `base` -> texel t is at
+// (t & 1023, t >> 10). Included after fa_skin_common (it declares the sampler).
 @block fa_prev_palette
 layout(binding=29) uniform texture2D fa_prev_pal_tex;
 @image_sample_type fa_prev_pal_tex unfilterable_float
@@ -340,6 +366,7 @@ vec4 fa_prev_pal_texel(int t) {
     return texelFetch(sampler2D(fa_prev_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
 }
 mat4 fa_prev_skin_matrix(vec4 joints, vec4 weights, int base) {
+    base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
         int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
@@ -479,7 +506,7 @@ layout(location=10) in vec4 fa_weights;
 
 void main() {
     fa_inst_begin();
-    fa_shade_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights),
+    fa_shade_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE),
                     fa_position, fa_normal, fa_tangent, fa_texcoord0, fa_color);
     fa_lm = vec3(0.0);  // a skinned mesh is never lightmapped
 }
@@ -1578,7 +1605,7 @@ out vec2 fa_uv;
 out vec4 fa_vertex_color;
 #endif
 void main() {
-    mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights);
+    mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE);
 #if defined(FA_HAS_VERTEX) || defined(FA_ALPHA_CLIP)
     fa_inst_begin();
     VertexData v = fa_vertex_data(model, fa_position, fa_normal, fa_tangent, fa_texcoord0, fa_color);
@@ -1645,8 +1672,8 @@ out vec3 fa_pre_r2;
 
 // The motion vectors (M76): the camera's UNJITTERED view-projection of this frame and of the frame before, and in fa_vel_on: x = 1 when
 // the prepass draws the velocity image (the renderer binds the block always; without the image the vertex stage skips the work),
-// y = the game time of the frame before in seconds (what vertex() reads as fa_time.x in its second run), z = 1 when the draw has the
-// previous palette in the image of fa_prev_palette (prepass_vs_skin only), w = the first texel of that palette in the image.
+// y = the game time of the frame before in seconds (what vertex() reads as fa_time.x in its second run); z and w are not used (the previous
+// palette of a skinned instance is in its own instance data, FA_INST_PREV_BASE).
 layout(binding=2) uniform fa_vel_params {
     mat4 fa_vel_vp;
     mat4 fa_vel_prev_vp;
@@ -1774,24 +1801,25 @@ layout(location=10) in vec4 fa_weights;
 #define FA_X_BASE 11
 @include_block fa_extra_attrs
 // The previous model matrix as in prepass_vs, after the extras at FA_X_BASE 11 (so room for 2 extra attributes), times the skinning of
-// the frame before, read from the palette image at the texel fa_vel_on.w when the draw has one (fa_vel_on.z = 1), else the draw writes the
-// sentinel. The previous matrix is evaluated only for a draw that wants it (fa_prepass_vertex), so a frame without velocity reads none of it.
+// the frame before, read from the palette image at the texel the instance carries (FA_INST_PREV_BASE; -1 = none) when it has one, else the
+// draw writes the sentinel. The previous matrix is evaluated only for a draw that wants it (fa_prepass_vertex), so a frame without velocity
+// reads none of it.
 #if !defined(FA_BUFFER_INST) && (FA_X_BASE + FA_NINST + FA_NUV1 + FA_NCOL1 + 3) <= 16
 #define FA_PREV_BASE (FA_X_BASE + FA_NINST + FA_NUV1 + FA_NCOL1)
 layout(location=FA_PREV_BASE) in vec4 fa_prev_r0;
 layout(location=FA_PREV_BASE+1) in vec4 fa_prev_r1;
 layout(location=FA_PREV_BASE+2) in vec4 fa_prev_r2;
 mat4 fa_prev_model() {
-    return fa_rows_to_mat4(fa_prev_r0, fa_prev_r1, fa_prev_r2) * fa_prev_skin_matrix(fa_joints, fa_weights, int(fa_vel_on.w + 0.5));
+    return fa_rows_to_mat4(fa_prev_r0, fa_prev_r1, fa_prev_r2) * fa_prev_skin_matrix(fa_joints, fa_weights, FA_INST_PREV_BASE);
 }
-#define FA_HAS_PREV (fa_vel_on.z > 0.5)
+#define FA_HAS_PREV (FA_INST_PREV_BASE >= 0)
 #else
 mat4 fa_prev_model() { return mat4(1.0); }
 #define FA_HAS_PREV false
 #endif
 void main() {
     fa_inst_begin();
-    fa_prepass_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights), fa_position,
+    fa_prepass_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE), fa_position,
                       fa_normal, fa_tangent, fa_texcoord0, fa_color, FA_HAS_PREV);
 }
 @end
