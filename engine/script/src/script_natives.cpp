@@ -36,6 +36,7 @@
 #include "fa/physics/physics.h"
 #include "fa/render/renderer.h"
 #include "fa/render/text_measure.h"
+#include "fa/render/text_reveal.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/floating_origin.h"
 #include "fa/scene/camera_query.h"
@@ -1858,6 +1859,25 @@ NATIVE(spriteAnimCall) {
         return I->from_json(*c);
     }
     return throw_err(ctx, "internal error: unknown spriteAnimator call '" + m + "'");
+}
+
+// Text reveal calls of entity.textReveal: (entity, method). Methods: skip, restart, info (the state as an object).
+NATIVE(textRevealCall) {
+    SETUP;
+    ENTITY(e, 0);
+    const std::string m = arg_str(ctx, argc, argv, 1);
+    if (m == "skip") return JS_NewBool(ctx, text_reveal_skip(W, e));
+    if (m == "restart") return JS_NewBool(ctx, text_reveal_restart(W, e));
+    if (m == "info") {
+        const TextRevealInfo i = text_reveal_info(W, e);
+        return I->from_json(Json::object({{"enabled", i.enabled},
+                                          {"revealing", i.revealing},
+                                          {"elapsed", i.elapsed},
+                                          {"duration", i.duration},
+                                          {"revealed", i.revealed},
+                                          {"total", i.total}}));
+    }
+    return throw_err(ctx, "internal error: unknown textReveal call '" + m + "'");
 }
 
 NATIVE(particlesBurst) {
@@ -6699,6 +6719,7 @@ const Reg kRegs[] = {
     R(animCall, 4),
     R(musicCall, 3),
     R(spriteAnimCall, 4),
+    R(textRevealCall, 2),
     R(tileGet, 3),
     R(tileSet, 4),
     R(tileLogicAt, 3),

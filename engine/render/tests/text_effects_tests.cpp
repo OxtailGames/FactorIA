@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/render/text_reveal.h"
 #include "fa/scene/components.h"
 #include "fa/scene/rich_text.h"
 #include "render_internal.h"
@@ -378,4 +379,300 @@ TEST_CASE("text effects: a picture in the tag moves and fades with it, and keeps
     CHECK(t.g(0) == 255);
     CHECK(t.b(0) == 255);
     rig.fonts.set_rich_style({});
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// The timed reveal (Text.revealSpeed): hidden characters emit nothing, a half-revealed text has its first glyphs at rest, pop and
+// slide move the vertices only inside their window, reduce motion fades, and a text with no reveal is the one it always was.
+// ---------------------------------------------------------------------------------------------------------------------------
+namespace {
+
+Text& only_text(World& w) {
+    Text* found = nullptr;
+    w.each<Text>([&](Entity, Text& t) { found = &t; });
+    return *found;
+}
+
+// "HHHHH" revealing at 10 characters a second: character i starts at 0.1 i.
+void reveal(Scene& s, TextRevealStyle style, float elapsed, float duration = 0.2f) {
+    Text& t = only_text(s);
+    t.revealSpeed = 10.0f;
+    t.revealStyle = style;
+    t.revealGlyphDuration = duration;
+    t.revealElapsed = elapsed;
+    t.revealSeen = text_reveal_hash(t.text);  // a step has run: a text no step touched is drawn whole
+}
+
+}  // namespace
+
+TEST_CASE(
+    "text reveal draw: characters that have not started emit no quad, the others are where the whole text puts them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Scene plain("HHHHH", false);
+    Scene none("HHHHH", false);
+    reveal(none, TextRevealStyle::None, 0.25f);
+    Gathered base, part;
+    settled(base, plain, rig, 0.0f);
+    settled(part, none, rig, 0.0f);
+    REQUIRE(base.quads() == 5);
+    REQUIRE(part.quads() == 3);  // starts 0, 0.1, 0.2 have come; 0.3 and 0.4 have not
+    CHECK(part.stats.textGlyphs == 3);
+    for (std::size_t q = 0; q < 3; ++q) {
+        CHECK(part.cx(q) == base.cx(q));  // the layout is the whole text's: nothing moves while it appears
+        CHECK(part.cy(q) == base.cy(q));
+        CHECK(part.a(q) == 255);
+    }
+    Scene start("HHHHH", false);
+    reveal(start, TextRevealStyle::None, 0.0f);
+    Gathered first;
+    settled(first, start, rig, 0.0f);
+    CHECK(first.quads() == 1);  // the first character is there at 0
+    Scene fade0("HHHHH", false);
+    reveal(fade0, TextRevealStyle::Fade, 0.0f);
+    Gathered nothing;
+    settled(nothing, fade0, rig, 0.0f);
+    CHECK(nothing.quads() == 0);  // a fading character starts invisible
+    // finished, or not revealing at all: the same vertices bit for bit
+    Scene done("HHHHH", false);
+    reveal(done, TextRevealStyle::Pop, 5.0f);
+    Gathered all;
+    settled(all, done, rig, 0.0f);
+    CHECK(same_vertices(all, base));
+    Scene off("HHHHH", false);
+    reveal(off, TextRevealStyle::Pop, 0.25f);
+    only_text(off).revealSpeed = 0.0f;
+    settled(all, off, rig, 0.0f);
+    CHECK(same_vertices(all, base));
+    // visibleCharacters still caps it: the lower of the two
+    Scene capped("HHHHH", false);
+    reveal(capped, TextRevealStyle::None, 0.25f);
+    only_text(capped).visibleCharacters = 2;
+    settled(all, capped, rig, 0.0f);
+    CHECK(all.quads() == 2);
+}
+
+TEST_CASE("text reveal draw: fade raises the alpha of a half-revealed text from its first glyphs at full alpha") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Scene s("HHHHH", false);
+    reveal(s, TextRevealStyle::Fade, 0.25f);  // glyph 0 is 0.25 s in (rest at 0.2), glyph 1 0.15 s, glyph 2 0.05 s
+    Gathered t;
+    settled(t, s, rig, 0.0f);
+    REQUIRE(t.quads() == 3);
+    CHECK(t.a(0) == 255);
+    CHECK(t.a(1) == doctest::Approx(std::round(0.75 * 255.0)).epsilon(0.02).scale(1.0));
+    CHECK(t.a(2) == doctest::Approx(std::round(0.25 * 255.0)).epsilon(0.02).scale(1.0));
+    CHECK(t.r(2) == 255);  // only the alpha changes
+    // after the markup's effects: a [fade] tag and the reveal multiply
+    Scene fx("[fade:0.5,0]HHHHH[/fade]");
+    Text& ft = only_text(fx);
+    ft.revealSpeed = 10.0f;
+    ft.revealStyle = TextRevealStyle::Fade;
+    ft.revealGlyphDuration = 0.2f;
+    ft.revealElapsed = 0.25f;
+    Gathered m;
+    settled(m, fx, rig, 0.0f);  // speed 0: the tag's own alpha stays at 1
+    REQUIRE(m.quads() == 3);
+    CHECK(m.a(1) == t.a(1));
+}
+
+TEST_CASE("text reveal draw: pop and the slides move a glyph only while it appears, reduce motion fades them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Scene plain("HHHHH", false);
+    Gathered base;
+    settled(base, plain, rig, 0.0f);
+    {
+        Scene up("HHHHH", false);
+        reveal(up, TextRevealStyle::SlideUp, 0.25f);
+        Gathered t;
+        settled(t, up, rig, 0.0f);
+        REQUIRE(t.quads() == 3);
+        CHECK(t.cy(0) == base.cy(0));  // at rest: where the whole text puts it
+        CHECK(t.cx(1) == base.cx(1));
+        CHECK(t.cy(1) < base.cy(1));  // rising from below (y is up)
+        CHECK(t.cy(2) < t.cy(1));     // the later glyph is still lower
+        CHECK(t.cy(2) > base.cy(2) - 0.5f * kSize - 0.01f);
+        Scene late("HHHHH", false);
+        reveal(late, TextRevealStyle::SlideUp, 0.6f);  // the window is over for every glyph
+        Gathered done;
+        settled(done, late, rig, 0.0f);
+        CHECK(same_vertices(done, base));
+    }
+    {
+        Scene down("HHHHH", false);
+        reveal(down, TextRevealStyle::SlideDown, 0.25f);
+        Gathered t;
+        settled(t, down, rig, 0.0f);
+        CHECK(t.cy(0) == base.cy(0));
+        CHECK(t.cy(1) > base.cy(1));  // dropping from above
+    }
+    {
+        Scene pop("HHHHH", false);
+        reveal(pop, TextRevealStyle::Pop, 0.25f);
+        Gathered t;
+        settled(t, pop, rig, 0.0f);
+        REQUIRE(t.quads() == 3);
+        CHECK(t.width(0) == base.width(0));
+        CHECK(t.width(2) < base.width(2));                                         // growing from nothing
+        CHECK(t.cx(2) == doctest::Approx(base.cx(2)).epsilon(0.0001).scale(1.0));  // about its own centre
+        Scene over("HHHHH", false);
+        reveal(over, TextRevealStyle::Pop, 0.16f, 0.2f);  // glyph 0 is 0.8 of the way: past its size
+        Gathered o;
+        settled(o, over, rig, 0.0f);
+        CHECK(o.width(0) > base.width(0));
+    }
+    // reduce motion: a plain fade, no offset and no size change
+    Scene slide("HHHHH", false);
+    reveal(slide, TextRevealStyle::SlideUp, 0.25f);
+    slide.feel().systemReduceMotion = true;
+    Scene fade("HHHHH", false);
+    reveal(fade, TextRevealStyle::Fade, 0.25f);
+    fade.feel().systemReduceMotion = true;
+    Gathered s, f;
+    settled(s, slide, rig, 0.0f);
+    settled(f, fade, rig, 0.0f);
+    CHECK(s.frame.reduceMotion);
+    CHECK(same_vertices(s, f));
+    Scene pop("HHHHH", false);
+    reveal(pop, TextRevealStyle::Pop, 0.25f);
+    pop.feel().systemReduceMotion = true;
+    Gathered p;
+    settled(p, pop, rig, 0.0f);
+    CHECK(p.width(2) == base.width(2));
+    CHECK(p.a(2) < 255);
+}
+
+TEST_CASE("text reveal draw: the reveal restarts when the text changes before the system has run") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Scene s("HHHHH", false);
+    reveal(s, TextRevealStyle::None, 5.0f);
+    Text& t = only_text(s);
+    t.revealSeen = text_reveal_hash(t.text);  // a finished reveal the system has seen
+    t.revealEnded = true;
+    t.revealEnd = 0.4f;
+    Gathered all, restarted;
+    settled(all, s, rig, 0.0f);
+    CHECK(all.quads() == 5);
+    t.text = "HHHHH";  // same text: still whole
+    settled(all, s, rig, 0.0f);
+    CHECK(all.quads() == 5);
+    t.text = "HHHH";
+    settled(restarted, s, rig, 0.0f);  // a script assigned a new text this frame: from its first character, never whole
+    CHECK(restarted.quads() == 1);
+}
+
+TEST_CASE("text reveal draw: a picture appears with its character") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Image img;
+    img.width = img.height = 8;
+    img.rgba.resize(std::size_t(8 * 8 * 4));
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x) img.set_pixel(x, y, Color{0, 1, 0, 1});
+    REQUIRE(save_png(img, "assets/fx_reveal_icon.png").ok());
+    Rig rig(g);
+    RichTextStyle style;
+    style.icons["dot"] = {"assets/fx_reveal_icon.png", 0, 0, 8, 8};
+    rig.fonts.set_rich_style(style);
+    Scene s("H[icon:dot]H");
+    Text& t = only_text(s);
+    t.revealSpeed = 10.0f;
+    t.revealElapsed = 0.05f;  // "H" is there, the icon (0.1) and the last "H" (0.2) are not
+    Gathered a, b;
+    settled(a, s, rig, 0.0f);
+    CHECK(a.quads() == 1);
+    t.revealElapsed = 0.15f;
+    settled(b, s, rig, 0.0f);
+    CHECK(b.quads() == 2);  // the icon came, the last H has not
+    t.revealElapsed = 0.25f;
+    settled(b, s, rig, 0.0f);
+    CHECK(b.quads() == 3);
+    rig.fonts.set_rich_style({});
+}
+
+TEST_CASE("text reveal draw: a text no step has touched is whole, and hidden once the engine's settle has run") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Scene s("HHHHH", false);
+    Text& t = only_text(s);
+    t.revealSpeed = 10.0f;
+    t.revealStyle = TextRevealStyle::Fade;
+    Gathered whole, hidden;
+    settled(whole, s, rig, 0.0f);
+    CHECK(whole.quads() == 5);  // revealElapsed 0 and no step: the editor's edit view
+    update_text_reveal(s, 0.0f, RenderSpace::World);  // what the engine's settle runs, in both spaces
+    update_text_reveal(s, 0.0f, RenderSpace::Screen);
+    settled(hidden, s, rig, 0.0f);
+    CHECK(hidden.quads() == 0);  // the game starts hidden: the first character is at alpha 0
+}
+
+TEST_CASE(
+    "text reveal draw: the plan's characters are the layout's, for icons, combining marks, CJK and right-to-left") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Image img;
+    img.width = img.height = 8;
+    img.rgba.resize(std::size_t(8 * 8 * 4));
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x) img.set_pixel(x, y, Color{0, 1, 0, 1});
+    REQUIRE(save_png(img, "assets/fx_reveal_icon.png").ok());
+    Rig rig(g);
+    RichTextStyle style;
+    style.icons["dot"] = {"assets/fx_reveal_icon.png", 0, 0, 8, 8};
+    rig.fonts.set_rich_style(style);
+    const std::vector<std::pair<std::string, bool>> texts = {
+        {"H[icon:dot]H", true},
+        {"e\xCC\x81x\xCC\x82 H", false},
+        {"\xE4\xBD\xA0\xE5\xA5\xBD\xE5\x90\x97H", false},
+        {"\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D H", false},
+        {"\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9", false},
+    };
+    for (const auto& [text, markup] : texts) {
+        Scene probe(text, markup);
+        Text& pt = only_text(probe);
+        pt.revealSpeed = 10.0f;
+        const int clusters = text_reveal_plan(pt).clusters();
+        REQUIRE(clusters >= 3);
+        for (int k = 1; k <= clusters; ++k) {
+            Scene revealed(text, markup);
+            reveal(revealed, TextRevealStyle::None, 0.1f * float(k - 1) + 0.05f);  // k characters have started
+            Scene capped(text, markup);
+            only_text(capped).visibleCharacters = k;
+            Gathered a, b;
+            settled(a, revealed, rig, 0.0f);
+            settled(b, capped, rig, 0.0f);
+            CHECK_MESSAGE(same_vertices(a, b), "text '", text, "' with ", k, " of ", clusters, " characters");
+        }
+    }
+    rig.fonts.set_rich_style({});
+}
+
+TEST_CASE("text reveal draw: reveal and visibleCharacters together show the smaller of the two") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Gathered a;
+    Scene more("HHHHH", false);  // 3 have started, 2 are allowed
+    reveal(more, TextRevealStyle::None, 0.25f);
+    only_text(more).visibleCharacters = 2;
+    settled(a, more, rig, 0.0f);
+    CHECK(a.quads() == 2);
+    Scene less("HHHHH", false);  // 1 has started, 4 are allowed
+    reveal(less, TextRevealStyle::None, 0.05f);
+    only_text(less).visibleCharacters = 4;
+    settled(a, less, rig, 0.0f);
+    CHECK(a.quads() == 1);
+    Scene zero("HHHHH", false);  // all revealed, 0 allowed
+    reveal(zero, TextRevealStyle::None, 5.0f);
+    only_text(zero).visibleCharacters = 0;
+    settled(a, zero, rig, 0.0f);
+    CHECK(a.quads() == 0);
 }

@@ -149,6 +149,13 @@ enum class Align : std::int32_t { Left, Center, Right, Start, End };
 // ideographs and kana at spaces only.
 enum class WordBreak : std::int32_t { Auto, Normal, KeepAll };
 
+// What one step of a Text reveal (Text.revealSpeed) is: a character (grapheme cluster), a word (a run between spaces; every
+// ideograph and kana is a word) or a line (a line of the text as written, split at \n; wrapping by maxWidth does not split it).
+enum class TextRevealUnit : std::int32_t { Character, Word, Line };
+// How a character looks while it appears. None: it is there from its moment on. Fade: its alpha rises. Pop: it grows from nothing
+// and overshoots its size a little. SlideUp / SlideDown: it rises from below / drops from above into its place while it fades in.
+enum class TextRevealStyle : std::int32_t { None, Fade, Pop, SlideUp, SlideDown };
+
 // The base direction of a Text paragraph. Auto: the first strong character decides (Unicode bidi), except that a Text with a
 // localization key takes the language's direction. Ltr / Rtl: the paragraph runs that way whatever its first letter is.
 enum class TextDirection : std::int32_t { Auto, Ltr, Rtl };
@@ -428,6 +435,22 @@ struct Text {
         Auto;  // where a wrapped line may break without a space: Hangul at spaces only (auto), anywhere (normal), keepAll
     std::int32_t visibleCharacters =
         -1;  // >= 0: only the first n characters (grapheme clusters) are drawn; the box keeps the size of the whole text. -1 = all
+    // Timed reveal (fa/render/text_reveal.h, docs/text/TEXT_EFFECTS.md "Revealing text"). revealSpeed 0 (default) = no reveal.
+    float revealSpeed = 0.0f;  // units (revealBy) revealed per second; 0 = the whole text shows
+    TextRevealUnit revealBy = TextRevealUnit::Character;
+    TextRevealStyle revealStyle = TextRevealStyle::None;
+    float revealGlyphDuration = 0.15f;  // seconds a character takes to go from hidden to at rest (not with style none)
+    float revealPause = 0.2f;           // extra seconds after a word that ends in one of revealPauseChars
+    std::string revealPauseChars =
+        ".,!?;:\xE2\x80\xA6\xE3\x80\x81\xE3\x80\x82\xEF\xBC\x81\xEF\xBC\x9F\xEF\xBC\x8C\xEF\xBC\x9B\xEF\xBC\x9A";
+    bool revealCharEvents = false;  // true: the game event "textRevealChar" is sent as characters appear (for blips)
+    float revealElapsed =
+        0.0f;  // engine seconds into the reveal; a change of `text` sets it to 0 (saved with the scene)
+    // Runtime, not reflected: what the reveal system remembers between steps.
+    std::uint64_t revealSeen = 0;  // hash of the text `revealElapsed` belongs to (0 = not seen yet: adopt it as it is)
+    std::int32_t revealAnnounced = 0;  // characters already announced by "textRevealChar"
+    bool revealEnded = false;  // "textRevealed" was sent for this text (until revealElapsed goes back under revealEnd)
+    float revealEnd = 0.0f;    // the plan's end time when revealEnded was set (a draw of an ended text needs no plan)
     std::int32_t layer = 100;
     RenderSpace space = RenderSpace::World;
     Vec2 anchor{0, 0};      // screen space only: screen point the position is relative to

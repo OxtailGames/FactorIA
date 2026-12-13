@@ -1728,6 +1728,56 @@ static void register_core_and_2d(TypeRegistry& r) {
             "shows "
             "everything.")
         .range(-1, 1000000)
+        .field("revealSpeed", &Text::revealSpeed,
+               "Timed reveal: how many units (`revealBy`: characters, words or lines) appear per second, on the engine "
+               "clock. 0 (default) = no reveal, the whole text shows. The text is laid out whole and only its drawing "
+               "is held back, so the box, wrapping and alignment never change while it appears. Changing `text` (a "
+               "script, a language change) restarts the reveal from the first character; `revealElapsed` is the "
+               "clock. A screen-space Text runs on the UI's frame time (it keeps going at time.scale 0, like a "
+               "dialogue box), a world-space Text on the game clock. Also applies while `visibleCharacters` caps "
+               "the text (the lower of the two shows). entity.textReveal.skip() / restart() and the events "
+               "\"textRevealed\" and (revealCharEvents) \"textRevealChar\" control and follow it. "
+               "docs/text/TEXT_EFFECTS.md, \"Revealing text\".")
+        .range(0, 100000)
+        .enum_field("revealBy", &Text::revealBy, {"character", "word", "line"},
+                    "What one step of the reveal is. character (default): a grapheme cluster, what a reader calls a "
+                    "character (spaces count, tags of `markup` do not, an [icon] is one). word: a run of characters "
+                    "between spaces, with its trailing space; every ideograph and kana is a word of its own. line: a "
+                    "line of the text as written (up to a \\n); a line wrapped by maxWidth is still one line. "
+                    "`revealSpeed` counts these units per second.")
+        .enum_field("revealStyle", &Text::revealStyle, {"none", "fade", "pop", "slideUp", "slideDown"},
+                    "How a character looks while it appears (`revealGlyphDuration` seconds). none (default): it is "
+                    "there from its moment on, an instant typewriter. fade: its alpha rises. pop: it grows from "
+                    "nothing and overshoots its size a little. slideUp: it rises into place from below while it "
+                    "fades in; slideDown: it drops into place from above. With reduce motion on "
+                    "(game.accessibility.reduceMotion) pop and the slides are a plain fade. Drawn after the "
+                    "[wave] / [shake] ... effects, by grapheme cluster, pictures included. Needs revealSpeed > 0.")
+        .field("revealGlyphDuration", &Text::revealGlyphDuration,
+               "Seconds a character takes to go from hidden to at rest with a `revealStyle` other than none (the "
+               "last character's end is the end of the reveal). Characters of different steps overlap when this is "
+               "longer than a step.")
+        .range(0, 60)
+        .field("revealPause", &Text::revealPause,
+               "Extra seconds the reveal waits after a word that ends in one of `revealPauseChars` (optionally "
+               "followed by closing quotes or brackets), so a sentence breathes: \"Wait.\" then the pause then the "
+               "next word. Decimal numbers and abbreviations inside a word (\"3.5\") do not pause. 0 = never.")
+        .range(0, 60)
+        .field("revealPauseChars", &Text::revealPauseChars,
+               "The characters after which `revealPause` applies (UTF-8). Default: . , ! ? ; : the ellipsis and the "
+               "ideographic and full-width stops, commas, marks and colons. An ASCII mark pauses only when it ends "
+               "a word (a space, the end of a line or of the text follows); the others pause wherever they are.")
+        .field("revealCharEvents", &Text::revealCharEvents,
+               "true: the game event \"textRevealChar\" {id, index, count, char} is sent in each simulation step "
+               "that reveals characters (`index` = the last character's number, `count` = how many appeared in the "
+               "step, `char` = the last one; a screen-space Text runs on frames, so at most one per frame), so a "
+               "script can play a blip. false (default): only the end "
+               "(\"textRevealed\") is sent.")
+        .field("revealElapsed", &Text::revealElapsed,
+               "Seconds into the reveal, on the engine clock; saved with the scene, so a game saved in the middle of "
+               "a line shows the same characters when loaded. The system adds the frame's time to it until the "
+               "text is fully shown. Set it to jump (0 = restart, a large number = show everything; it is clamped "
+               "to the length of the reveal). Assigning `text` already sets it to 0.")
+        .range(0, 1000000)
         .field("layer", &Text::layer, "Draw order. Higher layers draw on top. Text defaults above sprites.")
         .enum_field("space", &Text::space, {"world", "screen"},
                     "world: affected by cameras. screen: HUD/UI in design pixels, origin TOP-LEFT, +Y down.")

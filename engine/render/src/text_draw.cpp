@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "fa/render/text_reveal.h"
 #include "frame.h"
 
 namespace fa::render {
@@ -112,7 +113,29 @@ void moved_rect(const GlyphFx& g, float x0, float y0, float x1, float y1, float&
 int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay, Color color, Fonts& fonts,
               Assets& assets, int layer, float secondary, const Rect& clip, int visible, Color tint,
               const MaterialRef& material, const TextMotion& motion) {
-    const auto shown = [visible](std::int32_t grapheme) { return visible < 0 || grapheme < visible; };
+    // The reveal: how far through its appearance a grapheme cluster is (1 = at rest or no reveal, <= 0 = not yet there).
+    const std::vector<float>* revealStart = motion.revealStart;
+    const auto progress = [&](std::int32_t grapheme) -> float {
+        if (!revealStart || grapheme < 0 || std::size_t(grapheme) >= revealStart->size()) return 1.0f;
+        const float start = (*revealStart)[std::size_t(grapheme)];
+        if (!(motion.revealDuration > 0)) return motion.revealElapsed >= start ? 1.0f : 0.0f;
+        return std::clamp((motion.revealElapsed - start) / motion.revealDuration, 0.0f, 1.0f);
+    };
+    const auto shown = [&](std::int32_t grapheme) {
+        return (visible < 0 || grapheme < visible) && (!revealStart || progress(grapheme) > 0.0f);
+    };
+    // What the reveal does to one glyph, added to the effects of the markup: an alpha factor, a size factor about the glyph's
+    // centre and an offset in local units.
+    const auto reveal_fx = [&](std::int32_t grapheme, GlyphFx& g) {
+        const float p = progress(grapheme);
+        if (p >= 1.0f) return;
+        const TextGlyphReveal r = text_reveal_glyph(motion.revealStyle, p, motion.reduceMotion);
+        g.a *= r.alpha;
+        g.scale *= r.scale;
+        g.dx += r.dx * lay.em;
+        g.dy += r.dy * lay.em;
+    };
+    const auto at_rest = [&](std::int32_t grapheme) { return !revealStart || progress(grapheme) >= 1.0f; };
     int drawn = 0;
     for (const TextQuad& q : lay.quads) drawn += shown(q.grapheme) ? 1 : 0;
     if (drawn > 0) {
@@ -128,12 +151,13 @@ int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay,
                 const Color& c = lay.palette[std::size_t(q.color) - 1];
                 own = Color{c.r * tint.r, c.g * tint.g, c.b * tint.b, c.a * color.a};
             }
-            if (q.fx == 0) {
+            if (q.fx == 0 && at_rest(q.grapheme)) {
                 em.color = run ? pack_color(own) : base;
                 em.rect(q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1);
                 continue;
             }
-            const GlyphFx g = glyph_fx(lay, q.fx, q.fxChar, motion);
+            GlyphFx g = glyph_fx(lay, q.fx, q.fxChar, motion);
+            reveal_fx(q.grapheme, g);
             em.color = pack_color(Color{own.r * g.r, own.g * g.g, own.b * g.b, own.a * g.a});
             float x0, y0, x1, y1;
             moved_rect(g, q.x0, q.y0, q.x1, q.y1, x0, y0, x1, y1);
@@ -154,13 +178,13 @@ int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay,
         const std::uint32_t base = em.color;
         for (const IconQuad& q : lay.icons) {
             if (std::size_t(q.def) != d || !shown(q.grapheme)) continue;
-            if (q.fx == 0) {
+            if (q.fx == 0 && at_rest(q.grapheme)) {
                 em.color = base;
                 em.rect(q.x0, q.y0, q.x1, q.y1, lo.x, lo.y, hi.x, hi.y);
                 continue;
             }
-            const GlyphFx g =
-                glyph_fx(lay, q.fx, q.fxChar, motion);  // a picture keeps its colours: no hue, only the alpha
+            GlyphFx g = glyph_fx(lay, q.fx, q.fxChar, motion);  // a picture keeps its colours: no hue, only the alpha
+            reveal_fx(q.grapheme, g);
             em.color = pack_color(Color{tint.r, tint.g, tint.b, color.a * g.a});
             float x0, y0, x1, y1;
             moved_rect(g, q.x0, q.y0, q.x1, q.y1, x0, y0, x1, y1);

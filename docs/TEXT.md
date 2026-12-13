@@ -213,6 +213,8 @@ label.visibleCharacters = 0;
 - Above the length of the text it draws everything; the glyph count of `RenderStats.textGlyphs` is that of the glyphs
   drawn.
 - It applies to `Text` only. Widget labels (Button, Toggle, Slider) are not revealed.
+- For a typewriter that runs by itself (speed, words or lines, pauses after sentences, a fade or pop for each glyph, events, skip),
+  set `revealSpeed` instead: [TEXT_EFFECTS.md](text/TEXT_EFFECTS.md#revealing-text). It composes with `visibleCharacters`, the lower of the two shows.
 - A script that wants the total can count `[...text].length` (code points; grapheme clusters are never more, so
   reaching it means everything shows).
 
