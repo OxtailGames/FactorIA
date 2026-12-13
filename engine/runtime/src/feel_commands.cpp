@@ -172,6 +172,32 @@ void register_feel_commands(Engine&, Engine::Impl& I) {
                     false, "feel"},
                    [&I](const Json& a) { return run_action(I, a, "sound", "feel.sound", false); });
 
+    I.commands.add(
+        {"feel.floatingText",
+         "Shows a floating label (damage number, pickup, \"+50 gold\") that moves for a moment: preset rise, arc or "
+         "critical.",
+         "The same as `feel.floatingText(text, at, opts)` in a script and the \"floatingText\" action "
+         "(docs/GAME_FEEL.md, "
+         "\"Floating text\"). A pool of reused Text entities draws it (`capacity` 32 by default, the oldest is "
+         "recycled when "
+         "all are showing), world or screen space, on the game clock; the labels are left out of saved scenes. With "
+         "reduceMotion on (feel.settings) an arc or a critical is a short rise with no pop. Example: feel.floatingText "
+         "{\"text\":\"-12\",\"at\":[0,0],\"preset\":\"arc\",\"color\":\"#ff4040\"}",
+         parse_schema(R"({"type":"object","required":["text"],"properties":{
+               "text":{"type":"string","minLength":1,"maxLength":256,"description":"What to write."},
+               "at":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":3,"default":[0,0],"description":"Start: a world position, or [x, y] design pixels from `anchor` (+y down) with space \"screen\"."},
+               "preset":{"type":"string","enum":["rise","arc","critical"],"default":"rise","description":"rise: up and fade out. arc: thrown sideways (side from world.rng()) and falling. critical: bigger, pops, then rises."},
+               "space":{"type":"string","enum":["world","screen"],"default":"world","description":"world: drawn in the scene. screen: drawn over it like UI text."},
+               "anchor":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"default":[0,0],"description":"Screen space only: the screen point `at` is relative to, as Text.anchor."},
+               "color":{"description":"Colour (\"#rrggbb\" or [r,g,b,a]); default white."},
+               "size":{"type":"number","minimum":0,"description":"Text.fontSize; 0 = 24 (0.24 * pixelsPerMeter)."},
+               "duration":{"type":"number","minimum":0,"maximum":60,"description":"Seconds of game time; 0 = the preset's default (1, critical 1.2)."},
+               "distance":{"type":"number","description":"How far it travels; 0 = 60 (0.6 * pixelsPerMeter)."},
+               "font":{"type":"string","description":"Font asset path or built-in font name; default the built-in font."},
+               "capacity":{"type":"integer","minimum":1,"maximum":256,"default":32,"description":"Labels the world's pool holds."}}})"),
+         false, "feel"},
+        [&I](const Json& a) { return run_action(I, a, "floatingText", "feel.floatingText", false); });
+
     // The transient screen effects (screen_fx.h, docs/rendering/RENDERING_SCREEN_EFFECTS.md). `entity` is the CAMERA they are
     // drawn on; without it every camera draws them.
     I.commands.add(
@@ -359,6 +385,7 @@ void register_feel_commands(Engine&, Engine::Impl& I) {
                                                  {"feel.fade", capability_sets::changes_state()},
                                                  {"feel.spawn", capability_sets::changes_state()},
                                                  {"feel.sound", capability_sets::changes_state()},
+                                                 {"feel.floatingText", capability_sets::changes_state()},
                                                  {"feel.cancel", capability_sets::changes_state()},
                                                  {"feel.hitStop", capability_sets::changes_state()},
                                                  {"feel.settings", capability_sets::changes_state()},
