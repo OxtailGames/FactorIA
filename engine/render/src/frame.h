@@ -147,6 +147,7 @@ struct QuadEmitter {
     bool flipY = false;
     std::uint32_t color = 0xFFFFFFFFu;
     float mode = 0, aux = 0;
+    float halfW = 0;  // Vertex2D::halfW of the quads (a glyph's grown quad: the share of margin along v, see emit_text)
     float fxRow =
         0;  // Vertex2D::halfH of the quads: the glyph's texel of a SpriteFx row (emit_text), relative to the item's row
 
@@ -188,7 +189,7 @@ struct TextMotion {
 // `motion`: the character effects of the layout (TextLayout::effects) are evaluated at `motion.time` per glyph on the CPU, so a
 // text with effects is still ONE glyph item. A glyph moves with its tag's wave or shake, grows about its centre with a pulse,
 // and takes the hue of a rainbow and the alpha of a fade (multiplied into its own colour); the pictures of a rich text move,
-// pulse and fade too. The same layout, time and setting give the same vertices bit for bit; a text with no effect gives the
+// pulse and fade too. The same layout, time and setting give the same vertices on the same platform; a text with no effect gives the
 // vertices it always did.
 int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay, Color color, Fonts& fonts,
               Assets& assets, int layer, float secondary, const Rect& clip, int visible = -1,

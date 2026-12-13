@@ -1937,16 +1937,16 @@ TEST_CASE("SpriteFx: past the table's cap the sprites that do not fit are drawn 
     CHECK(flashed >= 95);  // 102 rows of 10 texels fit in the 1023 after the empty one
     CHECK(flashed <= 110);
     CHECK(plain == 120 - flashed);
-    CHECK(log.count("Too many sprites with SpriteFx") == 1);
+    CHECK(log.count("Too many things with SpriteFx") == 1);
     // Another frame of the same: the same sprites, the one warning stays one.
     const Image again = g.render(w);
     CHECK(diff_images(img, again, 0.0f).maxError == 0.0);
-    CHECK(log.count("Too many sprites with SpriteFx") == 1);
+    CHECK(log.count("Too many things with SpriteFx") == 1);
     // With the cap back, all of them show their effect and there is nothing more to say.
     RendererTestAccess::set_palette_row_cap(g.renderer, fa::render::kPrevPaletteMaxRows);
     const Image full = g.render(w);
     for (int i = 0; i < 120; ++i) CHECK(grid_state(full, i) == (i % 2 == 0 ? 1 : 2));
-    CHECK(log.count("Too many sprites with SpriteFx") == 1);
+    CHECK(log.count("Too many things with SpriteFx") == 1);
 }
 
 TEST_CASE("SpriteFx: two cameras each build a table of their own rows and show every effect") {

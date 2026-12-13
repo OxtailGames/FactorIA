@@ -325,57 +325,61 @@ vec4 fa_fx_apply(vec4 c) {
         rgb = mix(rgb, scene_rgb(fa_fx_burn_a.rgb), edge);
         fade *= 1.0 - fa_fx_burn_a.w;
     }
-    if ((mask & 65536) != 0) {   // gradient fill: the colour towards a ramp from A to B along a direction
-        vec2 dir = vec2(cos(fa_fx_grad_b.w), sin(fa_fx_grad_b.w));
-        float s = clamp(dot(fr - 0.5, dir) / (abs(dir.x) + abs(dir.y) + 1e-4) + 0.5, 0.0, 1.0);
-        rgb = mix(rgb, scene_rgb(mix(fa_fx_grad_a.rgb, fa_fx_grad_b.rgb, s)), fa_fx_grad_a.w);
-    }
-    if ((mask & 32768) != 0) {   // hologram: a tinted projection with scanlines (the second half of each line is dark) and a flicker
-        float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
-        float ln = fract((p.y - lo.y) / (upp.y * fa_fx_holo_b.x) + fa_fx_holo_b.z);   // z: the scroll's phase, reduced on the CPU
-        float dark = step(0.5, ln);
-        float fl = 1.0 - fa_fx_holo_b.y * fa_fx_hash(vec2(fa_fx_holo_b.w, 7.0));       // w: the step of the flicker clock (24 a second)
-        vec3 hc = scene_rgb(fa_fx_holo_a.rgb) * (0.25 + 1.1 * lum) * (1.0 - 0.45 * dark) * fl;
-        rgb = mix(rgb, hc, fa_fx_holo_a.w);
-        alpha *= mix(1.0, 0.9 - 0.4 * dark, fa_fx_holo_a.w);
-    }
-    if ((mask & 2) != 0) {    // inner outline: where a neighbour within the width is empty (or outside the frame)
-        float m = fa_fx_ring(p, elo, ehi, upp, fa_fx_inner_b.x, int(fa_fx_inner_b.y + 0.5), true);
-        rgb = mix(rgb, scene_rgb(fa_fx_inner_a.rgb), a0 * (1.0 - m) * fa_fx_inner_a.w);
-    }
-    if ((mask & 4) != 0) {    // hit flash: the colour towards the flash colour, the alpha kept
-        rgb = mix(rgb, scene_rgb(fa_fx_flash_a.rgb), fa_fx_flash_a.w);
-    }
-    if ((mask & 8) != 0) {    // shine: a band across the frame along a direction, progress sweeps it from one side to the other
-        vec2 dir = fa_fx_shine_b.zw;
-        float s = dot(fr - 0.5, dir) / (abs(dir.x) + abs(dir.y) + 1e-4) + 0.5;
-        float wd = max(fa_fx_shine_b.y, 1e-3);
-        float centre = mix(-0.5 * wd, 1.0 + 0.5 * wd, fa_fx_shine_b.x);
-        float band = 1.0 - smoothstep(0.0, 0.5 * wd, abs(s - centre));
-        rgb = mix(rgb, scene_rgb(fa_fx_shine_a.rgb), band * fa_fx_shine_a.w);
+    if (fa_fx_pass != 1) {   // the layers-under pass draws no glyph: its colour effects would only be thrown away
+        if ((mask & 65536) != 0) {   // gradient fill: the colour towards a ramp from A to B along a direction
+            vec2 dir = vec2(cos(fa_fx_grad_b.w), sin(fa_fx_grad_b.w));
+            float s = clamp(dot(fr - 0.5, dir) / (abs(dir.x) + abs(dir.y) + 1e-4) + 0.5, 0.0, 1.0);
+            rgb = mix(rgb, scene_rgb(mix(fa_fx_grad_a.rgb, fa_fx_grad_b.rgb, s)), fa_fx_grad_a.w);
+        }
+        if ((mask & 32768) != 0) {   // hologram: a tinted projection with scanlines (the second half of each line is dark) and a flicker
+            float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+            float ln = fract((p.y - lo.y) / (upp.y * fa_fx_holo_b.x) + fa_fx_holo_b.z);   // z: the scroll's phase, reduced on the CPU
+            float dark = step(0.5, ln);
+            float fl = 1.0 - fa_fx_holo_b.y * fa_fx_hash(vec2(fa_fx_holo_b.w, 7.0));       // w: the step of the flicker clock (24 a second)
+            vec3 hc = scene_rgb(fa_fx_holo_a.rgb) * (0.25 + 1.1 * lum) * (1.0 - 0.45 * dark) * fl;
+            rgb = mix(rgb, hc, fa_fx_holo_a.w);
+            alpha *= mix(1.0, 0.9 - 0.4 * dark, fa_fx_holo_a.w);
+        }
+        if ((mask & 2) != 0) {    // inner outline: where a neighbour within the width is empty (or outside the frame)
+            float m = fa_fx_ring(p, elo, ehi, upp, fa_fx_inner_b.x, int(fa_fx_inner_b.y + 0.5), true);
+            rgb = mix(rgb, scene_rgb(fa_fx_inner_a.rgb), a0 * (1.0 - m) * fa_fx_inner_a.w);
+        }
+        if ((mask & 4) != 0) {    // hit flash: the colour towards the flash colour, the alpha kept
+            rgb = mix(rgb, scene_rgb(fa_fx_flash_a.rgb), fa_fx_flash_a.w);
+        }
+        if ((mask & 8) != 0) {    // shine: a band across the frame along a direction, progress sweeps it from one side to the other
+            vec2 dir = fa_fx_shine_b.zw;
+            float s = dot(fr - 0.5, dir) / (abs(dir.x) + abs(dir.y) + 1e-4) + 0.5;
+            float wd = max(fa_fx_shine_b.y, 1e-3);
+            float centre = mix(-0.5 * wd, 1.0 + 0.5 * wd, fa_fx_shine_b.x);
+            float band = 1.0 - smoothstep(0.0, 0.5 * wd, abs(s - centre));
+            rgb = mix(rgb, scene_rgb(fa_fx_shine_a.rgb), band * fa_fx_shine_a.w);
+        }
     }
 
     // Under the picture, from the bottom: shadow, glow, outline. Premultiplied, each laid over what is below it.
-    float k = fa_fx_pass == 2 ? 0.0 : color.a * fade;   // the glyph's own pass has no under layers
     vec4 acc = vec4(0.0);
-    if ((mask & 128) != 0) {
-        vec2 o = fa_fx_shad_b.xy * upp;
-        float soft = fa_fx_shad_b.z;
-        int taps = int(fa_fx_shad_b.w + 0.5);
-        float s = 2.0 * fa_fx_a(p - o, elo, ehi);
-        for (int i = 0; i < taps; ++i) {
-            s += fa_fx_a(p - o + fa_fx_dir(i + i / 4, 99.0) * soft * upp, elo, ehi);
+    if (fa_fx_pass != 2) {   // the glyph's own pass has no under layers: skip their taps
+        float k = color.a * fade;
+        if ((mask & 128) != 0) {
+            vec2 o = fa_fx_shad_b.xy * upp;
+            float soft = fa_fx_shad_b.z;
+            int taps = int(fa_fx_shad_b.w + 0.5);
+            float s = 2.0 * fa_fx_a(p - o, elo, ehi);
+            for (int i = 0; i < taps; ++i) {
+                s += fa_fx_a(p - o + fa_fx_dir(i + i / 4, 99.0) * soft * upp, elo, ehi);
+            }
+            float cov = s / (2.0 + float(taps)) * fa_fx_shad_a.w * k;
+            acc = vec4(scene_rgb(fa_fx_shad_a.rgb) * cov, cov);
         }
-        float cov = s / (2.0 + float(taps)) * fa_fx_shad_a.w * k;
-        acc = vec4(scene_rgb(fa_fx_shad_a.rgb) * cov, cov);
-    }
-    if ((mask & 16) != 0) {
-        float cov = clamp(fa_fx_glow(p, elo, ehi, upp, fa_fx_glow_b.x, int(fa_fx_glow_b.y + 0.5)) * fa_fx_glow_a.w, 0.0, 1.0) * k;
-        acc = vec4(scene_rgb(fa_fx_glow_a.rgb) * cov, cov) + acc * (1.0 - cov);
-    }
-    if ((mask & 1) != 0) {
-        float cov = fa_fx_ring(p, elo, ehi, upp, fa_fx_outl_b.x, int(fa_fx_outl_b.y + 0.5), false) * (1.0 - a0) * fa_fx_outl_a.w * k;
-        acc = vec4(scene_rgb(fa_fx_outl_a.rgb) * cov, cov) + acc * (1.0 - cov);
+        if ((mask & 16) != 0) {
+            float cov = clamp(fa_fx_glow(p, elo, ehi, upp, fa_fx_glow_b.x, int(fa_fx_glow_b.y + 0.5)) * fa_fx_glow_a.w, 0.0, 1.0) * k;
+            acc = vec4(scene_rgb(fa_fx_glow_a.rgb) * cov, cov) + acc * (1.0 - cov);
+        }
+        if ((mask & 1) != 0) {
+            float cov = fa_fx_ring(p, elo, ehi, upp, fa_fx_outl_b.x, int(fa_fx_outl_b.y + 0.5), false) * (1.0 - a0) * fa_fx_outl_a.w * k;
+            acc = vec4(scene_rgb(fa_fx_outl_a.rgb) * cov, cov) + acc * (1.0 - cov);
+        }
     }
     if (fa_fx_pass == 1) { alpha = 0.0; }   // the under layers' pass draws no glyph: the next pass lays it over them
     acc = vec4(rgb * alpha, alpha) + acc * (1.0 - alpha);

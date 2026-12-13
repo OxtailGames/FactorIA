@@ -836,8 +836,11 @@ static void register_core_and_2d(TypeRegistry& r) {
          "UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, "
          "meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, "
          "which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on "
-         "each entity. A Toggle's box, a Slider, a Chart, a Video or CameraView picture, a Button's icon and the "
-         "focus ring ignore it, and a 9-slice background has no margin for the outer effects.",
+         "each entity. A Chart takes it on its background and axis labels (not the plot), a Video or CameraView on its "
+         "background (not the picture), Captions on their background and lines, a TouchStick or TouchButton on its "
+         "textured background and the button's label (not the disc or the knob). A Toggle's box, a Slider, a "
+         "Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects. "
+         "The inline pictures of a rich text do not get the Text's effect.",
          "2D")
         .field("outlineWidth", &SpriteFx::outlineWidth,
                "Outer outline: width in texture pixels of a line drawn around the silhouette of the picture (where its "
@@ -1046,8 +1049,12 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("windStrength", &SpriteFx::windStrength,
                "Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the "
                "bend grows with the square of the height over the base of the picture (the bottom of the region "
-               "stays put). The phase follows the x of the entity's origin (0.02 of a sway per world unit: plants "
-               "25 units apart sway in opposite phases), so a row of plants sways as a wave. 0 and windLean 0 = "
+               "stays put). The phase adds 0.02 of a sway per unit of x (25 units apart sway in opposite phases), so a "
+               "row of plants sways as a wave. The x is the entity's origin in world units for a sprite or "
+               "tilemap, the widget's rectangle in UI units for a UI widget (its label included), and the matrix "
+               "of a Text component (pixel-snapped, except under a perspective camera). Whatever moves in x at v of "
+               "those units a second adds 0.02 * v sways a second to windSpeed. 0 "
+               "and windLean 0 = "
                "off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all "
                "(only windLean stays).")
         .range(-64, 64)

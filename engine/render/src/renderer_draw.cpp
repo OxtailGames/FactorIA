@@ -2930,9 +2930,12 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
         warnedSpriteFx = true;
         FA_WARN(
             "render",
-            "Too many sprites with SpriteFx effects in one camera's frame (more than {} texels of effect data): the "
-            "sprites past that count are drawn without effects. Hint: give fewer sprites an active SpriteFx at once "
-            "(an effect with amount 0 costs nothing), or use fewer effects per sprite.",
+            "Too many things with SpriteFx effects in one camera's frame (sprites, Texts and UI widgets: more than {} "
+            "texels "
+            "of effect data). A Text takes 2 texels per glyph (twice that with an outline, glow or shadow, which draw "
+            "each glyph in two passes), so long texts fill it fast. An item past that count is drawn with no effects "
+            "at all. Hint: give fewer entities an active SpriteFx at once (an effect with amount 0 costs nothing), use "
+            "fewer effects per entity, or put the effects on short Texts only.",
             fxStream.capTexels);
     }
     if (fxStream.texels.size() > 4) {

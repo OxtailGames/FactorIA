@@ -5,9 +5,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/log.h"
+#include "render_internal.h"
+#include "renderer_test_access.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -62,6 +68,50 @@ bool is_white(const Color& c) { return c.r > 0.85f && c.g > 0.85f && c.b > 0.85f
 bool is_reddish(const Color& c) { return c.r > 0.5f && c.g < 0.3f && c.b < 0.3f; }
 bool is_greenish(const Color& c) { return c.g > 0.5f && c.r < 0.3f && c.b < 0.3f; }
 bool has_green(const Color& c) { return c.g > 0.25f; }
+
+// The warnings of the log, counted by a substring.
+struct ProblemLog {
+    struct Lines {
+        std::mutex mu;
+        std::vector<std::string> lines;
+    };
+    std::shared_ptr<Lines> shared = std::make_shared<Lines>();
+    int id;
+    ProblemLog()
+        : id(add_log_sink([l = shared](const LogEntry& e) {
+              if (e.level < LogLevel::Warn) return;
+              std::lock_guard<std::mutex> lk(l->mu);
+              l->lines.push_back(e.message);
+          })) {}
+    ~ProblemLog() { remove_log_sink(id); }
+    ProblemLog(const ProblemLog&) = delete;
+    ProblemLog& operator=(const ProblemLog&) = delete;
+    int count(const std::string& needle) const {
+        std::lock_guard<std::mutex> lk(shared->mu);
+        return int(std::count_if(shared->lines.begin(), shared->lines.end(),
+                                 [&](const std::string& x) { return x.find(needle) != std::string::npos; }));
+    }
+};
+
+// The glyph boxes of a render of a line of glyphs apart from each other: the runs of columns that have a lit pixel (x0, x1 inclusive).
+std::vector<std::pair<int, int>> column_runs(const Image& img) {
+    std::vector<std::pair<int, int>> runs;
+    int start = -1;
+    for (int x = 0; x <= img.width; ++x) {
+        bool lit = false;
+        if (x < img.width)
+            for (int y = 0; y < img.height && !lit; ++y) {
+                const Color c = img.pixel(x, y);
+                lit = c.r + c.g + c.b > 0.15f;
+            }
+        if (lit && start < 0) start = x;
+        if (!lit && start >= 0) {
+            runs.emplace_back(start, x - 1);
+            start = -1;
+        }
+    }
+    return runs;
+}
 
 }  // namespace
 
@@ -182,17 +232,28 @@ TEST_CASE("SpriteFx on Text: a gradient runs over each glyph, not over the whole
     fx.gradientColorA = Color{1, 0, 0, 1};
     fx.gradientColorB = Color{0, 0, 1, 1};
     const Image img = g.render(w);
-    const Box b = lit_box(img);
-    REQUIRE(b.any());
-    // Each H goes from red at its left stem to blue at its right stem: the left stem of the last letter is red again.
-    const int quarter = (b.x1 - b.x0 + 1) / 4;
-    const int y = (b.y0 + b.y1) / 2 - (b.y1 - b.y0) / 4;  // above the bar of the H: only the stems
-    int lastRed = 0;
-    for (int x = b.x1 - quarter; x < b.x1 - quarter * 3 / 4; ++x) {
-        const Color c = img.pixel(x, y);
-        if (c.r > c.b + 0.3f) ++lastRed;
+    // The box of each H is a run of lit columns (the letters do not touch): read from the picture, so no font metric is assumed.
+    const auto runs = column_runs(img);
+    REQUIRE(runs.size() == 4);
+    // Each H goes from red at its left stem to blue at its right stem: in every letter the left fifth is redder than blue and the
+    // right fifth bluer than red. A gradient over the whole line would leave the last letter all blue.
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        CAPTURE(i);
+        const int x0 = runs[i].first, x1 = runs[i].second, w5 = std::max(1, (x1 - x0 + 1) / 5);
+        int leftRed = 0, leftBlue = 0, rightRed = 0, rightBlue = 0;
+        for (int y = 0; y < img.height; ++y) {
+            for (int x = x0; x < x0 + w5; ++x) {
+                const Color c = img.pixel(x, y);
+                leftRed += c.r > c.b + 0.2f, leftBlue += c.b > c.r + 0.2f;
+            }
+            for (int x = x1 - w5 + 1; x <= x1; ++x) {
+                const Color c = img.pixel(x, y);
+                rightRed += c.r > c.b + 0.2f, rightBlue += c.b > c.r + 0.2f;
+            }
+        }
+        CHECK(leftRed > leftBlue);
+        CHECK(rightBlue > rightRed);
     }
-    CHECK(lastRed > 0);
 }
 
 TEST_CASE("SpriteFx on Text: reduce motion removes the sway and the clock moves the others") {
@@ -212,7 +273,7 @@ TEST_CASE("SpriteFx on Text: reduce motion removes the sway and the clock moves 
     const Image none = render(false, true, 0.3), reduced = render(true, true, 0.3);
     CHECK(diff_images(none, reduced, 2.0f / 255.0f).maxError < 0.05);  // no sway, no wobble
     const Image a = render(true, false, 0.1), b = render(true, false, 0.55);
-    CHECK(diff_images(a, b, 2.0f / 255.0f).meanError > 0.001);  // played: the glyphs move with the clock
+    CHECK(diff_images(a, b, 2.0f / 255.0f).meanError > 0.001);              // played: the glyphs move with the clock
     CHECK(diff_images(render(true, false, 0.1), a, 0.0f).maxError == 0.0);  // and the same time is the same frame
 }
 
@@ -223,16 +284,23 @@ TEST_CASE("SpriteFx on Text: many Texts with different effects draw in the calls
         World w;
         camera(w);
         for (int i = 0; i < 24; ++i) {
-            const Entity e = put_text(w, "Score " + std::to_string(i), 10.0f + float(i % 3) * 100.0f, 10.0f + float(i / 3) * 20.0f, 14);
+            const Entity e = put_text(w, "Score " + std::to_string(i), 10.0f + float(i % 3) * 100.0f,
+                                      10.0f + float(i / 3) * 20.0f, 14);
             if (!withFx) continue;
             SpriteFx& fx = w.add<SpriteFx>(e);
             switch (i % 6) {
                 case 0: fx.outlineWidth = 1.0f + float(i % 5); break;
                 case 1: fx.flashAmount = 0.1f * float(i % 10); break;
                 case 2: fx.shadowColor = Color{0, 0, 0, 0.8f}; break;
-                case 3: fx.gradientAmount = 1.0f; fx.gradientAngle = float(i * 7); break;
+                case 3:
+                    fx.gradientAmount = 1.0f;
+                    fx.gradientAngle = float(i * 7);
+                    break;
                 case 4: fx.glowAmount = 1.0f; break;
-                default: fx.hueShift = float(i * 11); fx.wobbleAmount = 1.0f; break;
+                default:
+                    fx.hueShift = float(i * 11);
+                    fx.wobbleAmount = 1.0f;
+                    break;
             }
         }
         const Image img = g.render(w);
@@ -250,7 +318,8 @@ TEST_CASE("SpriteFx on Text: a long text with an outline draws every glyph") {
     const auto render = [&](bool outline) {
         World w;
         camera(w);
-        const Entity e = put_text(w, std::string(40, 'W') + "\n" + std::string(40, 'm') + "\n" + std::string(40, 'g'), 4, 4, 12);
+        const Entity e =
+            put_text(w, std::string(40, 'W') + "\n" + std::string(40, 'm') + "\n" + std::string(40, 'g'), 4, 4, 12);
         if (outline) {
             SpriteFx& fx = w.add<SpriteFx>(e);
             fx.outlineWidth = 1.0f;
@@ -263,6 +332,67 @@ TEST_CASE("SpriteFx on Text: a long text with an outline draws every glyph") {
     CHECK(o.n > p.n);
     CHECK(o.x1 >= p.x1);
     CHECK(o.y1 >= p.y1);
+}
+
+TEST_CASE("SpriteFx on Text: a right-to-left run and a combining mark with an outline keep every glyph and its body") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // Latin, Hebrew and a letter with a combining acute: whatever the built-in fonts have for them, the outline must only add a ring.
+    const std::string s = "ab \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D e\xCC\x81 ab";
+    const auto render = [&](bool outline) {
+        World w;
+        camera(w);
+        const Entity e = put_text(w, s, 20, 60, 36);
+        if (outline) {
+            SpriteFx& fx = w.add<SpriteFx>(e);
+            fx.outlineWidth = 3.0f;
+            fx.outlineColor = Color{1, 0, 0, 1};
+        }
+        return g.render(w);
+    };
+    const Image plain = render(false), outlined = render(true);
+    const Box p = lit_box(plain), o = lit_box(outlined);
+    REQUIRE(p.any());
+    CHECK(o.n > p.n);
+    CHECK(count_where(outlined, 0, 0, 320, 180, is_reddish) > 50);
+    CHECK(o.x0 >= p.x0 - 6);
+    CHECK(o.x1 <= p.x1 + 6);
+    CHECK(o.y0 >= p.y0 - 6);
+    CHECK(o.y1 <= p.y1 + 6);
+    int covered = 0, body = 0;
+    for (int y = 0; y < 180; ++y)
+        for (int x = 0; x < 320; ++x)
+            if (is_white(plain.pixel(x, y))) {
+                ++body;
+                covered += is_white(outlined.pixel(x, y)) ? 0 : 1;
+            }
+    REQUIRE(body > 100);
+    CHECK(covered * 20 < body);  // the bodies are drawn over the layers under them
+}
+
+TEST_CASE("SpriteFx on Text: a half revealed text with an outline draws neither layer of the glyphs not revealed yet") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const auto render = [&](int visible, bool outline) {
+        World w;
+        camera(w);
+        const Entity e = put_text(w, "HHHHHH", 20, 50, 36);
+        w.get<Text>(e)->visibleCharacters = visible;
+        if (outline) {
+            SpriteFx& fx = w.add<SpriteFx>(e);
+            fx.outlineWidth = 2.0f;
+            fx.outlineColor = Color{1, 0, 0, 1};
+        }
+        return g.render(w);
+    };
+    const auto runs = column_runs(render(-1, false));
+    REQUIRE(runs.size() == 6);
+    const Image half = render(3, true);
+    // The first three letters have their body and their ring...
+    CHECK(count_where(half, runs[0].first, 0, runs[2].second + 1, 180, is_white) > 100);
+    CHECK(count_where(half, runs[0].first - 3, 0, runs[2].second + 4, 180, is_reddish) > 50);
+    // ... and from the fourth letter on nothing is lit: not its body, not its ring.
+    CHECK(lit_box(half, runs[3].first + 1, 0, 320, 180).n == 0);
 }
 
 // ---- UI ----
@@ -447,4 +577,49 @@ TEST_CASE("SpriteFx: an outline of 1.5 and of 2 texels has its first ring on the
         CHECK(above.g < 0.25f);
         CHECK(img.pixel(125, 90).r < 0.05f);  // and not three texels out
     }
+}
+
+TEST_CASE("SpriteFx on Text: a long Text past the cap of the table is drawn plain, with one warning") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Restore {
+        Renderer& r;
+        ~Restore() { RendererTestAccess::set_palette_row_cap(r, fa::render::kPrevPaletteMaxRows); }
+    } restore{g.renderer};
+    RendererTestAccess::reset_sprite_fx_warning(g.renderer);
+    RendererTestAccess::set_palette_row_cap(g.renderer, 1);  // the table holds one line of 1024 texels
+    ProblemLog log;
+    std::string text;
+    for (int i = 0; i < 10; ++i) text += std::string(40, 'W') + (i < 9 ? "\n" : "");
+    const auto render = [&](bool outline) {
+        World w;
+        camera(w);
+        const Entity e = put_text(w, text, 4, 4, 6);
+        w.get<Text>(e)->color.a = 0.5f;  // a glyph drawn twice would show as a brighter one
+        if (outline) {
+            SpriteFx& fx = w.add<SpriteFx>(e);  // 400 glyphs x 2 texels x 2 passes: 1600 texels, past the 1023 that fit
+            fx.outlineWidth = 1.0f;
+            fx.outlineColor = Color{1, 0, 0, 1};
+        }
+        return g.render(w);
+    };
+    const Image plain = render(false), over = render(true);
+    CHECK(log.count("Too many things with SpriteFx") == 1);
+    CHECK(count_where(over, 0, 0, 320, 180, is_reddish) == 0);  // no outline: the Text lost every effect
+    const Box p = lit_box(plain), o = lit_box(over);
+    REQUIRE(p.any());
+    // Every glyph, none twice. The shrunk quad is a few ulps from the plain one, so an edge on a pixel centre may
+    // flip a transparent column on GL/D3D11; a glyph drawn twice shows in the intensity sum (+50% at alpha 0.5).
+    CHECK(std::abs(int(o.n) - int(p.n)) <= std::max(2, int(p.n) / 100));
+    double sumPlain = 0, sumOver = 0;
+    for (int y = 0; y < 180; ++y)
+        for (int x = 0; x < 320; ++x) {
+            const Color a = plain.pixel(x, y), b = over.pixel(x, y);
+            sumPlain += a.r + a.g + a.b;
+            sumOver += b.r + b.g + b.b;
+        }
+    CHECK(sumOver == doctest::Approx(sumPlain).epsilon(0.01));
+    CHECK(diff_images(plain, over, 2.0f / 255.0f).maxError < 0.02);  // a double glyph differs by ~0.25
+    render(true);
+    CHECK(log.count("Too many things with SpriteFx") == 1);
 }

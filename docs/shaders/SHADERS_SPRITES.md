@@ -267,7 +267,7 @@ or a tween can animate it (a clip track on `SpriteFx.dissolveAmount`, for one).
 | Palette swap | `paletteAmount`, `paletteTolerance`, `paletteFrom0..3`, `paletteTo0..3` | Up to four pairs: the texture colours within `paletteTolerance` (0..1, sRGB distance, edges soft) of `paletteFromN` become `paletteToN` (`paletteToN.a` scales that pair), `paletteAmount` 0..1 mixes the result in. A pair whose From or To has alpha 0 is unused; each pixel is compared with its original colour, so pairs never chain. |
 | Hologram | `hologramAmount`, `hologramColor`, `hologramLineSize`, `hologramFlicker`, `hologramScroll` | The picture becomes a tinted projection: brightness in `hologramColor`, dark scanlines `hologramLineSize` pixels tall, a flicker of up to `hologramFlicker` and lines crawling `hologramScroll` lines a second. |
 | Gradient fill | `gradientAmount`, `gradientColorA`, `gradientColorB`, `gradientAngle` | The colour is mixed towards a ramp from A to B across the picture along `gradientAngle` degrees (90 = B at the top); alpha is untouched. |
-| Wind sway | `windStrength`, `windSpeed`, `windLean` | The top of the sprite bends sideways by `windLean` pixels plus up to `windStrength` swaying `windSpeed` times a second, in proportion to the square of the height over the base (the bottom stays); positive is towards +x. The phase comes from the x of the entity's origin, 0.02 of a sway per world unit (25 units apart sway in opposite phases), so a row of plants sways as a wave. |
+| Wind sway | `windStrength`, `windSpeed`, `windLean` | The top of the sprite bends sideways by `windLean` pixels plus up to `windStrength` swaying `windSpeed` times a second, in proportion to the square of the height over the base (the bottom stays); positive is towards +x. The phase adds 0.02 of a sway per unit of x (25 units apart sway in opposite phases), so a row of plants sways as a wave. The x is: for a sprite or tilemap, the x of the entity's origin in world units; for a UI widget, the x of its rectangle in UI units (its label too); for a Text component, the x of its matrix after the pixel snapping (none under a perspective camera; the same for every glyph). Whatever moves in x also changes its sway frequency: moving at `v` of those units a second adds `0.02 * v` sways a second to `windSpeed` (a Text moves in the steps of the snapping). |
 
 Lengths (widths, radius, offsets, `noiseScale`) are in **texture pixels**: a sprite drawn at twice its texture size has an outline twice
 as thick on the screen, and a 1 pixel outline of pixel art is one texel wide at any zoom. The effects look only inside the sprite's
@@ -320,16 +320,21 @@ component then draws it. A default Text is white, so the hue shift has nothing t
 (the layers under all the glyphs first, then the glyphs), so the outline of a letter never covers the one before it; the draw calls do not
 change: a Text with `SpriteFx` batches with the others of its layer and texture, whatever their values.
 
+The pictures of a rich text (its inline icons) do not get the Text's effect: they are drawn as they always were, only the glyphs take it.
+
 **UI.** A `SpriteFx` on a UI entity applies to its own **background and image** (`UiBox`, `Panel`, `Button`, the back of a meter ...,
 colour, texture and 9-slice) and to its **label** (the Button's text and every other widget's text), each with its own frame (the box,
 the label's glyphs). On a `UiMeter` it applies to the **bar** (back, fill, trail and segments) as one picture, so a gradient or a shine
-runs along the whole bar. It does **not** apply to: the box of a `Toggle`, the track and the knob of a `Slider`, the plot of a `Chart`,
-the picture of a `Video` or `CameraView`, the icon of a `Button` and the focus ring. **Children do not inherit it**: a `SpriteFx` on a
+runs along the whole bar. The other widgets take it on the parts they draw as a background or a label, and only on those: a `Chart`
+on its background and its axis labels (not the rules, bars and lines of the plot), a `Video` and a `CameraView` on their background (not
+the picture), `Captions` on their background and every line (speaker and text), a `TouchStick` or `TouchButton` on its textured
+background (a control with no texture is a plain disc: no effect) and on the label of the button (not the knob of the stick). It does
+**not** apply to: the box of a `Toggle`, the track and the knob of a `Slider`, the icon of a `Button` and the focus ring. **Children do not inherit it**: a `SpriteFx` on a
 `Panel` does not touch the widgets inside it, put the component on each one (a clip or a tween can drive them together). The outer
 effects need room: a plain (not 9-slice) background grows by their reach; a 9-slice background, a meter bar and the pictures drawn with
 a custom quad have no margin, so the outline, glow and shadow are clipped at their edge there.
 
 Time, reduce motion and determinism are as for sprites: the clock is the game time, `feel.reduceMotion` stops the moving effects, and the
-rows travel with the quads (no extra draw call): 30 Texts with 30 different `SpriteFx` draw in the same calls as without.
+rows travel with the quads (no extra draw call): 24 Texts with 24 different `SpriteFx` draw in the same calls as without.
 
 The design (repository only, not in the binary): [ARCHITECTURE_RENDERING_SPRITEFX.md](../design/ARCHITECTURE_RENDERING_SPRITEFX.md).

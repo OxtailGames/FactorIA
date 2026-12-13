@@ -118,8 +118,9 @@ bool same_vertices(const Gathered& a, const Gathered& b) {
 
 }  // namespace
 
-TEST_CASE("text effects: a text without effect tags gives the same vertices at any time, and tags that are not there change "
-          "nothing") {
+TEST_CASE(
+    "text effects: a text without effect tags gives the same vertices at any time, and tags that are not there change "
+    "nothing") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     Rig rig(g);
@@ -134,7 +135,8 @@ TEST_CASE("text effects: a text without effect tags gives the same vertices at a
     CHECK(a0.stats.textGlyphs == b0.stats.textGlyphs);
 }
 
-TEST_CASE("text effects: [wave] moves the glyphs of its tag in y with their place in the span, and the rest stay still") {
+TEST_CASE(
+    "text effects: [wave] moves the glyphs of its tag in y with their place in the span, and the rest stay still") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     Rig rig(g);
@@ -166,7 +168,8 @@ TEST_CASE("text effects: [wave] moves the glyphs of its tag in y with their plac
     CHECK(t0.stats.textGlyphs == 5);
 }
 
-TEST_CASE("text effects: [shake] jitters each glyph within its amplitude, one jump per step, the same every time it is drawn") {
+TEST_CASE("text effects: [shake] jitters each glyph within its amplitude, one jump per step, the same every time it is "
+          "drawn") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     Rig rig(g);
@@ -179,8 +182,8 @@ TEST_CASE("text effects: [shake] jitters each glyph within its amplitude, one ju
     settled(sameStep, shake, rig, 0.09f);
     settled(nextStep, shake, rig, 0.11f);
     REQUIRE(a.quads() == 6);
-    CHECK(same_vertices(a, again));      // the same text at the same time: the same vertices, bit for bit
-    CHECK(same_vertices(a, sameStep));   // inside one step nothing moves
+    CHECK(same_vertices(a, again));     // the same text at the same time: the same vertices, bit for bit
+    CHECK(same_vertices(a, sameStep));  // inside one step nothing moves
     CHECK_FALSE(same_vertices(a, nextStep));
     bool differ = false;
     for (std::size_t q = 0; q < 6; ++q) {
@@ -231,7 +234,8 @@ TEST_CASE("text effects: [rainbow] turns the hue along the span and with the clo
     CHECK(r0.a(0) == 255);
     CHECK(r0.g(1) == doctest::Approx(std::round(0.6 * 255.0)).epsilon(0.02).scale(1.0));  // hue 0.1: green 0.6
     CHECK(r0.g(2) > r0.g(1));
-    CHECK(r1.g(0) == doctest::Approx(std::round(255.0)).epsilon(0.02).scale(1.0));  // hue 0.5 a second later: cyan, red gone
+    CHECK(r1.g(0) ==
+          doctest::Approx(std::round(255.0)).epsilon(0.02).scale(1.0));  // hue 0.5 a second later: cyan, red gone
     CHECK(r1.r(0) == 0);
     CHECK(r1.b(0) == 255);
     // a run colour is multiplied: the hue only lets its own light through
@@ -271,8 +275,11 @@ TEST_CASE("text effects: a combining mark and its base move together, as one cha
     REQUIRE(g.ok);
     Rig rig(g);
     // "b" + U+0301 has no precomposed letter, so the mark is a glyph of its own, shaped after its base
-    const std::string text = "[wave:0.15,0.2,1]b\xCC\x81" "H[/wave]";
-    Scene plain("b\xCC\x81" "H", false);
+    const std::string text = "[wave:0.15,0.2,1]b\xCC\x81"
+                             "H[/wave]";
+    Scene plain("b\xCC\x81"
+                "H",
+                false);
     Scene wave(text);
     Gathered base, t;
     settled(base, plain, rig, 0.0f);
@@ -285,7 +292,7 @@ TEST_CASE("text effects: a combining mark and its base move together, as one cha
     CHECK(lay.quads[2].fxChar != lay.quads[0].fxChar);
     const float dBase = t.cy(0) - base.cy(0), dMark = t.cy(1) - base.cy(1), dNext = t.cy(2) - base.cy(2);
     CHECK(dBase == doctest::Approx(-0.15f * kSize).epsilon(0.001));  // sin(-pi / 2) at the base
-    CHECK(dMark == doctest::Approx(dBase).epsilon(0.001));  // the same offset: never a phase of its own
+    CHECK(dMark == doctest::Approx(dBase).epsilon(0.001));           // the same offset: never a phase of its own
     CHECK(dNext != dBase);
 }
 
@@ -336,8 +343,8 @@ TEST_CASE("text effects: reduce motion freezes wave, shake and pulse and slows r
     settled(fast, rainbow, rig, 1.0f);
     rainbow.feel().systemReduceMotion = true;
     settled(slow, rainbow, rig, 1.0f);
-    CHECK(fast.r(0) == 0);                  // hue 0.5: cyan
-    CHECK(slow.r(0) == 255);                // hue 0.125: orange, red kept
+    CHECK(fast.r(0) == 0);    // hue 0.5: cyan
+    CHECK(slow.r(0) == 255);  // hue 0.125: orange, red kept
     CHECK(slow.g(0) == doctest::Approx(std::round(0.75 * 255.0)).epsilon(0.02).scale(1.0));
     Gathered fadeFast, fadeSlow;
     settled(fadeFast, fade, rig, 0.5f);
@@ -607,7 +614,7 @@ TEST_CASE("text reveal draw: a text no step has touched is whole, and hidden onc
     t.revealStyle = TextRevealStyle::Fade;
     Gathered whole, hidden;
     settled(whole, s, rig, 0.0f);
-    CHECK(whole.quads() == 5);  // revealElapsed 0 and no step: the editor's edit view
+    CHECK(whole.quads() == 5);                        // revealElapsed 0 and no step: the editor's edit view
     update_text_reveal(s, 0.0f, RenderSpace::World);  // what the engine's settle runs, in both spaces
     update_text_reveal(s, 0.0f, RenderSpace::Screen);
     settled(hidden, s, rig, 0.0f);
@@ -675,4 +682,21 @@ TEST_CASE("text reveal draw: reveal and visibleCharacters together show the smal
     only_text(zero).visibleCharacters = 0;
     settled(a, zero, rig, 0.0f);
     CHECK(a.quads() == 0);
+}
+
+TEST_CASE("text effects: a Text without SpriteFx pays nothing for it: no row on its glyphs and the same quads as with "
+          "an idle one") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Rig rig(g);
+    Scene plain("Hello world", false), idle("Hello world", false);
+    idle.add<SpriteFx>(idle.find("t"));  // every effect off: no mask, no row, no second pass
+    Gathered a, b;
+    settled(a, plain, rig, 0.3f);
+    settled(b, idle, rig, 0.3f);
+    REQUIRE(a.quads() == 10);
+    CHECK(b.quads() == a.quads());
+    for (const Vertex2D& v : a.raw()) CHECK(v.halfH == 0.0f);
+    for (const Vertex2D& v : b.raw()) CHECK(v.halfH == 0.0f);
+    CHECK(same_vertices(a, b));
 }
