@@ -1,5 +1,7 @@
 import { test, expect, game } from "factoria:test";
 import { ui, input, storage, audio, scene, session, game as running } from "factoria";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 // tests/recipe.test.js is the acceptance test (main menu -> options -> saved volume); these cover the rest.
 // The menus are driven the way a player with only a gamepad would: D-pad to move the focus, A to press, B to go back.

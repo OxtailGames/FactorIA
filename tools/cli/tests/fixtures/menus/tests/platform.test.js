@@ -1,5 +1,7 @@
 import { test, expect, game } from "factoria:test";
 import { ui, input, storage, session, platform, game as running } from "factoria";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 // The shop of the main menu (scripts/ui/shop.js) and the store hooks of a level, run against the fake backend that every
 // test run uses (docs/PLATFORM.md). The menu is driven with the gamepad, like tests/menus.test.js; `game.platform` plays

@@ -170,7 +170,7 @@ What the command does, file by file; do it by hand when you want to see each fil
    `settings.applyScene()` puts it on every scene that starts. Choosing a quality clears the switches the player touched; a
    switch wins over the quality. The menu scripts call `settings.applyOnce()` when their scene starts, so the choice reaches the
    `PostProcess` components the scene has at that moment: one a script adds or changes later is not touched until the player
-   changes a Graphics setting again (or the game calls `settings.applyScene()` after it). `tests/graphics.test.js` checks it.
+   changes a Graphics setting again (or the game calls `settings.applyScene()` after it). `tests/graphics.test.js` checks it. `tests/menu_stack.test.js` checks the motion and the transitions of the panel stack.
    **Second page: preset and upscaling.** The "Preset and upscaling" button of the tab (`gfx_page`) swaps its content for a second page
    (`quality_section`, with a Back button, `gfx_page_back`; the tab always opens on the first page): a **Preset** row (`gfx_preset_*`:
    Auto, Low, Medium, High, Ultra, Custom), an **Upscaling** row (`gfx_mode_*`: Auto, Stretch, Spatial, Temporal, MetalFX, DLSS, XeSS, FSR), a button

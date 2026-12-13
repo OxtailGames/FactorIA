@@ -1,5 +1,7 @@
 import { test, expect, game } from "factoria:test";
 import { ui, input, storage, session, i18n, scene, world, game as running } from "factoria";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 // The localization acceptance test (docs/LOCALIZATION.md): the menus in two languages, switched at run time. Texts and widgets with a
 // `key` follow the language; one without a key is left alone. Driven with gamepad presses like the other menu tests.

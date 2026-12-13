@@ -3,6 +3,8 @@
 import { test, expect, game } from "factoria:test";
 import { world, storage, scene, i18n, window, game as engine, fa } from "factoria";
 import * as settings from "../scripts/settings.js";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 /** Opens the options of the menu scene on the Graphics tab with a gamepad; focus is on the tab. */
 function openGraphics(extraPost = {}) {
