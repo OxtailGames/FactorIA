@@ -1692,6 +1692,37 @@ TEST_CASE("engine: the editor's paused edit view shows a revealing Text whole, a
     e.shutdown();
 }
 
+TEST_CASE("engine: a stepped frame of the editor's paused edit view settles a revealing Text without moving it when "
+          "the game clock is frozen") {
+    // time.scale 0: the step does not advance a world-space Text, only settles it (the fixed step updates it with dt 0, and
+    // Engine::step settles first as well: removing either one still leaves the other, so this guards the pair, not one call).
+    const char* scene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "sign", "components": { "Text": { "text": "Hello there", "space": "world", "revealSpeed": 10 } } }
+  ]
+})";
+    TempProject p("text_reveal_editor_frozen", kProject, scene);
+    Engine e;
+    EngineConfig cfg = headless_cfg(p);
+    cfg.editorMode = true;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
+    e.set_paused(true);
+    REQUIRE(e.scripts().eval("time.scale = 0; 0").ok());
+    const auto seen = [&]() {
+        std::uint64_t v = 0;
+        e.world().each<Text>([&](Entity, Text& t) { v = t.revealSeen; });
+        return v;
+    };
+    for (int i = 0; i < 5; ++i) e.frame(1.0 / 60.0);
+    CHECK(seen() == 0);  // never stepped: drawn whole
+    e.step(1);
+    CHECK(seen() != 0);  // settled by the step although the game clock did not move
+    e.shutdown();
+}
+
 TEST_CASE("engine: game.paused freezes physics, animators and onUpdate; runWhilePaused behaviours keep the real dt") {
     const char* scene = R"({
   "format": "factoria.scene/1",

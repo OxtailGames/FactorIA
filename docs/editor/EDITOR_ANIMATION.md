@@ -353,8 +353,13 @@ view, with no Play, no change to the saved scene, no undo step and no changed ma
   move on their own (wave, wobble, glitch, hologram, wind) read a clock, and the world's clock stands still in the edit view, so
   the editor gives the renderer a clock of its own for them (`Renderer::set_fx_clock`): they move while you tune them. **View >
   Animate effects in edit view** (on by default) switches it off, and then they stand at time 0 until Play. It changes only what is
-  drawn: the world clock, the scene, the undo history and Play are untouched, and with the system's reduce motion on the effects
-  stand still as in the game.
+  drawn: the world clock, the scene, the undo history and Play are untouched, and with the system's reduce motion on the moving
+  effects stay still as in the game (the editor clock is not used). A screenshot of the edit view therefore shows the effects at the
+  editor clock's time, which differs from one capture to the next; with the toggle off they are drawn at time 0 (deterministic;
+  the editor autotest runs with it off).
+- **When a preview stops.** A running motion or reveal preview stops before any command that is not read-only or whose name
+  starts with `scene.`, `entity.` or `prefab.`, so a connected agent's commands and an Inspector edit end it (the element goes back
+  to its authored values).
 - **Tracks.** The `UiMotion` and `SpriteFx` numbers, colours and preset enums are animatable like every other serialized field:
   record mode (REC) turns an Inspector change of one of them into a key, and a clip with a `SpriteFx.flashAmount` or
   `SpriteFx.outlineWidth` track plays it on the Animator. There is no motion-preset shortcut in the panel; tracks are made by

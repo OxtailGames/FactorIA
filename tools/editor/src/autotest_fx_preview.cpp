@@ -234,6 +234,7 @@ void Editor::at_section_U3(AtScript& at) {
         at_check(!dirty_ && undo_depth() == u->undo, "...with the scene unchanged and no undo step");
     });
     // ---- View > Animate effects in edit view: the renderer reads SpriteFx's clock from the editor while editing
+    step(1, [this] { animateFx_ = true; });  // the autotest starts with it off (editor_app.cpp): captures are at time 0
     step(3, [this] {
         const Renderer* r = engine_->renderer();
         at_check(animateFx_ && r && r->fx_clock() >= 0.0,
@@ -244,8 +245,7 @@ void Editor::at_section_U3(AtScript& at) {
         const Renderer* r = engine_->renderer();
         at_check(r && r->fx_clock() < 0.0,
                  "with View > Animate effects in edit view off they read the world clock again");
-        animateFx_ = true;
-        select_id("");
+        select_id("");  // animateFx_ stays off: the rest of the autotest captures effects at time 0
     });
 }
 

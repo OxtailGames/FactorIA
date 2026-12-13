@@ -285,6 +285,9 @@ int Editor::run() {
     // and a normal run (a second Editor in the same process, after an autotest one) goes back to the system clipboard.
     clipboard_use_private(autotest_);
     if (autotest_)
+        animateFx_ =
+            false;  // captures in Edit draw SpriteFx at time 0 (deterministic); only the section of the toggle turns it on
+    if (autotest_)
         set_ui_lock_wait_sec(2.0);  // a scripted click must not fail because a loaded machine held a lock past 0.3 s
     load_recent_projects();         // before any project opens, so opening one never overwrites the history
     atWelcome_ = autotest_ && std::string(at) == "welcome";  // no project: screenshot the Open/New dialog

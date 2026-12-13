@@ -226,6 +226,22 @@ bool value_of(const World& w, Entity e, double* out) {
 
 }  // namespace
 
+namespace {
+// The seconds of stagger delay the parent of `e` adds to its appear (the rule of update_motion).
+float stagger_extra(const World& w, Entity e) {
+    const Entity parent = w.parent(e);
+    if (!parent) return 0.0f;
+    const UiMotion* pm = w.get<UiMotion>(parent);
+    if (!pm || !(pm->stagger > 0.0f)) return 0.0f;
+    int index = 0;
+    for (const Entity c : w.children(parent)) {
+        if (c == e) break;
+        if (w.has<UiMotion>(c) && w.info(c).active) ++index;
+    }
+    return float(index) * finite_or(pm->stagger, 0.0f);
+}
+}  // namespace
+
 void UiSystem::settle_motion(World& w) {
     update_motion(w, 1.0e6f);
     update_meters(w, 1.0e6f);
@@ -254,18 +270,7 @@ void UiSystem::update_motion(World& w, float dt) {
             r.started = true;
             r.appearT = 0.0f;
             r.appearExtra = 0.0f;
-            const Entity parent = w.parent(e);
-            if (parent) {
-                const UiMotion* pm = w.get<UiMotion>(parent);
-                if (pm && pm->stagger > 0.0f) {
-                    int index = 0;
-                    for (const Entity c : w.children(parent)) {
-                        if (c == e) break;
-                        if (w.has<UiMotion>(c) && w.info(c).active) ++index;
-                    }
-                    r.appearExtra = float(index) * finite_or(pm->stagger, 0.0f);
-                }
-            }
+            r.appearExtra = stagger_extra(w, e);
             r.leaveStarted = false;
         }
         // leave
@@ -389,20 +394,6 @@ void UiSystem::update_motion(World& w, float dt) {
 namespace {
 constexpr float kPreviewHold = 0.4f;  // seconds a hover, press, focus or disabled preview holds the state
 
-// The seconds of stagger delay the parent of `e` adds to its appear (the rule of update_motion).
-float stagger_extra(const World& w, Entity e) {
-    const Entity parent = w.parent(e);
-    if (!parent) return 0.0f;
-    const UiMotion* pm = w.get<UiMotion>(parent);
-    if (!pm || !(pm->stagger > 0.0f)) return 0.0f;
-    int index = 0;
-    for (const Entity c : w.children(parent)) {
-        if (c == e) break;
-        if (w.has<UiMotion>(c) && w.info(c).active) ++index;
-    }
-    return float(index) * finite_or(pm->stagger, 0.0f);
-}
-
 bool preview_spec(const World& w, Entity e, int transition, Spec& sp) {
     const UiMotion* m = w.get<UiMotion>(e);
     if (!m || transition < 0 || transition >= kUiMotionTransitions) return false;
@@ -451,8 +442,7 @@ World::UiMotionPose ui_motion_preview_pose(const World& w, Entity e, int transit
                 wt = 1.0f;
             else
                 wt = sp.duration > 0.0f ? clamp01(1.0f - (t - offStart) / sp.duration) : 0.0f;
-            const char* const kHold[4] = {"hoverEasing", "pressEasing", "focusEasing", "disabledEasing"};
-            const int ease = easing_index(w, e, *sp.easing, sp.preset, false, &warned, kHold[i]);
+            const int ease = easing_index(w, e, *sp.easing, sp.preset, false, &warned, kHoldEasing[i]);
             pose = preset_pose(sp.preset, Kind::Hold, i, clip_ease(ease, wt), wt, sp.amount);
         }
     }

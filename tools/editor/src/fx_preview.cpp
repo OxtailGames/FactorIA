@@ -46,6 +46,16 @@ std::vector<Entity> motion_targets(const World& w, Entity root, int transition) 
     return out;
 }
 
+// Whether `root` or anything below it has a preset for appear (has[0]) and for leave (has[1]); one walk for both.
+void motion_has_targets(const World& w, Entity root, bool (&has)[2]) {
+    std::vector<Entity> queue{root};
+    for (std::size_t i = 0; i < queue.size() && i < kMaxPreviewEntities * 8 && !(has[0] && has[1]); ++i) {
+        const Entity e = queue[i];
+        for (int t = 0; t < 2; ++t) has[t] = has[t] || ui_motion_preview_length(w, e, t) > 0.0f;
+        for (const Entity c : w.children(e)) queue.push_back(c);
+    }
+}
+
 }  // namespace
 
 int fx_motion_transition_of(const std::string& field) {
@@ -209,9 +219,11 @@ void Editor::draw_motion_preview_button(Entity e, const std::string& id, int tra
 void Editor::draw_motion_preview_all(Entity e, const std::string& id) {
     const FxPreview& p = fxPreview_;
     const bool editing = play_ == PlayState::Edit;
+    bool has[2] = {false, false};  // one walk below the element for both transitions, once per frame
+    if (editing) motion_has_targets(world(), e, has);
     for (int transition = 0; transition < 2; ++transition) {  // appear, leave
         const bool playing = p.kind == FxPreview::Kind::Motion && p.id == id && p.transition == transition && p.all;
-        const bool can = editing && !motion_targets(world(), e, transition).empty();
+        const bool can = editing && has[transition];
         const std::string name = fx_motion_transition_name(transition);
         if (transition == 1) {
             // Both buttons on one line while the Inspector is wide enough for the second, else the second goes to a new line.

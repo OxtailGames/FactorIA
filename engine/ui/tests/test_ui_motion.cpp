@@ -466,3 +466,28 @@ TEST_CASE("ui motion: nested panels with stagger appear one after another, each 
     t.frame(40);
     CHECK_FALSE(t.w.any_ui_motion_pose());
 }
+
+TEST_CASE(
+    "ui motion: the preview pose at time t is the pose the running update gives after t seconds, stagger included") {
+    Ui t;
+    Entity row = t.add<Panel>("row", {0, 0}, {200, 100});
+    motion_on(t, row).stagger = 0.1f;
+    Entity c1 = t.button("c1", {0, 0}, {80, 20}, row), c2 = t.button("c2", {0, 20}, {80, 20}, row);
+    for (const Entity c : {c1, c2}) {
+        UiMotion& m = motion_on(t, c);
+        m.appear = UiMotionPreset::SlideUp;
+        m.appearDuration = 0.4f;
+    }
+    for (int n = 1; n <= 24; ++n) {
+        t.frame();
+        const float at = float(n) * t.dt;  // the frame that just ran has moved appearT to n * dt
+        for (const Entity c : {c1, c2}) {
+            const World::UiMotionPose live = pose(t, c);
+            const World::UiMotionPose prev = ui_motion_preview_pose(t.w, c, 0, at);
+            CHECK(live.offset.x == doctest::Approx(prev.offset.x).epsilon(1e-4));
+            CHECK(live.offset.y == doctest::Approx(prev.offset.y).epsilon(1e-4));
+            CHECK(live.scale.x == doctest::Approx(prev.scale.x).epsilon(1e-4));
+            CHECK(live.alpha == doctest::Approx(prev.alpha).epsilon(1e-4));
+        }
+    }
+}

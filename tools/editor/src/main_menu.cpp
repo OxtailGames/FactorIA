@@ -285,7 +285,8 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "the editor's "
              "own clock, so\nyou see them while you tune them. Off: they stand at time 0 until you press Play. Nothing "
              "in the "
-             "scene changes, and Play\nuses the game's clock. Not applied with the system's reduce motion on."));
+             "scene changes, and Play\nuses the game's clock. With the system's reduce motion on the moving effects "
+             "stay still\nand this clock is not used."));
     {
         // One radio item per view of the renderer's own list (debug_view_infos: the names render.debug_view takes), Lit first.
         std::vector<Item> views;
