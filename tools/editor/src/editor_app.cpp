@@ -1253,6 +1253,7 @@ void Editor::on_frame(double dt) {
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
+        fx_preview_tick(dt);  // an Inspector preview (UiMotion, Text reveal) moves on before this frame is drawn
         if (stepPending_ > 0) {
             --stepPending_;
             engine_->step(1);
@@ -1296,6 +1297,7 @@ void Editor::on_frame(double dt) {
 // ------------------------------------------------------------------------------------------
 // Scene / play mode
 Json Editor::snapshot_state() {
+    fx_preview_stop();  // a Text reveal preview wrote revealElapsed into the world: the snapshot holds the scene's own value
     timeline_unpose();  // a scrub preview is not part of the scene: the snapshot holds rest values
     timeline_.dirtyPose = true;
     Json s = snapshot_scene(world());
@@ -1482,6 +1484,7 @@ bool Editor::save_scene_now() {
         notify("Stop the game before saving (play-mode changes are temporary).", 1);
         return false;
     }
+    fx_preview_stop();
     timeline_unpose();  // the file holds rest values, never a scrub preview
     timeline_.dirtyPose = true;
     // An edit the editor could not attribute (or one whose check still waits) has not reached the dirty marks yet: look at every loaded
@@ -1554,6 +1557,7 @@ void Editor::play() {
     if (!engine_ || play_ == PlayState::Playing) return;
     if (ai_blocks_play()) return;
     if (play_ == PlayState::Edit) {
+        fx_preview_stop();
         timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
         cells_.update(world(), false);
         playSnapshot_ = snapshot_state();
@@ -1585,6 +1589,7 @@ void Editor::step_once() {
     if (!engine_) return;
     if (ai_blocks_play()) return;
     if (play_ == PlayState::Edit) {
+        fx_preview_stop();
         timeline_unpose();
         cells_.update(world(), false);
         playSnapshot_ = snapshot_state();
@@ -1889,6 +1894,7 @@ void Editor::step_history(bool forward) {
         // the rest values the panel then poses again (the snapshot path got this from the new scene generation).
         if (anim_.posed) anim_unpose();
         anim_.dirtyPose = true;
+        fx_preview_stop();
         timeline_unpose();
         timeline_.dirtyPose = true;
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.

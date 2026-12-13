@@ -72,6 +72,7 @@
 #include "tilemap_ui.h"
 #include "terrain_ui.h"
 #include "table_ui.h"
+#include "fx_preview.h"
 #include "timeline_ui.h"
 #include "dialogue_ui.h"
 #include "viewport_view.h"
@@ -592,6 +593,19 @@ public:
         return timeline_.timeX0 + float((t - timeline_.viewStart) * double(timeline_.pps));
     }
     TimelineUi timeline_;
+
+    // Inspector previews (fx_preview.cpp, fx_preview.h; docs/editor/EDITOR_ANIMATION.md, "Previews in the Inspector (UiMotion, Text reveal, SpriteFx)"): a UiMotion transition
+    // or the reveal of a Text played in the edit view. One at a time. They write no command, no undo step and no dirty mark; the
+    // Text reveal writes revealElapsed / revealSeen into the world, so fx_preview_stop() runs before anything reads the scene (a save,
+    // a snapshot, Play, an undo step, a command that edits it) and when the selection changes.
+    FxPreview fxPreview_;
+    void fx_preview_start_motion(Entity e, int transition, bool all);
+    void fx_preview_start_reveal(Entity e);
+    void fx_preview_tick(double dt);  // once a frame, before the engine draws
+    void fx_preview_stop();           // puts the pose / the Text back (no-op when nothing plays)
+    void draw_motion_preview_button(Entity e, const std::string& id, int transition);
+    void draw_motion_preview_all(Entity e, const std::string& id);
+    void draw_reveal_preview_button(Entity e, const std::string& id, bool revealing);
 
     // Dialogue panel (dialogue_panel.cpp; View > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
     // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
@@ -2378,6 +2392,7 @@ public:
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
     void at_section_T5(AtScript& at);  // autotest_tables.cpp: the Table panel
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
+    void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare

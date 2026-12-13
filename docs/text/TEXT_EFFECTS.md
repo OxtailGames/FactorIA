@@ -55,6 +55,9 @@ A `Text` can appear by itself, a character, word or line at a time, with the loo
 `Text.visibleCharacters` (a script-driven typewriter, see [TEXT.md](../TEXT.md#typewriter-reveal-textvisiblecharacters)) still
 works and caps the reveal: a character shows when both let it.
 
+In the editor, **Preview reveal** under the Text component plays the reveal in the edit view and then shows the whole text again; it
+leaves `revealElapsed` as the scene has it ([Previews in the Inspector](../editor/EDITOR_ANIMATION.md#previews-in-the-inspector-uimotion-text-reveal-spritefx)).
+
 | Field | Default | What it does |
 |---|---|---|
 | `revealSpeed` | 0 | units (see `revealBy`) that appear per second; 0 turns the reveal off |

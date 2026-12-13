@@ -533,4 +533,16 @@ private:
     std::string tooltipWarned_;  // the last bad-tooltip warning, so one that stays on screen is logged once
 };
 
+// UiMotion preview (motion.cpp): what the editor's "Preview" buttons play. These read the component and the hierarchy and write
+// nothing: no record of the UiSystem is touched, so a preview never changes what a running game plays. The reduce motion setting
+// is not applied (a preview shows the motion as designed).
+// `transition` is 0..6: appear, leave, hover, press, focus, disabled, valueChanged (the order of the UiMotion fields).
+inline constexpr int kUiMotionTransitions = 7;
+// How long the preview of one transition lasts, in seconds: the delay and the duration (for appear, the stagger delay of this
+// element too); for hover, press, focus and disabled the state comes on, is held for a moment and goes off again (a bounce, shake or
+// pulse plays once). 0 when the transition has no preset or the entity has no UiMotion.
+float ui_motion_preview_length(const World& world, Entity e, int transition);
+// The pose `t` seconds into that preview (identity before it starts and after it ends, except that a leave ends at its away pose).
+World::UiMotionPose ui_motion_preview_pose(const World& world, Entity e, int transition, float t);
+
 }  // namespace fa

@@ -301,6 +301,7 @@ void Editor::at_build_tools_script() {
             showProject_ = showHierarchy_ = showInspector_ = true;
             if (showAnimation_ || anim_.posed)
                 anim_unpose();  // sections B2 and C2: the panels, the pose and the tools are not carried over
+            fx_preview_stop();  // section U3: an Inspector preview is not carried over
             timeline_unpose();  // section U2: the Timeline panel, its file and its pose are not carried over
             timeline_ = TimelineUi{};
             showTimeline_ = false;
@@ -541,6 +542,8 @@ void Editor::at_build_tools_script() {
     at_section_T5(at);
     section("D3");
     at_section_D3(at);
+    section("U3");
+    at_section_U3(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

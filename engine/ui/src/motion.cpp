@@ -381,4 +381,78 @@ void UiSystem::update_motion(World& w, float dt) {
     }
 }
 
+// ---- The editor's preview (ui.h): the same poses, driven by a time given from outside.
+namespace {
+constexpr float kPreviewHold = 0.4f;  // seconds a hover, press, focus or disabled preview holds the state
+
+// The seconds of stagger delay the parent of `e` adds to its appear (the rule of update_motion).
+float stagger_extra(const World& w, Entity e) {
+    const Entity parent = w.parent(e);
+    if (!parent) return 0.0f;
+    const UiMotion* pm = w.get<UiMotion>(parent);
+    if (!pm || !(pm->stagger > 0.0f)) return 0.0f;
+    int index = 0;
+    for (const Entity c : w.children(parent)) {
+        if (c == e) break;
+        if (w.has<UiMotion>(c) && w.info(c).active) ++index;
+    }
+    return float(index) * finite_or(pm->stagger, 0.0f);
+}
+
+bool preview_spec(const World& w, Entity e, int transition, Spec& sp) {
+    const UiMotion* m = w.get<UiMotion>(e);
+    if (!m || transition < 0 || transition >= kUiMotionTransitions) return false;
+    sp = spec_of(*m, transition);
+    sp.delay = std::max(0.0f, finite_or(sp.delay, 0.0f));
+    sp.duration = std::max(0.0f, finite_or(sp.duration, 0.0f));
+    if (transition == 0) sp.delay += stagger_extra(w, e);
+    return sp.preset != UiMotionPreset::None;
+}
+}  // namespace
+
+float ui_motion_preview_length(const World& w, Entity e, int transition) {
+    Spec sp{};
+    if (!preview_spec(w, e, transition, sp)) return 0.0f;
+    if (transition >= 2 && transition <= 5 && !dynamic(sp.preset)) return sp.delay + sp.duration * 2.0f + kPreviewHold;
+    return sp.delay + sp.duration;
+}
+
+World::UiMotionPose ui_motion_preview_pose(const World& w, Entity e, int transition, float t) {
+    Spec sp{};
+    if (!preview_spec(w, e, transition, sp)) return {};
+    t = std::max(0.0f, finite_or(t, 0.0f));
+    bool warned = true;  // an unknown easing is the preset's own here; the warning is the running game's
+    MPose pose;
+    if (transition == 0 || transition == 1 || transition == 6) {
+        const Kind kind = transition == 0 ? Kind::Appear : transition == 1 ? Kind::Leave : Kind::Value;
+        const float p = progress(t, sp.delay, sp.duration);
+        if (kind == Kind::Appear && p >= 1.0f) return {};
+        if (kind == Kind::Value && p >= 1.0f) return {};
+        const char* field = kind == Kind::Appear  ? "appearEasing"
+                            : kind == Kind::Leave ? "leaveEasing"
+                                                  : "valueChangedEasing";
+        pose = one_shot(w, e, sp, kind, p, &warned, field);
+    } else {
+        const int i = transition - 2;
+        if (dynamic(sp.preset)) {
+            const float p = progress(t, sp.delay, sp.duration);
+            if (p >= 1.0f) return {};
+            pose = preset_pose(sp.preset, Kind::Hold, i, 0.0f, p, sp.amount);
+        } else {
+            const float onEnd = sp.delay + sp.duration, offStart = onEnd + kPreviewHold;
+            float wt = 0.0f;
+            if (t < onEnd)
+                wt = progress(t, sp.delay, sp.duration);
+            else if (t < offStart)
+                wt = 1.0f;
+            else
+                wt = sp.duration > 0.0f ? clamp01(1.0f - (t - offStart) / sp.duration) : 0.0f;
+            const char* const kHold[4] = {"hoverEasing", "pressEasing", "focusEasing", "disabledEasing"};
+            const int ease = easing_index(w, e, *sp.easing, sp.preset, false, &warned, kHold[i]);
+            pose = preset_pose(sp.preset, Kind::Hold, i, clip_ease(ease, wt), wt, sp.amount);
+        }
+    }
+    return World::UiMotionPose{pose.offset, pose.scale, std::clamp(pose.alpha, 0.0f, 1.0f)};
+}
+
 }  // namespace fa
