@@ -61,7 +61,11 @@ struct Frame {
     bool lodFollowMain = false;
     int targetW = 0, targetH = 0;
     float dt = 0;
-    float time = 0;  // World::time(): what a material's fa_time reads in its 2D draws
+    float time =
+        0;  // World::time(): what a material's fa_time reads in its 2D draws, and what animates the character effects
+    // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and
+    // the colour ones ([rainbow], [fade]) run slower (docs/TEXT.md "Character effects").
+    bool reduceMotion = false;
     std::unordered_map<std::string, std::shared_ptr<const assets::Sheet>>
         sheets;  // this frame's lookups of the sheet entries (SpriteAnimator)
     QuadList world, screen, debugWorld, debugScreen;
@@ -149,6 +153,14 @@ struct QuadEmitter {
     void rect_uv(float x0, float y0, float x1, float y1, const Vec2 (&uv)[4]) const;
 };
 
+// The clock and the accessibility setting the character effects of a text ([wave], [shake], [pulse], [rainbow], [fade]) read.
+// The default (time 0, motion on) is the text at rest: effects start at their rest pose, so a text drawn with it looks the same
+// as the first frame of an animated one.
+struct TextMotion {
+    float time = 0;  // Frame::time
+    bool reduceMotion = false;
+};
+
 // Draws a text layout (text_draw.cpp): all its glyphs as one item of the glyph atlas whatever their colours and weights
 // (`color` is the text's; a run colour of a rich text replaces its RGB and keeps its alpha), then the pictures of a rich text,
 // one item per texture. `m` places the layout's local units (y up; `screen` flips y as QuadEmitter does).
@@ -157,9 +169,14 @@ struct QuadEmitter {
 // `tint` (Tint component): `color` already includes it; it is multiplied into the run colours and pictures of a rich text too.
 // `material` (Assets::sprite_material of Text.material; empty = the built-in look): only the glyph item gets it, the
 // glyph atlas stays the main texture; the pictures of a rich text keep the built-in programs.
+// `motion`: the character effects of the layout (TextLayout::effects) are evaluated at `motion.time` per glyph on the CPU, so a
+// text with effects is still ONE glyph item. A glyph moves with its tag's wave or shake, grows about its centre with a pulse,
+// and takes the hue of a rainbow and the alpha of a fade (multiplied into its own colour); the pictures of a rich text move,
+// pulse and fade too. The same layout, time and setting give the same vertices bit for bit; a text with no effect gives the
+// vertices it always did.
 int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay, Color color, Fonts& fonts,
               Assets& assets, int layer, float secondary, const Rect& clip, int visible = -1,
-              Color tint = Color{1, 1, 1, 1}, const MaterialRef& material = {});
+              Color tint = Color{1, 1, 1, 1}, const MaterialRef& material = {}, const TextMotion& motion = {});
 
 // Writes Sprite.region of every SpriteAnimator from the frame it is on (`frame`, chosen by the simulation:
 // fa::update_sprite_animators), with the size of the GPU texture. The simulation already wrote the same rectangle from the size of the

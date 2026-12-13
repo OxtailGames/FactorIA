@@ -1,12 +1,117 @@
 // Draws a text layout: the glyphs of every colour and weight as ONE item of the glyph atlas (so one batch), then the pictures
-// of a rich text, one item per texture they come from.
+// of a rich text, one item per texture they come from. The character effects of the markup ([wave], [shake], [pulse],
+// [rainbow], [fade]) are evaluated here, per glyph, on the CPU: they change the vertices, never the layout, the item count or
+// the shader.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 #include "frame.h"
 
 namespace fa::render {
 
+namespace {
+
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+// A 32-bit integer hash (a finalizer with good avalanche): the whole source of the jitter of [shake]. No rand(), no clock: the
+// same glyph at the same step always jumps the same way.
+std::uint32_t hash32(std::uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+// -1 .. 1 from (glyph, step, which of the two axes)
+float jitter(std::uint32_t glyph, std::int64_t step, std::uint32_t axis) {
+    const std::uint32_t s = hash32(std::uint32_t(step) ^ hash32(std::uint32_t(step >> 32) + 0x9e3779b9u));
+    const std::uint32_t h = hash32(s ^ hash32(glyph * 0x9e3779b1u + axis * 0x85ebca6bu + 1u));
+    return float(double(h >> 8) / double(1u << 23) - 1.0);  // 24 bits: exact in a double and a float
+}
+
+double frac(double v) { return v - std::floor(v); }
+
+// What the effects do to one glyph (or picture): an offset in local units, a size factor about its centre, a colour factor
+// (the hue of a rainbow) and an alpha factor.
+struct GlyphFx {
+    float dx = 0, dy = 0, scale = 1;
+    float r = 1, g = 1, b = 1, a = 1;
+};
+
+// A hue (0..1, wrapping) as a fully saturated colour.
+void hue_rgb(double hue, GlyphFx& out) {
+    const double h6 = frac(hue) * 6.0;
+    out.r = float(std::clamp(std::abs(h6 - 3.0) - 1.0, 0.0, 1.0));
+    out.g = float(std::clamp(2.0 - std::abs(h6 - 2.0), 0.0, 1.0));
+    out.b = float(std::clamp(2.0 - std::abs(h6 - 4.0), 0.0, 1.0));
+}
+
+// The effects of glyph `fx` (TextQuad::fx), whose cluster starts at code point `ch`, at `motion.time`. Reduce motion: wave, shake
+// and pulse stand still; rainbow and fade keep going at a quarter of their speed and never above one cycle a second.
+GlyphFx glyph_fx(const TextLayout& lay, std::uint16_t fx, std::int32_t ch, const TextMotion& motion) {
+    GlyphFx out;
+    if (fx == 0 || std::size_t(fx) > lay.effects.size()) return out;
+    const TextEffectSet& set = lay.effects[std::size_t(fx) - 1];
+    const double t = std::isfinite(motion.time) ? double(motion.time) : 0.0;
+    const bool still = motion.reduceMotion;
+    const auto position = [&](TextEffectKind kind, const TextEffectParams*& p) {
+        p = &set.effect[int(kind)];
+        if (!p->enabled || p->span < 0 || std::size_t(p->span) >= lay.spans.size()) return -1;
+        return std::max(0, int(ch) - lay.spans[std::size_t(p->span)].start);
+    };
+    const auto rate = [&](double speed) { return still ? std::min(speed * 0.25, 1.0) : speed; };
+    const double em = lay.em;
+    const TextEffectParams* p = nullptr;
+    if (!still) {
+        if (const int i = position(TextEffectKind::Wave, p); i >= 0) {
+            const double phase = double(p->params[1]) * double(i) - double(p->params[2]) * t;
+            out.dy += float(double(p->params[0]) * em * std::sin(kTwoPi * frac(phase)));
+        }
+        if (const int i = position(TextEffectKind::Shake, p); i >= 0) {
+            const std::int64_t step = std::int64_t(std::floor(t * double(p->params[1])));
+            out.dx += float(double(p->params[0]) * em * double(jitter(std::uint32_t(ch), step, 0)));
+            out.dy += float(double(p->params[0]) * em * double(jitter(std::uint32_t(ch), step, 1)));
+        }
+        if (position(TextEffectKind::Pulse, p) >= 0) {
+            const double wave =
+                0.5 - 0.5 * std::cos(kTwoPi * frac(double(p->params[1]) * t));  // 0 at rest, 1 at the peak
+            out.scale = float(1.0 + (double(p->params[0]) - 1.0) * wave);
+        }
+    }
+    if (const int i = position(TextEffectKind::Rainbow, p); i >= 0)
+        hue_rgb(rate(double(p->params[0])) * t + double(p->params[1]) * double(i), out);
+    if (position(TextEffectKind::Fade, p) >= 0) {
+        const double wave = 0.5 + 0.5 * std::cos(kTwoPi * frac(rate(double(p->params[1])) * t));  // 1 at rest
+        out.a = float(double(p->params[0]) + (1.0 - double(p->params[0])) * wave);
+    }
+    return out;
+}
+
+// The rectangle of a glyph or picture with the offset and the size factor of `g`, the size about the rectangle's centre.
+void moved_rect(const GlyphFx& g, float x0, float y0, float x1, float y1, float& ox0, float& oy0, float& ox1,
+                float& oy1) {
+    if (g.scale == 1.0f) {  // no size change: the corners only shift (and a rest pose keeps the layout's own numbers)
+        ox0 = x0 + g.dx;
+        ox1 = x1 + g.dx;
+        oy0 = y0 + g.dy;
+        oy1 = y1 + g.dy;
+        return;
+    }
+    const float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+    ox0 = cx + (x0 - cx) * g.scale + g.dx;
+    ox1 = cx + (x1 - cx) * g.scale + g.dx;
+    oy0 = cy + (y0 - cy) * g.scale + g.dy;
+    oy1 = cy + (y1 - cy) * g.scale + g.dy;
+}
+
+}  // namespace
+
 int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay, Color color, Fonts& fonts,
               Assets& assets, int layer, float secondary, const Rect& clip, int visible, Color tint,
-              const MaterialRef& material) {
+              const MaterialRef& material, const TextMotion& motion) {
     const auto shown = [visible](std::int32_t grapheme) { return visible < 0 || grapheme < visible; };
     int drawn = 0;
     for (const TextQuad& q : lay.quads) drawn += shown(q.grapheme) ? 1 : 0;
@@ -17,14 +122,22 @@ int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay,
         const std::uint32_t base = em.color;
         for (const TextQuad& q : lay.quads) {
             if (!shown(q.grapheme)) continue;
-            if (q.color == 0 || std::size_t(q.color) > lay.palette.size()) {
-                em.color = base;
-            } else {
-                const Color& c = lay.palette[std::size_t(q.color) -
-                                             1];  // a run colour replaces the RGB; the opacity stays the text's
-                em.color = pack_color(Color{c.r * tint.r, c.g * tint.g, c.b * tint.b, c.a * color.a});
+            Color own = color;  // the Text's colour, or the run's RGB with the Text's opacity
+            const bool run = q.color != 0 && std::size_t(q.color) <= lay.palette.size();
+            if (run) {
+                const Color& c = lay.palette[std::size_t(q.color) - 1];
+                own = Color{c.r * tint.r, c.g * tint.g, c.b * tint.b, c.a * color.a};
             }
-            em.rect(q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1);
+            if (q.fx == 0) {
+                em.color = run ? pack_color(own) : base;
+                em.rect(q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1);
+                continue;
+            }
+            const GlyphFx g = glyph_fx(lay, q.fx, q.fxChar, motion);
+            em.color = pack_color(Color{own.r * g.r, own.g * g.g, own.b * g.b, own.a * g.a});
+            float x0, y0, x1, y1;
+            moved_rect(g, q.x0, q.y0, q.x1, q.y1, x0, y0, x1, y1);
+            em.rect(x0, y0, x1, y1, q.u0, q.v0, q.u1, q.v1);
         }
         list.end_item();
     }
@@ -38,8 +151,21 @@ int emit_text(QuadList& list, const Mat4& m, bool screen, const TextLayout& lay,
         const Vec2 lo = tex->uv(float(def.x), float(def.y)), hi = tex->uv(float(def.x + def.w), float(def.y + def.h));
         list.begin_item(layer, secondary, tex, SamplerKind::Linear, BlendMode::Alpha, clip);
         QuadEmitter em{list, m, screen, pack_color(Color{tint.r, tint.g, tint.b, color.a}), kModeTextured, 0};
-        for (const IconQuad& q : lay.icons)
-            if (std::size_t(q.def) == d && shown(q.grapheme)) em.rect(q.x0, q.y0, q.x1, q.y1, lo.x, lo.y, hi.x, hi.y);
+        const std::uint32_t base = em.color;
+        for (const IconQuad& q : lay.icons) {
+            if (std::size_t(q.def) != d || !shown(q.grapheme)) continue;
+            if (q.fx == 0) {
+                em.color = base;
+                em.rect(q.x0, q.y0, q.x1, q.y1, lo.x, lo.y, hi.x, hi.y);
+                continue;
+            }
+            const GlyphFx g =
+                glyph_fx(lay, q.fx, q.fxChar, motion);  // a picture keeps its colours: no hue, only the alpha
+            em.color = pack_color(Color{tint.r, tint.g, tint.b, color.a * g.a});
+            float x0, y0, x1, y1;
+            moved_rect(g, q.x0, q.y0, q.x1, q.y1, x0, y0, x1, y1);
+            em.rect(x0, y0, x1, y1, lo.x, lo.y, hi.x, hi.y);
+        }
         list.end_item();
     }
     return drawn;

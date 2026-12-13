@@ -581,6 +581,11 @@ struct TextQuad {
     std::uint16_t color = 0;  // rich text: 0 = the Text's colour, k = palette[k - 1] of the layout
     std::int32_t grapheme =
         0;  // the grapheme cluster of the text (markup tags not counted) this glyph belongs to: Text.visibleCharacters
+    // Character effects ([wave] and the others): k = TextLayout::effects[k - 1] is the set of effects on the glyph, 0 = none.
+    // `fxChar` is the code point its grapheme cluster starts at (every glyph of a cluster moves with its base, never on its
+    // own phase); the effects count their spans from there (MarkupText::effect_index).
+    std::uint16_t fx = 0;
+    std::int32_t fxChar = 0;
 };
 
 // A picture of a rich text ([icon:name]): the rectangle it fills, in the units of TextQuad.
@@ -588,6 +593,8 @@ struct IconQuad {
     float x0, y0, x1, y1;
     int def;                    // index into TextLayout::iconDefs
     std::int32_t grapheme = 0;  // as TextQuad::grapheme
+    std::uint16_t fx = 0;  // as TextQuad::fx (a picture moves, pulses and fades with its tag; it has no hue to turn)
+    std::int32_t fxChar = 0;
 };
 
 struct TextLayout {
@@ -597,6 +604,11 @@ struct TextLayout {
     std::vector<Color> palette;
     std::vector<IconQuad> icons;
     std::vector<RichIcon> iconDefs;
+    // Character effects of the markup (rich_text.h): the distinct sets the quads name, the spans they count positions in, and the
+    // font size in local units (1 em: the unit the effects' lengths are in). Empty for a text without effect tags.
+    std::vector<TextEffectSet> effects;
+    std::vector<TextEffectSpan> spans;
+    float em = 0;
 };
 
 // ---------------------------------------------------------------------------

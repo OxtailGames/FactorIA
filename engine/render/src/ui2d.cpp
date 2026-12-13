@@ -187,7 +187,8 @@ void text(const Ctx& c, const TextLayout& lay, float x, float y, Color col, int 
     if (lay.quads.empty() && lay.icons.empty()) return;
     col = col * c.tint;
     col.a *= c.fade;
-    emit_text(c.list(), c.text_matrix(x, y), true, lay, col, *c.f.fonts, *c.f.assets, layer, 0, clip, -1, c.tint);
+    emit_text(c.list(), c.text_matrix(x, y), true, lay, col, *c.f.fonts, *c.f.assets, layer, 0, clip, -1, c.tint, {},
+              TextMotion{c.f.time, c.f.reduceMotion});
     c.f.stats->textGlyphs += int(lay.quads.size());
 }
 
@@ -599,6 +600,7 @@ void draw_tooltip(Frame& f, const World& world) {
 }  // namespace
 
 void gather_ui(World& world, Frame& f) {
+    f.reduceMotion = world.feel().reduce_motion();  // the text effects of a label read it
     bool any = false;
     for (const TypeInfo* t : {&World::type_of<Panel>(), &World::type_of<Button>(), &World::type_of<Toggle>(),
                               &World::type_of<Slider>(), &World::type_of<TextField>(), &World::type_of<ScrollList>(),

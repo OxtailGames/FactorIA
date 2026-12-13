@@ -172,6 +172,8 @@ Two settings, both read from the player's choice when the game set one and from 
 | `reducedEffects` | `feel.reducedEffects = true` | flash strength at most 0.35 and always fading: never a full-bright pulse or a square wave (also `camera.flash`) |
 
 `reduceMotion` also makes a shockwave, a heat haze and a radial blur a quarter of their strength; a fade is never changed.
+The rich-text effect tags (`[wave]`, `[shake]`, `[pulse]`) stand still with it and `[rainbow]` and `[fade]` run at a quarter
+of their speed (docs/TEXT.md, "Character effects"); unlike the actions above, this follows the setting on every frame.
 
 `feel.reduceMotion = null` (and `reducedEffects`) goes back to following the system. A choice belongs to one run of the game: a new
 engine starts following the system, and so does the editor when a Play session stops (a test of the game started its own

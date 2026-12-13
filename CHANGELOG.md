@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.58](chang
 
 ## Unreleased
 
-- Rich text effect tags: `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` (each closable, nestable, with optional numeric parameters) animate the glyphs of a `Text` with `markup: true` (docs/TEXT.md, "Character effects").
+- Rich text effect tags: `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` (each closable, nestable, with optional numeric parameters) animate the glyphs of a `Text` with `markup: true` (docs/TEXT.md, "Character effects"). The renderer moves, scales, tints and fades each glyph (a combining mark moves with its base) on the CPU from the engine clock, with no change to the layout and still one draw item per text; with the system's "reduce motion" on, wave, shake and pulse stand still and rainbow and fade run at a quarter of their speed (`Frame.reduceMotion`). Tag parameters are now read without the C locale (`fa::parse_decimal`, shared with the IES and `.cube` readers), and `factoria validate` names the effect tags in its markup hint.
 
 ## 0.59.0
 
