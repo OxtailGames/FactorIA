@@ -199,7 +199,9 @@ instance cost nothing (the recipe is in docs/shaders/SHADERS_COMPUTE.md, "Drawin
   mean the buffer element. The shader still declares the instance attributes `fa_inst_m0..3`, and the instance vertex buffer holds
   one matrix while N instances are drawn, so for these materials (`MeshExtras::bufferInst`) the pipeline points the four attributes
   at the first 16 bytes of the mesh's own vertex buffer, per vertex (`set_instance_layout` in `gpu.cpp`): they never read past a
-  buffer, whatever N is, on every backend (a step rate cannot do it: sokol_gfx narrows it to an int8 on OpenGL). A skinned mesh
+  buffer, whatever N is, on every backend (a step rate cannot do it: sokol_gfx narrows it to an int8 on OpenGL). What the 4th row of a
+  normal instance carries (palette bases, tint, below) is then garbage, so these materials take the skin base from `fa_skin_info.w`, have no
+  previous palette and no tint. A skinned mesh
   (Animator) with such a material is drawn posed, each instance with the same pose.
 - **Draw hooks.** `mesh_buffer_draw.{h,cpp}`: `resolve_mesh_buffers` (once per batch in the shadow pass, the prepass and the main
   pass) reads the ids from `materialParams[<buffer>]`, lets `ComputeDrawAccess::bind` check id, stride and fields, and checks

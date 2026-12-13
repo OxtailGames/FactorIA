@@ -104,6 +104,36 @@ constexpr int kMaxQuadsPerDraw = 16384;  // 16-bit indices
 // a profile): 64 KB (128 KB) at the limit.
 constexpr int kMaxLights = 1024;
 constexpr int kMeshInstanceBytes = 64;  // one Mat4 per instance
+// The 4th row of the per-instance Mat4 (vertex buffer 1, fa_inst_m0..m3 of shaders/mesh_common.glsl) is free, because the model matrix is affine
+// (its 4th row is always 0 0 0 1; the shaders build the model with that row, whatever the buffer holds), and carries three values that are per
+// INSTANCE, so that a batch can hold many entities that differ in them. THIS is the one place that knows the layout (the GLSL side reads it
+// in FA_INST_SKIN_BASE, FA_INST_PREV_BASE and FA_INST_TINT of mesh_common.glsl); every writer goes through set_instance_extra:
+//  - m0.w = the first texel of the CURRENT joint palette of a skinned instance in the palette image (the palette of skin 0 of its Animator; a
+//    part with another skin adds fa_skin_info.x), as an exact integer in a float; -1 = none (not skinned, or the image is full: bind pose);
+//  - m1.w = the same for the PREVIOUS palette of the motion vectors; -1 = none (the prepass writes the sentinel);
+//  - m2.w = the instance's colour tint (MeshItem::tint): RGB as a 24-bit integer 0xRRGGBB, stored as its complement 0xFFFFFF - rgb in an exact
+//    float, so that no tint (white) is 0 and a buffer whose 4th row is zero reads as white; m3.w is not read (and is left as the model has it).
+// Texel numbers stay below 2^20 (kPrevPaletteWidth * kPrevPaletteMaxRows) and a 24-bit integer is exact in a float.
+constexpr int kInstPaletteSlot = 3, kInstPrevPaletteSlot = 7,
+              kInstTintSlot = 11;  // Mat4::m indices of m0.w, m1.w, m2.w
+constexpr std::uint32_t kInstTintWhite = 0xFFFFFFu;
+// A colour as the 0xRRGGBB integer of the tint (each channel clamped to 0..1 and rounded; the alpha does not count).
+inline std::uint32_t pack_instance_tint(const Color& c) {
+    auto q = [](float x) { return std::uint32_t(std::lround(std::fmin(std::fmax(x, 0.0f), 1.0f) * 255.0f)); };
+    return (q(c.r) << 16) | (q(c.g) << 8) | q(c.b);
+}
+// Writes the 4th-row values of an instance (the palette bases are texel numbers, -1 = none; `tintRgb` is pack_instance_tint's).
+inline void set_instance_extra(Mat4& m, int paletteBase, int prevPaletteBase, std::uint32_t tintRgb) {
+    m.m[kInstPaletteSlot] = float(paletteBase < 0 ? -1 : paletteBase);
+    m.m[kInstPrevPaletteSlot] = float(prevPaletteBase < 0 ? -1 : prevPaletteBase);
+    m.m[kInstTintSlot] = float(kInstTintWhite - (tintRgb & kInstTintWhite));
+}
+// What set_instance_extra wrote (the shaders' decoding, for the tests and the CPU readers).
+inline int instance_palette_base(const Mat4& m) { return int(m.m[kInstPaletteSlot]); }
+inline int instance_prev_palette_base(const Mat4& m) { return int(m.m[kInstPrevPaletteSlot]); }
+inline std::uint32_t instance_tint_rgb(const Mat4& m) {
+    return kInstTintWhite - (std::uint32_t(std::max(m.m[kInstTintSlot], 0.0f)) & kInstTintWhite);
+}
 // The vertex buffers beyond the mesh (0), the model matrices (1) and the skin (2) that a custom material's programs may
 // read (docs/design/CUSTOM_SHADERS.md, "Per-instance params and vertex channels"): the packed per-instance params (up
 // to 3 vec4 per instance, one value per instance), then the declared mesh channels uv1 (2 floats) and color1 (4
@@ -155,7 +185,7 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 // most kPrevPaletteMaxRows rows (16 MiB: 2730 palettes):
 //  - the CURRENT palettes (block fa_skin_common: view 30, sampler 11), one per skin of every skinned animator the job draws, shared by the
 //    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase): a draw's uniform
-//    block fa_skin holds the first texel of its palette (-1 = none: the draw is in bind pose, one warning when the image is full);
+//    the first texel of the palette of skin 0 is in the INSTANCE row (m0.w, see above) and fa_skin_info.x of the draw's uniform block is the offset of the part's skin from it (-1 base = none: bind pose, one warning when the image is full);
 //  - the PREVIOUS palettes of the motion vectors (M76-P1c; block fa_prev_palette: view 29, sampler 11), one per skinned draw of the prepass
 //    (Impl::upload_prev_palettes); the draws past the rows get no palette and their fragments write the sentinel (one warning).
 // Both come from Gpu::write_palette_image (the frame graph runs after every job has uploaded, so each camera keeps its own).

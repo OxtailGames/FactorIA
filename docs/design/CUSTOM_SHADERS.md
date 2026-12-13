@@ -455,6 +455,10 @@ Batching: the hash of `materialParams` ignores the instanced names (`MaterialHas
 each batch's values, in the order of its matrices (visible and shadow-casting items), after the culling. A non-instanced
 param still splits the batch.
 
+**Instance tint.** An entity's per-instance tint (default white) multiplies `vertex_color` before `vertex()` and `surface()` see it:
+the standard surface and any surface that reads `i.vertex_color` are tinted, and a material with `buffers` is not. `fa_inst_tint`
+(vec3) is a global of the vertex stage for shaders that want the raw value; a `mode: "full"` shader is not tinted by itself.
+
 **Declared vertex channels.** `"vertexAttributes": ["uv1", "color1"]` makes the generator declare `vertex_uv1` (vec2) and
 `vertex_color1` (vec4) as globals of `vertex()` (copy them into `v.uv` / `v.color` to reach `surface()`), and the template
 declare the attributes after the instance data (vertex buffers 4 and 5, per vertex; `color1` is 4 normalized bytes). Only

@@ -101,7 +101,8 @@ void main() {
     vec3 n = fa_normal;
     vec4 t = fa_tangent;
     fa_morph(p, n, t);
-    fa_shade_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights), p, n, t, fa_texcoord0, fa_color);
+    fa_shade_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE), p, n, t, fa_texcoord0,
+                    fa_color);
     fa_lm = vec3(0.0);  // a skinned mesh is never lightmapped
 }
 @end
@@ -193,7 +194,7 @@ out vec2 fa_uv;
 out vec4 fa_vertex_color;
 #endif
 void main() {
-    mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights);
+    mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE);
     vec3 p = fa_position;
 #if defined(FA_HAS_VERTEX) || defined(FA_ALPHA_CLIP)
     fa_inst_begin();
@@ -290,9 +291,9 @@ layout(location=FA_PREV_BASE+1) in vec4 fa_prev_r1;
 layout(location=FA_PREV_BASE+2) in vec4 fa_prev_r2;
 mat4 fa_prev_model() {
     return fa_rows_to_mat4(fa_prev_r0, fa_prev_r1, fa_prev_r2) *
-           fa_prev_skin_matrix(fa_joints, fa_weights, int(fa_vel_on.w + 0.5)) * fa_morph_prev_shift();
+           fa_prev_skin_matrix(fa_joints, fa_weights, FA_INST_PREV_BASE) * fa_morph_prev_shift();
 }
-#define FA_HAS_PREV (fa_vel_on.z > 0.5)
+#define FA_HAS_PREV (FA_INST_PREV_BASE >= 0)
 #else
 mat4 fa_prev_model() { return mat4(1.0); }
 #define FA_HAS_PREV false
@@ -303,7 +304,8 @@ void main() {
     vec3 n = fa_normal;
     vec4 t = fa_tangent;
     fa_morph(p, n, t);
-    fa_prepass_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights), p, n, t, fa_texcoord0, fa_color,
+    fa_prepass_vertex(FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE), p, n, t, fa_texcoord0,
+                      fa_color,
                       FA_HAS_PREV);
 }
 @end

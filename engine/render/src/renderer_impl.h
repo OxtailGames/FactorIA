@@ -604,6 +604,8 @@ struct Renderer::Impl {
     // current palettes (upload_skin_palettes: the draws past them are in bind pose) and the previous ones (upload_prev_palettes: sentinel vectors).
     bool noPaletteSampling = false;
     int paletteRowCap = kPrevPaletteMaxRows;
+    // Tests (RendererTestAccess::set_instance_tint): MeshItem::tint of the entities named here (entity bits), until the component carries one.
+    std::unordered_map<std::uint64_t, Color> testTints;
     void fill_prev_models(DrawContext& ctx);
     void fill_quad_motion(DrawContext& ctx);
     void keep_prev_palette(const MeshItem& mi);

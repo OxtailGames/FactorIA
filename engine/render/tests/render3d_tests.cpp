@@ -697,6 +697,123 @@ TEST_CASE("3D GPU skinning: a skin of 100 and of 128 joints draws the picture of
     }
 }
 
+TEST_CASE("instance data: the 4th row of the instance matrix round-trips the palette bases and the tint exactly") {
+    using namespace fa::render;
+    Mat4 m = Mat4::translate({1, 2, 3});
+    const float keep[] = {m.m[0], m.m[1],  m.m[2],  m.m[4],  m.m[5],  m.m[6], m.m[8],
+                          m.m[9], m.m[10], m.m[12], m.m[13], m.m[14], m.m[15]};
+    // A freshly made matrix (and one written by older code) reads as: no palette, no previous palette, white.
+    CHECK(instance_tint_rgb(m) == 0xFFFFFFu);
+    CHECK(m.m[kInstTintSlot] == 0.0f);
+    struct Case {
+        int base, prev;
+        std::uint32_t rgb;
+    };
+    // The extremes: no base, the first texel, the last texel of the biggest image (1024 rows of 1024), white, black, one channel, a mixed colour.
+    const int last = kPrevPaletteWidth * kPrevPaletteMaxRows - 1;
+    for (const Case& c :
+         {Case{-1, -1, 0xFFFFFFu}, Case{0, 0, 0x000000u}, Case{384, -1, 0xFF0000u}, Case{-1, 768, 0x00FF00u},
+          Case{last, last, 0x0000FFu}, Case{123457, 99999, 0x123456u}, Case{5, 6, 0xFEFFFFu}}) {
+        CAPTURE(c.base);
+        CAPTURE(c.prev);
+        CAPTURE(c.rgb);
+        set_instance_extra(m, c.base, c.prev, c.rgb);
+        CHECK(instance_palette_base(m) == c.base);
+        CHECK(instance_prev_palette_base(m) == c.prev);
+        CHECK(instance_tint_rgb(m) == c.rgb);
+        // Exact integers in the floats (what the shaders turn back with int()), and the rest of the matrix is the model's.
+        CHECK(m.m[kInstPaletteSlot] == float(c.base));
+        CHECK(m.m[kInstPrevPaletteSlot] == float(c.prev));
+        CHECK(m.m[kInstTintSlot] == float(0xFFFFFFu - c.rgb));
+        const float after[] = {m.m[0], m.m[1],  m.m[2],  m.m[4],  m.m[5],  m.m[6], m.m[8],
+                               m.m[9], m.m[10], m.m[12], m.m[13], m.m[14], m.m[15]};
+        for (std::size_t i = 0; i < std::size(keep); ++i) CHECK(after[i] == keep[i]);
+    }
+    // A colour packs to eight bits per channel, clamped; the alpha does not count.
+    CHECK(pack_instance_tint(Color{1, 1, 1, 0}) == 0xFFFFFFu);
+    CHECK(pack_instance_tint(Color{0, 0, 0, 1}) == 0u);
+    CHECK(pack_instance_tint(Color{2.0f, -1.0f, 0.5f, 1}) == 0xFF0080u);
+    CHECK(pack_instance_tint(Color::hex(0x336699)) == 0x336699u);
+}
+
+TEST_CASE("instance data: a tint multiplies the base colour of a static mesh, and white or none changes nothing") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Clear {
+        Renderer& r;
+        ~Clear() { RendererTestAccess::clear_instance_tints(r); }
+    } clear{g.renderer};
+    World w;
+    add_camera(w, {0, 0, 4}, {0, 0, 0});
+    Entity cube = add_mesh(w, "cube", {0, 0, 0}, Color::white(), {1.5f, 1.5f, 1.5f});
+    w.get<MeshRenderer>(cube)->unlit = true;
+    const Image plain = g.render(w);
+    const std::size_t centre =
+        (std::size_t(plain.height / 2) * std::size_t(plain.width) + std::size_t(plain.width / 2)) * 4;
+    REQUIRE(plain.rgba[centre] > 100);
+    REQUIRE(plain.rgba[centre + 1] > 100);
+    REQUIRE(plain.rgba[centre + 2] > 100);
+    // White is the default: the same picture.
+    RendererTestAccess::set_instance_tint(g.renderer, cube, Color::white());
+    CHECK(diff_images(plain, g.render(w), 1.0f / 255.0f).meanError < 1e-6);
+    // A red tint keeps the red channel and takes the others away; the cube stays where it was.
+    RendererTestAccess::set_instance_tint(g.renderer, cube, Color{1, 0, 0, 1});
+    const Image red = g.render(w);
+    CHECK(std::abs(int(red.rgba[centre]) - int(plain.rgba[centre])) <= 2);
+    CHECK(red.rgba[centre + 1] <= 2);
+    CHECK(red.rgba[centre + 2] <= 2);
+    // Half the green: about the middle between the two pictures (the display curve is the same for both).
+    RendererTestAccess::set_instance_tint(g.renderer, cube, Color{1, 0.5f, 1, 1});
+    const Image half = g.render(w);
+    CHECK(half.rgba[centre + 1] < plain.rgba[centre + 1]);
+    CHECK(half.rgba[centre + 1] > red.rgba[centre + 1]);
+    CHECK(std::abs(int(half.rgba[centre]) - int(plain.rgba[centre])) <= 2);
+    // Back to white (the entry stays, with white): the first picture again.
+    RendererTestAccess::set_instance_tint(g.renderer, cube, Color::white());
+    CHECK(diff_images(plain, g.render(w), 1.0f / 255.0f).meanError < 1e-6);
+}
+
+TEST_CASE(
+    "instance data: two skinned rigs with different clips read their own palette, and a tint reaches a skinned mesh") {
+    // 3d_skinned_bend and 3d_skinned_crossfade (above) are the goldens of a skinned mesh whose instance carries its palette base; this one
+    // draws two rigs in one frame: the second one's clip decides the right of the picture and leaves the left one alone.
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    struct Clear {
+        Renderer& r;
+        ~Clear() { RendererTestAccess::clear_instance_tints(r); }
+    } clear{g.renderer};
+    auto frame = [&](const char* clipB, bool tintB) {
+        World w;
+        setup_rig_scene(w);
+        add_rig(w, {0, 0, 0}, "Bend");
+        Entity b = add_rig(w, {2, 0, 0}, clipB);
+        update_animators(w, 0.0f);
+        update_animators(w, 0.5f);
+        RendererTestAccess::set_instance_tint(g.renderer, b, tintB ? Color{1, 0, 0, 1} : Color::white());
+        return g.render(w);
+    };
+    const Image same = frame("Bend", false);
+    const Image other = frame("Slide", false);
+    const Image red = frame("Bend", true);
+    REQUIRE(same.width == other.width);
+    auto half_error = [&](const Image& a, const Image& b, bool right) {
+        double sum = 0.0;
+        long n = 0;
+        for (int y = 0; y < a.height; ++y)
+            for (int x = right ? a.width * 3 / 5 : 0; x < (right ? a.width : a.width * 2 / 5); ++x)
+                for (int c = 0; c < 3; ++c, ++n)
+                    sum += std::abs(
+                        int(a.rgba[(std::size_t(y) * std::size_t(a.width) + std::size_t(x)) * 4 + std::size_t(c)]) -
+                        int(b.rgba[(std::size_t(y) * std::size_t(b.width) + std::size_t(x)) * 4 + std::size_t(c)]));
+        return sum / double(n) / 255.0;
+    };
+    CHECK(half_error(same, other, false) < 1e-6);   // the first rig is the same in both
+    CHECK(half_error(same, other, true) > 0.0005);  // the second moved with its own clip
+    CHECK(half_error(same, red, false) < 1e-6);     // a tint of the second rig leaves the first alone
+    CHECK(half_error(same, red, true) > 0.0005);    // and shows on the second
+}
+
 TEST_CASE("skinned bounds cover every pose of the palette") {
     std::vector<Mat4> palette = {Mat4::identity(), Mat4::translate({3, 0, 0})};
     Vec3 lo, hi;

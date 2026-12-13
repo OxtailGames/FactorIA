@@ -42,6 +42,10 @@ struct MeshItem {
         0;  // hash of MeshRenderer.materialParams (0 = no overrides): different overrides never share a draw
     std::size_t colorsHash = 0;  // hash of MeshRenderer.materialColors (0 = none): different colours never share a draw
     Color flash{0, 0, 0, 0};     // feel.h flash: rgb = the colour, a = how much of it replaces the shading (0 = none)
+    // The colour the instance's base colour is multiplied by (rgb; the alpha is not read): a value per INSTANCE, written into the 4th row of
+    // the instance matrix (render_internal.h, set_instance_extra), so it is NOT part of the batch key: items that differ only in it share a
+    // draw. White (the default) changes nothing. Eight bits per channel.
+    Color tint{1, 1, 1, 1};
     const Animator* anim =
         nullptr;  // set when the mesh is drawn skinned by this Animator's palette: never batched with another
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
