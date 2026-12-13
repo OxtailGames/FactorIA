@@ -134,6 +134,38 @@ test("show and replace of a panel that does not exist throw, and leave the stack
   expect(world.find("main_menu").active).toBe(true);
 });
 
+test("a bad show during a transition changes nothing: the transition goes on", () => {
+  const menus = openMenu();
+  menus.show("credits", { duration: 0.5 });
+  game.step(3);
+  expect(() => menus.show("missing_panel")).toThrow(/no entity/);
+  expect(() => menus.replace("options", { transition: "spin" })).toThrow(/slideLeft/);
+  expect(menus.transitioning).toBe(true);
+  expect(menus.top).toBe("credits");
+  game.step(40);
+  expect(menus.transitioning).toBe(false);
+});
+
+test("a blocker whose script never runs is removed by the engine soon after the transition's end", () => {
+  game.expectErrors(/does_not_exist/); // the engine says which script it could not load
+  const menus = openMenu();
+  const saved = MenuStack.scriptPath;
+  try {
+    MenuStack.scriptPath = "scripts/ui/does_not_exist.js";
+    menus.show("credits", { duration: 0.2 });
+    expect(menus.transitioning).toBe(true);
+    game.step(60); // 1 s: past 0.2 s + 0.25 s
+  } finally {
+    MenuStack.scriptPath = saved;
+  }
+  expect(menus.transitioning).toBe(false);
+  const clicks = [];
+  ui.on("click", (e) => clicks.push(e.id));
+  game.click("credits_back");
+  game.step(1);
+  expect(clicks).toContain("credits_back");
+});
+
 test("a back() with a bad transition name throws before the stack changes", () => {
   const menus = openMenu();
   menus.show("credits");
@@ -216,10 +248,13 @@ test("closeAll does nothing while a panel captures input (MenuStack.busy), like 
 
 test("a transition runs on real time: it ends with time.scale 0", () => {
   const menus = openMenu();
-  time.scale = 0;
-  menus.show("credits", { duration: 0.2 });
-  game.step(40);
-  time.scale = 1;
+  try {
+    time.scale = 0;
+    menus.show("credits", { duration: 0.2 });
+    game.step(40);
+  } finally {
+    time.scale = 1;
+  }
   expect(menus.transitioning).toBe(false);
   expect(world.find("main_menu").active).toBe(false);
 });

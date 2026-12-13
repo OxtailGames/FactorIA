@@ -279,10 +279,11 @@ bool parse_decimal(std::string_view t, double& out) {
         } else {
             const double up = v * power;
             // The rounding of the mantissa and of the power can push "1.7976931348623157e308" (DBL_MAX) a few ulps over: a
-            // product within 1e-15 of the limit is the largest double, not an overflow.
+            // product within 2e-16 (relative) of the limit is the largest double, not an overflow (correct
+            // rounding would accept up to 5.6e-17; the window is what the algorithm's own error allows).
             const double half = std::isfinite(up) ? 0.0 : v * (power * 0.5);
             v = std::isfinite(up) ? up
-                                  : (half <= std::numeric_limits<double>::max() * 0.5 * (1.0 + 1e-15)
+                                  : (half <= std::numeric_limits<double>::max() * 0.5 * (1.0 + 2e-16)
                                          ? std::numeric_limits<double>::max()
                                          : up);
         }

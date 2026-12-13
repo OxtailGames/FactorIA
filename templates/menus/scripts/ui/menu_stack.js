@@ -143,12 +143,12 @@ export class MenuStack {
 
   /** @param {string} id @param {{ transition?: string, duration?: number } | undefined} options @param {boolean} swap */
   push(id, options, swap) {
-    this.finish(); // a call during a transition finishes it first
     const into = world.find(id);
     if (!into) {
       throw new Error(`MenuStack.${swap ? "replace" : "show"}(${JSON.stringify(id)}): no entity with id ${JSON.stringify(id)}; panels are found by entity id (see scenes/menu.scene.json)`);
     }
-    const plan = this.plan(options);
+    const plan = this.plan(options); // a bad call throws before it changes anything, also during a transition
+    this.finish(); // a call during a transition finishes it first
     const below = this.open[this.open.length - 1];
     const out = below ? world.find(below.id) : null;
     if (below) below.focus = ui.focused;
@@ -176,11 +176,13 @@ export class MenuStack {
     if (MenuStack.busy) return;
     this.finish();
     while (this.open.length > (this.root ? 1 : 0)) {
-      world.find(this.open.pop().id).active = false;
+      const gone = world.find(this.open.pop().id);
+      if (gone) gone.active = false; // a panel that no longer exists (its scene left) is skipped
     }
     const below = this.open[this.open.length - 1];
-    if (below) {
-      world.find(below.id).active = true;
+    const panel = below ? world.find(below.id) : null;
+    if (panel) {
+      panel.active = true;
       if (below.focus && below.focus.alive) ui.focus(below.focus);
     }
   }
