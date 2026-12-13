@@ -274,3 +274,92 @@ TEST_CASE("quadlist: append and append_items keep the instanced values of the it
         CHECK(copies_of(sinst, 16, 4, 12, 100));
     }
 }
+
+namespace {
+
+// One textured quad on `layer` with a SpriteFx row of `texels` texels, each starting with `marker` (then its own number).
+void fx_item(QuadList& l, TextureAsset* tex, int layer, float marker, int texels) {
+    l.begin_item(layer, 0, tex, SamplerKind::Nearest);
+    std::vector<float> row(std::size_t(texels) * 4, 0.0f);
+    for (int t = 0; t < texels; ++t) {
+        row[std::size_t(t) * 4] = marker;
+        row[std::size_t(t) * 4 + 1] = float(t);
+    }
+    l.set_sprite_fx(row.data(), texels);
+    const Vertex2D v{0, 0, 0, 0, 0, 0xffffffffu, float(kModeTextured), 0};
+    l.quad(v, v, v, v);
+    l.end_item();
+}
+
+// Every quad of `out` (4 vertices each, in layer order) points at a row of the table whose texels carry `markers[quad]` and the count `lens`.
+void check_fx_rows(const std::vector<Vertex2D>& out, const SpriteFxStream& table, const std::vector<float>& markers,
+                   const std::vector<int>& lens) {
+    REQUIRE(out.size() == markers.size() * 4);
+    for (std::size_t q = 0; q < markers.size(); ++q) {
+        CAPTURE(q);
+        const std::size_t at = std::size_t(out[q * 4].halfH);
+        REQUIRE(at > 0);
+        for (int k = 0; k < 4; ++k) CHECK(out[q * 4 + k].halfH == out[q * 4].halfH);
+        for (int t = 0; t < lens[q]; ++t) {
+            REQUIRE((at + std::size_t(t)) * 4 < table.texels.size());
+            CHECK(table.texels[(at + std::size_t(t)) * 4] == markers[q]);
+            CHECK(table.texels[(at + std::size_t(t)) * 4 + 1] == float(t));
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE(
+    "quadlist: append and append_items keep the SpriteFx rows of the items they bring, in a table past 1024 texels") {
+    TextureAsset tex;
+    SpriteFxStream table;
+    table.capTexels = 4096;
+    std::vector<Vertex2D> out;
+    std::vector<QuadBatch> batches;
+    SUBCASE("append of a part") {
+        QuadList l;
+        fx_item(l, &tex, 0, 1.0f, 600);
+        QuadList part;
+        fx_item(part, &tex, 1, 2.0f, 500);  // starts at 601 and passes the first row of the table (1024 texels)
+        fx_item(part, &tex, 2, 3.0f, 5);
+        l.append(part);
+        l.flatten(out, batches, nullptr, nullptr, &table);
+        check_fx_rows(out, table, {1, 2, 3}, {600, 500, 5});
+        CHECK(table.texels.size() / 4 == 1 + 600 + 500 + 5);
+        CHECK_FALSE(table.clipped);
+    }
+    SUBCASE("append_items of a range of another list, twice") {
+        QuadList src;
+        fx_item(src, &tex, 0, 7.0f, 6);
+        fx_item(src, &tex, 1, 8.0f, 700);
+        fx_item(src, &tex, 2, 9.0f, 4);
+        QuadList l;
+        fx_item(l, &tex, 0, 1.0f, 3);
+        l.append_items(src, 1, 2);  // the 700 and the 4 texels, after the item of l
+        l.append_items(src, 1, 1);  // the 700 again: the second row copy ends past 1024 texels
+        l.flatten(out, batches, nullptr, nullptr, &table);
+        // layer 0: the own item of l; layer 1: two copies of the 700; layer 2: the 4
+        check_fx_rows(out, table, {1, 8, 8, 9}, {3, 700, 700, 4});
+        CHECK(table.texels.size() / 4 == 1 + 3 + 700 + 700 + 4);
+        // the source still holds its rows
+        std::vector<Vertex2D> sout;
+        std::vector<QuadBatch> sb;
+        SpriteFxStream stable;
+        stable.capTexels = 4096;
+        src.flatten(sout, sb, nullptr, nullptr, &stable);
+        check_fx_rows(sout, stable, {7, 8, 9}, {6, 700, 4});
+    }
+    SUBCASE("a row past the cap is left out and the table says so") {
+        QuadList l;
+        fx_item(l, &tex, 0, 1.0f, 3000);
+        fx_item(l, &tex, 1, 2.0f, 1200);  // 1 + 3000 + 1200 > 4096
+        fx_item(l, &tex, 2, 3.0f, 10);    // a later, shorter row still fits
+        l.flatten(out, batches, nullptr, nullptr, &table);
+        REQUIRE(out.size() == 12);
+        CHECK(out[0].halfH == 1.0f);
+        CHECK(out[4].halfH == 0.0f);
+        CHECK(out[8].halfH == 3001.0f);
+        CHECK(table.clipped);
+    }
+}
