@@ -36,7 +36,8 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         anim_unpose();
         anim_.dirtyPose = true;
     }
-    if (edits && timeline_.posed) {  // the same for the Timeline panel's scrub preview
+    fx_preview_before_command(name);  // the command (a save, an edit) must read the Text's own revealElapsed
+    if (edits && timeline_.posed) {   // the same for the Timeline panel's scrub preview
         timeline_unpose();
         timeline_.dirtyPose = true;
     }

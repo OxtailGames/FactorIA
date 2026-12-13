@@ -295,6 +295,37 @@ TEST_CASE("ui motion: the hit area ignores the motion scale and keeps the offset
     CHECK(ui_contains(t.w, b, t.design, {141, 31}));
 }
 
+TEST_CASE("ui motion: the preview functions sample a transition without touching the world") {
+    Ui t;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.appear = UiMotionPreset::SlideUp;
+    m.appearDuration = 0.5f;
+    m.hover = UiMotionPreset::Scale;
+    m.hoverAmount = 0.2f;
+    m.hoverDuration = 0.1f;
+    m.press = UiMotionPreset::Shake;
+    m.pressDuration = 0.2f;
+    CHECK(ui_motion_preview_length(t.w, b, 0) == doctest::Approx(0.5f));
+    CHECK(ui_motion_preview_length(t.w, b, 1) == 0.0f);                   // no leave preset
+    CHECK(ui_motion_preview_length(t.w, b, 2) == doctest::Approx(0.6f));  // on 0.1 s, held 0.4 s, off 0.1 s
+    CHECK(ui_motion_preview_length(t.w, b, 3) == doctest::Approx(0.2f));  // a shake plays once
+    CHECK(ui_motion_preview_pose(t.w, b, 0, 0.0f).offset.y > 60.0f);      // starts 64 px away, moving up
+    CHECK(ui_motion_preview_pose(t.w, b, 0, 0.5f).identity());
+    CHECK(ui_motion_preview_pose(t.w, b, 2, 0.3f).scale.x == doctest::Approx(1.2f));  // held
+    CHECK(ui_motion_preview_pose(t.w, b, 2, 0.7f).identity());
+    CHECK(ui_motion_preview_pose(t.w, b, 1, 0.1f).identity());
+    CHECK_FALSE(t.w.any_ui_motion_pose());  // nothing was written
+    // The stagger of the parent delays the appear of its second child.
+    Entity parent = t.add<Panel>("row", {0, 0}, {100, 100});
+    motion_on(t, parent).stagger = 0.1f;
+    Entity c1 = t.button("c1", {0, 0}, {80, 20}, parent), c2 = t.button("c2", {0, 0}, {80, 20}, parent);
+    motion_on(t, c1).appear = UiMotionPreset::Fade;
+    motion_on(t, c2).appear = UiMotionPreset::Fade;
+    CHECK(ui_motion_preview_length(t.w, c2, 0) == doctest::Approx(0.25f + 0.1f));
+    CHECK(ui_motion_preview_length(t.w, c1, 0) == doctest::Approx(0.25f));
+}
+
 TEST_CASE("ui motion: with several states at once the priority is disabled, pressed, hover, focused") {
     Ui t;
     Entity b = t.button("b", {40, 30}, {80, 20});

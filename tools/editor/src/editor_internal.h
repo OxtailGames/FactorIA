@@ -72,6 +72,7 @@
 #include "tilemap_ui.h"
 #include "terrain_ui.h"
 #include "table_ui.h"
+#include "fx_preview.h"
 #include "timeline_ui.h"
 #include "dialogue_ui.h"
 #include "viewport_view.h"
@@ -592,6 +593,22 @@ public:
         return timeline_.timeX0 + float((t - timeline_.viewStart) * double(timeline_.pps));
     }
     TimelineUi timeline_;
+
+    // Inspector previews (fx_preview.cpp, fx_preview.h; docs/editor/EDITOR_ANIMATION.md, "Previews in the Inspector (UiMotion, Text reveal, SpriteFx)"): a UiMotion transition
+    // or the reveal of a Text played in the edit view. One at a time. They write no command, no undo step and no dirty mark; the
+    // Text reveal writes revealElapsed / revealSeen into the world, so fx_preview_stop() runs before anything reads the scene (a save,
+    // a snapshot, Play, an undo step, a command that edits it) and when the selection changes.
+    FxPreview fxPreview_;
+    void fx_preview_start_motion(Entity e, int transition, bool all);
+    void fx_preview_start_reveal(Entity e);
+    void fx_preview_tick(double dt);  // once a frame, before the engine draws
+    // Called before a command of the console, the MCP / AI dispatcher, an Inspector edit or a copy runs: stops the preview when the
+    // command is not read-only or could serialize entities (scene.*, entity.*, prefab.*), so none of them reads a preview's value.
+    void fx_preview_before_command(const std::string& name);
+    void fx_preview_stop();  // puts the pose / the Text back (no-op when nothing plays)
+    void draw_motion_preview_button(Entity e, const std::string& id, int transition);
+    void draw_motion_preview_all(Entity e, const std::string& id);
+    void draw_reveal_preview_button(Entity e, const std::string& id, bool revealing);
 
     // Dialogue panel (dialogue_panel.cpp; View > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
     // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
@@ -1538,6 +1555,9 @@ public:
     // View > Viewport view (viewport_view.h): the renderer's debug view the viewport draws while the scene is edited. Saved with the layout (the
     // [FactorIAEditor][Panels] section of the ini, ViewportView=<name>), not per project: no other View toggle is saved with a project.
     DebugView viewportView_ = DebugView::None;
+    // View > Animate effects in edit view: the renderer reads SpriteFx's moving effects from the editor's own clock while the
+    // game is not playing (Renderer::set_fx_clock); the world clock, the scene and the undo history are not touched.
+    bool animateFx_ = true;
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
     // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id
@@ -2378,6 +2398,7 @@ public:
     void at_section_U2(AtScript& at);  // autotest_timeline.cpp
     void at_section_T5(AtScript& at);  // autotest_tables.cpp: the Table panel
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
+    void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare

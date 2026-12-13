@@ -72,6 +72,9 @@ instant look for that state (brighter on hover, darker on press, half alpha when
 does not play (with reduce motion on only `fade` plays, see below): then the instant look stays. Without a UiMotion nothing
 changes.
 
+In the editor, the Inspector's **Preview** button on each transition row and **Preview all appear / leave** on a panel play them in the edit
+view without Play or any change to the scene ([Previews in the Inspector](editor/EDITOR_ANIMATION.md#previews-in-the-inspector-uimotion-text-reveal-spritefx)).
+
 ### Reduce motion
 
 With the player's reduce-motion setting on ([GAME_FEEL.md](GAME_FEEL.md), "Accessibility"), a `slide*`, `scale`, `pop`, `bounce`,
