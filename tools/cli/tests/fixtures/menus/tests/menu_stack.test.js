@@ -1,4 +1,4 @@
-// The motion of the menu kit (docs/MENUS.md, "Motion"): a pushed panel appears with its transition, a pop removes the panel
+// The motion of the menu kit (docs/MENUS.md, "Motion and screen transitions"): a pushed panel appears with its transition, a pop removes the panel
 // after its leave, the pointer and the navigation do nothing while it plays, back() during it finishes it, reduce motion
 // plays a short fade, and the family "none" switches panels at once, as the kit always did.
 import { test, expect, game } from "factoria:test";

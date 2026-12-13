@@ -3,7 +3,7 @@
 // focus back to the widget that had it, replace(id) swaps the top one. Panels are entities shown and hidden with `active`;
 // the first widget with autoFocus in a panel that appears takes the focus by itself (docs: UI focus rules).
 //
-// Motion (docs/MENUS.md, "Motion"): every panel the stack shows gets a UiMotion, and its buttons and rows get the feedback
+// Motion (docs/MENUS.md, "Motion and screen transitions"): every panel the stack shows gets a UiMotion, and its buttons and rows get the feedback
 // of a preset family, "subtle" (the default), "bouncy" or "none" (nothing moves: the panels switch at once, as before).
 // A push, a pop and a replace play a transition between the two panels: "fade", "slideLeft", "slideRight", "slideUp",
 // "scale" or "none". The pointer and the navigation are blocked while it plays; back() during one finishes it first.

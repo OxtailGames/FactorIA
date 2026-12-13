@@ -35,7 +35,7 @@ TEST_CASE(
         session->registry(), fa::Json::parse(R"({"command":"i18n.set_language","args":{"language":"es"}})"));
     CHECK(lang["ok"] == true);
     engine.set_text_scale(2.0f);
-    engine.step(5);
+    engine.step(40);  // the menu's rows have finished appearing (the kit's "subtle" motion, 0.18 s)
 
     const fa::Json state =
         fa::cli::run_command_json(session->registry(), fa::Json::parse(R"({"command":"ui.state","args":{}})"));
