@@ -201,16 +201,20 @@ struct Renderer::Impl::DrawContext {
     bool doQuadVel = false, doQuadReact = false, ownVelocity = false, quadDepthTest = false;
     gpu::Buffer vmotion{};
     // upload_prev_palettes (M76-P1c): the previous joint palettes of the skinned draws of the prepass in one RGBA32F image (`prevPalView`, empty = none);
-    // `prevPalBase` has the first texel of the palette of (batch.rep, skin), key `prev_palette_key`. The CPU copy is Impl::prevPalTexels (a
+    // `prevPalBase` has the first texel of the palettes of the item at that index of `opaque` (its skin 0's; the others follow, one palette of
+    // kPrevPaletteTexels each, so skin s is `s * kPrevPaletteTexels` later), key `prev_palette_key`. The CPU copy is Impl::prevPalTexels (a
     // DrawContext is made again every frame, so a vector here would not keep its capacity).
     gpu::View prevPalView{};
     std::unordered_map<std::uint64_t, int> prevPalBase;
     // upload_skin_palettes: the CURRENT joint palettes of the skinned items of the job in one RGBA32F image (`skinPalView`, empty = none) that every
-    // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`.
+    // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`. The palettes of all the
+    // skins of an animator are one after the other (skin s is `s * kPrevPaletteTexels` after skin 0), or none of them is there.
     gpu::View skinPalView{};
     std::unordered_map<std::uint64_t, int> skinPalBase;
     // The first texel of the palette of skin `skin` of `a` in the image, -1 when it has none (the draw is in bind pose).
     int skin_base(const Animator& a, int skin) const;
+    // upload_instances: the 4th row of every instance matrix (render_internal.h, set_instance_extra), once the palettes have their place.
+    void write_instance_rows();
     // upload_skin_palettes (M108.1): the texel of the morph header (morph.h) of each part an item draws blended, by (entity bits, part), in
     // the same image; morph_base answers -1 for a part that blends nothing (the plain program draws it).
     std::map<std::pair<std::uint64_t, const SubMesh*>, int> morphBase;
@@ -459,9 +463,7 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     u.fa_shadow_fwd[3] = ctx.splits[0];
 }
 
-// The index of the palette `palette_of` answers for skin `skin` of `a` (skin 0 when the animator has no such skin), and the key of that palette in
-// DrawContext::skinPalBase.
-int skin_slot(const Animator& a, int skin) { return skin > 0 && std::size_t(skin) < a.skinPalettes.size() ? skin : 0; }
+// The key of the palette of skin `skin` of `a` (its slot, skin_slot in mesh_batch.h) in DrawContext::skinPalBase.
 std::uint64_t skin_palette_key(const Animator& a, int skin) {
     return (std::uint64_t(std::uintptr_t(&a)) << 16) | std::uint64_t(std::min(skin_slot(a, skin), 65535));
 }
@@ -469,16 +471,22 @@ std::uint64_t skin_palette_key(const Animator& a, int skin) {
 static_assert(VIEW_mesh_fa_morph_tex == kMorphView,
               "morph.h names the view of the delta image: keep it with mesh_common.glsl");
 
-// The uniform block fa_skin of a skinned or morphed draw (mesh_common.glsl): x = the first texel of its palette in the image of
-// upload_skin_palettes (-1 for none; `a` null = not skinned); for one that may also blend morph targets (M108.1) y = `morphBase`, the texel
+// The uniform block fa_skin of a skinned or morphed draw (mesh_common.glsl): x = the texels from the palette of skin 0 of the animator (the
+// first texel of it is in the INSTANCE data, write_instance_rows) to the palette of the part's skin `skin` (0 for `a` null = not skinned);
+// w = the first texel of skin 0's palette (-1 for none), which only a draw from buffers (FA_BUFFER_INST, whose instances carry no data) reads;
+// for one that may also blend morph targets (M108.1) y = `morphBase`, the texel
 // of the part's morph header (DrawContext::morph_base; -1 = none), and z = `prevMorphBase` = the header of its weights of the frame before, which only the
 // prepass with motion vectors reads (DrawContext::morph_prev_base; -1 = the same weights as now, mesh_morph.glsl fa_morph_prev_shift).
 mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Animator* a, int skin, int morphBase,
                                int prevMorphBase = -1) {
     mesh_fa_skin_t u{};
-    u.fa_skin_info[0] = a ? float(ctx.skin_base(*a, skin)) : -1.0f;
+    // The offset from skin 0's palette to this skin's, read from the bases placed once per frame (upload_skin_palettes) instead of summing
+    // the palettes before it on every draw; an animator drawn in bind pose (no base) reads nothing, so its offset is 0.
+    const int base0 = a ? ctx.skin_base(*a, 0) : -1, baseSkin = a ? ctx.skin_base(*a, skin) : -1;
+    u.fa_skin_info[0] = base0 >= 0 && baseSkin >= 0 ? float(baseSkin - base0) : 0.0f;
     u.fa_skin_info[1] = float(morphBase);
     u.fa_skin_info[2] = morphBase >= 0 ? float(prevMorphBase) : -1.0f;
+    u.fa_skin_info[3] = a ? float(ctx.skin_base(*a, 0)) : -1.0f;
     return u;
 }
 
@@ -491,20 +499,36 @@ void bind_skin_palette(const Renderer::Impl::DrawContext& ctx, Gpu& gpu, gpu::Bi
     b.samplers[SMP_mesh_fa_pal_smp] = gpu.sampler(SamplerKind::Nearest);
 }
 
-// One palette as the image holds it (kPrevPaletteTexels RGBA32F texels from `out`): joint j is texels 3j .. 3j+2, texel r of its 3x4 matrix holds
-// m.at(c, r) in component c; the joints the palette does not have are the identity.
+// One palette as the image holds it (skin_palette_texels(palette.size()) RGBA32F texels from `out`: 3 per joint, at most kMaxSkinJoints joints, an
+// empty palette is one identity joint): joint j is texels 3j .. 3j+2, texel r of its 3x4 matrix holds m.at(c, r) in component c.
 void pack_palette_texels(const std::vector<Mat4>& palette, float* out) {
-    for (int j = 0; j < kMaxSkinJoints; ++j) {
+    for (int j = 0, joints = skin_palette_texels(palette.size()) / 3; j < joints; ++j) {
         const Mat4 m = std::size_t(j) < palette.size() ? palette[std::size_t(j)] : Mat4::identity();
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 4; ++c) *out++ = m.at(c, r);
     }
 }
 
-// The key of the previous palette of skin `skin` of the item at `item` (an index into DrawContext::opaque) in DrawContext::prevPalBase.
-std::uint64_t prev_palette_key(std::size_t item, int skin) {
-    return (std::uint64_t(item) << 8) | std::uint64_t(std::uint8_t(skin));
+// The most rows a palette image gets: kPrevPaletteMaxRows, the test cap `capSet` (Impl::paletteRowCap) when lower, and never more than the device's
+// largest 2D texture side `maxSide` (0 = unknown). The width, kPrevPaletteWidth, is 1024: the smallest maximum of any backend (GLES3, WebGL2: 2048).
+int palette_row_cap(int capSet, int maxSide) {
+    int rows = std::clamp(capSet, 1, kPrevPaletteMaxRows);
+    if (maxSide > 0) rows = std::min(rows, maxSide);
+    return rows;
 }
+
+// The rows of a palette image that holds `texels` RGBA32F texels: whole rows, kMaxSkinJoints * 3 texels more than the last palette ends (a joint
+// index the weights ignore may point past its palette: it reads zeros after the last palette, the next palette's first texels before it;
+// weight 0 either way), rounded up to 16 rows so that the pooled image is not made again for every skinned draw that comes or goes, at
+// most `rowCap` (an image full to its cap has less pad: only the last palette is affected).
+int palette_rows(std::size_t texels, int rowCap) {
+    const std::size_t padded = texels + std::size_t(kPrevPaletteTexels);
+    return std::min(
+        rowCap, int(((padded + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) / 16 * 16));
+}
+
+// The key of the previous palettes of the item at `item` (an index into DrawContext::opaque) in DrawContext::prevPalBase.
+std::uint64_t prev_palette_key(std::size_t item) { return std::uint64_t(item); }
 
 using MaterialInputs = Renderer::Impl::MaterialInputs;
 using Px = Renderer::Impl::Px;
@@ -1529,7 +1553,12 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.normalTex = sm.normalTex;
         mi.material = sm.material;
         mi.flash = sm.flash;
+        // MeshRenderer.tint (RGB; the alpha is ignored) in the scene's colour space, like `color` (the base colour of the part is multiplied by
+        // both, as rt_scene.cpp does for its albedo). A value per instance (write_instance_rows), not part of the batch key.
+        if (sm.mr) mi.tint = to_scene(Color{sm.mr->tint.r, sm.mr->tint.g, sm.mr->tint.b, 1.0f}, fr.linear);
         mi.anim = sm.anim;
+        mi.skinLayout =
+            skin_layout_key(sm.anim);  // once here: the sort comparators read it (O(skins) each call otherwise)
         mi.morphW = sm.morphW;
         mi.morph = sm.morph;
         mi.bmin = sm.bmin;
@@ -1680,6 +1709,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             item.lm = {};  // another mesh: the entity was baked for the one the manifest names
             mesh_cull_bounds(*item.mesh, world.get<Animator>(item.entity), item.bmin, item.bmax, item.anim, item.morphW,
                              &item.morph);
+            item.skinLayout =
+                skin_layout_key(item.anim);  // anim may have just been cleared: keep the cached key in step
             return true;
         };
         // Puts the level `level` (or the impostor's card, kImpostorLevel) into `item` and says whether the result is blended.
@@ -2569,50 +2600,62 @@ const std::vector<Mat4>& Renderer::Impl::prev_palette(const DrawContext& ctx, co
 }
 
 // The previous joint palettes of the skinned draws the prepass makes with motion vectors, in one RGBA32F image (kPrevPaletteWidth texels a row;
-// a palette is kPrevPaletteTexels texels from `ctx.prevPalBase`; joints past the skin's are the identity). Done before the first pass of the
+// a palette is 3 texels a joint from `ctx.prevPalBase`, laid out like the current ones up to the last skin a part of the mesh uses). Done before the first pass of the
 // frame, next to the instance buffers: an image cannot be written inside a pass. A GPU that cannot sample RGBA32F, and the draws past
 // kPrevPaletteMaxRows rows, get no palette and their fragments write the sentinel (one warning). Reads: ctx.collectPrev, ctx.opaque,
-// ctx.opaqueBatches, the histories. Writes: ctx.prevPalView, ctx.prevPalBase, Impl::prevPalTexels, warnedPrevPalette.
+// the histories. Writes: ctx.prevPalView, ctx.prevPalBase, Impl::prevPalTexels, warnedPrevPalette.
 void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
     static_assert(kPrevPaletteWidth == kLightTextureWidth, "the palette image has the light image's width and format");
     ctx.prevPalView = {};
     ctx.prevPalBase.clear();
     if (!ctx.collectPrev || !ctx.prevInst.id) return;
     const bool canSample = !noPaletteSampling && gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
-    const int rowCap = std::clamp(paletteRowCap, 1, kPrevPaletteMaxRows);
+    const int rowCap = palette_row_cap(paletteRowCap, gpu.device().limits().maxImageSize2d);
     const std::size_t maxTexels = std::size_t(kPrevPaletteWidth) * std::size_t(rowCap);
     std::vector<float>& texels = prevPalTexels;
     texels.clear();
     bool clipped = false;
-    for (std::size_t bi = 0; bi < ctx.opaqueBatches.size(); ++bi) {
-        const MeshBatch& batch = ctx.opaqueBatches[bi];
-        const MeshItem& mi = ctx.opaque[batch.rep];
-        if (batch.mainCount == 0 || !mi.anim) continue;
-        for (const SubMesh& part : mi.mesh->parts) {
-            if (!part.skinVb.id) continue;
-            const std::uint64_t key = prev_palette_key(batch.rep, part.skin);
-            if (ctx.prevPalBase.count(key)) continue;
-            const std::size_t first = texels.size() / 4;
-            if (!canSample || first + std::size_t(kPrevPaletteTexels) > maxTexels) {
-                clipped = true;
-                continue;
-            }
-            const std::vector<Mat4>& pal = prev_palette(ctx, mi, part.skin);
-            texels.resize(texels.size() + std::size_t(kPrevPaletteTexels) * 4);
-            pack_palette_texels(pal, texels.data() + first * 4);
-            ctx.prevPalBase[key] = int(first);
+    // One run of palettes per visible skinned item, the skins of its Animator one after the other (skin s at skin_texel_offset from the first:
+    // the instance carries the first, the part adds its skin's offset, fa_skin_info.x), all of them or none.
+    for (std::size_t i = 0; i < ctx.opaque.size(); ++i) {
+        const MeshItem& mi = ctx.opaque[i];
+        if (!mi.visible || !mi.anim) continue;
+        bool skinned = false;
+        for (const SubMesh& part : mi.mesh->parts) skinned = skinned || part.skinVb.id;
+        if (!skinned) continue;
+        // Only the skins up to the last one a part of the mesh uses (the importer can add tens of rigid skins to a character: the ones past
+        // it take no texels). The palettes keep the offsets of the current image (skin_texel_offset), so an unused skin before a used one still
+        // has its place.
+        int lastSlot = 0;
+        for (const SubMesh& part : mi.mesh->parts)
+            if (part.skinVb.id) lastSlot = std::max(lastSlot, skin_slot(*mi.anim, part.skin));
+        const int skins = lastSlot + 1;
+        int lastOffset = 0;  // skin_texel_offset(lastSlot), summed once
+        for (int sk = 0; sk < lastSlot; ++sk) lastOffset += skin_palette_texels(palette_of(*mi.anim, sk).size());
+        const std::size_t first = texels.size() / 4,
+                          total = std::size_t(lastOffset + skin_palette_texels(palette_of(*mi.anim, lastSlot).size()));
+        if (!canSample || first + total > maxTexels) {
+            clipped = true;
+            continue;
         }
+        texels.resize(texels.size() + total * 4);
+        int offset = 0;
+        for (int skin = 0; skin < skins; ++skin) {
+            pack_palette_texels(prev_palette(ctx, mi, skin), texels.data() + (first + std::size_t(offset)) * 4);
+            offset += skin_palette_texels(palette_of(*mi.anim, skin).size());
+        }
+        ctx.prevPalBase[prev_palette_key(i)] = int(first);
     }
     if (clipped && !warnedPrevPalette) {
         warnedPrevPalette = true;
         if (canSample)
             FA_WARN("render",
-                    "More than {} skinned draws in one camera's frame: the motion vectors of the ones past that count "
-                    "carry the "
+                    "More than {} joints of skinned draws in one camera's frame: the motion vectors of the draws past "
+                    "that count carry the "
                     "camera's motion only (temporal antialiasing and the upscalers reproject them from the depth, so a "
                     "moving "
-                    "character smears). Hint: draw fewer skinned meshes per camera, or share a skin between instances.",
-                    rowCap * kPrevPaletteWidth / kPrevPaletteTexels);
+                    "character smears). Hint: draw fewer skinned meshes per camera, or use models with fewer joints.",
+                    rowCap * kPrevPaletteWidth / 3);
         else
             FA_WARN("render",
                     "This GPU cannot sample 32-bit float textures in the vertex stage, which the motion vectors of "
@@ -2621,10 +2664,7 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
                     "project; update the graphics driver.");
     }
     if (texels.empty()) return;
-    // Whole rows, rounded up to 16 of them so that the pooled image is not made again for every skinned draw that comes or goes.
-    const int rows = std::min(
-        rowCap, int(((texels.size() / 4 + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) /
-                    16 * 16));
+    const int rows = palette_rows(texels.size() / 4, rowCap);
     texels.resize(std::size_t(rows) * std::size_t(kPrevPaletteWidth) * 4, 0.0f);
     ctx.prevPalView = gpu.write_palette_image(rows, texels.data()).view;
 }
@@ -2659,7 +2699,7 @@ bool same_morph(const render::MorphActive& a, const render::MorphActive& b) {
 }  // namespace
 
 // The CURRENT joint palettes of every skinned item the job draws (opaque and blended, which the shadow passes read too), in one RGBA32F image:
-// one palette of kPrevPaletteTexels texels per skin of each animator, from `ctx.skinPalBase`, joints past the skin's the identity. Every pass
+// one palette of 3 texels per joint for each skin of each animator, from `ctx.skinPalBase`, the skins of an animator one after the other. Every pass
 // of the job reads it (block fa_skin_common: view 30, sampler 11), so a skin of up to kMaxSkinJoints joints needs no vertex uniforms. Done
 // before the first pass of the frame, next to the instance buffers: an image cannot be written inside a pass. A GPU that cannot sample RGBA32F
 // in the vertex stage, and the palettes past kPrevPaletteMaxRows rows, get none: their draws are in bind pose (one warning). Reads: ctx.opaque,
@@ -2675,7 +2715,7 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     ctx.morphBase.clear();
     ctx.morphPrevBase.clear();
     const bool canSample = !noPaletteSampling && gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
-    const int rowCap = std::clamp(paletteRowCap, 1, kPrevPaletteMaxRows);
+    const int rowCap = palette_row_cap(paletteRowCap, gpu.device().limits().maxImageSize2d);
     const std::size_t maxTexels = std::size_t(kPrevPaletteWidth) * std::size_t(rowCap);
     std::vector<float>& texels = skinPalTexels;
     texels.clear();
@@ -2689,18 +2729,21 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
                 for (const SubMesh& part : mi.lm.mesh->parts) skinned = skinned || part.skinVb.id;
             if (!skinned) continue;
             any = true;
+            // All the skins of the animator one after the other (the instance carries the first texel of skin 0's palette, the part adds
+            // `skin * kPrevPaletteTexels`), all of them or none: an animator that does not fit is drawn in bind pose, whatever its skin.
             const int skins = int(std::max<std::size_t>(1, mi.anim->skinPalettes.size()));
+            if (ctx.skinPalBase.count(skin_palette_key(*mi.anim, 0))) continue;
+            const std::size_t first = texels.size() / 4, total = std::size_t(animator_palette_texels(*mi.anim));
+            if (!canSample || first + total > maxTexels) {
+                clipped = true;
+                continue;
+            }
+            texels.resize(texels.size() + total * 4);
+            std::size_t at = first;
             for (int skin = 0; skin < skins; ++skin) {
-                const std::uint64_t key = skin_palette_key(*mi.anim, skin);
-                if (ctx.skinPalBase.count(key)) continue;
-                const std::size_t first = texels.size() / 4;
-                if (!canSample || first + std::size_t(kPrevPaletteTexels) > maxTexels) {
-                    clipped = true;
-                    continue;
-                }
-                texels.resize(texels.size() + std::size_t(kPrevPaletteTexels) * 4);
-                pack_palette_texels(palette_of(*mi.anim, skin), texels.data() + first * 4);
-                ctx.skinPalBase[key] = int(first);
+                pack_palette_texels(palette_of(*mi.anim, skin), texels.data() + at * 4);
+                ctx.skinPalBase[skin_palette_key(*mi.anim, skin)] = int(at);
+                at += std::size_t(skin_palette_texels(palette_of(*mi.anim, skin).size()));
             }
         }
     }
@@ -2820,19 +2863,17 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
         warnedSkinPalette = true;
         if (canSample)
             FA_WARN("render",
-                    "More than {} skinned animators in one camera's frame: the ones past that count are drawn in their "
-                    "bind pose. Hint: draw fewer skinned meshes per camera, or use a model with fewer skins.",
-                    rowCap * kPrevPaletteWidth / kPrevPaletteTexels);
+                    "More than {} joints of skinned animators in one camera's frame: the animators past that count are "
+                    "drawn in their bind pose. Hint: draw fewer skinned meshes per camera, or use models with fewer "
+                    "joints.",
+                    rowCap * kPrevPaletteWidth / 3);
         else
             FA_WARN("render",
                     "This GPU cannot sample 32-bit float textures in the vertex stage, which skinned meshes need: they "
                     "are drawn in their bind pose. Hint: nothing to fix in the project; update the graphics driver.");
     }
     if (!any || texels.empty()) return;
-    // Whole rows, rounded up to 16 of them so that the pooled image is not made again for every skinned draw that comes or goes.
-    const int rows = std::min(
-        rowCap, int(((texels.size() / 4 + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) /
-                    16 * 16));
+    const int rows = palette_rows(texels.size() / 4, rowCap);
     texels.resize(std::size_t(rows) * std::size_t(kPrevPaletteWidth) * 4, 0.0f);
     ctx.skinPalView = gpu.write_palette_image(rows, texels.data()).view;
 }
@@ -2904,9 +2945,45 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
     ctx.screenProj = Mat4::ortho(0, float(targetW), float(targetH), 0, -1000.0f, 1000.0f, z01);
 }
 
+// The 4th row of every instance matrix (render_internal.h, set_instance_extra): the first texel of the palette of its Animator's skin 0 in the
+// image of upload_skin_palettes, the first texel of its previous palettes (the opaque items only, upload_prev_palettes) and its tint. Done after
+// build_batches wrote the matrices and after both palette images gave their places, so it walks the items the way build_batches did: the
+// visible items of each batch fill mainMats[mainFirst ..), the casters of each shadow view of a group fill shadowMats[run.first ..).
+void Renderer::Impl::DrawContext::write_instance_rows() {
+    auto fill = [&](Mat4& m, const std::vector<MeshItem>& items, std::size_t i, bool opaqueItems) {
+        const MeshItem& mi = items[i];
+        int prev = -1;
+        if (opaqueItems && mi.anim) {
+            const auto it = prevPalBase.find(prev_palette_key(i));
+            if (it != prevPalBase.end()) prev = it->second;
+        }
+        set_instance_extra(m, mi.anim ? skin_base(*mi.anim, 0) : -1, prev, pack_instance_tint(mi.tint));
+    };
+    auto walk = [&](const std::vector<MeshItem>& items, const std::vector<MeshBatch>& batches, bool opaqueItems) {
+        for (std::size_t bi = 0; bi < batches.size(); ++bi) {
+            const MeshBatch& b = batches[bi];
+            const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
+            std::size_t k = b.mainFirst;
+            for (std::size_t i = b.rep; i < end; ++i)
+                if (items[i].visible && k < mainMats.size()) fill(mainMats[k++], items, i, opaqueItems);
+            for (std::uint32_t ri = 0; ri < b.runCount; ++ri) {
+                const ShadowRun& r = shadowRuns[b.runFirst + ri];
+                std::size_t s = r.first;
+                for (std::size_t i = b.rep; i < b.shadowEnd; ++i)
+                    if (items[i].casts && ((items[i].castMask >> r.view) & 1u) && s < shadowMats.size())
+                        fill(shadowMats[s++], items, i, opaqueItems);
+            }
+        }
+    };
+    walk(opaque, opaqueBatches, true);
+    walk(blended, blendedBatches, false);
+}
+
 // ---- instance data: one model matrix per drawn mesh, written before any pass binds the buffers ----
-// Reads: ctx.mainMats, ctx.shadowMats, ctx.mainExtraData, ctx.shadowExtraData. Writes: ctx.mainInst, ctx.shadowInst,
-// ctx.mainExtra, ctx.shadowExtra (transient GPU buffers).
+// The matrices come from build_batches; the palettes (the previous ones, then the current ones) get their places in their images, then every
+// instance's 4th row is written (DrawContext::write_instance_rows), and only then are the buffers uploaded.
+// Reads: ctx.mainMats, ctx.shadowMats, ctx.mainExtraData, ctx.shadowExtraData. Writes: ctx.mainMats and shadowMats (the 4th rows), ctx.mainInst,
+// ctx.shadowInst, ctx.mainExtra, ctx.shadowExtra (transient GPU buffers).
 void Renderer::Impl::upload_instances(DrawContext& ctx) {
     static_assert(sizeof(Mat4) == kMeshInstanceBytes, "an instance is one Mat4");
     auto upload = [&](const void* data, std::size_t bytes) {
@@ -2918,12 +2995,13 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
         gpu.commands().write_buffer(wd);
         return buf;
     };
-    ctx.mainInst = upload(ctx.mainMats.data(), ctx.mainMats.size() * kMeshInstanceBytes);
     ctx.prevInst = upload(ctx.prevMats.data(), ctx.prevMats.size() * kPrevModelBytes);
     if (mesh3d_on()) {
         upload_prev_palettes(ctx);
         upload_skin_palettes(ctx);
     }
+    ctx.write_instance_rows();
+    ctx.mainInst = upload(ctx.mainMats.data(), ctx.mainMats.size() * kMeshInstanceBytes);
     ctx.shadowInst = upload(ctx.shadowMats.data(), ctx.shadowMats.size() * kMeshInstanceBytes);
     ctx.mainExtra = upload(ctx.mainExtraData.data(), ctx.mainExtraData.size() * sizeof(float));
     ctx.shadowExtra = upload(ctx.shadowExtraData.data(), ctx.shadowExtraData.size() * sizeof(float));
@@ -4745,16 +4823,9 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             cl.set_bindings(b);
             if (mbu.active) apply_mesh_base_model(cl, *prog, mi.model);
             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
-            // A skinned draw reads the previous palette from the image of upload_prev_palettes (fa_vel_on.z = 1, the first texel in .w) when the
-            // program has the previous model and the palette got a place in the image; otherwise its fragments write the sentinel.
-            int palBase = -1;
-            if (skinned && vel &&
-                prepass_prev_attr(true, custom != nullptr, custom ? pd0.mat->extras() : MeshExtras{}) >= 0) {
-                const auto at = ctx.prevPalBase.find(prev_palette_key(batch.rep, part.skin));
-                if (at != ctx.prevPalBase.end()) palBase = at->second;
-            }
-            velU.fa_vel_on[2] = palBase >= 0 ? 1.0f : 0.0f;
-            velU.fa_vel_on[3] = palBase >= 0 ? float(palBase) : 0.0f;
+            // A skinned draw reads the previous palette from the image of upload_prev_palettes at the texel its INSTANCE carries (the 4th row
+            // of the instance matrix, write_instance_rows; -1 = the palette got no place in the image, or the program has no previous model):
+            // then its fragments write the sentinel. fa_vel_on.z and .w are not used.
             if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
             if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
                 apply_uniforms(cl, UB_mesh_fa_skin,

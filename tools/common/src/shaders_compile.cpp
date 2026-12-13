@@ -349,6 +349,7 @@ const std::vector<std::string>& engine_names(const MaterialDef& material) {
                                                   "fa_environment",
                                                   "fa_frag_color",
                                                   "fa_instance_index",
+                                                  "fa_inst_tint",
                                                   "fa_light",
                                                   "fa_light_count",
                                                   "fa_light_vp",

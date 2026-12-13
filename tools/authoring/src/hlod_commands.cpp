@@ -19,6 +19,7 @@
 #include "authoring_internal.h"
 #include "fa/core/capability.h"
 #include "fa/core/fs.h"
+#include "fa/core/image_float.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
@@ -57,6 +58,17 @@ bool ends_with(const std::string& s, const char* suffix) {
     return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
 }
 
+// MeshRenderer.color times MeshRenderer.tint (rgb only: the tint's alpha is ignored). The renderer multiplies them in the scene's colour
+// space (linear scenes: each is converted to linear first), and the merged material's colour is an sRGB value it converts again, so in a
+// linear scene the product is taken in linear and converted back. A white tint returns the colour itself, exactly.
+Color tinted_color(const MeshRenderer& mr, bool linear) {
+    auto one = [&](float c, float t) {
+        if (t == 1.0f) return c;
+        return linear ? linear_to_srgb(srgb_to_linear(c) * srgb_to_linear(t)) : c * t;
+    };
+    return Color{one(mr.color.r, mr.tint.r), one(mr.color.g, mr.tint.g), one(mr.color.b, mr.tint.b), mr.color.a};
+}
+
 // The geometry of one MeshRenderer.mesh value, in the mesh's own space: a procedural mesh of this World, a .glb/.gltf file, or a built-in
 // primitive (white, tinted by MeshRenderer.color and textured by MeshRenderer.texture).
 Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
@@ -85,7 +97,9 @@ Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
     in.indices = (*geo)->indices;
     MeshSubmesh sm;
     sm.material.name = mesh_key(mesh);
-    sm.material.color = mr.color;
+    // The tint is baked into the material colour (the renderer multiplies it into the base colour), so the merged mesh looks like the
+    // separate ones and entities with different tints keep different materials.
+    sm.material.color = tinted_color(mr, w.settings().colorSpace == ColorSpace::Linear);
     sm.material.texture = mr.texture;
     sm.start = 0;
     sm.count = std::uint32_t(in.indices.size());
@@ -244,9 +258,10 @@ void merge_walk(World& world, std::vector<Entity> stack, const Mat4& toLocal, Me
             run.skip(id, "GPU instances (MeshRenderer.instances) are drawn by their material, not from the mesh");
             continue;
         }
-        const std::string key = mr->mesh + "\n" + mr->texture + "\n" + std::to_string(mr->color.r) + "," +
-                                std::to_string(mr->color.g) + "," + std::to_string(mr->color.b) + "," +
-                                std::to_string(mr->color.a);
+        const Color tinted = tinted_color(*mr, world.settings().colorSpace == ColorSpace::Linear);
+        const std::string key = mr->mesh + "\n" + mr->texture + "\n" + std::to_string(tinted.r) + "," +
+                                std::to_string(tinted.g) + "," + std::to_string(tinted.b) + "," +
+                                std::to_string(tinted.a);
         auto cached = run.cache.find(key);
         if (cached == run.cache.end()) {
             auto data = mesh_data_of(world, *mr);

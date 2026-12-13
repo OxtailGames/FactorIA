@@ -99,7 +99,7 @@ vec4 fa_shadow_coord(vec3 world) { return vec4(world, 1.0); }
 void main() {
     fa_inst_begin();
 #ifdef FA_SKIN
-    fa_model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights);
+    fa_model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE);
 #else
     fa_model = FA_INST_MODEL;
 #endif

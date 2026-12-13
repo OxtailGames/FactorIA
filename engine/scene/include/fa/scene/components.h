@@ -1249,6 +1249,7 @@ struct MeshRenderer {
     std::string normalMap;     // tangent-space normal map ("" = none / glTF normalTexture)
     float normalScale = 1.0f;  // strength of the normal map
     Color color{1, 1, 1, 1};   // base color (multiplied with texture)
+    Color tint{1, 1, 1, 1};    // per-entity RGB multiplied into the base color; does not split batches (alpha ignored)
     float metallic = 0.0f;
     float roughness = 0.6f;
     Color emissive{0, 0, 0, 1};

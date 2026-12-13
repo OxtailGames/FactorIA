@@ -526,6 +526,28 @@ TEST_CASE("lightmap bake plan: lights, the sky and the meshes of the scene are m
     CHECK(said);
 }
 
+TEST_CASE("lightmap bake plan: MeshRenderer.tint multiplies the baked albedo like color does") {
+    const std::string extra = R"(,
+    { "id": "tinted", "components": { "Transform": { "position": [3, 1, 0] }, "MeshRenderer": { "mesh": "cube", "color": [1, 1, 1, 1], "tint": [0.5, 1, 0, 1] } } }
+)";
+    TempProject p("plan_tint", scene_text(extra));
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    lightmap_job::Options opt;
+    auto plan =
+        lightmap_job::make_plan(e.world(), std::string("scenes/main.scene.json"), opt,
+                                (p.dir / "scenes/main.lightmap.json").generic_string(), "scenes/main.lightmap.json");
+    REQUIRE_MESSAGE(plan.ok(), plan.error().message);
+    const lightmap_job::PlanMesh* found = nullptr;
+    for (const auto& m : plan->meshes)
+        if (m.id == "tinted") found = &m;
+    REQUIRE(found != nullptr);
+    CHECK(found->albedo.x < 0.9f);
+    CHECK(found->albedo.y > 0.9f);
+    CHECK(found->albedo.z < 0.01f);
+}
+
 TEST_CASE("lightmap bake plan: the environment map is rotated like the renderer rotates it") {
     // The renderer looks the picture up with hdri_uv; the baker with u = 0.5 + atan2(z, x) / 2pi + rotationDeg / 360. The plan's rotation makes
     // them the same lookup for every direction and every SceneSettings.environmentRotation.

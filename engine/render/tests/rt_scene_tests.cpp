@@ -416,6 +416,7 @@ TEST_CASE("rt scene: the records and the instances (transform, mask, customIndex
     rig.renderers.back().castShadows = false;
     rig.renderers.back().unlit = true;
     render::MeshItem glass = rig.item(m, {6, 0, 0}, 13);
+    rig.renderers.back().tint = Color{0.5f, 1, 1, 0.1f};  // alpha ignored
 
     rig.frame({solid, cutout, custom}, {glass});
     const auto& fi = rig.scene.frame_instances();
@@ -467,6 +468,9 @@ TEST_CASE("rt scene: the records and the instances (transform, mask, customIndex
     CHECK((u.record.flags & render::kRtFlagCastsShadow) == 0);
     // the blended list: after the opaque ones, in the blended class.
     const auto& gl = fi[3];
+    CHECK(gl.record.albedo[0] ==
+          doctest::Approx(0.214041f));  // tint 0.5 in linear light multiplies the albedo; its alpha does not
+    CHECK(gl.record.albedo[3] == doctest::Approx(1.0f));
     CHECK(gl.entityId == 13);
     CHECK(gl.instance.mask == (render::kRtMaskBlended | render::kRtMaskCastsShadow));
     CHECK((gl.record.flags & render::kRtFlagBlended) != 0);

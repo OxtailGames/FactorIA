@@ -2161,6 +2161,19 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .field("normalScale", &MeshRenderer::normalScale, "How strong the normal map is: 0 = flat, 1 = as authored.")
         .range(0, 4)
         .field("color", &MeshRenderer::color, "Base color, multiplied with the texture.")
+        .field(
+            "tint", &MeshRenderer::tint,
+            "Per-entity color [r,g,b,a] multiplied into the material's base color (after `color`, the texture and "
+            "the glTF material). Default white = no change. Only r, g and b are used: the alpha is ignored (`color`'s "
+            "alpha does the transparency). Unlike `color`, a different tint does not split instanced batches: many "
+            "entities with the same mesh, material and color but different tints still draw in one call, skinned "
+            "ones included, so this is the field for varying a crowd. Chosen in sRGB like `color` (converted in linear "
+            "scenes). Ray-traced reflections and GI, lightmap bakes and HLOD merges apply it. A custom `mode: "
+            "\"full\"` shader receives it as `fa_inst_tint` and applies it only if its code does (so it can differ "
+            "from the "
+            "reflections). Entities drawn alone (morph targets, lightmaps) are never instanced: for them it is just a "
+            "color multiplier. A `flash` (game feel) replaces the shaded color after the tint, so a full flash hides "
+            "it; flash is raster only, so ray-traced reflections and GI ignore it and show the tint.")
         .field("metallic", &MeshRenderer::metallic,
                "0 = plastic/stone, 1 = metal. glTF models use their own metallic value and metallicRoughnessTexture "
                "instead.")

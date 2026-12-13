@@ -548,7 +548,10 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 const bool twoSided = part.doubleSided || (matOk && mat->doubleSided);
                 bool authored = false;
                 const Color pc = matError ? Color{1, 0, 1, 1} : part_base_color(mr, part, &authored);
-                const Color base = matError ? pc : to_scene(mr.color, linear) * (authored ? to_scene(pc, linear) : pc);
+                const Color base = matError ? pc
+                                            : to_scene(mr.color, linear) *
+                                                  to_scene(Color{mr.tint.r, mr.tint.g, mr.tint.b, 1.0f}, linear) *
+                                                  (authored ? to_scene(pc, linear) : pc);
                 RtInstanceRecord& rec = it.record;
                 std::memcpy(rec.objectToWorld, it.instance.transform, sizeof(rec.objectToWorld));
                 rec.albedo[0] = base.r;
