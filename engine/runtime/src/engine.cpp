@@ -723,14 +723,15 @@ void update_visuals(R& r, World& w) {
 }
 }  // namespace
 
-void Engine::Impl::settle_visuals() {
+void Engine::Impl::settle_visuals(bool stepped) {
     // A clip a script changed, a burst it asked for, an emitter it spawned: shown from the next draw on, whatever the next fixed step
     // does. Time does not move (dt 0), so this fires no frame event and ages no particle; it is the same with and without a renderer.
     update_sprite_animators(world, 0.0f);
     world.particles().update(world, 0.0f);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
-    // adopts the revealElapsed it was saved with. Not in the editor's edit view: nothing runs there, the text is shown whole.
-    if (!(cfg.editorMode && paused)) {
+    // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
+    // is shown whole; a stepped frame settles it first, so no picture of a step shows the whole line.
+    if (stepped || !(cfg.editorMode && paused)) {
         update_text_reveal(world, 0.0f, RenderSpace::World);
         update_text_reveal(world, 0.0f, RenderSpace::Screen);
     }
@@ -1908,6 +1909,8 @@ void Engine::step(int frames) {
     Impl& I = *impl_;
     if (!I.initialized) return;
     I.interpAlpha = 1.0;  // a stepped game is drawn at the pose the step left (deterministic frames)
+    if (frames > 0 && I.cfg.editorMode && I.paused)
+        I.settle_visuals(true);  // the edit view's texts leave "whole" with the first step
     for (int i = 0; i < frames && !I.quit; ++i) I.run_frame(I.fixedDt, 1);
 }
 

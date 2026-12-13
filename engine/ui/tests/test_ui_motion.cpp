@@ -294,3 +294,144 @@ TEST_CASE("ui motion: the hit area ignores the motion scale and keeps the offset
     CHECK_FALSE(ui_contains(t.w, b, t.design, {41, 31}));
     CHECK(ui_contains(t.w, b, t.design, {141, 31}));
 }
+
+TEST_CASE("ui motion: with several states at once the priority is disabled, pressed, hover, focused") {
+    Ui t;
+    Entity b = t.button("b", {40, 30}, {80, 20});
+    t.w.get<Button>(b)->autoFocus = true;
+    UiMotion& m = motion_on(t, b);
+    m.focus = UiMotionPreset::Fade;  // focus shows as an alpha, hover and press as a scale: told apart in the pose
+    m.focusDuration = 0.0f;
+    m.hover = UiMotionPreset::Scale;
+    m.hoverDuration = 0.0f;
+    m.press = UiMotionPreset::Scale;
+    m.pressDuration = 0.0f;
+    m.disabled = UiMotionPreset::SlideUp;
+    m.disabledDuration = 0.0f;
+    t.frame(4);
+    REQUIRE(t.w.get<Button>(b)->focused);
+    CHECK(pose(t, b).alpha < 1.0f);  // focused alone: the focus pose
+    CHECK(pose(t, b).scale.x == doctest::Approx(1.0f));
+    t.in.on_mouse_move({60, 40});
+    t.frame(4);
+    CHECK(pose(t, b).scale.x == doctest::Approx(1.06f));  // hover wins over focus: the focus pose is gone
+    CHECK(pose(t, b).alpha == doctest::Approx(1.0f));
+    t.in.on_mouse_button(MouseButton::Left, true);
+    t.frame(4);
+    CHECK(pose(t, b).scale.x == doctest::Approx(0.94f));  // press wins over hover and focus
+    CHECK(pose(t, b).alpha == doctest::Approx(1.0f));
+    t.w.get<Button>(b)->interactable = false;
+    t.frame(4);
+    CHECK(pose(t, b).scale.x == doctest::Approx(1.0f));  // disabled wins over everything
+    CHECK(pose(t, b).offset.y != 0.0f);
+    t.w.get<Button>(b)->interactable = true;
+    t.in.on_mouse_button(MouseButton::Left, false);
+    t.frame(4);
+    CHECK(pose(t, b).scale.x == doctest::Approx(1.06f));  // back to hover
+    t.in.on_mouse_move({300, 170});
+    t.frame(4);
+    CHECK(pose(t, b).alpha < 1.0f);  // the pointer left: focus shows again
+    CHECK(pose(t, b).scale.x == doctest::Approx(1.0f));
+}
+
+TEST_CASE("ui motion: a moved or scaled element in a layout does not push its neighbours") {
+    Ui t;
+    Entity panel = t.add<Panel>("p", {100, 50}, {200, 150});
+    Panel& p = *t.w.get<Panel>(panel);
+    p.layout = UiLayout::Column;
+    p.spacing = 10;
+    p.padding = {10, 10, 10, 10};
+    p.align = UiAlign::Start;
+    Entity a = t.button("a", {0, 0}, {100, 20}, panel), b = t.button("b", {0, 0}, {60, 30}, panel);
+    t.frame(2);
+    const Rect rb = t.rect(b), ra = t.rect(a);
+    UiMotion& m = motion_on(t, a);
+    m.appear = UiMotionPreset::SlideUp;
+    m.appearDuration = 0.5f;
+    m.hover = UiMotionPreset::Scale;
+    m.hoverAmount = 0.5f;
+    m.hoverDuration = 0.0f;
+    Entity c = t.button("c", {0, 0}, {60, 30}, panel);
+    t.w.set_active(a, false);
+    t.w.set_active(a, true);  // the appear plays now
+    t.frame(1);
+    const Rect rb2 = t.rect(b);
+    CHECK(pose(t, a).offset.y > 10.0f);
+    CHECK(t.rect(a).y > ra.y + 10.0f);  // a moves
+    CHECK(rb2.x == doctest::Approx(rb.x));
+    CHECK(rb2.y == doctest::Approx(rb.y));
+    t.frame(40);
+    t.in.on_mouse_move({ra.x + 5, ra.y + 5});
+    t.frame(4);
+    CHECK(pose(t, a).scale.x > 1.1f);  // hovered and grown
+    CHECK(t.rect(b).x == doctest::Approx(rb.x));
+    CHECK(t.rect(b).y == doctest::Approx(rb.y));
+    CHECK(t.rect(c).y == doctest::Approx(rb.y + rb.h + 10.0f));
+}
+
+TEST_CASE("ui motion: onLeave destroy of a parent whose children are mid-leave cleans everything up") {
+    Ui t;
+    Entity p = t.add<Panel>("p", {0, 0}, {200, 100});
+    Entity a = t.button("a", {0, 0}, {50, 20}, p), b = t.button("b", {0, 30}, {50, 20}, p);
+    UiMotion& pm = motion_on(t, p);
+    pm.leave = UiMotionPreset::Fade;
+    pm.leaveDuration = 0.125f;
+    pm.onLeave = UiMotionOnLeave::Destroy;
+    for (Entity e : {a, b}) {
+        UiMotion& m = motion_on(t, e);
+        m.leave = UiMotionPreset::Fade;
+        m.leaveDuration = 1.0f;  // outlasts the parent
+        m.onLeave = UiMotionOnLeave::Destroy;
+    }
+    t.frame(2);
+    for (Entity e : {p, a, b}) t.w.get<UiMotion>(e)->leaving = true;
+    t.frame(4);
+    CHECK(t.w.alive(p));
+    CHECK(pose(t, a).alpha < 1.0f);
+    t.frame(8);  // the parent's leave ends: it is destroyed with its children
+    CHECK((!t.w.alive(p) || t.w.pending_destroy(p)));
+    t.frame(4);
+    CHECK(t.w.pending_destroy(a));  // the children go with it, whatever their own leave had left
+    CHECK(t.w.pending_destroy(b));
+    t.w.flush();  // the engine flushes at the end of its frame
+    CHECK_FALSE(t.w.alive(p));
+    CHECK_FALSE(t.w.alive(a));
+    CHECK_FALSE(t.w.alive(b));
+    CHECK_FALSE(t.w.any_ui_motion_pose());
+    t.frame(70);  // nothing is left to play, nothing crashes
+    CHECK_FALSE(t.w.any_ui_motion_pose());
+}
+
+TEST_CASE("ui motion: nested panels with stagger appear one after another, each level on its own delay") {
+    Ui t;
+    Entity root = t.add<Panel>("root", {0, 0}, {300, 170});
+    motion_on(t, root).stagger = 0.25f;
+    Entity q1 = t.add<Panel>("q1", {0, 0}, {140, 80}, root), q2 = t.add<Panel>("q2", {150, 0}, {140, 80}, root);
+    Entity a1 = t.button("a1", {0, 0}, {50, 20}, q1), b1 = t.button("b1", {0, 30}, {50, 20}, q1),
+           a2 = t.button("a2", {0, 0}, {50, 20}, q2), b2 = t.button("b2", {0, 30}, {50, 20}, q2);
+    for (Entity q : {q1, q2}) {
+        UiMotion& m = motion_on(t, q);
+        m.appear = UiMotionPreset::Fade;
+        m.appearDuration = 0.25f;
+        m.stagger = 0.25f;
+    }
+    for (Entity e : {a1, b1, a2, b2}) {
+        UiMotion& m = motion_on(t, e);
+        m.appear = UiMotionPreset::Fade;
+        m.appearDuration = 0.25f;
+    }
+    t.frame(8);  // 0.125 s: the first panel and its first button run, the rest wait
+    CHECK(pose(t, q1).alpha > 0.0f);
+    CHECK(pose(t, a1).alpha > 0.0f);
+    CHECK(pose(t, b1).alpha == 0.0f);
+    CHECK(pose(t, q2).alpha == 0.0f);
+    CHECK(pose(t, a2).alpha > 0.0f);  // its parent waits, but the first child of a panel has no delay of its own
+    CHECK(pose(t, b2).alpha == 0.0f);
+    t.frame(32);  // 0.625 s
+    CHECK(pose(t, q1).alpha == 1.0f);
+    CHECK(pose(t, b1).alpha == 1.0f);
+    CHECK(pose(t, q2).alpha > 0.0f);  // started at 0.25 s
+    CHECK(pose(t, b2).alpha > 0.0f);  // started at 0.25 s
+    t.frame(40);
+    CHECK_FALSE(t.w.any_ui_motion_pose());
+}
