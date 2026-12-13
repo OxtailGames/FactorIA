@@ -1243,8 +1243,11 @@ TEST_CASE("SpriteFx: dissolve eats the picture with a noise, deterministic, up t
             fx.noiseScale = 2.0f;
         });
     };
-    const int total = count_lit(frame(0.001f), 130, 70, 190, 110);
-    CHECK(total > 2300);  // 2400 pixels, hardly any gone
+    // The effect starts at an amount above 0 without a jump: a hair of it changes no pixel (the noise is 0 on a few pixels in a hundred, and
+    // the threshold starts below that).
+    const Image untouched = fx_frame(g, [](SpriteFx&) {});
+    CHECK(diff_images(untouched, frame(0.001f), 0.0f).maxError <= 2.0 / 255.0);
+    CHECK(count_lit(frame(0.001f), 130, 70, 190, 110) == 2400);
     const Image half = frame(0.5f);
     const int alive = count_lit(half, 130, 70, 190, 110);
     CHECK(alive > 600);
@@ -1386,4 +1389,576 @@ TEST_CASE("SpriteFx: a flipped sprite keeps the shadow's offset on screen and th
     CHECK(c.r > 0.9f);
     CHECK(c.g < 0.1f);
     CHECK(c.b < 0.1f);
+}
+
+// ---- SpriteFx part 2: distortions, recolours and fills ----
+
+namespace {
+
+constexpr const char* kQuadrants =
+    "textures/spritefx_quadrants.png";  // 8x8: red | green over blue | yellow, 4x4 texels each
+
+// A 64x64 sprite of the quadrants texture at the middle of the target (pixels x 128..192, y 58..122, white, nearest): the quadrants'
+// middle points are (144, 74) red, (176, 74) green, (144, 106) blue, (176, 106) yellow.
+Entity quad_sprite(World& w) {
+    Entity e = sprite(w, {0, 0, 0}, "", {64, 64});
+    Sprite* s = w.get<Sprite>(e);
+    s->texture = kQuadrants;
+    s->color = Color::white();
+    s->pixelArt = true;
+    return e;
+}
+
+template <class F>
+Image quad_frame(Gfx& g, F&& setup, bool reduceMotion = false, double time = 0.0) {
+    World w;
+    camera2d(w);
+    w.feel().reduceMotionSetting = reduceMotion;
+    w.advance_clock(time);
+    setup(w.add<SpriteFx>(quad_sprite(w)));
+    return g.render(w);
+}
+
+// The 60x40 sprite of the SpriteFx tests at `time`, with or without reduce motion.
+template <class F>
+Image timed_frame(Gfx& g, F&& setup, double time, bool reduceMotion = false, const char* material = "") {
+    World w;
+    camera2d(w);
+    w.feel().reduceMotionSetting = reduceMotion;
+    w.advance_clock(time);
+    setup(w.add<SpriteFx>(sprite(w, {0, 0, 0}, material, {60, 40})));
+    return g.render(w);
+}
+
+bool lit_px(const Color& c) { return c.r + c.g + c.b > 0.15f; }
+
+int first_lit_y(const Image& img, int x, int y0 = 40, int y1 = 140) {  // the topmost lit pixel of a column, -1 = none
+    for (int y = y0; y < y1; ++y)
+        if (lit_px(img.pixel(x, y))) return y;
+    return -1;
+}
+
+int first_lit_x(const Image& img, int y, int x0 = 100, int x1 = 230) {  // the leftmost lit pixel of a row, -1 = none
+    for (int x = x0; x < x1; ++x)
+        if (lit_px(img.pixel(x, y))) return x;
+    return -1;
+}
+
+}  // namespace
+
+TEST_CASE("SpriteFx: a colour split shifts red and blue apart and leaves a coloured fringe outside the silhouette") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image img = fx_frame(g, [](SpriteFx& fx) {
+        fx.colorSplitAmount = 4.0f;
+        fx.colorSplitAngle = 0.0f;  // red towards +x, blue towards -x
+    });
+    near(img.pixel(160, 90), 0.8f, 0.7f, 0.9f);  // the middle is untouched
+    near(img.pixel(192, 90), 0.8f, 0.0f, 0.0f);  // right of the sprite: only the red copy
+    near(img.pixel(128, 90), 0.0f, 0.0f, 0.9f);  // left: only the blue copy
+    near(img.pixel(132, 90), 0.0f, 0.7f, 0.9f);  // inside the left edge: red has not arrived yet
+    near(img.pixel(188, 90), 0.8f, 0.7f, 0.0f);  // inside the right edge: blue has gone
+    near(img.pixel(160, 68), 0.0f, 0.0f, 0.0f);  // the split is along x: nothing above
+    // The same amount towards the other side swaps the fringes.
+    const Image back = fx_frame(g, [](SpriteFx& fx) {
+        fx.colorSplitAmount = 4.0f;
+        fx.colorSplitAngle = 180.0f;
+    });
+    near(back.pixel(192, 90), 0.0f, 0.0f, 0.9f);
+    near(back.pixel(128, 90), 0.8f, 0.0f, 0.0f);
+}
+
+TEST_CASE("SpriteFx: a wave ripples the silhouette within its amplitude and grows the quad to hold it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image plain = fx_frame(g, [](SpriteFx&) {});
+    const Image wave = fx_frame(g, [](SpriteFx& fx) {
+        fx.waveAmplitude = Vec2{0.0f, 4.0f};
+        fx.waveLength = 20.0f;
+        fx.waveSpeed = 0.0f;
+    });
+    int lo = 1000, hi = -1000;
+    for (int x = 135; x < 186; ++x) {
+        const int t = first_lit_y(wave, x);
+        REQUIRE(t >= 0);
+        lo = std::min(lo, t);
+        hi = std::max(hi, t);
+        CHECK(first_lit_y(plain, x) == 70);
+    }
+    CHECK(hi - lo >= 6);  // the top edge moves up and down over the columns
+    CHECK(lo <= 68);      // and rises above the sprite's own frame: the quad grew by the amplitude
+    CHECK(lo >= 64);      // by no more than its amplitude
+    CHECK(hi <= 76);
+    const int total = count_lit(wave, 120, 55, 200, 125);
+    CHECK(std::abs(total - 2400) < 300);  // a ripple keeps the area, about
+}
+
+TEST_CASE("SpriteFx: a wave moves with the clock, and with reduce motion it stands at the pose of time 0") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto setup = [](SpriteFx& fx) {
+        fx.waveAmplitude = Vec2{0.0f, 4.0f};
+        fx.waveLength = 20.0f;
+        fx.waveSpeed = 1.0f;
+    };
+    const Image t0 = timed_frame(g, setup, 0.0);
+    const Image t1 = timed_frame(g, setup, 0.25);
+    CHECK(diff_images(t0, t1, 2.0f / 255.0f).meanError > 0.002);
+    CHECK(diff_images(t1, timed_frame(g, setup, 0.25), 0.0f).maxError ==
+          0.0);  // the same time twice is the same picture
+    const Image r0 = timed_frame(g, setup, 0.0, true);
+    const Image r1 = timed_frame(g, setup, 0.25, true);
+    CHECK(diff_images(r0, r1, 0.0f).maxError == 0.0);
+    CHECK(diff_images(r0, t0, 0.0f).maxError == 0.0);  // frozen at the pose the clock has at 0
+}
+
+TEST_CASE("SpriteFx: a wobble squashes and stretches about the middle, keeping the area") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto setup = [](SpriteFx& fx) {
+        fx.wobbleAmount = 0.3f;
+        fx.wobbleSpeed = 2.0f;
+    };
+    // The clock at an eighth of a second: sin(2 pi * 2 * 0.125) = 1, the picture is 1.3 times wider and 1 / 1.3 as tall.
+    const Image img = timed_frame(g, setup, 0.125);
+    int row = 0, col = 0;
+    for (int x = 90; x < 230; ++x) row += lit_px(img.pixel(x, 90)) ? 1 : 0;
+    for (int y = 40; y < 140; ++y) col += lit_px(img.pixel(160, y)) ? 1 : 0;
+    CHECK(std::abs(row - 78) <= 3);
+    CHECK(std::abs(col - 31) <= 3);
+    CHECK(std::abs(count_lit(img, 80, 40, 240, 140) - 2400) < 150);
+    // At the clock 0 it is the plain picture, and with reduce motion it stays so.
+    const Image rest = timed_frame(g, setup, 0.0);
+    CHECK(diff_images(fx_frame(g, [](SpriteFx&) {}), rest, 2.0f / 255.0f).maxError <= 2.0 / 255.0);
+    CHECK(diff_images(rest, timed_frame(g, setup, 0.125, true), 2.0f / 255.0f).maxError <= 2.0 / 255.0);
+}
+
+TEST_CASE("SpriteFx: pixelate reads one texel for a whole block") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    const Image plain = quad_frame(g, [](SpriteFx&) {});
+    near(plain.pixel(156, 74), 1, 0, 0);  // left of the middle of the picture: the red quadrant
+    near(plain.pixel(166, 74), 0, 1, 0);
+    const Image px = quad_frame(g, [](SpriteFx& fx) { fx.pixelateSize = 3.0f; });
+    // Blocks of 3 texels (24 units): the second block starts at 152, so 156 reads the texel in the middle of it, in the green quadrant.
+    near(px.pixel(156, 74), 0, 1, 0);
+    near(px.pixel(166, 74), 0, 1, 0);
+    near(px.pixel(144, 74), 1, 0, 0);
+    near(px.pixel(144, 106), 0, 0, 1);
+    near(px.pixel(120, 90), 0, 0, 0);  // the picture does not grow
+}
+
+TEST_CASE("SpriteFx: a hue shift turns the texture's colours about the grey axis, before the tint") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    const Image img = quad_frame(g, [](SpriteFx& fx) { fx.hueShift = 120.0f; });
+    near(img.pixel(144, 74), 0, 1, 0);                                                        // red -> green
+    near(img.pixel(176, 74), 0, 0, 1);                                                        // green -> blue
+    near(img.pixel(144, 106), 1, 0, 0);                                                       // blue -> red
+    near(img.pixel(176, 106), 0, 1, 1);                                                       // yellow -> cyan
+    near(quad_frame(g, [](SpriteFx& fx) { fx.hueShift = 360.0f; }).pixel(144, 74), 1, 0, 0);  // a full turn: nothing
+    // The sprite's own tint is not turned: white stays white times the tint.
+    const Image tinted = fx_frame(g, [](SpriteFx& fx) { fx.hueShift = 120.0f; });
+    near(tinted.pixel(160, 90), 0.8f, 0.7f, 0.9f);
+}
+
+TEST_CASE("SpriteFx: a palette swap changes the colours near each From, as far as its tolerance and amount say") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    const Image img = quad_frame(g, [](SpriteFx& fx) {
+        fx.paletteAmount = 1.0f;
+        fx.paletteFrom0 = Color{1, 0, 0, 1};
+        fx.paletteTo0 = Color{1, 1, 1, 1};
+        fx.paletteFrom1 = Color{0, 0, 1, 1};
+        fx.paletteTo1 = Color{1, 1, 0, 1};
+    });
+    near(img.pixel(144, 74), 1, 1, 1);   // red -> white
+    near(img.pixel(144, 106), 1, 1, 0);  // blue -> yellow
+    near(img.pixel(176, 74), 0, 1, 0);   // green: no pair, as it was
+    near(img.pixel(176, 106), 1, 1, 0);  // yellow: no pair
+    auto near_red = [&](float tolerance, float amount) {
+        return quad_frame(g, [&](SpriteFx& fx) {
+            fx.paletteAmount = amount;
+            fx.paletteTolerance = tolerance;
+            fx.paletteFrom0 = Color{0.9f, 0.1f, 0.1f, 1};  // a red 0.14 away from the texture's
+            fx.paletteTo0 = Color{1, 1, 1, 1};
+        });
+    };
+    near(near_red(0.05f, 1.0f).pixel(144, 74), 1, 0, 0);     // too far for the tolerance
+    near(near_red(0.5f, 1.0f).pixel(144, 74), 1, 1, 1);      // within it
+    const Color none = near_red(0.5f, 0.0f).pixel(144, 74);  // amount 0: the effect is off
+    near(none, 1, 0, 0);
+    const Color half = near_red(0.5f, 0.5f).pixel(144, 74);
+    CHECK(half.g > 0.2f);
+    CHECK(half.g < 0.9f);
+    // A pair whose From has no alpha is not used.
+    near(quad_frame(g,
+                    [](SpriteFx& fx) {
+                        fx.paletteAmount = 1.0f;
+                        fx.paletteFrom0 = Color{1, 0, 0, 0};
+                        fx.paletteTo0 = Color{1, 1, 1, 1};
+                    })
+             .pixel(144, 74),
+         1, 0, 0);
+}
+
+TEST_CASE("SpriteFx: a gradient fill paints a ramp from one colour to the other along its angle") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto frame = [&](float angle, float amount) {
+        return fx_frame(g, [&](SpriteFx& fx) {
+            fx.gradientAmount = amount;
+            fx.gradientColorA = Color{1, 0, 0, 1};
+            fx.gradientColorB = Color{0, 0, 1, 1};
+            fx.gradientAngle = angle;
+        });
+    };
+    const Image across = frame(0.0f, 1.0f);  // A at the left, B at the right
+    CHECK(across.pixel(135, 90).r > across.pixel(135, 90).b + 0.3f);
+    CHECK(across.pixel(185, 90).b > across.pixel(185, 90).r + 0.3f);
+    CHECK(std::fabs(across.pixel(160, 90).r - across.pixel(160, 90).b) < 0.12f);
+    CHECK(across.pixel(160, 90).g < 0.05f);
+    CHECK(across.pixel(135, 75).r > across.pixel(135, 105).r - 0.1f);  // constant along the other axis
+    CHECK(across.pixel(135, 75).b < across.pixel(185, 75).b);
+    const Image up = frame(90.0f, 1.0f);  // B at the top
+    CHECK(up.pixel(160, 73).b > up.pixel(160, 73).r + 0.3f);
+    CHECK(up.pixel(160, 107).r > up.pixel(160, 107).b + 0.3f);
+    // Amount 0 is off; half of it keeps some of the picture's colour.
+    near(frame(0.0f, 0.0f).pixel(135, 90), 0.8f, 0.7f, 0.9f);
+    CHECK(frame(0.0f, 0.5f).pixel(135, 90).g > 0.2f);
+    near(frame(0.0f, 1.0f).pixel(100, 90), 0, 0, 0);  // the fill does not grow the sprite
+}
+
+TEST_CASE("SpriteFx: a hologram draws tinted scanlines, flickers with the clock and holds still with reduce motion") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto setup = [](SpriteFx& fx) {
+        fx.hologramAmount = 1.0f;
+        fx.hologramColor = Color{0.35f, 0.9f, 1.0f, 1.0f};
+        fx.hologramLineSize = 3.0f;
+        fx.hologramFlicker = 0.0f;
+        fx.hologramScroll = 0.0f;
+    };
+    const Image img = timed_frame(g, setup, 0.0);
+    float top = 0.0f, bottom = 1.0f;
+    int dark = 0, rows = 0;
+    for (int y = 71; y < 109; ++y) {
+        const Color c = img.pixel(160, y);
+        top = std::max(top, c.g);
+        bottom = std::min(bottom, c.g);
+    }
+    for (int y = 71; y < 109; ++y) {
+        const Color c = img.pixel(160, y);
+        ++rows;
+        if (c.g < 0.5f * (top + bottom)) ++dark;
+        CHECK(c.g > c.r);  // the tint is cyan, in the bright lines and in the dark ones
+    }
+    CHECK(top > 0.5f);
+    CHECK(bottom < 0.6f * top);  // the dark half of each line
+    CHECK(dark >= rows * 3 / 10);
+    CHECK(dark <= rows * 7 / 10);
+    near(img.pixel(100, 90), 0, 0, 0);
+    // Flicker and scroll follow the clock; with reduce motion they are off, whatever the clock says.
+    auto moving = [](SpriteFx& fx) {
+        fx.hologramAmount = 1.0f;
+        fx.hologramFlicker = 0.5f;
+        fx.hologramScroll = 2.0f;
+    };
+    CHECK(diff_images(timed_frame(g, moving, 0.0), timed_frame(g, moving, 0.3), 2.0f / 255.0f).meanError > 0.002);
+    const Image still = timed_frame(g, moving, 0.3, true);
+    CHECK(diff_images(still, timed_frame(g, moving, 0.9, true), 0.0f).maxError == 0.0);
+    auto calm = [](SpriteFx& fx) {
+        fx.hologramAmount = 1.0f;
+        fx.hologramFlicker = 0.0f;
+        fx.hologramScroll = 0.0f;
+    };
+    CHECK(diff_images(still, timed_frame(g, calm, 0.3), 0.0f).maxError == 0.0);
+}
+
+TEST_CASE("SpriteFx: a glitch tears the picture in bands that jump with the clock, and is off with reduce motion") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto setup = [](SpriteFx& fx) {
+        fx.glitchAmount = 1.0f;
+        fx.glitchShift = 10.0f;
+        fx.glitchBandHeight = 4.0f;
+        fx.glitchSpeed = 10.0f;
+    };
+    const Image img = timed_frame(g, setup, 0.35);
+    std::vector<int> edges;
+    for (int y = 70; y < 110; ++y) {
+        const int e = first_lit_x(img, y);
+        REQUIRE(e >= 0);
+        edges.push_back(e);
+        CHECK(e >= 118);  // by no more than the shift (and the margin it grows by)
+        CHECK(e <= 142);
+    }
+    std::sort(edges.begin(), edges.end());
+    CHECK(edges.back() - edges.front() >= 8);  // the bands do not line up
+    CHECK(edges.front() < 130);                // some of them went out of the frame to the left, into the margin
+    // Another step of the clock tears elsewhere; the same time is the same picture.
+    CHECK(diff_images(img, timed_frame(g, setup, 0.55), 2.0f / 255.0f).meanError > 0.002);
+    CHECK(diff_images(img, timed_frame(g, setup, 0.35), 0.0f).maxError == 0.0);
+    // Reduce motion draws no glitch at all.
+    const Image calm = timed_frame(g, setup, 0.35, true);
+    CHECK(diff_images(calm, fx_frame(g, [](SpriteFx&) {}), 2.0f / 255.0f).maxError <= 2.0 / 255.0);
+}
+
+TEST_CASE("SpriteFx: wind sways the top of a sprite and leaves its base, the lean is a steady bend") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Image img = fx_frame(g, [](SpriteFx& fx) {
+        fx.windLean = 10.0f;
+        fx.windStrength = 0.0f;
+    });
+    // The bend grows with the square of the height over the base: the top row moves by about 10, the middle row by about 2.5, the base none.
+    CHECK(std::abs(first_lit_x(img, 71) - 140) <= 2);
+    CHECK(std::abs(first_lit_x(img, 90) - 132) <= 2);
+    CHECK(std::abs(first_lit_x(img, 109) - 130) <= 1);
+    near(img.pixel(197, 71), 0.8f, 0.7f,
+         0.9f);  // the top reaches past the right edge, into the margin the quad grew by
+    near(img.pixel(197, 109), 0, 0, 0);
+    // Reduce motion keeps the lean and stills the sway.
+    auto swaying = [](SpriteFx& fx) {
+        fx.windStrength = 8.0f;
+        fx.windSpeed = 2.0f;
+    };
+    CHECK(diff_images(timed_frame(g, swaying, 0.1), timed_frame(g, swaying, 0.3), 2.0f / 255.0f).meanError > 0.002);
+    CHECK(diff_images(timed_frame(g, swaying, 0.1, true), timed_frame(g, swaying, 0.3, true), 0.0f).maxError == 0.0);
+}
+
+TEST_CASE("SpriteFx: the new effects stack with each other and with the first part, in one pass") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    MaterialScope scope;
+    // A hue shift on the texture, an outline round the result.
+    const Image img = quad_frame(g, [](SpriteFx& fx) {
+        fx.hueShift = 120.0f;
+        fx.outlineWidth = 3.0f;
+        fx.outlineColor = Color{1, 0, 1, 1};
+    });
+    near(img.pixel(144, 74), 0, 1, 0);
+    near(img.pixel(126, 90), 1, 0, 1);
+    near(img.pixel(98, 90), 0, 0, 0);  // 3 texels of 8 units is the reach
+    // A wave moves the picture, and the outline, the lights and the other effects follow it.
+    const Image waved = fx_frame(g, [](SpriteFx& fx) {
+        fx.waveAmplitude = Vec2{0.0f, 4.0f};
+        fx.waveLength = 20.0f;
+        fx.waveSpeed = 0.0f;
+        fx.outlineWidth = 2.0f;
+        fx.outlineColor = Color{1, 0, 0, 1};
+    });
+    for (int x = 136; x < 186; x += 7) {
+        int top = -1;
+        for (int y = 40; y < 140 && top < 0; ++y)
+            if (waved.pixel(x, y).g > 0.5f) top = y;  // the first pixel of the picture itself
+        REQUIRE(top > 8);
+        CAPTURE(x);
+        const Color ring = waved.pixel(x, top - 1);
+        CHECK(ring.r > 0.7f);  // the outline lies on the rippled silhouette
+        CHECK(ring.g < 0.3f);
+        near(waved.pixel(x, top - 7), 0, 0, 0);
+    }
+    // A hologram over a colour split over a glow: all in the one frame, the batch the same as without.
+    const Image all = fx_frame(g, [](SpriteFx& fx) {
+        fx.hologramAmount = 0.8f;
+        fx.hologramFlicker = 0.0f;
+        fx.colorSplitAmount = 2.0f;
+        fx.glowAmount = 1.0f;
+        fx.glowRadius = 6.0f;
+        fx.glowColor = Color{0, 1, 0, 1};
+        fx.flashAmount = 0.2f;
+    });
+    CHECK(count_lit(all, 120, 60, 200, 120) > 2000);
+}
+
+TEST_CASE("SpriteFx: sprites with different new effects stay in the draw calls of sprites with none") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ProblemLog log;
+    auto calls = [&](bool withFx) {
+        World w;
+        camera2d(w);
+        w.advance_clock(0.4);
+        for (int i = 0; i < 60; ++i) {
+            const float x = float(i % 12) * 26.0f - 143.0f, y = float(i / 12) * 30.0f - 60.0f;
+            Entity e = sprite(w, {x, y, 0}, "", {16, 16});
+            if (!withFx) continue;
+            SpriteFx& fx = w.add<SpriteFx>(e);
+            switch (i % 10) {
+                case 0: fx.glitchAmount = 0.5f; break;
+                case 1: fx.colorSplitAmount = 1.0f + float(i % 3); break;
+                case 2: fx.waveAmplitude = Vec2{2.0f, float(i % 4)}; break;
+                case 3: fx.wobbleAmount = 0.05f * float(1 + i % 5); break;
+                case 4: fx.pixelateSize = 2.0f + float(i % 3); break;
+                case 5: fx.hueShift = 20.0f * float(i); break;
+                case 6:
+                    fx.paletteAmount = 1.0f;
+                    fx.paletteFrom0 = Color{0.8f, 0.7f, 0.9f, 1.0f};
+                    fx.paletteTo0 = Color{0, 1, 0, 1};
+                    break;
+                case 7: fx.hologramAmount = 0.1f * float(1 + i % 9); break;
+                case 8: fx.gradientAmount = 0.1f * float(1 + i % 9); break;
+                default: fx.windLean = 1.0f + float(i % 5); break;
+            }
+        }
+        const Image img = g.render(w);
+        (void)img;
+        return g.renderer.stats().drawCalls;
+    };
+    const int plain = calls(false);
+    CHECK(calls(true) == plain);
+    CHECK(log.messages().empty());
+}
+
+namespace {
+
+// 120 sprites of 10x10 in a grid of 20 x 6 (16 apart) around the middle, each with a row of 10 texels (3 + outline 2 + flash 1 + dissolve 2 +
+// shadow 2): the table of the frame passes its first 1024 texels at the 103rd, whose row straddles the end of the first line. Even sprites
+// flash red, odd ones green; the outline is blue.
+void fx_grid(World& w, int count = 120) {
+    for (int i = 0; i < count; ++i) {
+        const float wx = -152.0f + 16.0f * float(i % 20), wy = 40.0f - 16.0f * float(i / 20);
+        Entity e = sprite(w, {wx, wy, 0}, "", {10, 10});
+        SpriteFx& fx = w.add<SpriteFx>(e);
+        fx.flashAmount = 1.0f;
+        fx.flashColor = i % 2 == 0 ? Color{1, 0, 0, 1} : Color{0, 1, 0, 1};
+        fx.outlineWidth = 2.0f;
+        fx.outlineColor = Color{0, 0, 1, 1};
+        fx.dissolveAmount = 0.001f;  // active, and (a hair of it) changes no pixel
+        fx.shadowColor = Color{0, 0, 0, 0.5f};
+        fx.shadowOffset = Vec2{0, 0};
+    }
+}
+
+// What sprite `i` of the grid shows at its middle: 1 red, 2 green, 0 the sprite's own colour, -1 something else.
+int grid_state(const Image& img, int i) {
+    const int cx = 160 - 152 + 16 * (i % 20), cy = 90 - (40 - 16 * (i / 20));
+    const Color c = img.pixel(cx, cy);
+    if (c.r > 0.9f && c.g < 0.15f && c.b < 0.15f) return 1;
+    if (c.g > 0.9f && c.r < 0.15f && c.b < 0.15f) return 2;
+    if (std::fabs(c.r - 0.8f) < 0.06f && std::fabs(c.g - 0.7f) < 0.06f && std::fabs(c.b - 0.9f) < 0.06f) return 0;
+    return -1;
+}
+
+struct FxCapRestore {
+    Renderer& r;
+    ~FxCapRestore() { RendererTestAccess::set_palette_row_cap(r, fa::render::kPrevPaletteMaxRows); }
+};
+
+}  // namespace
+
+TEST_CASE("SpriteFx: 120 sprites with rows past the first 1024 texels of the table each show their own effect") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ProblemLog log;
+    World w;
+    camera2d(w);
+    fx_grid(w);
+    const Image img = g.render(w);
+    for (int i = 0; i < 120; ++i) {
+        CAPTURE(i);
+        CHECK(grid_state(img, i) == (i % 2 == 0 ? 1 : 2));
+        // The outline of every one of them, just left of its edge.
+        const int cx = 160 - 152 + 16 * (i % 20), cy = 90 - (40 - 16 * (i / 20));
+        near(img.pixel(cx - 6, cy), 0, 0, 1, 0.1f);
+    }
+    CHECK(log.messages().empty());
+}
+
+TEST_CASE("SpriteFx: past the table's cap the sprites that do not fit are drawn without effects, with one warning") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    FxCapRestore restore{g.renderer};
+    RendererTestAccess::reset_sprite_fx_warning(g.renderer);
+    RendererTestAccess::set_palette_row_cap(g.renderer, 1);  // the table holds one line of 1024 texels
+    ProblemLog log;
+    World w;
+    camera2d(w);
+    fx_grid(w);
+    const Image img = g.render(w);
+    int flashed = 0, plain = 0, other = 0;
+    for (int i = 0; i < 120; ++i) {
+        const int s = grid_state(img, i);
+        if (s == (i % 2 == 0 ? 1 : 2))
+            ++flashed;
+        else if (s == 0)
+            ++plain;
+        else
+            ++other;
+    }
+    CHECK(other == 0);
+    CHECK(flashed >= 95);  // 102 rows of 10 texels fit in the 1023 after the empty one
+    CHECK(flashed <= 110);
+    CHECK(plain == 120 - flashed);
+    CHECK(log.count("Too many sprites with SpriteFx") == 1);
+    // Another frame of the same: the same sprites, the one warning stays one.
+    const Image again = g.render(w);
+    CHECK(diff_images(img, again, 0.0f).maxError == 0.0);
+    CHECK(log.count("Too many sprites with SpriteFx") == 1);
+    // With the cap back, all of them show their effect and there is nothing more to say.
+    RendererTestAccess::set_palette_row_cap(g.renderer, fa::render::kPrevPaletteMaxRows);
+    const Image full = g.render(w);
+    for (int i = 0; i < 120; ++i) CHECK(grid_state(full, i) == (i % 2 == 0 ? 1 : 2));
+    CHECK(log.count("Too many sprites with SpriteFx") == 1);
+}
+
+TEST_CASE("SpriteFx: two cameras each build a table of their own rows and show every effect") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ProblemLog log;
+    World w;
+    Entity left = make(w, "camLeft");
+    {
+        Camera& c = w.add<Camera>(left);
+        c.clearColor = Color::black();
+        c.viewport = Rect{0, 0, 0.5f, 1};
+    }
+    Entity right = make(w, "camRight");
+    {
+        Camera& c = w.add<Camera>(right);
+        c.clearColor = Color::black();
+        c.viewport = Rect{0.5f, 0, 0.5f, 1};
+        c.depth = 1;
+    }
+    fx_grid(w);
+    const Image img = g.render(w);
+    for (const int half : {0, 1}) {
+        CAPTURE(half);
+        int effect = 0, ownColour = 0;
+        for (int y = 0; y < 180; ++y)
+            for (int x = half * 160; x < half * 160 + 160; ++x) {
+                const Color c = img.pixel(x, y);
+                if (std::fabs(c.r - 0.8f) < 0.05f && std::fabs(c.g - 0.7f) < 0.05f && std::fabs(c.b - 0.9f) < 0.05f)
+                    ++ownColour;
+                if ((c.r > 0.9f && c.g < 0.15f && c.b < 0.15f) || (c.g > 0.9f && c.r < 0.15f && c.b < 0.15f)) ++effect;
+            }
+        CHECK(effect > 100);
+        CHECK(ownColour == 0);  // no sprite lost its row
+    }
+    CHECK(log.messages().empty());
+}
+
+TEST_CASE("SpriteFx: reduce motion stills every moving effect and keeps the static ones") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto setup = [](SpriteFx& fx) {
+        fx.glitchAmount = 1.0f;
+        fx.waveAmplitude = Vec2{0.0f, 3.0f};
+        fx.waveSpeed = 3.0f;
+        fx.wobbleAmount = 0.2f;
+        fx.windStrength = 6.0f;
+        fx.windSpeed = 2.0f;
+        fx.hologramAmount = 0.7f;
+        fx.hologramFlicker = 0.6f;
+        fx.hologramScroll = 3.0f;
+        fx.flashAmount = 0.2f;  // a static one, and it stays
+    };
+    const Image a = timed_frame(g, setup, 0.13, true), b = timed_frame(g, setup, 0.71, true);
+    CHECK(diff_images(a, b, 0.0f).maxError == 0.0);
+    CHECK(diff_images(timed_frame(g, setup, 0.13), timed_frame(g, setup, 0.71), 2.0f / 255.0f).meanError > 0.002);
+    CHECK(count_lit(a, 120, 60, 200, 120) > 1500);
 }

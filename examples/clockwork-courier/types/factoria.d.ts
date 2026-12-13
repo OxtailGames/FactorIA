@@ -7343,7 +7343,7 @@ declare module "factoria" {
     reactive: number;
   }
   /**
-   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn and drop shadow, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). Not drawn on Text or UI widgets (part 2 of the effects family covers them).
+   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape). Not drawn on Text or UI widgets yet.
    * 
    * Category: 2D
    * @since unreleased
@@ -7420,7 +7420,7 @@ declare module "factoria" {
      */
     glowRadius: number;
     /**
-     * Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the order of a fixed noise pattern that follows the sprite (same every frame and on every machine). The outline, glow and shadow fade out with it.
+     * Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the order of a fixed noise pattern that follows the sprite (the same every frame, practically the same on every machine). The outline, glow and shadow fade out with it.
      * @since unreleased
      */
     dissolveAmount: number;
@@ -7484,6 +7484,193 @@ declare module "factoria" {
      * @since unreleased
      */
     shadowSoftness: number;
+    /**
+     * Glitch: the share of the horizontal bands of the picture that jump sideways at any moment, 0 (off) to 1 (all of them). Which bands tear and how far is a hash of the band and of the step of the clock, so it is the same on every machine and changes glitchSpeed times a second. Off while the game feel's reduceMotion is on. Needs the margin around the quad.
+     * @since unreleased
+     */
+    glitchAmount: number;
+    /**
+     * Glitch: the farthest a band jumps, in texture pixels (to the left or to the right). At most 64.
+     * @since unreleased
+     */
+    glitchShift: number;
+    /**
+     * Glitch: height of one band in texture pixels (1 = every row on its own, 16 = coarse blocks). At least 1.
+     * @since unreleased
+     */
+    glitchBandHeight: number;
+    /**
+     * Glitch: how many times a second the pattern of torn bands changes (a step, not a slide). 0 holds the first pattern.
+     * @since unreleased
+     */
+    glitchSpeed: number;
+    /**
+     * Colour split (chromatic aberration): the red channel of the picture is shifted this many texture pixels towards colorSplitAngle and the blue channel the same distance the other way, so edges show a red and a blue fringe. 0 = off. At most 16. Needs the margin around the quad.
+     * @since unreleased
+     */
+    colorSplitAmount: number;
+    /**
+     * Colour split: direction of the red fringe in degrees in the sprite's own axes (0 = to the right, 90 = up).
+     * @since unreleased
+     */
+    colorSplitAngle: number;
+    /**
+     * Wave: [x, y] in texture pixels. x moves each row of the picture sideways by a sine of its height (a heat haze, water ripples), y moves each column up and down by a sine of its position along the picture. [0, 0] = off. At most 64 on each axis. Needs the margin around the quad.
+     * @since unreleased
+     */
+    get waveAmplitude(): Vec2;
+    set waveAmplitude(value: Vec2Like);
+    /**
+     * Wave: the distance of one full ripple, in texture pixels. At least 2.
+     * @since unreleased
+     */
+    waveLength: number;
+    /**
+     * Wave: how many ripples pass a point of the picture per second (negative runs the other way). Stands still while reduceMotion is on.
+     * @since unreleased
+     */
+    waveSpeed: number;
+    /**
+     * Wobble: how much the picture squashes and stretches like jelly, as a fraction of its size (0.2 = it gets 20 % wider while 20 % lower, then the other way). 0 = off. At most 0.5. Stands still (undeformed) while reduceMotion is on. Needs the margin around the quad.
+     * @since unreleased
+     */
+    wobbleAmount: number;
+    /**
+     * Wobble: full squash-and-stretch cycles per second.
+     * @since unreleased
+     */
+    wobbleSpeed: number;
+    /**
+     * Pixelate: the picture is read in square blocks of this many texture pixels (whole blocks from its lower-left corner of the region). Active above 1; 0 or 1 = off. At most 64.
+     * @since unreleased
+     */
+    pixelateSize: number;
+    /**
+     * Hue shift: turns every colour of the texture round the colour wheel by this many degrees (180 = opposite hue, grey stays grey, brightness is kept). 0 = off. Applied to the texture before the lights and the sprite material.
+     * @since unreleased
+     */
+    hueShift: number;
+    /**
+     * Palette swap: how far the colours named in the pairs below are replaced, 0 (off) to 1 (fully). The texture's colours are compared in sRGB with the From colours of up to four pairs (paletteFrom0 -> paletteTo0 ... paletteFrom3 -> paletteTo3); every pair whose From has alpha above 0 is used. Applied to the texture before the lights and the sprite material.
+     * @since unreleased
+     */
+    paletteAmount: number;
+    /**
+     * Palette swap: how far a colour may be from a From colour and still be swapped, as the distance of the two in sRGB (0 to 1; the swap is complete up to half of it and fades out at it). At least 0.01, so an exact colour of 8-bit art always matches.
+     * @since unreleased
+     */
+    paletteTolerance: number;
+    /**
+     * Palette swap, pair 0: the colour to find in the texture (sRGB). Alpha 0 (default) = this pair is unused.
+     * @since unreleased
+     */
+    get paletteFrom0(): Color;
+    set paletteFrom0(value: ColorLike);
+    /**
+     * Palette swap, pair 0: the colour that replaces it; its alpha is how strongly (1 = fully).
+     * @since unreleased
+     */
+    get paletteTo0(): Color;
+    set paletteTo0(value: ColorLike);
+    /**
+     * Palette swap, pair 1: the colour to find. Alpha 0 = unused.
+     * @since unreleased
+     */
+    get paletteFrom1(): Color;
+    set paletteFrom1(value: ColorLike);
+    /**
+     * Palette swap, pair 1: the colour that replaces it.
+     * @since unreleased
+     */
+    get paletteTo1(): Color;
+    set paletteTo1(value: ColorLike);
+    /**
+     * Palette swap, pair 2: the colour to find. Alpha 0 = unused.
+     * @since unreleased
+     */
+    get paletteFrom2(): Color;
+    set paletteFrom2(value: ColorLike);
+    /**
+     * Palette swap, pair 2: the colour that replaces it.
+     * @since unreleased
+     */
+    get paletteTo2(): Color;
+    set paletteTo2(value: ColorLike);
+    /**
+     * Palette swap, pair 3: the colour to find. Alpha 0 = unused.
+     * @since unreleased
+     */
+    get paletteFrom3(): Color;
+    set paletteFrom3(value: ColorLike);
+    /**
+     * Palette swap, pair 3: the colour that replaces it.
+     * @since unreleased
+     */
+    get paletteTo3(): Color;
+    set paletteTo3(value: ColorLike);
+    /**
+     * Hologram: how far the picture turns into a projection, 0 (off) to 1 (fully): its colours become hologramColor shaded by the brightness of the picture, dark scanlines run across it, and it flickers.
+     * @since unreleased
+     */
+    hologramAmount: number;
+    /**
+     * Hologram: tint of the projection (alpha is ignored).
+     * @since unreleased
+     */
+    get hologramColor(): Color;
+    set hologramColor(value: ColorLike);
+    /**
+     * Hologram: distance between two scanlines in texture pixels (half of it is dark). At least 1.
+     * @since unreleased
+     */
+    hologramLineSize: number;
+    /**
+     * Hologram: how much the brightness jumps from step to step (about 24 times a second), 0 (steady) to 1. Off while reduceMotion is on.
+     * @since unreleased
+     */
+    hologramFlicker: number;
+    /**
+     * Hologram: how many scanline distances the lines crawl per second (negative: the other way). Stops while reduceMotion is on.
+     * @since unreleased
+     */
+    hologramScroll: number;
+    /**
+     * Gradient fill: how far the colour of the picture moves towards the gradient, 0 (off) to 1 (the picture is the gradient; its alpha is kept).
+     * @since unreleased
+     */
+    gradientAmount: number;
+    /**
+     * Gradient fill: the colour at the start of the gradient (alpha is ignored).
+     * @since unreleased
+     */
+    get gradientColorA(): Color;
+    set gradientColorA(value: ColorLike);
+    /**
+     * Gradient fill: the colour at the end of the gradient (alpha is ignored).
+     * @since unreleased
+     */
+    get gradientColorB(): Color;
+    set gradientColorB(value: ColorLike);
+    /**
+     * Gradient fill: direction from colour A to colour B across the picture, in degrees in the sprite's own axes (90 = A at the bottom, B at the top; 0 = A on the left).
+     * @since unreleased
+     */
+    gradientAngle: number;
+    /**
+     * Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase follows the world x of the pixel, so a row of plants sways as a wave. 0 and windLean 0 = off. At most 64. Needs the margin around the quad.
+     * @since unreleased
+     */
+    windStrength: number;
+    /**
+     * Wind sway: sways per second. Stands still while reduceMotion is on.
+     * @since unreleased
+     */
+    windSpeed: number;
+    /**
+     * Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the sway; it stays while reduceMotion is on.
+     * @since unreleased
+     */
+    windLean: number;
   }
   /**
    * Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. Put it on the root of a group to fade it out (color [1, 1, 1, 0.5]), turn it red (a damage flash), or darken a whole room, without touching each visual. The tints of an entity and all its ancestors multiply together, so nested groups compose; alpha is multiplied too (a 0.5 inside a 0.5 shows at 0.25), and a visual whose resulting opacity is 0 is not drawn. It multiplies the colours the visual already has (Sprite.color, Shape2D.color and color2 and every gradient stop, Text.color, Tilemap.color, a particle's own colour over its life, Panel.color) and does not affect 3D MeshRenderer, lights, the debug draw or the camera. Entities without a Tint ancestor cost nothing extra: the renderer only walks the parents when at least one Tint exists in the scene.
@@ -14490,7 +14677,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number };
-    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number };
+    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
     Interpolation: { mode?: "inherit" | "on" | "off" };

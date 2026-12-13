@@ -8,8 +8,8 @@ Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every pag
 
 ## Stackable 2D effects
 
-M105 adds the `SpriteFx` component (outline, inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow; the next
-packages add the rest of the list and the Text / UI wiring). The requirement is that sprites with different effects still batch: fifty
+M105 adds the `SpriteFx` component (outline, inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow; then glitch, colour
+split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway; the Text / UI wiring is a separate package). The requirement is that sprites with different effects still batch: fifty
 sprites with fifty different outline colours are the draw calls of fifty plain ones, and an entity without the component, or with every
 amount at 0, costs nothing.
 
@@ -42,19 +42,25 @@ kind of image as the skin palettes (`Gpu::write_palette_image`, 1024 texels a ro
 Sprite, the whole texture of an untextured one, or for a Tilemap the grid origin, stride and cell size: the shader finds the tile cell of the
 pixel) and the uv width of one texture pixel, so every length of the component is in texture pixels and a pixel-art outline of 1 is exactly
 one texel wide at any zoom. Taps outside the frame read as transparent, so the neighbours of a packed atlas never bleed into an outline.
-`fa_fx_apply` uses `textureLod` only (no derivatives, no early returns: HLSL and Metal compile the loops with the same code), and
+The shader has three stages: `fa_fx_begin` (called first in `main`) decodes the row into globals and warps the uv (`fa_fx_p`: wobble, wind, wave, glitch, pixelate), so the texture, the normal map, the rim and the emissive map are read at the moved place and a material's `fragment()` sees it in `uv`; `fa_fx_picture` is the texture sample with the recolours (colour split, palette swap, hue shift); `fa_fx_apply` colours and draws around the lit result. `fa_fx_apply` uses `textureLod` only (no derivatives, no early returns: HLSL and Metal compile the loops with the same code), and
 composes premultiplied: the picture over the outline over the glow over the shadow, then straight alpha again.
 
+**Loops.** No loop has a constant bound: the outline and the inner outline walk `rings` rings (1, 2 or 3 by the width) of 8 neighbours, the glow `rings` (2..6, about one per 1.5 pixels of radius) with the normaliser `4 * (rings + 1)`, the shadow 0 or 8 taps (soft 0 is one tap), the palette swap one iteration per pair, all read from the row. fxc cannot unroll them (up to 110 texture reads per sprite program before), and a small glow or outline costs less than the old fixed 24 / 48 taps. The neighbour loops count 0..7 and ask for `i + i / 4`, which skips the middle one without a `continue`.
+
+**Varyings.** The quad program writes 9 plain varyings plus the instance block (`fa_inst_index_v`, up to 3 `fa_inst_vN`) and `fa_fx_v` = 14 of the 15 locations of GLES 3.0 / WebGL2; the comment next to `fa_inst_out` in `quad_common.glsl` says so. A new varying needs another one packed away first (`world_xy` and `world_z` are template globals of the materials, so they stay as they are).
+
 **Quads that grow.** The outer effects (outline, glow, shadow) draw outside the silhouette, so a plain sprite rectangle is padded by the reach
-of its active effects (`sprite_fx_margin_px`) and its uvs continue linearly beyond the frame (the shader multiplies alpha by "inside the
+of its active effects (`sprite_fx_margin_px`: the outer reach plus the warp reach of the distortions, at most `kSpriteFxMaxMargin` = 160 pixels) and its uvs continue linearly beyond the frame (the shader multiplies alpha by "inside the
 frame", so what an atlas holds there is never drawn). The 9-slice, mesh, skinned and buffered sprites and Tilemap tiles keep their quad: their outer
 effects are clipped at it (documented on the component).
 
 **Rows.** A row is a header `(mask, grid, noiseScale, 0)`, the frame, then the sections of the active effects in mask-bit order, each
-2-3 texels; bits 8..23 are reserved for the next packages, so a part-2 effect adds a section without touching the others. Directions are
+1-3 texels (the palette swap 1 + 2 per pair); bits 0..7 are part 1, 8..17 part 2 (`kSfxGlitch` .. `kSfxWind`), 18..23 stay free, so an effect adds a section without touching the others. The header's fourth float is the clock of the moving effects, baked per frame by the CPU (the engine's own quad program has no time uniform): the game time, or 0 with reduce motion. Directions are
 packed as uv-space unit vectors already flipped by `Sprite.flipX / flipY`, colours stay sRGB in the row and go through `scene_rgb()` in the
 shader. The noise of the dissolve and the burn is a hash of the pixel of the frame (and the cell of a tile), so it is the same in every frame
 and on every backend: no texture, no time.
 
 Tests: `engine/render/tests/sprite_material_tests.cpp` ("SpriteFx: ..."): one pixel test per effect, the batching test (fifty different
 rows, the draw count of the plain sprites), stacking on a custom material, the Tilemap and the flips.
+
+Part 2 tests: one case per new effect (a region or a sum, never an exact texel: the filtering of a backend differs), the stack, reduce motion, 120 sprites whose rows pass the 1024-texel line of the table, the table cap with its single warning (`RendererTestAccess::set_palette_row_cap`, `reset_sprite_fx_warning`), two cameras with rows, and `quadlist_tests.cpp` for the rows through `append` and `append_items`.

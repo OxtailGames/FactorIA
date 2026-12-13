@@ -220,7 +220,7 @@ struct Sprite {
 // effect is active only while its amount / width is above 0 (shadowColor: its alpha, shineProgress: strictly between 0 and 1): a
 // component at its defaults costs nothing. The renderer packs the active effects of an entity into a per-frame table (the
 // renderer's sprite_fx.h), so entities with different values still share their batches. Part 2 of the family (glitch, colour split,
-// wave, wobble, pixelate, hue and palette swap, hologram, gradient, wind) adds its fields after these.
+// wave, wobble, pixelate, hue and palette swap, hologram, gradient, wind) is the block of fields after the drop shadow.
 struct SpriteFx {
     // Outer outline: a line around the picture's silhouette, `outlineWidth` texture pixels wide.
     float outlineWidth = 0.0f;
@@ -256,6 +256,53 @@ struct SpriteFx {
     Color shadowColor{0, 0, 0, 0};
     Vec2 shadowOffset{2, -2};
     float shadowSoftness = 1.0f;
+    // ---- Part 2. Effects that move where the picture is read (glitch, wave, wobble, wind, pixelate), that recolour the texture before
+    // the lights (colour split, hue shift, palette swap), and that colour the finished picture (hologram, gradient). All off at 0.
+    // Glitch: horizontal bands of the picture jump sideways, a new pattern `glitchSpeed` times a second (a hash of the band and the step).
+    float glitchAmount = 0.0f;
+    float glitchShift = 6.0f;
+    float glitchBandHeight = 4.0f;
+    float glitchSpeed = 12.0f;
+    // Colour split: the red channel is shifted `colorSplitAmount` pixels towards colorSplitAngle, the blue one the same distance the other way.
+    float colorSplitAmount = 0.0f;
+    float colorSplitAngle = 0.0f;
+    // Wave: a ripple that runs through the picture; waveAmplitude.x moves rows sideways, waveAmplitude.y moves columns up and down.
+    Vec2 waveAmplitude{0, 0};
+    float waveLength = 16.0f;
+    float waveSpeed = 1.0f;
+    // Wobble: the picture squashes and stretches like jelly (wide while short, narrow while tall) wobbleSpeed times a second.
+    float wobbleAmount = 0.0f;
+    float wobbleSpeed = 2.0f;
+    // Pixelate: the picture is read in blocks of this many texture pixels (active above 1).
+    float pixelateSize = 0.0f;
+    // Hue shift: the colours turn round the colour wheel by this many degrees.
+    float hueShift = 0.0f;
+    // Palette swap: up to four colours of the texture are replaced by others (a pair is used when its From has alpha above 0).
+    float paletteAmount = 0.0f;
+    float paletteTolerance = 0.1f;
+    Color paletteFrom0{0, 0, 0, 0};
+    Color paletteTo0{1, 1, 1, 1};
+    Color paletteFrom1{0, 0, 0, 0};
+    Color paletteTo1{1, 1, 1, 1};
+    Color paletteFrom2{0, 0, 0, 0};
+    Color paletteTo2{1, 1, 1, 1};
+    Color paletteFrom3{0, 0, 0, 0};
+    Color paletteTo3{1, 1, 1, 1};
+    // Hologram: the picture becomes a tinted, scanlined, flickering projection.
+    float hologramAmount = 0.0f;
+    Color hologramColor{0.35f, 0.9f, 1.0f, 1.0f};
+    float hologramLineSize = 3.0f;
+    float hologramFlicker = 0.25f;
+    float hologramScroll = 0.5f;
+    // Gradient fill: the colour of the picture moves towards a gradient from gradientColorA to gradientColorB along gradientAngle.
+    float gradientAmount = 0.0f;
+    Color gradientColorA{1.0f, 0.9f, 0.2f, 1.0f};
+    Color gradientColorB{1.0f, 0.2f, 0.5f, 1.0f};
+    float gradientAngle = 90.0f;
+    // Wind sway: the top of the picture leans sideways and sways, the base stays: a bend that grows with the height.
+    float windStrength = 0.0f;
+    float windSpeed = 0.7f;
+    float windLean = 0.0f;
 };
 
 // How a SpriteAnimator walks its frames: forward (first to last), reverse (last to first), pingpong (first to last and back).
