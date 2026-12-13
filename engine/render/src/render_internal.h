@@ -184,8 +184,9 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 // unused ones the identity, so a joint index the weights ignore still reads a matrix). There are two images per camera job and frame, each at
 // most kPrevPaletteMaxRows rows (16 MiB: 2730 palettes):
 //  - the CURRENT palettes (block fa_skin_common: view 30, sampler 11), one per skin of every skinned animator the job draws, shared by the
-//    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase): a draw's uniform
-//    the first texel of the palette of skin 0 is in the INSTANCE row (m0.w, see above) and fa_skin_info.x of the draw's uniform block is the offset of the part's skin from it (-1 base = none: bind pose, one warning when the image is full);
+//    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase): the
+//    first texel of the palette of skin 0 is in the INSTANCE row (m0.w, see above) and fa_skin_info.x of the draw's uniform block fa_skin is
+//    the offset of the part's skin from it (a base of -1 = none: the draw is in bind pose, one warning when the image is full);
 //  - the PREVIOUS palettes of the motion vectors (M76-P1c; block fa_prev_palette: view 29, sampler 11), one per skinned draw of the prepass
 //    (Impl::upload_prev_palettes); the draws past the rows get no palette and their fragments write the sentinel (one warning).
 // Both come from Gpu::write_palette_image (the frame graph runs after every job has uploaded, so each camera keeps its own).
