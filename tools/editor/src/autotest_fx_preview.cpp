@@ -131,7 +131,8 @@ void Editor::at_section_U3(AtScript& at) {
     click_widget("insp:motion:previewall:appear");
     wait_until([posed] { return posed("row_a") && posed("row_b"); }, "Preview all appear to pose both rows");
     step(2, [this, u, posed] {
-        at_check(fxPreview_.kind == FxPreview::Kind::Motion && fxPreview_.all, "Preview all starts a preview of the panel");
+        at_check(fxPreview_.kind == FxPreview::Kind::Motion && fxPreview_.all,
+                 "Preview all starts a preview of the panel");
         at_check(posed("row_a") && posed("row_b"), "...both rows are posed");
         at_check(!posed("menu"), "...and the panel itself, which has no preset, is not");
         at_check(!dirty_ && undo_depth() == u->undo, "...with the scene unchanged and no undo step");
@@ -210,7 +211,8 @@ void Editor::at_section_U3(AtScript& at) {
                 found = true;
                 const Json& c = e["components"];
                 const Json* text = c.contains("Text") ? &c["Text"] : nullptr;
-                clean = text && text->is_object() && (!text->contains("revealElapsed") || (*text)["revealElapsed"] == 0);
+                clean =
+                    text && text->is_object() && (!text->contains("revealElapsed") || (*text)["revealElapsed"] == 0);
             }
         at_check(found && clean, "the saved scene holds no revealElapsed of a preview (absent or exactly 0)");
     });
@@ -221,7 +223,8 @@ void Editor::at_section_U3(AtScript& at) {
         u->undo = undo_depth();
     });
     click_widget("insp:text:previewreveal");
-    wait_until([this] { return fxPreview_.kind == FxPreview::Kind::None; }, "the short reveal preview to end by itself");
+    wait_until([this] { return fxPreview_.kind == FxPreview::Kind::None; },
+               "the short reveal preview to end by itself");
     step(2, [this, u] {
         const Entity e = world().find_by_id("short");
         const Text* t = e.is_null() ? nullptr : world().get<Text>(e);
@@ -233,12 +236,14 @@ void Editor::at_section_U3(AtScript& at) {
     // ---- View > Animate effects in edit view: the renderer reads SpriteFx's clock from the editor while editing
     step(3, [this] {
         const Renderer* r = engine_->renderer();
-        at_check(animateFx_ && r && r->fx_clock() >= 0.0, "in the edit view the moving SpriteFx effects run on the editor's clock");
+        at_check(animateFx_ && r && r->fx_clock() >= 0.0,
+                 "in the edit view the moving SpriteFx effects run on the editor's clock");
         animateFx_ = false;
     });
     step(3, [this] {
         const Renderer* r = engine_->renderer();
-        at_check(r && r->fx_clock() < 0.0, "with View > Animate effects in edit view off they read the world clock again");
+        at_check(r && r->fx_clock() < 0.0,
+                 "with View > Animate effects in edit view off they read the world clock again");
         animateFx_ = true;
         select_id("");
     });

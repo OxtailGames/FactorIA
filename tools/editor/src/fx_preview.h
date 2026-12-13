@@ -16,12 +16,13 @@ namespace fa::editor {
 struct FxPreview {
     enum class Kind { None, Motion, Reveal };
     Kind kind = Kind::None;
-    std::string id;            // the entity the Preview button belongs to (the one that must stay selected)
-    int transition = -1;       // Motion: 0..6, the order of UiMotion (appear, leave, hover, press, focus, disabled, valueChanged)
-    bool all = false;          // Motion: "Preview all" (the element and the ones below it), not just this one
+    std::string id;  // the entity the Preview button belongs to (the one that must stay selected)
+    int transition =
+        -1;  // Motion: 0..6, the order of UiMotion (appear, leave, hover, press, focus, disabled, valueChanged)
+    bool all = false;              // Motion: "Preview all" (the element and the ones below it), not just this one
     std::vector<std::string> ids;  // Motion: the entities that are posed (`id`, and with "Preview all" its descendants)
-    double t = 0.0;            // seconds since the preview started
-    double length = 0.0;       // seconds it lasts
+    double t = 0.0;                // seconds since the preview started
+    double length = 0.0;           // seconds it lasts
     std::uint64_t generation = 0;  // World::scene_generation() when it started: another world is not ours to put back
     // Reveal: what the Text held before the preview.
     float savedElapsed = 0.0f;

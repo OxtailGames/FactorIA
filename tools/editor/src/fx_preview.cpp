@@ -11,9 +11,8 @@ namespace fa::editor {
 
 namespace {
 
-constexpr const char* kTransitionNames[kUiMotionTransitions] = {"appear", "leave",    "hover",
-                                                                "press",  "focus",    "disabled",
-                                                                "valueChanged"};
+constexpr const char* kTransitionNames[kUiMotionTransitions] = {"appear", "leave",    "hover",       "press",
+                                                                "focus",  "disabled", "valueChanged"};
 constexpr std::size_t kMaxPreviewEntities = 512;  // "Preview all" poses at most this many elements
 
 void tip(const char* text) {
@@ -133,7 +132,8 @@ void Editor::fx_preview_tick(double dt) {
         p = FxPreview{};
         return;
     }
-    if (p.generation != world().scene_generation()) {  // the scene was loaded again (a script reload): stop, clearing what is left
+    if (p.generation !=
+        world().scene_generation()) {  // the scene was loaded again (a script reload): stop, clearing what is left
         fx_preview_stop();
         return;
     }
@@ -194,15 +194,16 @@ void Editor::draw_motion_preview_button(Entity e, const std::string& id, int tra
     ImGui::EndDisabled();
     at_track("insp:motion:preview:" + name, can || playing);
     if (!can && !playing)
-        tip_disabled((!editing ? std::string("The game is running: Stop it to preview.")
-                      : presetSet
-                          ? "The preset has no time to play: its duration and delay are 0. Set " + name + "Duration above 0."
-                          : std::string("Pick a preset for this transition first."))
+        tip_disabled((!editing    ? std::string("The game is running: Stop it to preview.")
+                      : presetSet ? "The preset has no time to play: its duration and delay are 0. Set " + name +
+                                        "Duration above 0."
+                                  : std::string("Pick a preset for this transition first."))
                          .c_str());
     else
         tip(playing ? "Stops the preview and puts the element back."
                     : "Plays this transition on the selected element here in the edit view (no Play). The scene is not "
-                      "changed and nothing goes into the undo history. A second click, another selection or Play stops it.");
+                      "changed and nothing goes into the undo history. A second click, another selection or Play stops "
+                      "it.");
 }
 
 void Editor::draw_motion_preview_all(Entity e, const std::string& id) {
@@ -220,7 +221,8 @@ void Editor::draw_motion_preview_all(Entity e, const std::string& id) {
             if (ImGui::GetContentRegionAvail().x >= need) ImGui::SameLine();
         }
         ImGui::BeginDisabled(!can && !playing);
-        if (ImGui::SmallButton((playing ? "Stop preview##all" + name : "Preview all " + name + "##all" + name).c_str())) {
+        if (ImGui::SmallButton(
+                (playing ? "Stop preview##all" + name : "Preview all " + name + "##all" + name).c_str())) {
             if (playing)
                 fx_preview_stop();
             else
@@ -234,7 +236,8 @@ void Editor::draw_motion_preview_all(Entity e, const std::string& id) {
         else
             tip(playing ? "Stops the preview and puts the elements back."
                         : "Plays this transition on this element and on every element below it that has a UiMotion, "
-                          "together, with the stagger of the parents (appear). Nothing is saved or added to the undo history.");
+                          "together, with the stagger of the parents (appear). Nothing is saved or added to the undo "
+                          "history.");
     }
 }
 
@@ -253,12 +256,14 @@ void Editor::draw_reveal_preview_button(Entity e, const std::string& id, bool re
     ImGui::EndDisabled();
     at_track("insp:text:previewreveal", can || playing);
     if (!can && !playing)
-        tip_disabled(editing ? "Set revealSpeed above 0 first: it is how many characters (or words, or lines) appear per second."
-                             : "The game is running: Stop it to preview.");
+        tip_disabled(
+            editing ? "Set revealSpeed above 0 first: it is how many characters (or words, or lines) appear per second."
+                    : "The game is running: Stop it to preview.");
     else
-        tip(playing ? "Stops the preview and shows the whole text again."
-                    : "Types the text out here in the edit view with the reveal fields above, then shows the whole text "
-                      "again. Text.revealElapsed is not written into the scene and nothing goes into the undo history.");
+        tip(playing
+                ? "Stops the preview and shows the whole text again."
+                : "Types the text out here in the edit view with the reveal fields above, then shows the whole text "
+                  "again. Text.revealElapsed is not written into the scene and nothing goes into the undo history.");
 }
 
 }  // namespace fa::editor

@@ -605,7 +605,7 @@ public:
     // Called before a command of the console, the MCP / AI dispatcher, an Inspector edit or a copy runs: stops the preview when the
     // command is not read-only or could serialize entities (scene.*, entity.*, prefab.*), so none of them reads a preview's value.
     void fx_preview_before_command(const std::string& name);
-    void fx_preview_stop();           // puts the pose / the Text back (no-op when nothing plays)
+    void fx_preview_stop();  // puts the pose / the Text back (no-op when nothing plays)
     void draw_motion_preview_button(Entity e, const std::string& id, int transition);
     void draw_motion_preview_all(Entity e, const std::string& id);
     void draw_reveal_preview_button(Entity e, const std::string& id, bool revealing);

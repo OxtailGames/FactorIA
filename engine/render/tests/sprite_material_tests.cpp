@@ -1512,7 +1512,8 @@ TEST_CASE("SpriteFx: a wave moves with the clock, and with reduce motion it stan
     CHECK(diff_images(r0, t0, 0.0f).maxError == 0.0);  // frozen at the pose the clock has at 0
 }
 
-TEST_CASE("SpriteFx: Renderer::set_fx_clock moves the effects of a world whose clock stands still (the editor's edit view)") {
+TEST_CASE(
+    "SpriteFx: Renderer::set_fx_clock moves the effects of a world whose clock stands still (the editor's edit view)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     auto setup = [](SpriteFx& fx) {

@@ -665,8 +665,8 @@ bool Editor::boot(const std::string& dirIn) {
     // engine (owns the graphics context).
     if (engine_) {
         fx_preview_stop();  // an Inspector preview of the old project goes quiet before its world goes
-        timeline_close();  // a preview of the old project puts its values back and goes quiet before the world goes
-        anim_unpose();     // (the Animation panel's pose too: both remember entities and fields of the old world)
+        timeline_close();   // a preview of the old project puts its values back and goes quiet before the world goes
+        anim_unpose();      // (the Animation panel's pose too: both remember entities and fields of the old world)
         for (auto& [path, t] : textures_) {
             (void)path;
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
@@ -1159,7 +1159,8 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         }
     }
 
-    fx_preview_before_command(name);  // MCP and AI calls: a prefab.save or a scene.format must not write a preview's value
+    fx_preview_before_command(
+        name);  // MCP and AI calls: a prefab.save or a scene.format must not write a preview's value
     const CommandInfo* info = engine_->commands().info(name);
     const bool mutating = info && !info->readOnly && command_edits_scene(name, args);
     CommandResult r;
@@ -1256,7 +1257,8 @@ void Editor::on_frame(double dt) {
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
         fx_preview_tick(dt);  // an Inspector preview (UiMotion, Text reveal) moves on before this frame is drawn
-        if (Renderer* r = engine_->renderer())  // SpriteFx's wave, wobble, glitch, hologram and wind move in the edit view too
+        if (Renderer* r =
+                engine_->renderer())  // SpriteFx's wave, wobble, glitch, hologram and wind move in the edit view too
             r->set_fx_clock(animateFx_ && play_ == PlayState::Edit ? time_ : -1.0);
         if (stepPending_ > 0) {
             --stepPending_;
