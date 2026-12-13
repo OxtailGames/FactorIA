@@ -1512,6 +1512,35 @@ TEST_CASE("SpriteFx: a wave moves with the clock, and with reduce motion it stan
     CHECK(diff_images(r0, t0, 0.0f).maxError == 0.0);  // frozen at the pose the clock has at 0
 }
 
+TEST_CASE(
+    "SpriteFx: Renderer::set_fx_clock moves the effects of a world whose clock stands still (the editor's edit view)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto setup = [](SpriteFx& fx) {
+        fx.waveAmplitude = Vec2{0.0f, 4.0f};
+        fx.waveLength = 20.0f;
+        fx.waveSpeed = 1.0f;
+    };
+    // The world clock is 0 in every frame: only the renderer's own fx clock differs between them.
+    g.renderer.set_fx_clock(0.0);
+    const Image c0 = timed_frame(g, setup, 0.0);
+    g.renderer.set_fx_clock(0.25);
+    const Image c1 = timed_frame(g, setup, 0.0);
+    g.renderer.set_fx_clock(0.25);
+    const Image c1b = timed_frame(g, setup, 0.0);
+    CHECK(diff_images(c0, c1, 2.0f / 255.0f).meanError > 0.002);  // the effect moved with the fx clock
+    CHECK(diff_images(c1, c1b, 0.0f).maxError == 0.0);            // the same fx clock twice is the same picture
+    // Off (the default, and what a negative value means): the world's clock again, so two frames of a still world are equal.
+    g.renderer.set_fx_clock(-1.0);
+    CHECK(g.renderer.fx_clock() < 0.0);
+    const Image o0 = timed_frame(g, setup, 0.0);
+    const Image o1 = timed_frame(g, setup, 0.0);
+    CHECK(diff_images(o0, o1, 0.0f).maxError == 0.0);
+    CHECK(diff_images(o0, c0, 0.0f).maxError == 0.0);  // fx clock 0 is the world clock 0
+    // The world clock still drives the effect when no fx clock is set.
+    CHECK(diff_images(o0, timed_frame(g, setup, 0.25), 2.0f / 255.0f).meanError > 0.002);
+}
+
 TEST_CASE("SpriteFx: a wobble squashes and stretches about the middle, keeping the area") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

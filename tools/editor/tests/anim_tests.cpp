@@ -185,3 +185,47 @@ TEST_CASE("anim model: record mode writes one key per changed channel, and keeps
     const Animator animator;
     CHECK(record_changes(*at, *clips, &animator, Json::object({{"a", "b"}})).empty());
 }
+
+TEST_CASE("anim model: SpriteFx and UiMotion fields are animatable, record to keys and a SpriteFx clip track samples") {
+    ensure_builtin_components();
+    // Record mode: an Inspector change of a SpriteFx float or a UiMotion float / preset becomes a key (M105 B3, the Animation
+    // panel shows these as tracks like any other animatable field).
+    const TypeInfo* fx = TypeRegistry::global().find("SpriteFx");
+    REQUIRE(fx);
+    const SpriteFx liveFx;
+    for (const char* name : {"flashAmount", "outlineWidth"}) {
+        const FieldInfo* f = fx->field(name);
+        REQUIRE(f);
+        const auto keys = record_changes(*fx, *f, &liveFx, 0.75);
+        REQUIRE(keys.size() == 1);
+        CHECK(keys[0].field == name);
+        CHECK(keys[0].value.get<double>() == doctest::Approx(0.75));
+    }
+    const TypeInfo* mo = TypeRegistry::global().find("UiMotion");
+    REQUIRE(mo);
+    const UiMotion liveMo;
+    const FieldInfo* duration = mo->field("appearDuration");
+    REQUIRE(duration);
+    CHECK(record_changes(*mo, *duration, &liveMo, 0.9).size() == 1);
+    const FieldInfo* preset = mo->field("appear");
+    REQUIRE(preset);
+    const auto presetKeys = record_changes(*mo, *preset, &liveMo, "slideUp");
+    REQUIRE(presetKeys.size() == 1);
+    CHECK(presetKeys[0].value == "slideUp");
+
+    // A clip with a keyframed SpriteFx.flashAmount parses and samples between its keys (the Animator plays it like any track).
+    auto r = parse_anim_clip(Json::parse(R"({"format":"factoria.anim/1","duration":1,"loop":false,"tracks":[
+            {"path":"","component":"SpriteFx","field":"flashAmount","keys":[{"t":0,"value":0},{"t":1,"value":1}]},
+            {"path":"","component":"SpriteFx","field":"outlineWidth","keys":[{"t":0,"value":0},{"t":1,"value":4}]}],
+            "events":[]})"),
+                             "fx.anim.json");
+    const std::string err = r.ok() ? std::string() : r.error().to_string();
+    INFO(err);
+    REQUIRE(r.ok());
+    REQUIRE((*r)->tracks.size() == 2);
+    std::array<float, 4> v{};
+    sample_clip_track((*r)->tracks[0], 0.5f, v, nullptr);
+    CHECK(v[0] == doctest::Approx(0.5f));
+    sample_clip_track((*r)->tracks[1], 0.5f, v, nullptr);
+    CHECK(v[0] == doctest::Approx(2.0f));
+}

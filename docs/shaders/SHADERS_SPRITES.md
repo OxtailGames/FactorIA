@@ -292,7 +292,9 @@ dissolve and the burn is the same every frame and practically the same on every 
   same frame has the same picture and a paused game holds still). The clock is a double on the CPU: each effect gets its own phase
   (the fraction of its cycles, `rate x time` reduced in double) in its row, so the pictures at 10 hours of play and at the start of the
   game are as sharp and as smooth as each other (the shader never sees the time as a float). The glitch and the hologram's flicker are
-  steps counted the same way (the step number modulo 1024). A material's `fa_time` is not involved.
+  steps counted the same way (the step number modulo 1024). A material's `fa_time` is not involved. In the editor's edit view the world clock does not run, so the editor
+  feeds these effects a clock of its own (`Renderer::set_fx_clock`, View > Animate effects in edit view, on by default) and they move
+  while you edit; with the toggle off they stand at time 0, and Play always uses the game clock.
 - **Reduce motion** (`feel.reduceMotion`, the system setting): the glitch is not drawn, the hologram has no flicker and its lines do not
   crawl, and the clocks of the wave and the wobble stand at 0: the wave keeps its first ripple and the wobble is undeformed. The wind has no
   sway at all (its strength counts as 0, also for the room around the quad); only `windLean` stays.

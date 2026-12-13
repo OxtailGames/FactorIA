@@ -64,7 +64,7 @@ struct Frame {
     float time =
         0;  // World::time(): what a material's fa_time reads in its 2D draws, and what animates the character effects
     double clock =
-        0;  // World::time() as the double it is: the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
+        0;  // World::time() as the double it is (Renderer::set_fx_clock replaces it in the editor's edit view): the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and
     // the colour ones ([rainbow], [fade]) run slower (docs/TEXT.md "Character effects").
     bool reduceMotion = false;

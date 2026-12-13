@@ -279,6 +279,13 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "Draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a "
              "walkable moving body) and its off-mesh links (yellow lines), the ground nav.findPath walks on"));
     view.push_back(toggle("Selection overlay", showOverlay_));
+    view.push_back(
+        with(toggle("Animate effects in edit view", animateFx_), "menu:animate-fx",
+             "SpriteFx's effects that move on their own (wave, wobble, glitch, hologram, wind) run in the edit view on "
+             "the editor's "
+             "own clock, so\nyou see them while you tune them. Off: they stand at time 0 until you press Play. Nothing "
+             "in the "
+             "scene changes, and Play\nuses the game's clock. Not applied with the system's reduce motion on."));
     {
         // One radio item per view of the renderer's own list (debug_view_infos: the names render.debug_view takes), Lit first.
         std::vector<Item> views;
