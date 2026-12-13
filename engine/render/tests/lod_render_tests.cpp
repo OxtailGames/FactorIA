@@ -306,7 +306,8 @@ TEST_CASE("lod render: skinned characters of two levels are one batch per level,
     REQUIRE(g.ok);
     // Two files of the same rig: the far level is another mesh asset (so another batch) of the same skeleton, played by the same Animator.
     for (const char* asset : {"assets/rig_near.gltf", "assets/rig_far.gltf"}) {
-        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
+        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf",
+                         std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         REQUIRE(fs::write_text(asset, text).ok());
     }

@@ -983,7 +983,7 @@ TEST_CASE("velocity: past the rows of the palette image the skinned draws get th
     CHECK(real == fit);
     CHECK(sentinel == count - fit);
     CHECK(warnings.count("skinned draws in one camera's frame") == 1);
-    CHECK(warnings.count("More than 341 joints of skinned draws") == 1);  // 1024 texels a row, 3 a joint
+    CHECK(warnings.count("More than 341 joints of skinned draws") == 1);    // 1024 texels a row, 3 a joint
     CHECK(warnings.count("skinned animators in one camera's frame") == 1);  // the current palettes, once as well
     // The engine's own limit (1024 rows) holds all twelve: every one has its vector, and nothing is warned.
     Own full(g);
@@ -1033,7 +1033,8 @@ TEST_CASE("velocity: frames that alternate between few and many skins make the p
           afterBoth);  // no image made again, whatever the frame's skin count
 }
 
-TEST_CASE("velocity: characters of one batch, each with two skins, read their own previous palettes at their own skin's offset") {
+TEST_CASE("velocity: characters of one batch, each with two skins, read their own previous palettes at their own "
+          "skin's offset") {
     // Two entities of a model of two skins (assets/two_skins.gltf: the Left column is skin 0 and slides +0.5 m, the Right one is skin 1 and slides
     // -0.5 m, at t = 0.5) are one batch. The first slides between the frames, the second is frozen in the slid pose: the instance of each
     // carries the base of its own previous palettes, and each part adds the offset of its skin, so the four columns have four motions.

@@ -135,6 +135,13 @@ custom surface that reads `i.vertex_color` get it; a full shader has `fa_inst_ti
 `buffers` (`FA_BUFFER_INST`) points the instance attributes at its own vertex buffer, so there the base is `fa_skin_info.w`, the
 previous base is -1 and the tint is white.
 
+What the batch key holds for a skinned item (`material_key`, `SortKeyTable::Rest`, `mesh_batch.cpp`): not the Animator or the entity, but
+`skin_layout_key` (the sizes of the palettes of every skin but the last, because `fa_skin_info.x` is one uniform per draw: items whose
+parts sit at other offsets cannot share), so the characters of one model, any pose, are one batch. `alone_in_batch` keeps three kinds of
+item out of any shared batch: one that blends morph targets (the morph header is per draw), one with a lightmap, and one whose material has
+`buffers` (they read `fa_skin_info.w`, one value per draw). `MeshRenderer.tint` becomes `MeshItem::tint` in `gather_meshes`, converted like
+`color` (`to_scene`; `rt_scene.cpp` multiplies the same tint into the traced albedo); each LOD level is its own batch because its mesh is.
+
 ### Who writes the velocity (M76-P1a)
 
 The readers of the image: the temporal antialiasing and the temporal upscaler (renderer_taa), and since M76-P1e the per-object motion blur

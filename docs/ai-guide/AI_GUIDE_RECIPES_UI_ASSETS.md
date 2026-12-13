@@ -356,7 +356,7 @@ Animation runs in the fixed step, so headless tests and replays match (`game.ste
 (2D and 3D): `tween(panel.position, { x: 0 }, { duration: 0.4, ease: "backOut" })`, `await tween(...).finished`.
 The model is drawn deformed on the GPU (up to 128 joints per skin; more joints = bind pose plus a warning), shadows included.
 Animated entities that show the same model (the same mesh file and LOD level, material and `MeshRenderer.color`) are drawn
-together: one draw call per part and pass for all of them, shadows and the depth prepass included, each in its own pose
+together, whatever their Animator or pose (`MeshRenderer.tint` varies the color of each without splitting them): one draw call per part and pass for all of them, shadows and the depth prepass included, each in its own pose
 (its joints are read from a buffer on every backend). A crowd of one model costs about what one character costs on the
 draw side; what grows is the joints it uploads each frame (48 bytes a joint per character, per camera) and the vertices it
 skins. What does not share a draw: an entity that blends morph targets (`MorphWeights` with weights), one with a baked

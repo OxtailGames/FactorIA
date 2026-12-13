@@ -710,8 +710,9 @@ void build_rig_row(World& w, const std::vector<int>& which, bool shadows) {
 }
 }  // namespace
 
-TEST_CASE("3D GPU skinning: characters that share a mesh are one batch and one draw call, each in its own pose, shadows "
-          "included") {
+TEST_CASE(
+    "3D GPU skinning: characters that share a mesh are one batch and one draw call, each in its own pose, shadows "
+    "included") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     install_data_file("skinned_two_bone.gltf", "assets/rig.gltf");
@@ -739,7 +740,8 @@ TEST_CASE("3D GPU skinning: characters that share a mesh are one batch and one d
             const int wrong = pixels_unlike_solo(batched, alone, empty, covered);
             CHECK(covered > 40);  // the character is on the picture
             CHECK(wrong == 0);
-            if (k > 0) CHECK(diff_images(alone, draw({0}, nullptr), 1.0f / 255.0f).meanError > 1e-5);  // the poses differ
+            if (k > 0)
+                CHECK(diff_images(alone, draw({0}, nullptr), 1.0f / 255.0f).meanError > 1e-5);  // the poses differ
         }
         if (shadows) {
             // The shadows are the posed ones: switching them off changes the picture where the characters stand.
@@ -797,7 +799,8 @@ TEST_CASE("3D GPU skinning: a model of two skins with two Animators keeps each s
         CAPTURE(x);
         CHECK(red_at(img, x));
     }
-    for (const float x : {2.0f, 4.0f, -3.0f, 0.0f}) {  // where the second entity's columns would be in the bind pose, and the gaps
+    for (const float x :
+         {2.0f, 4.0f, -3.0f, 0.0f}) {  // where the second entity's columns would be in the bind pose, and the gaps
         CAPTURE(x);
         CHECK_FALSE(red_at(img, x));
     }
@@ -907,10 +910,6 @@ TEST_CASE("instance data: the 4th row of the instance matrix round-trips the pal
 TEST_CASE("instance data: a tint multiplies the base colour of a static mesh, and white or none changes nothing") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
-    struct Clear {
-        Renderer& r;
-        ~Clear() { RendererTestAccess::clear_instance_tints(r); }
-    } clear{g.renderer};
     World w;
     add_camera(w, {0, 0, 4}, {0, 0, 0});
     Entity cube = add_mesh(w, "cube", {0, 0, 0}, Color::white(), {1.5f, 1.5f, 1.5f});
@@ -922,22 +921,22 @@ TEST_CASE("instance data: a tint multiplies the base colour of a static mesh, an
     REQUIRE(plain.rgba[centre + 1] > 100);
     REQUIRE(plain.rgba[centre + 2] > 100);
     // White is the default: the same picture.
-    RendererTestAccess::set_instance_tint(g.renderer, cube, Color::white());
+    w.get<MeshRenderer>(cube)->tint = Color::white();
     CHECK(diff_images(plain, g.render(w), 1.0f / 255.0f).meanError < 1e-6);
     // A red tint keeps the red channel and takes the others away; the cube stays where it was.
-    RendererTestAccess::set_instance_tint(g.renderer, cube, Color{1, 0, 0, 1});
+    w.get<MeshRenderer>(cube)->tint = Color{1, 0, 0, 1};
     const Image red = g.render(w);
     CHECK(std::abs(int(red.rgba[centre]) - int(plain.rgba[centre])) <= 2);
     CHECK(red.rgba[centre + 1] <= 2);
     CHECK(red.rgba[centre + 2] <= 2);
     // Half the green: about the middle between the two pictures (the display curve is the same for both).
-    RendererTestAccess::set_instance_tint(g.renderer, cube, Color{1, 0.5f, 1, 1});
+    w.get<MeshRenderer>(cube)->tint = Color{1, 0.5f, 1, 1};
     const Image half = g.render(w);
     CHECK(half.rgba[centre + 1] < plain.rgba[centre + 1]);
     CHECK(half.rgba[centre + 1] > red.rgba[centre + 1]);
     CHECK(std::abs(int(half.rgba[centre]) - int(plain.rgba[centre])) <= 2);
     // Back to white (the entry stays, with white): the first picture again.
-    RendererTestAccess::set_instance_tint(g.renderer, cube, Color::white());
+    w.get<MeshRenderer>(cube)->tint = Color::white();
     CHECK(diff_images(plain, g.render(w), 1.0f / 255.0f).meanError < 1e-6);
 }
 
@@ -947,10 +946,6 @@ TEST_CASE(
     // draws two rigs in one frame: the second one's clip decides the right of the picture and leaves the left one alone.
     Gfx& g = gfx();
     REQUIRE(g.ok);
-    struct Clear {
-        Renderer& r;
-        ~Clear() { RendererTestAccess::clear_instance_tints(r); }
-    } clear{g.renderer};
     auto frame = [&](const char* clipB, bool tintB) {
         World w;
         setup_rig_scene(w);
@@ -958,7 +953,7 @@ TEST_CASE(
         Entity b = add_rig(w, {2, 0, 0}, clipB);
         update_animators(w, 0.0f);
         update_animators(w, 0.5f);
-        RendererTestAccess::set_instance_tint(g.renderer, b, tintB ? Color{1, 0, 0, 1} : Color::white());
+        w.get<MeshRenderer>(b)->tint = tintB ? Color{1, 0, 0, 1} : Color::white();
         return g.render(w);
     };
     const Image same = frame("Bend", false);
@@ -980,6 +975,101 @@ TEST_CASE(
     CHECK(half_error(same, other, true) > 0.0005);  // the second moved with its own clip
     CHECK(half_error(same, red, false) < 1e-6);     // a tint of the second rig leaves the first alone
     CHECK(half_error(same, red, true) > 0.0005);    // and shows on the second
+}
+
+TEST_CASE("instance data: MeshRenderer.tint varies instances of one batch, static and skinned, each in its own tint") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_data_file("skinned_two_bone.gltf", "assets/rig.gltf");
+    // The covered pixels of `img` (those that differ from `empty`), split at the middle of their x range: the mean colour of each side.
+    struct Side {
+        double r = 0, g = 0, b = 0;
+        int n = 0;
+    };
+    auto sides = [](const Image& img, const Image& empty, Side& left, Side& right) {
+        int lo = img.width, hi = -1;
+        auto covered = [&](int x, int y) {
+            const std::size_t i = (std::size_t(y) * std::size_t(img.width) + std::size_t(x)) * 4;
+            return std::abs(int(img.rgba[i]) - int(empty.rgba[i])) +
+                       std::abs(int(img.rgba[i + 1]) - int(empty.rgba[i + 1])) +
+                       std::abs(int(img.rgba[i + 2]) - int(empty.rgba[i + 2])) >
+                   30;
+        };
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < img.width; ++x)
+                if (covered(x, y)) lo = std::min(lo, x), hi = std::max(hi, x);
+        REQUIRE(hi > lo);
+        for (int y = 0; y < img.height; ++y)
+            for (int x = lo; x <= hi; ++x)
+                if (covered(x, y)) {
+                    Side& s = x < (lo + hi) / 2 ? left : right;
+                    const std::size_t i = (std::size_t(y) * std::size_t(img.width) + std::size_t(x)) * 4;
+                    s.r += img.rgba[i], s.g += img.rgba[i + 1], s.b += img.rgba[i + 2], ++s.n;
+                }
+        REQUIRE(left.n > 40);
+        REQUIRE(right.n > 40);
+        left.r /= left.n, left.g /= left.n, left.b /= left.n;
+        right.r /= right.n, right.g /= right.n, right.b /= right.n;
+    };
+    SUBCASE("two cubes of one mesh, one batch") {
+        auto draw = [&](bool cubes, Color a, Color b, RenderStats* stats) {
+            World w;
+            add_camera(w, {0, 0, 7}, {0, 0, 0});
+            if (cubes) {
+                Entity l = add_mesh(w, "cube", {-1.5f, 0, 0}, Color::white(), {1.5f, 1.5f, 1.5f});
+                Entity r = add_mesh(w, "cube", {1.5f, 0, 0}, Color::white(), {1.5f, 1.5f, 1.5f});
+                w.get<MeshRenderer>(l)->unlit = true;
+                w.get<MeshRenderer>(r)->unlit = true;
+                w.get<MeshRenderer>(l)->tint = a;
+                w.get<MeshRenderer>(r)->tint = b;
+            }
+            Image img = g.render(w);
+            if (stats) *stats = g.renderer.stats();
+            return img;
+        };
+        RenderStats stats;
+        const Image empty = draw(false, {}, {}, nullptr);
+        const Image img =
+            draw(true, Color{1, 0, 0, 1}, Color{0, 1, 0, 0.1f}, &stats);  // the alpha of a tint is ignored
+        CHECK(stats.meshBatches == 1);
+        Side left, right;
+        sides(img, empty, left, right);
+        CHECK(left.r > 100);
+        CHECK(left.g < 3);
+        CHECK(left.b < 3);
+        CHECK(right.g > 100);
+        CHECK(right.r < 3);
+        CHECK(right.b < 3);
+    }
+    SUBCASE("two skinned characters, two poses, one batch") {
+        auto draw = [&](bool rigs, RenderStats* stats) {
+            World w;
+            build_rig_row(w, rigs ? std::vector<int>{0, 1} : std::vector<int>{}, false);
+            if (rigs) {
+                std::vector<Entity> found;
+                w.each<MeshRenderer, Animator>([&](Entity e, MeshRenderer&, Animator&) { found.push_back(e); });
+                REQUIRE(found.size() == 2);
+                std::sort(found.begin(), found.end(), [&](Entity a, Entity b) {
+                    return w.get<Transform>(a)->position.x < w.get<Transform>(b)->position.x;
+                });
+                w.get<MeshRenderer>(found[0])->tint = Color{1, 0, 0, 1};
+                w.get<MeshRenderer>(found[1])->tint = Color{0, 1, 0, 1};
+            }
+            Image img = g.render(w);
+            if (stats) *stats = g.renderer.stats();
+            return img;
+        };
+        RenderStats stats;
+        const Image empty = draw(false, nullptr);
+        const Image img = draw(true, &stats);
+        CHECK(stats.meshBatches == 2);  // the floor and the two characters
+        Side left, right;
+        sides(img, empty, left, right);
+        CHECK(left.r > 4 * left.g);
+        CHECK(left.r > 4 * left.b);
+        CHECK(right.g > 4 * right.r);
+        CHECK(right.g > 4 * right.b);
+    }
 }
 
 TEST_CASE("skinned bounds cover every pose of the palette") {

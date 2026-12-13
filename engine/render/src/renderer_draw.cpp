@@ -520,7 +520,8 @@ int palette_row_cap(int capSet, int maxSide) {
 // such an index is a model whose weights are zero there).
 int palette_rows(std::size_t texels, int rowCap) {
     const std::size_t padded = texels + std::size_t(kPrevPaletteTexels);
-    return std::min(rowCap, int(((padded + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) / 16 * 16));
+    return std::min(
+        rowCap, int(((padded + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) / 16 * 16));
 }
 
 // The key of the previous palettes of the item at `item` (an index into DrawContext::opaque) in DrawContext::prevPalBase.
@@ -1549,8 +1550,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.normalTex = sm.normalTex;
         mi.material = sm.material;
         mi.flash = sm.flash;
-        // TODO(M115.1 package C): `mi.tint` = the tint of the entity's MeshRenderer (RGB, white when unset) is set here once the field exists. It
-        // is a value per instance (write_instance_rows), not part of the batch key; until then Impl::testTints (below) stands in for it in tests.
+        // MeshRenderer.tint (RGB; the alpha is ignored) in the scene's colour space, like `color` (the base colour of the part is multiplied by
+        // both, as rt_scene.cpp does for its albedo). A value per instance (write_instance_rows), not part of the batch key.
+        if (sm.mr) mi.tint = to_scene(Color{sm.mr->tint.r, sm.mr->tint.g, sm.mr->tint.b, 1.0f}, fr.linear);
         mi.anim = sm.anim;
         mi.morphW = sm.morphW;
         mi.morph = sm.morph;
@@ -2404,10 +2406,6 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             std::remove_if(list->begin(), list->end(), [](const MeshItem& m) { return !m.visible && !m.casts; }),
             list->end());
     }
-    if (!testTints.empty())
-        for (std::vector<MeshItem>* list : {&opaque, &blended})
-            for (MeshItem& mi : *list)
-                if (const auto it = testTints.find(mi.entity.bits()); it != testTints.end()) mi.tint = it->second;
     if (ctx.collectPrev) fill_prev_models(ctx);
     build_batches(opaque, true, opaqueBatches, mainMats, shadowMats, &ctx.shadowRuns,
                   ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows);

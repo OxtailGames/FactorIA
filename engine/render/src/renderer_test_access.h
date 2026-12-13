@@ -185,10 +185,6 @@ struct RendererTestAccess {
     // their bind pose (the current palettes) and write the sentinel vector (the previous ones), with one warning each.
     static void force_no_palette_sampling(Renderer& r, bool on);
     static void set_palette_row_cap(Renderer& r, int rows);
-    // M115.1: MeshItem::tint of the entity's mesh (rgb; the next frames multiply its base colour by it), until the component has a field for it.
-    // The renderer of a test process is shared: clear_instance_tints forgets every tint a test set (entity bits are reused by the next world).
-    static void set_instance_tint(Renderer& r, Entity e, Color tint);
-    static void clear_instance_tints(Renderer& r);
     // M108.1: the renderer says each morph warning once (a flag per renderer, not per process); a test that counts one on the renderer
     // the whole suite shares makes it say it again.
     static void reset_morph_warnings(Renderer& r);

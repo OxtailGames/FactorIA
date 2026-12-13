@@ -270,8 +270,9 @@ TEST_CASE("sort key: NaN and signed zero in a value order and batch as the compa
     }
 }
 
-TEST_CASE("sort key: skinned items with the same mesh share a batch whatever their Animator, unless they blend morphs, are "
-          "lightmapped or have another palette layout") {
+TEST_CASE(
+    "sort key: skinned items with the same mesh share a batch whatever their Animator, unless they blend morphs, are "
+    "lightmapped or have another palette layout") {
     Pool pool;
     MeshAsset& skinned = pool.meshes.emplace_back();
     skinned.key = "rig";
@@ -280,7 +281,8 @@ TEST_CASE("sort key: skinned items with the same mesh share a batch whatever the
     skinned.parts.emplace_back().skinVb.id = 7;  // a part with a skin buffer: drawn deformed
     std::array<Animator, 5> anims;               // an Animator belongs to one entity
     for (Animator& a : anims) a.palette = {Mat4::identity()};
-    anims[3].skinPalettes = {{Mat4::identity()}, {Mat4::identity(), Mat4::identity()}, {Mat4::identity()}};  // three skins
+    anims[3].skinPalettes = {
+        {Mat4::identity()}, {Mat4::identity(), Mat4::identity()}, {Mat4::identity()}};  // three skins
     anims[4].skinPalettes = {{Mat4::identity()}, {Mat4::identity(), Mat4::identity()}, {Mat4::identity()}};
     std::vector<MeshItem> items(6);
     MeshRenderer& r = pool.renderers.emplace_back();
@@ -296,7 +298,8 @@ TEST_CASE("sort key: skinned items with the same mesh share a batch whatever the
     std::vector<MeshItem> keyed = items;
     SortKeyTable table;
     REQUIRE(key_all(keyed, table));
-    CHECK(keyed[0].sortKey == keyed[1].sortKey);  // two skinned entities: one rank, so one batch (the palettes are per instance)
+    CHECK(keyed[0].sortKey ==
+          keyed[1].sortKey);  // two skinned entities: one rank, so one batch (the palettes are per instance)
     CHECK(keyed[0].sortKey == keyed[2].sortKey);
     CHECK(keyed[0].sortKey != keyed[3].sortKey);  // a palette layout of three skins: fa_skin_info.x of the part differs
     CHECK(keyed[3].sortKey == keyed[4].sortKey);  // the same layout: one batch
