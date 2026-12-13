@@ -694,6 +694,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     im.fonts->set_fallback_fonts(fallbackFonts_);
     im.fonts->set_rich_style(richStyle_);
     im.textScale = textScale_;
+    im.fxClock = fxClock_;
     im.uiScale = uiScale_;
     im.create_targets(desc.designWidth, desc.designHeight);
     // The engine's own pacing is part of every player; only the vendor SDKs behind it need Upscalers.
@@ -2041,6 +2042,11 @@ void Renderer::set_text_scale(float scale) {
     if (impl_) impl_->textScale = textScale_;
 }
 
+void Renderer::set_fx_clock(double seconds) {
+    fxClock_ = std::isfinite(seconds) && seconds >= 0.0 ? std::min(seconds, 1.0e9) : -1.0;
+    if (impl_) impl_->fxClock = fxClock_;
+}
+
 void Renderer::render_world(World& world, float dt) {
     if (!initialized()) return;
     impl_->watch_world(world);
@@ -2056,6 +2062,7 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
     fr.targetH = targetH;
     fr.dt = dt;
     fr.time = float(world.time());
+    fr.fxTime = fxClock >= 0.0 ? float(fxClock) : fr.time;
     fr.stats = &stats;
     fr.assets = assets.get();
     fr.compute = compute;

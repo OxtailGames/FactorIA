@@ -194,6 +194,7 @@ struct Renderer::Impl {
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
     FoliageRenderer foliage;     // the Foliage components: instances file, chunks and items (renderer_foliage.h)
     GradientRamps ramps;         // the baked colour rows of Shape2D gradients with stops or an easing (gradient_ramp.h)
+    double fxClock = -1.0;       // Renderer::set_fx_clock
     float textScale = 1.0f;      // Renderer::set_text_scale
     float uiScale = 1.0f;        // Renderer::set_ui_scale
 

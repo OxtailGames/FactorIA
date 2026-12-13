@@ -348,10 +348,13 @@ view, with no Play, no change to the saved scene, no undo step and no changed ma
   `revealElapsed`.
 - **Reduce motion** is not applied to the previews: they show the authored transition. Play shows what a player with reduce motion
   on sees.
-- **SpriteFx** needs no button. Its first part has no effect that depends on time: the outline, flash, shine, glow, dissolve, burn
-  and shadow are drawn from their own numbers (`flashAmount`, `outlineWidth`, `shineProgress`, `dissolveAmount`, ...), so dragging a
-  field in the Inspector already shows the result in the edit view. There is no "Animate preview" toggle because nothing would
-  move; an effect that reads the clock would need one, as the clock does not run in the edit view.
+- **SpriteFx** needs no button. The effects drawn from their own numbers (outline, flash, shine, glow, dissolve, burn, shadow:
+  `flashAmount`, `outlineWidth`, `shineProgress`, `dissolveAmount`, ...) show in the edit view as you drag the field. The ones that
+  move on their own (wave, wobble, glitch, hologram, wind) read a clock, and the world's clock stands still in the edit view, so
+  the editor gives the renderer a clock of its own for them (`Renderer::set_fx_clock`): they move while you tune them. **View >
+  Animate effects in edit view** (on by default) switches it off, and then they stand at time 0 until Play. It changes only what is
+  drawn: the world clock, the scene, the undo history and Play are untouched, and with the system's reduce motion on the effects
+  stand still as in the game.
 - **Tracks.** The `UiMotion` and `SpriteFx` numbers, colours and preset enums are animatable like every other serialized field:
   record mode (REC) turns an Inspector change of one of them into a key, and a clip with a `SpriteFx.flashAmount` or
   `SpriteFx.outlineWidth` track plays it on the Animator. There is no motion-preset shortcut in the panel; tracks are made by

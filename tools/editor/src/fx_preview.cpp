@@ -62,14 +62,17 @@ const char* fx_motion_transition_name(int transition) {
 void Editor::fx_preview_stop() {
     FxPreview& p = fxPreview_;
     if (p.kind == FxPreview::Kind::None) return;
-    const bool sameWorld = engine_ && p.generation == world().scene_generation();
-    if (sameWorld) {
+    if (engine_) {
+        // The scene may have been loaded again meanwhile (a script reload bumps the generation): a pose is cleared on any element
+        // with the same id, and a Text is given back its values only while it still carries the preview's marker (a loaded Text
+        // has revealSeen 0: its own values are the scene's).
+        const bool sameWorld = p.generation == world().scene_generation();
         World& w = world();
         if (p.kind == FxPreview::Kind::Motion) {
             for (const std::string& id : p.ids)
                 if (const Entity e = w.find_by_id(id); e && w.alive(e)) w.set_ui_motion_pose(e, {});
         } else if (const Entity e = w.find_by_id(p.id); e && w.alive(e)) {
-            if (Text* t = w.get<Text>(e)) {
+            if (Text* t = w.get<Text>(e); t && (sameWorld || t->revealSeen != 0)) {
                 t->revealElapsed = p.savedElapsed;
                 t->revealSeen = p.savedSeen;
                 t->revealEnded = p.savedEnded;
@@ -77,6 +80,13 @@ void Editor::fx_preview_stop() {
         }
     }
     p = FxPreview{};
+}
+
+void Editor::fx_preview_before_command(const std::string& name) {
+    if (fxPreview_.kind == FxPreview::Kind::None || !engine_) return;
+    const CommandInfo* ci = engine_->commands().info(name);
+    const bool reads = name.rfind("scene.", 0) == 0 || name.rfind("entity.", 0) == 0 || name.rfind("prefab.", 0) == 0;
+    if (!ci || !ci->readOnly || reads) fx_preview_stop();
 }
 
 void Editor::fx_preview_start_motion(Entity e, int transition, bool all) {
@@ -119,8 +129,12 @@ void Editor::fx_preview_start_reveal(Entity e) {
 void Editor::fx_preview_tick(double dt) {
     FxPreview& p = fxPreview_;
     if (p.kind == FxPreview::Kind::None) return;
-    if (!engine_ || p.generation != world().scene_generation()) {  // the scene was loaded again: nothing of ours is in it
+    if (!engine_) {
         p = FxPreview{};
+        return;
+    }
+    if (p.generation != world().scene_generation()) {  // the scene was loaded again (a script reload): stop, clearing what is left
+        fx_preview_stop();
         return;
     }
     if (play_ != PlayState::Edit || selected_id() != p.id) {  // Play, or another element: the pose goes back
@@ -163,6 +177,13 @@ void Editor::draw_motion_preview_button(Entity e, const std::string& id, int tra
     const bool editing = play_ == PlayState::Edit;
     const bool can = editing && ui_motion_preview_length(world(), e, transition) > 0.0f;
     const std::string name = fx_motion_transition_name(transition);
+    bool presetSet = false;  // the row's preset is not "none": a preview that cannot play then has no time to play in
+    if (const TypeInfo* mt = TypeRegistry::global().find("UiMotion"))
+        if (const FieldInfo* pf = mt->field(name))
+            if (const UiMotion* m = world().get<UiMotion>(e)) {
+                const Json v = field_to_json(*pf, m);
+                presetSet = v.is_string() && v.get<std::string>() != "none";
+            }
     ImGui::BeginDisabled(!can && !playing);
     if (ImGui::SmallButton(((playing ? "Stop preview##" : "Preview##") + name).c_str())) {
         if (playing)
@@ -173,7 +194,11 @@ void Editor::draw_motion_preview_button(Entity e, const std::string& id, int tra
     ImGui::EndDisabled();
     at_track("insp:motion:preview:" + name, can || playing);
     if (!can && !playing)
-        tip_disabled(editing ? "Pick a preset for this transition first." : "The game is running: Stop it to preview.");
+        tip_disabled((!editing ? std::string("The game is running: Stop it to preview.")
+                      : presetSet
+                          ? "The preset has no time to play: its duration and delay are 0. Set " + name + "Duration above 0."
+                          : std::string("Pick a preset for this transition first."))
+                         .c_str());
     else
         tip(playing ? "Stops the preview and puts the element back."
                     : "Plays this transition on the selected element here in the edit view (no Play). The scene is not "
@@ -187,7 +212,13 @@ void Editor::draw_motion_preview_all(Entity e, const std::string& id) {
         const bool playing = p.kind == FxPreview::Kind::Motion && p.id == id && p.transition == transition && p.all;
         const bool can = editing && !motion_targets(world(), e, transition).empty();
         const std::string name = fx_motion_transition_name(transition);
-        if (transition == 1) ImGui::SameLine();
+        if (transition == 1) {
+            // Both buttons on one line while the Inspector is wide enough for the second, else the second goes to a new line.
+            const std::string next = "Preview all leave";
+            const float need = ImGui::CalcTextSize(next.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f +
+                               ImGui::GetStyle().ItemSpacing.x;
+            if (ImGui::GetContentRegionAvail().x >= need) ImGui::SameLine();
+        }
         ImGui::BeginDisabled(!can && !playing);
         if (ImGui::SmallButton((playing ? "Stop preview##all" + name : "Preview all " + name + "##all" + name).c_str())) {
             if (playing)

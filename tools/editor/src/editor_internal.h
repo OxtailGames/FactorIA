@@ -602,6 +602,9 @@ public:
     void fx_preview_start_motion(Entity e, int transition, bool all);
     void fx_preview_start_reveal(Entity e);
     void fx_preview_tick(double dt);  // once a frame, before the engine draws
+    // Called before a command of the console, the MCP / AI dispatcher, an Inspector edit or a copy runs: stops the preview when the
+    // command is not read-only or could serialize entities (scene.*, entity.*, prefab.*), so none of them reads a preview's value.
+    void fx_preview_before_command(const std::string& name);
     void fx_preview_stop();           // puts the pose / the Text back (no-op when nothing plays)
     void draw_motion_preview_button(Entity e, const std::string& id, int transition);
     void draw_motion_preview_all(Entity e, const std::string& id);
@@ -1552,6 +1555,9 @@ public:
     // View > Viewport view (viewport_view.h): the renderer's debug view the viewport draws while the scene is edited. Saved with the layout (the
     // [FactorIAEditor][Panels] section of the ini, ViewportView=<name>), not per project: no other View toggle is saved with a project.
     DebugView viewportView_ = DebugView::None;
+    // View > Animate effects in edit view: the renderer reads SpriteFx's moving effects from the editor's own clock while the
+    // game is not playing (Renderer::set_fx_clock); the world clock, the scene and the undo history are not touched.
+    bool animateFx_ = true;
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
     // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id

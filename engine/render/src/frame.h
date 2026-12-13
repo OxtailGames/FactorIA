@@ -61,6 +61,7 @@ struct Frame {
     bool lodFollowMain = false;
     int targetW = 0, targetH = 0;
     float dt = 0;
+    float fxTime = 0;  // the clock of SpriteFx's moving effects: `time`, or Renderer::set_fx_clock when set (the editor's edit view)
     float time =
         0;  // World::time(): what a material's fa_time reads in its 2D draws, and what animates the character effects
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and

@@ -45,6 +45,7 @@ void Editor::run_console_line(const std::string& raw) {
                     }
             }
         }
+        fx_preview_stop();  // a script may read or write anything
         if (play_ == PlayState::Edit) begin_edit("console:" + std::to_string(uiFrame_));
         r = engine_->commands().call("script.eval", Json::object({{argName, code}}));
     } else {
@@ -56,6 +57,7 @@ void Editor::run_console_line(const std::string& raw) {
             FA_ERROR("console", "arguments are not valid JSON: {}", args.error().to_string());
             return;
         }
+        fx_preview_before_command(name);
         const CommandInfo* ci = engine_->commands().info(name);
         if (ci && !ci->readOnly && command_edits_scene(name, *args) && play_ == PlayState::Edit) {
             // One undo step: a Command step when the command has an inverse (undo_inverse.h), else a snapshot.

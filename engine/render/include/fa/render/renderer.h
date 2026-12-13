@@ -667,6 +667,11 @@ public:
     // May be called before init().
     void set_text_scale(float scale);
     float text_scale() const { return textScale_; }
+    // The clock of SpriteFx's moving effects (wave, wobble, glitch, hologram, wind), in seconds, for a view that does not run the
+    // game: the editor's edit view, where World::time() stands still. Negative or NaN (the default) = they read World::time() as in
+    // a game. It changes nothing but the SpriteFx clock (no simulation, no event, no saved data); reduce motion still stops them.
+    void set_fx_clock(double seconds);
+    double fx_clock() const { return fxClock_; }
     // The interface scale ui.scale (ui_rect.h): screen-space UI is laid out in UI units and drawn this many times as big.
     // The renderer only needs it to measure screen-space text at the size it is drawn (measure_text); the drawing itself
     // reads World::ui_scale(). Clamped to kMinUiScale..kMaxUiScale (NaN = 1). Set by Engine::set_ui_scale; may be called before init().
@@ -1024,6 +1029,7 @@ private:
     std::vector<std::string> fallbackFonts_;
     RichTextStyle richStyle_;
     float textScale_ = 1.0f;
+    double fxClock_ = -1.0;  // set_fx_clock
     float uiScale_ = 1.0f;
     ShaderCompiler shaderCompiler_;
 };
