@@ -865,6 +865,10 @@ Json component_to_json(const World& world, Entity e, const TypeInfo& type, bool 
             continue;
         }
         Json v = json_for_field(world, f, obj);
+        // A NumberCounter that is counting writes a half-counted number into Text.text: the file gets the final one.
+        if (!includeRuntime && f.name == "text" && type.name == "Text")
+            if (const NumberCounter* nc = world.get<NumberCounter>(e); nc && nc->counting && nc->started)
+                v = nc->finalText;
         if (!includeDefaults && v == json_for_field(world, f, def.get())) continue;
         out[f.name] = std::move(v);
     }

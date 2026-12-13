@@ -782,37 +782,51 @@ static void register_core_and_2d(TypeRegistry& r) {
             "Nothing changes without a temporal effect.")
         .range(-1, 1);
 
-    r.add<SpriteFx>("SpriteFx",
-                    "Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same "
-                    "entity: outer and inner outline, "
-                    "hit flash, shine sweep, glow, dissolve, burn and drop shadow, all in the one pass the sprite is "
-                    "drawn in (no extra draw "
-                    "call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a "
-                    "script animates it; "
-                    "an effect is active only while its amount or width is above 0 (see each field), so a fresh "
-                    "component at its defaults "
-                    "draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they "
-                    "compose in a fixed order "
-                    "(dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, "
-                    "and the shadow, glow "
-                    "and outer outline are drawn under it). The values are per entity and do not split batches: 50 "
-                    "sprites with different "
-                    "effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region "
-                    "(1 = one pixel of its "
-                    "image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), "
-                    "directions in degrees "
-                    "in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer "
-                    "effects (outlineWidth, "
-                    "glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a "
-                    "Sprite with a 9-slice, a "
-                    "mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the "
-                    "quad's edge. They also "
-                    "work with a custom sprite material (the effects run after the material's fragment()). A Tilemap "
-                    "applies the effects "
-                    "to each tile on its own (the noise of dissolve and burn differs from tile to tile). Not drawn on "
-                    "Text or UI widgets "
-                    "(part 2 of the effects family covers them).",
-                    "2D")
+    r.add<SpriteFx>(
+         "SpriteFx",
+         "Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same "
+         "entity: outer and inner outline, "
+         "hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, "
+         "pixelate, hue shift, palette swap, "
+         "hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw "
+         "call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a "
+         "script animates it; "
+         "an effect is active only while its amount or width is above 0 (see each field), so a fresh "
+         "component at its defaults "
+         "draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they "
+         "compose in a fixed order "
+         "(dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, "
+         "and the shadow, glow "
+         "and outer outline are drawn under it). The values are per entity and do not split batches: 50 "
+         "sprites with different "
+         "effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region "
+         "(1 = one pixel of its "
+         "image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), "
+         "directions in degrees "
+         "in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer "
+         "effects (outlineWidth, "
+         "glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a "
+         "Sprite with a 9-slice, a "
+         "mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the "
+         "quad's edge. They also "
+         "work with a custom sprite material (the effects run after the material's fragment()). A Tilemap "
+         "applies the effects "
+         "to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects "
+         "that move the picture "
+         "(glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the "
+         "outline, glow and shadow "
+         "follow the moved picture, and they need room around the quad like the outer effects: the "
+         "renderer widens the quad by "
+         "their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue "
+         "shift and palette swap "
+         "recolour the texture before the lights and a sprite material see it; hologram and gradient colour "
+         "the finished picture. "
+         "The clock of the moving effects is the game time (the scene's `time`); with the game feel's "
+         "reduceMotion on, glitch is off, "
+         "hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 "
+         "shape). Not drawn on "
+         "Text or UI widgets yet.",
+         "2D")
         .field("outlineWidth", &SpriteFx::outlineWidth,
                "Outer outline: width in texture pixels of a line drawn around the silhouette of the picture (where its "
                "alpha is "
@@ -866,7 +880,8 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("dissolveAmount", &SpriteFx::dissolveAmount,
                "Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the "
                "order of a "
-               "fixed noise pattern that follows the sprite (same every frame and on every machine). The outline, glow "
+               "fixed noise pattern that follows the sprite (the same every frame, practically the same on every "
+               "machine). The outline, glow "
                "and "
                "shadow fade out with it.")
         .range(0, 1)
@@ -911,7 +926,119 @@ static void register_core_and_2d(TypeRegistry& r) {
                "+y up), so the default [2, -2] drops it down and to the right. At most 64 on each axis.")
         .field("shadowSoftness", &SpriteFx::shadowSoftness,
                "Drop shadow: how far its edge is blurred, in texture pixels (0 = sharp). At most 16.")
-        .range(0, 16);
+        .range(0, 16)
+        .field("glitchAmount", &SpriteFx::glitchAmount,
+               "Glitch: the share of the horizontal bands of the picture that jump sideways at any moment, 0 (off) to "
+               "1 (all of them). Which bands tear and how far is a hash of the band and of the step of the clock, so "
+               "it is the same on every machine and changes glitchSpeed times a second. Off while the game feel's "
+               "reduceMotion is on. Needs the margin around the quad.")
+        .range(0, 1)
+        .field("glitchShift", &SpriteFx::glitchShift,
+               "Glitch: the farthest a band jumps, in texture pixels (to the left or to the right). At most 64.")
+        .range(0, 64)
+        .field("glitchBandHeight", &SpriteFx::glitchBandHeight,
+               "Glitch: height of one band in texture pixels (1 = every row on its own, 16 = coarse blocks). At least "
+               "1.")
+        .range(1, 64)
+        .field("glitchSpeed", &SpriteFx::glitchSpeed,
+               "Glitch: how many times a second the pattern of torn bands changes (a step, not a slide). 0 holds the "
+               "first pattern.")
+        .range(0, 60)
+        .field("colorSplitAmount", &SpriteFx::colorSplitAmount,
+               "Colour split (chromatic aberration): the red channel of the picture is shifted this many texture "
+               "pixels towards colorSplitAngle and the blue channel the same distance the other way, so edges show a "
+               "red and a blue fringe. 0 = off. At most 16. Needs the margin around the quad.")
+        .range(0, 16)
+        .field("colorSplitAngle", &SpriteFx::colorSplitAngle,
+               "Colour split: direction of the red fringe in degrees in the sprite's own axes (0 = to the right, 90 = "
+               "up).")
+        .field("waveAmplitude", &SpriteFx::waveAmplitude,
+               "Wave: [x, y] in texture pixels. x moves each row of the picture sideways by a sine of its height (a "
+               "heat haze, water ripples), y moves each column up and down by a sine of its position along the "
+               "picture. [0, 0] = off. At most 64 on each axis. Needs the margin around the quad.")
+        .field("waveLength", &SpriteFx::waveLength,
+               "Wave: the distance of one full ripple, in texture pixels. At least 2.")
+        .range(2, 256)
+        .field("waveSpeed", &SpriteFx::waveSpeed,
+               "Wave: how many ripples pass a point of the picture per second (negative runs the other way). Stands "
+               "still while reduceMotion is on.")
+        .range(-20, 20)
+        .field("wobbleAmount", &SpriteFx::wobbleAmount,
+               "Wobble: how much the picture squashes and stretches like jelly, as a fraction of its size (0.2 = it "
+               "gets 20 % wider while 20 % lower, then the other way). 0 = off. At most 0.5. Stands still (undeformed) "
+               "while reduceMotion is on. Needs the margin around the quad.")
+        .range(0, 0.5)
+        .field("wobbleSpeed", &SpriteFx::wobbleSpeed, "Wobble: full squash-and-stretch cycles per second.")
+        .range(0, 20)
+        .field("pixelateSize", &SpriteFx::pixelateSize,
+               "Pixelate: the picture is read in square blocks of this many texture pixels (whole blocks from its "
+               "lower-left corner of the region). Active above 1; 0 or 1 = off. At most 64.")
+        .range(0, 64)
+        .field("hueShift", &SpriteFx::hueShift,
+               "Hue shift: turns every colour of the texture round the colour wheel by this many degrees (180 = "
+               "opposite hue, grey stays grey, brightness is kept). 0 = off. Applied to the texture before the lights "
+               "and the sprite material.")
+        .field("paletteAmount", &SpriteFx::paletteAmount,
+               "Palette swap: how far the colours named in the pairs below are replaced, 0 (off) to 1 (fully). The "
+               "texture's colours are compared in sRGB with the From colours of up to four pairs (paletteFrom0 -> "
+               "paletteTo0 ... paletteFrom3 -> paletteTo3); every pair whose From has alpha above 0 is used. Applied "
+               "to the texture before the lights and the sprite material.")
+        .range(0, 1)
+        .field("paletteTolerance", &SpriteFx::paletteTolerance,
+               "Palette swap: how far a colour may be from a From colour and still be swapped, as the distance of the "
+               "two in sRGB (0 to 1; the swap is complete up to half of it and fades out at it). At least 0.01, so an "
+               "exact colour of 8-bit art always matches.")
+        .range(0, 1)
+        .field("paletteFrom0", &SpriteFx::paletteFrom0,
+               "Palette swap, pair 0: the colour to find in the texture (sRGB). Alpha 0 (default) = this pair is "
+               "unused.")
+        .field("paletteTo0", &SpriteFx::paletteTo0,
+               "Palette swap, pair 0: the colour that replaces it; its alpha is how strongly (1 = fully).")
+        .field("paletteFrom1", &SpriteFx::paletteFrom1, "Palette swap, pair 1: the colour to find. Alpha 0 = unused.")
+        .field("paletteTo1", &SpriteFx::paletteTo1, "Palette swap, pair 1: the colour that replaces it.")
+        .field("paletteFrom2", &SpriteFx::paletteFrom2, "Palette swap, pair 2: the colour to find. Alpha 0 = unused.")
+        .field("paletteTo2", &SpriteFx::paletteTo2, "Palette swap, pair 2: the colour that replaces it.")
+        .field("paletteFrom3", &SpriteFx::paletteFrom3, "Palette swap, pair 3: the colour to find. Alpha 0 = unused.")
+        .field("paletteTo3", &SpriteFx::paletteTo3, "Palette swap, pair 3: the colour that replaces it.")
+        .field("hologramAmount", &SpriteFx::hologramAmount,
+               "Hologram: how far the picture turns into a projection, 0 (off) to 1 (fully): its colours become "
+               "hologramColor shaded by the brightness of the picture, dark scanlines run across it, and it flickers.")
+        .range(0, 1)
+        .field("hologramColor", &SpriteFx::hologramColor, "Hologram: tint of the projection (alpha is ignored).")
+        .field("hologramLineSize", &SpriteFx::hologramLineSize,
+               "Hologram: distance between two scanlines in texture pixels (half of it is dark). At least 1.")
+        .range(1, 64)
+        .field("hologramFlicker", &SpriteFx::hologramFlicker,
+               "Hologram: how much the brightness jumps from step to step (about 24 times a second), 0 (steady) to 1. "
+               "Off while reduceMotion is on.")
+        .range(0, 1)
+        .field("hologramScroll", &SpriteFx::hologramScroll,
+               "Hologram: how many scanline distances the lines crawl per second (negative: the other way). Stops "
+               "while reduceMotion is on.")
+        .range(-20, 20)
+        .field("gradientAmount", &SpriteFx::gradientAmount,
+               "Gradient fill: how far the colour of the picture moves towards the gradient, 0 (off) to 1 (the picture "
+               "is the gradient; its alpha is kept).")
+        .range(0, 1)
+        .field("gradientColorA", &SpriteFx::gradientColorA,
+               "Gradient fill: the colour at the start of the gradient (alpha is ignored).")
+        .field("gradientColorB", &SpriteFx::gradientColorB,
+               "Gradient fill: the colour at the end of the gradient (alpha is ignored).")
+        .field("gradientAngle", &SpriteFx::gradientAngle,
+               "Gradient fill: direction from colour A to colour B across the picture, in degrees in the sprite's own "
+               "axes (90 = A at the bottom, B at the top; 0 = A on the left).")
+        .field("windStrength", &SpriteFx::windStrength,
+               "Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the "
+               "bend grows with the square of the height over the base of the picture (the bottom of the region "
+               "stays put). The phase follows the world x of the pixel, so a row of plants sways as a wave. 0 and "
+               "windLean 0 = off. At most 64. Needs the margin around the quad.")
+        .range(-64, 64)
+        .field("windSpeed", &SpriteFx::windSpeed, "Wind sway: sways per second. Stands still while reduceMotion is on.")
+        .range(0, 20)
+        .field("windLean", &SpriteFx::windLean,
+               "Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the "
+               "sway; it stays while reduceMotion is on.")
+        .range(-64, 64);
 
     r.add<Tint>(
          "Tint",
@@ -4544,6 +4671,86 @@ static void register_audio_to_ui(TypeRegistry& r) {
                    "to play "
                    "the leave transition, then onLeave happens. It goes back to false when the leave ends. Not saved.")
             .runtime_only();
+    }
+    {
+        auto meter = r.add<UiMeter>(
+            "UiMeter",
+            "A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game "
+            "needs no tween code (docs/UI.md, \"Meters\"). Set `value` between `min` and `max` (a script writes "
+            "`meter.value = hp`). When the value DROPS the fill snaps to the new value and the lost part stays as a "
+            "trail segment in `trailColor`, which waits `trailDelay` seconds and then shrinks at `trailSpeed` "
+            "(fraction "
+            "of the bar per second) until it is gone. When the value RISES the fill stays and the gained part shows at "
+            "once in `gainColor`; after `trailDelay` the fill grows over it at `trailSpeed`. With the player's "
+            "reduce-motion setting on, the segment shows the change for `trailDelay` seconds and then ends at once "
+            "(it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. "
+            "The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored "
+            "fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it "
+            "takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It "
+            "animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same "
+            "picture). A non-finite `value` draws an empty bar. Default size 240 x 24.",
+            "UI");
+        ui_box_fields(meter)
+            .field("value", &UiMeter::value,
+                   "The amount the bar shows, between `min` and `max` (clamped). NaN counts as `min`.")
+            .field("min", &UiMeter::min, "The value of an empty bar.")
+            .field("max", &UiMeter::max, "The value of a full bar. A `max` that is not above `min` draws an empty bar.")
+            .field("fillColor", &UiMeter::fillColor, "Colour of the solid fill.")
+            .field("trailColor", &UiMeter::trailColor,
+                   "Colour of the trail segment: the part of the bar that was just lost.")
+            .field("gainColor", &UiMeter::gainColor,
+                   "Colour of the gain segment: the part that was just gained and that the fill has not reached yet.")
+            .field("trailDelay", &UiMeter::trailDelay,
+                   "Seconds the trail or gain segment waits after a change before it starts to move. With reduce "
+                   "motion on it is how long the segment shows before it ends at once.")
+            .range(0.0f, 60.0f)
+            .field("trailSpeed", &UiMeter::trailSpeed,
+                   "How fast the segment moves once it starts, as a fraction of the whole bar per second (0.5 = a "
+                   "full bar in 2 s). 0 = it ends at once after the delay.")
+            .range(0.0f, 100.0f)
+            .enum_field("direction", &UiMeter::direction, {"leftToRight", "rightToLeft", "bottomToTop", "topToBottom"},
+                        "Where the bar grows from: leftToRight: the fill starts at the left edge; rightToLeft: at the "
+                        "right; bottomToTop: at the bottom; topToBottom: at the top. A right-to-left language mirrors "
+                        "leftToRight and rightToLeft like every widget (UiBox.mirror).")
+            .field("segments", &UiMeter::segments,
+                   "More than 1: tick marks in `segmentColor` divide the bar into this many equal parts (a 10-heart "
+                   "bar uses 10). 0 or 1 = none.")
+            .range(0, 256)
+            .field("segmentColor", &UiMeter::segmentColor, "Colour of the tick marks of `segments`.")
+            .field("padding", &UiMeter::padding, "UI units between the edge of the box and the bar.")
+            .range(0.0f, 1000.0f);
+    }
+    {
+        auto counter = r.add<NumberCounter>(
+            "NumberCounter",
+            "Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and "
+            "the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real "
+            "time, also at time.scale 0), from the number it showed "
+            "to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a "
+            "scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the "
+            "middle of a count restarts from the number shown. It works on a screen-space Text and on a "
+            "world-space one (it needs no canvas). With the player's reduce-motion setting on the number jumps to "
+            "`value`. A Text with a `key` has its text overwritten by the translation: do not combine them. A scene "
+            "saved mid-count holds the final formatted text, never a half-counted number (docs/UI.md, \"Counting "
+            "numbers\").",
+            "UI");
+        counter
+            .field("value", &NumberCounter::value,
+                   "The target number the Text counts to (a float: whole numbers are exact up to 16,777,216).")
+            .field("duration", &NumberCounter::duration, "Seconds a count takes. 0 = the number jumps to `value`.")
+            .range(0.0f, 600.0f)
+            .field("easing", &NumberCounter::easing,
+                   "A tween easing name (\"linear\", \"quadOut\", \"cubicInOut\"...; docs/ANIMATION.md). An "
+                   "unknown name logs one warning and counts linearly.")
+            .field("decimals", &NumberCounter::decimals, "Digits after the decimal point, 0..9.")
+            .range(0, 9)
+            .field("prefix", &NumberCounter::prefix, "Text written before the number, e.g. \"$\".")
+            .field("suffix", &NumberCounter::suffix, "Text written after the number, e.g. \" pts\".")
+            .field(
+                "thousandsSeparator", &NumberCounter::thousandsSeparator,
+                "true: the number is written in the current language's format (grouped digits and that "
+                "language's decimal separator: 12,345.5 in English, 12.345,5 in Spanish; docs/LOCALIZATION.md). "
+                "false: plain digits with a \".\" decimal point (12345.5). Neither depends on the machine's locale.");
     }
     {
         auto field = r.add<TextField>(

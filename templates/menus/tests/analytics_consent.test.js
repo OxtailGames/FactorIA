@@ -5,6 +5,7 @@
 import { test, expect, game } from "factoria:test";
 import { world, ui, storage, analytics } from "factoria";
 import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none"; // this test presses and clicks at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 import { openAnalyticsConsent } from "../scripts/ui/analytics_consent.js";
 
 const pad = game.gamepad(0);

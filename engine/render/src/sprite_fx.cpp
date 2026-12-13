@@ -3,7 +3,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "render_internal.h"
+
 namespace fa::render {
+
+// The table is the same kind of image as the skin palettes (Gpu::write_palette_image): one width.
+static_assert(kSpriteFxWidth == kPrevPaletteWidth, "the SpriteFx table has the palette image's width");
 
 namespace {
 
@@ -19,6 +24,29 @@ void put(std::vector<float>& out, float a, float b, float c, float d) {
 }
 void put_rgba(std::vector<float>& out, const Color& c, float a) { put(out, c.r, c.g, c.b, a); }
 
+float clamp_to(float v, float lo, float hi) { return std::clamp(finite_or(v, 0.0f), lo, hi); }
+constexpr float kPi = 3.14159265358979f;
+
+// The rings the shader walks for a width: one up to 1.5 pixels (its 8 neighbours at the width), two up to 3, then three. A loop bound the
+// table carries, so nothing unrolls it.
+float rings_of(float width) { return width <= 1.5f ? 1.0f : width <= 3.0f ? 2.0f : 3.0f; }
+// The glow's rings: a ring about every 1.5 pixels of radius, at least 2 and at most 6.
+float glow_rings_of(float radius) { return std::clamp(std::ceil(radius / 1.5f), 2.0f, 6.0f); }
+
+// How many pairs of the palette swap are in use: the pairs whose From and To have alpha (an unused slot has alpha 0).
+int palette_pairs(const SpriteFx& fx, const Color* from[], const Color* to[]) {
+    const Color* f[4] = {&fx.paletteFrom0, &fx.paletteFrom1, &fx.paletteFrom2, &fx.paletteFrom3};
+    const Color* t[4] = {&fx.paletteTo0, &fx.paletteTo1, &fx.paletteTo2, &fx.paletteTo3};
+    int n = 0;
+    for (int i = 0; i < kSpriteFxMaxPalettePairs; ++i) {
+        if (alpha_of(*f[i]) <= 0.0f || alpha_of(*t[i]) <= 0.0f) continue;
+        if (from) from[n] = f[i];
+        if (to) to[n] = t[i];
+        ++n;
+    }
+    return n;
+}
+
 // A direction in degrees in the sprite's own axes (x right, y up) as a unit vector in the uv axes of the picture: v runs down, and
 // a flipped sprite has its uv rectangle reversed.
 void uv_direction(float degrees, bool flipX, bool flipY, float& du, float& dv) {
@@ -29,7 +57,7 @@ void uv_direction(float degrees, bool flipX, bool flipY, float& du, float& dv) {
 
 }  // namespace
 
-int sprite_fx_mask(const SpriteFx& fx) {
+int sprite_fx_mask(const SpriteFx& fx, bool reduceMotion) {
     int mask = 0;
     if (px_of(fx.outlineWidth) > 0.0f && alpha_of(fx.outlineColor) > 0.0f) mask |= kSfxOutline;
     if (px_of(fx.innerOutlineWidth) > 0.0f && alpha_of(fx.innerOutlineColor) > 0.0f) mask |= kSfxInnerOutline;
@@ -42,11 +70,24 @@ int sprite_fx_mask(const SpriteFx& fx) {
     if (finite_or(fx.dissolveAmount, 0.0f) > 0.0f) mask |= kSfxDissolve;
     if (finite_or(fx.burnAmount, 0.0f) > 0.0f) mask |= kSfxBurn;
     if (alpha_of(fx.shadowColor) > 0.0f) mask |= kSfxShadow;
+    // Part 2. The glitch is a flashing effect: with reduce motion it is not drawn at all.
+    if (!reduceMotion && finite_or(fx.glitchAmount, 0.0f) > 0.0f && px_of(fx.glitchShift) > 0.0f) mask |= kSfxGlitch;
+    if (px_of(fx.colorSplitAmount) > 0.0f) mask |= kSfxColorSplit;
+    if (std::fabs(finite_or(fx.waveAmplitude.x, 0.0f)) > 0.0f || std::fabs(finite_or(fx.waveAmplitude.y, 0.0f)) > 0.0f)
+        mask |= kSfxWave;
+    if (finite_or(fx.wobbleAmount, 0.0f) > 0.0f) mask |= kSfxWobble;
+    if (finite_or(fx.pixelateSize, 0.0f) > 1.0f) mask |= kSfxPixelate;
+    if (std::fabs(std::fmod(finite_or(fx.hueShift, 0.0f), 360.0f)) > 0.01f) mask |= kSfxHue;
+    if (finite_or(fx.paletteAmount, 0.0f) > 0.0f && palette_pairs(fx, nullptr, nullptr) > 0) mask |= kSfxPalette;
+    if (finite_or(fx.hologramAmount, 0.0f) > 0.0f) mask |= kSfxHologram;
+    if (finite_or(fx.gradientAmount, 0.0f) > 0.0f) mask |= kSfxGradient;
+    if (std::fabs(finite_or(fx.windStrength, 0.0f)) > 0.0f || std::fabs(finite_or(fx.windLean, 0.0f)) > 0.0f)
+        mask |= kSfxWind;
     return mask;
 }
 
-float sprite_fx_margin_px(const SpriteFx& fx) {
-    const int mask = sprite_fx_mask(fx);
+float sprite_fx_margin_px(const SpriteFx& fx, float frameW, float frameH, bool reduceMotion) {
+    const int mask = sprite_fx_mask(fx, reduceMotion);
     float reach = 0.0f;
     if (mask & kSfxOutline) reach = std::max(reach, px_of(fx.outlineWidth));
     if (mask & kSfxGlow) reach = std::max(reach, px_of(fx.glowRadius));
@@ -56,29 +97,50 @@ float sprite_fx_margin_px(const SpriteFx& fx) {
         reach = std::max(reach, std::max(std::fabs(ox), std::fabs(oy)) +
                                     std::clamp(finite_or(fx.shadowSoftness, 0.0f), 0.0f, 16.0f));
     }
-    return reach > 0.0f ? std::ceil(reach) + 1.0f : 0.0f;
+    // The effects that move the picture: each moves a pixel by at most its amplitude (the wind and the wave in one direction each), and
+    // they add up, so the outer effects reach that much farther.
+    float warp = 0.0f;
+    if (mask & kSfxGlitch) warp += px_of(fx.glitchShift);
+    if (mask & kSfxColorSplit) warp += px_of(fx.colorSplitAmount);
+    if (mask & kSfxWave)
+        warp += std::max(px_of(std::fabs(finite_or(fx.waveAmplitude.x, 0.0f))),
+                         px_of(std::fabs(finite_or(fx.waveAmplitude.y, 0.0f))));
+    if (mask & kSfxWind)
+        warp += std::min(kSpriteFxMaxPixels, px_of(std::fabs(finite_or(fx.windStrength, 0.0f))) +
+                                                 px_of(std::fabs(finite_or(fx.windLean, 0.0f))));
+    if (mask & kSfxWobble) {
+        // The picture grows by 1 / (1 - amount) at the most, about its centre.
+        const float a = std::clamp(finite_or(fx.wobbleAmount, 0.0f), 0.0f, 0.5f);
+        const float half = 0.5f * std::max(std::max(finite_or(frameW, 0.0f), finite_or(frameH, 0.0f)), 0.0f);
+        warp += half * (1.0f / (1.0f - a) - 1.0f);
+    }
+    reach += warp;
+    return reach > 0.0f ? std::min(std::ceil(reach) + 1.0f, kSpriteFxMaxMargin) : 0.0f;
 }
 
 int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<float>& out) {
-    const int mask = sprite_fx_mask(fx);
+    const int mask = sprite_fx_mask(fx, fr.reduceMotion);
     if (mask == 0) return 0;
     const std::size_t first = out.size();
     out.reserve(first + std::size_t(kSpriteFxMaxTexels) * 4);
     const float noise = std::clamp(finite_or(fx.noiseScale, 4.0f), 0.5f, kSpriteFxMaxPixels);
-    put(out, float(mask), fr.grid ? 1.0f : 0.0f, noise, 0.0f);
+    // The clock of the moving effects: the game time, or 0 with reduce motion (they stand at the pose of time 0).
+    put(out, float(mask), fr.grid ? 1.0f : 0.0f, noise,
+        fr.reduceMotion ? 0.0f : std::max(finite_or(fr.time, 0.0f), 0.0f));
     if (fr.grid)
         put(out, fr.origin[0], fr.origin[1], fr.stride[0], fr.stride[1]);
     else
         put(out, std::min(fr.lo[0], fr.hi[0]), std::min(fr.lo[1], fr.hi[1]), std::max(fr.lo[0], fr.hi[0]),
             std::max(fr.lo[1], fr.hi[1]));
-    put(out, std::max(std::fabs(fr.uvPerPx[0]), 1e-9f), std::max(std::fabs(fr.uvPerPx[1]), 1e-9f), fr.size[0], fr.size[1]);
+    put(out, std::max(std::fabs(fr.uvPerPx[0]), 1e-9f), std::max(std::fabs(fr.uvPerPx[1]), 1e-9f), fr.size[0],
+        fr.size[1]);
     if (mask & kSfxOutline) {
         put_rgba(out, fx.outlineColor, alpha_of(fx.outlineColor));
-        put(out, px_of(fx.outlineWidth), 0, 0, 0);
+        put(out, px_of(fx.outlineWidth), rings_of(px_of(fx.outlineWidth)), 0, 0);
     }
     if (mask & kSfxInnerOutline) {
         put_rgba(out, fx.innerOutlineColor, alpha_of(fx.innerOutlineColor));
-        put(out, px_of(fx.innerOutlineWidth), 0, 0, 0);
+        put(out, px_of(fx.innerOutlineWidth), rings_of(px_of(fx.innerOutlineWidth)), 0, 0);
     }
     if (mask & kSfxFlash) put_rgba(out, fx.flashColor, std::clamp(fx.flashAmount, 0.0f, 1.0f));
     if (mask & kSfxShine) {
@@ -89,7 +151,7 @@ int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<floa
     }
     if (mask & kSfxGlow) {
         put_rgba(out, fx.glowColor, std::clamp(fx.glowAmount, 0.0f, 1.0f) * alpha_of(fx.glowColor));
-        put(out, px_of(fx.glowRadius), 0, 0, 0);
+        put(out, px_of(fx.glowRadius), glow_rings_of(px_of(fx.glowRadius)), 0, 0);
     }
     if (mask & kSfxDissolve) {
         put_rgba(out, fx.dissolveEdgeColor, std::clamp(fx.dissolveAmount, 0.0f, 1.0f));
@@ -107,8 +169,60 @@ int pack_sprite_fx(const SpriteFx& fx, const SpriteFxFrame& fr, std::vector<floa
                     oy = std::clamp(finite_or(fx.shadowOffset.y, 0.0f), -kSpriteFxMaxPixels, kSpriteFxMaxPixels);
         put_rgba(out, fx.shadowColor, alpha_of(fx.shadowColor));
         // A shadow 2 pixels to the right and 2 down is +2 along u (not flipped) and +2 along v (v runs down).
-        put(out, ox * (fr.flipX ? -1.0f : 1.0f), -oy * (fr.flipY ? -1.0f : 1.0f),
-            std::clamp(finite_or(fx.shadowSoftness, 0.0f), 0.0f, 16.0f), 0);
+        const float soft = std::clamp(finite_or(fx.shadowSoftness, 0.0f), 0.0f, 16.0f);
+        put(out, ox * (fr.flipX ? -1.0f : 1.0f), -oy * (fr.flipY ? -1.0f : 1.0f), soft, soft > 0.0f ? 8.0f : 0.0f);
+    }
+    // ---- part 2, in bit order
+    if (mask & kSfxGlitch)
+        put(out, std::clamp(fx.glitchAmount, 0.0f, 1.0f), clamp_to(fx.glitchBandHeight, 1.0f, kSpriteFxMaxPixels),
+            px_of(fx.glitchShift), clamp_to(fx.glitchSpeed, 0.0f, 60.0f));
+    if (mask & kSfxColorSplit) {
+        float du, dv;
+        uv_direction(fx.colorSplitAngle, fr.flipX, fr.flipY, du, dv);
+        const float d = px_of(fx.colorSplitAmount);
+        put(out, du * d, dv * d, 0, 0);
+    }
+    if (mask & kSfxWave)
+        put(out, clamp_to(fx.waveAmplitude.x, -kSpriteFxMaxPixels, kSpriteFxMaxPixels),
+            clamp_to(fx.waveAmplitude.y, -kSpriteFxMaxPixels, kSpriteFxMaxPixels),
+            clamp_to(fx.waveLength, 2.0f, 256.0f), clamp_to(fx.waveSpeed, -20.0f, 20.0f));
+    if (mask & kSfxWobble) put(out, clamp_to(fx.wobbleAmount, 0.0f, 0.5f), clamp_to(fx.wobbleSpeed, 0.0f, 20.0f), 0, 0);
+    if (mask & kSfxPixelate) put(out, clamp_to(fx.pixelateSize, 1.0f, kSpriteFxMaxPixels), 0, 0, 0);
+    if (mask & kSfxHue) {
+        const float rad = std::fmod(finite_or(fx.hueShift, 0.0f), 360.0f) * kPi / 180.0f;
+        put(out, std::cos(rad), std::sin(rad), 0, 0);
+    }
+    if (mask & kSfxPalette) {
+        const Color* from[kSpriteFxMaxPalettePairs];
+        const Color* to[kSpriteFxMaxPalettePairs];
+        const int n = palette_pairs(fx, from, to);
+        put(out, std::clamp(finite_or(fx.paletteAmount, 0.0f), 0.0f, 1.0f),
+            std::max(clamp_to(fx.paletteTolerance, 0.0f, 1.0f), 0.01f), float(n), 0);
+        for (int i = 0; i < n; ++i) {
+            put(out, from[i]->r, from[i]->g, from[i]->b, 0);
+            put(out, to[i]->r, to[i]->g, to[i]->b, alpha_of(*to[i]));
+        }
+    }
+    if (mask & kSfxHologram) {
+        put_rgba(out, fx.hologramColor, std::clamp(fx.hologramAmount, 0.0f, 1.0f));
+        // Reduce motion: no flicker and the lines do not crawl.
+        put(out, clamp_to(fx.hologramLineSize, 1.0f, kSpriteFxMaxPixels),
+            fr.reduceMotion ? 0.0f : std::clamp(finite_or(fx.hologramFlicker, 0.0f), 0.0f, 1.0f),
+            fr.reduceMotion ? 0.0f : clamp_to(fx.hologramScroll, -20.0f, 20.0f), 0);
+    }
+    if (mask & kSfxGradient) {
+        float du, dv;
+        uv_direction(fx.gradientAngle, fr.flipX, fr.flipY, du, dv);
+        put_rgba(out, fx.gradientColorA, std::clamp(fx.gradientAmount, 0.0f, 1.0f));
+        put(out, fx.gradientColorB.r, fx.gradientColorB.g, fx.gradientColorB.b, std::atan2(dv, du));
+    }
+    if (mask & kSfxWind) {
+        // The picture moves along +u by `strength` at the top; a flipped sprite has its u reversed. Its top is where v is lowest, unless
+        // flipped upside down.
+        const float su = fr.flipX ? -1.0f : 1.0f;
+        put(out, clamp_to(fx.windStrength, -kSpriteFxMaxPixels, kSpriteFxMaxPixels) * su,
+            clamp_to(fx.windSpeed, 0.0f, 20.0f), clamp_to(fx.windLean, -kSpriteFxMaxPixels, kSpriteFxMaxPixels) * su,
+            fr.flipY ? 0.0f : 1.0f);
     }
     return int((out.size() - first) / 4);
 }

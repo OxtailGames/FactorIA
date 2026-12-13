@@ -1721,6 +1721,9 @@ void RendererTestAccess::force_no_palette_sampling(Renderer& r, bool on) {
 void RendererTestAccess::set_palette_row_cap(Renderer& r, int rows) {
     if (r.impl_) r.impl_->paletteRowCap = rows;
 }
+void RendererTestAccess::reset_sprite_fx_warning(Renderer& r) {
+    if (r.impl_) r.impl_->warnedSpriteFx = false;
+}
 void RendererTestAccess::reset_morph_warnings(Renderer& r) {
     if (r.impl_) r.impl_->warnedMorph = r.impl_->warnedMorphPrev = r.impl_->warnedMorphMaterial = false;
 }

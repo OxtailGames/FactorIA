@@ -432,6 +432,8 @@ TEST_CASE("project.add_menu_kit: the Controls tab lists the game's own actions a
     add(dir, {"main-menu"});
     write_text(stdfs::path(dir) / "tests" / "controls.test.js", R"(import { test, expect, game } from "factoria:test";
 import { ui, input, storage, scene } from "factoria";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none";
 const pad = game.gamepad(0);
 test("the Controls tab lists the game's actions, not the ui_* ones, and rebinds them", () => {
   scene.load("scenes/menu.scene.json");
@@ -473,6 +475,8 @@ test("the Controls tab lists the game's actions, not the ui_* ones, and rebinds 
     write_text(prefab, options.dump(2));
     write_text(stdfs::path(dir2) / "tests" / "controls.test.js", R"(import { test, expect, game } from "factoria:test";
 import { scene } from "factoria";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none";
 const pad = game.gamepad(0);
 test("Options.actions picks and orders the rows", () => {
   scene.load("scenes/menu.scene.json");

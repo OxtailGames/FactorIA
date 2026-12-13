@@ -139,8 +139,8 @@ std::string global_reason(const World& w, Entity root, const Json& entry) {
             reason = "it has an AudioListener or a MusicPlayer";
         else if (w.has<StreamedWorld>(e) || w.has<StreamingAnchor>(e))
             reason = "it has a StreamedWorld or a StreamingAnchor";
-        else if (has_any<Panel, Button, Toggle, Slider, TextField, ScrollList, TouchStick, TouchButton, Captions,
-                         Chart>(w, e))
+        else if (has_any<Panel, Button, Toggle, Slider, TextField, ScrollList, TouchStick, TouchButton, Captions, Chart,
+                         UiMeter>(w, e))
             reason = "it is user interface (screen space)";
         else if (const Light* l = w.get<Light>(e); l && l->type == LightType::Directional)
             reason = "it is a directional light (a sun has no place)";

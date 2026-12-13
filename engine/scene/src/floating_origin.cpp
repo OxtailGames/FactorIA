@@ -12,7 +12,8 @@ namespace fa {
 bool follows_floating_origin(const World& world, Entity e) {
     if (world.has<Panel>(e) || world.has<Button>(e) || world.has<Toggle>(e) || world.has<Slider>(e) ||
         world.has<TextField>(e) || world.has<ScrollList>(e) || world.has<TouchStick>(e) || world.has<TouchButton>(e) ||
-        world.has<Captions>(e) || world.has<Video>(e) || world.has<Chart>(e) || world.has<CameraView>(e))
+        world.has<Captions>(e) || world.has<Video>(e) || world.has<Chart>(e) || world.has<CameraView>(e) ||
+        world.has<UiMeter>(e))
         return false;
     if (const Sprite* s = world.get<Sprite>(e))
         if (s->space == RenderSpace::Screen) return false;

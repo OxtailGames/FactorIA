@@ -7343,7 +7343,7 @@ declare module "factoria" {
     reactive: number;
   }
   /**
-   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn and drop shadow, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). Not drawn on Text or UI widgets (part 2 of the effects family covers them).
+   * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape). Not drawn on Text or UI widgets yet.
    * 
    * Category: 2D
    * @since unreleased
@@ -7420,7 +7420,7 @@ declare module "factoria" {
      */
     glowRadius: number;
     /**
-     * Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the order of a fixed noise pattern that follows the sprite (same every frame and on every machine). The outline, glow and shadow fade out with it.
+     * Dissolve: how much of the picture has disappeared, 0 (all there) to 1 (gone). The pixels vanish in the order of a fixed noise pattern that follows the sprite (the same every frame, practically the same on every machine). The outline, glow and shadow fade out with it.
      * @since unreleased
      */
     dissolveAmount: number;
@@ -7484,6 +7484,193 @@ declare module "factoria" {
      * @since unreleased
      */
     shadowSoftness: number;
+    /**
+     * Glitch: the share of the horizontal bands of the picture that jump sideways at any moment, 0 (off) to 1 (all of them). Which bands tear and how far is a hash of the band and of the step of the clock, so it is the same on every machine and changes glitchSpeed times a second. Off while the game feel's reduceMotion is on. Needs the margin around the quad.
+     * @since unreleased
+     */
+    glitchAmount: number;
+    /**
+     * Glitch: the farthest a band jumps, in texture pixels (to the left or to the right). At most 64.
+     * @since unreleased
+     */
+    glitchShift: number;
+    /**
+     * Glitch: height of one band in texture pixels (1 = every row on its own, 16 = coarse blocks). At least 1.
+     * @since unreleased
+     */
+    glitchBandHeight: number;
+    /**
+     * Glitch: how many times a second the pattern of torn bands changes (a step, not a slide). 0 holds the first pattern.
+     * @since unreleased
+     */
+    glitchSpeed: number;
+    /**
+     * Colour split (chromatic aberration): the red channel of the picture is shifted this many texture pixels towards colorSplitAngle and the blue channel the same distance the other way, so edges show a red and a blue fringe. 0 = off. At most 16. Needs the margin around the quad.
+     * @since unreleased
+     */
+    colorSplitAmount: number;
+    /**
+     * Colour split: direction of the red fringe in degrees in the sprite's own axes (0 = to the right, 90 = up).
+     * @since unreleased
+     */
+    colorSplitAngle: number;
+    /**
+     * Wave: [x, y] in texture pixels. x moves each row of the picture sideways by a sine of its height (a heat haze, water ripples), y moves each column up and down by a sine of its position along the picture. [0, 0] = off. At most 64 on each axis. Needs the margin around the quad.
+     * @since unreleased
+     */
+    get waveAmplitude(): Vec2;
+    set waveAmplitude(value: Vec2Like);
+    /**
+     * Wave: the distance of one full ripple, in texture pixels. At least 2.
+     * @since unreleased
+     */
+    waveLength: number;
+    /**
+     * Wave: how many ripples pass a point of the picture per second (negative runs the other way). Stands still while reduceMotion is on.
+     * @since unreleased
+     */
+    waveSpeed: number;
+    /**
+     * Wobble: how much the picture squashes and stretches like jelly, as a fraction of its size (0.2 = it gets 20 % wider while 20 % lower, then the other way). 0 = off. At most 0.5. Stands still (undeformed) while reduceMotion is on. Needs the margin around the quad.
+     * @since unreleased
+     */
+    wobbleAmount: number;
+    /**
+     * Wobble: full squash-and-stretch cycles per second.
+     * @since unreleased
+     */
+    wobbleSpeed: number;
+    /**
+     * Pixelate: the picture is read in square blocks of this many texture pixels (whole blocks from its lower-left corner of the region). Active above 1; 0 or 1 = off. At most 64.
+     * @since unreleased
+     */
+    pixelateSize: number;
+    /**
+     * Hue shift: turns every colour of the texture round the colour wheel by this many degrees (180 = opposite hue, grey stays grey, brightness is kept). 0 = off. Applied to the texture before the lights and the sprite material.
+     * @since unreleased
+     */
+    hueShift: number;
+    /**
+     * Palette swap: how far the colours named in the pairs below are replaced, 0 (off) to 1 (fully). The texture's colours are compared in sRGB with the From colours of up to four pairs (paletteFrom0 -> paletteTo0 ... paletteFrom3 -> paletteTo3); every pair whose From has alpha above 0 is used. Applied to the texture before the lights and the sprite material.
+     * @since unreleased
+     */
+    paletteAmount: number;
+    /**
+     * Palette swap: how far a colour may be from a From colour and still be swapped, as the distance of the two in sRGB (0 to 1; the swap is complete up to half of it and fades out at it). At least 0.01, so an exact colour of 8-bit art always matches.
+     * @since unreleased
+     */
+    paletteTolerance: number;
+    /**
+     * Palette swap, pair 0: the colour to find in the texture (sRGB). Alpha 0 (default) = this pair is unused.
+     * @since unreleased
+     */
+    get paletteFrom0(): Color;
+    set paletteFrom0(value: ColorLike);
+    /**
+     * Palette swap, pair 0: the colour that replaces it; its alpha is how strongly (1 = fully).
+     * @since unreleased
+     */
+    get paletteTo0(): Color;
+    set paletteTo0(value: ColorLike);
+    /**
+     * Palette swap, pair 1: the colour to find. Alpha 0 = unused.
+     * @since unreleased
+     */
+    get paletteFrom1(): Color;
+    set paletteFrom1(value: ColorLike);
+    /**
+     * Palette swap, pair 1: the colour that replaces it.
+     * @since unreleased
+     */
+    get paletteTo1(): Color;
+    set paletteTo1(value: ColorLike);
+    /**
+     * Palette swap, pair 2: the colour to find. Alpha 0 = unused.
+     * @since unreleased
+     */
+    get paletteFrom2(): Color;
+    set paletteFrom2(value: ColorLike);
+    /**
+     * Palette swap, pair 2: the colour that replaces it.
+     * @since unreleased
+     */
+    get paletteTo2(): Color;
+    set paletteTo2(value: ColorLike);
+    /**
+     * Palette swap, pair 3: the colour to find. Alpha 0 = unused.
+     * @since unreleased
+     */
+    get paletteFrom3(): Color;
+    set paletteFrom3(value: ColorLike);
+    /**
+     * Palette swap, pair 3: the colour that replaces it.
+     * @since unreleased
+     */
+    get paletteTo3(): Color;
+    set paletteTo3(value: ColorLike);
+    /**
+     * Hologram: how far the picture turns into a projection, 0 (off) to 1 (fully): its colours become hologramColor shaded by the brightness of the picture, dark scanlines run across it, and it flickers.
+     * @since unreleased
+     */
+    hologramAmount: number;
+    /**
+     * Hologram: tint of the projection (alpha is ignored).
+     * @since unreleased
+     */
+    get hologramColor(): Color;
+    set hologramColor(value: ColorLike);
+    /**
+     * Hologram: distance between two scanlines in texture pixels (half of it is dark). At least 1.
+     * @since unreleased
+     */
+    hologramLineSize: number;
+    /**
+     * Hologram: how much the brightness jumps from step to step (about 24 times a second), 0 (steady) to 1. Off while reduceMotion is on.
+     * @since unreleased
+     */
+    hologramFlicker: number;
+    /**
+     * Hologram: how many scanline distances the lines crawl per second (negative: the other way). Stops while reduceMotion is on.
+     * @since unreleased
+     */
+    hologramScroll: number;
+    /**
+     * Gradient fill: how far the colour of the picture moves towards the gradient, 0 (off) to 1 (the picture is the gradient; its alpha is kept).
+     * @since unreleased
+     */
+    gradientAmount: number;
+    /**
+     * Gradient fill: the colour at the start of the gradient (alpha is ignored).
+     * @since unreleased
+     */
+    get gradientColorA(): Color;
+    set gradientColorA(value: ColorLike);
+    /**
+     * Gradient fill: the colour at the end of the gradient (alpha is ignored).
+     * @since unreleased
+     */
+    get gradientColorB(): Color;
+    set gradientColorB(value: ColorLike);
+    /**
+     * Gradient fill: direction from colour A to colour B across the picture, in degrees in the sprite's own axes (90 = A at the bottom, B at the top; 0 = A on the left).
+     * @since unreleased
+     */
+    gradientAngle: number;
+    /**
+     * Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the bend grows with the square of the height over the base of the picture (the bottom of the region stays put). The phase follows the world x of the pixel, so a row of plants sways as a wave. 0 and windLean 0 = off. At most 64. Needs the margin around the quad.
+     * @since unreleased
+     */
+    windStrength: number;
+    /**
+     * Wind sway: sways per second. Stands still while reduceMotion is on.
+     * @since unreleased
+     */
+    windSpeed: number;
+    /**
+     * Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the sway; it stays while reduceMotion is on.
+     * @since unreleased
+     */
+    windLean: number;
   }
   /**
    * Multiplies a colour (and an opacity) into every 2D visual of this entity and of all its children, grandchildren and so on: Sprite, Shape2D, Text (glyph colours and rich-text colours too), Tilemap, ParticleEmitter, and the screen-space UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, the touch controls, Video, CameraView, Chart, Captions) drawn by the renderer. Put it on the root of a group to fade it out (color [1, 1, 1, 0.5]), turn it red (a damage flash), or darken a whole room, without touching each visual. The tints of an entity and all its ancestors multiply together, so nested groups compose; alpha is multiplied too (a 0.5 inside a 0.5 shows at 0.25), and a visual whose resulting opacity is 0 is not drawn. It multiplies the colours the visual already has (Sprite.color, Shape2D.color and color2 and every gradient stop, Text.color, Tilemap.color, a particle's own colour over its life, Panel.color) and does not affect 3D MeshRenderer, lights, the debug draw or the camera. Entities without a Tint ancestor cost nothing extra: the renderer only walks the parents when at least one Tint exists in the scene.
@@ -11580,6 +11767,191 @@ declare module "factoria" {
     leaving: boolean;
   }
   /**
+   * A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game needs no tween code (docs/UI.md, "Meters"). Set `value` between `min` and `max` (a script writes `meter.value = hp`). When the value DROPS the fill snaps to the new value and the lost part stays as a trail segment in `trailColor`, which waits `trailDelay` seconds and then shrinks at `trailSpeed` (fraction of the bar per second) until it is gone. When the value RISES the fill stays and the gained part shows at once in `gainColor`; after `trailDelay` the fill grows over it at `trailSpeed`. With the player's reduce-motion setting on, the segment shows the change for `trailDelay` seconds and then ends at once (it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same picture). A non-finite `value` draws an empty bar. Default size 240 x 24.
+   * 
+   * Category: UI
+   * @since unreleased
+   */
+  export interface UiMeterComponent {
+    /**
+     * Size [w, h] in UI units: design pixels, drawn `ui.scale` times as big (the interface scale; 1 by default). The default depends on the kind (Button 240 x 56, Toggle 240 x 40, Slider 320 x 40, TextField 320 x 48, Panel and ScrollList 320 x 240, TouchStick 200 x 200, TouchButton 96 x 96, Captions 960 x 180, Video 640 x 360, Chart 480 x 200, CameraView 320 x 240). A Panel with fit = true recomputes it every frame (within its minSize and maxSize).
+     * @since unreleased
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * Which point of the widget sits on the position: [0.5, 0.5] = its centre (default), [0, 1] = top-left corner, [1, 0] = bottom-right. Same meaning as Shape2D.pivot in screen space: +Y is down on screen but pivot [0, 1] is still the visual top-left. So the pivot counts Y UP while `anchor` counts Y DOWN: anchor [0.5, 1] with pivot [0.5, 0] puts the widget's bottom edge on the bottom of the screen, and with pivot [0.5, 1] it hangs below the screen (docs/MENUS.md, "Anchors and pivots"). Layout does not care about the pivot of its children. It is also the point the Transform's rotation.z (degrees, clockwise on screen) and scale.x / .y turn and scale the widget around: drawing, hovering, clicking, dragging, the TextField caret and navigation follow the turned rectangle, and a scale also changes the room a parent's layout gives it (since 0.30.0).
+     * @since unreleased
+     */
+    get pivot(): Vec2;
+    set pivot(value: Vec2Like);
+    /**
+     * Screen point the position is relative to, as a fraction of the screen: [0, 0] top-left (default), [1, 0] top-right, [0.5, 0.5] centre. Anchor [0.5, 0.5] with position [0, 0] centres the widget on any aspect ratio. The interface scale (`ui.scale`) never moves the anchor point: a widget anchored to a corner stays in it. The anchor of the widget itself is used, not its parent's: children of a Panel normally keep anchor [0, 0] and are placed by the Panel's layout.
+     * @since unreleased
+     */
+    get anchor(): Vec2;
+    set anchor(value: Vec2Like);
+    /**
+     * Screen space only. true: the anchor names a point of the SAFE area, the screen minus the notch, rounded corners and system bars of a phone (screen.safeArea in scripts), instead of the whole screen: anchor [0, 0] is the top-left corner of the safe area, [1, 1] its bottom-right. Keeps HUD and buttons out of the notch. On a screen without cutouts (desktop, most tablets) it changes nothing. Default false (true on TouchStick and TouchButton).
+     * @since unreleased
+     */
+    safeArea: boolean;
+    /**
+     * Draw order of the background; higher is on top. Defaults to 200, above HUD Text (layer 100). The label draws at layer + 1 and the focus ring at layer + 2. Pointer hit-testing follows the same order: the highest layer, then the latest entity, under the pointer is the hovered widget.
+     * @since unreleased
+     */
+    layer: number;
+    /**
+     * Background colour, multiplied with `texture` when there is one. Hovered widgets are brightened, pressed ones darkened, non-interactable ones drawn at half alpha. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since unreleased
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * Optional background image (project path), drawn as a 9-slice (see `slice`) with nearest-neighbour sampling, so pixel art stays crisp. Empty draws a solid rectangle of `color`. A picture made at run time (`render.captureTexture`, `render.textureFromPNG`) works here too: use its `id` ("runtime:3"; docs/SCRIPTING.md, "Render"). So does the live picture of a camera: "target:<name>" for the Camera whose `renderTarget` is that name (docs/RENDERING.md, "Render targets"). (asset path: texture)
+     * @since unreleased
+     */
+    texture: string;
+    /**
+     * 9-slice borders in TEXTURE pixels [left, top, right, bottom]. The four corners are drawn unscaled (1 texture pixel = 1 design pixel), the edges stretch along one axis and the centre along both, so one small image gives panels of any size. [0, 0, 0, 0] (default) stretches the whole image. When the widget is smaller than left + right (or top + bottom) the borders shrink proportionally.
+     * @since unreleased
+     */
+    get slice(): Vec3 & { w: number };
+    set slice(value: readonly number[] | { x: number; y: number; z: number; w: number });
+    /**
+     * Project-relative path of a custom material, a *.material.json file of kind "sprite" (e.g. "materials/wave.material.json"), or "" (default) for the built-in look. The material's fragment() snippet replaces the fragment colour of the widget's background quads and nothing else: its `texture` drawn as a 9-slice, or the solid `color` rectangle. The label of a Button, Toggle or TextField, the Button icon, the Slider knob and fill, the Toggle mark, the TextField caret, the focus ring, the bars and lines of a Chart, the picture of a Video or CameraView, the Captions text, and the disc or knob of a TouchStick or TouchButton (its background only when it has a `texture`) stay on the built-in shader, and so does a tooltip (it receives the colour the widget would have drawn, texture times `color`, so it can tint, dissolve, outline or distort it) and its optional vertex() snippet moves the vertices. The material declares its params, textures and blend. `material.info` lists them and `shader.compile` compiles the snippets and reports errors with file:line; a material that does not compile draws magenta and logs why. Guide with worked examples: docs/SHADERS.md (`factoria docs read shaders`). (asset path: material)
+     * @since unreleased
+     */
+    material: string;
+    /**
+     * Per-entity overrides of the material's params and textures, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"glow": [1, 0.2, 0, 1], "mask": "textures/leaf.png"}. Unnamed params keep the material's defaults. Same meaning as MeshRenderer.materialParams. Entities that share the same material and the same params are still drawn in one batch. A param the material declares with "instanced": true is sent with each quad, so entities that differ only in it stay in one batch; any other param that differs draws in a separate batch. They apply to the widget's background only (its 9-slice texture or solid color rectangle, the same quads as `material`), not to its text, icons or the picture of a Chart, Video or CameraView. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    materialParams: any;
+    /**
+     * The hint that shows next to the pointer after it rests on the widget for `ui.tooltipDelay` seconds (0.5 by default) and goes away when the pointer moves, a button is pressed or another widget is reached. null (default) = none. A string is one line of text, or a localization key (docs/LOCALIZATION.md: a string that is a key of the current language is replaced by its translation, anything else is shown as written). An object {"title": text, "lines": [text or {"text", "color"}], "args": {...}} has a title and body lines; every text may be a key, `args` fills the {placeholders} of the keys, and the tooltip follows a language change while it shows. A widget without a tooltip of its own uses its parent Panel's, so one on a Panel covers its children. It is styled by the `ui.tooltip` section of factoria.json, placed beside the pointer and kept on the screen, and off while the last input was a touch (unless `ui.tooltipOnTouch` is true). A script that returns the text when it shows registers it with ui.setTooltip(entity, () => content) instead. docs/MENUS.md, "Tooltips". Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    tooltip: any;
+    /**
+     * Lets the player drag the widget with the mouse, a finger or a gamepad cursor (ui.setPointer). null or false (default) = not draggable; true = draggable with the default slop; an object {"payload": any JSON, "slop": pixels} sets what the drag carries (default null) and how far the pointer must move after the press before the drag starts (default 6, 0 to 100). A press that is released before the slop is a normal click. When the drag starts the widget is no longer pressed, the click the release would make is swallowed, a tooltip hides, and ui.on("dragStart" | "dragOver" | "drop" | "dragCancel") report it with the widget as source; a press on a child that is not draggable itself drags the nearest draggable ancestor. Slider and TextField keep their own pointer handling and ignore it. docs/MENUS.md, "Drag and drop". Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    draggable: any;
+    /**
+     * true (default): in a right-to-left language the widget is mirrored when `ui.mirrorRtl` is on (it is, by default, when i18n.direction is rtl): its anchor.x, pivot.x and position.x flip, so it sits where its mirror image about the middle of the screen would, with the same size; a Toggle's box is at the right of its label, a Slider fills from its right end, a Button's icon changes side, and a Panel with direction auto runs its rows right to left. Text, Sprite and Shape2D below the widget are mirrored with it. false: the widget (and everything below it) stays where it is written, for what is not text-like: a map, a joystick, a clock face. A CameraView changes side with the layout but its picture is never mirrored. Does nothing in a left-to-right language or with ui.mirrorRtl off (docs/LOCALIZATION.md, "Right-to-left text").
+     * @since unreleased
+     */
+    mirror: boolean;
+    /**
+     * The amount the bar shows, between `min` and `max` (clamped). NaN counts as `min`.
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * The value of an empty bar.
+     * @since unreleased
+     */
+    min: number;
+    /**
+     * The value of a full bar. A `max` that is not above `min` draws an empty bar.
+     * @since unreleased
+     */
+    max: number;
+    /**
+     * Colour of the solid fill.
+     * @since unreleased
+     */
+    get fillColor(): Color;
+    set fillColor(value: ColorLike);
+    /**
+     * Colour of the trail segment: the part of the bar that was just lost.
+     * @since unreleased
+     */
+    get trailColor(): Color;
+    set trailColor(value: ColorLike);
+    /**
+     * Colour of the gain segment: the part that was just gained and that the fill has not reached yet.
+     * @since unreleased
+     */
+    get gainColor(): Color;
+    set gainColor(value: ColorLike);
+    /**
+     * Seconds the trail or gain segment waits after a change before it starts to move. With reduce motion on it is how long the segment shows before it ends at once.
+     * @since unreleased
+     */
+    trailDelay: number;
+    /**
+     * How fast the segment moves once it starts, as a fraction of the whole bar per second (0.5 = a full bar in 2 s). 0 = it ends at once after the delay.
+     * @since unreleased
+     */
+    trailSpeed: number;
+    /**
+     * Where the bar grows from: leftToRight: the fill starts at the left edge; rightToLeft: at the right; bottomToTop: at the bottom; topToBottom: at the top. A right-to-left language mirrors leftToRight and rightToLeft like every widget (UiBox.mirror).
+     * @since unreleased
+     */
+    direction: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom";
+    /**
+     * More than 1: tick marks in `segmentColor` divide the bar into this many equal parts (a 10-heart bar uses 10). 0 or 1 = none.
+     * @since unreleased
+     */
+    segments: number;
+    /**
+     * Colour of the tick marks of `segments`.
+     * @since unreleased
+     */
+    get segmentColor(): Color;
+    set segmentColor(value: ColorLike);
+    /**
+     * UI units between the edge of the box and the bar.
+     * @since unreleased
+     */
+    padding: number;
+  }
+  /**
+   * Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real time, also at time.scale 0), from the number it showed to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the middle of a count restarts from the number shown. It works on a screen-space Text and on a world-space one (it needs no canvas). With the player's reduce-motion setting on the number jumps to `value`. A Text with a `key` has its text overwritten by the translation: do not combine them. A scene saved mid-count holds the final formatted text, never a half-counted number (docs/UI.md, "Counting numbers").
+   * 
+   * Category: UI
+   * @since unreleased
+   */
+  export interface NumberCounterComponent {
+    /**
+     * The target number the Text counts to (a float: whole numbers are exact up to 16,777,216).
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * Seconds a count takes. 0 = the number jumps to `value`.
+     * @since unreleased
+     */
+    duration: number;
+    /**
+     * A tween easing name ("linear", "quadOut", "cubicInOut"...; docs/ANIMATION.md). An unknown name logs one warning and counts linearly.
+     * @since unreleased
+     */
+    easing: string;
+    /**
+     * Digits after the decimal point, 0..9.
+     * @since unreleased
+     */
+    decimals: number;
+    /**
+     * Text written before the number, e.g. "$".
+     * @since unreleased
+     */
+    prefix: string;
+    /**
+     * Text written after the number, e.g. " pts".
+     * @since unreleased
+     */
+    suffix: string;
+    /**
+     * true: the number is written in the current language's format (grouped digits and that language's decimal separator: 12,345.5 in English, 12.345,5 in Spanish; docs/LOCALIZATION.md). false: plain digits with a "." decimal point (12345.5). Neither depends on the machine's locale.
+     * @since unreleased
+     */
+    thousandsSeparator: boolean;
+  }
+  /**
    * Single-line text input with a caret, a selection, the clipboard and IME composition. While focused it takes the typed characters at the caret (replacing the selection); Left / Right move the caret (with Ctrl, or Alt on macOS, a word at a time; with Shift they extend the selection), Home / End go to the ends, Backspace and Delete remove the selection or the character (they repeat while held), Ctrl+A (Cmd+A on macOS) selects all, Ctrl+C / X / V (Cmd on macOS) copy, cut and paste, and Enter submits. A click places the caret, a drag selects, a double click selects a word, a triple click all of it. Focusing a field puts the caret at the end of its text. The caret never stops inside a base character plus its combining marks or an emoji sequence. Text composed with an input method shows at the caret, underlined, and is typed when the player commits it (a click in the field, or the focus moving to another field, commits it too). Caret and selection assume left-to-right text for now. A field that loses the focus keeps its last scroll. Events: ui.change {id, value} on every edit (one per frame), ui.submit {id, value} on Enter. Space types a space (ui_submit is ignored); Up / Down move the focus.
    * 
    * Category: UI
@@ -14271,6 +14643,8 @@ declare module "factoria" {
     Interactable: InteractableComponent;
     InteractableVisual: InteractableVisualComponent;
     UiMotion: UiMotionComponent;
+    UiMeter: UiMeterComponent;
+    NumberCounter: NumberCounterComponent;
     TextField: TextFieldComponent;
     ScrollList: ScrollListComponent;
     TouchStick: TouchStickComponent;
@@ -14303,7 +14677,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number };
-    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number };
+    SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
     Interpolation: { mode?: "inherit" | "on" | "off" };
@@ -14349,6 +14723,8 @@ declare module "factoria" {
     Interactable: { kind?: "button" | "toggle" | "slider"; enabled?: boolean; autoFocus?: boolean; focusOnHover?: boolean; size?: Vec2Like; offset?: Vec2Like; space?: "auto" | "world" | "screen"; on?: boolean; value?: number; min?: number; max?: number; step?: number; axis?: "x" | "y"; knob?: EntityLike; fill?: EntityLike; label?: string; key?: string; keyArgs?: any };
     InteractableVisual: { target?: EntityLike; mode?: "show" | "tint"; when?: "always" | "normal" | "hover" | "pressed" | "focused" | "highlighted" | "disabled" | "on" | "off"; normal?: ColorLike; hover?: ColorLike; pressed?: ColorLike; focused?: ColorLike; disabled?: ColorLike };
     UiMotion: { appear?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; appearDuration?: number; appearDelay?: number; appearEasing?: string; appearAmount?: number; leave?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; leaveDuration?: number; leaveDelay?: number; leaveEasing?: string; leaveAmount?: number; hover?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; hoverDuration?: number; hoverDelay?: number; hoverEasing?: string; hoverAmount?: number; press?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; pressDuration?: number; pressDelay?: number; pressEasing?: string; pressAmount?: number; focus?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; focusDuration?: number; focusDelay?: number; focusEasing?: string; focusAmount?: number; disabled?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; disabledDuration?: number; disabledDelay?: number; disabledEasing?: string; disabledAmount?: number; valueChanged?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; valueChangedDuration?: number; valueChangedDelay?: number; valueChangedEasing?: string; valueChangedAmount?: number; stagger?: number; onLeave?: "hide" | "destroy" | "none"; leaving?: boolean };
+    UiMeter: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; value?: number; min?: number; max?: number; fillColor?: ColorLike; trailColor?: ColorLike; gainColor?: ColorLike; trailDelay?: number; trailSpeed?: number; direction?: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom"; segments?: number; segmentColor?: ColorLike; padding?: number };
+    NumberCounter: { value?: number; duration?: number; easing?: string; decimals?: number; prefix?: string; suffix?: string; thousandsSeparator?: boolean };
     TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
     ScrollList: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; spacing?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; scroll?: number; scrollSpeed?: number; fill?: boolean; shrink?: boolean };
     TouchStick: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; stick?: "left" | "right"; knobColor?: ColorLike; touchOnly?: boolean };

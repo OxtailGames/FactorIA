@@ -11,12 +11,14 @@ test("gamepad only: main menu -> options -> music volume -> back, and the volume
   game.step(2);
   pad.tap("DpadDown"); // Options
   pad.tap("A");
+  game.step(30); // the panel's transition is over (the pad does nothing while it plays)
   pad.tap("DpadRight"); // the Audio tab
   pad.tap("A");
   pad.tap("DpadDown"); // Master
   pad.tap("DpadDown"); // Music
   pad.tap("DpadRight"); // 0.6 -> 0.7
   pad.tap("B"); // back to the main menu
+  game.step(30);
   expect(ui.focused.id).toBe("options_button");
   expect(audio.getVolume("music")).toBeCloseTo(0.7);
   expect(storage.get("settings").volume.music).toBeCloseTo(0.7);

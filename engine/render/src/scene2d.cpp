@@ -507,7 +507,7 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     // reach of the outer effects (outline, glow, shadow); the other shapes (9-slice, mesh, skin, buffers) keep their quad and clip them.
     float fxPadX = 0.0f, fxPadY = 0.0f;  // world units around the plain rectangle
     if (const SpriteFx* sfx = world.get<SpriteFx>(e)) {
-        if (sprite_fx_mask(*sfx) != 0) {
+        if (sprite_fx_mask(*sfx, f.reduceMotion) != 0) {
             SpriteFxFrame frame;
             const bool textured = !s.texture.empty();
             const Vec2 lo = textured ? tex->uv(r.x, r.y) : Vec2{0.0f, 0.0f};
@@ -522,10 +522,12 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
             frame.uvPerPx[1] = std::abs(hi.y - lo.y) / pxH;
             frame.flipX = s.flipX;
             frame.flipY = s.flipY;
+            frame.time = f.time;
+            frame.reduceMotion = f.reduceMotion;
             std::vector<float> row;
             if (const int n = pack_sprite_fx(*sfx, frame, row)) {
                 list.set_sprite_fx(row.data(), n);
-                const float margin = sprite_fx_margin_px(*sfx);
+                const float margin = sprite_fx_margin_px(*sfx, pxW, pxH, f.reduceMotion);
                 fxPadX = margin * std::abs(size.x) / pxW;
                 fxPadY = margin * std::abs(size.y) / pxH;
             }
@@ -889,6 +891,8 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
             frame.size[1] = th / texH;
             frame.uvPerPx[0] = 1.0f / texW;
             frame.uvPerPx[1] = 1.0f / texH;
+            frame.time = f.time;
+            frame.reduceMotion = f.reduceMotion;
             std::vector<float> row;
             if (const int n = pack_sprite_fx(*sfx, frame, row)) list.set_sprite_fx(row.data(), n);
         }

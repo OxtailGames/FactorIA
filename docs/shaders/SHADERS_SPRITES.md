@@ -258,11 +258,21 @@ or a tween can animate it (a clip track on `SpriteFx.dissolveAmount`, for one).
 | Dissolve | `dissolveAmount`, `dissolveEdgeWidth`, `dissolveEdgeColor`, `noiseScale` | The picture is eaten away by a noise; `dissolveAmount` 0 whole, 1 gone, with an edge of `dissolveEdgeColor`. |
 | Burn | `burnAmount`, `burnAngle`, `burnEdgeWidth`, `burnEdgeColor`, `burnCharColor`, `noiseScale` | A ragged front travelling along `burnAngle`, an edge colour on it and a char colour behind it. |
 | Drop shadow | `shadowColor`, `shadowOffset`, `shadowSoftness` | The silhouette in `shadowColor` moved by `shadowOffset` pixels (y up), under the picture and any outline or glow. |
+| Glitch | `glitchAmount`, `glitchShift`, `glitchBandHeight`, `glitchSpeed` | Horizontal bands of `glitchBandHeight` pixels jump sideways by up to `glitchShift` pixels; `glitchAmount` 0..1 is the share of bands torn, and they change `glitchSpeed` times a second. |
+| Colour split | `colorSplitAmount`, `colorSplitAngle` | Red and blue are read `colorSplitAmount` pixels apart along `colorSplitAngle` degrees (0 = red to the right, blue to the left); the fringes show outside the silhouette. |
+| Wave | `waveAmplitude`, `waveLength`, `waveSpeed` | The picture ripples: `waveAmplitude.x` moves rows sideways, `.y` moves columns up and down (pixels), a wave `waveLength` pixels long travelling `waveSpeed` waves a second. |
+| Wobble | `wobbleAmount`, `wobbleSpeed` | Squash and stretch about the middle of the frame, up to `wobbleAmount` (0..0.5) of each side, `wobbleSpeed` times a second; the area is kept. |
+| Pixelate | `pixelateSize` | The picture is read one texel per block of `pixelateSize` texture pixels (off below 2). Applied after the other distortions. |
+| Hue shift | `hueShift` | Turns the texture's colours by this many degrees about the grey axis (red to green at +120), before the tint and the lights. |
+| Palette swap | `paletteAmount`, `paletteTolerance`, `paletteFrom0..3`, `paletteTo0..3` | Up to four pairs: the texture colours within `paletteTolerance` (0..1, sRGB distance, edges soft) of `paletteFromN` become `paletteToN` (`paletteToN.a` scales that pair), `paletteAmount` 0..1 mixes the result in. A pair whose From or To has alpha 0 is unused; each pixel is compared with its original colour, so pairs never chain. |
+| Hologram | `hologramAmount`, `hologramColor`, `hologramLineSize`, `hologramFlicker`, `hologramScroll` | The picture becomes a tinted projection: brightness in `hologramColor`, dark scanlines `hologramLineSize` pixels tall, a flicker of up to `hologramFlicker` and lines crawling `hologramScroll` lines a second. |
+| Gradient fill | `gradientAmount`, `gradientColorA`, `gradientColorB`, `gradientAngle` | The colour is mixed towards a ramp from A to B across the picture along `gradientAngle` degrees (90 = B at the top); alpha is untouched. |
+| Wind sway | `windStrength`, `windSpeed`, `windLean` | The top of the sprite bends sideways by `windLean` pixels plus up to `windStrength` swaying `windSpeed` times a second, in proportion to the square of the height over the base (the bottom stays); positive is towards +x. |
 
 Lengths (widths, radius, offsets, `noiseScale`) are in **texture pixels**: a sprite drawn at twice its texture size has an outline twice
 as thick on the screen, and a 1 pixel outline of pixel art is one texel wide at any zoom. The effects look only inside the sprite's
 frame (the `Sprite.region`, the tile of a `Tilemap`), so the neighbours of an atlas never bleed into an outline. The noise of the
-dissolve and the burn is the same in every frame and on every machine (a hash of the pixel, no texture).
+dissolve and the burn is the same every frame and practically the same on every machine (a hash of the pixel, no texture; the last digit of a float can differ between GPUs).
 
 - **On a custom material.** The effects stack on a sprite with `material`: the material's `fragment()` runs first and the effects work
   on what it left in `s.color`, before the item's `flash`, the multiply conversion and the fog. A material needs no change.
@@ -271,10 +281,24 @@ dissolve and the burn is the same in every frame and on every machine (a hash of
   sprite, a sprite drawn from buffers (`instances`) and the tiles of a `Tilemap` keep their quad, so their outline, glow and shadow are
   clipped at its edge: the other effects work as everywhere.
 - **Tilemap.** The effects work per tile (the whole map shares the values), never past the tile's own edge.
-- **Cost.** An outline or a glow reads the texture 24 to 48 times a pixel, a shadow 9, a dissolve or a burn none: keep the glow radius
+- **Distortions.** Glitch, colour split, wave, wobble, wind and pixelate move where the picture is read, and everything after them follows:
+  the outline, glow and shadow wrap the moved silhouette, the lights and the normal map are read there, and a material's `fragment()`
+  receives the moved `uv`. The quad of a plain sprite grows by the largest the distortions can move a pixel (glitch shift, colour split,
+  wave amplitude, wind strength + lean, the growth of the wobble), up to 160 pixels in all, so the silhouette is not cut at the old edge; in
+  the other shapes and in a `Tilemap` the picture is clipped at the frame. The order is wobble, wind, wave, glitch, pixelate. Recolours
+  (colour split, palette swap, hue shift) change the texture colour before the lights; gradient fill, hologram, inner outline, flash and
+  shine change the lit colour, in that order.
+- **Time.** The moving effects (glitch, wave, wobble, wind, the hologram's flicker and scroll) run on the game clock (`World.time`, so the
+  same frame has the same picture and a paused game holds still); the wind also depends on the sprite's world x, so a row of plants sways
+  as a wave. A material's `fa_time` is not involved.
+- **Reduce motion** (`feel.reduceMotion`, the system setting): the glitch is not drawn, the hologram has no flicker and its lines do not
+  crawl, and the clocks of the wave, wobble and wind stand at 0: the wave keeps its first ripple, the wobble is undeformed and the wind keeps
+  its lean without the sway.
+- **Cost.** An outline reads the texture 8 to 24 times a pixel (one to three rings by its width), a glow 16 to 48 (a ring about every
+  1.5 pixels of radius), a shadow 1 to 9, a colour split 3 and a palette swap, a hue shift, a dissolve and a burn none: keep the glow radius
   small on many sprites. At most about 4 MiB of effect rows are made a frame (tens of thousands of sprites with
   two or three effects each); the sprites past the cap are drawn without effects, with one warning in the log.
 - The outline, glow and shadow are multiplied by the alpha of `Sprite.color` and fade out as `dissolveAmount` or `burnAmount` reaches 1.
-- Only `Sprite` and `Tilemap` read the component for now; on any other entity it does nothing.
+- Only `Sprite` and `Tilemap` read the component for now; on any other entity (Text, UI widgets) it does nothing.
 
 The design (repository only, not in the binary): [ARCHITECTURE_RENDERING_SPRITEFX.md](../design/ARCHITECTURE_RENDERING_SPRITEFX.md).

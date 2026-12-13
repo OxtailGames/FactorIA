@@ -1,5 +1,7 @@
 import { test, expect, game } from "factoria:test";
 import { ui, i18n, storage } from "factoria";
+import { MenuStack } from "../scripts/ui/menu_stack.js";
+MenuStack.motion = "none"; // these tests press and click at once: panels switch with no transition (tests/menu_stack.test.js plays them)
 
 // Headless runs speak nothing: ui.speak records its lines, and game.spoken() returns them (cleared before each test).
 const said = () => game.spoken().map((line) => line.text);

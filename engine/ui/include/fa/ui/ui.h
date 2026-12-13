@@ -391,6 +391,11 @@ private:
     };
     void update_motion(World& world, float dt);
     std::map<std::uint64_t, MotionRec> motion_;
+    // UiMeter and NumberCounter (meter.cpp, docs/UI.md "Meters", "Counting numbers"): their animation state lives in the
+    // components' runtime fields (never saved); update() advances them with its dt, next to update_motion.
+    void update_meters(World& world, float dt);
+    void update_counters(World& world, float dt);
+    std::unordered_set<u64> warnedCounterEasing_;  // counters whose unknown easing name was reported
 
     // Auto-repeat of a held direction / key: fires on the press, then after 0.4 s and every 0.1 s (real time).
     struct Repeat {

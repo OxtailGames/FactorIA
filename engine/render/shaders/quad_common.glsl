@@ -108,6 +108,9 @@ flat out vec4 fa_inst_v2;
 #endif
 #endif
 flat out float fa_fx_v;   // M105: the first texel of the SpriteFx row of this quad in fa_fx_tex (quad_fx.glsl), 0 = none
+// Varying budget: GLES 3.0 / WebGL2 allow 15 vec4 locations. The vertex stage writes uv, color, params, world_xy, color2, shape_half,
+// shape_rs, xform and world_z (9), plus this block: fa_inst_index_v (1, only with buffers), up to three fa_inst_vN (3) and fa_fx_v
+// (1) = 14. ONE location is left with buffers and three instance vectors: a new varying needs another one packed away first.
 @end
 
 @block fa_inst_in
@@ -407,7 +410,7 @@ vec3 lit_color(vec4 base, float mode) {
     vec3 n = vec3(0.0, 0.0, 1.0);
     bool use_normal = lit.y > 0.5;
     if (use_normal) {
-        vec3 s = fa_tex_fix(texture(sampler2D(normal_tex, smp), uv * normal_uv.xy + normal_uv.zw).xyz, xform.z) * 2.0 - 1.0;
+        vec3 s = fa_tex_fix(texture(sampler2D(normal_tex, smp), fa_fx_p * normal_uv.xy + normal_uv.zw).xyz, xform.z) * 2.0 - 1.0;
         float a = params.y;
         vec2 t = vec2(cos(a), sin(a));
         vec2 b = vec2(-t.y, t.x) * (mode > 5.5 ? -1.0 : 1.0);
@@ -449,10 +452,10 @@ vec3 lit_color(vec4 base, float mode) {
 // own contribution where the edge faces it. Only the first 16 lights are read, as in the per-pixel path.
 vec3 rim_color(float a0, float mode) {
     vec2 w = fx_rim_uv.xy;
-    float al = texture(sampler2D(tex, smp), uv - vec2(w.x, 0.0)).a;
-    float ar = texture(sampler2D(tex, smp), uv + vec2(w.x, 0.0)).a;
-    float au = texture(sampler2D(tex, smp), uv - vec2(0.0, w.y)).a;
-    float ad = texture(sampler2D(tex, smp), uv + vec2(0.0, w.y)).a;
+    float al = texture(sampler2D(tex, smp), fa_fx_p - vec2(w.x, 0.0)).a;
+    float ar = texture(sampler2D(tex, smp), fa_fx_p + vec2(w.x, 0.0)).a;
+    float au = texture(sampler2D(tex, smp), fa_fx_p - vec2(0.0, w.y)).a;
+    float ad = texture(sampler2D(tex, smp), fa_fx_p + vec2(0.0, w.y)).a;
     float edge = a0 * (1.0 - min(min(al, ar), min(au, ad)));
     // Outward in the picture's (right, up) axes; v runs down.
     vec2 o = vec2(al - ar, ad - au);
@@ -538,6 +541,9 @@ vec4 shape_color() {
 }
 
 void main() {
+    // M105 SpriteFx: the row of this quad (if any) decoded, and the place its picture is read at (distorting effects move it; uv itself
+    // otherwise). The texture, the normal map, the rim and the emissive map are read there, so the lights follow the moved picture.
+    if (fa_fx_v > 0.5) { fa_fx_begin(); } else { fa_fx_p = uv; }
     float mode = params.x;
     bool flash = mode > 31.5;
     if (flash) mode -= 32.0;
@@ -546,13 +552,13 @@ void main() {
     bool mul = mode > 7.5;
     if (mul) mode -= 8.0;
     if (mode < 0.5) {
-        frag_color = tex_color(uv) * color;
+        frag_color = fa_fx_color() * color;
         if (shade) frag_color = vec4(lit_color(frag_color, 5.0), frag_color.a);
     } else if (mode > 6.5) {
         frag_color = shape_color();
         if (shade) frag_color = vec4(lit_color(frag_color, 5.0), frag_color.a);
     } else if (mode > 4.5) {
-        vec4 base = tex_color(uv) * color;
+        vec4 base = fa_fx_color() * color;
         frag_color = vec4(lit_color(base, mode), base.a);
         if (fx_rim.w > 0.5) { frag_color.rgb += rim_color(base.a, mode); }
     } else if (mode > 3.5) {
@@ -577,13 +583,14 @@ void main() {
     if (fx_emit.w > 0.5) {
         vec3 e = fx_emit.rgb;
         if (fx_emit.w > 1.5) {
-            e *= fa_tex_fix(texture(sampler2D(fx_emissive_tex, smp), uv * fx_emit_uv.xy + fx_emit_uv.zw).rgb, fx_emit.w - 2.0);
+            e *= fa_tex_fix(texture(sampler2D(fx_emissive_tex, smp), fa_fx_p * fx_emit_uv.xy + fx_emit_uv.zw).rgb, fx_emit.w - 2.0);
         }
         frag_color.rgb += e;
     }
     // The material's fragment() (an empty one in the engine's own program) sees what the mode drew, before the flash, the multiply
     // conversion and the fog.
     QuadInput fa_in = fa_quad_input(mode);
+    fa_in.uv = fa_fx_p;   // the picture's place after the SpriteFx distortions (uv itself without a row, and in the shape modes)
     QuadSurface fa_surf;
     fa_surf.color = frag_color;
     fa_inst_load();

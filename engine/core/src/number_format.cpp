@@ -236,7 +236,7 @@ bool parse_decimal(std::string_view t, double& out) {
                 mant = mant * 10.0 + double(c - '0');
                 if (point) --scale;
             } else if (!point) {
-                ++scale;  // more digits than a double keeps: only their place counts
+                if (scale < 100000) ++scale;  // more digits than a double keeps: only their place counts
             }
         } else if (c == '.' && !point) {
             point = true;
@@ -255,9 +255,20 @@ bool parse_decimal(std::string_view t, double& out) {
         scale += eneg ? -e : e;
     }
     if (i != t.size()) return false;
-    double power = 1.0;  // 10^|scale| by multiplication (no libm pow: the same digits give the same double everywhere)
-    for (int n = scale < 0 ? -scale : scale; n > 0 && std::isfinite(power); --n) power *= 10.0;
-    const double v = scale < 0 ? mant / power : mant * power;
+    // mant * 10^scale in steps of at most 10^250: 10^|scale| alone leaves the double range from |scale| 309 on (inf, or 0 after a
+    // division), though "1e-320" is a denormal and "0.000...01e400" is finite. Each power is built by multiplication (no libm pow:
+    // the same digits give the same double everywhere). Rounding is NOT exact: 10^n is exact up to n = 22 and rounded above, the
+    // mantissa keeps 18 digits, and a result that goes through several steps or ends denormal rounds more than once, so it can be
+    // off by an ulp from a correctly rounded strtod. A value past the range saturates: too large is rejected, too small is 0.
+    double v = mant;
+    int left = scale < 0 ? -scale : scale;
+    while (left > 0 && v != 0.0 && std::isfinite(v)) {
+        const int step = std::min(left, 250);
+        double power = 1.0;
+        for (int n = 0; n < step; ++n) power *= 10.0;
+        v = scale < 0 ? v / power : v * power;
+        left -= step;
+    }
     if (!std::isfinite(v)) return false;
     out = neg ? -v : v;
     return true;

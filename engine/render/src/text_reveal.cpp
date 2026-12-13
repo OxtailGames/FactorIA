@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <unordered_map>
 
 #include "fa/core/utf8.h"
 #include "fa/scene/rich_text.h"
@@ -71,7 +73,8 @@ std::uint64_t text_reveal_hash(const std::string& text) {
     return h == 0 ? 1 : h;
 }
 
-TextRevealPlan text_reveal_plan(const Text& t) {
+namespace {
+TextRevealPlan compute_plan(const Text& t) {
     TextRevealPlan plan;
     plan.end = kMinEnd;
     plan.text = utf8_decode(t.text);
@@ -144,6 +147,56 @@ TextRevealPlan text_reveal_plan(const Text& t) {
     return plan;
 }
 
+// The plan reads only these fields (font, size and wrap width do not change when a character starts), so they are its key. A
+// cache hit compares them all, never only a hash: the result is the one compute_plan gives, bit for bit.
+struct PlanKey {
+    std::string text, pauseChars;
+    bool markup = false;
+    TextRevealUnit by = TextRevealUnit::Character;
+    TextRevealStyle style = TextRevealStyle::None;
+    float speed = 0, pause = 0, glyphDuration = 0;
+    bool operator==(const PlanKey& o) const {
+        const auto same = [](float a, float b) {
+            return std::memcmp(&a, &b, sizeof a) == 0;
+        };  // NaN keys equal themselves
+        return markup == o.markup && by == o.by && style == o.style && same(speed, o.speed) && same(pause, o.pause) &&
+               same(glyphDuration, o.glyphDuration) && text == o.text && pauseChars == o.pauseChars;
+    }
+};
+PlanKey plan_key(const Text& t) {
+    return PlanKey{t.text,        t.revealPauseChars, t.markup,      t.revealBy,
+                   t.revealStyle, t.revealSpeed,      t.revealPause, t.revealGlyphDuration};
+}
+
+// The plans of the Texts that are revealing, kept between steps: a plan is rebuilt only when its Text changes. Bounded: past
+// kMaxPlans the cache starts again (a changing text builds one plan per change, the same work as before).
+const TextRevealPlan& cached_plan(const Text& t) {
+    struct Entry {
+        PlanKey key;
+        TextRevealPlan plan;
+    };
+    constexpr std::size_t kMaxPlans = 256;
+    thread_local std::unordered_map<std::uint64_t, Entry> cache;  // by a hash of the key; the key itself decides a hit
+    std::uint64_t h = text_reveal_hash(t.text) ^ (text_reveal_hash(t.revealPauseChars) * 31);
+    const PlanKey key = plan_key(t);
+    h = h * 1099511628211ull ^ (std::uint64_t(key.markup) | std::uint64_t(key.by) << 1 | std::uint64_t(key.style) << 8);
+    std::uint32_t bits[3];
+    std::memcpy(&bits[0], &key.speed, 4);
+    std::memcpy(&bits[1], &key.pause, 4);
+    std::memcpy(&bits[2], &key.glyphDuration, 4);
+    for (std::uint32_t b : bits) h = (h ^ b) * 1099511628211ull;
+    auto it = cache.find(h);
+    if (it != cache.end() && it->second.key == key) return it->second.plan;
+    if (cache.size() >= kMaxPlans) cache.clear();
+    Entry& e = cache[h];  // a hash collision with another key replaces it
+    e.key = key;
+    e.plan = compute_plan(t);
+    return e.plan;
+}
+}  // namespace
+
+TextRevealPlan text_reveal_plan(const Text& t) { return compute_plan(t); }
+
 TextGlyphReveal text_reveal_glyph(TextRevealStyle style, float progress, bool reduceMotion) {
     TextGlyphReveal out;
     if (style == TextRevealStyle::None || !(progress < 1.0f)) return out;
@@ -194,7 +247,7 @@ void step(World& world, Entity e, Text& t, float dt) {
         t.revealElapsed = t.revealEnd;                      // (a skip or a huge revealElapsed lands on the end)
         return;
     }
-    const TextRevealPlan plan = text_reveal_plan(t);
+    const TextRevealPlan& plan = cached_plan(t);
     if (adopt) {  // a scene loaded in the middle of a line goes on from there without repeating what was announced
         t.revealAnnounced = t.revealElapsed > 0 ? plan.started(t.revealElapsed) : 0;
         t.revealEnded = t.revealElapsed > 0 && t.revealElapsed >= plan.end;
@@ -236,7 +289,7 @@ TextRevealInfo text_reveal_info(World& world, Entity e) {
     Text* t = world.get<Text>(e);
     if (!t || !(t->revealSpeed > 0)) return out;
     step(world, e, *t, 0.0f);
-    const TextRevealPlan plan = text_reveal_plan(*t);
+    const TextRevealPlan& plan = cached_plan(*t);
     out.enabled = true;
     out.elapsed = t->revealElapsed;
     out.duration = plan.end;
