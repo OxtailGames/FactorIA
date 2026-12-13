@@ -127,7 +127,7 @@ inline Vertex2D stream_vertex(const QuadItem& it, Vertex2D v, std::uint32_t fxRo
     // A glyph names its own texel of the row (emit_text wrote it relative to the row's first); an item whose row was dropped has none.
     if (int(v.mode) == kModeGlyph && it.fxTexels != 0) {
         v.halfH = fxRow != 0 && v.halfH != 0.0f ? float(fxRow) + v.halfH : 0.0f;
-        // aux and halfW hold what drop_glyph_effects() needs if the row is dropped (emit_text); with a row they mean nothing.
+        // aux and halfW hold what the dropped-row pass of flatten() needs (emit_text); with a row they mean nothing.
         if (fxRow != 0) v.aux = v.halfW = 0.0f;
     }
     if (it.use && it.use->error) v.color = (v.color & 0xFF000000u) | kErrorRgb;

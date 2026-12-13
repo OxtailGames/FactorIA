@@ -608,7 +608,9 @@ TEST_CASE("SpriteFx on Text: a long Text past the cap of the table is drawn plai
     CHECK(count_where(over, 0, 0, 320, 180, is_reddish) == 0);  // no outline: the Text lost every effect
     const Box p = lit_box(plain), o = lit_box(over);
     REQUIRE(p.any());
-    CHECK(o.n == p.n);  // every glyph, none twice
+    // Every glyph, none twice. The shrunk quad is a few ulps from the plain one, so an edge on a pixel centre may
+    // flip a transparent column on GL/D3D11; a glyph drawn twice shows in the intensity sum (+50% at alpha 0.5).
+    CHECK(std::abs(int(o.n) - int(p.n)) <= std::max(2, int(p.n) / 100));
     double sumPlain = 0, sumOver = 0;
     for (int y = 0; y < 180; ++y)
         for (int x = 0; x < 320; ++x) {
@@ -617,7 +619,7 @@ TEST_CASE("SpriteFx on Text: a long Text past the cap of the table is drawn plai
             sumOver += b.r + b.g + b.b;
         }
     CHECK(sumOver == doctest::Approx(sumPlain).epsilon(0.01));
-    CHECK(diff_images(plain, over, 2.0f / 255.0f).maxError < 0.01);
+    CHECK(diff_images(plain, over, 2.0f / 255.0f).maxError < 0.02);  // a double glyph differs by ~0.25
     render(true);
     CHECK(log.count("Too many things with SpriteFx") == 1);
 }

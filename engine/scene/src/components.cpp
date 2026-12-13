@@ -1051,8 +1051,9 @@ static void register_core_and_2d(TypeRegistry& r) {
                "bend grows with the square of the height over the base of the picture (the bottom of the region "
                "stays put). The phase adds 0.02 of a sway per unit of x (25 units apart sway in opposite phases), so a "
                "row of plants sways as a wave. The x is the entity's origin in world units for a sprite or "
-               "tilemap, the widget's rectangle in UI units for a UI widget, and the pixel-snapped matrix for a "
-               "Text. Whatever moves in x at v of those units a second adds 0.02 * v sways a second to windSpeed. 0 "
+               "tilemap, the widget's rectangle in UI units for a UI widget (its label included), and the matrix "
+               "of a Text component (pixel-snapped, except under a perspective camera). Whatever moves in x at v of "
+               "those units a second adds 0.02 * v sways a second to windSpeed. 0 "
                "and windLean 0 = "
                "off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all "
                "(only windLean stays).")
