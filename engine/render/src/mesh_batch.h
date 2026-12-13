@@ -66,6 +66,11 @@ inline std::uint64_t skin_layout_key(const Animator* a) {
     return h | 2;  // never 0 or 1
 }
 
+// The skin layout key of an item: the cached one, or computed from its Animator.
+inline std::uint64_t layout_of(const std::uint64_t cached, const Animator* a) {
+    return cached ? cached : skin_layout_key(a);
+}
+
 // One MeshRenderer entity, gathered for this frame.
 struct MeshItem {
     MeshAsset* mesh = nullptr;
@@ -89,6 +94,8 @@ struct MeshItem {
     // the instance matrix carries each one's palette; see skin_layout_key for what must agree), except a skinned item that blends morph
     // targets or has a lightmap, or draws from a material's buffers: those stay alone.
     const Animator* anim = nullptr;
+    std::uint64_t skinLayout =
+        0;  // skin_layout_key(anim) when set by the gatherer (0 = not computed: layout_of computes it)
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
     bool morph = false;  // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // model-space bounds used for culling (the mesh's, or the skinned ones)
@@ -182,8 +189,9 @@ struct SortFields {
     std::size_t paramsHash = 0, colorsHash = 0;
     Color flash{0, 0, 0, 0};
     bool lightmapped = false;  // a batch of its own (alone_in_batch): its entity is part of what the batches differ by
-    std::uint64_t probeKey = 0;  // probe_light_key: items with other light probe SH are other batches
-    bool morph = false;          // blends morph targets (M108.1): the morph header is per draw, so a batch of its own
+    std::uint64_t probeKey = 0;    // probe_light_key: items with other light probe SH are other batches
+    bool morph = false;            // blends morph targets (M108.1): the morph header is per draw, so a batch of its own
+    std::uint64_t skinLayout = 0;  // skin_layout_key(anim) when the gatherer cached it (0 = compute it: layout_of)
 };
 // An item that is alone in its batch, whatever it shares with others: a lightmapped one (its page rectangle is per draw), one that blends morph
 // targets (its header is per draw), and a skinned one drawn from a material's buffers (its instances carry no palette base: the draw reads
@@ -192,8 +200,8 @@ inline bool alone_in_batch(const SortFields& f) {
     return f.lightmapped || f.morph || (f.anim && f.material && !f.material->buffers.empty());
 }
 inline SortFields fields_of(const MeshItem& m) {
-    return {m.mesh,       m.tex,   m.normalTex,          m.mr,       m.entity, m.anim, m.material, m.paramsHash,
-            m.colorsHash, m.flash, m.lm.mesh != nullptr, m.probeKey, m.morph};
+    return {m.mesh,       m.tex,   m.normalTex,          m.mr,       m.entity, m.anim,      m.material, m.paramsHash,
+            m.colorsHash, m.flash, m.lm.mesh != nullptr, m.probeKey, m.morph,  m.skinLayout};
 }
 
 // The 64-bit sort key: four fields, most significant first, each the RANK of the value among those of the frame (never
