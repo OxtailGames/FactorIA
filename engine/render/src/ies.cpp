@@ -5,52 +5,12 @@
 #include <cmath>
 #include <format>
 
+#include "fa/core/number_format.h"
 #include "fa/core/strings.h"
 
 namespace fa {
 
 namespace {
-
-// A decimal number: sign, digits, a point, an exponent. Not strtod (the C locale may use a comma) and not NaN / inf.
-bool parse_number(std::string_view t, double& out) {
-    std::size_t i = 0;
-    bool neg = false;
-    if (i < t.size() && (t[i] == '+' || t[i] == '-')) neg = t[i++] == '-';
-    double mant = 0.0;
-    int digits = 0, scale = 0;
-    bool point = false;
-    for (; i < t.size(); ++i) {
-        const char c = t[i];
-        if (c >= '0' && c <= '9') {
-            ++digits;
-            if (digits <= 18) {
-                mant = mant * 10.0 + double(c - '0');
-                if (point) --scale;
-            } else if (!point) {
-                ++scale;
-            }
-        } else if (c == '.' && !point) {
-            point = true;
-        } else {
-            break;
-        }
-    }
-    if (digits == 0) return false;
-    if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
-        ++i;
-        bool eneg = false;
-        if (i < t.size() && (t[i] == '+' || t[i] == '-')) eneg = t[i++] == '-';
-        int e = 0, edigits = 0;
-        for (; i < t.size() && t[i] >= '0' && t[i] <= '9'; ++i, ++edigits) e = std::min(e * 10 + (t[i] - '0'), 400);
-        if (edigits == 0) return false;
-        scale += eneg ? -e : e;
-    }
-    if (i != t.size()) return false;
-    const double v = mant * std::pow(10.0, double(scale));
-    if (!std::isfinite(v)) return false;
-    out = neg ? -v : v;
-    return true;
-}
 
 std::string_view trim_ws(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r')) s.remove_prefix(1);
@@ -108,7 +68,7 @@ public:
                 "horizontal angles and then one row of candela values per horizontal angle; the file looks cut short. "
                 "Export the profile again from the lamp's catalogue or the photometry tool.");
         double v = 0;
-        if (!parse_number(t.text, v))
+        if (!parse_decimal(t.text, v))
             return line_error(name_, t.line, std::format("'{}' is not a number where {} should be", t.text, what),
                               "After the TILT line an .ies file holds only numbers; a word here means the file is not "
                               "photometric data, or an earlier count is wrong so the numbers shifted.");

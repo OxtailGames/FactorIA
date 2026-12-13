@@ -221,4 +221,46 @@ const char* const* number_format_languages(std::size_t* count) {
     return kLanguages;
 }
 
+bool parse_decimal(std::string_view t, double& out) {
+    std::size_t i = 0;
+    bool neg = false;
+    if (i < t.size() && (t[i] == '+' || t[i] == '-')) neg = t[i++] == '-';
+    double mant = 0.0;
+    int digits = 0, scale = 0;
+    bool point = false;
+    for (; i < t.size(); ++i) {
+        const char c = t[i];
+        if (c >= '0' && c <= '9') {
+            ++digits;
+            if (digits <= 18) {
+                mant = mant * 10.0 + double(c - '0');
+                if (point) --scale;
+            } else if (!point) {
+                ++scale;  // more digits than a double keeps: only their place counts
+            }
+        } else if (c == '.' && !point) {
+            point = true;
+        } else {
+            break;
+        }
+    }
+    if (digits == 0) return false;
+    if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+        ++i;
+        bool eneg = false;
+        if (i < t.size() && (t[i] == '+' || t[i] == '-')) eneg = t[i++] == '-';
+        int e = 0, edigits = 0;
+        for (; i < t.size() && t[i] >= '0' && t[i] <= '9'; ++i, ++edigits) e = std::min(e * 10 + (t[i] - '0'), 400);
+        if (edigits == 0) return false;
+        scale += eneg ? -e : e;
+    }
+    if (i != t.size()) return false;
+    double power = 1.0;  // 10^|scale| by multiplication (no libm pow: the same digits give the same double everywhere)
+    for (int n = scale < 0 ? -scale : scale; n > 0 && std::isfinite(power); --n) power *= 10.0;
+    const double v = scale < 0 ? mant / power : mant * power;
+    if (!std::isfinite(v)) return false;
+    out = neg ? -v : v;
+    return true;
+}
+
 }  // namespace fa

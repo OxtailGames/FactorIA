@@ -80,3 +80,16 @@ TEST_CASE("number format: {v:number:1} and {t:duration} placeholders") {
     REQUIRE(problems.size() == 1);
     CHECK(problems[0].find("a string") != std::string::npos);
 }
+
+TEST_CASE("number format: parse_decimal reads a plain decimal number and nothing else") {
+    double v = 0;
+    CHECK((parse_decimal("0.25", v) && v == 0.25));
+    CHECK((parse_decimal("-1.5e3", v) && v == -1500.0));
+    CHECK((parse_decimal("+7", v) && v == 7.0));
+    CHECK((parse_decimal(".5", v) && v == 0.5));
+    CHECK((parse_decimal("2.", v) && v == 2.0));
+    CHECK((parse_decimal("1E-2", v) && v == doctest::Approx(0.01)));
+    for (const char* bad :
+         {"", " ", "-", ".", "e3", "1e", "1,5", "1 2", " 1", "1 ", "0x10", "nan", "inf", "1.2.3", "1e999"})
+        CHECK_FALSE(parse_decimal(bad, v));
+}

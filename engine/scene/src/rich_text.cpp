@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "fa/core/fs.h"
+#include "fa/core/number_format.h"
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 
@@ -228,9 +229,8 @@ MarkupText parse_markup(std::u32string_view src) {
                     } else {
                         for (std::size_t k = 0; k < parts.size(); ++k) {
                             const std::string p = std::string(trim(parts[k]));
-                            char* endp = nullptr;
-                            const double v = p.empty() ? 0.0 : std::strtod(p.c_str(), &endp);
-                            if (p.empty() || endp != p.c_str() + p.size() || !std::isfinite(v)) {
+                            double v = 0.0;
+                            if (!parse_decimal(p, v)) {  // locale-free: a comma-decimal C locale reads "0.2" the same
                                 problem(i, "[" + tag + "]: parameter " + std::to_string(k + 1) + " ('" + p +
                                                "') is not a number (" + usage + "); the default is used");
                                 continue;

@@ -2,6 +2,7 @@
 // "text" section.
 #include <doctest.h>
 
+#include <clocale>
 #include <string>
 
 #include "fa/core/utf8.h"
@@ -248,4 +249,27 @@ TEST_CASE("text settings: rich_color reads the project's names first, then built
     REQUIRE(rich_color(style, "#00ff00", c));
     CHECK(c.g == doctest::Approx(1.0f));
     CHECK_FALSE(rich_color(style, "no-such-colour", c));
+}
+
+TEST_CASE("markup effects: the parameters are read in the C locale's way whatever the process locale is") {
+    // A comma-decimal locale makes strtod stop at the point of "0.2"; the parser reads its own numbers.
+    const char* current = std::setlocale(LC_NUMERIC, nullptr);
+    const std::string old = current ? current : "C";
+    bool switched = false;
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "German_Germany.1252"})
+        if (std::setlocale(LC_NUMERIC, name)) {
+            switched = true;
+            break;
+        }
+    if (!switched) MESSAGE("locale not installed: the parameters are checked in the C locale only");
+    const MarkupText m = parse("[wave:0.2,0.1,1.5]a[/wave][fade:0.5]b[/fade]");
+    std::setlocale(LC_NUMERIC, old.c_str());
+    CHECK(m.problems.empty());
+    const TextEffectParams& w = m.effects[std::size_t(m.attrs[0].effects - 1)].effect[int(TextEffectKind::Wave)];
+    CHECK(w.params[0] == doctest::Approx(0.2f));
+    CHECK(w.params[1] == doctest::Approx(0.1f));
+    CHECK(w.params[2] == doctest::Approx(1.5f));
+    const TextEffectParams& f = m.effects[std::size_t(m.attrs[1].effects - 1)].effect[int(TextEffectKind::Fade)];
+    CHECK(f.params[0] == doctest::Approx(0.5f));
+    CHECK(parse("[wave:1,0.5]a[/wave]").problems.empty());  // a comma separates parameters, in any locale
 }

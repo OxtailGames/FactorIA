@@ -240,6 +240,21 @@ TextLayout Fonts::layout(const Text& t, float fontSize, float pixelsPerUnit, boo
     const auto grapheme_at = [&](std::uint32_t cluster) {
         return cluster < graphemeOf.size() ? std::int32_t(graphemeOf[cluster]) : std::int32_t(0);
     };
+    // Character effects: the first code point of each grapheme cluster, whose attributes (and position in the tag's span) every
+    // glyph of the cluster takes: a combining mark or a ZWJ sequence moves with its base.
+    std::vector<std::int32_t> graphemeStart;
+    if (!prep.effects.empty() && t.markup) {
+        graphemeStart.assign(graphemeOf.empty() ? 0 : std::size_t(graphemeOf.back()) + 1, -1);
+        for (std::size_t i = 0; i < graphemeOf.size(); ++i)
+            if (graphemeStart[graphemeOf[i]] < 0) graphemeStart[graphemeOf[i]] = std::int32_t(i);
+    }
+    const auto effect_of = [&](std::int32_t grapheme, std::uint16_t& fx, std::int32_t& ch) {
+        if (graphemeStart.empty() || std::size_t(grapheme) >= graphemeStart.size()) return;
+        const std::int32_t cp = graphemeStart[std::size_t(grapheme)];
+        if (cp < 0 || std::size_t(cp) >= attrs.size()) return;
+        fx = std::uint16_t(attrs[std::size_t(cp)].effects);
+        ch = cp;
+    };
 
     TextLayout out;
     for (int attempt = 0; attempt < 2;
@@ -248,6 +263,9 @@ TextLayout Fonts::layout(const Text& t, float fontSize, float pixelsPerUnit, boo
         out = TextLayout{};
         out.iconDefs = prep.iconDefs;
         out.palette = prep.palette;
+        out.effects = prep.effects;
+        out.spans = prep.spans;
+        out.em = fontSize;
         float boxW = 0;
         for (const ShapedLine& l : shaped.lines) boxW = std::max(boxW, l.width);
         const float boxH = lineH * float(shaped.lines.size());
@@ -275,6 +293,7 @@ TextLayout Fonts::layout(const Text& t, float fontSize, float pixelsPerUnit, boo
                     out.icons.push_back({(ox + pen) * unitsPerPx, (top - lineH * float(li + 1)) * unitsPerPx,
                                          (ox + pen + sg.advance) * unitsPerPx, (top - lineH * float(li)) * unitsPerPx,
                                          def, grapheme_at(sg.cluster)});
+                    effect_of(out.icons.back().grapheme, out.icons.back().fx, out.icons.back().fxChar);
                     continue;
                 }
                 if (sg.gid == 0) continue;
@@ -292,6 +311,7 @@ TextLayout Fonts::layout(const Text& t, float fontSize, float pixelsPerUnit, boo
                            g.u1,
                            g.v1};
                 q.grapheme = grapheme_at(sg.cluster);
+                effect_of(q.grapheme, q.fx, q.fxChar);
                 if (t.markup && sg.cluster < attrs.size())
                     q.color = std::uint16_t(prep.colorSlot[std::size_t(attrs[sg.cluster].color)]);
                 out.quads.push_back(q);

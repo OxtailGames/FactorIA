@@ -172,6 +172,8 @@ Two settings, both read from the player's choice when the game set one and from 
 | `reducedEffects` | `feel.reducedEffects = true` | flash strength at most 0.35 and always fading: never a full-bright pulse or a square wave (also `camera.flash`) |
 
 `reduceMotion` also makes a shockwave, a heat haze and a radial blur a quarter of their strength; a fade is never changed.
+The rich-text effect tags (`[wave]`, `[shake]`, `[pulse]`) stand still with it and `[rainbow]` and `[fade]` run at a quarter
+of their speed (docs/TEXT.md, "Character effects"); unlike the actions above, this follows the setting on every frame.
 
 It also changes the declared UI motion (`UiMotion`, [UI.md](UI.md), "Motion"): a slide, scale, pop, bounce, shake or pulse on `appear` or
 `leave` plays as a fade of at most 0.15 s, and on a state (hover, press, focus, disabled, valueChanged) it does nothing.

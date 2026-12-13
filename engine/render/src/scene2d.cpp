@@ -1065,9 +1065,10 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
             m.at(3, 0) = std::round((m.at(3, 0) - ox) * k) / k + ox;
             m.at(3, 1) = std::round((m.at(3, 1) - oy) * k) / k + oy;
         }
-        f.stats->textGlyphs += emit_text(pick(t.space), m, screen, lay, t.color * textTint, *f.fonts, assets, t.layer,
-                                         secondary_key(f, m, false), clip, t.visibleCharacters, textTint,
-                                         assets.sprite_material(t.material, t.materialParams));
+        f.stats->textGlyphs +=
+            emit_text(pick(t.space), m, screen, lay, t.color * textTint, *f.fonts, assets, t.layer,
+                      secondary_key(f, m, false), clip, t.visibleCharacters, textTint,
+                      assets.sprite_material(t.material, t.materialParams), TextMotion{f.time, f.reduceMotion});
     });
 }
 
@@ -1337,6 +1338,7 @@ void Scene2D::gather_shapes(World& world, Frame& f) {
 void Scene2D::gather(World& world, Frame& f) {
     f.anyTint = world.any<Tint>() || world.any_ui_motion_pose();
     f.anyFlash = world.feel().any_flash();
+    f.reduceMotion = world.feel().reduce_motion();
     if (f.wantWorld) {
         // The layers are drawn shifted for THIS camera; the caller puts the first camera's offset back after its gathers (the rule
         // of a run with no renderer, see Renderer::update).
