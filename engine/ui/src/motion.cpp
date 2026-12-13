@@ -226,7 +226,11 @@ bool value_of(const World& w, Entity e, double* out) {
 
 }  // namespace
 
-void UiSystem::settle_motion(World& w) { update_motion(w, 1.0e6f); }
+void UiSystem::settle_motion(World& w) {
+    update_motion(w, 1.0e6f);
+    update_meters(w, 1.0e6f);
+    update_counters(w, 1.0e6f);
+}
 
 void UiSystem::update_motion(World& w, float dt) {
     if (!w.any<UiMotion>() && motion_.empty() && !w.any_ui_motion_pose()) return;

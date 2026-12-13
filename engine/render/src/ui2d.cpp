@@ -445,6 +445,52 @@ void draw_chart(const Ctx& c, const World& world, const Chart& ch, const UiBox& 
     }
 }
 
+// A UiMeter: its back, then the fill, the trail or gain segment and the tick marks in ONE item of the white texture. The
+// fractions come from fa_ui (UiSystem::update_meters, engine/ui/src/meter.cpp); a meter nobody updated yet shows `value` as is.
+void draw_meter(const Ctx& c, const UiMeter& m, const UiBox& b, const Rect& r, bool mirrored) {
+    background(c, b, r, b.color);
+    const float pad = std::clamp(std::isfinite(m.padding) ? m.padding : 0.0f, 0.0f, std::min(r.w, r.h) * 0.5f);
+    const Rect in{r.x + pad, r.y + pad, std::max(0.0f, r.w - 2 * pad), std::max(0.0f, r.h - 2 * pad)};
+    if (in.w <= 0 || in.h <= 0) return;
+    const float lo = std::isfinite(m.min) ? m.min : 0.0f, hi = std::isfinite(m.max) ? m.max : 1.0f;
+    const float direct =
+        (hi > lo && std::isfinite(m.value)) ? std::clamp((m.value - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
+    const float fillT = m.shownStarted ? m.shownFill : direct, otherT = m.shownStarted ? m.shownOther : direct;
+    UiMeterDirection d = m.direction;
+    if (mirrored && d == UiMeterDirection::LeftToRight)
+        d = UiMeterDirection::RightToLeft;
+    else if (mirrored && d == UiMeterDirection::RightToLeft)
+        d = UiMeterDirection::LeftToRight;
+    const bool horizontal = d == UiMeterDirection::LeftToRight || d == UiMeterDirection::RightToLeft;
+    const bool fromStart = d == UiMeterDirection::LeftToRight || d == UiMeterDirection::TopToBottom;
+    const float len = horizontal ? in.w : in.h;
+    // The part [a, b] (fractions of the bar from its start edge) as a rectangle.
+    const auto part = [&](float a0, float a1) {
+        a0 = std::clamp(a0, 0.0f, 1.0f);
+        a1 = std::clamp(a1, 0.0f, 1.0f);
+        const float p0 = fromStart ? a0 * len : (1.0f - a1) * len, p1 = fromStart ? a1 * len : (1.0f - a0) * len;
+        return horizontal ? Rect{in.x + p0, in.y, p1 - p0, in.h} : Rect{in.x, in.y + p0, in.w, p1 - p0};
+    };
+    c.list().begin_item(b.layer + 1, 0, c.f.assets->white(), SamplerKind::Nearest, BlendMode::Alpha, c.clip);
+    const auto emit = [&](const Rect& q, Color col) {
+        if (q.w <= 0 || q.h <= 0 || col.a <= 0) return;
+        quad(c, snap(c, q.x), snap(c, q.y), snap(c, q.x + q.w), snap(c, q.y + q.h), 0, 0, 1, 1, pack(col, c));
+    };
+    emit(part(0.0f, fillT), m.fillColor);
+    if (otherT > fillT) emit(part(fillT, otherT), m.shownGaining ? m.gainColor : m.trailColor);
+    if (m.segments > 1) {
+        const float tick = std::max(1.0f / c.k, 1.0f);
+        for (int i = 1; i < m.segments; ++i) {
+            const float f = float(i) / float(m.segments);
+            const float at = fromStart ? f * len : (1.0f - f) * len;
+            emit(horizontal ? Rect{in.x + at - tick * 0.5f, in.y, tick, in.h}
+                            : Rect{in.x, in.y + at - tick * 0.5f, in.w, tick},
+                 m.segmentColor);
+        }
+    }
+    c.list().end_item();
+}
+
 void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBox& b) {
     Ctx c{f, Rect{}};
     if (!screen_clip(world, e, f, c.clip)) return;
@@ -460,6 +506,7 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
     if (feature_on(player_features(), Feature::Video) && kind == UiKind::Video)
         return draw_video(c, *world.get<Video>(e), b, r);
     if (kind == UiKind::Chart) return draw_chart(c, world, *world.get<Chart>(e), b, r);
+    if (kind == UiKind::Meter) return draw_meter(c, *world.get<UiMeter>(e), b, r, mirrored);
     if (kind == UiKind::CameraView) return draw_camera_view(c, world, e, *world.get<CameraView>(e), b, r);
     const UiControl* ctl = ui_control(world, e);
     if (ctl) {
@@ -612,10 +659,11 @@ void draw_tooltip(Frame& f, const World& world) {
 
 void gather_ui(World& world, Frame& f) {
     bool any = false;
-    for (const TypeInfo* t : {&World::type_of<Panel>(), &World::type_of<Button>(), &World::type_of<Toggle>(),
-                              &World::type_of<Slider>(), &World::type_of<TextField>(), &World::type_of<ScrollList>(),
-                              &World::type_of<TouchStick>(), &World::type_of<TouchButton>(),
-                              &World::type_of<Captions>(), &World::type_of<Chart>(), &World::type_of<CameraView>()})
+    for (const TypeInfo* t :
+         {&World::type_of<Panel>(), &World::type_of<Button>(), &World::type_of<Toggle>(), &World::type_of<Slider>(),
+          &World::type_of<TextField>(), &World::type_of<ScrollList>(), &World::type_of<TouchStick>(),
+          &World::type_of<TouchButton>(), &World::type_of<Captions>(), &World::type_of<Chart>(),
+          &World::type_of<CameraView>(), &World::type_of<UiMeter>()})
         any = any || world.any(t);
     // Video is a feature of the player (M89): a profile without it never registered the type, which type_of would assert on.
     if (feature_on(player_features(), Feature::Video)) any = any || world.any<Video>();

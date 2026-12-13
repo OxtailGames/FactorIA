@@ -8,6 +8,7 @@ Older versions, one file per minor version with its patch releases: [0.58](chang
 
 - Rich text effect tags: `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` (each closable, nestable, with optional numeric parameters) animate the glyphs of a `Text` with `markup: true` (docs/TEXT.md, "Character effects").
 - Declared UI motion: the `UiMotion` component gives a UI element transitions for appear, leave, hover, press, focus, disabled and value changes (fade, scale, pop, slides, bounce, shake, pulse; duration, delay, easing, amount), `stagger` for its children and `onLeave` (hide, destroy). The engine plays them on top of the element's Transform and Tint, so saved scenes keep the authored values; reduce motion turns them into short fades. `ui.check_layout` measures where they end. See docs/UI.md.
+- Meters and counting numbers: the `UiMeter` widget is a display-only bar (health, energy, progress) whose fill snaps on a drop while a trail segment shows the lost part and shrinks after a delay (a gain segment shows a rise before the fill reaches it), in four directions with optional tick marks; the `NumberCounter` component makes a `Text` count to its `value` with a duration, easing, decimals, prefix, suffix and optional thousands separator, on the engine clock, in screen and world space. Reduce motion jumps; a saved scene holds the authored values and the final text (docs/UI.md, "Meters", "Counting numbers").
 
 ## 0.59.0
 

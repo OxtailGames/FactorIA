@@ -1,6 +1,6 @@
 # UI elements
 
-How the UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, Interactable) move and animate. Layout, widgets
+How the UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, Interactable) move and animate, bars with a trailing segment (`UiMeter`) and numbers that count (`NumberCounter`). Layout, widgets
 and menus: [MENUS.md](MENUS.md); text: [TEXT.md](TEXT.md); the component fields: `docs/reference/components/ui.md` (repository only, not in the binary).
 
 ## Motion
@@ -82,3 +82,65 @@ With the player's reduce-motion setting on ([GAME_FEEL.md](GAME_FEEL.md), "Acces
 
 `ui.check_layout` measures where every transition ends: it finishes the running ones before it reads the rectangles, so a panel that
 slides in from off-screen is not reported as `offscreen`.
+
+## Meters
+
+`UiMeter` is a display-only bar: health, energy, progress, a cooldown. The player cannot drag it (a `Slider` is for that). It is a
+widget like a `Panel`: it has a size, a pivot, an anchor and a `layer`, takes part in a Panel's layout and blocks clicks to the
+world below. `color` and `texture` of the widget draw the back (a 9-slice texture works), `fillColor` the bar inside it, `padding`
+UI units from the edge.
+
+```json
+{"id": "hp", "components": {
+  "UiMeter": {"size": [320, 28], "anchor": [0, 0], "min": 0, "max": 100, "value": 100,
+              "fillColor": [0.3, 0.8, 0.35, 1], "trailColor": [0.9, 0.25, 0.2, 1],
+              "trailDelay": 0.4, "trailSpeed": 0.5, "segments": 10}}}
+```
+
+```js
+world.find("hp").set("UiMeter.value", hp);   // a field write is all a script needs
+```
+
+- When `value` drops, the fill snaps to the new value and the lost part stays as a trail segment in `trailColor`. It waits
+  `trailDelay` seconds, then shrinks at `trailSpeed` (a fraction of the whole bar per second, 0.5 = a full bar in two seconds;
+  0 = it ends right after the delay). A second hit during the trail extends it.
+- When `value` rises, the gained part shows at once in `gainColor` and the fill stays where it was; after `trailDelay` the fill
+  grows over it at `trailSpeed`.
+- `direction` is `leftToRight`, `rightToLeft`, `bottomToTop` or `topToBottom` (the side the fill starts from); a right-to-left
+  language mirrors the two horizontal ones unless `mirror` is false.
+- `segments` (more than 1) draws that many equal parts with tick marks in `segmentColor`.
+- The first value shows at once: a scene never animates when it loads. The segment moves linearly on the engine clock (the
+  frame's dt), so the same dt sequence always gives the same picture.
+- Reduce motion ([GAME_FEEL.md](GAME_FEEL.md), "Accessibility"): the segment still shows the change for `trailDelay` seconds,
+  then ends at once. Nothing slides.
+- The animation state is not reflected and never saved: a scene saved mid-animation (`scene.save`, the editor) holds the authored
+  fields. `ui.check_layout` measures the rectangle of the widget, which the animation never changes.
+
+## Counting numbers
+
+`NumberCounter` goes on an entity with a `Text`. Write the target in `value`: the engine counts the shown number from where it
+was to the new target and writes `prefix + number + suffix` into `Text.text` every frame.
+
+```json
+{"id": "score", "components": {
+  "Text": {"fontSize": 32, "space": "screen"},
+  "NumberCounter": {"value": 0, "duration": 0.8, "easing": "quadOut", "decimals": 0,
+                    "prefix": "Score ", "thousandsSeparator": true}}}
+```
+
+```js
+world.find("score").set("NumberCounter.value", score);   // counts up from the number shown
+```
+
+- The count lasts `duration` seconds with `easing` (a tween easing name, [ANIMATION.md](ANIMATION.md)) and ends exactly on `value`.
+  A new `value` in the middle of a count restarts from the number shown. `duration` 0 jumps.
+- The first update writes `value` at once; a scene never counts when it loads.
+- `decimals` (0..9) digits after the point. `thousandsSeparator: false` writes plain digits with a "." (12345.5); `true` writes the
+  number in the current language's format ([LOCALIZATION.md](LOCALIZATION.md), "Numbers and times": 12,345.5 in English, 12.345,5
+  in Spanish). Neither depends on the machine's locale. A number that rounds to zero is written without a minus sign.
+- `value` is a float: whole numbers are exact up to 16,777,216.
+- Reduce motion: the number jumps to `value`.
+- Saving: while a count runs `Text.text` holds a half-counted number, but a scene saved then (`scene.save`, the editor) writes the
+  final formatted text, so loading it shows the target and the counter never counts from a stale number.
+- It works on a screen-space and on a world-space `Text` (a floating score above a unit): the counters run with the UI update
+  every frame, whether or not there is a canvas. Do not set `Text.key` on the same entity: the translation overwrites the text.

@@ -355,6 +355,7 @@ void UiSystem::release_ime(bool cancel) {
 
 void UiSystem::reset() {
     motion_.clear();
+    warnedCounterEasing_.clear();
     release_platform_keyboard(nullptr);
     askedField_ = kNullEntity;
     focus_ = hover_ = press_ = prevHover_ = hoverFocused_ = kNullEntity;
@@ -839,6 +840,8 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         });
     sync_interactables(w, design, measure);
     update_motion(w, dt);
+    update_meters(w, dt);
+    update_counters(w, dt);
 
     // ---- the platform's own keyboard (a native plugin): offered a TextField that a gamepad player focused, and told when
     // the player leaves it. It stays up while the field keeps the focus whatever the last input is: the Steam Deck's
