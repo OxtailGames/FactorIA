@@ -135,16 +135,31 @@ namespace {
 
 float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
 
+// Set while a hit test runs: the scale of a UiMotion transition is not part of the hit area (a press that shrinks a button
+// must not make the pointer lose it at its edge), its offset is.
+thread_local bool g_hitIgnoresMotionScale = false;
+
 // True when `t` turns or scales its entity (a NaN counts as none).
-bool turns_or_scales(const Transform& t) {
-    return finite_or(t.rotation.z, 0.0f) != 0.0f || finite_or(t.scale.x, 1.0f) != 1.0f ||
-           finite_or(t.scale.y, 1.0f) != 1.0f;
+// The scale of `e` as drawn: Transform.scale times the scale a UiMotion transition puts on it (World::ui_motion_pose).
+Vec2 drawn_scale(const World& w, Entity e, const Transform& t) {
+    Vec2 s{finite_or(t.scale.x, 1.0f), finite_or(t.scale.y, 1.0f)};
+    if (w.any_ui_motion_pose() && !g_hitIgnoresMotionScale) {
+        const World::UiMotionPose p = w.ui_motion_pose(e);
+        s.x *= p.scale.x;
+        s.y *= p.scale.y;
+    }
+    return s;
+}
+
+bool turns_or_scales(const World& w, Entity e, const Transform& t) {
+    const Vec2 s = drawn_scale(w, e, t);
+    return finite_or(t.rotation.z, 0.0f) != 0.0f || s.x != 1.0f || s.y != 1.0f;
 }
 
 bool chain_transforms(const World& w, Entity e) {
     for (Entity a = e; a; a = w.parent(a))
         if (const Transform* t = w.get<Transform>(a))
-            if (turns_or_scales(*t)) return true;
+            if (turns_or_scales(w, a, *t)) return true;
     return false;
 }
 
@@ -154,7 +169,13 @@ Vec3 layout_position(const World& w, Entity e) {
     Vec3 p{0, 0, 0};
     if (const Transform* tr = w.get<Transform>(e)) p = tr->position;
     const Vec2 o = w.ui_layout_offset(e);
-    return {p.x + o.x, p.y + o.y, p.z};
+    p = {p.x + o.x, p.y + o.y, p.z};
+    if (w.any_ui_motion_pose()) {
+        const World::UiMotionPose m = w.ui_motion_pose(e);
+        p.x += m.offset.x;
+        p.y += m.offset.y;
+    }
+    return p;
 }
 
 // ui_layout_translation when the caller already knows whether the chain turns or scales (chain_transforms): the parents are
@@ -175,7 +196,7 @@ Vec3 ui_layout_translation(const World& w, Entity e) { return layout_translation
 bool ui_widget_ancestor_turns(const World& w, Entity e) {
     for (Entity a = w.parent(e); a; a = w.parent(a))
         if (const Transform* t = w.get<Transform>(a))
-            if (turns_or_scales(*t) && ui_box(w, a)) return true;
+            if (turns_or_scales(w, a, *t) && ui_box(w, a)) return true;
     return false;
 }
 
@@ -256,7 +277,8 @@ std::optional<Rect> ui_footprint_rect(const World& w, Entity e, Vec2 designSize)
 Mat4 ui_layout_matrix(const World& w, Entity e) {
     if (!chain_transforms(w, e)) return w.world_matrix(e);
     const Transform* t = w.get<Transform>(e);
-    const Vec3 s = t ? Vec3{finite_or(t->scale.x, 1.0f), finite_or(t->scale.y, 1.0f), 1.0f} : Vec3{1, 1, 1};
+    const Vec2 ds = t ? drawn_scale(w, e, *t) : Vec2{1, 1};
+    const Vec3 s{ds.x, ds.y, 1.0f};
     return Mat4::translate(ui_layout_translation(w, e)) * Mat4::scale(s);
 }
 
@@ -306,7 +328,7 @@ UiAffine transform_of(const World& w, Entity e, Vec2 designSize, bool turns) {
     }
     for (std::size_t i = 0; i < chain.size(); ++i) {  // e's own turn first, then each parent's around its own origin
         const Transform* tr = w.get<Transform>(chain[i]);
-        if (!tr || !turns_or_scales(*tr)) continue;
+        if (!tr || !turns_or_scales(w, chain[i], *tr)) continue;
         const bool mirrored = ui_mirrored(w, chain[i]);
         Vec3 t = sums[i];
         Vec2 anchor{0, 0};
@@ -318,7 +340,8 @@ UiAffine transform_of(const World& w, Entity e, Vec2 designSize, bool turns) {
         if (mirrored) t.x = -t.x;
         const float ox = t.x + anchor.x, oy = t.y + anchor.y;
         const float deg = finite_or(tr->rotation.z, 0.0f) * (mirrored ? -1.0f : 1.0f);
-        const float sx = finite_or(tr->scale.x, 1.0f), sy = finite_or(tr->scale.y, 1.0f);
+        const Vec2 ds = drawn_scale(w, chain[i], *tr);
+        const float sx = ds.x, sy = ds.y;
         float sn = 0.0f, cs = 1.0f;
         det::sin_cos(deg * kDegToRad, sn, cs);
         UiAffine g;
@@ -385,6 +408,10 @@ std::optional<Rect> ui_rect(const World& w, Entity e, Vec2 designSize) {
 }
 
 bool ui_contains(const World& w, Entity e, Vec2 designSize, Vec2 p) {
+    struct Guard {
+        Guard() { g_hitIgnoresMotionScale = true; }
+        ~Guard() { g_hitIgnoresMotionScale = false; }
+    } guard;
     const bool turns = chain_transforms(w, e);
     if (!turns) {
         const std::optional<Rect> r = own_rect_of(w, e, designSize, false);

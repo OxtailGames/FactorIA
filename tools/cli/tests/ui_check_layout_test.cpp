@@ -193,3 +193,25 @@ TEST_CASE("ui.check_layout steps open a panel that the scene does not show at th
     CHECK(typo.dump().find("open") != std::string::npos);
     fa::fs::set_project_root(oldRoot);
 }
+
+TEST_CASE("ui.check_layout measures the end of a UiMotion: a button that slides in from off-screen is not off-screen") {
+    const stdfs::path oldRoot = fa::fs::project_root();
+    const stdfs::path dir = make_check_project("fa_cli_check_motion");
+    // 1000 px to the side, over 5 s: after the few frames the check steps it is still far off the screen.
+    write(dir / "scenes" / "slide.scene.json", fa::Json::parse(R"({"format":"factoria.scene/1","entities":[
+        {"id":"camera","components":{"Transform":{"position":[640,360,0]},"Camera":{}}},
+        {"id":"slider","components":{"Button":{"text":"Hi","size":[200,50],"anchor":[0.5,0.5]},
+          "UiMotion":{"appear":"slideLeft","appearAmount":1000,"appearDuration":5}}}]})"));
+    fa::cli::SessionOptions so;
+    so.gfx = fa::cli::Gfx::Auto;
+    so.width = 1280;
+    so.height = 720;
+    auto session = fa::cli::Session::open(dir.string(), so);
+    session->engine().step(5);
+    const fa::Json r =
+        check_layout(*session, R"({"scenes":["scenes/slide.scene.json"],"pseudo":false,"textScales":[1]})");
+    REQUIRE(r["ok"] == true);
+    CAPTURE(r["result"].dump(2));
+    CHECK(r["result"]["issueCount"] == 0);
+    fa::fs::set_project_root(oldRoot);
+}

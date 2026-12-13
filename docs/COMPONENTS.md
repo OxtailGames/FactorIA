@@ -1186,6 +1186,53 @@ Makes this entity follow the state of an Interactable with no script. Show: the 
 | `focused` | color | `[1.0,1.0,1.0,1.0]` | Tint: colour while focused (and not hovered or pressed). |
 | `disabled` | color | `[0.5,0.5,0.5,0.6]` | Tint: colour while the Interactable is not enabled. |
 
+### UiMotion
+
+Not released yet (on main after 0.59.0).
+
+Declared transitions of a UI element: the engine plays them, a game needs no tweens. Seven transitions: appear (plays when the element becomes active: the scene loads or it is set active), leave (plays when `leaving` is set to true, then `onLeave` hides or destroys it), hover, press, focus and disabled (follow the state of the Button, Toggle, Slider, TextField or Interactable on the same entity; priority disabled, pressed, hover, focused like Interactable.state) and valueChanged (a toggle or slider value changed). Each has a preset (fade, scale, pop, slideUp / slideDown / slideLeft / slideRight, bounce, shake, pulse), a duration and delay in seconds, an easing (a tween easing name such as "quadOut" or "backOut"; "" = the preset's own; ignored by bounce, shake and pulse, which play once and return to rest) and an amount (0 = the preset's default). The effect is a movement, a scale and an alpha on top of the element's Transform and Tint: the authored values never change and a scene saved mid-transition holds them. A Button, Toggle, Slider or TextField with a hover, press or disabled transition does not get the old instant brighten, darken or half alpha for that state. `stagger` delays the appear of the children one after another. With the player's reduce-motion setting on (docs/GAME_FEEL.md) slide, scale, pop, bounce, shake and pulse appear and leave as a short fade and do nothing for the other states. Details and an example: docs/UI.md, "Motion".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `appear` | enum: none \| fade \| scale \| pop \| slideUp \| slideDown \| slideLeft \| slideRight \| bounce \| shake \| pulse | `"none"` | Transition when the element becomes active (the scene loads, or it is set active again). none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest. |
+| `appearDuration` | float | `0.25` | Seconds the appear transition takes (after its delay). 0 = it jumps to the end. Range 0.0..60.0. |
+| `appearDelay` | float | `0.0` | Seconds to wait before the appear transition starts, on top of the parent's `stagger`. Range 0.0..60.0. |
+| `appearEasing` | string | `""` | Easing of the appear transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse. |
+| `appearAmount` | float | `0.0` | How far the appear preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1). Range 0.0..1000.0. |
+| `leave` | enum: none \| fade \| scale \| pop \| slideUp \| slideDown \| slideLeft \| slideRight \| bounce \| shake \| pulse | `"none"` | Transition when `leaving` is set to true. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest. |
+| `leaveDuration` | float | `0.2` | Seconds the leave transition takes (after its delay). 0 = it jumps to the end. Range 0.0..60.0. |
+| `leaveDelay` | float | `0.0` | Seconds to wait before the leave transition starts. Range 0.0..60.0. |
+| `leaveEasing` | string | `""` | Easing of the leave transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse. |
+| `leaveAmount` | float | `0.0` | How far the leave preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1). Range 0.0..1000.0. |
+| `hover` | enum: none \| fade \| scale \| pop \| slideUp \| slideDown \| slideLeft \| slideRight \| bounce \| shake \| pulse | `"none"` | Transition while the pointer is over it. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest. |
+| `hoverDuration` | float | `0.12` | Seconds the hover transition takes (after its delay). 0 = it jumps to the end. Range 0.0..60.0. |
+| `hoverDelay` | float | `0.0` | Seconds to wait before the hover transition starts. Range 0.0..60.0. |
+| `hoverEasing` | string | `""` | Easing of the hover transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse. |
+| `hoverAmount` | float | `0.0` | How far the hover preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1). Range 0.0..1000.0. |
+| `press` | enum: none \| fade \| scale \| pop \| slideUp \| slideDown \| slideLeft \| slideRight \| bounce \| shake \| pulse | `"none"` | Transition while it is pressed. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest. |
+| `pressDuration` | float | `0.08` | Seconds the press transition takes (after its delay). 0 = it jumps to the end. Range 0.0..60.0. |
+| `pressDelay` | float | `0.0` | Seconds to wait before the press transition starts. Range 0.0..60.0. |
+| `pressEasing` | string | `""` | Easing of the press transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse. |
+| `pressAmount` | float | `0.0` | How far the press preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1). Range 0.0..1000.0. |
+| `focus` | enum: none \| fade \| scale \| pop \| slideUp \| slideDown \| slideLeft \| slideRight \| bounce \| shake \| pulse | `"none"` | Transition while it has keyboard / gamepad focus. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest. |
+| `focusDuration` | float | `0.12` | Seconds the focus transition takes (after its delay). 0 = it jumps to the end. Range 0.0..60.0. |
+| `focusDelay` | float | `0.0` | Seconds to wait before the focus transition starts. Range 0.0..60.0. |
+| `focusEasing` | string | `""` | Easing of the focus transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse. |
+| `focusAmount` | float | `0.0` | How far the focus preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1). Range 0.0..1000.0. |
+| `disabled` | enum: none \| fade \| scale \| pop \| slideUp \| slideDown \| slideLeft \| slideRight \| bounce \| shake \| pulse | `"none"` | Transition while it is disabled. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest. |
+| `disabledDuration` | float | `0.15` | Seconds the disabled transition takes (after its delay). 0 = it jumps to the end. Range 0.0..60.0. |
+| `disabledDelay` | float | `0.0` | Seconds to wait before the disabled transition starts. Range 0.0..60.0. |
+| `disabledEasing` | string | `""` | Easing of the disabled transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse. |
+| `disabledAmount` | float | `0.0` | How far the disabled preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1). Range 0.0..1000.0. |
+| `valueChanged` | enum: none \| fade \| scale \| pop \| slideUp \| slideDown \| slideLeft \| slideRight \| bounce \| shake \| pulse | `"none"` | Transition when the value of the toggle / slider / Interactable changes. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest. |
+| `valueChangedDuration` | float | `0.25` | Seconds the valueChanged transition takes (after its delay). 0 = it jumps to the end. Range 0.0..60.0. |
+| `valueChangedDelay` | float | `0.0` | Seconds to wait before the valueChanged transition starts. Range 0.0..60.0. |
+| `valueChangedEasing` | string | `""` | Easing of the valueChanged transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse. |
+| `valueChangedAmount` | float | `0.0` | How far the valueChanged preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1). Range 0.0..1000.0. |
+| `stagger` | float | `0.0` | Seconds between the appear of this element's children that have a UiMotion, in sibling order: the first child waits 0, the second `stagger`, the third twice that, added to the child's own appearDelay. 0 = all at once. Only direct children count. Range 0.0..10.0. |
+| `onLeave` | enum: hide \| destroy \| none | `"hide"` | What happens when the leave transition ends. hide: the entity is set inactive (set it active again to play its appear again). destroy: the entity and its children are destroyed. none: it stays where the leave ended until `leaving` is set back to false, which plays its appear again. |
+| `leaving` | bool | `false` | Runtime: set it to true (from a script, `entity.set("UiMotion.leaving", true)`, or ui.set_field) to play the leave transition, then onLeave happens. It goes back to false when the leave ends. Not saved. Runtime-only (not saved). |
+
 ### TextField
 
 Since 0.1.6.
@@ -25000,6 +25047,204 @@ declare module "factoria" {
     set disabled(value: ColorLike);
   }
   /**
+   * Declared transitions of a UI element: the engine plays them, a game needs no tweens. Seven transitions: appear (plays when the element becomes active: the scene loads or it is set active), leave (plays when `leaving` is set to true, then `onLeave` hides or destroys it), hover, press, focus and disabled (follow the state of the Button, Toggle, Slider, TextField or Interactable on the same entity; priority disabled, pressed, hover, focused like Interactable.state) and valueChanged (a toggle or slider value changed). Each has a preset (fade, scale, pop, slideUp / slideDown / slideLeft / slideRight, bounce, shake, pulse), a duration and delay in seconds, an easing (a tween easing name such as "quadOut" or "backOut"; "" = the preset's own; ignored by bounce, shake and pulse, which play once and return to rest) and an amount (0 = the preset's default). The effect is a movement, a scale and an alpha on top of the element's Transform and Tint: the authored values never change and a scene saved mid-transition holds them. A Button, Toggle, Slider or TextField with a hover, press or disabled transition does not get the old instant brighten, darken or half alpha for that state. `stagger` delays the appear of the children one after another. With the player's reduce-motion setting on (docs/GAME_FEEL.md) slide, scale, pop, bounce, shake and pulse appear and leave as a short fade and do nothing for the other states. Details and an example: docs/UI.md, "Motion".
+   * 
+   * Category: UI
+   * @since unreleased
+   */
+  export interface UiMotionComponent {
+    /**
+     * Transition when the element becomes active (the scene loads, or it is set active again). none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since unreleased
+     */
+    appear: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the appear transition takes (after its delay). 0 = it jumps to the end.
+     * @since unreleased
+     */
+    appearDuration: number;
+    /**
+     * Seconds to wait before the appear transition starts, on top of the parent's `stagger`.
+     * @since unreleased
+     */
+    appearDelay: number;
+    /**
+     * Easing of the appear transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since unreleased
+     */
+    appearEasing: string;
+    /**
+     * How far the appear preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since unreleased
+     */
+    appearAmount: number;
+    /**
+     * Transition when `leaving` is set to true. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since unreleased
+     */
+    leave: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the leave transition takes (after its delay). 0 = it jumps to the end.
+     * @since unreleased
+     */
+    leaveDuration: number;
+    /**
+     * Seconds to wait before the leave transition starts.
+     * @since unreleased
+     */
+    leaveDelay: number;
+    /**
+     * Easing of the leave transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since unreleased
+     */
+    leaveEasing: string;
+    /**
+     * How far the leave preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since unreleased
+     */
+    leaveAmount: number;
+    /**
+     * Transition while the pointer is over it. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since unreleased
+     */
+    hover: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the hover transition takes (after its delay). 0 = it jumps to the end.
+     * @since unreleased
+     */
+    hoverDuration: number;
+    /**
+     * Seconds to wait before the hover transition starts.
+     * @since unreleased
+     */
+    hoverDelay: number;
+    /**
+     * Easing of the hover transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since unreleased
+     */
+    hoverEasing: string;
+    /**
+     * How far the hover preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since unreleased
+     */
+    hoverAmount: number;
+    /**
+     * Transition while it is pressed. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since unreleased
+     */
+    press: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the press transition takes (after its delay). 0 = it jumps to the end.
+     * @since unreleased
+     */
+    pressDuration: number;
+    /**
+     * Seconds to wait before the press transition starts.
+     * @since unreleased
+     */
+    pressDelay: number;
+    /**
+     * Easing of the press transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since unreleased
+     */
+    pressEasing: string;
+    /**
+     * How far the press preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since unreleased
+     */
+    pressAmount: number;
+    /**
+     * Transition while it has keyboard / gamepad focus. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since unreleased
+     */
+    focus: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the focus transition takes (after its delay). 0 = it jumps to the end.
+     * @since unreleased
+     */
+    focusDuration: number;
+    /**
+     * Seconds to wait before the focus transition starts.
+     * @since unreleased
+     */
+    focusDelay: number;
+    /**
+     * Easing of the focus transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since unreleased
+     */
+    focusEasing: string;
+    /**
+     * How far the focus preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since unreleased
+     */
+    focusAmount: number;
+    /**
+     * Transition while it is disabled. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since unreleased
+     */
+    disabled: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the disabled transition takes (after its delay). 0 = it jumps to the end.
+     * @since unreleased
+     */
+    disabledDuration: number;
+    /**
+     * Seconds to wait before the disabled transition starts.
+     * @since unreleased
+     */
+    disabledDelay: number;
+    /**
+     * Easing of the disabled transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since unreleased
+     */
+    disabledEasing: string;
+    /**
+     * How far the disabled preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since unreleased
+     */
+    disabledAmount: number;
+    /**
+     * Transition when the value of the toggle / slider / Interactable changes. none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. pop: scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from the start of the transition and return to rest.
+     * @since unreleased
+     */
+    valueChanged: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse";
+    /**
+     * Seconds the valueChanged transition takes (after its delay). 0 = it jumps to the end.
+     * @since unreleased
+     */
+    valueChangedDuration: number;
+    /**
+     * Seconds to wait before the valueChanged transition starts.
+     * @since unreleased
+     */
+    valueChangedDelay: number;
+    /**
+     * Easing of the valueChanged transition: a tween easing name ("linear", "quadOut", "cubicInOut", "backOut", "elasticOut"...; docs/ANIMATION.md). "" = the preset's own (backOut for pop, else quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.
+     * @since unreleased
+     */
+    valueChangedEasing: string;
+    /**
+     * How far the valueChanged preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for the states). scale and pop: how much the size changes, as a fraction (appear / leave default 0.8; states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, shake: design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the fraction the size grows (default 0.1).
+     * @since unreleased
+     */
+    valueChangedAmount: number;
+    /**
+     * Seconds between the appear of this element's children that have a UiMotion, in sibling order: the first child waits 0, the second `stagger`, the third twice that, added to the child's own appearDelay. 0 = all at once. Only direct children count.
+     * @since unreleased
+     */
+    stagger: number;
+    /**
+     * What happens when the leave transition ends. hide: the entity is set inactive (set it active again to play its appear again). destroy: the entity and its children are destroyed. none: it stays where the leave ended until `leaving` is set back to false, which plays its appear again.
+     * @since unreleased
+     */
+    onLeave: "hide" | "destroy" | "none";
+    /**
+     * Runtime: set it to true (from a script, `entity.set("UiMotion.leaving", true)`, or ui.set_field) to play the leave transition, then onLeave happens. It goes back to false when the leave ends. Not saved.
+     * @since unreleased
+     */
+    leaving: boolean;
+  }
+  /**
    * Single-line text input with a caret, a selection, the clipboard and IME composition. While focused it takes the typed characters at the caret (replacing the selection); Left / Right move the caret (with Ctrl, or Alt on macOS, a word at a time; with Shift they extend the selection), Home / End go to the ends, Backspace and Delete remove the selection or the character (they repeat while held), Ctrl+A (Cmd+A on macOS) selects all, Ctrl+C / X / V (Cmd on macOS) copy, cut and paste, and Enter submits. A click places the caret, a drag selects, a double click selects a word, a triple click all of it. Focusing a field puts the caret at the end of its text. The caret never stops inside a base character plus its combining marks or an emoji sequence. Text composed with an input method shows at the caret, underlined, and is typed when the player commits it (a click in the field, or the focus moving to another field, commits it too). Caret and selection assume left-to-right text for now. A field that loses the focus keeps its last scroll. Events: ui.change {id, value} on every edit (one per frame), ui.submit {id, value} on Enter. Space types a space (ui_submit is ignored); Up / Down move the focus.
    * 
    * Category: UI
@@ -27689,6 +27934,7 @@ declare module "factoria" {
     Slider: SliderComponent;
     Interactable: InteractableComponent;
     InteractableVisual: InteractableVisualComponent;
+    UiMotion: UiMotionComponent;
     TextField: TextFieldComponent;
     ScrollList: ScrollListComponent;
     TouchStick: TouchStickComponent;
@@ -27765,6 +28011,7 @@ declare module "factoria" {
     Slider: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; label?: string; maxWidth?: number; labelAbove?: boolean; autoSize?: boolean; autoShrink?: boolean; minFontSize?: number; markup?: boolean; bold?: boolean; value?: number; min?: number; max?: number; step?: number; showValue?: boolean; format?: string; formatKey?: string };
     Interactable: { kind?: "button" | "toggle" | "slider"; enabled?: boolean; autoFocus?: boolean; focusOnHover?: boolean; size?: Vec2Like; offset?: Vec2Like; space?: "auto" | "world" | "screen"; on?: boolean; value?: number; min?: number; max?: number; step?: number; axis?: "x" | "y"; knob?: EntityLike; fill?: EntityLike; label?: string; key?: string; keyArgs?: any };
     InteractableVisual: { target?: EntityLike; mode?: "show" | "tint"; when?: "always" | "normal" | "hover" | "pressed" | "focused" | "highlighted" | "disabled" | "on" | "off"; normal?: ColorLike; hover?: ColorLike; pressed?: ColorLike; focused?: ColorLike; disabled?: ColorLike };
+    UiMotion: { appear?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; appearDuration?: number; appearDelay?: number; appearEasing?: string; appearAmount?: number; leave?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; leaveDuration?: number; leaveDelay?: number; leaveEasing?: string; leaveAmount?: number; hover?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; hoverDuration?: number; hoverDelay?: number; hoverEasing?: string; hoverAmount?: number; press?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; pressDuration?: number; pressDelay?: number; pressEasing?: string; pressAmount?: number; focus?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; focusDuration?: number; focusDelay?: number; focusEasing?: string; focusAmount?: number; disabled?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; disabledDuration?: number; disabledDelay?: number; disabledEasing?: string; disabledAmount?: number; valueChanged?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; valueChangedDuration?: number; valueChangedDelay?: number; valueChangedEasing?: string; valueChangedAmount?: number; stagger?: number; onLeave?: "hide" | "destroy" | "none"; leaving?: boolean };
     TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
     ScrollList: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; spacing?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; scroll?: number; scrollSpeed?: number; fill?: boolean; shrink?: boolean };
     TouchStick: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; stick?: "left" | "right"; knobColor?: ColorLike; touchOnly?: boolean };

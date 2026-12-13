@@ -16,6 +16,7 @@
 #include <optional>
 #include <vector>
 #include <functional>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -366,7 +367,31 @@ public:
     // Scene load: no focus, no hover, no press, no tooltip, no drag.
     void reset();
 
+    // UiMotion (motion.cpp, docs/UI.md "Motion"): update() advances every transition with its dt. This one finishes them all
+    // now (every appear, leave, hover... reaches its end state, a leave does its onLeave) and clears the poses: what ui.check_layout
+    // measures.
+    void settle_motion(World& world);
+
 private:
+    // The playing state of one UiMotion (motion.cpp). Runtime only: nothing of it is saved.
+    struct MotionRec {
+        bool started = false;      // appear began
+        float appearT = 0.0f;      // seconds since the element became active
+        float appearExtra = 0.0f;  // delay added by the parent's stagger
+        bool leaveStarted = false;
+        float leaveT = 0.0f;
+        std::array<float, 4> weight{};     // hover, press, focus, disabled: 0..1 towards the state
+        std::array<float, 4> entryT{};     // seconds since the state began (the one-shot presets)
+        std::array<float, 4> holdDelay{};  // delay still to wait before the state moves
+        std::array<bool, 4> was{};         // the state held last frame
+        float valueT = -1.0f;              // seconds since the value changed (< 0 = none running)
+        double lastValue = 0.0;
+        bool haveValue = false;
+        bool warnedEasing = false;
+    };
+    void update_motion(World& world, float dt);
+    std::map<std::uint64_t, MotionRec> motion_;
+
     // Auto-repeat of a held direction / key: fires on the press, then after 0.4 s and every 0.1 s (real time).
     struct Repeat {
         bool held = false;

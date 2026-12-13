@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.58](chang
 ## Unreleased
 
 - Rich text effect tags: `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` (each closable, nestable, with optional numeric parameters) animate the glyphs of a `Text` with `markup: true` (docs/TEXT.md, "Character effects").
+- Declared UI motion: the `UiMotion` component gives a UI element transitions for appear, leave, hover, press, focus, disabled and value changes (fade, scale, pop, slides, bounce, shake, pulse; duration, delay, easing, amount), `stagger` for its children and `onLeave` (hide, destroy). The engine plays them on top of the element's Transform and Tint, so saved scenes keep the authored values; reduce motion turns them into short fades. `ui.check_layout` measures where they end. See docs/UI.md.
 
 ## 0.59.0
 

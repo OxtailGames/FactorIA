@@ -465,6 +465,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Sound pages: what happens when too many sounds play (voice stealing), the Sound panel, the audio callback.",
          aud({kGameAi})},
         {"text", "Fonts, languages and text size.", aud({kGameAi})},
+        {"ui", "Declared UI motion: transitions for appear, leave, hover and press with no tween code.",
+         aud({kGameAi})},
         {"vector", "Vector illustration: the vector.* commands and SVG import.", aud({kGameAi})},
     };
     return m;

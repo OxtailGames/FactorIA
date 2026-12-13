@@ -469,12 +469,24 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
     }
     Color tint = b.color;
     if (ctl) {
-        if (!ctl->interactable)
-            c.fade = 0.5f;
-        else if (ctl->pressed)
-            tint = scaled(tint, 0.8f, 0.0f);
-        else if (ctl->hovered)
-            tint = scaled(tint, 1.15f, 0.04f);
+        // A UiMotion with a transition for the state replaces the instant look of that state (docs/UI.md, "Motion").
+        const UiMotion* motion = world.get<UiMotion>(e);
+        // Reduce motion turns every hold transition but `fade` into nothing (reduce() in engine/ui/src/motion.cpp): the
+        // instant look stays then.
+        const bool reduced = world.feel().reduce_motion();
+        const auto plays = [&](UiMotionPreset p) {
+            return motion && p != UiMotionPreset::None && (!reduced || p == UiMotionPreset::Fade);
+        };
+        const bool ownDisabled = plays(motion ? motion->disabled : UiMotionPreset::None),
+                   ownPress = plays(motion ? motion->press : UiMotionPreset::None),
+                   ownHover = plays(motion ? motion->hover : UiMotionPreset::None);
+        if (!ctl->interactable) {
+            if (!ownDisabled) c.fade = 0.5f;
+        } else if (ctl->pressed) {
+            if (!ownPress) tint = scaled(tint, 0.8f, 0.0f);
+        } else if (ctl->hovered) {
+            if (!ownHover) tint = scaled(tint, 1.15f, 0.04f);
+        }
     }
     background(c, b, r, tint);
     const int layer = b.layer + 1;  // labels and marks; the focus ring is one more

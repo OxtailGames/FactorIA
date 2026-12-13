@@ -173,6 +173,9 @@ Two settings, both read from the player's choice when the game set one and from 
 
 `reduceMotion` also makes a shockwave, a heat haze and a radial blur a quarter of their strength; a fade is never changed.
 
+It also changes the declared UI motion (`UiMotion`, [UI.md](UI.md), "Motion"): a slide, scale, pop, bounce, shake or pulse on `appear` or
+`leave` plays as a fade of at most 0.15 s, and on a state (hover, press, focus, disabled, valueChanged) it does nothing.
+
 `feel.reduceMotion = null` (and `reducedEffects`) goes back to following the system. A choice belongs to one run of the game: a new
 engine starts following the system, and so does the editor when a Play session stops (a test of the game started its own
 choice, the editor's own scene never keeps it). Knockback has no reduced form: it is
