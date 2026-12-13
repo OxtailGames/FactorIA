@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/features.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/serialize.h"
 
@@ -345,6 +346,7 @@ TEST_CASE("MeshRenderer.tint: white by default, saved and loaded, white in an ol
     CHECK(def.tint.r == 1.0f);
     CHECK(def.tint.g == 1.0f);
     CHECK(def.tint.b == 1.0f);
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MeshRenderer to load
 
     World old;
     const Json oldScene = Json::parse(R"({"format":"factoria.scene/1","entities":[
