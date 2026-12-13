@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.57](chang
 
 ## Unreleased
 
+- `MeshRenderer.tint`: an RGB color multiplied into the base color per entity that does not split instanced batches (unlike `color`), also in the ray-traced albedo.
+
 ## 0.58.0
 
 Morph targets (M108.1): a glTF model keeps its blend shapes on import, the `MorphWeights` component and the weights channel of 3D clips animate them by name, the Animation panel shows and keys them, `model.check` reports what a platform cannot hold, and the renderer blends them on the GPU with skinning on every backend, in every pass (shadows, prepass with motion vectors, custom materials) and in the ray tracing acceleration structures.
