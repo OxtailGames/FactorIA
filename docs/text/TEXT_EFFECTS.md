@@ -47,6 +47,13 @@ Reduce motion. When the player's "reduce motion" is on (`game.accessibility.redu
 it had no such tags. `[rainbow]` and `[fade]` keep their colours but run at a quarter of their speed and never faster than
 one cycle a second. The setting is read every frame, so it applies to text already on screen.
 
+## Stackable effects on text (SpriteFx)
+
+A `SpriteFx` on a Text entity (world or screen) adds an outline, glow, shadow, flash, gradient, dissolve, wave and the other stackable
+effects to its glyphs, with no extra draw call. They combine with the tags above (the tags place and colour each glyph, the component
+then draws it). Every glyph is its own picture: a gradient, a shine or a burn runs over each letter, not over the whole line (use a colour
+tag for a colour that changes along the line). See "Text and UI" in [SHADERS_SPRITES.md](../shaders/SHADERS_SPRITES.md).
+
 ## Revealing text
 
 A `Text` can appear by itself, a character, word or line at a time, with the look of each glyph coming in. Set

@@ -250,7 +250,7 @@ or a tween can animate it (a clip track on `SpriteFx.dissolveAmount`, for one).
 
 | Effect | Fields | What it does |
 |---|---|---|
-| Outline | `outlineWidth`, `outlineColor` | A line around the silhouette, `outlineWidth` texture pixels wide. Outside the picture: the quad grows to hold it. |
+| Outline | `outlineWidth`, `outlineColor` | A line around the silhouette, `outlineWidth` texture pixels wide (the first ring is always at 1 pixel, so a width of 1.5 or 2 draws a line next to the edge). Outside the picture: the quad grows to hold it. |
 | Inner outline | `innerOutlineWidth`, `innerOutlineColor` | A line inside the silhouette along its edge (and along the edge of the frame). |
 | Hit flash | `flashAmount`, `flashColor` | Mixes the colour towards `flashColor`, keeping the alpha. It stacks with `feel.flash` (GAME_FEEL.md), which stays as it is. |
 | Shine | `shineProgress`, `shineWidth`, `shineAngle`, `shineColor` | A band across the picture at `shineAngle` degrees; `shineProgress` 0..1 sweeps it from one side to the other (off at 0 and at 1). |
@@ -262,12 +262,12 @@ or a tween can animate it (a clip track on `SpriteFx.dissolveAmount`, for one).
 | Colour split | `colorSplitAmount`, `colorSplitAngle` | Red and blue are read `colorSplitAmount` pixels apart along `colorSplitAngle` degrees (0 = red to the right, blue to the left); the fringes show outside the silhouette. |
 | Wave | `waveAmplitude`, `waveLength`, `waveSpeed` | The picture ripples: `waveAmplitude.x` moves rows sideways, `.y` moves columns up and down (pixels), a wave `waveLength` pixels long travelling `waveSpeed` waves a second. |
 | Wobble | `wobbleAmount`, `wobbleSpeed` | Squash and stretch about the middle of the frame, up to `wobbleAmount` (0..0.5) of each side, `wobbleSpeed` times a second; the area is kept. |
-| Pixelate | `pixelateSize` | The picture is read one texel per block of `pixelateSize` texture pixels (off below 2). Applied after the other distortions. |
-| Hue shift | `hueShift` | Turns the texture's colours by this many degrees about the grey axis (red to green at +120), before the tint and the lights. |
+| Pixelate | `pixelateSize` | The picture is read one texel per block of `pixelateSize` texture pixels (off below 2). Applied after the other distortions; the fringes of a colour split are read from the pixelated picture but are not pixelated again. The blocks start at the min-uv corner of the frame (the top-left of an unflipped sprite). |
+| Hue shift | `hueShift` | Turns the texture's colours by this many degrees about the grey axis (red to green at +120), before the tint and the lights. The average of r, g and b is kept; a channel the turn would take under 0 is set to 0, so a saturated colour at 45 or 60 degrees comes out a little darker. |
 | Palette swap | `paletteAmount`, `paletteTolerance`, `paletteFrom0..3`, `paletteTo0..3` | Up to four pairs: the texture colours within `paletteTolerance` (0..1, sRGB distance, edges soft) of `paletteFromN` become `paletteToN` (`paletteToN.a` scales that pair), `paletteAmount` 0..1 mixes the result in. A pair whose From or To has alpha 0 is unused; each pixel is compared with its original colour, so pairs never chain. |
 | Hologram | `hologramAmount`, `hologramColor`, `hologramLineSize`, `hologramFlicker`, `hologramScroll` | The picture becomes a tinted projection: brightness in `hologramColor`, dark scanlines `hologramLineSize` pixels tall, a flicker of up to `hologramFlicker` and lines crawling `hologramScroll` lines a second. |
 | Gradient fill | `gradientAmount`, `gradientColorA`, `gradientColorB`, `gradientAngle` | The colour is mixed towards a ramp from A to B across the picture along `gradientAngle` degrees (90 = B at the top); alpha is untouched. |
-| Wind sway | `windStrength`, `windSpeed`, `windLean` | The top of the sprite bends sideways by `windLean` pixels plus up to `windStrength` swaying `windSpeed` times a second, in proportion to the square of the height over the base (the bottom stays); positive is towards +x. |
+| Wind sway | `windStrength`, `windSpeed`, `windLean` | The top of the sprite bends sideways by `windLean` pixels plus up to `windStrength` swaying `windSpeed` times a second, in proportion to the square of the height over the base (the bottom stays); positive is towards +x. The phase comes from the x of the entity's origin, 0.02 of a sway per world unit (25 units apart sway in opposite phases), so a row of plants sways as a wave. |
 
 Lengths (widths, radius, offsets, `noiseScale`) are in **texture pixels**: a sprite drawn at twice its texture size has an outline twice
 as thick on the screen, and a 1 pixel outline of pixel art is one texel wide at any zoom. The effects look only inside the sprite's
@@ -289,16 +289,45 @@ dissolve and the burn is the same every frame and practically the same on every 
   (colour split, palette swap, hue shift) change the texture colour before the lights; gradient fill, hologram, inner outline, flash and
   shine change the lit colour, in that order.
 - **Time.** The moving effects (glitch, wave, wobble, wind, the hologram's flicker and scroll) run on the game clock (`World.time`, so the
-  same frame has the same picture and a paused game holds still); the wind also depends on the sprite's world x, so a row of plants sways
-  as a wave. A material's `fa_time` is not involved.
+  same frame has the same picture and a paused game holds still). The clock is a double on the CPU: each effect gets its own phase
+  (the fraction of its cycles, `rate x time` reduced in double) in its row, so the pictures at 10 hours of play and at the start of the
+  game are as sharp and as smooth as each other (the shader never sees the time as a float). The glitch and the hologram's flicker are
+  steps counted the same way (the step number modulo 1024). A material's `fa_time` is not involved.
 - **Reduce motion** (`feel.reduceMotion`, the system setting): the glitch is not drawn, the hologram has no flicker and its lines do not
-  crawl, and the clocks of the wave, wobble and wind stand at 0: the wave keeps its first ripple, the wobble is undeformed and the wind keeps
-  its lean without the sway.
+  crawl, and the clocks of the wave and the wobble stand at 0: the wave keeps its first ripple and the wobble is undeformed. The wind has no
+  sway at all (its strength counts as 0, also for the room around the quad); only `windLean` stays.
 - **Cost.** An outline reads the texture 8 to 24 times a pixel (one to three rings by its width), a glow 16 to 48 (a ring about every
   1.5 pixels of radius), a shadow 1 to 9, a colour split 3 and a palette swap, a hue shift, a dissolve and a burn none: keep the glow radius
   small on many sprites. At most about 4 MiB of effect rows are made a frame (tens of thousands of sprites with
   two or three effects each); the sprites past the cap are drawn without effects, with one warning in the log.
 - The outline, glow and shadow are multiplied by the alpha of `Sprite.color` and fade out as `dissolveAmount` or `burnAmount` reaches 1.
-- Only `Sprite` and `Tilemap` read the component for now; on any other entity (Text, UI widgets) it does nothing.
+- `Sprite`, `Tilemap`, `Text` and the UI widgets read the component; see "Text and UI" below.
+
+## Text and UI
+
+**Text** (world and screen). A `SpriteFx` on the Text entity applies to its glyphs. Every glyph is its own picture: its frame is the
+glyph's box in the font atlas, so an outline, glow or shadow never reads the neighbouring glyph of the atlas, and the effects that use the
+frame run **per glyph**, not over the whole line: a gradient goes from A to B inside each letter (for one colour change along the line use
+the markup's colours), a shine band, a burn front, the lines of a hologram, the bands of a glitch and the cell grid of the noise are per
+letter, and the dissolve noise differs from letter to letter. Lengths are in pixels of the font atlas, about screen pixels at the Text's
+`fontSize` (a glyph raster is made at its screen size). The quad of every glyph grows by the reach of the distortions and of the outer
+effects, so an outline is not cut and a wave or a wobble can move a letter. The per-glyph effects of the markup (colour, offset, rotation,
+shake, see [TEXT_EFFECTS.md](../text/TEXT_EFFECTS.md)) and the reveal combine with the component: they place and colour the glyph, the
+component then draws it. A default Text is white, so the hue shift has nothing to turn (it turns the colour of the markup's runs and of
+`Text.color`); a palette swap compares the Text's colour with its From colours. A Text with an outline, glow or shadow draws each glyph twice
+(the layers under all the glyphs first, then the glyphs), so the outline of a letter never covers the one before it; the draw calls do not
+change: a Text with `SpriteFx` batches with the others of its layer and texture, whatever their values.
+
+**UI.** A `SpriteFx` on a UI entity applies to its own **background and image** (`UiBox`, `Panel`, `Button`, the back of a meter ...,
+colour, texture and 9-slice) and to its **label** (the Button's text and every other widget's text), each with its own frame (the box,
+the label's glyphs). On a `UiMeter` it applies to the **bar** (back, fill, trail and segments) as one picture, so a gradient or a shine
+runs along the whole bar. It does **not** apply to: the box of a `Toggle`, the track and the knob of a `Slider`, the plot of a `Chart`,
+the picture of a `Video` or `CameraView`, the icon of a `Button` and the focus ring. **Children do not inherit it**: a `SpriteFx` on a
+`Panel` does not touch the widgets inside it, put the component on each one (a clip or a tween can drive them together). The outer
+effects need room: a plain (not 9-slice) background grows by their reach; a 9-slice background, a meter bar and the pictures drawn with
+a custom quad have no margin, so the outline, glow and shadow are clipped at their edge there.
+
+Time, reduce motion and determinism are as for sprites: the clock is the game time, `feel.reduceMotion` stops the moving effects, and the
+rows travel with the quads (no extra draw call): 30 Texts with 30 different `SpriteFx` draw in the same calls as without.
 
 The design (repository only, not in the binary): [ARCHITECTURE_RENDERING_SPRITEFX.md](../design/ARCHITECTURE_RENDERING_SPRITEFX.md).

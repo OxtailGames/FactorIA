@@ -2056,6 +2056,7 @@ void Renderer::Impl::setup_frame(Frame& fr, World& world, float dt) {
     fr.targetH = targetH;
     fr.dt = dt;
     fr.time = float(world.time());
+    fr.clock = world.time();
     fr.stats = &stats;
     fr.assets = assets.get();
     fr.compute = compute;

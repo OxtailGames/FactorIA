@@ -824,8 +824,20 @@ static void register_core_and_2d(TypeRegistry& r) {
          "The clock of the moving effects is the game time (the scene's `time`); with the game feel's "
          "reduceMotion on, glitch is off, "
          "hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 "
-         "shape). Not drawn on "
-         "Text or UI widgets yet.",
+         "shape; the wind keeps only its windLean). "
+         "Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: "
+         "its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and "
+         "gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the "
+         "line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas "
+         "(about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, "
+         "rotation, shake) combine with the component; hue shift does nothing to the white of a default Text "
+         "and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's "
+         "layers under it first, then the glyphs, so an outline never covers the letter before it. "
+         "UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, "
+         "meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, "
+         "which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on "
+         "each entity. A Toggle's box, a Slider, a Chart, a Video or CameraView picture, a Button's icon and the "
+         "focus ring ignore it, and a 9-slice background has no margin for the outer effects.",
          "2D")
         .field("outlineWidth", &SpriteFx::outlineWidth,
                "Outer outline: width in texture pixels of a line drawn around the silhouette of the picture (where its "
@@ -972,12 +984,16 @@ static void register_core_and_2d(TypeRegistry& r) {
         .range(0, 20)
         .field("pixelateSize", &SpriteFx::pixelateSize,
                "Pixelate: the picture is read in square blocks of this many texture pixels (whole blocks from its "
-               "lower-left corner of the region). Active above 1; 0 or 1 = off. At most 64.")
+               "min-uv corner of the region: the top-left of an unflipped sprite). Active above 1; 0 or 1 = off. At "
+               "most 64. "
+               "The fringes of colour split are read from the pixelated picture too, but they are not pixelated "
+               "again: they keep their own offset.")
         .range(0, 64)
         .field("hueShift", &SpriteFx::hueShift,
                "Hue shift: turns every colour of the texture round the colour wheel by this many degrees (180 = "
-               "opposite hue, grey stays grey, brightness is kept). 0 = off. Applied to the texture before the lights "
-               "and the sprite material.")
+               "opposite hue, grey stays grey, the average of r, g and b is kept; a channel that would turn negative "
+               "is set to 0, so a saturated colour at 45 or 60 degrees loses a little). 0 = off. Applied to the "
+               "texture before the lights and the sprite material.")
         .field("paletteAmount", &SpriteFx::paletteAmount,
                "Palette swap: how far the colours named in the pairs below are replaced, 0 (off) to 1 (fully). The "
                "texture's colours are compared in sRGB with the From colours of up to four pairs (paletteFrom0 -> "
@@ -991,7 +1007,7 @@ static void register_core_and_2d(TypeRegistry& r) {
         .range(0, 1)
         .field("paletteFrom0", &SpriteFx::paletteFrom0,
                "Palette swap, pair 0: the colour to find in the texture (sRGB). Alpha 0 (default) = this pair is "
-               "unused.")
+               "unused. A pair whose To colour has alpha 0 is ignored too (it would replace nothing).")
         .field("paletteTo0", &SpriteFx::paletteTo0,
                "Palette swap, pair 0: the colour that replaces it; its alpha is how strongly (1 = fully).")
         .field("paletteFrom1", &SpriteFx::paletteFrom1, "Palette swap, pair 1: the colour to find. Alpha 0 = unused.")
@@ -1030,10 +1046,14 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("windStrength", &SpriteFx::windStrength,
                "Wind sway: how far the top of the picture sways sideways, in texture pixels (+x to the right); the "
                "bend grows with the square of the height over the base of the picture (the bottom of the region "
-               "stays put). The phase follows the world x of the pixel, so a row of plants sways as a wave. 0 and "
-               "windLean 0 = off. At most 64. Needs the margin around the quad.")
+               "stays put). The phase follows the x of the entity's origin (0.02 of a sway per world unit: plants "
+               "25 units apart sway in opposite phases), so a row of plants sways as a wave. 0 and windLean 0 = "
+               "off. At most 64. Needs the margin around the quad. Under reduceMotion there is no sway at all "
+               "(only windLean stays).")
         .range(-64, 64)
-        .field("windSpeed", &SpriteFx::windSpeed, "Wind sway: sways per second. Stands still while reduceMotion is on.")
+        .field("windSpeed", &SpriteFx::windSpeed,
+               "Wind sway: sways per second. Stands still while reduceMotion is on (the sway is off, only windLean "
+               "stays).")
         .range(0, 20)
         .field("windLean", &SpriteFx::windLean,
                "Wind sway: a steady lean of the top of the picture in texture pixels (+x to the right), added to the "

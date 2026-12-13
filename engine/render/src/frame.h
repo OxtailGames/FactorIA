@@ -63,6 +63,8 @@ struct Frame {
     float dt = 0;
     float time =
         0;  // World::time(): what a material's fa_time reads in its 2D draws, and what animates the character effects
+    double clock =
+        0;  // World::time() as the double it is: the SpriteFx phases are reduced from it (a float stops resolving a frame after hours)
     // World::feel().reduce_motion() (set by Scene2D::gather): text effects that move ([wave], [shake], [pulse]) stand still and
     // the colour ones ([rainbow], [fade]) run slower (docs/TEXT.md "Character effects").
     bool reduceMotion = false;
@@ -145,6 +147,8 @@ struct QuadEmitter {
     bool flipY = false;
     std::uint32_t color = 0xFFFFFFFFu;
     float mode = 0, aux = 0;
+    float fxRow =
+        0;  // Vertex2D::halfH of the quads: the glyph's texel of a SpriteFx row (emit_text), relative to the item's row
 
     Vec3 xf(float x, float y, float z = 0) const { return m.transform_point({x, flipY ? -y : y, z}); }
     // Local rectangle [x0,x1] x [y0,y1] with uv rect (u0,v0 = top-left).
@@ -159,6 +163,11 @@ struct QuadEmitter {
 struct TextMotion {
     float time = 0;  // Frame::time
     bool reduceMotion = false;
+    // SpriteFx of the Text's entity (null = none): the built-in 2D effects on every glyph (docs/shaders/SHADERS_SPRITES.md, "Text and UI").
+    // `fxClock` is Frame::clock, `fxWorldX` the x of the entity's origin (the wind's phase offset).
+    const SpriteFx* fx = nullptr;
+    double fxClock = 0;
+    float fxWorldX = 0;
     // The timed reveal of the text (Text.revealSpeed, text_reveal.h): null = no reveal, every character is drawn as before.
     // `revealStart[g]` is the elapsed time grapheme cluster g starts to appear at; a character is `revealDuration` seconds
     // from hidden to at rest (0 = it is there from its start), looking as `revealStyle` says. The vector outlives the call.
