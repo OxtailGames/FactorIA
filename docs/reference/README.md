@@ -481,6 +481,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`feel.cancel`](commands/feel.md#feelcancel-modifies-state): Ends the game feel effects of an entity at once (flash, squash, shake, knockback, and the screen effects of a camera), or of everything. _Since 0.17.0._
 - [`feel.fade`](commands/feel.md#feelfade-modifies-state): Fades the screen to a colour (default black) and holds it, or from that colour back to the picture. _Since 0.31.0._
 - [`feel.flash`](commands/feel.md#feelflash-modifies-state): Draws an entity in one colour for a moment (a hit flash): sprites, shapes and 3D meshes, fading or square. _Since 0.17.0._
+- [`feel.floatingText`](commands/feel.md#feelfloatingtext-modifies-state): Shows a floating label (damage number, pickup, "+50 gold") that moves for a moment: preset rise, arc or critical. _Not released yet._
 - [`feel.heatHaze`](commands/feel.md#feelheathaze-modifies-state): Heat haze: a rippling distortion over a region of the screen for a while. _Since 0.31.0._
 - [`feel.hitStop`](commands/feel.md#feelhitstop-modifies-state): Hit-stop: freezes or slows gameplay for a moment of real time; UI, audio and the stop's own timer keep going. _Since 0.17.0._
 - [`feel.knockback`](commands/feel.md#feelknockback-modifies-state): Pushes an entity away and holds `isKnockedBack` for a moment: an impulse on its physics body, else a decaying velocity. _Since 0.17.0._

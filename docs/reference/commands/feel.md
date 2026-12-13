@@ -51,6 +51,30 @@ The same as `entity.flash(opts)`. The entity's own colour, material and Transfor
 | `fade` | boolean | no | true: from `strength` down to 0; false: `strength` for the whole duration, then off. Default true. |
 | `strength` | number | no | How much of the colour replaces the entity's own (1 = solid). Default 1. |
 
+## `feel.floatingText` (modifies state)
+
+Not released yet (on main after 0.59.0).
+
+Shows a floating label (damage number, pickup, "+50 gold") that moves for a moment: preset rise, arc or critical.
+
+Capabilities: read, state
+
+The same as `feel.floatingText(text, at, opts)` in a script and the "floatingText" action (docs/GAME_FEEL.md, "Floating text"). A pool of reused Text entities draws it (`capacity` 32 by default, the oldest is recycled when all are showing), world or screen space, on the game clock; the labels are left out of saved scenes. With reduceMotion on (feel.settings) an arc or a critical is a short rise with no pop. Example: feel.floatingText {"text":"-12","at":[0,0],"preset":"arc","color":"#ff4040"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `text` | string | yes | What to write. |
+| `at` | array | no | Start: a world position, or [x, y] design pixels from `anchor` (+y down) with space "screen". Default [0,0]. |
+| `preset` | string ["rise","arc","critical"] | no | rise: up and fade out. arc: thrown sideways (side from world.rng()) and falling. critical: bigger, pops, then rises. Default "rise". |
+| `space` | string ["world","screen"] | no | world: drawn in the scene. screen: drawn over it like UI text. Default "world". |
+| `anchor` | array | no | Screen space only: the screen point `at` is relative to, as Text.anchor. Default [0,0]. |
+| `color` | any | no | Colour ("#rrggbb" or [r,g,b,a]); default white. |
+| `size` | number | no | Text.fontSize; 0 = 24 (0.24 * pixelsPerMeter). |
+| `duration` | number | no | Seconds of game time; 0 = the preset's default (1, critical 1.2). |
+| `distance` | number | no | How far it travels; 0 = 60 (0.6 * pixelsPerMeter). |
+| `font` | string | no | Font asset path or built-in font name; default the built-in font. |
+| `capacity` | integer | no | Labels the world's pool holds. Default 32. |
+
 ## `feel.heatHaze` (modifies state)
 
 Since 0.31.0.

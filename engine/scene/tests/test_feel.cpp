@@ -7,6 +7,7 @@
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
+#include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
 
 using namespace fa;
@@ -494,4 +495,183 @@ TEST_CASE("screen fx: reduce motion quarters shockwave and blur, reduced effects
     REQUIRE(screen_fx_start(f.w, kNullEntity, flash).ok());
     CHECK(f.w.feel().screenFx.live.back().o.strength <= 0.35f + 1e-6f);
     CHECK(f.w.feel().screenFx.live.back().o.fade);
+}
+
+// ------------------------------------------------------------------------------------------------- floating text (M105)
+namespace {
+
+Entity label(World& w, int i = 0) { return w.find_by_id("floating_text_" + std::to_string(i)); }
+
+FloatingTextOptions ft(const char* preset, float x = 0, float y = 0) {
+    FloatingTextOptions o;
+    o.text = "-12";
+    o.preset = preset;
+    o.at = {x, y, 0};
+    return o;
+}
+
+}  // namespace
+
+TEST_CASE("floating text: rise goes up by the distance and fades out over the second half") {
+    Fixture f;
+    FloatingTextOptions o = ft("rise", 10, 20);
+    o.distance = 50.0f;
+    o.duration = 1.0f;
+    o.size = 30.0f;
+    o.color = Color{1, 0, 0, 1};
+    REQUIRE(feel_floating_text(f.w, o).ok());
+    f.frame(0.0);
+    const Entity e = label(f.w);
+    REQUIRE(f.w.alive(e));
+    CHECK(f.w.get<Text>(e)->text == "-12");
+    CHECK(f.w.get<Text>(e)->fontSize == doctest::Approx(30.0f));
+    CHECK(f.w.world_position(e).y == doctest::Approx(20.0f));
+    float lastY = 20.0f;
+    for (int i = 0; i < 30; ++i) f.frame(1.0 / 60.0);  // 0.5 s
+    CHECK(f.w.world_position(e).y > lastY);
+    CHECK(f.w.world_position(e).x == doctest::Approx(10.0f));
+    CHECK(f.w.get<Text>(e)->color.a == doctest::Approx(1.0f).epsilon(0.05));
+    for (int i = 0; i < 15; ++i) f.frame(1.0 / 60.0);  // 0.75 s: halfway through the fade
+    CHECK(f.w.get<Text>(e)->color.a == doctest::Approx(0.5f).epsilon(0.05));
+    CHECK(f.w.world_position(e).y == doctest::Approx(20.0f + 50.0f * (1.0f - 0.25f * 0.25f)).epsilon(0.02));
+    for (int i = 0; i < 20; ++i) f.frame(1.0 / 60.0);  // over
+    CHECK_FALSE(f.w.info(e).active);                   // back in the pool, hidden
+    CHECK(f.w.feel().floatingTexts.size() == 1);
+}
+
+TEST_CASE("floating text: arc is thrown to a side from the RNG, falls, and the same seed throws the same") {
+    auto run = [](std::uint64_t seed) {
+        Fixture f;
+        f.w.rng().reseed(seed);
+        FloatingTextOptions o = ft("arc");
+        o.distance = 100.0f;
+        REQUIRE(feel_floating_text(f.w, o).ok());
+        std::vector<Vec3> path;
+        f.frame(0.0);
+        for (int i = 0; i < 59; ++i) {
+            path.push_back(f.w.world_position(label(f.w)));
+            f.frame(1.0 / 60.0);
+        }
+        return path;
+    };
+    const auto a = run(5), b = run(5);
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) CHECK(a[i] == b[i]);
+    float peak = 0;
+    for (const Vec3& p : a) peak = std::max(peak, p.y);
+    CHECK(peak > 80.0f);              // up to about the distance
+    CHECK(a.back().y < peak - 5.0f);  // and falling again
+    CHECK(std::fabs(a.back().x) > 20.0f);
+    bool differs = false;
+    for (std::uint64_t seed = 6; seed < 12; ++seed) differs |= run(seed).back().x * a.back().x < 0.0f;
+    CHECK(differs);  // another seed throws to the other side
+}
+
+TEST_CASE("floating text: critical is bigger, pops then settles, then rises") {
+    Fixture f;
+    FloatingTextOptions o = ft("critical");
+    o.size = 20.0f;
+    o.duration = 1.0f;
+    REQUIRE(feel_floating_text(f.w, o).ok());
+    f.frame(0.0);
+    const Entity e = label(f.w);
+    CHECK(f.w.get<Text>(e)->fontSize == doctest::Approx(30.0f));  // 1.5 times
+    CHECK(f.w.get<Transform>(e)->scale.x == doctest::Approx(0.6f));
+    for (int i = 0; i < 7; ++i) f.frame(1.0 / 60.0);  // ~0.117 s: the top of the pop
+    CHECK(f.w.get<Transform>(e)->scale.x > 1.4f);
+    for (int i = 0; i < 30; ++i) f.frame(1.0 / 60.0);
+    CHECK(f.w.get<Transform>(e)->scale.x == doctest::Approx(1.0f));
+    CHECK(f.w.world_position(e).y > 0.0f);
+}
+
+TEST_CASE("floating text: the pool is reused, never grows past the capacity, and recycles the oldest") {
+    Fixture f;
+    for (int i = 0; i < 3; ++i) {
+        FloatingTextOptions o = ft("rise", float(i));
+        o.text = std::to_string(i);
+        o.capacity = 3;
+        REQUIRE(feel_floating_text(f.w, o).ok());
+        f.frame();
+    }
+    const std::size_t entities = f.w.entity_count();
+    CHECK(f.w.feel().floatingTexts.size() == 3);
+    FloatingTextOptions o = ft("rise", 9);
+    o.text = "new";
+    o.capacity = 3;
+    REQUIRE(feel_floating_text(f.w, o).ok());
+    f.frame();
+    CHECK(f.w.entity_count() == entities);               // no entity made
+    CHECK(f.w.get<Text>(label(f.w, 0))->text == "new");  // the oldest was taken
+    CHECK(f.w.get<Text>(label(f.w, 1))->text == "1");
+    // Expired labels come back: a second wave of three after the first ended makes no new entity either.
+    for (int i = 0; i < 70; ++i) f.frame();
+    for (int i = 0; i < 3; ++i) {
+        FloatingTextOptions p = ft("rise");
+        p.capacity = 3;
+        REQUIRE(feel_floating_text(f.w, p).ok());
+    }
+    f.frame();
+    CHECK(f.w.entity_count() == entities);
+    CHECK(f.w.info(label(f.w, 2)).active);
+}
+
+TEST_CASE("floating text: time.scale 0 holds it, reduce motion turns arc and critical into a short rise") {
+    {
+        Fixture f;
+        REQUIRE(feel_floating_text(f.w, ft("rise")).ok());
+        f.frame(0.0);
+        const Vec3 p = f.w.world_position(label(f.w));
+        feel_update(f.w, 1.0, 0.0);  // the game clock does not advance (pause, hit-stop)
+        CHECK(f.w.world_position(label(f.w)) == p);
+        feel_update(f.w, 0.1, 0.1);
+        CHECK(f.w.world_position(label(f.w)).y > p.y);
+    }
+    Fixture f;
+    f.w.feel().reduceMotionSetting = true;
+    f.w.rng().reseed(3);
+    const auto rngBefore = f.w.rng().state();
+    FloatingTextOptions o = ft("arc");
+    o.duration = 2.0f;
+    o.distance = 80.0f;
+    REQUIRE(feel_floating_text(f.w, o).ok());
+    CHECK(f.w.feel().floatingQueue.front().options.preset == "rise");
+    CHECK(f.w.feel().floatingQueue.front().options.duration <= kReduceMotionFloatingSeconds);
+    CHECK(f.w.feel().floatingQueue.front().options.distance == doctest::Approx(40.0f));
+    (void)rngBefore;
+    FloatingTextOptions c = ft("critical");
+    REQUIRE(feel_floating_text(f.w, c).ok());
+    f.frame(0.0);
+    const Entity e = label(f.w, 1);
+    CHECK(f.w.get<Transform>(e)->scale.x == doctest::Approx(1.0f));  // no pop
+}
+
+TEST_CASE(
+    "floating text: screen space is a screen Text moving up (y down); errors teach; the saved scene has no pool") {
+    Fixture f;
+    FloatingTextOptions o = ft("rise", 100, 200);
+    o.space = "screen";
+    o.anchor = {0.5f, 0.0f};
+    o.distance = 40.0f;
+    REQUIRE(feel_floating_text(f.w, o).ok());
+    f.frame(0.0);
+    for (int i = 0; i < 30; ++i) f.frame();
+    const Entity e = label(f.w);
+    CHECK(f.w.get<Text>(e)->space == RenderSpace::Screen);
+    CHECK(f.w.get<Text>(e)->anchor.x == doctest::Approx(0.5f));
+    CHECK(f.w.get<Transform>(e)->position.y < 200.0f);
+    const Json saved = save_scene(f.w, true);
+    CHECK(save_scene(f.w, false).dump().find("floating_text") != std::string::npos);
+    CHECK(saved.dump().find("floating_text") == std::string::npos);
+    auto bad = feel_floating_text(f.w, ft("rize"));
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("rise") != std::string::npos);
+    CHECK_FALSE(
+        feel_apply_action(f.w, kNullEntity, Json::parse(R"({"action":"floatingText","text":"x","presett":"arc"})"))
+            .ok());
+    CHECK(feel_apply_action(
+              f.w, kNullEntity,
+              Json::parse(R"({"action":"floatingText","text":"+50","at":[1,2],"preset":"arc","color":"#ffcc00"})"))
+              .ok());
+    FloatingTextOptions none;
+    CHECK_FALSE(feel_floating_text(f.w, none).ok());
 }

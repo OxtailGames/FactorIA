@@ -2150,6 +2150,58 @@ declare module "factoria" {
   }
 
   /**
+   * Options of feel.floatingText(text, at, opts) and of the "floatingText" feel action (docs/GAME_FEEL.md, "Floating text"). Labels come from a pool of Text entities (capacity 32 by default): none is made after the pool is full, the oldest one is recycled. They follow the game clock (a pause or hit-stop holds them) and are left out of saved scenes. The defaults are for a 2D world (1 unit = 1 pixel); a 3D game gives size and distance in metres.
+   * @since unreleased
+   */
+  export interface FloatingTextOptions {
+    /**
+     * "rise" (default): up by `distance`, fading out over the second half. "arc": thrown sideways (the side comes from world.rng()), falling under gravity, fading at the end. "critical": 1.5 times bigger, pops (0.6 to 1.5 to 1 times) then rises. With feel.reduceMotion on, arc and critical become a short rise of half the distance with no pop.
+     * @since unreleased
+     */
+    preset?: "rise" | "arc" | "critical";
+    /**
+     * "world" (default): `at` is a world position and the label is drawn in the scene. "screen": `at` is [x, y] in design pixels from `anchor` (+y down), drawn over the world like UI text.
+     * @since unreleased
+     */
+    space?: "world" | "screen";
+    /**
+     * Screen space only: the screen point `at` is relative to, as Text.anchor (default [0, 0] = top-left, [0.5, 0.5] = centre).
+     * @since unreleased
+     */
+    anchor?: Vec2Like;
+    /**
+     * Text colour (default white); its alpha is the highest opacity.
+     * @since unreleased
+     */
+    color?: ColorLike;
+    /**
+     * Text.fontSize. Default 24 (0.24 * physics.pixelsPerMeter).
+     * @since unreleased
+     */
+    size?: number;
+    /**
+     * Seconds of game time. Default 1 (critical 1.2).
+     * @since unreleased
+     */
+    duration?: number;
+    /**
+     * How far it travels in world units or pixels (the height of the throw for arc). Default 60 (0.6 * physics.pixelsPerMeter).
+     * @since unreleased
+     */
+    distance?: number;
+    /**
+     * Font asset path or built-in font name; default the built-in font. Labels of the same font and layer are drawn in one batch.
+     * @since unreleased
+     */
+    font?: string;
+    /**
+     * How many labels the world's pool holds, 1 to 256 (default 32). The pool grows up to it as needed; when all are showing, the oldest is taken for the new one.
+     * @since unreleased
+     */
+    capacity?: number;
+  }
+
+  /**
    * Options of the "sound" feel action: plays a clip once through the audio system (the play log and audio.log show it).
    * @since 0.17.0
    */
@@ -2197,7 +2249,7 @@ declare module "factoria" {
    * A game feel effect as data: what the `feel` of Animator, SpriteAnimator and clip-file events, the feel.* commands and feel.do run. Same names as the options of the matching function; "push" is "knockback", "spawn" and "sound" have no function of their own, and the five screen effects ("shockwave", "heatHaze", "radialBlur", "screenFlash", "fade") are camera.shockwave ... camera.fadeIn (docs/GAME_FEEL.md, "Effects as data").
    * @since 0.17.0
    */
-  export type FeelAction = { action: "shake"; amount?: number } & ShakeOptions | { action: "hitStop"; duration?: number } & HitStopOptions | { action: "flash" } & FlashOptions | { action: "knockback" | "push"; direction?: Vec3Like } & KnockbackOptions | { action: "squash" } & SquashOptions | { action: "spawn" } & FeelSpawnOptions | { action: "sound" } & FeelSoundOptions | { action: "shockwave" } & ShockwaveOptions | { action: "heatHaze" } & HeatHazeOptions | { action: "radialBlur" } & RadialBlurOptions | { action: "screenFlash" } & ScreenFlashOptions | { action: "fade"; direction?: "out" | "in" } & ScreenFadeOptions;
+  export type FeelAction = { action: "shake"; amount?: number } & ShakeOptions | { action: "hitStop"; duration?: number } & HitStopOptions | { action: "flash" } & FlashOptions | { action: "knockback" | "push"; direction?: Vec3Like } & KnockbackOptions | { action: "squash" } & SquashOptions | { action: "spawn" } & FeelSpawnOptions | { action: "sound" } & FeelSoundOptions | { action: "floatingText"; text: string; at?: Vec3Like } & FloatingTextOptions | { action: "shockwave" } & ShockwaveOptions | { action: "heatHaze" } & HeatHazeOptions | { action: "radialBlur" } & RadialBlurOptions | { action: "screenFlash" } & ScreenFlashOptions | { action: "fade"; direction?: "out" | "in" } & ScreenFadeOptions;
 
   /**
    * Game feel settings and the data form of the effects (docs/GAME_FEEL.md). The effects themselves are camera.shake, time.hitStop, entity.flash, entity.knockback and entity.squash.
@@ -2219,6 +2271,11 @@ declare module "factoria" {
      * @since 0.17.0
      */
     do(action: FeelAction, target?: Entity | string): void;
+    /**
+     * Shows a label that moves for a moment from `at` (damage numbers, pickups, "+50 gold"): presets rise, arc and critical, in world or screen space. A pool of reused Text entities draws it (nothing is made after warm-up, the oldest is recycled when full), it follows the game clock and is not saved. Example: feel.floatingText("-12", enemy.position, { preset: "arc", color: "#ff4040" });
+     * @since unreleased
+     */
+    floatingText(text: string | number, at: Vec3Like, opts?: FloatingTextOptions): void;
     /**
      * Ends the flash, squash, shake and knockback of `target` at once (and, for a camera, the screen effects drawn on it, a held fade included); without an argument every effect of the scene, hit-stops and screen effects included.
      * @since 0.17.0

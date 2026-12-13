@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.58](chang
 ## Unreleased
 
 - Rich text effect tags: `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` (each closable, nestable, with optional numeric parameters) animate the glyphs of a `Text` with `markup: true` (docs/TEXT.md, "Character effects").
+- Floating text: `feel.floatingText(text, at, opts)` and the `feel.floatingText` command show a damage number or a "+50 gold" that rises, arcs or pops (rise, arc, critical presets), in world or screen space, from a pool of reused Text entities (nothing is made after warm-up, the oldest is recycled when full); it runs on the game clock, reduce motion turns arc and critical into a short rise, and saved scenes leave the pool out (docs/GAME_FEEL.md, "Floating text").
 
 ## 0.59.0
 

@@ -561,6 +561,8 @@
       if (v === undefined) continue;
       if (k === "color") a[k] = typeof v === "string" ? v : Array.isArray(v) ? v : [v.r, v.g, v.b, v.a ?? 1];
       else if (k === "direction" && name !== "fade") a[k] = vecArr(v, 3, `${what} \`direction\``);
+      else if (k === "at") a[k] = vecArr(v, 3, `${what} \`at\``);
+      else if (k === "anchor") a[k] = vecArr(v, 2, `${what} \`anchor\``).slice(0, 2);
       else if (k === "screen") a[k] = vecArr(v, 2, `${what} \`screen\``);
       else if (k === "world") a[k] = vecArr(v, 3, `${what} \`world\``);
       else if (k === "region") a[k] = rectArr(v, `${what} \`region\``).slice(0, 4);
@@ -5083,6 +5085,14 @@
       if (!isObj(action) || Array.isArray(action)) throw new Error(`feel.do(action): expected an object like { action: "flash", color: "#fff" } but got ${inspect(action)}`);
       const { action: name, ...opts } = action;
       N.feelDo(target === undefined || target === null ? null : entityHandle(target, "feel.do(action, target)"), feelAction(name, opts, "feel.do(action)"));
+    },
+    // A pooled label that moves for a moment (damage numbers, "+50 gold"): feel.floatingText("-12", [x, y], { preset: "arc" }).
+    floatingText(text, at, opts) {
+      if (typeof text !== "string" && typeof text !== "number") throw new Error(`feel.floatingText(text, at, opts): text must be a string or a number but got ${inspect(text)}`);
+      if (at === undefined || at === null) throw new Error("feel.floatingText(text, at, opts): `at` is required: a position such as [x, y] (world) or { x, y } with opts.space \"screen\"");
+      const o = opts ?? {};
+      if (!isObj(o) || Array.isArray(o)) throw new Error(`feel.floatingText(text, at, opts): opts must be an object such as { preset: "rise" } but got ${inspect(o)}`);
+      N.feelDo(null, feelAction("floatingText", { ...o, text: String(text), at }, "feel.floatingText(text, at, opts)"));
     },
     // Ends the effects of `target` (flash, shake, squash, knockback) at once; no argument = every effect, hit-stops included.
     cancel(target) { N.feelCancel(target === undefined || target === null ? null : entityHandle(target, "feel.cancel(target)")); },
