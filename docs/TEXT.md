@@ -229,6 +229,7 @@ one wrapped, aligned, measured text (`maxWidth`, `align`, `autoShrink` and `maxT
 | `[i]...[/i]` | italic (the font's italic face; see below) |
 | `[c:name]...[/c]` | a colour: a name of the project's `text.colors`, a built-in colour name (`red`) or `#rgb` / `#rrggbb` / `#rrggbbaa`. Tags nest: `[/c]` goes back to the outer colour. |
 | `[icon:name]` | a picture of the project's `text.icons`, as tall as the line (its width follows the proportions of its region) |
+| `[wave]...[/wave]` | character effects, see [Character effects](#character-effects) |
 | `[[` | a literal `[` |
 
 ```json
@@ -243,6 +244,8 @@ one wrapped, aligned, measured text (`maxWidth`, `align`, `autoShrink` and `maxT
 { "Text": { "text": "Sold [b]3[/b] [icon:fish] for [c:good]120[/c]", "markup": true, "fontSize": 20, "maxWidth": 260 } }
 ```
 
+- **Character effects.** `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` animate the glyphs they wrap; see
+  [Character effects](#character-effects) below.
 - **Colours.** A run colour replaces the red, green and blue of the Text's `color`; the Text's alpha still applies, so
   fading a Text fades its runs. An icon is drawn untinted (only the Text's alpha applies). `region` is `[x, y, w, h]` in
   pixels of the texture, from its top-left corner.
@@ -275,6 +278,27 @@ one wrapped, aligned, measured text (`maxWidth`, `align`, `autoShrink` and `maxT
   allows (square when the project has no such icon), in every run.
 - **Localized text.** The tags travel in the string table: translators keep them and move them around the words. Put
   `markup: true` on the Text that shows the key.
+
+### Character effects
+
+Each tag is closed by `[/name]`, may nest inside others (different effects combine on the same characters; the same
+effect nested uses the inner tag's parameters) and takes optional comma-separated numbers after a colon, like `[c:...]`:
+`[wave:0.2,0.1,1.5]`. Leave a number off from the end to use its default (`[wave:0.3]`). The renderer draws the animation from
+the engine clock, so it follows the game's time (a paused game freezes it) and the tags take no room in the text. Lengths
+are fractions of the font size (1 = one em), speeds are cycles per second.
+
+| Tag | Parameters (default, range) | Effect |
+|---|---|---|
+| `[wave]` | `amplitude` (0.15, 0 to 2), `frequency` (0.12, 0 to 2: cycles along the span per character), `speed` (1, 0 to 20) | glyphs rise and fall in a travelling wave along the tag's characters |
+| `[shake]` | `amplitude` (0.05, 0 to 1), `speed` (20, 0 to 120: jitter steps per second) | glyphs jitter around their place |
+| `[pulse]` | `scale` (1.25, 0.1 to 4: the peak size factor), `speed` (2, 0 to 20) | glyphs grow and shrink together |
+| `[rainbow]` | `speed` (0.5, 0 to 20: hue cycles per second), `spread` (0.08, 0 to 1: hue cycles per character) | glyphs cycle through the hues, shifted along the span |
+| `[fade]` | `min` (0.2, 0 to 1: the lowest alpha), `speed` (1, 0 to 20) | glyphs breathe between full and the lowest alpha |
+
+A number out of its range is clamped and `factoria validate` (and the run-time log) reports a warning; a value that is not a
+number, an empty one, or more numbers than the tag takes is an error at the tag's position, and the defaults are used. An
+unknown tag is shown as written with a "did you mean" over every tag. `ui.measureText`, `entity.bounds()` and
+`markup_plain_text` ignore the effects: they measure and read the text as if it had none.
 
 ## Text in a 3D scene (meters, perspective, `lit`)
 

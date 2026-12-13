@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.58](chang
 
 ## Unreleased
 
+- Rich text effect tags: `[wave]`, `[shake]`, `[pulse]`, `[rainbow]` and `[fade]` (each closable, nestable, with optional numeric parameters) animate the glyphs of a `Text` with `markup: true` (docs/TEXT.md, "Character effects").
+
 ## 0.59.0
 
 Instanced skinning (M115.1): animated models that share a mesh, material and LOD level draw in one call per part and pass, each in its own pose, tint and previous pose, in shadows, motion vectors and ray tracing, on every backend; joint palettes take 3 texels a joint, and `MeshRenderer.tint` varies a crowd without splitting its batch.

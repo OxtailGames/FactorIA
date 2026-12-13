@@ -7,6 +7,8 @@
 //   [i]italic[/i]        the italic face of the font (a font with none stays upright)
 //   [c:good]green[/c]    a colour: a name of "text.colors", a built-in colour name or #rgb / #rrggbb / #rrggbbaa
 //   [icon:fish]          a picture of "text.icons", as tall as the line
+//   [wave]..[/wave]      character effects: [wave] [shake] [pulse] [rainbow] [fade], each with optional numeric
+//                        parameters ([wave:0.2,0.1,1.5]); the renderer animates the glyphs (docs/TEXT.md "Rich text")
 //   [[                   a literal [
 //
 // Tags nest ([c:] inside [c:] restores the outer colour at its [/c]). A mistake never hides the sentence: an unknown tag or a
@@ -62,20 +64,69 @@ bool rich_color(const RichTextStyle& style, std::string_view name, Color& out);
 // icon stays on one line).
 inline constexpr char32_t kIconChar = 0xFFFC;
 
+// The character effects of the markup ([wave], [shake], [pulse], [rainbow], [fade]).
+enum class TextEffectKind : int { Wave = 0, Shake, Pulse, Rainbow, Fade };
+inline constexpr int kTextEffectCount = 5;
+// The parameters an effect can take at most (its tag takes up to this many comma-separated numbers).
+inline constexpr int kTextEffectMaxParams = 4;
+// The tag name of an effect: "wave", "shake", "pulse", "rainbow", "fade".
+const char* text_effect_name(TextEffectKind kind);
+// The number of parameters the tag of `kind` takes (the others of TextEffectParams::params stay 0).
+int text_effect_param_count(TextEffectKind kind);
+
+// The parameters of one effect on a character. Meaning of params (defaults in docs/TEXT.md; speeds are cycles per second
+// of the engine clock; lengths are fractions of the font size, 1 = one em):
+//   Wave    params[0] amplitude (em), params[1] frequency (cycles along the span per character), params[2] speed
+//   Shake   params[0] amplitude (em), params[1] speed (jitter steps per second)
+//   Pulse   params[0] peak scale factor of the glyph, params[1] speed
+//   Rainbow params[0] speed (hue cycles per second), params[1] spread (hue cycles per character along the span)
+//   Fade    params[0] lowest alpha (0..1), params[1] speed
+struct TextEffectParams {
+    bool enabled = false;
+    int span = -1;  // index into MarkupText::spans: the [tag]..[/tag] this comes from
+    float params[kTextEffectMaxParams] = {0, 0, 0, 0};
+    bool operator==(const TextEffectParams&) const = default;
+};
+// The effects active on a character, one slot per TextEffectKind (index with int(kind)). Nesting different effects enables
+// several slots; the same effect nested gives the inner tag's parameters and span.
+struct TextEffectSet {
+    TextEffectParams effect[kTextEffectCount];
+    bool operator==(const TextEffectSet&) const = default;
+};
+// The characters of one effect tag: [start, start + length) in MarkupText::text (icons count as one character each). The
+// index of a character inside its span is its own index - start; `length` is also what a reveal-like effect needs. An
+// unclosed tag runs to the end of the text; an empty one has length 0.
+struct TextEffectSpan {
+    int start = 0;
+    int length = 0;
+};
+
 // Markup read: the visible text and what styles each of its characters.
 struct MarkupAttr {
     bool bold = false;
     bool italic = false;
-    int color = 0;  // 0 = the Text's colour, k = colors[k - 1] of the MarkupText
-    int icon = -1;  // >= 0: this character (kIconChar) is the picture icons[icon]
+    int color = 0;    // 0 = the Text's colour, k = colors[k - 1] of the MarkupText
+    int icon = -1;    // >= 0: this character (kIconChar) is the picture icons[icon]
+    int effects = 0;  // 0 = no effect, k = effects[k - 1] of the MarkupText
 };
 struct MarkupProblem {
     std::size_t position = 0;  // code point index in the source
     std::string message;
+    bool warning =
+        false;  // true: the tag still works, as the message says (a parameter clamped); false: it is a mistake
 };
 struct MarkupText {
-    std::u32string text;              // without tags; every icon is one kIconChar
-    std::vector<MarkupAttr> attrs;    // one per character of `text`
+    std::u32string text;                 // without tags; every icon is one kIconChar
+    std::vector<MarkupAttr> attrs;       // one per character of `text`
+    std::vector<TextEffectSet> effects;  // the distinct effect sets of the text (deduplicated), see MarkupAttr::effects
+    std::vector<TextEffectSpan> spans;   // one per effect tag, indexed by TextEffectParams::span
+    // The position of character `i` inside the span of effect `kind`, or -1 when the effect is not active on it.
+    int effect_index(std::size_t i, TextEffectKind kind) const {
+        const int k = attrs[i].effects;
+        if (k <= 0) return -1;
+        const TextEffectParams& p = effects[std::size_t(k - 1)].effect[int(kind)];
+        return p.enabled ? int(i) - spans[std::size_t(p.span)].start : -1;
+    }
     std::vector<std::string> colors;  // the colour names the text uses, in order of appearance (not yet resolved)
     std::vector<std::string> icons;   // the icon names the text uses, in order of appearance
     std::vector<MarkupProblem> problems;
@@ -87,7 +138,7 @@ MarkupText parse_markup(std::u32string_view source);
 // a `style`, colours and icons it does not define. Each entry says where and what to do; empty = clean.
 std::vector<std::string> markup_problems(std::string_view text, const RichTextStyle* style = nullptr);
 
-// The text without tags, an icon written as "[name]": what a screen reader, a log or a test compares.
+// The text without tags (effect tags too), an icon written as "[name]": what a screen reader, a log or a test compares.
 std::string markup_plain_text(std::string_view text);
 
 }  // namespace fa
