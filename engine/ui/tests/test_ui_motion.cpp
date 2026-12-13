@@ -214,3 +214,83 @@ TEST_CASE("ui motion: settle_motion finishes everything") {
     t.ui.settle_motion(t.w);
     CHECK(pose(t, b).identity());
 }
+
+TEST_CASE("ui motion: valueChanged goes out and back, and ends at rest with no jump") {
+    Ui t;
+    Entity e = t.w.create("tg", "tg");
+    Toggle& tg = t.w.add<Toggle>(e);
+    t.w.get<Transform>(e)->position = {40, 30, 0};
+    UiMotion& m = motion_on(t, e);
+    m.valueChanged = UiMotionPreset::Pop;
+    m.valueChangedDuration = 0.5f;
+    t.frame(2);
+    CHECK(pose(t, e).identity());
+    tg.value = true;
+    float peak = 1.0f, last = 1.0f, prev = 1.0f;
+    for (int i = 0; i < 60; ++i) {
+        t.frame();
+        prev = last;
+        last = pose(t, e).scale.x;
+        peak = std::max(peak, last);
+    }
+    CHECK(peak > 1.02f);
+    CHECK(pose(t, e).identity());
+    CHECK(std::fabs(prev - 1.0f) < 0.02f);  // the frames before the end are already near rest
+}
+
+TEST_CASE("ui motion: under reduce motion a disabled transition that cannot play keeps its record empty") {
+    Ui t;
+    t.w.feel().reduceMotionSetting = true;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.disabled = UiMotionPreset::Scale;
+    t.w.get<Button>(b)->interactable = false;
+    t.frame(10);
+    CHECK(pose(t, b)
+              .identity());  // ui2d then draws the instant half-alpha look (render test: ui_motion_render_tests.cpp)
+}
+
+TEST_CASE("ui motion: a leave cut short by a deactivation does not replay when shown again") {
+    Ui t;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.leave = UiMotionPreset::Fade;
+    m.leaveDuration = 5.0f;
+    m.onLeave = UiMotionOnLeave::Hide;
+    t.frame(2);
+    m.leaving = true;
+    t.frame(5);
+    CHECK(pose(t, b).alpha < 1.0f);
+    t.w.set_active(b, false);
+    t.frame(2);
+    CHECK_FALSE(t.w.get<UiMotion>(b)->leaving);
+    t.w.set_active(b, true);
+    t.frame(2);
+    CHECK_FALSE(t.w.get<UiMotion>(b)->leaving);
+    CHECK(pose(t, b).alpha > 0.9f);
+}
+
+TEST_CASE("ui motion: the hit area ignores the motion scale and keeps the offset") {
+    Ui t;
+    Entity b = t.button("b", {40, 30}, {80, 20});
+    UiMotion& m = motion_on(t, b);
+    m.press = UiMotionPreset::Scale;
+    m.pressAmount = 0.5f;  // the button shrinks to half
+    m.pressDuration = 0.0f;
+    t.frame(2);
+    t.in.on_mouse_move({41, 31});  // at the edge of the full-size rectangle
+    t.frame(2);
+    t.in.on_mouse_button(MouseButton::Left, true);
+    t.frame(4);
+    CHECK(pose(t, b).scale.x == doctest::Approx(0.5f));
+    CHECK(t.w.get<Button>(b)->hovered);  // the pointer did not lose the button
+    World::UiMotionPose p;
+    p.scale = {0.5f, 0.5f};
+    t.w.set_ui_motion_pose(b, p);
+    CHECK(ui_contains(t.w, b, t.design, {41, 31}));
+    p.offset = {100, 0};
+    p.scale = {1, 1};
+    t.w.set_ui_motion_pose(b, p);
+    CHECK_FALSE(ui_contains(t.w, b, t.design, {41, 31}));
+    CHECK(ui_contains(t.w, b, t.design, {141, 31}));
+}

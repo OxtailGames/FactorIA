@@ -62,19 +62,21 @@ of six rows with `stagger: 0.06` appears row by row.
 
 A transition adds a movement, a scale and an alpha on top of the element's own `Transform` and `Tint`. The authored values never
 change: a scene saved in the middle of a transition (`scene.save`, the editor) holds the values you wrote, and the pose is
-not part of the undo history either. The movement and the scale apply to the element and everything below it; the hit area and
-the focus ring follow. A Panel or ScrollList that lays the element out keeps its slot where it was (a hovered button that
+not part of the undo history either. The movement and the scale apply to the element and everything below it; the pointer
+hit area follows the movement but not the scale (a `press` that shrinks a button does not make the pointer lose it at its edge);
+the focus ring follows both. A Panel or ScrollList that lays the element out keeps its slot where it was (a hovered button that
 grows does not push its neighbours). The alpha multiplies the element's `Tint` and that of its children.
 
 A Button, Toggle, Slider or TextField that has a `hover`, `press` or `disabled` transition does not get the engine's
-instant look for that state (brighter on hover, darker on press, half alpha when disabled): the transition replaces it. Without
-a UiMotion nothing changes.
+instant look for that state (brighter on hover, darker on press, half alpha when disabled): the transition replaces it, unless it
+does not play (with reduce motion on only `fade` plays, see below): then the instant look stays. Without a UiMotion nothing
+changes.
 
 ### Reduce motion
 
 With the player's reduce-motion setting on ([GAME_FEEL.md](GAME_FEEL.md), "Accessibility"), a `slide*`, `scale`, `pop`, `bounce`,
 `shake` or `pulse` on `appear` or `leave` plays as a fade of at most 0.15 s, and on `hover`, `press`, `focus`, `disabled` and
-`valueChanged` it does nothing. `fade` is never changed.
+`valueChanged` it does nothing, and the element keeps its instant hover, press and disabled look. `fade` is never changed.
 
 ### Checking the layout
 

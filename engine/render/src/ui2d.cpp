@@ -471,9 +471,15 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
     if (ctl) {
         // A UiMotion with a transition for the state replaces the instant look of that state (docs/UI.md, "Motion").
         const UiMotion* motion = world.get<UiMotion>(e);
-        const bool ownDisabled = motion && motion->disabled != UiMotionPreset::None,
-                   ownPress = motion && motion->press != UiMotionPreset::None,
-                   ownHover = motion && motion->hover != UiMotionPreset::None;
+        // Reduce motion turns every hold transition but `fade` into nothing (reduce() in engine/ui/src/motion.cpp): the
+        // instant look stays then.
+        const bool reduced = world.feel().reduce_motion();
+        const auto plays = [&](UiMotionPreset p) {
+            return motion && p != UiMotionPreset::None && (!reduced || p == UiMotionPreset::Fade);
+        };
+        const bool ownDisabled = plays(motion ? motion->disabled : UiMotionPreset::None),
+                   ownPress = plays(motion ? motion->press : UiMotionPreset::None),
+                   ownHover = plays(motion ? motion->hover : UiMotionPreset::None);
         if (!ctl->interactable) {
             if (!ownDisabled) c.fade = 0.5f;
         } else if (ctl->pressed) {

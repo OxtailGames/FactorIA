@@ -135,11 +135,15 @@ namespace {
 
 float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
 
+// Set while a hit test runs: the scale of a UiMotion transition is not part of the hit area (a press that shrinks a button
+// must not make the pointer lose it at its edge), its offset is.
+thread_local bool g_hitIgnoresMotionScale = false;
+
 // True when `t` turns or scales its entity (a NaN counts as none).
 // The scale of `e` as drawn: Transform.scale times the scale a UiMotion transition puts on it (World::ui_motion_pose).
 Vec2 drawn_scale(const World& w, Entity e, const Transform& t) {
     Vec2 s{finite_or(t.scale.x, 1.0f), finite_or(t.scale.y, 1.0f)};
-    if (w.any_ui_motion_pose()) {
+    if (w.any_ui_motion_pose() && !g_hitIgnoresMotionScale) {
         const World::UiMotionPose p = w.ui_motion_pose(e);
         s.x *= p.scale.x;
         s.y *= p.scale.y;
@@ -404,6 +408,10 @@ std::optional<Rect> ui_rect(const World& w, Entity e, Vec2 designSize) {
 }
 
 bool ui_contains(const World& w, Entity e, Vec2 designSize, Vec2 p) {
+    struct Guard {
+        Guard() { g_hitIgnoresMotionScale = true; }
+        ~Guard() { g_hitIgnoresMotionScale = false; }
+    } guard;
     const bool turns = chain_transforms(w, e);
     if (!turns) {
         const std::optional<Rect> r = own_rect_of(w, e, designSize, false);

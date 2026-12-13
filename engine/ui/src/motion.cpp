@@ -69,7 +69,8 @@ int easing_index(const World& w, Entity e, const std::string& name, UiMotionPres
                     w.info(e).id, name, did_you_mean(name, names, 6));
         }
     }
-    const char* def = preset == UiMotionPreset::Pop ? (leaving ? "backIn" : "backOut") : (leaving ? "quadIn" : "quadOut");
+    const char* def =
+        preset == UiMotionPreset::Pop ? (leaving ? "backIn" : "backOut") : (leaving ? "quadIn" : "quadOut");
     return int(std::find(names.begin(), names.end(), def) - names.begin());
 }
 
@@ -183,6 +184,8 @@ MPose one_shot(const World& w, Entity e, const Spec& sp, Kind kind, float p, boo
         const int ease = easing_index(w, e, *sp.easing, sp.preset, kind == Kind::Leave, warned, field);
         const float v = clip_ease(ease, p);
         s = kind == Kind::Appear ? 1.0f - v : v;
+        if (kind == Kind::Value)
+            s = dsin(kPi * v);  // out and back: the pose ends at rest, with no jump when the record ends
     }
     return preset_pose(sp.preset, kind, 0, s, p, sp.amount);
 }
@@ -235,9 +238,11 @@ void UiSystem::update_motion(World& w, float dt) {
     for (const Entity e : list) {
         seen.insert(e.bits());
         UiMotion& m = *w.get<UiMotion>(e);
-        if (!w.active_in_hierarchy(e) || w.pending_destroy(e)) {  // gone from the screen: it plays its appear again when shown
+        if (!w.active_in_hierarchy(e) ||
+            w.pending_destroy(e)) {  // gone from the screen: it plays its appear again when shown
             motion_.erase(e.bits());
             w.set_ui_motion_pose(e, {});
+            m.leaving = false;  // a leave cut short by a deactivation does not replay when it is shown again
             continue;
         }
         MotionRec& r = motion_[e.bits()];
@@ -340,7 +345,8 @@ void UiSystem::update_motion(World& w, float dt) {
                 const float t = r.valueT + dt;
                 const float p = progress(t, sp.delay, sp.duration);
                 r.valueT = p >= 1.0f ? -1.0f : t;
-                if (r.valueT >= 0.0f) pose.add(one_shot(w, e, sp, Kind::Value, p, &r.warnedEasing, "valueChangedEasing"));
+                if (r.valueT >= 0.0f)
+                    pose.add(one_shot(w, e, sp, Kind::Value, p, &r.warnedEasing, "valueChangedEasing"));
             }
         }
         const World::UiMotionPose out{pose.offset, pose.scale, std::clamp(pose.alpha, 0.0f, 1.0f)};
