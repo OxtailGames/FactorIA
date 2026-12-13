@@ -4546,6 +4546,86 @@ static void register_audio_to_ui(TypeRegistry& r) {
             .runtime_only();
     }
     {
+        auto meter = r.add<UiMeter>(
+            "UiMeter",
+            "A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game "
+            "needs no tween code (docs/UI.md, \"Meters\"). Set `value` between `min` and `max` (a script writes "
+            "`meter.value = hp`). When the value DROPS the fill snaps to the new value and the lost part stays as a "
+            "trail segment in `trailColor`, which waits `trailDelay` seconds and then shrinks at `trailSpeed` "
+            "(fraction "
+            "of the bar per second) until it is gone. When the value RISES the fill stays and the gained part shows at "
+            "once in `gainColor`; after `trailDelay` the fill grows over it at `trailSpeed`. With the player's "
+            "reduce-motion setting on, the segment shows the change for `trailDelay` seconds and then ends at once "
+            "(it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. "
+            "The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored "
+            "fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it "
+            "takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It "
+            "animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same "
+            "picture). A non-finite `value` draws an empty bar. Default size 240 x 24.",
+            "UI");
+        ui_box_fields(meter)
+            .field("value", &UiMeter::value,
+                   "The amount the bar shows, between `min` and `max` (clamped). NaN counts as `min`.")
+            .field("min", &UiMeter::min, "The value of an empty bar.")
+            .field("max", &UiMeter::max, "The value of a full bar. A `max` that is not above `min` draws an empty bar.")
+            .field("fillColor", &UiMeter::fillColor, "Colour of the solid fill.")
+            .field("trailColor", &UiMeter::trailColor,
+                   "Colour of the trail segment: the part of the bar that was just lost.")
+            .field("gainColor", &UiMeter::gainColor,
+                   "Colour of the gain segment: the part that was just gained and that the fill has not reached yet.")
+            .field("trailDelay", &UiMeter::trailDelay,
+                   "Seconds the trail or gain segment waits after a change before it starts to move. With reduce "
+                   "motion on it is how long the segment shows before it ends at once.")
+            .range(0.0f, 60.0f)
+            .field("trailSpeed", &UiMeter::trailSpeed,
+                   "How fast the segment moves once it starts, as a fraction of the whole bar per second (0.5 = a "
+                   "full bar in 2 s). 0 = it ends at once after the delay.")
+            .range(0.0f, 100.0f)
+            .enum_field("direction", &UiMeter::direction, {"leftToRight", "rightToLeft", "bottomToTop", "topToBottom"},
+                        "Where the bar grows from: leftToRight: the fill starts at the left edge; rightToLeft: at the "
+                        "right; bottomToTop: at the bottom; topToBottom: at the top. A right-to-left language mirrors "
+                        "leftToRight and rightToLeft like every widget (UiBox.mirror).")
+            .field("segments", &UiMeter::segments,
+                   "More than 1: tick marks in `segmentColor` divide the bar into this many equal parts (a 10-heart "
+                   "bar uses 10). 0 or 1 = none.")
+            .range(0, 256)
+            .field("segmentColor", &UiMeter::segmentColor, "Colour of the tick marks of `segments`.")
+            .field("padding", &UiMeter::padding, "UI units between the edge of the box and the bar.")
+            .range(0.0f, 1000.0f);
+    }
+    {
+        auto counter = r.add<NumberCounter>(
+            "NumberCounter",
+            "Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and "
+            "the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real "
+            "time, also at time.scale 0), from the number it showed "
+            "to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a "
+            "scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the "
+            "middle of a count restarts from the number shown. It works on a screen-space Text and on a "
+            "world-space one (it needs no canvas). With the player's reduce-motion setting on the number jumps to "
+            "`value`. A Text with a `key` has its text overwritten by the translation: do not combine them. A scene "
+            "saved mid-count holds the final formatted text, never a half-counted number (docs/UI.md, \"Counting "
+            "numbers\").",
+            "UI");
+        counter
+            .field("value", &NumberCounter::value,
+                   "The target number the Text counts to (a float: whole numbers are exact up to 16,777,216).")
+            .field("duration", &NumberCounter::duration, "Seconds a count takes. 0 = the number jumps to `value`.")
+            .range(0.0f, 600.0f)
+            .field("easing", &NumberCounter::easing,
+                   "A tween easing name (\"linear\", \"quadOut\", \"cubicInOut\"...; docs/ANIMATION.md). An "
+                   "unknown name logs one warning and counts linearly.")
+            .field("decimals", &NumberCounter::decimals, "Digits after the decimal point, 0..9.")
+            .range(0, 9)
+            .field("prefix", &NumberCounter::prefix, "Text written before the number, e.g. \"$\".")
+            .field("suffix", &NumberCounter::suffix, "Text written after the number, e.g. \" pts\".")
+            .field(
+                "thousandsSeparator", &NumberCounter::thousandsSeparator,
+                "true: the number is written in the current language's format (grouped digits and that "
+                "language's decimal separator: 12,345.5 in English, 12.345,5 in Spanish; docs/LOCALIZATION.md). "
+                "false: plain digits with a \".\" decimal point (12345.5). Neither depends on the machine's locale.");
+    }
+    {
         auto field = r.add<TextField>(
             "TextField",
             "Single-line text input with a caret, a selection, the clipboard and IME composition. While focused it "

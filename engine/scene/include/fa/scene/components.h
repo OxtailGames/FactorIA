@@ -984,6 +984,59 @@ struct UiMotion {
     bool leaving = false;  // runtime: set it to true to play `leave`, then `onLeave` happens
 };
 
+// ---- UiMeter: a display-only bar with a trailing segment (the UI module animates it, engine/ui/src/meter.cpp)
+enum class UiMeterDirection : std::int32_t { LeftToRight, RightToLeft, BottomToTop, TopToBottom };
+// A health / energy / progress bar. UiBox.color and UiBox.texture draw its back. When `value` drops the fill snaps to the new
+// value and a trail segment (trailColor) shows the lost part, then shrinks; when it rises a gain segment (gainColor) shows the
+// new part at once and the fill catches up. The runtime fields hold the animation and are never saved.
+struct UiMeter : UiBox {
+    float value = 1.0f;  // the amount the bar shows, between min and max
+    float min = 0.0f;    // the value of an empty bar
+    float max = 1.0f;    // the value of a full bar
+    Color fillColor{0.3f, 0.8f, 0.35f, 1.0f};
+    Color trailColor{0.9f, 0.25f, 0.2f, 1.0f};  // the part just lost
+    Color gainColor{1.0f, 1.0f, 1.0f, 0.85f};   // the part just gained, before the fill reaches it
+    float trailDelay = 0.4f;                    // seconds the segment waits before the fill / trail moves
+    float trailSpeed = 0.5f;  // fraction of the whole bar per second the segment shrinks; 0 = it jumps
+    UiMeterDirection direction = UiMeterDirection::LeftToRight;
+    std::int32_t segments = 0;  // > 1: tick marks that divide the bar into this many equal parts; 0 = none
+    Color segmentColor{0, 0, 0, 0.6f};
+    float padding = 2.0f;  // UI units between the box edge and the bar
+    // The animation state (runtime only: not reflected, never saved):
+    float shownFill = 0.0f;     // fraction (0..1) the solid fill shows
+    float shownOther = 0.0f;    // the far end of the trail or gain segment (fraction 0..1)
+    float shownLast = 0.0f;     // the fraction `value` had last frame
+    float shownWait = 0.0f;     // delay still to wait (seconds)
+    bool shownGaining = false;  // the segment is a gain (else a loss)
+    bool shownStarted = false;  // the first update happened
+    UiMeter() {
+        size = {240, 24};
+        color = {0.05f, 0.05f, 0.07f, 0.85f};
+    }
+};
+
+// ---- NumberCounter: a Text whose number counts to its target (the UI module plays it, engine/ui/src/meter.cpp)
+// Writes Text.text on the same entity: prefix + the number + suffix. `value` is the target; the shown number goes from where it
+// was to the new `value` in `duration` seconds.
+struct NumberCounter {
+    float value = 0.0f;              // the target number
+    float duration = 0.6f;           // seconds a count takes (0 = it jumps)
+    std::string easing = "quadOut";  // a tween easing name
+    std::int32_t decimals = 0;       // digits after the decimal point (0..9)
+    std::string prefix;
+    std::string suffix;
+    bool thousandsSeparator =
+        false;  // true: written in the current language's number format (grouped); false: plain digits
+    // The count state (runtime only: not reflected, never saved):
+    double shown = 0.0;     // the number shown now
+    double from = 0.0;      // the number the count started from
+    double target = 0.0;    // the `value` seen last frame
+    float elapsed = 0.0f;   // seconds into the count
+    bool counting = false;  // a count is running
+    bool started = false;   // the first update happened (the first value is written at once)
+    std::string finalText;  // Text.text for `value` itself (a saved scene holds this, never a mid-count number)
+};
+
 struct TextField : UiControl {
     std::string text;
     std::string placeholder;

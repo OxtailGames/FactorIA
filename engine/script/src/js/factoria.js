@@ -3216,8 +3216,8 @@
       if (what !== null && typeof what !== "string" && (typeof what !== "object" || Array.isArray(what)))
         throw new Error(`ui.setTooltip(entity, tooltip): tooltip is a string, { title, lines }, a function that returns one, or null, but got ${inspect(what)}`);
       const e = entityOf(h);
-      const kind = ["Button", "Toggle", "Slider", "TextField", "Panel", "ScrollList", "TouchStick", "TouchButton", "Captions", "Video", "Chart", "CameraView"].find((k) => e.has(k));
-      if (!kind) throw new Error(`ui.setTooltip(entity, tooltip): '${e.id}' is not a widget (it has no Panel, Button, Toggle, Slider, TextField or ScrollList component), so it has no tooltip. For something else use ui.setWorldTooltip or ui.showTooltip.`);
+      const kind = ["Button", "Toggle", "Slider", "TextField", "Panel", "ScrollList", "TouchStick", "TouchButton", "Captions", "Video", "Chart", "CameraView", "UiMeter"].find((k) => e.has(k));
+      if (!kind) throw new Error(`ui.setTooltip(entity, tooltip): '${e.id}' is not a widget (it has no Panel, Button, Toggle, Slider, TextField, ScrollList, Chart or UiMeter component), so it has no tooltip. For something else use ui.setWorldTooltip or ui.showTooltip.`);
       e.set(kind, { tooltip: what });
     },
     // A function (x, y) => content | null asked while the pointer rests on no widget, for what the player points at in the world (a building).

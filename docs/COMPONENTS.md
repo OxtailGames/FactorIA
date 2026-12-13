@@ -1275,6 +1275,56 @@ Declared transitions of a UI element: the engine plays them, a game needs no twe
 | `onLeave` | enum: hide \| destroy \| none | `"hide"` | What happens when the leave transition ends. hide: the entity is set inactive (set it active again to play its appear again). destroy: the entity and its children are destroyed. none: it stays where the leave ended until `leaving` is set back to false, which plays its appear again. |
 | `leaving` | bool | `false` | Runtime: set it to true (from a script, `entity.set("UiMotion.leaving", true)`, or ui.set_field) to play the leave transition, then onLeave happens. It goes back to false when the leave ends. Not saved. Runtime-only (not saved). |
 
+### UiMeter
+
+Not released yet (on main after 0.59.0).
+
+A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game needs no tween code (docs/UI.md, "Meters"). Set `value` between `min` and `max` (a script writes `meter.value = hp`). When the value DROPS the fill snaps to the new value and the lost part stays as a trail segment in `trailColor`, which waits `trailDelay` seconds and then shrinks at `trailSpeed` (fraction of the bar per second) until it is gone. When the value RISES the fill stays and the gained part shows at once in `gainColor`; after `trailDelay` the fill grows over it at `trailSpeed`. With the player's reduce-motion setting on, the segment shows the change for `trailDelay` seconds and then ends at once (it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same picture). A non-finite `value` draws an empty bar. Default size 240 x 24.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `size` | vec2 | `[240.0,24.0]` | Size [w, h] in UI units: design pixels, drawn `ui.scale` times as big (the interface scale; 1 by default). The default depends on the kind (Button 240 x 56, Toggle 240 x 40, Slider 320 x 40, TextField 320 x 48, Panel and ScrollList 320 x 240, TouchStick 200 x 200, TouchButton 96 x 96, Captions 960 x 180, Video 640 x 360, Chart 480 x 200, CameraView 320 x 240). A Panel with fit = true recomputes it every frame (within its minSize and maxSize). |
+| `pivot` | vec2 | `[0.5,0.5]` | Which point of the widget sits on the position: [0.5, 0.5] = its centre (default), [0, 1] = top-left corner, [1, 0] = bottom-right. Same meaning as Shape2D.pivot in screen space: +Y is down on screen but pivot [0, 1] is still the visual top-left. So the pivot counts Y UP while `anchor` counts Y DOWN: anchor [0.5, 1] with pivot [0.5, 0] puts the widget's bottom edge on the bottom of the screen, and with pivot [0.5, 1] it hangs below the screen (docs/MENUS.md, "Anchors and pivots"). Layout does not care about the pivot of its children. It is also the point the Transform's rotation.z (degrees, clockwise on screen) and scale.x / .y turn and scale the widget around: drawing, hovering, clicking, dragging, the TextField caret and navigation follow the turned rectangle, and a scale also changes the room a parent's layout gives it (since 0.30.0). |
+| `anchor` | vec2 | `[0.0,0.0]` | Screen point the position is relative to, as a fraction of the screen: [0, 0] top-left (default), [1, 0] top-right, [0.5, 0.5] centre. Anchor [0.5, 0.5] with position [0, 0] centres the widget on any aspect ratio. The interface scale (`ui.scale`) never moves the anchor point: a widget anchored to a corner stays in it. The anchor of the widget itself is used, not its parent's: children of a Panel normally keep anchor [0, 0] and are placed by the Panel's layout. |
+| `safeArea` | bool | `false` | Screen space only. true: the anchor names a point of the SAFE area, the screen minus the notch, rounded corners and system bars of a phone (screen.safeArea in scripts), instead of the whole screen: anchor [0, 0] is the top-left corner of the safe area, [1, 1] its bottom-right. Keeps HUD and buttons out of the notch. On a screen without cutouts (desktop, most tablets) it changes nothing. Default false (true on TouchStick and TouchButton). |
+| `layer` | int | `200` | Draw order of the background; higher is on top. Defaults to 200, above HUD Text (layer 100). The label draws at layer + 1 and the focus ring at layer + 2. Pointer hit-testing follows the same order: the highest layer, then the latest entity, under the pointer is the hovered widget. |
+| `color` | color | `[0.05,0.05,0.07,0.85]` | Background colour, multiplied with `texture` when there is one. Hovered widgets are brightened, pressed ones darkened, non-interactable ones drawn at half alpha. Accepts [r,g,b,a], "#rrggbb" or a name. |
+| `texture` | asset (texture) | `""` | Optional background image (project path), drawn as a 9-slice (see `slice`) with nearest-neighbour sampling, so pixel art stays crisp. Empty draws a solid rectangle of `color`. A picture made at run time (`render.captureTexture`, `render.textureFromPNG`) works here too: use its `id` ("runtime:3"; docs/SCRIPTING.md, "Render"). So does the live picture of a camera: "target:<name>" for the Camera whose `renderTarget` is that name (docs/RENDERING.md, "Render targets"). |
+| `slice` | vec4 | `[0.0,0.0,0.0,0.0]` | 9-slice borders in TEXTURE pixels [left, top, right, bottom]. The four corners are drawn unscaled (1 texture pixel = 1 design pixel), the edges stretch along one axis and the centre along both, so one small image gives panels of any size. [0, 0, 0, 0] (default) stretches the whole image. When the widget is smaller than left + right (or top + bottom) the borders shrink proportionally. |
+| `material` | asset (material) | `""` | Project-relative path of a custom material, a *.material.json file of kind "sprite" (e.g. "materials/wave.material.json"), or "" (default) for the built-in look. The material's fragment() snippet replaces the fragment colour of the widget's background quads and nothing else: its `texture` drawn as a 9-slice, or the solid `color` rectangle. The label of a Button, Toggle or TextField, the Button icon, the Slider knob and fill, the Toggle mark, the TextField caret, the focus ring, the bars and lines of a Chart, the picture of a Video or CameraView, the Captions text, and the disc or knob of a TouchStick or TouchButton (its background only when it has a `texture`) stay on the built-in shader, and so does a tooltip (it receives the colour the widget would have drawn, texture times `color`, so it can tint, dissolve, outline or distort it) and its optional vertex() snippet moves the vertices. The material declares its params, textures and blend. `material.info` lists them and `shader.compile` compiles the snippets and reports errors with file:line; a material that does not compile draws magenta and logs why. Guide with worked examples: docs/SHADERS.md (`factoria docs read shaders`). |
+| `materialParams` | json | `{}` | Per-entity overrides of the material's params and textures, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"glow": [1, 0.2, 0, 1], "mask": "textures/leaf.png"}. Unnamed params keep the material's defaults. Same meaning as MeshRenderer.materialParams. Entities that share the same material and the same params are still drawn in one batch. A param the material declares with "instanced": true is sent with each quad, so entities that differ only in it stay in one batch; any other param that differs draws in a separate batch. They apply to the widget's background only (its 9-slice texture or solid color rectangle, the same quads as `material`), not to its text, icons or the picture of a Chart, Video or CameraView. |
+| `tooltip` | json | `null` | The hint that shows next to the pointer after it rests on the widget for `ui.tooltipDelay` seconds (0.5 by default) and goes away when the pointer moves, a button is pressed or another widget is reached. null (default) = none. A string is one line of text, or a localization key (docs/LOCALIZATION.md: a string that is a key of the current language is replaced by its translation, anything else is shown as written). An object {"title": text, "lines": [text or {"text", "color"}], "args": {...}} has a title and body lines; every text may be a key, `args` fills the {placeholders} of the keys, and the tooltip follows a language change while it shows. A widget without a tooltip of its own uses its parent Panel's, so one on a Panel covers its children. It is styled by the `ui.tooltip` section of factoria.json, placed beside the pointer and kept on the screen, and off while the last input was a touch (unless `ui.tooltipOnTouch` is true). A script that returns the text when it shows registers it with ui.setTooltip(entity, () => content) instead. docs/MENUS.md, "Tooltips". |
+| `draggable` | json | `null` | Lets the player drag the widget with the mouse, a finger or a gamepad cursor (ui.setPointer). null or false (default) = not draggable; true = draggable with the default slop; an object {"payload": any JSON, "slop": pixels} sets what the drag carries (default null) and how far the pointer must move after the press before the drag starts (default 6, 0 to 100). A press that is released before the slop is a normal click. When the drag starts the widget is no longer pressed, the click the release would make is swallowed, a tooltip hides, and ui.on("dragStart" \| "dragOver" \| "drop" \| "dragCancel") report it with the widget as source; a press on a child that is not draggable itself drags the nearest draggable ancestor. Slider and TextField keep their own pointer handling and ignore it. docs/MENUS.md, "Drag and drop". |
+| `mirror` | bool | `true` | true (default): in a right-to-left language the widget is mirrored when `ui.mirrorRtl` is on (it is, by default, when i18n.direction is rtl): its anchor.x, pivot.x and position.x flip, so it sits where its mirror image about the middle of the screen would, with the same size; a Toggle's box is at the right of its label, a Slider fills from its right end, a Button's icon changes side, and a Panel with direction auto runs its rows right to left. Text, Sprite and Shape2D below the widget are mirrored with it. false: the widget (and everything below it) stays where it is written, for what is not text-like: a map, a joystick, a clock face. A CameraView changes side with the layout but its picture is never mirrored. Does nothing in a left-to-right language or with ui.mirrorRtl off (docs/LOCALIZATION.md, "Right-to-left text"). |
+| `value` | float | `1.0` | The amount the bar shows, between `min` and `max` (clamped). NaN counts as `min`. |
+| `min` | float | `0.0` | The value of an empty bar. |
+| `max` | float | `1.0` | The value of a full bar. A `max` that is not above `min` draws an empty bar. |
+| `fillColor` | color | `[0.3,0.8,0.35,1.0]` | Colour of the solid fill. |
+| `trailColor` | color | `[0.9,0.25,0.2,1.0]` | Colour of the trail segment: the part of the bar that was just lost. |
+| `gainColor` | color | `[1.0,1.0,1.0,0.85]` | Colour of the gain segment: the part that was just gained and that the fill has not reached yet. |
+| `trailDelay` | float | `0.4` | Seconds the trail or gain segment waits after a change before it starts to move. With reduce motion on it is how long the segment shows before it ends at once. Range 0.0..60.0. |
+| `trailSpeed` | float | `0.5` | How fast the segment moves once it starts, as a fraction of the whole bar per second (0.5 = a full bar in 2 s). 0 = it ends at once after the delay. Range 0.0..100.0. |
+| `direction` | enum: leftToRight \| rightToLeft \| bottomToTop \| topToBottom | `"leftToRight"` | Where the bar grows from: leftToRight: the fill starts at the left edge; rightToLeft: at the right; bottomToTop: at the bottom; topToBottom: at the top. A right-to-left language mirrors leftToRight and rightToLeft like every widget (UiBox.mirror). |
+| `segments` | int | `0` | More than 1: tick marks in `segmentColor` divide the bar into this many equal parts (a 10-heart bar uses 10). 0 or 1 = none. Range 0..256. |
+| `segmentColor` | color | `[0.0,0.0,0.0,0.6]` | Colour of the tick marks of `segments`. |
+| `padding` | float | `2.0` | UI units between the edge of the box and the bar. Range 0.0..1000.0. |
+
+### NumberCounter
+
+Not released yet (on main after 0.59.0).
+
+Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real time, also at time.scale 0), from the number it showed to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the middle of a count restarts from the number shown. It works on a screen-space Text and on a world-space one (it needs no canvas). With the player's reduce-motion setting on the number jumps to `value`. A Text with a `key` has its text overwritten by the translation: do not combine them. A scene saved mid-count holds the final formatted text, never a half-counted number (docs/UI.md, "Counting numbers").
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `value` | float | `0.0` | The target number the Text counts to (a float: whole numbers are exact up to 16,777,216). |
+| `duration` | float | `0.6` | Seconds a count takes. 0 = the number jumps to `value`. Range 0.0..600.0. |
+| `easing` | string | `"quadOut"` | A tween easing name ("linear", "quadOut", "cubicInOut"...; docs/ANIMATION.md). An unknown name logs one warning and counts linearly. |
+| `decimals` | int | `0` | Digits after the decimal point, 0..9. Range 0..9. |
+| `prefix` | string | `""` | Text written before the number, e.g. "$". |
+| `suffix` | string | `""` | Text written after the number, e.g. " pts". |
+| `thousandsSeparator` | bool | `false` | true: the number is written in the current language's format (grouped digits and that language's decimal separator: 12,345.5 in English, 12.345,5 in Spanish; docs/LOCALIZATION.md). false: plain digits with a "." decimal point (12345.5). Neither depends on the machine's locale. |
+
 ### TextField
 
 Since 0.1.6.
@@ -25613,6 +25663,191 @@ declare module "factoria" {
     leaving: boolean;
   }
   /**
+   * A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game needs no tween code (docs/UI.md, "Meters"). Set `value` between `min` and `max` (a script writes `meter.value = hp`). When the value DROPS the fill snaps to the new value and the lost part stays as a trail segment in `trailColor`, which waits `trailDelay` seconds and then shrinks at `trailSpeed` (fraction of the bar per second) until it is gone. When the value RISES the fill stays and the gained part shows at once in `gainColor`; after `trailDelay` the fill grows over it at `trailSpeed`. With the player's reduce-motion setting on, the segment shows the change for `trailDelay` seconds and then ends at once (it never slides). The back is the widget's own `color` and `texture`; `segments` draws tick marks. The animation state is runtime only: a scene saved mid-animation holds `value` and the other authored fields. A Slider draws its own fill; UiMeter is for bars the player cannot drag. Like every widget it takes the pointer (it blocks hover and clicks to a Button below it with an equal or lower layer). It animates on the UI's frame time (real time, also at time.scale 0; the same dt sequence gives the same picture). A non-finite `value` draws an empty bar. Default size 240 x 24.
+   * 
+   * Category: UI
+   * @since unreleased
+   */
+  export interface UiMeterComponent {
+    /**
+     * Size [w, h] in UI units: design pixels, drawn `ui.scale` times as big (the interface scale; 1 by default). The default depends on the kind (Button 240 x 56, Toggle 240 x 40, Slider 320 x 40, TextField 320 x 48, Panel and ScrollList 320 x 240, TouchStick 200 x 200, TouchButton 96 x 96, Captions 960 x 180, Video 640 x 360, Chart 480 x 200, CameraView 320 x 240). A Panel with fit = true recomputes it every frame (within its minSize and maxSize).
+     * @since unreleased
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * Which point of the widget sits on the position: [0.5, 0.5] = its centre (default), [0, 1] = top-left corner, [1, 0] = bottom-right. Same meaning as Shape2D.pivot in screen space: +Y is down on screen but pivot [0, 1] is still the visual top-left. So the pivot counts Y UP while `anchor` counts Y DOWN: anchor [0.5, 1] with pivot [0.5, 0] puts the widget's bottom edge on the bottom of the screen, and with pivot [0.5, 1] it hangs below the screen (docs/MENUS.md, "Anchors and pivots"). Layout does not care about the pivot of its children. It is also the point the Transform's rotation.z (degrees, clockwise on screen) and scale.x / .y turn and scale the widget around: drawing, hovering, clicking, dragging, the TextField caret and navigation follow the turned rectangle, and a scale also changes the room a parent's layout gives it (since 0.30.0).
+     * @since unreleased
+     */
+    get pivot(): Vec2;
+    set pivot(value: Vec2Like);
+    /**
+     * Screen point the position is relative to, as a fraction of the screen: [0, 0] top-left (default), [1, 0] top-right, [0.5, 0.5] centre. Anchor [0.5, 0.5] with position [0, 0] centres the widget on any aspect ratio. The interface scale (`ui.scale`) never moves the anchor point: a widget anchored to a corner stays in it. The anchor of the widget itself is used, not its parent's: children of a Panel normally keep anchor [0, 0] and are placed by the Panel's layout.
+     * @since unreleased
+     */
+    get anchor(): Vec2;
+    set anchor(value: Vec2Like);
+    /**
+     * Screen space only. true: the anchor names a point of the SAFE area, the screen minus the notch, rounded corners and system bars of a phone (screen.safeArea in scripts), instead of the whole screen: anchor [0, 0] is the top-left corner of the safe area, [1, 1] its bottom-right. Keeps HUD and buttons out of the notch. On a screen without cutouts (desktop, most tablets) it changes nothing. Default false (true on TouchStick and TouchButton).
+     * @since unreleased
+     */
+    safeArea: boolean;
+    /**
+     * Draw order of the background; higher is on top. Defaults to 200, above HUD Text (layer 100). The label draws at layer + 1 and the focus ring at layer + 2. Pointer hit-testing follows the same order: the highest layer, then the latest entity, under the pointer is the hovered widget.
+     * @since unreleased
+     */
+    layer: number;
+    /**
+     * Background colour, multiplied with `texture` when there is one. Hovered widgets are brightened, pressed ones darkened, non-interactable ones drawn at half alpha. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since unreleased
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * Optional background image (project path), drawn as a 9-slice (see `slice`) with nearest-neighbour sampling, so pixel art stays crisp. Empty draws a solid rectangle of `color`. A picture made at run time (`render.captureTexture`, `render.textureFromPNG`) works here too: use its `id` ("runtime:3"; docs/SCRIPTING.md, "Render"). So does the live picture of a camera: "target:<name>" for the Camera whose `renderTarget` is that name (docs/RENDERING.md, "Render targets"). (asset path: texture)
+     * @since unreleased
+     */
+    texture: string;
+    /**
+     * 9-slice borders in TEXTURE pixels [left, top, right, bottom]. The four corners are drawn unscaled (1 texture pixel = 1 design pixel), the edges stretch along one axis and the centre along both, so one small image gives panels of any size. [0, 0, 0, 0] (default) stretches the whole image. When the widget is smaller than left + right (or top + bottom) the borders shrink proportionally.
+     * @since unreleased
+     */
+    get slice(): Vec3 & { w: number };
+    set slice(value: readonly number[] | { x: number; y: number; z: number; w: number });
+    /**
+     * Project-relative path of a custom material, a *.material.json file of kind "sprite" (e.g. "materials/wave.material.json"), or "" (default) for the built-in look. The material's fragment() snippet replaces the fragment colour of the widget's background quads and nothing else: its `texture` drawn as a 9-slice, or the solid `color` rectangle. The label of a Button, Toggle or TextField, the Button icon, the Slider knob and fill, the Toggle mark, the TextField caret, the focus ring, the bars and lines of a Chart, the picture of a Video or CameraView, the Captions text, and the disc or knob of a TouchStick or TouchButton (its background only when it has a `texture`) stay on the built-in shader, and so does a tooltip (it receives the colour the widget would have drawn, texture times `color`, so it can tint, dissolve, outline or distort it) and its optional vertex() snippet moves the vertices. The material declares its params, textures and blend. `material.info` lists them and `shader.compile` compiles the snippets and reports errors with file:line; a material that does not compile draws magenta and logs why. Guide with worked examples: docs/SHADERS.md (`factoria docs read shaders`). (asset path: material)
+     * @since unreleased
+     */
+    material: string;
+    /**
+     * Per-entity overrides of the material's params and textures, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"glow": [1, 0.2, 0, 1], "mask": "textures/leaf.png"}. Unnamed params keep the material's defaults. Same meaning as MeshRenderer.materialParams. Entities that share the same material and the same params are still drawn in one batch. A param the material declares with "instanced": true is sent with each quad, so entities that differ only in it stay in one batch; any other param that differs draws in a separate batch. They apply to the widget's background only (its 9-slice texture or solid color rectangle, the same quads as `material`), not to its text, icons or the picture of a Chart, Video or CameraView. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    materialParams: any;
+    /**
+     * The hint that shows next to the pointer after it rests on the widget for `ui.tooltipDelay` seconds (0.5 by default) and goes away when the pointer moves, a button is pressed or another widget is reached. null (default) = none. A string is one line of text, or a localization key (docs/LOCALIZATION.md: a string that is a key of the current language is replaced by its translation, anything else is shown as written). An object {"title": text, "lines": [text or {"text", "color"}], "args": {...}} has a title and body lines; every text may be a key, `args` fills the {placeholders} of the keys, and the tooltip follows a language change while it shows. A widget without a tooltip of its own uses its parent Panel's, so one on a Panel covers its children. It is styled by the `ui.tooltip` section of factoria.json, placed beside the pointer and kept on the screen, and off while the last input was a touch (unless `ui.tooltipOnTouch` is true). A script that returns the text when it shows registers it with ui.setTooltip(entity, () => content) instead. docs/MENUS.md, "Tooltips". Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    tooltip: any;
+    /**
+     * Lets the player drag the widget with the mouse, a finger or a gamepad cursor (ui.setPointer). null or false (default) = not draggable; true = draggable with the default slop; an object {"payload": any JSON, "slop": pixels} sets what the drag carries (default null) and how far the pointer must move after the press before the drag starts (default 6, 0 to 100). A press that is released before the slop is a normal click. When the drag starts the widget is no longer pressed, the click the release would make is swallowed, a tooltip hides, and ui.on("dragStart" | "dragOver" | "drop" | "dragCancel") report it with the widget as source; a press on a child that is not draggable itself drags the nearest draggable ancestor. Slider and TextField keep their own pointer handling and ignore it. docs/MENUS.md, "Drag and drop". Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    draggable: any;
+    /**
+     * true (default): in a right-to-left language the widget is mirrored when `ui.mirrorRtl` is on (it is, by default, when i18n.direction is rtl): its anchor.x, pivot.x and position.x flip, so it sits where its mirror image about the middle of the screen would, with the same size; a Toggle's box is at the right of its label, a Slider fills from its right end, a Button's icon changes side, and a Panel with direction auto runs its rows right to left. Text, Sprite and Shape2D below the widget are mirrored with it. false: the widget (and everything below it) stays where it is written, for what is not text-like: a map, a joystick, a clock face. A CameraView changes side with the layout but its picture is never mirrored. Does nothing in a left-to-right language or with ui.mirrorRtl off (docs/LOCALIZATION.md, "Right-to-left text").
+     * @since unreleased
+     */
+    mirror: boolean;
+    /**
+     * The amount the bar shows, between `min` and `max` (clamped). NaN counts as `min`.
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * The value of an empty bar.
+     * @since unreleased
+     */
+    min: number;
+    /**
+     * The value of a full bar. A `max` that is not above `min` draws an empty bar.
+     * @since unreleased
+     */
+    max: number;
+    /**
+     * Colour of the solid fill.
+     * @since unreleased
+     */
+    get fillColor(): Color;
+    set fillColor(value: ColorLike);
+    /**
+     * Colour of the trail segment: the part of the bar that was just lost.
+     * @since unreleased
+     */
+    get trailColor(): Color;
+    set trailColor(value: ColorLike);
+    /**
+     * Colour of the gain segment: the part that was just gained and that the fill has not reached yet.
+     * @since unreleased
+     */
+    get gainColor(): Color;
+    set gainColor(value: ColorLike);
+    /**
+     * Seconds the trail or gain segment waits after a change before it starts to move. With reduce motion on it is how long the segment shows before it ends at once.
+     * @since unreleased
+     */
+    trailDelay: number;
+    /**
+     * How fast the segment moves once it starts, as a fraction of the whole bar per second (0.5 = a full bar in 2 s). 0 = it ends at once after the delay.
+     * @since unreleased
+     */
+    trailSpeed: number;
+    /**
+     * Where the bar grows from: leftToRight: the fill starts at the left edge; rightToLeft: at the right; bottomToTop: at the bottom; topToBottom: at the top. A right-to-left language mirrors leftToRight and rightToLeft like every widget (UiBox.mirror).
+     * @since unreleased
+     */
+    direction: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom";
+    /**
+     * More than 1: tick marks in `segmentColor` divide the bar into this many equal parts (a 10-heart bar uses 10). 0 or 1 = none.
+     * @since unreleased
+     */
+    segments: number;
+    /**
+     * Colour of the tick marks of `segments`.
+     * @since unreleased
+     */
+    get segmentColor(): Color;
+    set segmentColor(value: ColorLike);
+    /**
+     * UI units between the edge of the box and the bar.
+     * @since unreleased
+     */
+    padding: number;
+  }
+  /**
+   * Counts a number up or down on the Text of the same entity (a score, coins, a price): set `value` and the engine writes prefix + the number + suffix into Text.text every frame (on the UI's frame time: real time, also at time.scale 0), from the number it showed to the new `value` in `duration` seconds with `easing`. The first update writes `value` at once (a scene never counts when it loads) and the count ends exactly on `value`. Changing `value` in the middle of a count restarts from the number shown. It works on a screen-space Text and on a world-space one (it needs no canvas). With the player's reduce-motion setting on the number jumps to `value`. A Text with a `key` has its text overwritten by the translation: do not combine them. A scene saved mid-count holds the final formatted text, never a half-counted number (docs/UI.md, "Counting numbers").
+   * 
+   * Category: UI
+   * @since unreleased
+   */
+  export interface NumberCounterComponent {
+    /**
+     * The target number the Text counts to (a float: whole numbers are exact up to 16,777,216).
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * Seconds a count takes. 0 = the number jumps to `value`.
+     * @since unreleased
+     */
+    duration: number;
+    /**
+     * A tween easing name ("linear", "quadOut", "cubicInOut"...; docs/ANIMATION.md). An unknown name logs one warning and counts linearly.
+     * @since unreleased
+     */
+    easing: string;
+    /**
+     * Digits after the decimal point, 0..9.
+     * @since unreleased
+     */
+    decimals: number;
+    /**
+     * Text written before the number, e.g. "$".
+     * @since unreleased
+     */
+    prefix: string;
+    /**
+     * Text written after the number, e.g. " pts".
+     * @since unreleased
+     */
+    suffix: string;
+    /**
+     * true: the number is written in the current language's format (grouped digits and that language's decimal separator: 12,345.5 in English, 12.345,5 in Spanish; docs/LOCALIZATION.md). false: plain digits with a "." decimal point (12345.5). Neither depends on the machine's locale.
+     * @since unreleased
+     */
+    thousandsSeparator: boolean;
+  }
+  /**
    * Single-line text input with a caret, a selection, the clipboard and IME composition. While focused it takes the typed characters at the caret (replacing the selection); Left / Right move the caret (with Ctrl, or Alt on macOS, a word at a time; with Shift they extend the selection), Home / End go to the ends, Backspace and Delete remove the selection or the character (they repeat while held), Ctrl+A (Cmd+A on macOS) selects all, Ctrl+C / X / V (Cmd on macOS) copy, cut and paste, and Enter submits. A click places the caret, a drag selects, a double click selects a word, a triple click all of it. Focusing a field puts the caret at the end of its text. The caret never stops inside a base character plus its combining marks or an emoji sequence. Text composed with an input method shows at the caret, underlined, and is typed when the player commits it (a click in the field, or the focus moving to another field, commits it too). Caret and selection assume left-to-right text for now. A field that loses the focus keeps its last scroll. Events: ui.change {id, value} on every edit (one per frame), ui.submit {id, value} on Enter. Space types a space (ui_submit is ignored); Up / Down move the focus.
    * 
    * Category: UI
@@ -28304,6 +28539,8 @@ declare module "factoria" {
     Interactable: InteractableComponent;
     InteractableVisual: InteractableVisualComponent;
     UiMotion: UiMotionComponent;
+    UiMeter: UiMeterComponent;
+    NumberCounter: NumberCounterComponent;
     TextField: TextFieldComponent;
     ScrollList: ScrollListComponent;
     TouchStick: TouchStickComponent;
@@ -28382,6 +28619,8 @@ declare module "factoria" {
     Interactable: { kind?: "button" | "toggle" | "slider"; enabled?: boolean; autoFocus?: boolean; focusOnHover?: boolean; size?: Vec2Like; offset?: Vec2Like; space?: "auto" | "world" | "screen"; on?: boolean; value?: number; min?: number; max?: number; step?: number; axis?: "x" | "y"; knob?: EntityLike; fill?: EntityLike; label?: string; key?: string; keyArgs?: any };
     InteractableVisual: { target?: EntityLike; mode?: "show" | "tint"; when?: "always" | "normal" | "hover" | "pressed" | "focused" | "highlighted" | "disabled" | "on" | "off"; normal?: ColorLike; hover?: ColorLike; pressed?: ColorLike; focused?: ColorLike; disabled?: ColorLike };
     UiMotion: { appear?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; appearDuration?: number; appearDelay?: number; appearEasing?: string; appearAmount?: number; leave?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; leaveDuration?: number; leaveDelay?: number; leaveEasing?: string; leaveAmount?: number; hover?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; hoverDuration?: number; hoverDelay?: number; hoverEasing?: string; hoverAmount?: number; press?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; pressDuration?: number; pressDelay?: number; pressEasing?: string; pressAmount?: number; focus?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; focusDuration?: number; focusDelay?: number; focusEasing?: string; focusAmount?: number; disabled?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; disabledDuration?: number; disabledDelay?: number; disabledEasing?: string; disabledAmount?: number; valueChanged?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; valueChangedDuration?: number; valueChangedDelay?: number; valueChangedEasing?: string; valueChangedAmount?: number; stagger?: number; onLeave?: "hide" | "destroy" | "none"; leaving?: boolean };
+    UiMeter: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; value?: number; min?: number; max?: number; fillColor?: ColorLike; trailColor?: ColorLike; gainColor?: ColorLike; trailDelay?: number; trailSpeed?: number; direction?: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom"; segments?: number; segmentColor?: ColorLike; padding?: number };
+    NumberCounter: { value?: number; duration?: number; easing?: string; decimals?: number; prefix?: string; suffix?: string; thousandsSeparator?: boolean };
     TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
     ScrollList: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; spacing?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; scroll?: number; scrollSpeed?: number; fill?: boolean; shrink?: boolean };
     TouchStick: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; stick?: "left" | "right"; knobColor?: ColorLike; touchOnly?: boolean };
