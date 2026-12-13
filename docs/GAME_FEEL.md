@@ -279,7 +279,7 @@ feel.floatingText("+50 gold", [640, 80], { space: "screen", anchor: [0, 0], pres
 ```
 
 - **Presets.** `rise` (default): up by `distance` with an ease-out, opaque for the first half of the duration, then fading out.
-  `arc`: thrown sideways and falling under gravity; the side and speed are drawn from `world.rng()` when you call it, so
+  `arc`: thrown sideways and falling under gravity; the side and the horizontal reach (half to all of 0.8 times `distance`) are two draws of `world.rng()` when you call it, so
   the same seed throws the same way and a replay matches. `critical`: 1.5 times `size`, pops (0.6, then 1.5, then 1 times
   over the first third of the duration) and rises like `rise`.
 - **Options.** `space` (`"world"` default, drawn in the scene at a world position; `"screen"`, design pixels from `anchor`,
@@ -287,7 +287,7 @@ feel.floatingText("+50 gold", [640, 80], { space: "screen", anchor: [0, 0], pres
   `font`, `capacity`. The defaults are for a 2D world, where a unit is a pixel: size 24, distance 60 (0.6 times
   `physics.pixelsPerMeter`), duration 1 second (1.2 for `critical`). A 3D game gives `size` and `distance` in metres.
 - **Pool.** Labels are `Text` entities taken from a pool that belongs to the world: the pool grows up to `capacity` (32 by
-  default, at most 256), then the oldest label showing is reused for the new one. An expired label is hidden and reused
+  default, at most 256), then the oldest label showing is reused for the new one. A pool already bigger than a later call's `capacity` is not shrunk: the number only stops it growing. An expired label is hidden and reused
   by the next call, so after warm-up nothing is created. A call asks for the label; the frame's feel pass shows it (at
   most 256 calls per frame, the extra ones throw). The labels are not saved: `scene.save` leaves them out and a scene load
   drops the pool.

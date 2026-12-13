@@ -637,7 +637,13 @@ TEST_CASE("floating text: time.scale 0 holds it, reduce motion turns arc and cri
     CHECK(f.w.feel().floatingQueue.front().options.preset == "rise");
     CHECK(f.w.feel().floatingQueue.front().options.duration <= kReduceMotionFloatingSeconds);
     CHECK(f.w.feel().floatingQueue.front().options.distance == doctest::Approx(40.0f));
-    (void)rngBefore;
+    CHECK(f.w.rng().state() != rngBefore);  // the arc drew its two numbers although it became a rise
+    {
+        Fixture g;
+        g.w.rng().reseed(3);
+        REQUIRE(feel_floating_text(g.w, ft("arc")).ok());
+        CHECK(g.w.rng().state() == f.w.rng().state());
+    }
     FloatingTextOptions c = ft("critical");
     REQUIRE(feel_floating_text(f.w, c).ok());
     f.frame(0.0);
@@ -674,4 +680,55 @@ TEST_CASE(
               .ok());
     FloatingTextOptions none;
     CHECK_FALSE(feel_floating_text(f.w, none).ok());
+}
+
+TEST_CASE("floating text: an arc draws two numbers from the RNG in a fixed order (pinned for every compiler)") {
+    Fixture f;
+    f.w.rng().reseed(12345);
+    REQUIRE(feel_floating_text(f.w, ft("arc")).ok());
+    Rng r(12345);
+    const float magnitude = r.range(0.5f, 1.0f);
+    const bool left = r.chance(0.5f);
+    CHECK(f.w.feel().floatingQueue.front().side == (left ? -magnitude : magnitude));
+    CHECK(f.w.rng().state() == r.state());
+    CHECK(f.w.feel().floatingQueue.front().side == doctest::Approx(0.664318f).epsilon(1e-4));
+    CHECK(f.w.rng().state() == 12571767351769606209ull);
+}
+
+TEST_CASE("floating text: a pooled label a script destroyed or stripped of its Text is replaced, not crashed on") {
+    Fixture f;
+    for (int i = 0; i < 2; ++i) {
+        FloatingTextOptions o = ft("rise");
+        o.capacity = 2;
+        REQUIRE(feel_floating_text(f.w, o).ok());
+    }
+    f.frame();
+    f.w.destroy(label(f.w, 0));
+    f.w.remove<Text>(label(f.w, 1));
+    f.frame();  // the destroyed one leaves the pool
+    FloatingTextOptions o = ft("rise");
+    o.capacity = 2;
+    o.text = "again";
+    for (int i = 0; i < 3; ++i) REQUIRE(feel_floating_text(f.w, o).ok());
+    f.frame();
+    CHECK(f.w.feel().floatingTexts.size() <= 2);
+    CHECK(f.w.get<Text>(label(f.w, 1)) != nullptr);
+    CHECK(f.w.get<Text>(label(f.w, 1))->text == "again");
+}
+
+TEST_CASE("floating text: World::clear drops the queue and a full pool; shift moves live and queued labels") {
+    Fixture f;
+    FloatingTextOptions o = ft("rise", 100, 50);
+    o.capacity = 2;
+    REQUIRE(feel_floating_text(f.w, o).ok());
+    f.frame(0.0);
+    REQUIRE(feel_floating_text(f.w, o).ok());  // queued
+    f.w.feel().shift({30, 0, 0});
+    CHECK(f.w.feel().floatingTexts.front().req.options.at.x == doctest::Approx(70.0f));
+    CHECK(f.w.feel().floatingQueue.front().options.at.x == doctest::Approx(70.0f));
+    REQUIRE(feel_floating_text(f.w, o).ok());
+    f.w.clear();
+    CHECK(f.w.feel().floatingTexts.empty());
+    CHECK(f.w.feel().floatingQueue.empty());
+    CHECK(f.w.entity_count() == 0);
 }

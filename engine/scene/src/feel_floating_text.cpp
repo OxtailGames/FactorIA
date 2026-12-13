@@ -12,15 +12,20 @@ namespace fa {
 
 namespace {
 
-constexpr float kCriticalSize = 1.5f;         // "critical" is this much bigger than `size`
-constexpr float kPopStart = 0.6f;             // size multiplier at the first frame of a pop
-constexpr float kPopPeak = 1.5f;              // size multiplier at the top of the pop
-constexpr float kPopPeakAt = 0.12f;           // fraction of the duration where the pop peaks
-constexpr float kPopEnd = 0.33f;              // fraction of the duration where it has settled
+constexpr float kCriticalSize = 1.5f;          // "critical" is this much bigger than `size`
+constexpr float kPopStart = 0.6f;              // size multiplier at the first frame of a pop
+constexpr float kPopPeak = 1.5f;               // size multiplier at the top of the pop
+constexpr float kPopPeakAt = 0.12f;            // fraction of the duration where the pop peaks
+constexpr float kPopEnd = 0.33f;               // fraction of the duration where it has settled
 constexpr float kReduceMotionDistance = 0.5f;  // distance multiplier of an arc or critical with reduce motion on
 constexpr std::int32_t kLabelLayer = 1000;
 
 bool is_finite(float v) { return std::isfinite(v); }
+
+const std::vector<std::string>& spaces() {
+    static const std::vector<std::string> names = {"world", "screen"};
+    return names;
+}
 
 const std::vector<std::string>& presets() {
     static const std::vector<std::string> names = {"rise", "arc", "critical"};
@@ -55,6 +60,12 @@ Pose pose_at(const FloatingTextRequest& q, float u) {
     return p;
 }
 
+void init_label(Text& t) {
+    t.align = Align::Center;
+    t.pivot = {0.5f, 0.5f};
+    t.layer = kLabelLayer;
+}
+
 void apply_pose(World& w, Entity e, const FloatingTextLabel& l) {
     const FloatingTextOptions& o = l.req.options;
     const float u = o.duration > 0.0f ? l.age / o.duration : 1.0f;
@@ -78,24 +89,35 @@ void apply_pose(World& w, Entity e, const FloatingTextLabel& l) {
 
 Result<void> floating_text_check(const FloatingTextOptions& o) {
     if (o.text.empty())
-        return make_error("floatingText: 'text' is required", "Pass what to write, e.g. floatingText(\"-12\", [x, y]).");
+        return make_error("floatingText: 'text' is required",
+                          "Pass what to write, e.g. floatingText(\"-12\", [x, y]).");
     if (o.text.size() > kMaxFloatingTextBytes)
         return make_error(std::format("floatingText: 'text' is {} bytes; at most {} (it is a number or a few words)",
-                                      o.text.size(), kMaxFloatingTextBytes));
+                                      o.text.size(), kMaxFloatingTextBytes),
+                          "Shorten the text.");
     if (std::find(presets().begin(), presets().end(), o.preset) == presets().end())
-        return make_error(std::format("floatingText: unknown preset '{}'. {}", o.preset, did_you_mean(o.preset, presets())));
+        return make_error(
+            std::format("floatingText: unknown preset '{}'. {}", o.preset, did_you_mean(o.preset, presets())),
+            "Presets: rise, arc, critical.");
     if (o.space != "world" && o.space != "screen")
-        return make_error(std::format("floatingText: 'space' must be \"world\" or \"screen\", got '{}'", o.space));
+        return make_error(std::format("floatingText: unknown space '{}'. {}", o.space, did_you_mean(o.space, spaces())),
+                          "\"world\" draws in the scene, \"screen\" over it like UI text.");
     if (!is_finite(o.at.x) || !is_finite(o.at.y) || !is_finite(o.at.z))
-        return make_error("floatingText: 'at' must be finite numbers");
+        return make_error("floatingText: 'at' must be finite numbers", "Pass [x, y] or [x, y, z] of numbers.");
     if (!is_finite(o.size) || o.size < 0.0f || o.size > 10000.0f)
-        return make_error(std::format("floatingText: 'size' must be 0 (the default) or 1..10000, got {}", o.size));
+        return make_error(std::format("floatingText: 'size' must be 0 (the default) or 1..10000, got {}", o.size),
+                          "Use 0 for the default or a font size in units.");
     if (!is_finite(o.duration) || o.duration < 0.0f || o.duration > 60.0f)
-        return make_error(std::format("floatingText: 'duration' must be 0 (the default) or seconds up to 60, got {}", o.duration));
+        return make_error(
+            std::format("floatingText: 'duration' must be 0 (the default) or seconds up to 60, got {}", o.duration),
+            "Use 0 for the default or a number of seconds.");
     if (!is_finite(o.distance) || std::fabs(o.distance) > 1.0e6f)
-        return make_error(std::format("floatingText: 'distance' must be a finite number, got {}", o.distance));
+        return make_error(std::format("floatingText: 'distance' must be a finite number, got {}", o.distance),
+                          "Use 0 for the default or a distance in units.");
     if (o.capacity < 1 || o.capacity > kMaxFloatingTextCapacity)
-        return make_error(std::format("floatingText: 'capacity' must be 1..{}, got {}", kMaxFloatingTextCapacity, o.capacity));
+        return make_error(
+            std::format("floatingText: 'capacity' must be 1..{}, got {}", kMaxFloatingTextCapacity, o.capacity),
+            "A pool of 32 is enough for most games.");
     return {};
 }
 
@@ -111,7 +133,13 @@ Result<void> feel_floating_text(World& w, const FloatingTextOptions& in) {
     FloatingTextOptions& o = q.options;
     const bool reduce = fs.reduce_motion();
     // The side of an arc comes from the world's RNG, once per arc, so the same seed throws the same way.
-    if (o.preset == "arc") q.side = w.rng().range(0.5f, 1.0f) * (w.rng().chance(0.5f) ? 1.0f : -1.0f);
+    // Two draws, in this order, in separate statements: the order of the operands of `*` is not defined, and a replay must
+    // throw the same way on every compiler. (A reduce-motion arc draws them too, so the RNG state does not depend on the setting.)
+    if (o.preset == "arc") {
+        const float magnitude = w.rng().range(0.5f, 1.0f);
+        const bool left = w.rng().chance(0.5f);
+        q.side = left ? -magnitude : magnitude;
+    }
     const float ppm = fs.pixelsPerMeter;
     if (o.size <= 0.0f) o.size = 0.24f * ppm;
     if (o.distance == 0.0f) o.distance = 0.6f * ppm;
@@ -157,10 +185,7 @@ void floating_text_update(World& w, float dt) {
             const std::string id = std::format("floating_text_{}", fs.floatingTexts.size());
             const Entity e = w.create("floating text", id);
             w.info(e).scriptSpawned = true;  // scene.save leaves the pool out
-            Text& t = w.add<Text>(e);
-            t.align = Align::Center;
-            t.pivot = {0.5f, 0.5f};
-            t.layer = kLabelLayer;
+            init_label(w.add<Text>(e));
             FloatingTextLabel l;
             l.entity = e.bits();
             fs.floatingTexts.push_back(l);
@@ -178,6 +203,10 @@ void floating_text_update(World& w, float dt) {
         slot->req = std::move(q);
         const FloatingTextOptions& o = slot->req.options;
         Text* t = w.get<Text>(e);
+        if (!t) {  // a script removed the Text component of a pooled label: give it back the creation settings
+            t = &w.add<Text>(e);
+            init_label(*t);
+        }
         t->text = o.text;
         t->key.clear();
         t->font = o.font;

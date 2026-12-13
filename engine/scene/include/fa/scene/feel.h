@@ -115,7 +115,7 @@ struct SoundOptions {
 
 // Floating text (M105): a pooled label that moves for a moment (damage numbers, "+50 gold"). `preset` picks the motion:
 //   "rise"     up by `distance` (ease-out) and fades out over the second half of the duration;
-//   "arc"      thrown sideways (the side and speed come from world.rng() when the call is made) and falling under gravity, fades
+//   "arc"      thrown sideways (the side and the horizontal reach, 0.5..1 of 0.8 * `distance`, come from two draws of world.rng() when the call is made) and falling under gravity, fades
 //              out over the last 40%;
 //   "critical" a pop (0.6 -> 1.5 -> 1 times the size over the first third), 1.5 times `size`, then rises like "rise".
 // With reduce_motion() on, "arc" and "critical" become a "rise" of half the distance and at most kReduceMotionFloatingSeconds,
@@ -133,7 +133,8 @@ struct FloatingTextOptions {
     float duration = 0.0f;    // seconds of game time; 0 = the default of the preset (rise 1, arc 1, critical 1.2)
     float distance = 0.0f;    // how far it travels (units; for "arc" the height of the throw); 0 = 0.6 * pixelsPerMeter
     std::string font;         // asset path of a .ttf or a built-in font name; "" = the built-in font
-    std::int32_t capacity = 32;  // labels the pool of this world holds, 1..kMaxFloatingTextCapacity (see FeelState)
+    std::int32_t capacity =
+        32;  // labels the pool of this world holds, 1..kMaxFloatingTextCapacity; a pool that is already bigger is not shrunk, `capacity` only stops it growing
 };
 inline constexpr std::int32_t kMaxFloatingTextCapacity = 256;
 inline constexpr std::size_t kMaxFloatingTextBytes = 256;
