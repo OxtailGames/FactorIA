@@ -28,8 +28,11 @@ bool entity_active(const World& w, const Frame& f, Entity e) { return entity_act
 Color inherited_tint(const World& world, const Frame& f, Entity e) {
     if (!f.anyTint) return Color{1, 1, 1, 1};
     Color out{1, 1, 1, 1};
-    for (Entity x = e; x != kNullEntity; x = world.parent(x))
+    for (Entity x = e; x != kNullEntity; x = world.parent(x)) {
         if (const Tint* t = world.get<Tint>(x)) out = out * t->color;
+        if (world.any_ui_motion_pose())
+            out.a *= world.ui_motion_pose(x).alpha;  // a UiMotion transition (docs/UI.md, "Motion")
+    }
     return out;
 }
 
@@ -1332,7 +1335,7 @@ void Scene2D::gather_shapes(World& world, Frame& f) {
 }
 
 void Scene2D::gather(World& world, Frame& f) {
-    f.anyTint = world.any<Tint>();
+    f.anyTint = world.any<Tint>() || world.any_ui_motion_pose();
     f.anyFlash = world.feel().any_flash();
     if (f.wantWorld) {
         // The layers are drawn shifted for THIS camera; the caller puts the first camera's offset back after its gathers (the rule

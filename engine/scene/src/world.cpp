@@ -99,6 +99,7 @@ struct World::Impl {
     std::atomic<std::uint64_t> hversion{0};
     // World::ui_layout_offset: entity bits -> where the UI layout put the entity. Written on the main thread only.
     std::unordered_map<std::uint64_t, Vec2> layoutOffsets;
+    std::unordered_map<std::uint64_t, UiMotionPose> motionPoses;  // World::ui_motion_pose
 
     std::vector<Slot> slots;
     std::vector<std::uint32_t> freeIndices;
@@ -165,12 +166,23 @@ struct World::Impl {
                 position.x += it->second.x;
                 position.y += it->second.y;
             }
+        if (!motionPoses.empty())
+            if (const auto it = motionPoses.find(e.bits()); it != motionPoses.end()) {
+                position.x += it->second.offset.x;
+                position.y += it->second.offset.y;
+            }
         return position;
     }
 
     Mat4 local_matrix(Entity e) const {
         const auto* t = static_cast<const Transform*>(transformPool->get(e));
-        return Mat4::trs(effective_position(e, t->position), t->rotation, t->scale);
+        Vec3 scale = t->scale;
+        if (!motionPoses.empty())
+            if (const auto it = motionPoses.find(e.bits()); it != motionPoses.end()) {
+                scale.x *= it->second.scale.x;
+                scale.y *= it->second.scale.y;
+            }
+        return Mat4::trs(effective_position(e, t->position), t->rotation, scale);
     }
 
     // parent's world matrix * local TRS, down from the root (the one definition of world_matrix).
@@ -335,6 +347,7 @@ void World::destroy_immediate(Entity e) {
         for (auto& p : d.pools)
             if (p) p->remove(x);
         d.layoutOffsets.erase(x.bits());
+        d.motionPoses.erase(x.bits());
         s.alive = false;
         s.pending = false;
         s.pendingTree = false;
@@ -800,6 +813,40 @@ std::vector<Entity> World::ui_layout_offset_entities() const {
     std::vector<Entity> out;
     out.reserve(impl_->layoutOffsets.size());
     for (const auto& [bits, off] : impl_->layoutOffsets) out.push_back(Entity::from_bits(bits));
+    return out;
+}
+
+World::UiMotionPose World::ui_motion_pose(Entity e) const {
+    if (impl_->motionPoses.empty()) return {};
+    const auto it = impl_->motionPoses.find(e.bits());
+    return it == impl_->motionPoses.end() ? UiMotionPose{} : it->second;
+}
+
+void World::set_ui_motion_pose(Entity e, const UiMotionPose& pose) {
+    if (!alive(e)) return;
+    Impl& d = *impl_;
+    const auto it = d.motionPoses.find(e.bits());
+    if (pose.identity()) {
+        if (it == d.motionPoses.end()) return;
+        d.motionPoses.erase(it);
+    } else if (it == d.motionPoses.end()) {
+        d.motionPoses.emplace(e.bits(), pose);
+    } else {
+        const UiMotionPose& o = it->second;
+        if (o.offset.x == pose.offset.x && o.offset.y == pose.offset.y && o.scale.x == pose.scale.x &&
+            o.scale.y == pose.scale.y && o.alpha == pose.alpha)
+            return;
+        it->second = pose;
+    }
+    d.dirty_world(e);
+}
+
+bool World::any_ui_motion_pose() const { return !impl_->motionPoses.empty(); }
+
+std::vector<Entity> World::ui_motion_pose_entities() const {
+    std::vector<Entity> out;
+    out.reserve(impl_->motionPoses.size());
+    for (const auto& [bits, pose] : impl_->motionPoses) out.push_back(Entity::from_bits(bits));
     return out;
 }
 

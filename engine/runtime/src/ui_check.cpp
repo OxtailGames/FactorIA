@@ -340,6 +340,9 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                     engine.set_text_scale(c.scale);
                     engine.set_ui_scale(c.uiScale);
                     engine.step(settle);
+                    // UiMotion: measure where every transition ends (a panel that slides in from off-screen is not "off screen").
+                    I.ui.settle_motion(I.world);
+                    I.ui.layout(I.world, screen, I.measure(), false);
                     const Json state = I.ui.state(I.world, screen, I.measure());
                     std::vector<Item> items;
                     now.clear();

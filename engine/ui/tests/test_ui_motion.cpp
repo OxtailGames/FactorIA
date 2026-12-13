@@ -1,0 +1,216 @@
+// UiMotion: declared transitions played by UiSystem::update (engine/ui/src/motion.cpp).
+#include <doctest.h>
+
+#include <cmath>
+
+#include "fa/scene/serialize.h"
+#include "fa/ui/ui.h"
+
+using namespace fa;
+
+#include "ui_fixture.h"
+
+namespace {
+using fa_ui_test::Ui;
+
+UiMotion& motion_on(Ui& t, Entity e) { return t.w.has<UiMotion>(e) ? *t.w.get<UiMotion>(e) : t.w.add<UiMotion>(e); }
+World::UiMotionPose pose(Ui& t, Entity e) { return t.w.ui_motion_pose(e); }
+}  // namespace
+
+TEST_CASE("ui motion: appear plays and ends at the authored values") {
+    Ui t;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.appear = UiMotionPreset::SlideUp;
+    m.appearDuration = 0.25f;
+    const Rect rest = t.rect(b);
+    t.frame();
+    CHECK(pose(t, b).offset.y > 40.0f);  // still near its start, 64 px below
+    CHECK(t.rect(b).y > rest.y + 40.0f);
+    CHECK(t.w.get<Transform>(b)->position.y == 30.0f);  // the authored position is untouched
+    t.frame(8);
+    const float mid = pose(t, b).offset.y;
+    CHECK(mid > 0.0f);
+    CHECK(mid < 40.0f);
+    t.frame(20);  // 0.45 s in
+    CHECK(pose(t, b).identity());
+    CHECK(t.rect(b).y == doctest::Approx(rest.y));
+    CHECK_FALSE(t.w.any_ui_motion_pose());
+}
+
+TEST_CASE("ui motion: fade appear starts transparent, delay holds it there") {
+    Ui t;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.appear = UiMotionPreset::Fade;
+    m.appearDuration = 0.25f;
+    m.appearDelay = 0.5f;
+    t.frame(16);  // 0.25 s: still waiting
+    CHECK(pose(t, b).alpha == 0.0f);
+    t.frame(24);  // 0.625 s: 0.125 s into the fade
+    CHECK(pose(t, b).alpha > 0.1f);
+    CHECK(pose(t, b).alpha < 1.0f);
+    t.frame(20);
+    CHECK(pose(t, b).alpha == 1.0f);
+}
+
+TEST_CASE("ui motion: stagger shows the children one after another, in sibling order") {
+    Ui t;
+    Entity p = t.add<Panel>("p", {0, 0}, {300, 100});
+    motion_on(t, p).stagger = 0.25f;
+    Entity a = t.button("a", {0, 0}, {50, 20}, p), b = t.button("b", {0, 30}, {50, 20}, p),
+           c = t.button("c", {0, 60}, {50, 20}, p);
+    for (Entity e : {a, b, c}) {
+        UiMotion& m = motion_on(t, e);
+        m.appear = UiMotionPreset::Fade;
+        m.appearDuration = 0.25f;
+    }
+    t.frame(8);  // 0.125 s
+    CHECK(pose(t, a).alpha > 0.0f);
+    CHECK(pose(t, b).alpha == 0.0f);
+    CHECK(pose(t, c).alpha == 0.0f);
+    t.frame(24);  // 0.5 s: b is done, c just started
+    CHECK(pose(t, a).alpha == 1.0f);
+    CHECK(pose(t, b).alpha > 0.0f);
+    CHECK(pose(t, c).alpha >= 0.0f);
+    CHECK(pose(t, c).alpha < pose(t, b).alpha);
+}
+
+TEST_CASE("ui motion: hover and press follow the pointer, and replace the instant look") {
+    Ui t;
+    Entity b = t.button("b", {40, 30}, {80, 20});
+    UiMotion& m = motion_on(t, b);
+    m.hover = UiMotionPreset::Scale;
+    m.hoverDuration = 0.125f;
+    m.press = UiMotionPreset::Scale;
+    m.pressDuration = 0.125f;
+    t.frame(2);
+    CHECK_FALSE(t.w.any_ui_motion_pose());
+    t.in.on_mouse_move({60, 40});
+    t.frame(16);  // 0.25 s
+    CHECK(pose(t, b).scale.x == doctest::Approx(1.06f));
+    t.in.on_mouse_button(MouseButton::Left, true);
+    t.frame(16);
+    CHECK(pose(t, b).scale.x == doctest::Approx(0.94f));
+    t.in.on_mouse_button(MouseButton::Left, false);
+    t.frame(1);
+    t.in.on_mouse_move({300, 170});
+    t.frame(16);
+    CHECK(pose(t, b).identity());
+}
+
+TEST_CASE("ui motion: an Interactable state drives hover") {
+    Ui t;
+    Entity e = t.w.create("i", "i");
+    t.w.add<Interactable>(e);
+    UiMotion& m = motion_on(t, e);
+    m.disabled = UiMotionPreset::Fade;
+    m.disabledDuration = 0.0f;
+    t.frame(2);
+    CHECK(pose(t, e).identity());
+    t.w.get<Interactable>(e)->enabled = false;
+    t.frame(2);
+    CHECK(pose(t, e).alpha == doctest::Approx(0.5f));
+    t.w.get<Interactable>(e)->enabled = true;
+    t.frame(2);
+    CHECK(pose(t, e).identity());
+}
+
+TEST_CASE("ui motion: leave then hide, destroy or stay") {
+    Ui t;
+    Entity h = t.button("h", {0, 0}), d = t.button("d", {0, 30}), n = t.button("n", {0, 60});
+    for (Entity e : {h, d, n}) {
+        UiMotion& m = motion_on(t, e);
+        m.leave = UiMotionPreset::Fade;
+        m.leaveDuration = 0.125f;
+    }
+    motion_on(t, d).onLeave = UiMotionOnLeave::Destroy;
+    motion_on(t, n).onLeave = UiMotionOnLeave::None;
+    t.frame(2);
+    for (Entity e : {h, d, n}) t.w.get<UiMotion>(e)->leaving = true;
+    t.frame(4);
+    CHECK(t.w.active_in_hierarchy(h));
+    CHECK(pose(t, h).alpha < 1.0f);
+    CHECK(pose(t, h).alpha > 0.0f);
+    t.frame(8);
+    CHECK_FALSE(t.w.info(h).active);
+    CHECK_FALSE(t.w.get<UiMotion>(h)->leaving);
+    CHECK(pose(t, h).identity());
+    CHECK(t.w.pending_destroy(d));
+    CHECK(pose(t, n).alpha == 0.0f);
+    CHECK(t.w.info(n).active);
+    // shown again: the appear plays once more
+    UiMotion& hm = *t.w.get<UiMotion>(h);
+    hm.appear = UiMotionPreset::Fade;
+    hm.appearDuration = 0.25f;
+    t.w.set_active(h, true);
+    t.frame(1);
+    CHECK(pose(t, h).alpha < 1.0f);
+}
+
+TEST_CASE("ui motion: reduce motion turns a slide into a short fade") {
+    Ui t;
+    t.w.feel().reduceMotionSetting = true;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.appear = UiMotionPreset::SlideUp;
+    m.appearDuration = 1.0f;
+    m.hover = UiMotionPreset::Pop;
+    t.frame(2);
+    CHECK(pose(t, b).offset.y == 0.0f);
+    CHECK(pose(t, b).alpha < 1.0f);
+    t.frame(12);  // 0.22 s: the fade lasts 0.15 s
+    CHECK(pose(t, b).identity());
+    t.in.on_mouse_move({60, 40});
+    t.frame(16);
+    CHECK(pose(t, b).identity());  // a hover pop does nothing
+}
+
+TEST_CASE("ui motion: the same dt sequence gives the same values") {
+    auto run = [] {
+        Ui t;
+        Entity b = t.button("b", {40, 30});
+        UiMotion& m = motion_on(t, b);
+        m.appear = UiMotionPreset::Pop;
+        m.hover = UiMotionPreset::Bounce;
+        std::vector<float> out;
+        for (int i = 0; i < 30; ++i) {
+            if (i == 10) t.in.on_mouse_move({60, 40});
+            t.frame();
+            const World::UiMotionPose p = pose(t, b);
+            out.insert(out.end(), {p.offset.x, p.offset.y, p.scale.x, p.scale.y, p.alpha});
+        }
+        return out;
+    };
+    const std::vector<float> a = run(), b = run();
+    CHECK(a == b);
+    bool moved = false;
+    for (float v : a) moved = moved || v != a[0];
+    CHECK(moved);
+}
+
+TEST_CASE("ui motion: a scene saved during a transition holds the authored values") {
+    Ui t;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.appear = UiMotionPreset::SlideLeft;
+    m.hover = UiMotionPreset::Fade;
+    const Json before = save_scene(t.w);
+    t.frame(3);
+    REQUIRE_FALSE(pose(t, b).identity());
+    const Json during = save_scene(t.w);
+    CHECK(before.dump() == during.dump());
+    CHECK(during.dump().find("leaving") == std::string::npos);
+}
+
+TEST_CASE("ui motion: settle_motion finishes everything") {
+    Ui t;
+    Entity b = t.button("b", {40, 30});
+    UiMotion& m = motion_on(t, b);
+    m.appear = UiMotionPreset::SlideRight;
+    m.appearDelay = 2.0f;
+    t.frame();
+    CHECK(pose(t, b).offset.x != 0.0f);
+    t.ui.settle_motion(t.w);
+    CHECK(pose(t, b).identity());
+}

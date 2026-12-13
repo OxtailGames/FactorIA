@@ -316,6 +316,25 @@ public:
     // Returns how many it removed. The cached matrices of the removed entities and their subtrees are dropped.
     std::size_t clear_ui_layout_offsets_except(const std::function<bool(Entity)>& keep);
 
+    // The pose a UiMotion transition puts on a UI element right now, on top of its Transform and Tint: a movement in UI units,
+    // a scale factor on x and y (about the element's own origin, like Transform.scale) and an alpha factor that multiplies the
+    // Tint of the element and of everything below it. Like the layout offset it is part of the local matrix (world_matrix of the
+    // element and its subtree include it), never saved, never snapshotted, and the layout slot of a Panel ignores it. Written by
+    // UiSystem every frame; identity (no entry) for everything else. Erased with the entity and by clear().
+    struct UiMotionPose {
+        Vec2 offset{0, 0};
+        Vec2 scale{1, 1};
+        float alpha = 1.0f;
+        bool identity() const { return offset.x == 0 && offset.y == 0 && scale.x == 1 && scale.y == 1 && alpha == 1; }
+    };
+    UiMotionPose ui_motion_pose(Entity e) const;
+    // Sets the pose (the identity removes the entry). Drops the cached matrices of the entity and its subtree when it changes.
+    void set_ui_motion_pose(Entity e, const UiMotionPose& pose);
+    // True while at least one entity has a pose: renderers use it to skip the lookups otherwise.
+    bool any_ui_motion_pose() const;
+    // Every entity with a pose, in no particular order.
+    std::vector<Entity> ui_motion_pose_entities() const;
+
     // --------------------------------------------------------------- misc
     SceneSettings& settings() { return settings_; }
     const SceneSettings& settings() const { return settings_; }

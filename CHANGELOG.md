@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.58](chang
 
 ## Unreleased
 
+- Declared UI motion: the `UiMotion` component gives a UI element transitions for appear, leave, hover, press, focus, disabled and value changes (fade, scale, pop, slides, bounce, shake, pulse; duration, delay, easing, amount), `stagger` for its children and `onLeave` (hide, destroy). The engine plays them on top of the element's Transform and Tint, so saved scenes keep the authored values; reduce motion turns them into short fades. `ui.check_layout` measures where they end. See docs/UI.md.
+
 ## 0.59.0
 
 Instanced skinning (M115.1): animated models that share a mesh, material and LOD level draw in one call per part and pass, each in its own pose, tint and previous pose, in shadows, motion vectors and ray tracing, on every backend; joint palettes take 3 texels a joint, and `MeshRenderer.tint` varies a crowd without splitting its batch.

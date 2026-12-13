@@ -121,7 +121,9 @@ void place_child(World& w, Placer& pl, Entity child, const Rect& now, Vec2 slot)
     const Transform* t = std::as_const(w).get<Transform>(child);
     const Vec2 cur = w.ui_layout_offset(child);
     const float s = ui_mirrored(w, child) ? -1.0f : 1.0f;
-    const Vec2 off{s * (slot.x - (now.x - s * (t->position.x + cur.x))), slot.y - (now.y - (t->position.y + cur.y))};
+    const Vec2 mo = w.ui_motion_pose(child).offset;  // a UiMotion transition moves the child, not its slot
+    const Vec2 off{s * (slot.x - (now.x - s * (t->position.x + cur.x + mo.x))),
+                   slot.y - (now.y - (t->position.y + cur.y + mo.y))};
     if (!std::isfinite(off.x) || !std::isfinite(off.y)) return;  // a NaN position: leave the child where it is
     if (pl.warn && baked_position(*t, off) && pl.warned.insert(child.bits()).second)
         FA_WARN(

@@ -854,6 +854,70 @@ struct InteractableVisual {
     Color disabled{0.5f, 0.5f, 0.5f, 0.6f};  // Tint: colour in the Disabled state
 };
 
+// ---- UiMotion: declared transitions of a UI element (the UI module plays them, engine/ui/src/motion.cpp)
+// What a transition does to the element. The movement and scale are applied on top of the element's own Transform and the
+// alpha on top of its Tint, in World::ui_motion_pose: the authored values are never changed and never saved.
+enum class UiMotionPreset : std::int32_t {
+    None,
+    Fade,
+    Scale,
+    Pop,
+    SlideUp,
+    SlideDown,
+    SlideLeft,
+    SlideRight,
+    Bounce,
+    Shake,
+    Pulse
+};
+// What happens when a leave transition ends: the element is hidden (set inactive), destroyed, or stays where it ended.
+enum class UiMotionOnLeave : std::int32_t { Hide, Destroy, None };
+struct UiMotion {
+    // appear: plays when the element becomes active (the scene loads, or it is set active); leave: plays when `leaving`
+    // is set to true; hover, press, focus, disabled: follow the state of its Button / Toggle / Slider / TextField /
+    // Interactable; valueChanged: plays when the toggle / slider / Interactable value changes.
+    // Per transition: preset, duration (s), delay (s), easing (a tween easing name, "" = the preset's own), amount (0 = default).
+    UiMotionPreset appear = UiMotionPreset::None;
+    float appearDuration = 0.25f;
+    float appearDelay = 0.0f;
+    std::string appearEasing;
+    float appearAmount = 0.0f;
+    UiMotionPreset leave = UiMotionPreset::None;
+    float leaveDuration = 0.2f;
+    float leaveDelay = 0.0f;
+    std::string leaveEasing;
+    float leaveAmount = 0.0f;
+    UiMotionPreset hover = UiMotionPreset::None;
+    float hoverDuration = 0.12f;
+    float hoverDelay = 0.0f;
+    std::string hoverEasing;
+    float hoverAmount = 0.0f;
+    UiMotionPreset press = UiMotionPreset::None;
+    float pressDuration = 0.08f;
+    float pressDelay = 0.0f;
+    std::string pressEasing;
+    float pressAmount = 0.0f;
+    UiMotionPreset focus = UiMotionPreset::None;
+    float focusDuration = 0.12f;
+    float focusDelay = 0.0f;
+    std::string focusEasing;
+    float focusAmount = 0.0f;
+    UiMotionPreset disabled = UiMotionPreset::None;
+    float disabledDuration = 0.15f;
+    float disabledDelay = 0.0f;
+    std::string disabledEasing;
+    float disabledAmount = 0.0f;
+    UiMotionPreset valueChanged = UiMotionPreset::None;
+    float valueChangedDuration = 0.25f;
+    float valueChangedDelay = 0.0f;
+    std::string valueChangedEasing;
+    float valueChangedAmount = 0.0f;
+    float stagger =
+        0.0f;  // seconds between the `appear` of this element's children that have a UiMotion, in sibling order
+    UiMotionOnLeave onLeave = UiMotionOnLeave::Hide;
+    bool leaving = false;  // runtime: set it to true to play `leave`, then `onLeave` happens
+};
+
 struct TextField : UiControl {
     std::string text;
     std::string placeholder;

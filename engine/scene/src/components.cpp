@@ -4248,6 +4248,123 @@ static void register_audio_to_ui(TypeRegistry& r) {
             .field("disabled", &InteractableVisual::disabled, "Tint: colour while the Interactable is not enabled.");
     }
     {
+        auto motion = r.add<UiMotion>(
+            "UiMotion",
+            "Declared transitions of a UI element: the engine plays them, a game needs no tweens. Seven transitions: "
+            "appear "
+            "(plays when the element becomes active: the scene loads or it is set active), leave (plays when `leaving` "
+            "is set to "
+            "true, then `onLeave` hides or destroys it), hover, press, focus and disabled (follow the state of the "
+            "Button, Toggle, "
+            "Slider, TextField or Interactable on the same entity; priority disabled, pressed, hover, focused like "
+            "Interactable.state) and valueChanged (a toggle or slider value changed). Each has a preset (fade, scale, "
+            "pop, "
+            "slideUp / slideDown / slideLeft / slideRight, bounce, shake, pulse), a duration and delay in seconds, an "
+            "easing "
+            "(a tween easing name such as \"quadOut\" or \"backOut\"; \"\" = the preset's own; ignored by bounce, "
+            "shake and pulse, "
+            "which play once and return to rest) and an amount (0 = the preset's default). The effect is a movement, a "
+            "scale and an "
+            "alpha on top of the element's Transform and Tint: the authored values never change and a scene saved "
+            "mid-transition "
+            "holds them. A Button, Toggle, Slider or TextField with a hover, press or disabled transition does not get "
+            "the old "
+            "instant brighten, darken or half alpha for that state. `stagger` delays the appear of the children one "
+            "after another. "
+            "With the player's reduce-motion setting on (docs/GAME_FEEL.md) slide, scale, pop, bounce, shake and pulse "
+            "appear and "
+            "leave as a short fade and do nothing for the other states. Details and an example: docs/UI.md, "
+            "\"Motion\".",
+            "UI");
+        static const char* const kStates[7] = {"appear", "leave",    "hover",       "press",
+                                               "focus",  "disabled", "valueChanged"};
+        static const char* const kWhen[7] = {
+            "when the element becomes active (the scene loads, or it is set active again)",
+            "when `leaving` is set to true",
+            "while the pointer is over it",
+            "while it is pressed",
+            "while it has keyboard / gamepad focus",
+            "while it is disabled",
+            "when the value of the toggle / slider / Interactable changes"};
+        auto add = [&](int i, UiMotionPreset UiMotion::* preset, float UiMotion::* duration, float UiMotion::* delay,
+                       std::string UiMotion::* easing, float UiMotion::* amount) {
+            const std::string n = kStates[i], when = kWhen[i];
+            motion
+                .enum_field(
+                    n.c_str(), preset,
+                    {"none", "fade", "scale", "pop", "slideUp", "slideDown", "slideLeft", "slideRight", "bounce",
+                     "shake", "pulse"},
+                    ("Transition " + when +
+                     ". none: nothing. fade: the alpha drops (appear starts from it, leave ends in it; "
+                     "hover / press / focus / disabled hold it while the state lasts). scale: the same with the size. "
+                     "pop: "
+                     "scale with an overshoot. slideUp / slideDown / slideLeft / slideRight: it moves that way (appear "
+                     "arrives moving that way, leave goes away moving that way). bounce, shake, pulse: play once from "
+                     "the "
+                     "start of the transition and return to rest.")
+                        .c_str())
+                .field((n + "Duration").c_str(), duration,
+                       ("Seconds the " + n + " transition takes (after its delay). 0 = it jumps to the end.").c_str())
+                .range(0.0f, 60.0f)
+                .field((n + "Delay").c_str(), delay,
+                       ("Seconds to wait before the " + n + " transition starts" +
+                        (i == 0 ? ", on top of the parent's `stagger`." : "."))
+                           .c_str())
+                .range(0.0f, 60.0f)
+                .field((n + "Easing").c_str(), easing,
+                       ("Easing of the " + n +
+                        " transition: a tween easing name (\"linear\", \"quadOut\", \"cubicInOut\", "
+                        "\"backOut\", \"elasticOut\"...; docs/ANIMATION.md). \"\" = the preset's own (backOut for pop, "
+                        "else "
+                        "quadOut; quadIn / backIn on leave). Ignored by bounce, shake and pulse.")
+                           .c_str())
+                .field(
+                    (n + "Amount").c_str(), amount,
+                    ("How far the " + n +
+                     " preset goes; 0 = its default. fade: how much alpha drops, 0..1 (default 1, 0.5 for "
+                     "the states). scale and pop: how much the size changes, as a fraction (appear / leave default "
+                     "0.8; "
+                     "states 0.06, growing on hover and focus, shrinking on press and disabled). slide*, bounce, "
+                     "shake: "
+                     "design pixels (slide 64 on appear / leave, 4 on a state; bounce 12 / 6; shake 8 / 4). pulse: the "
+                     "fraction the size grows (default 0.1).")
+                        .c_str())
+                .range(0.0f, 1000.0f);
+        };
+        add(0, &UiMotion::appear, &UiMotion::appearDuration, &UiMotion::appearDelay, &UiMotion::appearEasing,
+            &UiMotion::appearAmount);
+        add(1, &UiMotion::leave, &UiMotion::leaveDuration, &UiMotion::leaveDelay, &UiMotion::leaveEasing,
+            &UiMotion::leaveAmount);
+        add(2, &UiMotion::hover, &UiMotion::hoverDuration, &UiMotion::hoverDelay, &UiMotion::hoverEasing,
+            &UiMotion::hoverAmount);
+        add(3, &UiMotion::press, &UiMotion::pressDuration, &UiMotion::pressDelay, &UiMotion::pressEasing,
+            &UiMotion::pressAmount);
+        add(4, &UiMotion::focus, &UiMotion::focusDuration, &UiMotion::focusDelay, &UiMotion::focusEasing,
+            &UiMotion::focusAmount);
+        add(5, &UiMotion::disabled, &UiMotion::disabledDuration, &UiMotion::disabledDelay, &UiMotion::disabledEasing,
+            &UiMotion::disabledAmount);
+        add(6, &UiMotion::valueChanged, &UiMotion::valueChangedDuration, &UiMotion::valueChangedDelay,
+            &UiMotion::valueChangedEasing, &UiMotion::valueChangedAmount);
+        motion
+            .field("stagger", &UiMotion::stagger,
+                   "Seconds between the appear of this element's children that have a UiMotion, in sibling order: the "
+                   "first "
+                   "child waits 0, the second `stagger`, the third twice that, added to the child's own appearDelay. 0 "
+                   "= all "
+                   "at once. Only direct children count.")
+            .range(0.0f, 10.0f)
+            .enum_field(
+                "onLeave", &UiMotion::onLeave, {"hide", "destroy", "none"},
+                "What happens when the leave transition ends. hide: the entity is set inactive (set it active again "
+                "to play its appear again). destroy: the entity and its children are destroyed. none: it stays "
+                "where the leave ended until `leaving` is set back to false, which plays its appear again.")
+            .field("leaving", &UiMotion::leaving,
+                   "Runtime: set it to true (from a script, `entity.set(\"UiMotion.leaving\", true)`, or ui.set_field) "
+                   "to play "
+                   "the leave transition, then onLeave happens. It goes back to false when the leave ends. Not saved.")
+            .runtime_only();
+    }
+    {
         auto field = r.add<TextField>(
             "TextField",
             "Single-line text input with a caret, a selection, the clipboard and IME composition. While focused it "
