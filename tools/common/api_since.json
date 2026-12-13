@@ -447,7 +447,7 @@
     "MeshRenderer.receiveShadows": "0.1.0",
     "MeshRenderer.roughness": "0.1.0",
     "MeshRenderer.texture": "0.1.0",
-    "MeshRenderer.tint": "unreleased",
+    "MeshRenderer.tint": "0.59.0",
     "MeshRenderer.unlit": "0.1.0",
     "MeshRenderer.uvScale": "0.1.0",
     "MeshRenderer.anisotropy": "0.33.0",
