@@ -1665,6 +1665,33 @@ TEST_CASE(
     e.shutdown();
 }
 
+TEST_CASE("engine: the editor's paused edit view shows a revealing Text whole, a stepped frame settles it first") {
+    const char* scene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cam", "components": { "Camera": {} } },
+    { "id": "sign", "components": { "Text": { "text": "Hello there", "space": "world", "revealSpeed": 10 } } }
+  ]
+})";
+    TempProject p("text_reveal_editor", kProject, scene);
+    Engine e;
+    EngineConfig cfg = headless_cfg(p);
+    cfg.editorMode = true;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
+    e.set_paused(true);
+    const auto seen = [&]() {
+        std::uint64_t v = 0;
+        e.world().each<Text>([&](Entity, Text& t) { v = t.revealSeen; });
+        return v;
+    };
+    for (int i = 0; i < 5; ++i) e.frame(1.0 / 60.0);
+    CHECK(seen() == 0);  // never stepped: drawn whole
+    e.step(1);
+    CHECK(seen() != 0);  // the step settled and advanced it
+    e.shutdown();
+}
+
 TEST_CASE("engine: game.paused freezes physics, animators and onUpdate; runWhilePaused behaviours keep the real dt") {
     const char* scene = R"({
   "format": "factoria.scene/1",

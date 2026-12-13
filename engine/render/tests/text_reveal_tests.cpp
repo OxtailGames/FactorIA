@@ -154,6 +154,27 @@ TEST_CASE("text reveal: the system advances revealElapsed with the frame time, u
     CHECK(w.get<Text>(find(w, "box"))->revealElapsed == 0.0f);
 }
 
+TEST_CASE("text reveal: the cached plan follows an edit of the text or of the speed in the middle of a reveal") {
+    World w;
+    add_text(w, "box", "Hello", 10.0f);
+    const Entity e = find(w, "box");
+    update_text_reveal(w, 0.25f, RenderSpace::Screen);
+    TextRevealInfo a = text_reveal_info(w, e);
+    CHECK(a.total == 5);
+    CHECK(a.duration == doctest::Approx(0.4f));
+    w.get<Text>(e)->text = "Hello there";  // a new text: the plan is the new one and the reveal starts again
+    update_text_reveal(w, 0.1f, RenderSpace::Screen);
+    TextRevealInfo b = text_reveal_info(w, e);
+    CHECK(b.total == 11);
+    CHECK(b.duration == doctest::Approx(1.0f));
+    CHECK(b.elapsed == doctest::Approx(0.1f));
+    w.get<Text>(e)->revealSpeed = 20.0f;  // the same text, another speed: another plan
+    CHECK(text_reveal_info(w, e).duration == doctest::Approx(0.5f));
+    w.get<Text>(e)->text = "Hello";  // back to a plan that was cached before: still the right one
+    CHECK(text_reveal_info(w, e).total == 5);
+    CHECK(text_reveal_info(w, e).duration == doctest::Approx(0.2f));
+}
+
 TEST_CASE("text reveal: world-space and screen-space texts run on their own calls") {
     World w;
     add_text(w, "ui", "abcd", 10.0f, RenderSpace::Screen);

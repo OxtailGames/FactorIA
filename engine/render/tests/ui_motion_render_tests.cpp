@@ -102,7 +102,8 @@ GreenSpread meter_spread(Gfx& g, UiMeterDirection dir, const char* language, boo
 }
 }  // namespace
 
-TEST_CASE("ui meter: the fill starts from the side `direction` names, and a right-to-left language mirrors it") {
+TEST_CASE(
+    "ui meter: the fill starts from the side `direction` names, and a right-to-left language (Hebrew) mirrors it") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     const GreenSpread ltr = meter_spread(g, UiMeterDirection::LeftToRight, "", true, 0);
@@ -117,10 +118,10 @@ TEST_CASE("ui meter: the fill starts from the side `direction` names, and a righ
     REQUIRE(up.sum > 1.0f);
     CHECK(up.cy > down.cy + 4.0f);
     // A right-to-left language mirrors the horizontal directions; `mirror: false` keeps them.
-    const GreenSpread arMirrored = meter_spread(g, UiMeterDirection::LeftToRight, "he", true, 0);
-    const GreenSpread arPlain = meter_spread(g, UiMeterDirection::LeftToRight, "he", false, 0);
-    CHECK(arMirrored.cx > ltr.cx + 40.0f);
-    CHECK(arPlain.cx == doctest::Approx(ltr.cx).epsilon(0.02));
+    const GreenSpread heMirrored = meter_spread(g, UiMeterDirection::LeftToRight, "he", true, 0);
+    const GreenSpread hePlain = meter_spread(g, UiMeterDirection::LeftToRight, "he", false, 0);
+    CHECK(heMirrored.cx > ltr.cx + 40.0f);
+    CHECK(hePlain.cx == doctest::Approx(ltr.cx).epsilon(0.02));
 }
 
 TEST_CASE("ui meter: segments draw tick marks in segmentColor") {
